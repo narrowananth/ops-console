@@ -22,16 +22,20 @@ import {
   type OnModuleDestroy,
   Optional,
 } from '@nestjs/common';
-import { Agent, type ConsoleRelayView } from '@ops-console/shared';
+import { Agent, type ConsoleRelayView, EndpointAuth } from '@ops-console/shared';
 import { z } from 'zod';
 import { DATA_DIR } from '../common/data-dir';
 import { StartupQueue } from '../common/startup-queue';
 import type { ClaudeCredentials, StoredToken } from '../connectors/claude-credentials';
+import { AccountSettingsStore } from './account-settings';
 import { type AccountRow, AccountsService, type RateLimitInfo } from './accounts.service';
 import { CliProxyService } from './cliproxy.service';
-import { HARNESS_SIGNATURE, isRecord, parseJson } from './harness/anthropic';
-import { HarnessRelay, type RelayKey } from './harness/harness-relay';
+import { type AnthropicEvent, HARNESS_SIGNATURE, isRecord, type Json, parseJson } from './harness/anthropic';
+import { HarnessRelay, networkDown, type RelayKey, type Served } from './harness/harness-relay';
 import { HarnessRoutes } from './harness/harness-routes';
+import { ResponsesDoor } from './harness/responses-door';
+import { sseEvents } from './harness/sse';
+import { isNetwork } from './network-error';
 import { AgentSignIns } from './sign-in/agent-sign-ins';
 import { USAGE_SOURCE, type UsageSource } from './usage-source';
 
@@ -51,7 +55,7 @@ export type HubMode = 'relay' | 'cliproxy' | 'folders';
 export const HOME_ID = 'console-relay';
 
 /** The calls Claude Code makes for a run, by method and path; every other is refused. */
-const CALLS = new Set(['POST /v1/messages', 'POST /v1/messages/count_tokens', 'GET /v1/models']);
+const CALLS = new Set(['POST /v1/messages', 'POST /v1/messages/count_tokens', 'GET /v1/models', 'POST /v1/responses']);
 /** A request body larger than this is refused: a long conversation with images stays well below it. */
 const MAX_BODY = 64 * 1024 * 1024;
 /** A token this close to its end is refreshed first: Claude Code refreshes it as it reads the account's usage. */
@@ -120,6 +124,9 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
   /** Sessions whose run met a fallback, for the run to start again in the account's folder. */
   private readonly fellBack = new Map<string, { label: string; reason: string }>();
   private checked: ConsoleRelayView['check'] = { status: 'unchecked', detail: null, at: null };
+  private stopping = false;
+  /** Requests of Codex runs: OpenAI's Responses API, on every account. */
+  private readonly responses: ResponsesDoor;
   /** The Claude Code home every run shares while the relay is on. */
   readonly home: string;
   /** Requests of harness agents' runs: they go to the agent's provider, translated. */
@@ -133,38 +140,66 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     @Inject(StartupQueue) private readonly startup: StartupQueue,
     @Inject(AgentSignIns) signIns: AgentSignIns,
     @Inject(HarnessRoutes) routes: HarnessRoutes,
+    @Inject(AccountSettingsStore) private readonly accountSettings: AccountSettingsStore,
     @Optional() @Inject(RELAY_CONFIG) private readonly config?: RelayConfig,
   ) {
     this.home = path.join(dataDir, 'claude-home');
-    this.harness = new HarnessRelay(accounts, signIns, routes, {
+    this.harness = new HarnessRelay(accounts, signIns, routes, accountSettings, {
       skipped: () => this.skipped(),
       skip: (account, reason) => this.skip(account, reason),
       skipReason: (accountId) => this.cooling.get(accountId)?.reason ?? null,
     });
+    this.responses = new ResponsesDoor(accounts, routes.chatgpt(), this.harness, (key, request, signal) =>
+      this.serveAnthropic(key, request, signal),
+    );
   }
 
+  /**
+   * The relay listens from the daemon's start, whatever the Claude hub: harness agents' and Codex runs reach every
+   * account through it (docs/specs/relay-shared-accounts.md). Anthropic's upstream is needed only for Claude accounts.
+   */
   async onApplicationBootstrap(): Promise<void> {
-    if (!this.config) return;
+    await this.listen(0);
+    if (this.config) this.startup.add('Console relay self-check', () => this.selfCheck());
+  }
+
+  /** Listens on `port` (any free one with 0), and again on the same one if the listener closes while the daemon runs. */
+  private async listen(port: number): Promise<void> {
     const server = createServer((request, response) => {
       void this.handle(request, response).catch((error: unknown) => {
-        // Claude Code went away: nothing to answer, nothing to report.
+        // The program went away: nothing to answer, nothing to report.
         if (response.destroyed) return;
         this.logger.warn(`relay request failed: ${error instanceof Error ? error.message : String(error)}`);
-        if (!response.headersSent) deny(response, 502, 'api_error', 'the relay could not reach Anthropic');
+        if (!response.headersSent) deny(response, 502, 'api_error', 'the relay could not reach the provider');
         else response.destroy();
       });
     });
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
-      // Loopback only: the relay signs requests with the operator's Claude accounts (ADR 0003).
-      server.listen(0, '127.0.0.1', resolve);
+      // Loopback only: the relay signs requests with the operator's accounts (ADR 0003).
+      server.listen(port, '127.0.0.1', resolve);
     });
     this.port = (server.address() as AddressInfo).port;
     this.server = server;
-    this.startup.add('Console relay self-check', () => this.selfCheck());
+    server.once('close', () => {
+      if (this.stopping || this.server !== server) return;
+      this.server = null;
+      this.logger.warn(`the relay's listener closed; listening again on ${this.port}`);
+      void this.listen(this.port).catch((error: unknown) => {
+        this.logger.error(
+          `the relay could not listen again: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      });
+    });
+  }
+
+  /** The relay's listener now, for a check that it comes back after it closes. */
+  listener(): Server | null {
+    return this.server;
   }
 
   async onModuleDestroy(): Promise<void> {
+    this.stopping = true;
     this.keys.clear();
     this.bySession.clear();
     const server = this.server;
@@ -190,6 +225,11 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     return this.config !== undefined && this.server !== null;
   }
 
+  /** Whether the relay listens now, for harness agents' and Codex runs, which need no Anthropic upstream. */
+  listening(): boolean {
+    return this.server !== null;
+  }
+
   on(): boolean {
     return this.mode() === 'relay';
   }
@@ -209,6 +249,8 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
   runDir(accountId: string): string {
     if (this.serving()) return this.home;
     const account = this.accounts.get(accountId);
+    // A run on a Custom endpoint goes through the relay whatever the hub, so it works in the home.
+    if (account.endpointBaseUrl !== null && this.available()) return this.home;
     return account.agent === Agent.Claude ? this.accounts.configDir(account) : this.home;
   }
 
@@ -308,28 +350,46 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
    * What a run's Claude Code needs to go through the relay: its address and the Session's key, which lives until the
    * run ends. The key is bound to the run's agent: `harness`, a harness agent and the account the run starts on, or
    * Claude. Empty for a Claude run while the relay is off; a harness run goes through it whatever the hub, while it
-   * listens. The home is ready before the first one is handed out.
+   * listens. A Claude run on an account with a Custom endpoint passes Claude and that account: every request then goes
+   * to the endpoint, whatever the hub. The home is ready before the first one is handed out.
    */
   async envFor(
     sessionId: string,
     harness: { agent: Agent; accountId: string } | null = null,
   ): Promise<Record<string, string>> {
-    if (harness === null ? !this.serving() : !this.available()) return {};
+    if (harness === null ? !this.serving() : !this.listening()) return {};
     await this.prepareHome();
     await this.dropHomeHooks();
+    const key = this.keyFor(sessionId, {
+      agent: harness?.agent ?? Agent.Claude,
+      accountId: harness?.accountId ?? null,
+      program: Agent.Claude,
+    });
+    return { ANTHROPIC_BASE_URL: `http://127.0.0.1:${this.port}`, ANTHROPIC_AUTH_TOKEN: key };
+  }
+
+  /**
+   * Where a Codex run sends its model requests: the relay's Responses door, with a key bound to the Session's agent and
+   * the account the run starts on, which lives until the run ends. Null while the relay is not listening, or for a
+   * Claude account with no Anthropic upstream.
+   */
+  codexProvider(sessionId: string, agent: Agent, accountId: string): { baseUrl: string; key: string } | null {
+    const onEndpoint = this.accounts.find(accountId)?.endpointBaseUrl != null;
+    if (!this.listening() || (agent === Agent.Claude && this.config === undefined && !onEndpoint)) return null;
+    const key = this.keyFor(sessionId, { agent, accountId, program: Agent.Codex });
+    return { baseUrl: `http://127.0.0.1:${this.port}/v1`, key };
+  }
+
+  /** The Session's live key, made on its run's first attempt, bound anew on each; what it served stays with it. */
+  private keyFor(sessionId: string, bind: Omit<RelayKey, 'sessionId' | 'served'>): string {
     let key = this.bySession.get(sessionId);
     if (key === undefined) {
       key = `ocr-${randomBytes(32).toString('base64url')}`;
       this.bySession.set(sessionId, key);
     }
     const served = this.keys.get(key)?.served ?? new Map<string, number>();
-    this.keys.set(key, {
-      sessionId,
-      agent: harness?.agent ?? Agent.Claude,
-      accountId: harness?.accountId ?? null,
-      served,
-    });
-    return { ANTHROPIC_BASE_URL: `http://127.0.0.1:${this.port}`, ANTHROPIC_AUTH_TOKEN: key };
+    this.keys.set(key, { sessionId, served, ...bind });
+    return key;
   }
 
   /** The account that served most of the Session's requests through its current key; `null` with none. */
@@ -413,15 +473,41 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
       if (!response.writableFinished) gone.abort();
     });
     const url = new URL(request.url ?? '/', 'http://relay');
-    if (!CALLS.has(`${request.method} ${url.pathname}`)) {
-      return deny(response, 404, 'not_found_error', 'the relay forwards Claude Code API calls only');
+    const call = `${request.method} ${url.pathname}`;
+    if (!CALLS.has(call)) {
+      return deny(response, 404, 'not_found_error', 'the relay forwards Claude Code and Codex API calls only');
     }
-    // A Claude run's key handed out while the hub was the relay is no good once it is not.
+    // A Claude Code run's key for a Claude account handed out while the hub was the relay is no good once it is not; a
+    // key bound to an account (a Codex run's, or one on a Custom endpoint) holds whatever the hub.
     const matched = this.match(keyOf(request.headers));
-    const session = matched !== null && (matched.agent !== Agent.Claude || this.on()) ? matched : null;
+    const session =
+      matched !== null &&
+      (matched.program === Agent.Codex || matched.agent !== Agent.Claude || matched.accountId !== null || this.on())
+        ? matched
+        : null;
     if (session === null) return deny(response, 401, 'authentication_error', 'the relay key is not one of a live run');
     const read = await readCapped(request, MAX_BODY);
     if (read === null) return deny(response, 413, 'request_too_large', 'the request is larger than the relay takes');
+    // An account on a Custom endpoint sends to that endpoint, with its key, whatever the program.
+    const bound = session.accountId === null ? null : this.accounts.find(session.accountId);
+    const onEndpoint = bound !== null && bound.endpointBaseUrl !== null;
+    // A Codex run speaks OpenAI's Responses API; Claude Code, Anthropic's Messages API.
+    if (session.program === Agent.Codex) {
+      if (call !== 'POST /v1/responses' && call !== 'GET /v1/models') {
+        return deny(response, 404, 'not_found_error', 'a Codex run reaches the relay at /v1/responses');
+      }
+      if (onEndpoint && session.agent === Agent.Codex) {
+        return this.toEndpoint(session, request, url, '/v1', read, response, gone.signal);
+      }
+      return this.responses.handle(session, call, request.headers, read, response, gone.signal);
+    }
+    if (call === 'POST /v1/responses') {
+      return deny(response, 404, 'not_found_error', 'a Claude Code run reaches the relay at /v1/messages');
+    }
+    // A Claude Code key bound to a Claude account is an endpoint run's: it goes there, or nowhere once the endpoint is gone.
+    if (session.agent === Agent.Claude && session.accountId !== null) {
+      return this.toEndpoint(session, request, url, '', read, response, gone.signal);
+    }
     // A harness agent's run: its requests go to its provider, never to Anthropic.
     if (session.agent !== Agent.Claude) {
       return this.harness.handle(session, `${request.method} ${url.pathname}`, read, response, gone.signal);
@@ -430,7 +516,13 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
 
     // As CLIProxy does: the request goes on the account the switching rules hold, and moves on to the next account when
     // Anthropic refuses that one's sign-in or it is at its limit, each account tried once. The run stays in the home.
-    const tried = new Set<string>();
+    // A request on a Custom model goes only on the accounts that list it.
+    const asked = this.accounts.anyCustomModel()
+      ? (safeJson(body.toString('utf8')) as { model?: unknown } | null)?.model
+      : undefined;
+    const tried = this.accounts.notServing(typeof asked === 'string' ? asked : undefined);
+    // An account on a Custom endpoint serves only the runs started on it.
+    for (const id of this.accounts.onEndpoints()) tried.add(id);
     let account = this.pick(tried);
     if (account === null)
       return deny(response, 401, 'authentication_error', 'no Claude account is signed in and enabled');
@@ -484,6 +576,193 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
       await pipeline(answer.body, response).catch(() => {});
       return;
     }
+  }
+
+  /**
+   * A Codex run's request on a Claude account, as a Messages request (docs/specs/relay-shared-accounts.md): on the
+   * account the switching rules hold, moved to the next with room on a usage limit and past a refused sign-in, as a
+   * Claude Code request is. Anthropic's streamed events, or why no account would serve it.
+   */
+  private async serveAnthropic(session: RelayKey, request: Json, signal: AbortSignal): Promise<Served> {
+    const bound = session.accountId === null ? null : this.accounts.find(session.accountId);
+    if (bound !== null && bound.endpointBaseUrl !== null) return this.endpointMessages(session, bound, request, signal);
+    if (this.config === undefined) {
+      return { ok: false, status: 404, type: 'not_found_error', message: 'the relay has no way to Anthropic' };
+    }
+    const body = withoutUnsignedThinking(Buffer.from(JSON.stringify(request)));
+    const url = new URL('http://relay/v1/messages');
+    const headers = { 'anthropic-version': '2023-06-01', 'content-type': 'application/json' };
+    const tried = this.accounts.notServing(typeof request.model === 'string' ? request.model : undefined);
+    // An account on a Custom endpoint serves only the runs started on it.
+    for (const id of this.accounts.onEndpoints()) tried.add(id);
+    let account = this.pick(tried);
+    for (;;) {
+      if (account === null) {
+        return {
+          ok: false,
+          status: 401,
+          type: 'authentication_error',
+          message: 'no Claude account is signed in and enabled',
+        };
+      }
+      tried.add(account.id);
+      let answer: Answer | null = null;
+      let refused: { reason: string } | null = null;
+      try {
+        answer = await this.send(account, 'POST', headers, url, body, signal);
+        if (answer.status === 401) {
+          await drain(answer.body);
+          answer = await this.send(account, 'POST', headers, url, body, signal, answer.token);
+        }
+        refused = await this.refusal(answer);
+      } catch (error) {
+        if (isNetwork(error)) return networkDown('Anthropic');
+        if (!(error instanceof Unreadable)) throw error;
+        refused = { reason: error.message };
+      }
+      if (refused !== null || answer === null) {
+        const reason = refused?.reason ?? 'Anthropic did not answer';
+        this.skip(account, reason);
+        const next = this.pick(tried);
+        if (next === null) {
+          return {
+            ok: false,
+            status: 401,
+            type: 'authentication_error',
+            message: `Anthropic refused every Claude account through the relay (last: ${account.label}: ${reason})`,
+          };
+        }
+        account = next;
+        continue;
+      }
+      this.noteUsage(account.id, answer.headers);
+      if (answer.status === 429 && answer.headers['anthropic-ratelimit-unified-status'] === 'rejected') {
+        await drain(answer.body);
+        const next = await this.accounts.switchAfterRejection(new Set([...tried, ...this.skipped()])).catch(() => null);
+        if (next === null || tried.has(next.id)) {
+          const reset = Number(answer.headers['anthropic-ratelimit-unified-reset']);
+          return {
+            ok: false,
+            status: 429,
+            type: 'rate_limit_error',
+            message: 'Every Claude account is at its usage limit',
+            until: Number.isFinite(reset) && reset > 0 ? reset * 1000 : Date.now() + 60_000,
+          };
+        }
+        account = next;
+        continue;
+      }
+      if (answer.status !== 200) {
+        const text = (await buffer(answer.body)).toString('utf8');
+        const error = errorSchema.safeParse(safeJson(text)).data?.error;
+        return {
+          ok: false,
+          status: answer.status,
+          type: error?.type ?? 'api_error',
+          message: error?.message ?? `Anthropic answered ${answer.status}`,
+        };
+      }
+      session.served.set(account.id, (session.served.get(account.id) ?? 0) + 1);
+      return { ok: true, events: anthropicEvents(answer.body) };
+    }
+  }
+
+  /**
+   * A Codex run's request for a Claude account on a Custom endpoint, as a Messages request to that endpoint with its key
+   * in the header the account names. Nothing moves to another account: the run chose this one.
+   */
+  private async endpointMessages(
+    session: RelayKey,
+    account: AccountRow,
+    request: Json,
+    signal: AbortSignal,
+  ): Promise<Served> {
+    const endpoint = await this.accountSettings.endpointFor(account);
+    if (endpoint === null) {
+      return {
+        ok: false,
+        status: 401,
+        type: 'authentication_error',
+        message: 'the account of this run has no Custom endpoint now',
+      };
+    }
+    const headers: Record<string, string> = { 'anthropic-version': '2023-06-01', 'content-type': 'application/json' };
+    if (endpoint.key !== null) {
+      if (endpoint.auth === EndpointAuth.ApiKey) headers['x-api-key'] = endpoint.key;
+      else headers.authorization = `Bearer ${endpoint.key}`;
+    }
+    let answer: Response;
+    try {
+      answer = await fetch(`${endpoint.baseUrl}/v1/messages`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(request),
+        signal,
+      });
+    } catch (error) {
+      if (isNetwork(error) && !signal.aborted) return networkDown(new URL(endpoint.baseUrl).host);
+      throw error;
+    }
+    if (!answer.ok || answer.body === null) {
+      const text = await answer.text().catch(() => '');
+      const error = errorSchema.safeParse(safeJson(text)).data?.error;
+      return {
+        ok: false,
+        status: answer.status,
+        type: error?.type ?? 'api_error',
+        message: error?.message ?? `${new URL(endpoint.baseUrl).host} answered ${answer.status}`,
+      };
+    }
+    session.served.set(account.id, (session.served.get(account.id) ?? 0) + 1);
+    return { ok: true, events: webEvents(answer.body) };
+  }
+
+  /**
+   * A request of a run on an account with a Custom endpoint: it goes to that endpoint with its key from the Keychain,
+   * the path as the agent sent it after the relay's own prefix. Nothing moves to another account: the run chose this
+   * one. The answer streams back as it comes.
+   */
+  private async toEndpoint(
+    session: RelayKey,
+    request: IncomingMessage,
+    url: URL,
+    prefix: string,
+    body: Buffer,
+    response: ServerResponse,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const account = session.accountId === null ? null : this.accounts.find(session.accountId);
+    const endpoint = account === null ? null : await this.accountSettings.endpointFor(account);
+    if (account === null || endpoint === null) {
+      return deny(response, 401, 'authentication_error', 'the account of this run has no Custom endpoint now');
+    }
+    const target = new URL(`${endpoint.baseUrl}${url.pathname.slice(prefix.length)}${url.search}`);
+    const headers: Record<string, string | string[]> = {};
+    for (const [name, value] of Object.entries(request.headers)) {
+      if (value !== undefined && !HOP.has(name)) headers[name] = value;
+    }
+    if (endpoint.key !== null) {
+      if (endpoint.auth === EndpointAuth.ApiKey) headers['x-api-key'] = endpoint.key;
+      else headers.authorization = `Bearer ${endpoint.key}`;
+    }
+    headers['content-length'] = String(body.length);
+    const send = target.protocol === 'https:' ? httpsRequest : httpRequest;
+    let answer: IncomingMessage;
+    try {
+      answer = await new Promise<IncomingMessage>((resolve, reject) => {
+        const outgoing = send(target, { method: request.method ?? 'POST', headers, signal }, resolve);
+        outgoing.once('error', reject);
+        outgoing.setTimeout(IDLE_MS, () => outgoing.destroy(new Error(`${target.host} stopped answering`)));
+        outgoing.end(body);
+      });
+    } catch (error) {
+      if (signal.aborted) return;
+      const why = error instanceof Error ? error.message : String(error);
+      return deny(response, 502, 'api_error', `the relay could not reach ${target.host}: ${why}`);
+    }
+    session.served.set(account.id, (session.served.get(account.id) ?? 0) + 1);
+    response.writeHead(answer.statusCode ?? 502, passOn(answer.headers));
+    await pipeline(answer, response).catch(() => {});
   }
 
   /**
@@ -632,6 +911,19 @@ function rateLimitOf(headers: IncomingHttpHeaders): RateLimitInfo | null {
     status,
     unifiedWindows: { ...(fiveHour ? { five_hour: fiveHour } : {}), ...(sevenDay ? { seven_day: sevenDay } : {}) },
   };
+}
+
+/** Anthropic's streamed answer as its events, as they arrive. */
+function anthropicEvents(body: IncomingMessage): AsyncGenerator<AnthropicEvent> {
+  return webEvents(Readable.toWeb(body) as ReadableStream<Uint8Array>);
+}
+
+/** A streamed Messages answer's events, as they arrive. */
+async function* webEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<AnthropicEvent> {
+  for await (const one of sseEvents(body, () => {})) {
+    const data = parseJson(one.data);
+    if (isRecord(data)) yield { event: one.event ?? String(data.type), data };
+  }
 }
 
 function keyOf(headers: IncomingHttpHeaders): string | null {

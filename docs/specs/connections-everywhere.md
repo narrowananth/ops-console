@@ -17,8 +17,9 @@ only limit. Leftover code from the retired Playbooks also stayed: old jobs' step
 1. Every Session and every run, a chat, a Verification, a Fix and a PR Session alike, starts every Connection whose
    Access Level is not none. A Connection with Access Level none starts in no run.
 2. A Session has no `connection_ids`. A create or a PATCH that sends one is refused with `validation_failed`.
-3. The Session panel lists no Connections, and the composer has no Connections icon and no `#` menu. A typed `#name`
-   stays plain text and changes nothing the run reaches.
+3. The Session panel lists no Connections, and the composer has no Connections icon. `#` opens the pull request menu
+   ([context-chips](context-chips.md)), not Connections: a typed `#name` that is no pick stays plain text and changes
+   nothing the run reaches.
 4. A change to a Connection's Access Level applies from the next run.
 5. A chat in a `repo` or `anonymous` Session is told every Connection it reaches with its Access Level, to only read
    unless the operator asks for a change, and a Firebase Connection's Realtime Database address. It is told to hand rows

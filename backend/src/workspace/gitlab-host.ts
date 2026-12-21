@@ -30,6 +30,7 @@ const mrSchema = z.object({
   sha: z.string().nullish(),
   created_at: z.string(),
   merged_at: z.string().nullish(),
+  closed_at: z.string().nullish(),
   user_notes_count: z.number().int().nullish(),
   references: z.object({ full: z.string() }),
 });
@@ -52,6 +53,7 @@ function toPullRequest(mr: z.infer<typeof mrSchema>): OwnedPullRequest {
     body: mr.description ?? '',
     opened_at: mr.created_at,
     merged_at: mr.merged_at ?? null,
+    closed_at: mr.state === 'merged' ? (mr.merged_at ?? null) : (mr.closed_at ?? null),
     comment_count: mr.user_notes_count ?? 0,
     resolved_count: 0,
     // `group/sub/project!12`.

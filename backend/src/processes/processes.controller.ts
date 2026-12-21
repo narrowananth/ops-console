@@ -1,16 +1,44 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Post, Query } from '@nestjs/common';
-import { createProcessBodySchema, type LocalServer, type Scripts, type SessionProcess } from '@ops-console/shared';
+import {
+  createProcessBodySchema,
+  type LocalServer,
+  type ProjectAction,
+  Scope,
+  type Scripts,
+  type SessionProcess,
+} from '@ops-console/shared';
 import { z } from 'zod';
 import { parseInput } from '../common/errors';
+import { RequiresScope } from '../remote/route-scope';
 import { ProcessesService } from './processes.service';
+import { ProjectScriptsService } from './project-scripts.service';
 
 const idParams = z.object({ id: z.string().min(1) });
 const serverParams = z.object({ id: z.string().min(1), port: z.coerce.number().int().min(1).max(65535) });
+const actionParams = z.object({ id: z.string().min(1), actionId: z.string().min(1).max(60) });
 const scriptsQuery = z.object({ folder: z.string().min(1).max(4096).optional() });
 
+@RequiresScope(Scope.Terminal)
 @Controller()
 export class ProcessesController {
-  constructor(@Inject(ProcessesService) private readonly processes: ProcessesService) {}
+  constructor(
+    @Inject(ProcessesService) private readonly processes: ProcessesService,
+    @Inject(ProjectScriptsService) private readonly actions: ProjectScriptsService,
+  ) {}
+
+  /** The Session Repo's Actions, read from its worktree's `ops-console.json` now, with the file's error. */
+  @Get('sessions/:id/actions')
+  async listActions(@Param() params: unknown): Promise<{ data: ProjectAction[]; meta: { error: string | null } }> {
+    const { actions, error } = await this.actions.list(parseInput(idParams, params, 'params').id);
+    return { data: actions, meta: { error } };
+  }
+
+  /** Runs an Action as a Session process: the Session panel's Run, the dock's menu, its `script.<id>.run` command. */
+  @Post('sessions/:id/actions/:actionId/runs')
+  async runAction(@Param() params: unknown): Promise<{ data: SessionProcess }> {
+    const { id, actionId } = parseInput(actionParams, params, 'params');
+    return { data: await this.actions.run(id, actionId) };
+  }
 
   @Get('sessions/:id/processes')
   list(@Param() params: unknown): { data: SessionProcess[] } {

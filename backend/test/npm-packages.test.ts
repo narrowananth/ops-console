@@ -55,6 +55,50 @@ describe('npm package installs', () => {
     expect(fake.state.installs).toBe(1);
   });
 
+  it('installs on demand into the folder a start uses, says the version, and rejects with the reason', async () => {
+    const base = await tempDir();
+    let fail = true;
+    const fake = fakeNpm({ failHalfway: () => fail });
+    const packages = new NpmPackages(base, { npm: fake.npm });
+
+    expect(await packages.installedVersion(PKG)).toBeNull();
+    await expect(packages.ensure(PKG)).rejects.toThrow();
+    expect(await packages.installedVersion(PKG)).toBeNull();
+    fail = false;
+    expect(await packages.ensure(PKG)).toBe('1.0.0');
+    expect(await packages.installedVersion(PKG)).toBe('1.0.0');
+    fake.calls.length = 0;
+    expect(await packages.ensure(PKG)).toBe('1.0.0');
+    expect((await packages.prepare('npx', ['-y', `${PKG}@latest`])).dir).toBe(path.join(root(base), '1.0.0'));
+    expect(fake.calls).toEqual([]);
+    await expect(packages.ensure('../evil')).rejects.toThrow('not an npm package name');
+  });
+
+  it('lets the native binding of a package that needs one run its install script, and no other package', async () => {
+    const base = await tempDir();
+    const fake = fakeNpm();
+    const seen: Record<string, unknown> = {};
+    const packages = new NpmPackages(base, {
+      npm: async (args) => {
+        const prefix = args[args.indexOf('--prefix') + 1] ?? '';
+        if (args[0] === 'install')
+          seen[args[args.indexOf('--prefix') + 2] ?? ''] = await readFile(path.join(prefix, 'package.json'), 'utf8')
+            .then((text) => JSON.parse(text) as unknown)
+            .catch(() => null);
+        return fake.npm(args);
+      },
+    });
+    await packages.ensure('@confluentinc/mcp-confluent');
+    await packages.ensure(PKG);
+    expect(seen).toEqual({
+      '@confluentinc/mcp-confluent@latest': {
+        private: true,
+        allowScripts: { '@confluentinc/kafka-javascript': true },
+      },
+      [`${PKG}@latest`]: null,
+    });
+  });
+
   it('installs once when many starts of one package begin together', async () => {
     const base = await tempDir();
     const fake = fakeNpm({ delayMs: 150 });

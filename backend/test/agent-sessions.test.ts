@@ -10,6 +10,7 @@ import { SessionsService } from '../src/agent/sessions.service';
 import { runAgents, sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { type AgentDaemon, api, converse, gate, listen, startAgentDaemon, until, WORKING_DIR } from './agent-fixtures';
+import type { Step } from './fakes/agent-sdk';
 
 const running: AgentDaemon[] = [];
 
@@ -130,9 +131,9 @@ describe('runs', () => {
     const id = daemon.createSession({ access_mode: AccessMode.Full });
     daemon.sdk.script(
       { text: 'Checking the handler.\n```ts\nconst total = order.total;\n```\nThat is the bug.' },
-      { tool: 'Read', input: { file_path: 'src/webhook.ts' } },
+      { tool: 'Read', input: { file_path: 'src/webhook.ts' }, output: '     1→const total = 0;' },
       { tool: 'Edit', input: { file_path: 'src/webhook.ts', old_string: 'a\nb', new_string: 'c' } },
-      { tool: 'Bash', input: { command: 'pnpm test' } },
+      { tool: 'Bash', input: { command: 'pnpm test' }, fails: 'Exit code 1\n1 failed' },
     );
     await converse(daemon, id, 'Fix the webhook');
 
@@ -152,11 +153,24 @@ describe('runs', () => {
         role: 'agent',
         status: 'done',
         created_at: expect.any(String),
+        ended_at: expect.any(String),
         parts: [
           { kind: 'text', text: 'Checking the handler.' },
           { kind: 'code', lang: 'ts', text: 'const total = order.total;' },
           { kind: 'text', text: 'That is the bug.' },
-          { kind: 'step', text: 'Read src/webhook.ts' },
+          {
+            kind: 'step',
+            text: 'Read src/webhook.ts',
+            tool: {
+              id: expect.any(String),
+              name: 'Read',
+              kind: 'read',
+              path: 'src/webhook.ts',
+              start_line: null,
+              status: 'completed',
+              output: '     1→const total = 0;',
+            },
+          },
           {
             kind: 'diff',
             file: 'src/webhook.ts',
@@ -166,10 +180,46 @@ describe('runs', () => {
               { sign: '+', text: 'c' },
             ],
           },
-          { kind: 'step', text: '$ pnpm test' },
+          {
+            kind: 'step',
+            text: '$ pnpm test',
+            tool: {
+              id: expect.any(String),
+              name: 'Bash',
+              kind: 'command',
+              command: 'pnpm test',
+              status: 'failed',
+              output: '1 failed',
+              exit_code: 1,
+            },
+          },
         ],
       },
     ]);
+  });
+
+  it('streams a tool result onto its step while the run goes', async () => {
+    const daemon = await start();
+    const id = daemon.createSession({ access_mode: AccessMode.Full });
+    const hold = gate();
+    daemon.sdk.script({ tool: 'Bash', input: { command: 'ls' }, output: 'a.ts\nb.ts' }, { wait: hold.promise });
+    const { events, close } = await listen(daemon);
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'List' });
+    const tool = await until(
+      () =>
+        events
+          .flatMap((event) =>
+            event.event === 'session.output' && event.data.part.kind === 'step' && event.data.part.tool
+              ? [event.data.part.tool]
+              : [],
+          )
+          .at(-1),
+      (found) => found?.status === 'completed',
+    );
+    expect(tool).toMatchObject({ kind: 'command', command: 'ls', output: 'a.ts\nb.ts', exit_code: 0 });
+    hold.open();
+    await until(() => events.some((event) => event.event === 'session.finished'), Boolean);
+    close();
   });
 
   it('streams parts, resending a growing part whole, and serves the in-flight message after a reload', async () => {
@@ -222,6 +272,7 @@ describe('runs', () => {
       state: 'idle',
       error_code: null,
       started_by: 'operator',
+      outcome: 'done',
     });
     close();
   });
@@ -315,6 +366,33 @@ describe('runs', () => {
     expect(all.body.data.map((session: { id: string }) => session.id)).toEqual([review, newer, older]);
     const repo = await api(daemon).get('/sessions?kind=repo&q=webhook');
     expect(repo.body.data.map((session: { id: string }) => session.id)).toEqual([older]);
+  });
+});
+
+describe('searching messages', () => {
+  it("finds the Sessions whose messages hold a query, the operator's own message first, archived ones left out", async () => {
+    const daemon = await start();
+    const asked = daemon.createSession();
+    daemon.sdk.script({ text: 'The Webhook Retry loop backs off twice.' });
+    await converse(daemon, asked, 'Why does the webhook retry loop spin?');
+    const answered = daemon.createSession();
+    daemon.sdk.script({ text: 'I traced it to the webhook retry budget.' });
+    await converse(daemon, answered, 'Look at the payment logs');
+    const archived = daemon.createSession();
+    daemon.sdk.script({ text: 'Done.' });
+    await converse(daemon, archived, 'webhook retry once more');
+    await api(daemon).post(`/sessions/${archived}/archive`, {});
+
+    const found = await api(daemon).get('/message-search?q=WEBHOOK%20retry');
+    expect(found.status).toBe(200);
+    const matches = found.body.data.matches as { session_id: string; source: string; snippet: string }[];
+    expect(matches.map((match) => match.session_id).sort()).toEqual([asked, answered].sort());
+    expect(matches.find((match) => match.session_id === asked)).toMatchObject({
+      source: 'user',
+      snippet: 'Why does the webhook retry loop spin?',
+    });
+    expect(matches.find((match) => match.session_id === answered)?.source).toBe('agent');
+    expect((await api(daemon).get('/message-search?q=zz')).body.error.code).toBe('validation_failed');
   });
 });
 
@@ -479,8 +557,9 @@ describe('editing the last message', () => {
       role: message.role,
       text: message.parts.map((part) => part.text ?? '').join(''),
     }));
-  const edit = (daemon: AgentDaemon, id: string, messageId: string, text: string) =>
-    api(daemon).post(`/sessions/${id}/messages/${messageId}/edit`, { text });
+  // The fixture's folder is no git repository: its turns have no checkpoint, so an edit leaves the files.
+  const edit = (daemon: AgentDaemon, id: string, messageId: string, text: string, restoreFiles = false) =>
+    api(daemon).post(`/sessions/${id}/messages/${messageId}/edit`, { text, restore_files: restoreFiles });
   const settled = (daemon: AgentDaemon, id: string) =>
     until(
       async () => (await api(daemon).get(`/sessions/${id}`)).body.data.state,
@@ -488,7 +567,7 @@ describe('editing the last message', () => {
       'the run to end',
     );
 
-  it('puts the files back, drops the old turn and runs the new text from just before it', async () => {
+  it('rewinds the conversation to just before the prompt and runs the new text from there', async () => {
     const daemon = await start();
     const id = daemon.createSession();
     await converse(daemon, id, 'first');
@@ -498,26 +577,10 @@ describe('editing the last message', () => {
     const last = before.filter((message) => message.role === 'user').at(-1);
     const sdkSessionId = daemon.sdk.calls[1]?.sessionId;
 
-    daemon.sdk.rewindResult = {
-      canRewind: true,
-      filesChanged: [path.join(await realpath(WORKING_DIR), 'src/a.ts')],
-      insertions: 2,
-      deletions: 1,
-    };
     daemon.sdk.script({ text: 'Did the edited thing.' });
     const edited = await edit(daemon, id, last?.id ?? '', 'second, edited');
     expect(edited.status).toBe(202);
-    expect(edited.body.data).toEqual({
-      message_id: expect.any(String),
-      reverted: { files: ['src/a.ts'], insertions: 2, deletions: 1 },
-      revert_error: null,
-    });
-    expect(daemon.sdk.rewinds).toEqual([
-      {
-        userMessageId: last?.id,
-        options: expect.objectContaining({ resume: sdkSessionId, enableFileCheckpointing: true }),
-      },
-    ]);
+    expect(edited.body.data).toEqual({ message_id: expect.any(String), reverted: null, unrestored: [] });
     expect(await settled(daemon, id)).toBe('idle');
 
     expect((await said(daemon, id)).map(({ role, text }) => ({ role, text }))).toEqual([
@@ -526,25 +589,24 @@ describe('editing the last message', () => {
       { role: 'user', text: 'second, edited' },
       { role: 'agent', text: 'Did the edited thing.' },
     ]);
-    expect(daemon.sdk.calls[2]?.options).toMatchObject({
-      resume: sdkSessionId,
-      resumeSessionAt: before[1]?.id,
-      enableFileCheckpointing: true,
-    });
+    // The run goes on from a copy of the transcript cut just before the edited prompt.
+    expect(daemon.sdk.calls[2]?.options.resume).toEqual(expect.any(String));
+    expect(daemon.sdk.calls[2]?.options.resume).not.toBe(sdkSessionId);
+    expect(daemon.sdk.calls[2]?.options.resumeSessionAt).toBeUndefined();
   });
 
-  it('still runs the new text when the files cannot go back, and says why', async () => {
+  it('refuses Revert files too with no checkpoint before the prompt, and changes nothing', async () => {
     const daemon = await start();
     const id = daemon.createSession();
     await converse(daemon, id, 'only');
     const [first] = await said(daemon, id);
 
-    daemon.sdk.rewindResult = { canRewind: false, error: 'No file checkpoint found for this message.' };
-    const edited = await edit(daemon, id, first?.id ?? '', 'only, edited');
-    expect(edited.body.data).toMatchObject({
-      reverted: null,
-      revert_error: 'No file checkpoint found for this message.',
-    });
+    const refused = await edit(daemon, id, first?.id ?? '', 'only, edited', true);
+    expect([refused.status, refused.body.error.code]).toEqual([409, 'invalid_state']);
+    expect(daemon.sdk.calls).toHaveLength(1);
+    expect((await said(daemon, id)).map(({ text }) => text)).toEqual(['only', 'Done.']);
+
+    expect((await edit(daemon, id, first?.id ?? '', 'only, edited')).status).toBe(202);
     await settled(daemon, id);
     // The first message has nothing before it, so the conversation starts over.
     expect(daemon.sdk.calls[1]?.options.resume).toBeUndefined();
@@ -568,7 +630,6 @@ describe('editing the last message', () => {
     expect(busy.body.error.code).toBe('session_busy');
     hold.open();
     await settled(daemon, id);
-    expect(daemon.sdk.rewinds).toEqual([]);
   });
 
   it('runs the edited text with the files it lists, as a send does', async () => {
@@ -610,18 +671,22 @@ describe('deleting the last prompt', () => {
     }));
   const lastPrompt = async (daemon: AgentDaemon, id: string) =>
     (await said(daemon, id)).findLast((message) => message.role === 'user')?.id ?? '';
+  // The fixture's folder is no git repository: a delete leaves the files.
   const remove = (daemon: AgentDaemon, id: string, messageId: string) =>
-    api(daemon).delete(`/sessions/${id}/messages/${messageId}`);
+    api(daemon).delete(`/sessions/${id}/messages/${messageId}?restore_files=false`);
   const sdkSessionOf = (daemon: AgentDaemon, id: string) => daemon.app.get(SessionsService).get(id).sdkSessionId;
 
-  it('puts the files back, cuts the prompt and its reply, starts no run, and the next message goes on from before it', async () => {
+  it('cuts the prompt and its reply, starts no run, and the next message goes on from before it', async () => {
     const daemon = await start();
     const id = daemon.createSession();
     await converse(daemon, id, 'first');
     await converse(daemon, id, 'second');
     // An edit leaves the old prompt in the file on a branch of its own; the cut must not bring it back.
     daemon.sdk.script({ text: 'Changed src/a.ts.' });
-    await api(daemon).post(`/sessions/${id}/messages/${await lastPrompt(daemon, id)}/edit`, { text: 'second, edited' });
+    await api(daemon).post(`/sessions/${id}/messages/${await lastPrompt(daemon, id)}/edit`, {
+      text: 'second, edited',
+      restore_files: false,
+    });
     await until(
       async () => (await api(daemon).get(`/sessions/${id}`)).body.data.state,
       (state) => state === 'idle',
@@ -629,24 +694,11 @@ describe('deleting the last prompt', () => {
     );
     const prompt = await lastPrompt(daemon, id);
     const source = sdkSessionOf(daemon, id);
-    daemon.sdk.rewindResult = {
-      canRewind: true,
-      filesChanged: [path.join(await realpath(WORKING_DIR), 'src/a.ts')],
-      insertions: 2,
-      deletions: 1,
-    };
     const runs = daemon.sdk.calls.length;
 
     const deleted = await remove(daemon, id, prompt);
     expect(deleted.status).toBe(200);
-    expect(deleted.body.data).toEqual({
-      reverted: { files: ['src/a.ts'], insertions: 2, deletions: 1 },
-      revert_error: null,
-    });
-    expect(daemon.sdk.rewinds.at(-1)).toEqual({
-      userMessageId: prompt,
-      options: expect.objectContaining({ resume: source, enableFileCheckpointing: true }),
-    });
+    expect(deleted.body.data).toEqual({ reverted: null, unrestored: [] });
     expect(daemon.sdk.calls).toHaveLength(runs);
     expect((await said(daemon, id)).map(({ role, text }) => ({ role, text }))).toEqual([
       { role: 'user', text: 'first' },
@@ -686,7 +738,7 @@ describe('deleting the last prompt', () => {
       (state) => state === 'working',
       'the run to start',
     );
-    await api(daemon).put(`/sessions/${id}/queue`, { text: 'then this' });
+    await api(daemon).post(`/sessions/${id}/queue`, { text: 'then this' });
     await api(daemon).post(`/sessions/${id}/stop`);
     const runOf = async () =>
       (await api(daemon).get('/agent-runs')).body.data.find(
@@ -699,7 +751,7 @@ describe('deleting the last prompt', () => {
     expect(await runOf()).toBeUndefined();
     expect((await api(daemon).get(`/sessions/${id}`)).body.data).toMatchObject({
       state: 'idle',
-      queued_message: null,
+      queued_messages: [],
       subagents: [],
     });
   });
@@ -730,7 +782,6 @@ describe('deleting the last prompt', () => {
       (state) => state === 'idle',
       'the run to end',
     );
-    expect(daemon.sdk.rewinds).toEqual([]);
     expect((await said(daemon, id)).filter(({ role }) => role === 'user').map(({ text }) => text)).toEqual([
       'first',
       'second',
@@ -802,6 +853,7 @@ describe('stopping a run', () => {
     const daemon = await start();
     const id = daemon.createSession();
     await converse(daemon, id, 'first');
+    const { events, close } = await listen(daemon);
     daemon.sdk.script({ wait: gate().promise });
     const runtime = daemon.app.get(AgentRuntime);
     // A resumed run looks for its transcript before it queries; Stop lands in between.
@@ -809,6 +861,13 @@ describe('stopping a run', () => {
     runtime.stop(id);
     await stateOf(daemon, id, 'idle');
     expect(daemon.sdk.calls).toHaveLength(1);
+    // A stopped run ends `done` for the job that waits on it; its outcome keeps notifications quiet.
+    await until(() => events.some((event) => event.event === 'session.finished'), Boolean);
+    expect(events.find((event) => event.event === 'session.finished')?.data).toMatchObject({
+      status: 'done',
+      outcome: 'stopped',
+    });
+    close();
   });
 
   it('is refused with invalid_state when no run is going', async () => {
@@ -1029,6 +1088,12 @@ describe('the Running tray', () => {
     daemon.sdk.script({ wait: gate().promise });
     await api(daemon).post(`/sessions/${paused}/messages`, { text: 'work' });
     await stateOf(daemon, paused, 'working');
+    // Paused once the agent took the scripted wait, so the next run gets its own script.
+    await until(
+      async () => daemon.sdk.calls.length,
+      (calls) => calls > 0,
+      'the agent to get the prompt',
+    );
     expect((await api(daemon).post(`/sessions/${paused}/pause`, {})).status).toBe(204);
     await stateOf(daemon, paused, 'idle');
 
@@ -1078,7 +1143,7 @@ describe('the Running tray', () => {
       (runs) => runs[0]?.subagents.length === 1,
       'the subagent',
     );
-    await switchingOff(first);
+    await api(first).patch('/settings', { continue_after_restart: false });
     await running.pop()?.stop();
 
     const again = await start({ dataDir });
@@ -1244,137 +1309,267 @@ describe('the Agent runs page', () => {
     expect((await api(daemon).get('/agent-runs/usage')).body.data).toEqual({ cost_usd: 0.75, tokens: 3000, runs: 2 });
   });
 
-  describe('queued messages', () => {
-    const queued = async (daemon: AgentDaemon, id: string) =>
-      (await api(daemon).get(`/sessions/${id}`)).body.data.queued_message;
+  describe('follow-ups: Queue and Steer', () => {
+    const queued = async (daemon: AgentDaemon, id: string): Promise<string[]> =>
+      (await api(daemon).get(`/sessions/${id}`)).body.data.queued_messages.map((one: { text: string }) => one.text);
+    const idOf = async (daemon: AgentDaemon, id: string, text: string): Promise<string> =>
+      (await api(daemon).get(`/sessions/${id}`)).body.data.queued_messages.find(
+        (one: { text: string }) => one.text === text,
+      ).id;
+    const prompts = (daemon: AgentDaemon) => daemon.sdk.calls.map((call) => call.prompt);
+    const drained = (daemon: AgentDaemon, id: string) =>
+      until(
+        async () => (await api(daemon).get(`/sessions/${id}`)).body.data,
+        (session) => session.state === 'idle' && session.queued_messages.length === 0,
+        'the queue to run out',
+      );
+    /**
+     * Starts a run on `first` that waits on `hold`, then plays `after`. It returns once the agent has the prompt: the
+     * run is `working` from before its Turn checkpoint, and a stop then would end it before the agent got `first`.
+     */
+    const runningWith = async (daemon: AgentDaemon, id: string, hold: Promise<void>, ...after: Step[]) => {
+      daemon.sdk.script({ wait: hold }, ...after);
+      const before = daemon.sdk.calls.length;
+      await api(daemon).post(`/sessions/${id}/messages`, { text: 'first' });
+      await stateOf(daemon, id, 'working');
+      await until(
+        async () => daemon.sdk.calls.length,
+        (calls) => calls > before,
+        'the agent to get the prompt',
+      );
+    };
 
-    it('sends the queued message when the run ends', async () => {
+    it('queues any number of messages in order, and the oldest goes out each time a run ends done', async () => {
+      const daemon = await start();
+      const id = daemon.createSession();
+      const hold = gate();
+      await runningWith(daemon, id, hold.promise);
+      const two = await api(daemon).post(`/sessions/${id}/queue`, { text: 'two' });
+      expect(two.body.data).toEqual({ steered: false, queued: true, id: expect.any(String), note: null });
+      for (const text of ['three', 'four', 'five']) await api(daemon).post(`/sessions/${id}/queue`, { text });
+      expect(await queued(daemon, id)).toEqual(['two', 'three', 'four', 'five']);
+
+      hold.open();
+      await drained(daemon, id);
+      expect(prompts(daemon)).toEqual(['first', 'two', 'three', 'four', 'five']);
+    });
+
+    it('starts the message at once when no run goes and nothing is queued', async () => {
+      const daemon = await start();
+      const id = daemon.createSession();
+      const sent = await api(daemon).post(`/sessions/${id}/queue`, { text: 'nothing runs' });
+      expect(sent.body.data).toEqual({ steered: false, queued: false, id: null, note: null });
+      await stateOf(daemon, id, 'idle');
+      expect(prompts(daemon)).toEqual(['nothing runs']);
+    });
+
+    it('holds the whole queue after Stop, until Resume starts the oldest and the rest follow', async () => {
+      const daemon = await start();
+      const id = daemon.createSession();
+      await runningWith(daemon, id, gate().promise);
+      for (const text of ['a', 'b']) await api(daemon).post(`/sessions/${id}/queue`, { text });
+      await api(daemon).post(`/sessions/${id}/stop`, {});
+      await stateOf(daemon, id, 'idle');
+      expect(prompts(daemon)).toEqual(['first']);
+      expect(await queued(daemon, id)).toEqual(['a', 'b']);
+
+      expect((await api(daemon).post(`/sessions/${id}/queue/resume`, {})).status).toBe(204);
+      await drained(daemon, id);
+      expect(prompts(daemon)).toEqual(['first', 'a', 'b']);
+    });
+
+    it('releases a held queue on a new message: it joins the end and the oldest starts', async () => {
+      const daemon = await start();
+      const id = daemon.createSession();
+      await runningWith(daemon, id, gate().promise);
+      await api(daemon).post(`/sessions/${id}/queue`, { text: 'held' });
+      await api(daemon).post(`/sessions/${id}/stop`, {});
+      await stateOf(daemon, id, 'idle');
+
+      const added = await api(daemon).post(`/sessions/${id}/queue`, { text: 'new' });
+      expect(added.body.data).toMatchObject({ steered: false, queued: true });
+      await drained(daemon, id);
+      expect(prompts(daemon)).toEqual(['first', 'held', 'new']);
+    });
+
+    it('Send now starts a held message, and the rest of the queue follows it', async () => {
+      const daemon = await start();
+      const id = daemon.createSession();
+      await runningWith(daemon, id, gate().promise);
+      for (const text of ['a', 'b']) await api(daemon).post(`/sessions/${id}/queue`, { text });
+      await api(daemon).post(`/sessions/${id}/stop`, {});
+      await stateOf(daemon, id, 'idle');
+
+      const sent = await api(daemon).post(`/sessions/${id}/queue/${await idOf(daemon, id, 'b')}/send`, {});
+      expect(sent.body.data).toEqual({ steered: false, queued: false, id: null, note: null });
+      await drained(daemon, id);
+      expect(prompts(daemon)).toEqual(['first', 'b', 'a']);
+    });
+
+    it('moves a queued message before another or to the end, and the run takes them in the new order', async () => {
+      const daemon = await start();
+      const id = daemon.createSession();
+      const hold = gate();
+      await runningWith(daemon, id, hold.promise);
+      for (const text of ['a', 'b', 'c']) await api(daemon).post(`/sessions/${id}/queue`, { text });
+      const a = await idOf(daemon, id, 'a');
+      const c = await idOf(daemon, id, 'c');
+
+      expect((await api(daemon).post(`/sessions/${id}/queue/${c}/move`, { before_id: a })).status).toBe(204);
+      expect(await queued(daemon, id)).toEqual(['c', 'a', 'b']);
+      expect((await api(daemon).post(`/sessions/${id}/queue/${c}/move`, { before_id: null })).status).toBe(204);
+      expect(await queued(daemon, id)).toEqual(['a', 'b', 'c']);
+      expect((await api(daemon).post(`/sessions/${id}/queue/no-such/move`, { before_id: null })).status).toBe(404);
+      expect((await api(daemon).post(`/sessions/${id}/queue/${a}/move`, { before_id: 'no-such' })).status).toBe(404);
+
+      hold.open();
+      await drained(daemon, id);
+      expect(prompts(daemon)).toEqual(['first', 'a', 'b', 'c']);
+    });
+
+    it('edits a message in its place, removes one without sending it, and answers 404 once one has left', async () => {
+      const daemon = await start();
+      const id = daemon.createSession();
+      const hold = gate();
+      await runningWith(daemon, id, hold.promise);
+      for (const text of ['x', 'y', 'z']) await api(daemon).post(`/sessions/${id}/queue`, { text });
+      const y = await idOf(daemon, id, 'y');
+      const z = await idOf(daemon, id, 'z');
+
+      const edited = await api(daemon).patch(`/sessions/${id}/queue/${y}`, { text: 'y, edited' });
+      expect(edited.body.data).toMatchObject({ id: y, text: 'y, edited' });
+      expect((await api(daemon).delete(`/sessions/${id}/queue/${z}`)).status).toBe(204);
+      expect((await api(daemon).delete(`/sessions/${id}/queue/${z}`)).status).toBe(204);
+      expect(await queued(daemon, id)).toEqual(['x', 'y, edited']);
+      expect((await api(daemon).patch(`/sessions/${id}/queue/${z}`, { text: 'back' })).status).toBe(404);
+      expect((await api(daemon).post(`/sessions/${id}/queue/${z}/send`, {})).status).toBe(404);
+      expect((await api(daemon).patch(`/sessions/${id}/queue/${y}`, { text: '  ' })).status).toBe(400);
+
+      hold.open();
+      await drained(daemon, id);
+      expect(prompts(daemon)).toEqual(['first', 'x', 'y, edited']);
+    });
+
+    it('steers into the running Claude Code turn: the agent reads it at its next step, and the turn shows it', async () => {
+      const daemon = await start();
+      const id = daemon.createSession();
+      const hold = gate();
+      await runningWith(daemon, id, hold.promise, { text: 'Skipped it.' });
+
+      const steer = await api(daemon).post(`/sessions/${id}/steer`, { text: 'skip the migration' });
+      expect(steer.body.data).toEqual({ steered: true, queued: false, id: null, note: null });
+      const live = (await api(daemon).get(`/sessions/${id}/messages`)).body.data;
+      expect(live.at(-1).parts).toContainEqual({ kind: 'steer', text: 'skip the migration' });
+      expect(live.filter((one: { role: string }) => one.role === 'user')).toHaveLength(1);
+
+      hold.open();
+      await stateOf(daemon, id, 'idle');
+      expect(daemon.sdk.steers).toEqual(['skip the migration']);
+      expect(prompts(daemon)).toEqual(['first']);
+      const messages = (await api(daemon).get(`/sessions/${id}/messages`)).body.data as {
+        role: string;
+        parts: object[];
+      }[];
+      expect(messages.map((one) => one.role)).toEqual(['user', 'agent']);
+      expect(messages[1]?.parts).toEqual([
+        { kind: 'steer', text: 'skip the migration' },
+        { kind: 'text', text: 'Noted.' },
+        { kind: 'text', text: 'Skipped it.' },
+      ]);
+    });
+
+    it('takes a steer sent while the run starts into its turn once the turn opens', async () => {
       const daemon = await start();
       const id = daemon.createSession();
       const hold = gate();
       daemon.sdk.script({ wait: hold.promise });
       await api(daemon).post(`/sessions/${id}/messages`, { text: 'first' });
-      await stateOf(daemon, id, 'working');
-      expect((await api(daemon).put(`/sessions/${id}/queue`, { text: 'then this' })).body.data).toEqual({
+      const steer = await api(daemon).post(`/sessions/${id}/steer`, { text: 'early' });
+      expect(steer.body.data).toEqual({ steered: true, queued: false, id: null, note: null });
+
+      hold.open();
+      await stateOf(daemon, id, 'idle');
+      expect(daemon.sdk.steers).toEqual(['early']);
+      expect(prompts(daemon)).toEqual(['first']);
+      expect(await queued(daemon, id)).toEqual([]);
+    });
+
+    it('Send now steers a queued message into the running turn', async () => {
+      const daemon = await start();
+      const id = daemon.createSession();
+      const hold = gate();
+      await runningWith(daemon, id, hold.promise);
+      for (const text of ['now please', 'later']) await api(daemon).post(`/sessions/${id}/queue`, { text });
+
+      const sent = await api(daemon).post(`/sessions/${id}/queue/${await idOf(daemon, id, 'now please')}/send`, {});
+      expect(sent.body.data).toMatchObject({ steered: true });
+      expect(await queued(daemon, id)).toEqual(['later']);
+      hold.open();
+      await drained(daemon, id);
+      expect(daemon.sdk.steers).toEqual(['now please']);
+      expect(prompts(daemon)).toEqual(['first', 'later']);
+    });
+
+    it('queues a steer that is a command, or that comes while an Approval waits, and says why', async () => {
+      const daemon = await start();
+      const id = daemon.createSession();
+      await runningWith(daemon, id, gate().promise);
+      const command = await api(daemon).post(`/sessions/${id}/steer`, { text: '/compact' });
+      expect(command.body.data).toMatchObject({
+        steered: false,
         queued: true,
+        note: expect.stringContaining('Commands'),
       });
-      expect(await queued(daemon, id)).toBe('then this');
 
-      hold.open();
-      await until(
-        () => daemon.sdk.calls.length,
-        (count) => count === 2,
-        'the queued run',
-      );
-      expect(daemon.sdk.calls[1]?.prompt).toBe('then this');
-      await stateOf(daemon, id, 'idle');
-      expect(await queued(daemon, id)).toBeNull();
-    });
-
-    it('holds the message when the operator stops the run, until Send now', async () => {
-      const daemon = await start();
-      const id = daemon.createSession();
-      daemon.sdk.script({ wait: gate().promise });
-      await api(daemon).post(`/sessions/${id}/messages`, { text: 'first' });
-      await stateOf(daemon, id, 'working');
-      await api(daemon).put(`/sessions/${id}/queue`, { text: 'held text' });
-      await api(daemon).post(`/sessions/${id}/stop`, {});
-      await stateOf(daemon, id, 'idle');
-      expect(daemon.sdk.calls).toHaveLength(1);
-      expect(await queued(daemon, id)).toBe('held text');
-
-      expect((await api(daemon).post(`/sessions/${id}/queue/send`, {})).status).toBe(204);
-      await until(
-        () => daemon.sdk.calls.length,
-        (count) => count === 2,
-        'the sent run',
-      );
-      expect(daemon.sdk.calls[1]?.prompt).toBe('held text');
-      await stateOf(daemon, id, 'idle');
-      expect(await queued(daemon, id)).toBeNull();
-    });
-
-    it('stops a run going and sends the message when Send now comes while it runs', async () => {
-      const daemon = await start();
-      const id = daemon.createSession();
-      daemon.sdk.script({ wait: gate().promise });
-      await api(daemon).post(`/sessions/${id}/messages`, { text: 'first' });
-      await stateOf(daemon, id, 'working');
-      await api(daemon).put(`/sessions/${id}/queue`, { text: 'now please' });
-      await api(daemon).post(`/sessions/${id}/queue/send`, {});
-      await until(
-        () => daemon.sdk.calls.length,
-        (count) => count === 2,
-        'the sent run',
-      );
-      expect(daemon.sdk.calls[1]?.prompt).toBe('now please');
-      await stateOf(daemon, id, 'idle');
-    });
-
-    it('takes the message back, and sends at once when no run goes', async () => {
-      const daemon = await start();
-      const id = daemon.createSession();
-      daemon.sdk.script({ wait: gate().promise });
-      await api(daemon).post(`/sessions/${id}/messages`, { text: 'first' });
-      await stateOf(daemon, id, 'working');
-      await api(daemon).put(`/sessions/${id}/queue`, { text: 'never mind' });
-      expect((await api(daemon).delete(`/sessions/${id}/queue`)).status).toBe(204);
-      expect(await queued(daemon, id)).toBeNull();
-      await api(daemon).post(`/sessions/${id}/stop`, {});
-      await stateOf(daemon, id, 'idle');
-
-      expect((await api(daemon).put(`/sessions/${id}/queue`, { text: 'nothing runs' })).body.data).toEqual({
-        queued: false,
+      const approving = daemon.createSession({ access_mode: AccessMode.Supervised });
+      daemon.sdk.script({ tool: 'Bash', input: { command: 'rm -rf build' } });
+      await api(daemon).post(`/sessions/${approving}/messages`, { text: 'clean' });
+      await stateOf(daemon, approving, 'waiting_approval');
+      const waiting = await api(daemon).post(`/sessions/${approving}/steer`, { text: 'go on' });
+      expect(waiting.body.data).toMatchObject({
+        steered: false,
+        queued: true,
+        note: expect.stringContaining('Approval'),
       });
-      await until(
-        () => daemon.sdk.calls.at(-1)?.prompt,
-        (prompt) => prompt === 'nothing runs',
-        'the message to start',
-      );
-      expect((await api(daemon).post(`/sessions/${id}/queue/send`, {})).body.error.code).toBe('invalid_state');
+      expect(await queued(daemon, approving)).toEqual(['go on']);
+      expect(daemon.sdk.steers).toEqual([]);
     });
 
-    it('never sends a deleted message when the run ends, and deleting twice or with nothing queued is fine', async () => {
+    it('puts a steer the agent had not read back at the front of the queue when the run stops', async () => {
       const daemon = await start();
       const id = daemon.createSession();
-      const hold = gate();
-      daemon.sdk.script({ wait: hold.promise });
-      await api(daemon).post(`/sessions/${id}/messages`, { text: 'first' });
-      await stateOf(daemon, id, 'working');
-      await api(daemon).put(`/sessions/${id}/queue`, { text: 'delete me' });
-      expect(await queued(daemon, id)).toBe('delete me');
+      await runningWith(daemon, id, gate().promise);
+      await api(daemon).post(`/sessions/${id}/queue`, { text: 'later' });
+      expect((await api(daemon).post(`/sessions/${id}/steer`, { text: 'unread' })).body.data.steered).toBe(true);
 
-      expect((await api(daemon).delete(`/sessions/${id}/queue`)).status).toBe(204);
-      expect((await api(daemon).delete(`/sessions/${id}/queue`)).status).toBe(204);
-      expect(await queued(daemon, id)).toBeNull();
-
-      hold.open();
-      await stateOf(daemon, id, 'idle');
-      // The run ended with nothing queued: no second run started.
-      expect(daemon.sdk.calls).toHaveLength(1);
-      expect(await queued(daemon, id)).toBeNull();
-    });
-
-    it('drops a message held after Stop, so Send now has nothing to send', async () => {
-      const daemon = await start();
-      const id = daemon.createSession();
-      daemon.sdk.script({ wait: gate().promise });
-      await api(daemon).post(`/sessions/${id}/messages`, { text: 'first' });
-      await stateOf(daemon, id, 'working');
-      await api(daemon).put(`/sessions/${id}/queue`, { text: 'held then dropped' });
       await api(daemon).post(`/sessions/${id}/stop`, {});
       await stateOf(daemon, id, 'idle');
-      expect(await queued(daemon, id)).toBe('held then dropped');
-
-      expect((await api(daemon).delete(`/sessions/${id}/queue`)).status).toBe(204);
-      expect(await queued(daemon, id)).toBeNull();
-      expect((await api(daemon).post(`/sessions/${id}/queue/send`, {})).body.error.code).toBe('invalid_state');
-      expect(daemon.sdk.calls).toHaveLength(1);
+      expect(await queued(daemon, id)).toEqual(['unread', 'later']);
+      expect(daemon.sdk.steers).toEqual([]);
+      expect(prompts(daemon)).toEqual(['first']);
     });
 
-    it('answers 404 for a Session that is not there', async () => {
+    it('keeps the queue through a daemon restart, held', async () => {
+      const first = await start();
+      const id = first.createSession();
+      await runningWith(first, id, gate().promise);
+      await api(first).post(`/sessions/${id}/queue`, { text: 'kept' });
+      await switchingOff(first);
+      await running.pop()?.stop();
+
+      const again = await start({ dataDir: first.dataDir });
+      expect(await queued(again, id)).toEqual(['kept']);
+      expect(again.sdk.calls).toHaveLength(0);
+    });
+
+    it('takes no follow-ups for a Session that takes no messages, and answers 404 for one not there', async () => {
       const daemon = await start();
-      expect((await api(daemon).delete('/sessions/no-such-session/queue')).status).toBe(404);
+      const id = daemon.createSession({ kind: SessionKind.PrReview });
+      for (const route of ['queue', 'steer']) {
+        const sent = await api(daemon).post(`/sessions/${id}/${route}`, { text: 'hello' });
+        expect(sent.body.error.code).toBe('invalid_state');
+      }
+      expect((await api(daemon).delete('/sessions/no-such-session/queue/x')).status).toBe(404);
     });
   });
 

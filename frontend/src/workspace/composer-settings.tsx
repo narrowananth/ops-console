@@ -1,12 +1,31 @@
-import { AccessMode, AGENT_NAME, type Agent, agentOf, Effort, type Model, type Session } from '@ops-console/shared';
+import {
+  AccessMode,
+  AGENT_NAME,
+  type Agent,
+  agentOf,
+  Effort,
+  type Harness,
+  InteractionMode,
+  MODEL_PICKER_JUMP_COMMANDS,
+  type Model,
+  PLAN_MODE_UNAVAILABLE,
+  type Session,
+  SessionState,
+} from '@ops-console/shared';
 import { type KeyboardEvent, type ReactElement, useEffect, useRef, useState } from 'react';
 import { ACCESS_MODES, AGENTS, EFFORTS, MODELS, type ModelOption, useModelOptions } from '../agents/options';
 import { AGENT_BRAND } from '../components/ui/brand-icon';
 import { BRANDS, type Brand } from '../components/ui/brands';
 import { LockIcon, PencilIcon, ShieldOffIcon, SparkleIcon } from '../components/ui/icons';
 import { item } from '../components/ui/item';
+import { MODEL_PICKER_ATTR, useCommand, useShortcutLabel } from '../keybindings/commands';
 import { modelFullName, modelShortName } from '../lib/model-names';
 import { useAgentSettings, useUpdateSession } from '../lib/queries';
+import { toggleModel } from './model-selection';
+
+/** Several picked models on the pill: two by name, the rest counted (t3code). */
+const severalLabel = (names: string[]) =>
+  names.length > 2 ? `${names.slice(0, 2).join(', ')}, ${names.length - 2} more` : names.join(', ');
 
 /** Access modes in order of trust: what each one's button shows. */
 const MODE_ICON: Record<AccessMode, () => ReactElement> = {
@@ -56,10 +75,76 @@ const DefaultTag = () => (
 /**
  * The composer's one settings pill, `Sonnet 5.5 High`, and the popover it opens: a rail of the agents that can run
  * Sessions and have a signed-in account (a model of another agent moves the Session there from its next run), the chosen agent's
- * models with a search, the efforts the Session's model takes as Reasoning, and the Access mode behind a footer chip. A change applies from the Session's next run. The popover
+ * models with a search, the efforts the Session's model takes as Reasoning, and in the footer the Plan switch beside the
+ * Access mode chip. Plan is off, with the reason, on an agent with no plan mode. A change applies from the Session's next run. The popover
  * sits over the composer box, the nearest positioned ancestor, so it never runs wider than the Session column.
  */
-export function ComposerSettings({ session }: { session: Session }) {
+/**
+ * Runs on: the agent program the Session's runs go through, among those that can carry its agent through the Console
+ * relay. Staying keeps the conversation whole; moving between programs hands it over (relay-shared-accounts).
+ */
+function RunsOn({ session, onPick }: { session: Session; onPick: (harness: Harness) => void }) {
+  const group = useRef<HTMLDivElement>(null);
+  const busy = session.state !== SessionState.Idle && session.state !== SessionState.Failed;
+  const tip = busy
+    ? 'Applies after this run.'
+    : 'Moving between programs hands the conversation over; staying keeps it whole.';
+  if (session.harnesses.length < 2) {
+    return (
+      <div className="flex items-center justify-between gap-2 px-1 text-xs" title={tip}>
+        <span className="font-semibold text-neutral-700">Runs on</span>
+        <span className="text-text">{AGENT_NAME[session.harness]}</span>
+      </div>
+    );
+  }
+  return (
+    <div className="flex items-center justify-between gap-2 px-1">
+      <span className="text-xs font-semibold text-neutral-700">Runs on</span>
+      <div
+        ref={group}
+        role="radiogroup"
+        aria-label="Runs on"
+        title={tip}
+        onKeyDown={(event) => walk(event, group.current)}
+        className="flex gap-0.5 rounded-lg bg-neutral-200 p-0.5"
+      >
+        {session.harnesses.map((one) => {
+          const selected = one === session.harness;
+          return (
+            // biome-ignore lint/a11y/useSemanticElements: the radio is a styled button, as the segmented rows are
+            <button
+              key={one}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              disabled={busy}
+              onClick={() => {
+                if (!selected) onPick(one);
+              }}
+              className={`cursor-pointer rounded-md border-0 px-2 py-1 text-xs outline-none transition-colors focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-60 ${
+                selected ? 'bg-card text-text shadow-sm' : 'bg-transparent text-neutral-700 hover:text-text'
+              }`}
+            >
+              {AGENT_NAME[one]}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+export function ComposerSettings({
+  session,
+  several,
+}: {
+  session: Session;
+  /**
+   * The models a new Repo Session's first message goes to when Shift picked more than one (t3code's multiple-model
+   * send); left out where one model is all a message can go to.
+   */
+  several?: { selected: string[] | null; onChange: (next: string[] | null) => void };
+}) {
   const update = useUpdateSession(session.id);
   const defaults = useAgentSettings().data?.data.session_defaults;
   const [open, setOpen] = useState(false);
@@ -88,6 +173,11 @@ export function ComposerSettings({ session }: { session: Session }) {
   const mine = offered.filter((one) => one.agent === shown && !one.disabled);
   const matching = needle ? mine.filter((one) => one.label.toLowerCase().includes(needle)) : mine;
   const ModeIcon = MODE_ICON[session.access_mode];
+  const planning = session.interaction_mode === InteractionMode.Plan;
+  const noPlan = session.supports.plan
+    ? null
+    : (PLAN_MODE_UNAVAILABLE[current] ??
+      `${AGENT_NAME[current]} runs on ${AGENT_NAME[session.harness]} through the Console relay, which offers no plan mode for it.`);
 
   useEffect(() => {
     if (!open) return;
@@ -100,14 +190,63 @@ export function ComposerSettings({ session }: { session: Session }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [open]);
 
+  // The part of the open popover a shortcut asked for: the search, the Reasoning row or the Access row.
+  const [focusOn, setFocusOn] = useState<'search' | 'reasoning' | 'access' | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when a shortcut asks, once the popover is drawn
+  useEffect(() => {
+    if (!open || focusOn === null) return;
+    const group = focusOn === 'reasoning' ? reasoning.current : focusOn === 'access' ? modes.current : null;
+    if (group) (group.querySelector<HTMLElement>('[aria-checked="true"]') ?? group.querySelector('button'))?.focus();
+    else search.current?.focus();
+    setFocusOn(null);
+  }, [open, focusOn, accessOpen]);
+  const openAt = (part: 'search' | 'reasoning' | 'access') => {
+    setQuery('');
+    if (part === 'access') setAccessOpen(true);
+    setOpen(true);
+    setFocusOn(part);
+  };
+  const pickerKey = useShortcutLabel('modelPicker.toggle');
+  useCommand('modelPicker.toggle', () => {
+    if (open) {
+      setOpen(false);
+      trigger.current?.focus();
+    } else openAt('search');
+  });
+  useCommand('composer.effort', () => openAt('reasoning'));
+  useCommand('composer.mode', () => openAt('access'));
+  // A step along the model's efforts, without opening the picker (t3code `composer.increaseEffort`).
+  const stepEffort = (step: 1 | -1) => {
+    const at = efforts.findIndex((one) => one.value === session.effort);
+    const next = efforts[at + step];
+    if (at < 0 || !next) return;
+    update.mutate({ effort: next.value });
+  };
+  useCommand('composer.increaseEffort', () => stepEffort(1));
+  useCommand('composer.decreaseEffort', () => stepEffort(-1));
+  const stepAgent = (step: 1 | -1) => {
+    if (!open || agents.length < 2) return false;
+    const at = agents.indexOf(shown);
+    setAgent(agents[(at + step + agents.length) % agents.length] ?? shown);
+    setQuery('');
+  };
+  useCommand('modelPicker.previousProvider', open ? () => stepAgent(-1) : null);
+  useCommand('modelPicker.nextProvider', open ? () => stepAgent(1) : null);
+
   const firstPickable = matching[0];
   // A model that does not take the Session's effort moves it to High, or the model's nearest.
   const pickModel = (picked: ModelOption) => {
+    several?.onChange(null);
     if (picked.value === session.model) return;
     const keeps = picked.efforts.includes(session.effort);
     const next = keeps ? session.effort : picked.efforts.includes(Effort.High) ? Effort.High : picked.efforts.at(-1);
     update.mutate({ model: picked.value as Model, ...(keeps || next === undefined ? {} : { effort: next }) });
   };
+  // mod+1 to mod+9 while the picker is open pick the models it lists, in order.
+  for (const [index, command] of MODEL_PICKER_JUMP_COMMANDS.entries()) {
+    // biome-ignore lint/correctness/useHookAtTopLevel: a fixed list of nine, called in the same order every render
+    useCommand(command, open && matching[index] ? () => matching[index] && pickModel(matching[index]) : null);
+  }
   // Typing from anywhere in the list goes to the search box.
   const typeToSearch = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key.length === 1 && event.key !== ' ' && !event.ctrlKey && !event.metaKey && !event.altKey)
@@ -131,7 +270,7 @@ export function ComposerSettings({ session }: { session: Session }) {
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label="Model, effort and access"
-        title={`${modelFullName(session.model, named)}, ${effort?.label ?? session.effort} effort. Access: ${mode?.label ?? session.access_mode}. A change applies from the Session's next run.`}
+        title={`${modelFullName(session.model, named)}, ${effort?.label ?? session.effort} effort. Access: ${mode?.label ?? session.access_mode}.${planning ? ' Plan mode.' : ''} A change applies from the Session's next run.${pickerKey ? ` (${pickerKey})` : ''}`}
         onClick={() => {
           setQuery('');
           setOpen((now) => !now);
@@ -142,12 +281,20 @@ export function ComposerSettings({ session }: { session: Session }) {
       >
         <AgentMark agent={session.agent ?? agentOf(session.model)} />
         <span className="min-w-0 truncate">
-          {modelShortName(session.model, named)} {effort?.label ?? session.effort}
+          {several?.selected
+            ? severalLabel(several.selected.map((id) => modelShortName(id, named)))
+            : `${modelShortName(session.model, named)} ${effort?.label ?? session.effort}`}
         </span>
+        {planning && (
+          <span className="flex-none rounded-full bg-accent-100 px-1.5 text-xs font-semibold text-accent-700">
+            Plan
+          </span>
+        )}
       </button>
       {open && (
         <div
           role="dialog"
+          {...{ [MODEL_PICKER_ATTR]: true }}
           aria-label="Model, effort and access"
           className="@container absolute right-0 bottom-[calc(100%+6px)] z-51 flex max-h-[min(30rem,70vh)] w-[min(40rem,100%)] max-w-[calc(100vw-1rem)] min-w-72 flex-col overflow-hidden rounded-xl border border-line bg-popover shadow-lg"
         >
@@ -206,10 +353,16 @@ export function ComposerSettings({ session }: { session: Session }) {
                 }}
                 className="block w-full rounded-md border border-divider bg-bg px-2.5 py-1.5 text-[13px] text-text outline-none focus:border-accent-400"
               />
+              {several && (
+                <p className="m-0 px-1 text-xs text-neutral-700">
+                  Shift-click to send the first message to several models, each in a Session and worktree of its own.
+                </p>
+              )}
               <div
                 ref={models}
                 role="listbox"
                 aria-label="Model"
+                aria-multiselectable={several ? true : undefined}
                 tabIndex={-1}
                 onKeyDown={(event) => {
                   walk(event, models.current, search.current);
@@ -219,7 +372,9 @@ export function ComposerSettings({ session }: { session: Session }) {
               >
                 {matching.length === 0 && <p className="m-0 px-2.5 py-2 text-xs text-neutral-700">No match</p>}
                 {matching.map((one) => {
-                  const selected = one.value === session.model;
+                  const selected = several?.selected
+                    ? several.selected.includes(one.value)
+                    : one.value === session.model;
                   return (
                     <button
                       key={one.value}
@@ -227,12 +382,23 @@ export function ComposerSettings({ session }: { session: Session }) {
                       role="option"
                       aria-selected={selected}
                       title={one.description}
-                      onClick={() => pickModel(one)}
+                      onClick={(event) => {
+                        if (!several || !event.shiftKey) return pickModel(one);
+                        const { selection, single } = toggleModel(several.selected, session.model, one.value);
+                        several.onChange(selection);
+                        const kept = single === null ? undefined : offered.find((other) => other.value === single);
+                        if (kept && kept.value !== session.model) pickModel(kept);
+                      }}
                       className={`flex w-full items-center gap-2 px-2.5 py-1.5 text-[13px] outline-none focus-visible:bg-neutral-200 ${item(selected)} ${selected ? 'focus-visible:bg-accent-200' : ''}`}
                     >
                       <span className={`min-w-0 flex-1 truncate ${selected ? 'font-semibold' : ''}`}>
                         {modelShortName(one.value, named)}
                       </span>
+                      {one.tag && (
+                        <span className="rounded-full bg-neutral-200 px-1.5 text-xs whitespace-nowrap text-neutral-700">
+                          {one.tag}
+                        </span>
+                      )}
                       {one.value === defaults?.model && <DefaultTag />}
                       <span aria-hidden className={`w-3 flex-none text-xs ${selected ? 'text-accent' : 'invisible'}`}>
                         ✓
@@ -277,6 +443,7 @@ export function ComposerSettings({ session }: { session: Session }) {
             </div>
           </div>
           <div className="flex flex-none flex-col gap-2 border-t border-line p-2">
+            <RunsOn session={session} onPick={(harness) => update.mutate({ harness })} />
             {accessOpen && (
               <div id={`access-${session.id}`} className="flex flex-col gap-1.5 px-1 pt-0.5 pb-1">
                 <div className="text-xs font-semibold text-neutral-700">Access</div>
@@ -315,7 +482,30 @@ export function ComposerSettings({ session }: { session: Session }) {
                 <p className="m-0 text-xs text-neutral-700">{mode?.description}</p>
               </div>
             )}
-            <div className="flex justify-end">
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={planning && noPlan === null}
+                disabled={noPlan !== null}
+                title={
+                  noPlan ??
+                  (planning
+                    ? 'Plan mode: the agent reads and proposes a plan for you to approve, and changes nothing. Click to work as usual.'
+                    : 'Plan mode: the agent reads and proposes a plan for you to approve, and changes nothing.')
+                }
+                onClick={() =>
+                  update.mutate({ interaction_mode: planning ? InteractionMode.Default : InteractionMode.Plan })
+                }
+                className={`flex min-w-0 cursor-pointer items-center gap-1.5 rounded-lg border-0 px-2.5 py-1.5 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+                  planning && noPlan === null
+                    ? 'bg-accent-100 font-semibold text-accent-700 hover:bg-accent-200'
+                    : 'bg-neutral-200 text-text hover:bg-neutral-300'
+                }`}
+              >
+                Plan
+                {noPlan !== null && <span className="sr-only">: {noPlan}</span>}
+              </button>
               <button
                 type="button"
                 aria-expanded={accessOpen}

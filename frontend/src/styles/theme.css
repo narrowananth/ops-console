@@ -167,6 +167,29 @@
   --shadow-cta: 0 1px 2px oklch(0 0 0 / 0.3);
 }
 
+/*
+ * Settings › Diffs › Blue & orange: added lines blue, removed lines orange, for operators who cannot tell red from
+ * green (T3 Code's colorblind palette). Same lightness and chroma as the default rows.
+ */
+[data-diff-colors="blue-orange"] {
+  --color-diff-add: #e6f0fc;
+  --color-diff-add-strong: #c5dbf7;
+  --color-diff-add-text: #1f58a3;
+  --color-diff-del: #fdefe2;
+  --color-diff-del-strong: #f9d6b4;
+  --color-diff-del-text: #9a4a05;
+}
+
+[data-diff-colors="blue-orange"][data-theme="dark"],
+[data-theme="dark"] [data-diff-colors="blue-orange"] {
+  --color-diff-add: oklch(0.285 0.035 255);
+  --color-diff-add-strong: oklch(0.33 0.055 255);
+  --color-diff-add-text: oklch(0.8 0.09 255);
+  --color-diff-del: oklch(0.285 0.035 60);
+  --color-diff-del-strong: oklch(0.33 0.06 60);
+  --color-diff-del-text: oklch(0.82 0.1 60);
+}
+
 @layer base {
   /* The console fills the window by percent: the display size's zoom shrinks `100vh` along with every other length. */
   html,
@@ -250,6 +273,15 @@
     background: color-mix(in srgb, var(--color-accent) 30%, transparent);
   }
 
+  /* Find in the Session: every match drawn, and the one the bar is on. */
+  ::highlight(session-find) {
+    background-color: var(--color-accent-200);
+  }
+
+  ::highlight(session-find-current) {
+    background-color: color-mix(in srgb, var(--color-accent) 55%, transparent);
+  }
+
   code {
     font-family: var(--font-mono);
   }
@@ -292,4 +324,13 @@
   .theme-anim * {
     transition: none;
   }
+}
+
+/* The Desktop app's own title bar drags the window; anything clickable on it stays clickable. */
+.window-bar {
+  -webkit-app-region: drag;
+}
+
+.window-bar :is(button, a, input, select, textarea) {
+  -webkit-app-region: no-drag;
 }

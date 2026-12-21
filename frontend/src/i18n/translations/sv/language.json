@@ -1,0 +1,19 @@
+{
+  "_meta": {
+    "machineTranslated": true,
+    "needsReview": true
+  },
+  "section": "Språk och tid",
+  "language": "Språk",
+  "languageHint": "Systemstandard följer språket i din webbläsare eller ditt operativsystem.",
+  "systemDefault": "Systemstandard",
+  "resetLanguage": "Återställ språket till standard",
+  "timeFormat": "Tidsformat",
+  "timeFormatHint": "Systemstandard följer klockinställningen i din webbläsare eller ditt operativsystem.",
+  "twelveHour": "12 timmar",
+  "twentyFourHour": "24 timmar",
+  "resetTimeFormat": "Återställ tidsformatet till standard",
+  "reset": "Återställ",
+  "preview": "Nu: {time}",
+  "machineTranslated": "Det här språket är maskinöversatt och väntar på granskning. Viss text kan låta konstig."
+}

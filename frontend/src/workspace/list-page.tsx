@@ -108,6 +108,7 @@ export function ListPage({
       )}
       {!collapsed && (
         <aside
+          data-focus-area="list"
           onKeyDownCapture={(event) => {
             moving.current = /^(Arrow|Home$|End$)/.test(event.key);
           }}
@@ -127,7 +128,9 @@ export function ListPage({
           <div className="min-h-0 flex-1 overflow-y-auto">{list}</div>
         </aside>
       )}
-      <section className="min-w-0 flex-1 overflow-y-auto">{children}</section>
+      <section data-focus-area="content" className="min-w-0 flex-1 overflow-y-auto">
+        {children}
+      </section>
     </>
   );
 }

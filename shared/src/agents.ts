@@ -1,7 +1,10 @@
 import { z } from 'zod';
+import { ACCENT_COLOR } from './account-identity';
 import { pageQuerySchema } from './api';
 import type { ElementCapture } from './browser';
+import { SettledBy } from './session-lifecycle';
 import { skillRefSchema } from './skills';
+import { textGeneratorBaseUrlSchema } from './text-generation';
 
 export enum SessionKind {
   Repo = 'repo',
@@ -116,6 +119,26 @@ export const HARNESS_AGENTS: readonly Agent[] = [Agent.Gemini, Agent.Grok, Agent
 /** Whether a run of `agent` is Claude Code: Claude's own, or a harness agent's. */
 export const runsOnClaudeCode = (agent: Agent): boolean => agent === Agent.Claude || HARNESS_AGENTS.includes(agent);
 
+/**
+ * A Session's harness: the agent program its runs go through. Claude Code and Codex reach every account but Cursor's
+ * through the Console relay; Cursor reaches only its own (docs/specs/relay-shared-accounts.md).
+ */
+export type Harness = Agent.Claude | Agent.Codex | Agent.Cursor;
+export const HARNESSES: readonly Harness[] = [Agent.Claude, Agent.Codex, Agent.Cursor];
+export const harnessSchema = z.enum([Agent.Claude, Agent.Codex, Agent.Cursor]);
+
+/** The program an agent runs on by itself: Codex and Cursor their own, every other agent Claude Code. */
+export const ownHarness = (agent: Agent): Harness =>
+  agent === Agent.Codex ? Agent.Codex : agent === Agent.Cursor ? Agent.Cursor : Agent.Claude;
+
+/** The programs that can carry `agent`: Cursor only itself, Claude Code and Codex every other agent. */
+export const harnessesFor = (agent: Agent): Harness[] =>
+  agent === Agent.Cursor ? [Agent.Cursor] : [Agent.Claude, Agent.Codex];
+
+/** The program a Session's next run goes through: the one it keeps while that can carry `agent`, else the agent's own. */
+export const harnessOf = (kept: Harness | null, agent: Agent): Harness =>
+  kept !== null && harnessesFor(agent).includes(kept) ? kept : ownHarness(agent);
+
 /** Each model the console offers, with its agent and the name the pickers show. */
 export const AGENT_MODELS: readonly { id: Model; agent: Agent; name: string }[] = [
   { id: Model.Opus, agent: Agent.Claude, name: 'Claude Opus 5.5' },
@@ -153,9 +176,11 @@ export const AGENT_MODELS: readonly { id: Model; agent: Agent; name: string }[] 
  * The ids of the model catalogs the console reads from a provider and cannot list ahead of time: Codex's own
  * (`model/list`), DeepSeek's and xAI's (`GET /models`), Code Assist's for Gemini (`retrieveUserQuota`) and
  * Antigravity's (`fetchAvailableModels`, each id with `antigravity-` before it) and Cursor's (its CLI's list, each
- * id with `cursor-` before it). No id matches two.
+ * id with `cursor-` before it), and a Custom model's, shaped like its agent's own (`claude-` for Claude Code). No id
+ * matches two.
  */
 const CATALOG_IDS: readonly { pattern: RegExp; agent: Agent }[] = [
+  { pattern: /^claude-/i, agent: Agent.Claude },
   { pattern: /^(gpt-|o\d|codex-)/i, agent: Agent.Codex },
   { pattern: /^deepseek-/i, agent: Agent.DeepSeek },
   { pattern: /^grok-/i, agent: Agent.Grok },
@@ -199,6 +224,27 @@ export enum AccessMode {
   Auto = 'auto',
   Full = 'full',
 }
+
+/**
+ * How the agent works through the Session's next turns, beside its Access mode: `plan` reads and proposes a plan
+ * without changing anything; `default` works as usual.
+ */
+export enum InteractionMode {
+  Default = 'default',
+  Plan = 'plan',
+}
+
+/** The text an approved plan goes back to the agent with, in `default` mode (t3code's own words). */
+export const PLAN_IMPLEMENTATION_PROMPT_PREFIX = 'PLEASE IMPLEMENT THIS PLAN:\n';
+
+/** Why Plan is off for an agent whose driver has no plan mode; the composer shows it on the disabled switch. */
+export const PLAN_MODE_UNAVAILABLE: Partial<Record<Agent, string>> = {
+  [Agent.Cursor]: 'Cursor runs through ACP, which has no plan mode.',
+  [Agent.Gemini]: 'Google Gemini runs on Claude Code through the Console relay, which offers no plan mode for it.',
+  [Agent.Grok]: 'Grok runs on Claude Code through the Console relay, which offers no plan mode for it.',
+  [Agent.DeepSeek]: 'DeepSeek runs on Claude Code through the Console relay, which offers no plan mode for it.',
+  [Agent.Antigravity]: 'Antigravity runs on Claude Code through the Console relay, which offers no plan mode for it.',
+};
 
 export enum SessionState {
   Idle = 'idle',
@@ -299,6 +345,8 @@ export enum ActionKind {
   Pr = 'pr',
   Ticket = 'ticket',
   Skill = 'skill',
+  /** Remote access turned on, off or changed, a device paired or revoked. */
+  Access = 'access',
 }
 
 export enum ActionOutcome {
@@ -339,11 +387,76 @@ export enum SwitchReason {
 
 const cellSchema = z.union([z.string(), z.number(), z.boolean(), z.null()]);
 
+/** What a tool step did, as its work log row groups and draws it (t3code `toolGroupAction`). */
+export enum ToolCallKind {
+  Command = 'command',
+  Read = 'read',
+  /** A search of file contents: Grep. */
+  Search = 'search',
+  /** A search for file names: Glob, LS. */
+  FileSearch = 'file-search',
+  /** A web fetch or web search. */
+  Web = 'web',
+  Mcp = 'mcp',
+  Other = 'other',
+}
+
+export enum ToolCallStatus {
+  Running = 'running',
+  Completed = 'completed',
+  Failed = 'failed',
+}
+
+/** The most characters of a tool's output a step keeps; a command keeps its end, anything else its start. */
+export const TOOL_OUTPUT_LIMIT = 16_000;
+
+export const toolCallSchema = z.object({
+  /** The call's id from the agent: a result arriving later finds its step by it. */
+  id: z.string(),
+  name: z.string(),
+  kind: z.enum(ToolCallKind),
+  /** The command line, secrets hidden (`command`). */
+  command: z.string().optional(),
+  /** The file or folder it read or searched. */
+  path: z.string().optional(),
+  /** The search pattern, the address fetched or the web query. */
+  pattern: z.string().optional(),
+  /** The first line a read asked for, from 1; null when it read from the start. */
+  start_line: z.number().int().nullable().optional(),
+  /** What the agent said the call is for (Bash's `description`). */
+  description: z.string().optional(),
+  status: z.enum(ToolCallStatus),
+  /** The output, at most `TOOL_OUTPUT_LIMIT` characters; absent until the result arrives. */
+  output: z.string().optional(),
+  /** The output was cut to fit: a command lost its start, anything else its end. */
+  truncated: z.boolean().optional(),
+  /** A command's exit code, where the agent reports one. */
+  exit_code: z.number().int().nullable().optional(),
+});
+
+export type ToolCall = z.infer<typeof toolCallSchema>;
+
 export type Cell = z.infer<typeof cellSchema>;
 
 export const partSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('text'), text: z.string() }),
-  z.object({ kind: z.literal('step'), text: z.string() }),
+  /**
+   * `tip`: what the step's hover says, such as how much a handoff carried. `tool`: the call behind a tool step, for its
+   * work log row; a step with none is a plain line. `call_id`: an MCP tool call's id.
+   */
+  z.object({
+    kind: z.literal('step'),
+    text: z.string(),
+    tip: z.string().optional(),
+    tool: toolCallSchema.optional(),
+    call_id: z.string().optional(),
+  }),
+  /** A page the agent published with `html_render`; the Session page draws it above the reply. */
+  z.object({ kind: z.literal('html_render'), call_id: z.string(), title: z.string() }),
+  /** An MCP App under the tool call `call_id` (`GET /sessions/:id/mcp-apps`). */
+  z.object({ kind: z.literal('mcp_app'), call_id: z.string(), server: z.string(), tool: z.string() }),
+  /** The operator's message steered into the turn while it ran. */
+  z.object({ kind: z.literal('steer'), text: z.string() }),
   z.object({
     kind: z.literal('diff'),
     file: z.string(),
@@ -359,6 +472,10 @@ export const partSchema = z.discriminatedUnion('kind', [
     multi_select: z.boolean().default(false),
     options: z.array(z.object({ label: z.string(), description: z.string().default('') })),
   }),
+  /** Where `/clear` started a new agent session: the conversation before it stays above the line. */
+  z.object({ kind: z.literal('divider'), text: z.string() }),
+  /** The plan the agent proposed in plan mode, as Markdown: the Session page draws it as a plan card. */
+  z.object({ kind: z.literal('plan'), text: z.string() }),
   /** The agent's `spawn_sessions` call: the Repos and tasks it asked to start, and the call's id the children carry. */
   z.object({
     kind: z.literal('spawn'),
@@ -403,6 +520,10 @@ export const messageSchema = z.object({
   created_at: z.string(),
   /** The skill a user message was sent with, or null when it named none. */
   skill: skillRefSchema.nullable().optional(),
+  /** When the agent's turn ended: its last entry. Null or absent while it streams, and on an operator's message. */
+  ended_at: z.string().nullable().optional(),
+  /** The operator stopped the turn before it finished. */
+  stopped: z.boolean().optional(),
 });
 
 export type Message = z.infer<typeof messageSchema>;
@@ -439,6 +560,124 @@ export const subagentSchema = z.object({
 
 export type Subagent = z.infer<typeof subagentSchema>;
 
+/** A message the operator queued behind the Session's run, as the console sends it. */
+export const queuedMessageSchema = z.object({
+  id: z.string(),
+  text: z.string(),
+  created_at: z.string(),
+});
+
+export type QueuedMessage = z.infer<typeof queuedMessageSchema>;
+
+/** The longest message the operator may send, its files' list, cited passages and review comments included (t3code). */
+export const MESSAGE_MAX_CHARS = 120_000;
+
+/** A follow-up's text, for Queue, Steer and the edit of a Queued message. */
+export const followUpBodySchema = z.object({ text: z.string().trim().min(1).max(MESSAGE_MAX_CHARS) });
+
+/** Moves a Queued message before another, or to the end with `before_id` null (t3code `reorderQueuedRun`). */
+export const queueMoveBodySchema = z.object({ before_id: z.string().min(1).nullable() });
+
+/** What became of a follow-up: steered into the running turn, or queued, with why a steer fell back. */
+export const followUpSchema = z.object({
+  steered: z.boolean(),
+  queued: z.boolean(),
+  /** The Queued message's id when it waits in the queue. */
+  id: z.string().nullable(),
+  /** Why a Steer went to the queue instead. */
+  note: z.string().nullable(),
+});
+
+export type FollowUp = z.infer<typeof followUpSchema>;
+
+/** What Enter does while the agent works; `mod+Enter` does the other. */
+export enum FollowUpBehavior {
+  Steer = 'steer',
+  Queue = 'queue',
+}
+
+/** Where a goal stands, as t3code names each state. */
+export enum GoalStatus {
+  Active = 'active',
+  Paused = 'paused',
+  Blocked = 'blocked',
+  UsageLimited = 'usage_limited',
+  BudgetLimited = 'budget_limited',
+  Complete = 'complete',
+}
+
+/** The goal a Session's agent works toward across turns (`/goal <criteria>`). */
+export const sessionGoalSchema = z.object({
+  objective: z.string().min(1),
+  status: z.enum(GoalStatus),
+  tokens_used: z.number().int().nonnegative().nullable().default(null),
+  token_budget: z.number().int().nonnegative().nullable().default(null),
+  time_used_seconds: z.number().int().nonnegative().nullable().default(null),
+  /** How many times Claude Code checked the goal at a turn's end. */
+  checks: z.number().int().nonnegative().nullable().default(null),
+  /** What the last check said was still missing. */
+  last_check: z.string().nullable().default(null),
+});
+
+export type SessionGoal = z.infer<typeof sessionGoalSchema>;
+
+/** A `/goal` control message (t3code `parseGoalCommand`). */
+export type GoalCommand =
+  | { type: 'show' }
+  | { type: 'clear' }
+  | { type: 'pause' }
+  | { type: 'resume' }
+  | { type: 'set'; objective: string };
+
+/** Reads a `/goal` message: `/goal` or `/goal edit` shows, `clear`, `pause`, `resume`, or anything else sets it. */
+export function parseGoalCommand(text: string): GoalCommand | null {
+  const match = /^\/goal(?:\s+([\s\S]*))?$/.exec(text.trim());
+  if (match === null) return null;
+  const argument = (match[1] ?? '').trim();
+  switch (argument.toLowerCase()) {
+    case '':
+    case 'edit':
+      return { type: 'show' };
+    case 'clear':
+      return { type: 'clear' };
+    case 'pause':
+      return { type: 'pause' };
+    case 'resume':
+      return { type: 'resume' };
+    default:
+      return { type: 'set', objective: argument };
+  }
+}
+
+/** `/compact`, `/clear`: the console's own conversation commands. */
+export const isCompactCommand = (text: string) => /^\/compact\s*$/.test(text.trim());
+export const isClearCommand = (text: string) => /^\/clear\s*$/.test(text.trim());
+
+/** The longest goal Codex takes (its `MAX_THREAD_GOAL_OBJECTIVE_CHARS`). */
+export const MAX_GOAL_OBJECTIVE = 4000;
+
+/** A side chat as its Session lists it under Side chats. */
+export const sideChatSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  state: z.enum(SessionState),
+  /** It has had a message; an unused side chat is deleted when its tab closes. */
+  used: z.boolean(),
+});
+
+export type SideChat = z.infer<typeof sideChatSchema>;
+
+/** `POST /sessions/:id/side-chats`: a side chat, sending `text` when given. */
+export const createSideChatSchema = z
+  .object({ text: z.string().trim().min(1).max(MESSAGE_MAX_CHARS).optional() })
+  .strict();
+
+/** `/side <question>` or `/btw <question>`: the question, or null for any other message; `''` for a bare command. */
+export function sideChatCommand(text: string): string | null {
+  const match = /^\s*\/(?:side|btw)(?:\s+([\s\S]*))?$/.exec(text);
+  return match === null ? null : (match[1] ?? '').trim();
+}
+
 export const sessionSchema = z.object({
   id: z.string(),
   kind: z.enum(SessionKind),
@@ -446,11 +685,37 @@ export const sessionSchema = z.object({
   model: modelIdSchema,
   effort: z.enum(Effort),
   access_mode: z.enum(AccessMode),
+  /** Plan or default; applies from the Session's next run, on an agent whose driver has plan mode. */
+  interaction_mode: z.enum(InteractionMode).default(InteractionMode.Default),
   account_id: z.string().nullable(),
   /** The agent the Session runs on, fixed at its first run; null before it. */
   agent: z.enum(Agent).nullable(),
-  /** What the Session's agent supports: edit and delete of a sent message with file rewind, and the warm start. */
-  supports: z.object({ edit: z.boolean(), warm: z.boolean() }),
+  /** The agent program its next run goes through: the one it keeps, else its agent's own. */
+  harness: harnessSchema.default(Agent.Claude),
+  /** The programs that can carry its agent through the Console relay, Claude Code first. */
+  harnesses: z.array(harnessSchema).default([Agent.Claude]),
+  /**
+   * What the Session's agent supports: rewinding its conversation (edit, delete, Edit from here), the warm start, plan mode, and how
+   * a Steer reaches its running turn: `native` in the turn, `restart` by stopping the run and starting it with the message.
+   */
+  supports: z.object({
+    edit: z.boolean(),
+    warm: z.boolean(),
+    steer: z.enum(['native', 'restart']),
+    plan: z.boolean().default(false),
+    /**
+     * `/goal`: `controls` sets, shows, clears, pauses and resumes a goal; `native` sets, shows and clears one the agent
+     * keeps itself (Claude Code); `none` has no goals (docs/specs/goals-and-compact.md).
+     */
+    goals: z.enum(['none', 'native', 'controls']).default('none'),
+    /** `/compact`: the agent shortens its conversation when asked. */
+    compact: z.boolean().default(false),
+  }),
+  /** The goal the agent works toward across turns; null with none. */
+  goal: z
+    .lazy(() => sessionGoalSchema)
+    .nullable()
+    .default(null),
   /** `repo` and `pr_review` Sessions run in a Repo. */
   repo_id: z.string().nullable(),
   /** `repo` Sessions: the checked-out branch; `anonymous` Sessions: the branch of the clone, if any. */
@@ -473,14 +738,38 @@ export const sessionSchema = z.object({
   last_error: z.string().nullable(),
   created_at: z.string(),
   last_active_at: z.string(),
-  /** The message queued behind the run: sent when the run ends, or held when the operator stopped it. */
-  queued_message: z.string().nullable(),
+  /** The Queued messages, oldest first: the oldest goes out when a run ends done; with no run going they are On hold. */
+  queued_messages: z.array(queuedMessageSchema),
   /** The Session whose agent started this one; null for any other Session, and for one whose parent was deleted. */
   spawned_by: z.object({ id: z.string(), title: z.string() }).nullable(),
   /** The Sessions this one's agent started, oldest first. */
   spawned: z.array(spawnedSessionSchema),
   /** The subagents the Session's latest run started, oldest first: working while the run waits on them. */
   subagents: z.array(subagentSchema),
+  /** Pinned at the top of the inbox, in `pin_order` (lowest first). */
+  pinned_at: z.string().nullable(),
+  pin_order: z.number().nullable(),
+  /** A place in Active the operator dragged it to, highest first; null sorts by last activity. */
+  active_order: z.number().nullable(),
+  settled_at: z.string().nullable(),
+  settled_by: z.enum(SettledBy).nullable(),
+  /** The operator reopened it; auto-settle skips it until its next message. */
+  reopened_at: z.string().nullable(),
+  snoozed_at: z.string().nullable(),
+  /** Hidden until then; `INDEFINITE_SNOOZE_UNTIL` until woken. An early wake clears it. */
+  snoozed_until: z.string().nullable(),
+  /** Out of the inbox and the search; refuses messages until unarchived. */
+  archived_at: z.string().nullable(),
+  /** False is the per-Session Never of auto-settle. */
+  auto_settle: z.boolean(),
+  /** The Session group it lists in; null for none (docs/specs/session-groups.md). */
+  group_id: z.string().nullable().default(null),
+  /** Its place in the group, lowest first. */
+  group_order: z.number().nullable().default(null),
+  /** A side chat's Session, its Context from; null for any other Session (docs/specs/side-chats.md). */
+  side_chat_of: z.object({ id: z.string(), title: z.string() }).nullable().default(null),
+  /** The Session's side chats, oldest first. `used` once one has had a message. */
+  side_chats: z.array(sideChatSchema).default([]),
 });
 
 export type Session = z.infer<typeof sessionSchema>;
@@ -699,6 +988,8 @@ export type RunDetail = z.infer<typeof runDetailSchema>;
 export const sessionListQuerySchema = pageQuerySchema.extend({
   kind: z.enum(SessionKind).optional(),
   q: z.string().optional(),
+  /** `true` lists only archived Sessions; otherwise they are left out. */
+  archived: z.enum(['true', 'false']).optional(),
 });
 
 export const sessionPatchSchema = z
@@ -707,18 +998,86 @@ export const sessionPatchSchema = z
     model: modelIdSchema.optional(),
     effort: z.enum(Effort).optional(),
     access_mode: z.enum(AccessMode).optional(),
+    interaction_mode: z.enum(InteractionMode).optional(),
+    /** The agent program the Session's next runs go through; one that cannot carry its agent is refused. */
+    harness: harnessSchema.optional(),
     /** The other Repos this Session's agent may write in; replaces the list. */
     extra_repo_ids: z.array(z.string().min(1)).max(50).optional(),
+    /** False is Never: auto-settle leaves this Session alone. */
+    auto_settle: z.boolean().optional(),
   })
   .strict();
 
 export type SessionPatch = z.infer<typeof sessionPatchSchema>;
 
+/** `POST /sessions/:id/plan/approve` and `POST /sessions/:id/plan/save`: the plan as the card holds it, edits included. */
+export const planBodySchema = z.object({ markdown: z.string().trim().min(1) }).strict();
+
+export type PlanBody = z.infer<typeof planBodySchema>;
+
 /**
  * A message the operator sends, or the edit of their last one: the text with its attached files listed in it
  * (`withAttachments`), and the skill picked from the menu.
  */
-export const sendMessageSchema = z.object({ text: z.string().trim().min(1), skill: skillRefSchema.optional() });
+export const sendMessageSchema = z.object({
+  text: z
+    .string()
+    .trim()
+    .min(1)
+    .max(MESSAGE_MAX_CHARS, `A message holds at most ${MESSAGE_MAX_CHARS.toLocaleString('en-US')} characters`),
+  skill: skillRefSchema.optional(),
+});
+
+/**
+ * `POST /sessions/:id/fan-out`: a new Repo Session's first message sent to several models, one Session and worktree
+ * each (docs/specs/multiple-model-send.md).
+ */
+export const fanOutSchema = sendMessageSchema.extend({
+  models: z
+    .array(modelIdSchema)
+    .min(2)
+    .refine((models) => new Set(models).size === models.length, 'each model once'),
+});
+
+export type FanOutInput = z.infer<typeof fanOutSchema>;
+
+/** What each picked model became: the Session it runs in, or why it could not start. */
+export type FanOutResult = {
+  started: { model: ModelId; session_id: string | null; error: string | null }[];
+};
+
+/** One question of an Agent question. */
+export const agentQuestionSchema = z.object({
+  /** Codex's question id; Claude's questions have none, so their text stands in. */
+  id: z.string(),
+  /** The short label the agent gave the question, such as `Fix approach`. */
+  header: z.string(),
+  text: z.string(),
+  /** More than one option may be picked, and picking none answers "none of these". */
+  multi_select: z.boolean(),
+  /** The answer is a secret: the panel asks for it in a Masked field and the agent gets a Secret placeholder. */
+  secret: z.boolean(),
+  options: z.array(z.object({ label: z.string(), description: z.string() })),
+});
+
+export type AgentQuestion = z.infer<typeof agentQuestionSchema>;
+
+/** An Agent question: what one call of the agent asks, which the run waits on until it is answered or dismissed. */
+export const questionRequestSchema = z.object({
+  request_id: z.string(),
+  questions: z.array(agentQuestionSchema),
+  asked_at: z.string(),
+});
+
+export type QuestionRequest = z.infer<typeof questionRequestSchema>;
+
+/**
+ * `POST /sessions/:id/questions/:request_id`: one answer per question id. A single choice, a typed answer and a secret
+ * hold one value; a multi-select question holds the labels picked, or none.
+ */
+export const answerQuestionsSchema = z.object({ answers: z.record(z.string(), z.array(z.string())) });
+
+export type QuestionAnswers = z.infer<typeof answerQuestionsSchema>['answers'];
 
 /** A file the operator attached to a message: saved in the daemon's data folder, read by the agent from `path`. */
 export const attachmentSchema = z.object({
@@ -877,19 +1236,61 @@ export function namesInText(text: string): string[] {
   return [...new Set([...text.matchAll(FILE_TOKEN)].map((match) => match[1] as string))];
 }
 
-/** What editing the last message did to the files before it ran again. */
-export const editedMessageSchema = z.object({
-  message_id: z.string(),
-  /** Files put back as they were before the message; null when they could not be. */
+/** What rewinding to just before a prompt did to the files (Edit from here). */
+export const rewoundMessageSchema = z.object({
+  /** Files put back from the Turn checkpoint before the prompt, with their line counts; null when they were left. */
   reverted: z.object({ files: z.array(z.string()), insertions: z.number(), deletions: z.number() }).nullable(),
-  /** Why the files were not put back. */
-  revert_error: z.string().nullable(),
+  /** Opened Repos the Session's checkpoints do not hold: their files stayed as they are. */
+  unrestored: z.array(z.string()),
 });
+export type RewoundMessage = z.infer<typeof rewoundMessageSchema>;
+
+/** `POST /sessions/:id/messages/:message_id/rewind`: with `restore_files`, the files go back too. */
+export const rewindMessageSchema = z.object({ restore_files: z.boolean() });
+
+/**
+ * `POST /sessions/:id/messages/:message_id/edit`: the new text, and whether the files go back first. Left out, they go
+ * back when they can: a checkpoint before the prompt holds them and no other Session works in the folder.
+ */
+export const editMessageSchema = sendMessageSchema.extend({ restore_files: z.boolean().optional() });
+
+/** What editing the last message did to the files before it ran again. */
+export const editedMessageSchema = rewoundMessageSchema.extend({ message_id: z.string() });
 export type EditedMessage = z.infer<typeof editedMessageSchema>;
 
 /** What deleting the last prompt did to the files. No run starts, so there is no message id. */
-export const deletedPromptSchema = editedMessageSchema.omit({ message_id: true });
+export const deletedPromptSchema = rewoundMessageSchema;
 export type DeletedPrompt = z.infer<typeof deletedPromptSchema>;
+
+/** A Session's folder after one turn, kept as a commit in a hidden git ref (Turn checkpoint). */
+export const sessionCheckpointSchema = z.object({
+  /** 0 is the folder before the first turn; `n` after turn `n`. */
+  ordinal: z.number().int(),
+  /** The prompt turn `ordinal` began with; null for 0. */
+  message_id: z.string().nullable(),
+  /** `missing` when the folder is no git repository or git refused the save. */
+  status: z.enum(['ready', 'missing']),
+  /** What the turn changed against the checkpoint before it. */
+  files: z.array(z.object({ path: z.string(), additions: z.number(), deletions: z.number() })),
+  additions: z.number(),
+  deletions: z.number(),
+  created_at: z.string(),
+});
+export type SessionCheckpoint = z.infer<typeof sessionCheckpointSchema>;
+
+/**
+ * `GET /sessions/:id/checkpoints`: the checkpoints oldest first, and why Revert files too is refused in this Session
+ * whatever the checkpoint (another Session works in its folder), null when it is not.
+ */
+export const sessionCheckpointsSchema = z.object({
+  data: z.array(sessionCheckpointSchema),
+  meta: z.object({ files_restore_refused: z.string().nullable() }),
+});
+export type SessionCheckpoints = z.infer<typeof sessionCheckpointsSchema>;
+
+/** One turn's patch, from checkpoint `ordinal - 1` to `ordinal`, cut at 1 MB. */
+export const checkpointDiffSchema = z.object({ ordinal: z.number().int(), patch: z.string(), truncated: z.boolean() });
+export type CheckpointDiff = z.infer<typeof checkpointDiffSchema>;
 
 const actionLogRowSchema = z.object({
   id: z.string(),
@@ -948,7 +1349,102 @@ const usageErrorSchema = z.object({
 
 export type UsageError = z.infer<typeof usageErrorSchema>;
 
+/** The bounds of an account's Check timeout, in seconds. */
+export const CHECK_TIMEOUT_MIN_S = 5;
+export const CHECK_TIMEOUT_MAX_S = 300;
+/** An Environment variable's name: as t3code takes it, a shell name of at most 128 characters. */
+export const ACCOUNT_VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+export const ACCOUNT_VARIABLE_NAME_MAX = 128;
+
+/**
+ * The agents whose accounts may name their own Program: every agent. A run of Claude Code or a harness agent starts that
+ * Claude Code in place of the one the Claude Agent SDK ships, a Codex run that `codex` in place of the pinned one, a
+ * Cursor run that `cursor-agent` in place of the one on the login PATH.
+ */
+export const PROGRAM_AGENTS: readonly Agent[] = Object.values(Agent);
+
+/**
+ * The agents an account may send to a Custom endpoint of its own, through the Console relay: Claude Code to an
+ * Anthropic Messages API, Codex to an OpenAI Responses API, DeepSeek to an OpenAI-compatible chat completions API.
+ */
+export const ENDPOINT_AGENTS: readonly Agent[] = [Agent.Claude, Agent.Codex, Agent.DeepSeek];
+
+/** How a Custom endpoint takes its key: Anthropic's `x-api-key` header, or `Authorization: Bearer`. */
+export enum EndpointAuth {
+  ApiKey = 'x-api-key',
+  Bearer = 'bearer',
+}
+
+/** The longest Launch arguments an account takes. */
+export const LAUNCH_ARGS_MAX = 4000;
+
+/** An account's Custom endpoint as the pages read it; the key itself stays in the Keychain. */
+export const accountEndpointSchema = z.object({
+  /** The API's base, before `/v1/messages`, `/v1/responses` or `/chat/completions`. */
+  base_url: z.string(),
+  auth: z.enum(EndpointAuth),
+  has_key: z.boolean(),
+});
+
+export type AccountEndpoint = z.infer<typeof accountEndpointSchema>;
+
+/** An http or https address with no user name, password, query or fragment: a key goes only to such a base. */
+export const endpointBaseUrlSchema = textGeneratorBaseUrlSchema;
+
+/** `PUT /agent-accounts/:id/endpoint`. With no `api_key`, a key already saved for the same base stays. */
+export const accountEndpointPutSchema = z.object({
+  base_url: endpointBaseUrlSchema,
+  auth: z.enum(EndpointAuth).default(EndpointAuth.ApiKey),
+  api_key: z.string().trim().min(1).max(4096).optional(),
+});
+
+export type AccountEndpointPut = z.infer<typeof accountEndpointPutSchema>;
+
+/**
+ * The prefix the console puts before an agent's model ids, which the agent itself does not take. A Custom model is
+ * typed without it.
+ */
+export const MODEL_PREFIX: Partial<Record<Agent, string>> = {
+  [Agent.Cursor]: 'cursor-',
+  [Agent.Antigravity]: 'antigravity-',
+};
+
+/** What one Agent account runs with beyond its sign-in. Empty, the agent's defaults (docs/specs/agent-instances.md). */
+export const accountSettingsSchema = z.object({
+  /** The name the account shows by everywhere; null keeps its sign-in's email. */
+  display_name: z.string().nullable().default(null),
+  /** `#RRGGBB`, for the account's badge and its colour on Usage; null keeps the colour Usage gives it. */
+  accent_color: z.string().nullable().default(null),
+  /** An absolute path to the agent's CLI; null runs the one the console ships or the one on the login PATH. */
+  program: z.string().nullable(),
+  /** Arguments added to the agent's CLI at every run, split as a shell splits them; null adds none. */
+  launch_args: z.string().nullable().default(null),
+  /** The API the account's runs go to through the Console relay; null for the agent's own service. */
+  endpoint: accountEndpointSchema.nullable().default(null),
+  /** Seconds; null keeps each check's own wait. */
+  check_timeout_s: z.number().int().nullable(),
+  /** `value` is null for a secret: it stays in the Keychain. */
+  variables: z.array(z.object({ name: z.string(), secret: z.boolean(), value: z.string().nullable() })),
+  /** `id` as the picker sends it, with the console's prefix where the agent has one. */
+  models: z.array(z.object({ id: z.string(), name: z.string().nullable(), efforts: z.array(z.enum(Effort)) })),
+});
+
+export type AccountSettings = z.infer<typeof accountSettingsSchema>;
+
+export const EMPTY_ACCOUNT_SETTINGS: AccountSettings = {
+  display_name: null,
+  accent_color: null,
+  program: null,
+  launch_args: null,
+  endpoint: null,
+  check_timeout_s: null,
+  variables: [],
+  models: [],
+};
+
 export const claudeAccountSchema = z.object({
+  /** Program, Check timeout, Custom models and Environment. */
+  settings: accountSettingsSchema.default(EMPTY_ACCOUNT_SETTINGS),
   id: z.string(),
   /** The agent the account runs. */
   agent: z.enum(Agent),
@@ -993,8 +1489,43 @@ export const startLoginSchema = z.object({
   client_secret: z.string().trim().min(1).max(512).optional(),
 });
 
-/** `PATCH /agent-accounts/:id` */
-export const accountPatchSchema = z.object({ enabled: z.boolean() });
+/** `PATCH /agent-accounts/:id`: any of the fields; null clears Program or Check timeout. */
+export const accountPatchSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    display_name: z.string().trim().min(1).max(60).nullable().optional(),
+    accent_color: z.string().regex(ACCENT_COLOR, 'a colour as #RRGGBB').nullable().optional(),
+    launch_args: z.string().trim().min(1).max(LAUNCH_ARGS_MAX).nullable().optional(),
+    program: z.string().trim().min(1).max(1024).nullable().optional(),
+    check_timeout_s: z.number().int().min(CHECK_TIMEOUT_MIN_S).max(CHECK_TIMEOUT_MAX_S).nullable().optional(),
+  })
+  .refine((body) => Object.values(body).some((value) => value !== undefined), 'nothing to change');
+
+/** `PUT /agent-accounts/:id/variables/:name` */
+export const accountVariablePutSchema = z.object({
+  value: z.string().min(1).max(32_768),
+  secret: z.boolean(),
+});
+
+/** The `:name` of `/agent-accounts/:id/variables/:name`. */
+export const accountVariableNameSchema = z
+  .string()
+  .max(ACCOUNT_VARIABLE_NAME_MAX)
+  .regex(ACCOUNT_VARIABLE_NAME, 'a name is letters, digits and _, and does not start with a digit');
+
+/** `PUT /agent-accounts/:id/models`: the account's whole list of Custom models. */
+export const accountModelsPutSchema = z.object({
+  models: z
+    .array(
+      z.object({
+        id: z.string().trim().min(1).max(100),
+        name: z.string().trim().min(1).max(100).nullable().default(null),
+        efforts: z.array(z.enum(Effort)).min(1).nullable().default(null),
+      }),
+    )
+    .max(100)
+    .refine((models) => new Set(models.map((one) => one.id)).size === models.length, 'a model id appears once'),
+});
 
 /** `POST /agent-accounts/:id/logins/code`: the code Anthropic showed, or the address of the page it showed it on. */
 export const signInCodeSchema = z.object({ code: z.string().trim().min(1).max(4096) });
@@ -1052,6 +1583,10 @@ export const agentModelSchema = z.object({
   agent: z.enum(Agent),
   name: z.string(),
   efforts: z.array(z.enum(Effort)),
+  /** A Custom model an Agent account lists. */
+  custom: z.boolean().optional(),
+  /** For a Custom model, the accounts that list it; a Session on it runs only on those. */
+  account_ids: z.array(z.string()).nullable().optional(),
 });
 
 export type AgentModel = z.infer<typeof agentModelSchema>;

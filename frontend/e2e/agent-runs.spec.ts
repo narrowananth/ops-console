@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, type Page, type Route, test } from '@playwright/test';
+import { fakeSession, type SessionChange } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -23,35 +24,19 @@ const REPO = {
   session_count: 0,
 };
 
-const session = (id: string, extra: Record<string, unknown> = {}) => ({
-  id,
-  kind: 'repo',
-  title: `task ${id}`,
-  model: 'claude-sonnet-5-5',
-  effort: 'high',
-  access_mode: 'supervised',
-  agent: 'claude',
-  supports: { edit: true, warm: true },
-  account_id: null,
-  repo_id: 'r1',
-  branch: `feat/${id}`,
-  pr_number: null,
-  pr_action: null,
-  extra_repo_ids: [],
-  pull_request: null,
-  pull_requests: [],
-  alert_id: null,
-  state: 'working',
-  last_message_preview: null,
-  last_error: null,
-  created_at: NOW,
-  last_active_at: NOW,
-  queued_message: null,
-  spawned_by: null,
-  spawned: [],
-  subagents: [],
-  ...extra,
-});
+const session = (id: string, extra: SessionChange = {}) =>
+  fakeSession({
+    id,
+    title: `task ${id}`,
+    model: 'claude-sonnet-5-5',
+    effort: 'high',
+    access_mode: 'supervised',
+    branch: `feat/${id}`,
+    state: 'working',
+    created_at: NOW,
+    last_active_at: NOW,
+    ...extra,
+  });
 
 const split = (commands: number) => [
   { phase: 'thinking', ms: 60_000 },
@@ -293,10 +278,10 @@ test('a slow run opens to its stage, where the time went and why, and offers a w
   await expect(page.getByRole('heading', { name: /^Steps/ })).toBeVisible();
   await expect(page.getByText('pnpm test backend', { exact: true })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Stop and tell the agent to skip it' }).click();
+  await page.getByRole('button', { name: 'Tell the agent to skip it' }).click();
   await expect
-    .poll(() => calls.filter((call) => call.path.includes('/queue')).map((call) => `${call.method} ${call.path}`))
-    .toEqual(['PUT /api/sessions/slow/queue', 'POST /api/sessions/slow/queue/send']);
+    .poll(() => calls.filter((call) => call.path.includes('/steer')).map((call) => `${call.method} ${call.path}`))
+    .toEqual(['POST /api/sessions/slow/steer']);
 });
 
 test('a failed run says what happened, why and what to do, and Retry carries on', async ({ page }) => {
@@ -802,26 +787,25 @@ for (const size of [
   });
 }
 
-test('a queued message on the Agent runs page can be deleted from the opened run, after asking', async ({ page }) => {
-  const queued = run('ok', {}, { queued_message: 'later, add a test' });
+test('a queued message on the Agent runs page is removed from the opened run at once, without asking', async ({
+  page,
+}) => {
+  const queued = run(
+    'ok',
+    {},
+    { queued_messages: [{ id: 'q1', text: 'later, add a test', created_at: '2026-12-20T09:00:00.000Z' }] },
+  );
   const calls = await routeRuns(page, [queued]);
   await page.goto(`${daemon.url}/agent-runs?run=ok#token=${daemon.token}`);
 
-  // The card only reads the queued message; the opened run has Delete beside Send now and Take back.
-  await expect(page.getByText('“later, add a test”')).toHaveCount(2);
-  const remove = page.getByRole('button', { name: 'Delete', exact: true });
+  // The card only reads the queued message; the opened run has Remove beside Send now.
+  const remove = page.getByRole('button', { name: 'Remove', exact: true });
   await expect(remove).toHaveCount(1);
-  const cleared = () => calledPaths(calls, 'DELETE').filter((path) => path.endsWith('/queue'));
-
   await remove.click();
-  const ask = page.getByRole('alertdialog', { name: 'Delete the queued message?' });
-  await ask.getByRole('button', { name: 'Cancel' }).click();
-  await expect(ask).toHaveCount(0);
-  expect(cleared()).toEqual([]);
-
-  await remove.click();
-  await ask.getByRole('button', { name: 'Delete' }).click();
-  await expect.poll(cleared).toEqual(['/api/sessions/ok/queue']);
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect
+    .poll(() => calledPaths(calls, 'DELETE').filter((path) => path.includes('/queue/')))
+    .toEqual(['/api/sessions/ok/queue/q1']);
 });
 
 /** The button of one of the console's own dropdown filters. */

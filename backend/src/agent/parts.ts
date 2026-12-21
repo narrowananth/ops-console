@@ -1,13 +1,30 @@
-import type { Cell, Message, Part } from '@ops-console/shared';
+import {
+  type Cell,
+  type Message,
+  type Part,
+  TOOL_OUTPUT_LIMIT,
+  type ToolCall,
+  ToolCallKind,
+  ToolCallStatus,
+  withoutMcpAppNotes,
+} from '@ops-console/shared';
 import { z } from 'zod';
 import { mcpTool } from '../action-log/classify';
 import { redact } from '../action-log/redact';
+import { isGoalAcknowledgement } from './goals';
+import { HTML_RENDER_TOOL_NAME } from './html-render-tool';
 import { SPAWN_SESSIONS_TOOL, spawnSessionsInputSchema } from './pull-request-tool';
 import { skillNameOf } from './skill-plugin';
 
 const blockSchema = z.union([
   z.object({ type: z.literal('text'), text: z.string() }),
   z.object({ type: z.literal('tool_use'), id: z.string(), name: z.string(), input: z.record(z.string(), z.unknown()) }),
+  z.object({
+    type: z.literal('tool_result'),
+    tool_use_id: z.string(),
+    content: z.unknown().optional(),
+    is_error: z.boolean().optional(),
+  }),
   z.object({ type: z.string() }),
 ]);
 
@@ -15,7 +32,10 @@ export type ContentBlock = z.infer<typeof blockSchema>;
 
 export const contentSchema = z.union([z.string(), z.array(blockSchema)]);
 
-/** One entry from `getSessionMessages`. `timestamp`, `is_meta` and `isCompactSummary` are not in the SDK's type. */
+/**
+ * One entry from `getSessionMessages`. `timestamp`, `is_meta`, `isCompactSummary` and `isQueuedCommand` are not in the
+ * SDK's type. `isQueuedCommand` marks a user entry the SDK made from a `queued_command` attachment: a Steer.
+ */
 const entrySchema = z.object({
   type: z.enum(['user', 'assistant', 'system']),
   uuid: z.string(),
@@ -24,6 +44,7 @@ const entrySchema = z.object({
   timestamp: z.string().optional(),
   is_meta: z.boolean().optional(),
   isCompactSummary: z.boolean().optional(),
+  isQueuedCommand: z.boolean().optional(),
 });
 
 export const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
@@ -141,7 +162,113 @@ export function stepText(name: string, input: Record<string, unknown>, label?: S
   return typeof subject === 'string' ? `${name} ${subject}` : name;
 }
 
+const word = (value: unknown) => (typeof value === 'string' && value.trim() !== '' ? value : undefined);
+
+/** The call behind a tool step, before its result: what kind it is and what it ran, read or searched. */
+export function toolCallOf(name: string, input: Record<string, unknown>, id: string): ToolCall {
+  const base = { id, name, status: ToolCallStatus.Running };
+  if (name === 'Bash') {
+    return {
+      ...base,
+      kind: ToolCallKind.Command,
+      command: redact(String(input.command ?? '')),
+      description: word(input.description),
+    };
+  }
+  if (name === 'Read' || name === 'NotebookRead') {
+    const offset = typeof input.offset === 'number' && Number.isInteger(input.offset) ? input.offset : null;
+    return {
+      ...base,
+      kind: ToolCallKind.Read,
+      path: word(input.file_path) ?? word(input.notebook_path),
+      start_line: offset,
+    };
+  }
+  if (name === 'Grep') {
+    return {
+      ...base,
+      kind: ToolCallKind.Search,
+      pattern: word(input.pattern),
+      path: word(input.path) ?? word(input.glob),
+    };
+  }
+  if (name === 'Glob' || name === 'LS') {
+    return { ...base, kind: ToolCallKind.FileSearch, pattern: word(input.pattern), path: word(input.path) };
+  }
+  if (name === 'WebFetch') return { ...base, kind: ToolCallKind.Web, pattern: word(input.url) };
+  if (name === 'WebSearch') return { ...base, kind: ToolCallKind.Web, pattern: word(input.query) };
+  return { ...base, kind: mcpTool(name) ? ToolCallKind.Mcp : ToolCallKind.Other };
+}
+
+const REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
+
+/** A tool result's text: its text blocks joined, an image named, Claude Code's reminders to the model left out. */
+function resultText(content: unknown): string {
+  const text =
+    typeof content === 'string'
+      ? content
+      : Array.isArray(content)
+        ? content
+            .map((block: unknown) => {
+              if (typeof block !== 'object' || block === null) return '';
+              const { type, text: said } = block as { type?: unknown; text?: unknown };
+              if (type === 'text' && typeof said === 'string') return said;
+              return type === 'image' ? '[image]' : '';
+            })
+            .join('\n')
+        : '';
+  return text.replace(REMINDER, '').replace(/\s+$/, '');
+}
+
+/** `output` cut to `TOOL_OUTPUT_LIMIT`: a command keeps its end, where the result and the error are. */
+export function keptOutput(kind: ToolCallKind, output: string): { output: string; truncated?: true } {
+  if (output.length <= TOOL_OUTPUT_LIMIT) return { output };
+  return kind === ToolCallKind.Command
+    ? { output: output.slice(output.length - TOOL_OUTPUT_LIMIT), truncated: true }
+    : { output: output.slice(0, TOOL_OUTPUT_LIMIT), truncated: true };
+}
+
+/**
+ * Puts a tool's result on the step of its call, in `parts`: its output, whether it failed and, for a command, its exit
+ * code. The index of the step, or -1 when no step has the call.
+ */
+export function attachResult(parts: Part[], id: string, content: unknown, failed: boolean): number {
+  const index = parts.findIndex((part) => part.kind === 'step' && part.tool?.id === id);
+  const part = parts[index];
+  if (part?.kind !== 'step' || !part.tool) return -1;
+  const text = resultText(content);
+  const exit = /^Exit code (\d+)/.exec(text);
+  const kept = keptOutput(part.tool.kind, exit ? text.slice(exit[0].length).replace(/^\n/, '') : text);
+  parts[index] = {
+    ...part,
+    tool: {
+      ...part.tool,
+      ...kept,
+      status: failed ? ToolCallStatus.Failed : ToolCallStatus.Completed,
+      ...(part.tool.kind === ToolCallKind.Command ? { exit_code: exit ? Number(exit[1]) : failed ? null : 0 } : {}),
+    },
+  };
+  return index;
+}
+
+/** The tool results in a user entry's content: the calls they answer. */
+export function toolResults(content: z.infer<typeof contentSchema>) {
+  if (typeof content === 'string') return [];
+  return content.flatMap((block) =>
+    block.type === 'tool_result' && 'tool_use_id' in block
+      ? [{ id: block.tool_use_id, content: block.content, failed: block.is_error === true }]
+      : [],
+  );
+}
+
+const planInputSchema = z.object({ plan: z.string().trim().min(1) });
+
 function toolParts(name: string, input: Record<string, unknown>, label?: ServerLabel | null, id = ''): Part[] {
+  // Claude Code's plan mode ends with the plan as `ExitPlanMode`'s input.
+  if (name === 'ExitPlanMode') {
+    const parsed = planInputSchema.safeParse(input);
+    if (parsed.success) return [{ kind: 'plan', text: parsed.data.plan }];
+  }
   if (name === 'AskUserQuestion') {
     const parsed = questionInputSchema.safeParse(input);
     if (parsed.success) {
@@ -153,6 +280,10 @@ function toolParts(name: string, input: Record<string, unknown>, label?: ServerL
         options: question.options.map((option) => ({ label: option.label, description: option.description ?? '' })),
       }));
     }
+  }
+  if (name === HTML_RENDER_TOOL_NAME) {
+    const title = typeof input.title === 'string' && input.title.trim() ? input.title.trim() : 'HTML';
+    return [{ kind: 'html_render', call_id: id, title }];
   }
   if (name === SPAWN_SESSIONS_TOOL) {
     const parsed = spawnSessionsInputSchema.safeParse(input);
@@ -167,7 +298,15 @@ function toolParts(name: string, input: Record<string, unknown>, label?: ServerL
         : edits.flatMap((edit) => [...lines(edit.old_string, '-'), ...lines(edit.new_string, '+')]);
     return [{ kind: 'diff', file, lines: diff }];
   }
-  return [{ kind: 'step', text: stepText(name, input, label) }];
+  // An MCP tool's step keeps its call id: an MCP App captured under the call is drawn after it.
+  return [
+    {
+      kind: 'step',
+      text: stepText(name, input, label),
+      tool: toolCallOf(name, input, id),
+      ...(mcpTool(name) && id ? { call_id: id } : {}),
+    },
+  ];
 }
 
 /** Parts for one assistant content block: text, tool calls, file edits, code blocks and questions. */
@@ -184,6 +323,7 @@ function entryText(entry: z.infer<typeof entrySchema>): string {
     : content.flatMap((block) => (block.type === 'text' && 'text' in block ? [block.text] : [])).join('\n');
 }
 
+const INTERRUPTED = /^\s*\[Request interrupted by user/;
 const NOTIFICATION = /^\s*<task-notification>/;
 const ENTITIES: Record<string, string> = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'" };
 const STEP_LIMIT = 140;
@@ -203,12 +343,13 @@ function operatorText(entry: z.infer<typeof entrySchema>): string | null {
   if (entry.is_meta || entry.isCompactSummary) return null;
   const text = entryText(entry);
   if (!text.trim() || /^\s*<(command-|local-command-)/.test(text) || NOTIFICATION.test(text)) return null;
-  return text;
+  // The notes MCP Apps left for the agent went before the operator's words; the page shows the words.
+  return withoutMcpAppNotes(text);
 }
 
 /**
  * Maps transcript entries to `Message`s, oldest first. Each operator prompt is one user message; the assistant
- * entries after it, with their tool calls, are one agent message. Subagent entries and the uuids in `skip` (the
+ * entries after it, with their tool calls and the Steers it read, are one agent message. Subagent entries and the uuids in `skip` (the
  * run in progress, served from memory) are left out.
  */
 export function toMessages(
@@ -217,15 +358,41 @@ export function toMessages(
   label?: ServerLabel | null,
 ): Message[] {
   const messages: Message[] = [];
-  // Notifications that arrived before the agent's next entry; they open that message.
+  // Notifications and Steers that arrived before the agent's next entry; they open that message.
   let notices: Part[] = [];
   for (const value of raw) {
     const parsed = entrySchema.safeParse(value);
     if (!parsed.success) continue;
     const entry = parsed.data;
     if (entry.parent_tool_use_id !== null || entry.type === 'system' || skip.has(entry.uuid)) continue;
+    // The goal row shows a goal change; Claude Code's reply that only acknowledges it does not.
+    if (entry.type === 'assistant' && isGoalAcknowledgement({ type: 'assistant', message: entry.message })) continue;
     const createdAt = entry.timestamp ?? new Date(0).toISOString();
     if (entry.type === 'user') {
+      const last = messages.at(-1);
+      const results = toolResults(entry.message.content);
+      if (results.length > 0) {
+        if (last?.role === 'agent') {
+          for (const result of results) attachResult(last.parts, result.id, result.content, result.failed);
+          last.ended_at = createdAt;
+        }
+        continue;
+      }
+      // Claude Code writes the stop as a user entry; it ends the agent's turn, and is not something the operator said.
+      if (INTERRUPTED.test(entryText(entry))) {
+        if (last?.role === 'agent') {
+          last.stopped = true;
+          last.ended_at = createdAt;
+        }
+        continue;
+      }
+      // Where Claude Code compacted the conversation (`/compact`), its summary stands in: the turn shows a step.
+      if (entry.isCompactSummary) {
+        const step: Part = { kind: 'step', text: 'Compacted the conversation' };
+        if (last?.role === 'agent') last.parts.push(step);
+        else notices.push(step);
+        continue;
+      }
       const notice = notificationStep(entryText(entry));
       if (notice !== null) {
         const last = messages.at(-1);
@@ -234,6 +401,13 @@ export function toMessages(
         continue;
       }
       const text = operatorText(entry);
+      // A Steer is the operator's words inside the agent's turn, where Claude Code read them.
+      if (text !== null && entry.isQueuedCommand) {
+        const last = messages.at(-1);
+        if (last?.role === 'agent') last.parts.push({ kind: 'steer', text });
+        else notices.push({ kind: 'steer', text });
+        continue;
+      }
       if (text !== null) {
         messages.push({
           id: entry.uuid,
@@ -252,8 +426,18 @@ export function toMessages(
     ];
     notices = [];
     const last = messages.at(-1);
-    if (last?.role === 'agent') last.parts.push(...parts);
-    else messages.push({ id: entry.uuid, role: 'agent', status: 'done', parts, created_at: createdAt });
+    if (last?.role === 'agent') {
+      last.parts.push(...parts);
+      last.ended_at = createdAt;
+    } else
+      messages.push({
+        id: entry.uuid,
+        role: 'agent',
+        status: 'done',
+        parts,
+        created_at: createdAt,
+        ended_at: createdAt,
+      });
   }
   return messages;
 }

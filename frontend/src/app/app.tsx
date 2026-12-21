@@ -1,17 +1,57 @@
-import { ErrorCode, UpdateStatus } from '@ops-console/shared';
+import { ErrorCode, PairedDeviceState, UpdateStatus } from '@ops-console/shared';
 import { lazy, Suspense, useEffect, useRef } from 'react';
-import { useMatch } from 'react-router-dom';
+import { matchPath, useLocation, useMatch, useNavigate } from 'react-router-dom';
+import { Button } from '../components/ui/button';
 import { Empty } from '../components/ui/empty';
 import { TipLayer } from '../components/ui/tip';
 import { ApiError } from '../lib/api';
+import { desktopBridge, openMessage } from '../lib/desktop';
 import { useHealth, useUpdates } from '../lib/queries';
-import { forgetToken, sessionToken } from '../lib/session';
+import { useRemoteAccess } from '../lib/remote-queries';
+import { forgetToken, machineName, remoteOrigin, sessionToken } from '../lib/session';
+import { pageIcon } from '../notifications/badge';
+import { WaitingForApproval } from '../remote/device-approval';
+import { PairPage } from '../remote/pair-page';
+import { useDiffColors } from '../workspace/diff-settings';
+import { CrashBoundary } from './crash-screen';
 import { Shell } from './shell';
-import { type Theme, useUi } from './ui-store';
+import { type Theme, useUi, watchSystemTheme } from './ui-store';
+import { WindowBar } from './window-bar';
 
 const BrowserWindow = lazy(async () => ({ default: (await import('../browser/browser-window')).BrowserWindow }));
 /** A Session's browser tab in a window of its own: it opens from the Browser panel and has no sidebar. */
 const BROWSER_WINDOW = '/browser-window/:sessionId/:tabId';
+const SessionWindow = lazy(async () => ({ default: (await import('../workspace/session-window')).SessionWindow }));
+/** A Session in a window of its own: it opens from the Session's header and has no sidebar. */
+const SESSION_WINDOW = '/session-window/:sessionId';
+
+/**
+ * A Session's own window shows that Session only. A link in it to any other page (a pull request, an Alert, a forked
+ * Session) opens in the window that opened it, which comes to the front, and this window stays on its Session. With
+ * that window gone, the link opens here as in any tab.
+ */
+function openerAlive(): boolean {
+  const opener = window.opener as Window | null;
+  return opener !== null && !opener.closed;
+}
+
+function useSendAwayFromSessionWindow(): boolean {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const home = useRef<string | null>(null);
+  const here = matchPath(SESSION_WINDOW, location.pathname) !== null;
+  if (home.current === null && here) home.current = location.pathname;
+  const away = home.current !== null && !here && openerAlive();
+  const page = `${location.pathname}${location.search}`;
+  useEffect(() => {
+    const opener = window.opener as Window | null;
+    if (!away || opener === null || home.current === null) return;
+    opener.postMessage(openMessage(page), window.location.origin);
+    opener.focus();
+    navigate(home.current, { replace: true });
+  }, [away, page, navigate]);
+  return away;
+}
 
 function Panel({ children }: { children: React.ReactNode }) {
   return (
@@ -28,15 +68,34 @@ function Gate() {
   const updates = useUpdates().data?.data;
   const restarting = updates?.status === UpdateStatus.Updating;
   const health = useHealth(restarting);
+  const pairing = useMatch('/pair');
+  const sessionWindow = useMatch(SESSION_WINDOW);
+  const sendingAway = useSendAwayFromSessionWindow();
+  const remote = useRemoteAccess();
   useReloadOnNewVersion(health.data?.data.version);
+  // A page from the Remote port without a Device token pairs; it never signs in with the session token (ADR 0003).
+  if (remoteOrigin() && (pairing || sessionToken() === null)) return <PairPage />;
   if (sessionToken() === null) {
     return <SignIn />;
   }
   if (health.isPending) return <Empty>Connecting to the daemon…</Empty>;
   if (health.error instanceof ApiError && health.error.code === ErrorCode.Unauthorized) {
-    // A reinstall made a new token; the kept one will not work again.
+    // A reinstall made a new token, or this device's access was revoked or expired; the kept one will not work again.
     forgetToken();
-    return <SignIn />;
+    return remoteOrigin() ? <PairPage /> : <SignIn />;
+  }
+  if (health.isError && remoteOrigin()) {
+    // Never 127.0.0.1: on this device that names the device itself.
+    return (
+      <Panel>
+        <div className="flex items-center gap-4">
+          <span>Can't reach {machineName()}.</span>
+          <Button className="px-3 py-1.25 text-xs" onClick={() => void health.refetch()}>
+            Retry
+          </Button>
+        </div>
+      </Panel>
+    );
   }
   if (health.isError && restarting) {
     return <Panel>Ops Console is restarting on v{updates?.latest?.version}. This page reloads by itself.</Panel>;
@@ -48,6 +107,11 @@ function Gate() {
       </Panel>
     );
   }
+  // A device that paired while approval is required waits here, and calls nothing else until it is let in.
+  if (remote.isPending && remoteOrigin()) return <Empty>Connecting to {machineName()}…</Empty>;
+  if (remoteOrigin() && remote.data?.device?.state === PairedDeviceState.Pending) {
+    return <WaitingForApproval access={remote.data} error={remote.error} />;
+  }
   if (browserWindow?.params.sessionId && browserWindow.params.tabId) {
     return (
       <Suspense fallback={<Empty>Loading the page…</Empty>}>
@@ -55,6 +119,14 @@ function Gate() {
       </Suspense>
     );
   }
+  if (sessionWindow?.params.sessionId) {
+    return (
+      <Suspense fallback={<Empty>Loading the Session…</Empty>}>
+        <SessionWindow sessionId={sessionWindow.params.sessionId} />
+      </Suspense>
+    );
+  }
+  if (sendingAway) return null;
   return <Shell />;
 }
 
@@ -69,6 +141,8 @@ function useReloadOnNewVersion(version: string | undefined) {
 }
 
 function SignIn() {
+  // The desktop app signs its window in again with the daemon's current token, as after a daemon restart.
+  useEffect(() => desktopBridge()?.signIn(), []);
   return (
     <Panel>
       Run <code>ops-console open</code> to sign in.
@@ -81,13 +155,18 @@ const FAVICON: Record<Theme, string> = { light: '/favicon.svg', dark: '/favicon-
 
 export function App() {
   const theme = useUi((state) => state.theme);
+  useDiffColors();
+  useEffect(watchSystemTheme, []);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    document.querySelector('link[rel="icon"]')?.setAttribute('href', FAVICON[theme]);
+    pageIcon()?.setAttribute('href', FAVICON[theme]);
   }, [theme]);
   return (
     <div className="theme-anim flex h-full min-h-160 flex-col bg-bg font-body text-text">
-      <Gate />
+      <WindowBar />
+      <CrashBoundary>
+        <Gate />
+      </CrashBoundary>
       <TipLayer />
     </div>
   );

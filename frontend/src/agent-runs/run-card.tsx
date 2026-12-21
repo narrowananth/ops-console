@@ -53,7 +53,7 @@ export function RunCard({
     run.subagents.length > 0
       ? `${run.subagents.length} ${run.subagents.length === 1 ? 'subagent' : 'subagents'}${going > 0 ? ` (${going} working)` : ''}`
       : null,
-    session.queued_message !== null ? '1 queued' : null,
+    session.queued_messages.length > 0 ? `${session.queued_messages.length} queued` : null,
     usage,
   ].filter(Boolean);
   return (
@@ -97,9 +97,9 @@ export function RunCard({
               resetsAt={run.reason.resets_at}
             />
           )}
-          {session.queued_message !== null && (
+          {session.queued_messages[0] && (
             <span className="mt-0.5 block truncate text-[11px] text-info">
-              queued: “{previewOf(session.queued_message)}”
+              queued: “{previewOf(session.queued_messages[0].text)}”
             </span>
           )}
           <ResumeLine run={run} />

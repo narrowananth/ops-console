@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
+import { type FakeSession, fakeSession } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -40,34 +41,17 @@ const COMMENTS = [
 ];
 
 /** The Session a button opens. */
-const session = (id: string, title: string, prAction: string) => ({
-  id,
-  kind: 'repo',
-  title,
-  model: 'claude-opus-5-5',
-  effort: 'medium',
-  access_mode: 'auto',
-  agent: 'claude',
-  supports: { edit: true, warm: true },
-  account_id: null,
-  repo_id: 'r1',
-  branch: null,
-  pr_number: 7,
-  pr_action: prAction,
-  extra_repo_ids: [],
-  pull_request: null,
-  pull_requests: [],
-  alert_id: null,
-  state: 'working',
-  last_message_preview: null,
-  last_error: null,
-  created_at: LATER,
-  last_active_at: LATER,
-  queued_message: null,
-  spawned_by: null,
-  spawned: [],
-  subagents: [],
-});
+const session = (id: string, title: string, prAction: FakeSession['pr_action']) =>
+  fakeSession({
+    id,
+    title,
+    branch: null,
+    pr_number: 7,
+    pr_action: prAction,
+    state: 'working',
+    created_at: LATER,
+    last_active_at: LATER,
+  });
 
 /** An entry of `action_sessions`: one PR action Session as the pull request lists it. */
 const actionSession = (id: string, action: string, state: string, extra: Record<string, unknown> = {}) => ({
@@ -123,7 +107,9 @@ type Posted = { path: string; body: unknown };
 async function routePullRequest(
   page: Page,
   detail: { current: ReturnType<typeof pullRequest> },
-  answer: (body: { action: string }) => { status: number; json: unknown } = ({ action }) => ({
+  answer: (body: { action: NonNullable<FakeSession['pr_action']> }) => { status: number; json: unknown } = ({
+    action,
+  }) => ({
     status: 201,
     json: { data: session(`s-${action}`, 'Action', action) },
   }),

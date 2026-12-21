@@ -6,7 +6,7 @@ import {
   WS_PROTOCOL,
 } from '@ops-console/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { sessionToken } from '../lib/session';
+import { sessionToken, socketCredential } from '../lib/session';
 
 const RECONNECT_MIN_MS = 500;
 const RECONNECT_MAX_MS = 5000;
@@ -40,16 +40,23 @@ export function usePageStream(
   const [lost, setLost] = useState(false);
 
   useEffect(() => {
-    const token = sessionToken();
-    if (token === null) return;
+    if (sessionToken() === null) return;
     const base = `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/browser/${tabId}`;
     let ended = false;
     let wait = RECONNECT_MIN_MS;
     let reopen: ReturnType<typeof setTimeout> | null = null;
-    const connect = () => {
+    const connect = async () => {
+      const credential = await socketCredential();
+      if (ended) return;
+      if (credential === null) {
+        setLost(true);
+        reopen = setTimeout(() => void connect(), wait);
+        wait = Math.min(wait * 2, RECONNECT_MAX_MS);
+        return;
+      }
       const at = sizeNow.current();
       const url = at ? `${base}?w=${at.width}&h=${at.height}&dpr=${at.dpr}` : base;
-      const ws = new WebSocket(url, [WS_PROTOCOL, token]);
+      const ws = new WebSocket(url, [WS_PROTOCOL, credential]);
       ws.binaryType = 'arraybuffer';
       socket.current = ws;
       ws.addEventListener('open', () => {
@@ -74,11 +81,11 @@ export function usePageStream(
         setConnected(false);
         if (ended) return;
         setLost(true);
-        reopen = setTimeout(connect, wait);
+        reopen = setTimeout(() => void connect(), wait);
         wait = Math.min(wait * 2, RECONNECT_MAX_MS);
       });
     };
-    connect();
+    void connect();
     return () => {
       ended = true;
       if (reopen) clearTimeout(reopen);

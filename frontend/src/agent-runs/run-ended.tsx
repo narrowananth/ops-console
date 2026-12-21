@@ -3,6 +3,7 @@ import { Spinner } from '../components/ui/button';
 import { CodeBlock } from '../components/ui/code-block';
 import { duration } from '../components/ui/elapsed';
 import { useActivateAccount, useAgentAccounts, useRunControls } from '../lib/queries';
+import { settingsTabPath } from '../settings/tabs';
 import { Pill, PillLink } from './run-controls';
 import { clock, FAILURE_LABEL, failureTone } from './run-look';
 import { Heading } from './run-parts';
@@ -111,7 +112,7 @@ export function FailureBox({ failure, run }: { failure: Failure; run: AgentRun }
             Retry
           </Pill>
         )}
-        {needsAccount && <PillLink to="/settings">Open Accounts in Settings</PillLink>}
+        {needsAccount && <PillLink to={settingsTabPath('accounts')}>Open Accounts in Settings</PillLink>}
       </div>
       {error && (
         <p role="alert" className="m-0 mt-2 text-[11px] text-accent-700">

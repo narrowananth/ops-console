@@ -1,6 +1,15 @@
-import type { Message, Part } from '@ops-console/shared';
+import {
+  HTML_RENDER_TOOL,
+  type Message,
+  type Part,
+  type ToolCall,
+  ToolCallKind,
+  ToolCallStatus,
+  withoutMcpAppNotes,
+} from '@ops-console/shared';
 import { z } from 'zod';
-import { blockParts, type ServerLabel, stepText } from '../parts';
+import { CONSOLE_TOOLS_SERVER } from '../console-tools-bridge';
+import { blockParts, keptOutput, type ServerLabel, stepText } from '../parts';
 
 /**
  * The Codex app-server's thread items the console shows, as `@openai/codex` 0.178.0 sends them (`ThreadItem` in its
@@ -35,8 +44,15 @@ const mcpCallSchema = z.object({
   arguments: z.unknown(),
   status: z.string(),
   error: z.object({ message: z.string() }).nullable(),
+  /** The call's result, which an MCP App under the call gets. */
+  result: z.unknown().optional(),
+  /** The `ui://` page the tool declares (MCP Apps); `mcpAppResourceUri` is the older field. */
+  mcpAppUi: z.object({ resourceUri: z.string() }).nullable().optional(),
+  mcpAppResourceUri: z.string().nullable().optional(),
 });
 const reasoningSchema = z.object({ type: z.literal('reasoning'), id: z.string(), summary: z.array(z.string()) });
+/** The plan Codex proposed in plan mode; the completed item is the whole plan. */
+const planSchema = z.object({ type: z.literal('plan'), id: z.string(), text: z.string() });
 
 export const itemSchema = z.discriminatedUnion('type', [
   agentMessageSchema,
@@ -45,6 +61,7 @@ export const itemSchema = z.discriminatedUnion('type', [
   fileChangeSchema,
   mcpCallSchema,
   reasoningSchema,
+  planSchema,
 ]);
 
 export type CodexItem = z.infer<typeof itemSchema>;
@@ -92,21 +109,65 @@ function reasoningTitle(summary: string[]): string | null {
   return first === undefined ? null : first.replace(/\*\*/g, '').trim();
 }
 
+const toolStatus = (status: string, ok: boolean) =>
+  status === 'inProgress' ? ToolCallStatus.Running : ok ? ToolCallStatus.Completed : ToolCallStatus.Failed;
+
+/** The call behind a command or MCP tool item, as its step's work log row draws it; null for any other item. */
+export function itemTool(item: CodexItem): ToolCall | null {
+  if (item.type === 'commandExecution') {
+    const ok = item.status === 'completed' && (item.exitCode === null || item.exitCode === 0);
+    return {
+      id: item.id,
+      name: 'Bash',
+      kind: ToolCallKind.Command,
+      command: commandText(item.command).slice(2),
+      path: item.cwd,
+      status: toolStatus(item.status, ok),
+      ...(item.aggregatedOutput === null ? {} : keptOutput(ToolCallKind.Command, item.aggregatedOutput)),
+      exit_code: item.exitCode,
+    };
+  }
+  if (item.type === 'mcpToolCall') {
+    return {
+      id: item.id,
+      name: mcpToolName(item.server, item.tool),
+      kind: ToolCallKind.Mcp,
+      status: toolStatus(item.status, item.status === 'completed'),
+      ...(item.error ? { output: item.error.message } : {}),
+    };
+  }
+  return null;
+}
+
 /** The parts an item shows once it is whole: text, a step per command and tool call, a diff per changed file. */
 export function itemParts(item: CodexItem, label?: ServerLabel | null): Part[] {
   switch (item.type) {
     case 'agentMessage':
       return blockParts({ type: 'text', text: item.text });
     case 'commandExecution':
-      return [{ kind: 'step', text: commandText(item.command) }];
+      return [{ kind: 'step', text: commandText(item.command), tool: itemTool(item) ?? undefined }];
     case 'fileChange':
       return item.changes.map((change) => ({ kind: 'diff', file: change.path, lines: diffLines(change) }));
-    case 'mcpToolCall':
-      return [{ kind: 'step', text: mcpCallText(item.server, item.tool, item.arguments, label) }];
+    case 'mcpToolCall': {
+      if (item.server === CONSOLE_TOOLS_SERVER && item.tool === HTML_RENDER_TOOL) {
+        const title = z.object({ title: z.string().trim().min(1) }).safeParse(item.arguments).data?.title ?? 'HTML';
+        return item.error === null ? [{ kind: 'html_render', call_id: item.id, title }] : [];
+      }
+      return [
+        {
+          kind: 'step',
+          text: mcpCallText(item.server, item.tool, item.arguments, label),
+          call_id: item.id,
+          tool: itemTool(item) ?? undefined,
+        },
+      ];
+    }
     case 'reasoning': {
       const title = reasoningTitle(item.summary);
       return title === null ? [] : [{ kind: 'step', text: title }];
     }
+    case 'plan':
+      return item.text.trim() === '' ? [] : [{ kind: 'plan', text: item.text.trim() }];
     case 'userMessage':
       return [];
   }
@@ -117,14 +178,20 @@ const turnSchema = z.object({
   items: z.array(z.unknown()),
   status: z.string(),
   startedAt: z.number().nullable(),
+  completedAt: z.number().nullable().optional(),
 });
 
 /** `thread/read`'s answer, with the thread's turns. */
 export const threadReadSchema = z.object({ thread: z.object({ id: z.string(), turns: z.array(turnSchema) }) });
 
+/** The operator's words, without the MCP App notes the console put before them. */
+const userText = (item: Extract<CodexItem, { type: 'userMessage' }>) =>
+  withoutMcpAppNotes(item.content.flatMap((one) => one.text ?? []).join('\n'));
+
 /**
- * A thread's turns as the Session page shows them: the operator's prompt, then one agent message per turn. With
- * `running`, the turn still going shows only its prompt; the run serves its reply.
+ * A thread's turns as the Session page shows them: the operator's prompt, then one agent message per turn, with each
+ * Steer (a later user message in the turn, from `turn/steer`) where Codex took it. With `running`, the turn still going
+ * shows only its prompt; the run serves its reply.
  */
 export function threadMessages(
   turns: z.infer<typeof turnSchema>[],
@@ -134,28 +201,41 @@ export function threadMessages(
   return turns.flatMap((turn) => {
     const at = new Date((turn.startedAt ?? 0) * 1000).toISOString();
     const items = turn.items.flatMap((value) => itemOf(value) ?? []);
-    const prompts: Message[] = items.flatMap((item) =>
-      item.type === 'userMessage'
-        ? [
-            {
-              id: item.id,
-              role: 'user' as const,
-              status: 'done' as const,
-              parts: [{ kind: 'text' as const, text: item.content.flatMap((one) => one.text ?? []).join('\n') }],
-              created_at: at,
-            },
-          ]
-        : [],
-    );
+    const first = items.find((item) => item.type === 'userMessage');
+    const prompts: Message[] = first
+      ? [
+          {
+            id: first.id,
+            role: 'user' as const,
+            status: 'done' as const,
+            parts: [{ kind: 'text' as const, text: userText(first) }],
+            created_at: at,
+          },
+        ]
+      : [];
     if (running && turn.status === 'inProgress') return prompts;
-    const parts = items.flatMap((item) => itemParts(item, label));
+    const parts = items.flatMap((item): Part[] =>
+      item.type === 'userMessage'
+        ? item === first
+          ? []
+          : [{ kind: 'steer', text: userText(item) }]
+        : itemParts(item, label),
+    );
     const reply: Message = {
       id: turn.id,
       role: 'agent',
       status: turn.status === 'failed' ? 'failed' : 'done',
       parts,
       created_at: at,
+      ended_at: turn.completedAt ? new Date(turn.completedAt * 1000).toISOString() : null,
+      ...(turn.status === 'interrupted' ? { stopped: true } : {}),
     };
     return parts.length > 0 ? [...prompts, reply] : prompts;
   });
+}
+
+/** The `ui://` page of a finished MCP tool call, when its tool declares one. */
+export function codexAppResourceUri(item: Extract<CodexItem, { type: 'mcpToolCall' }>): string | undefined {
+  const uri = item.mcpAppUi?.resourceUri ?? item.mcpAppResourceUri ?? undefined;
+  return typeof uri === 'string' && uri.startsWith('ui://') ? uri : undefined;
 }

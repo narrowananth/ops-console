@@ -1,15 +1,9 @@
-import type { Agent, AgentModel, EditedMessage } from '@ops-console/shared';
+import { Agent, type AgentModel } from '@ops-console/shared';
 import type { AccountRow } from '../../accounts/accounts.service';
 import type { HarnessRoute } from '../../accounts/harness/harness-route';
 import type { Run } from '../runs';
-import {
-  type AgentDriver,
-  type AttemptResult,
-  type DriverSupport,
-  modelsOf,
-  type RewindAt,
-  SUPPORTS,
-} from './agent-driver';
+import type { SessionRow } from '../sessions.service';
+import { type AgentDriver, type AttemptResult, type DriverSupport, modelsOf, supportsOf } from './agent-driver';
 import type { ClaudeDriver } from './claude-driver';
 
 /**
@@ -26,7 +20,7 @@ export class HarnessDriver implements AgentDriver {
     private readonly claude: ClaudeDriver,
   ) {
     this.agent = route.agent;
-    this.supports = SUPPORTS[route.agent];
+    this.supports = supportsOf(Agent.Claude, route.agent);
   }
 
   models(): AgentModel[] {
@@ -37,7 +31,8 @@ export class HarnessDriver implements AgentDriver {
     return this.claude.attemptAs(run, prompt, account, { agent: this.agent, smallModel: this.route.smallModel });
   }
 
-  rewind(at: RewindAt): Promise<Pick<EditedMessage, 'reverted' | 'revert_error'>> {
-    return this.claude.rewind(at);
+  /** Its conversation is a Claude Code transcript: it rewinds as Claude's. */
+  rewind(session: SessionRow, messageId: string): Promise<void> {
+    return this.claude.rewind(session, messageId);
   }
 }

@@ -349,11 +349,31 @@ export enum FolderTarget {
   Folder = 'folder',
 }
 
-export const openFolderSchema = z.strictObject({ target: z.enum(FolderTarget) });
+/**
+ * `path`, a file inside the folder, opens that file in the editor instead (the Diff panel's file links). `repo_id`
+ * names an Opened Repo whose folder holds it; left out, the Session's own folder.
+ */
+export const openFolderSchema = z.strictObject({
+  target: z.enum(FolderTarget),
+  path: z.string().trim().min(1).max(4096).optional(),
+  repo_id: z.string().optional(),
+});
 
 export const checkoutSchema = z.object({ branch: z.string().trim().min(1), create: z.boolean().default(false) });
 
 export const checkoutResultSchema = z.object({ session: sessionSchema, stashed: z.boolean() });
+
+/** Where the Diff panel's changes come from (T3 Code's diff sources). */
+export enum DiffSource {
+  /** The branch against its base: commits and the working tree. */
+  Branch = 'branch',
+  /** The working tree against HEAD, untracked files included. */
+  Uncommitted = 'uncommitted',
+  /** One commit against its first parent. */
+  Commit = 'commit',
+  /** One turn: its Turn checkpoint against the one before. */
+  Turn = 'turn',
+}
 
 export enum SessionDiffStatus {
   Added = 'added',
@@ -389,9 +409,58 @@ export const sessionDiffSchema = z.object({
   files: z.array(sessionDiffFileSchema),
   additions: z.number().int(),
   deletions: z.number().int(),
+  /** Which changes these are: the Diff panel's source picker. */
+  source: z.enum(DiffSource).default(DiffSource.Branch),
+  /** The commit shown, for the Commits source. */
+  commit: z.object({ sha: z.string(), subject: z.string() }).nullable().default(null),
+  /** The turn shown, for the Turn changes source. */
+  turn: z.number().int().nullable().default(null),
+  /** Files the patch was cut before; the totals count only the files shown. */
+  truncated: z.boolean().default(false),
 });
 
 export type SessionDiff = z.infer<typeof sessionDiffSchema>;
+
+/**
+ * `GET /sessions/:id/diff`: which changes. `repo_id` picks an Opened Repo's folder (the repository picker); left out,
+ * the Session's own folder. `base` is the ref Changes compares with, `automatic` when left out. Turn changes read the
+ * Session's own folder only.
+ */
+export const sessionDiffQuerySchema = z.object({
+  source: z.enum(DiffSource).default(DiffSource.Branch),
+  repo_id: z.string().optional(),
+  base: z.string().trim().min(1).max(255).optional(),
+  commit: z
+    .string()
+    .regex(/^[0-9a-f]{7,64}$/i)
+    .optional(),
+  turn: z.coerce.number().int().min(1).optional(),
+  ignore_whitespace: z.enum(['true', 'false']).optional(),
+});
+export type SessionDiffQuery = z.infer<typeof sessionDiffQuerySchema>;
+
+/** Commits the Commits source lists, newest first: this many at most, as T3 Code. */
+export const DIFF_COMMIT_LIMIT = 100;
+
+/** `GET /sessions/:id/diff/commits`: the branch's own commits since it forked from `base`, newest first. */
+export const diffCommitsSchema = z.object({
+  base: z.string().nullable(),
+  commits: z.array(z.object({ sha: z.string(), subject: z.string(), committed_at: z.string() })),
+  /** More commits than `DIFF_COMMIT_LIMIT`: only the newest show. */
+  truncated: z.boolean(),
+});
+export type DiffCommits = z.infer<typeof diffCommitsSchema>;
+
+/**
+ * `GET /sessions/:id/diff/refs`: what Changes can compare with. `automatic` is the ref Changes picks itself; each choice
+ * is a branch name with its local and its `origin` version, either null when the repository lacks it.
+ */
+export const diffRefsSchema = z.object({
+  automatic: z.string().nullable(),
+  head: z.string().nullable(),
+  choices: z.array(z.object({ label: z.string(), local: z.string().nullable(), remote: z.string().nullable() })),
+});
+export type DiffRefs = z.infer<typeof diffRefsSchema>;
 
 export const pullRequestQuerySchema = z.object({
   repo_id: z.string().optional(),
@@ -462,3 +531,59 @@ export type FileMenuItem = z.infer<typeof fileMenuItemSchema>;
 export const fileMenuSchema = z.object({ items: z.array(fileMenuItemSchema) });
 
 export type FileMenu = z.infer<typeof fileMenuSchema>;
+
+/** `GET /project-search`: the lines of a Repo Session's files that hold `q`, any case. */
+const searchFlag = z
+  .enum(['true', 'false'])
+  .optional()
+  .transform((value) => value === 'true');
+
+export const projectSearchQuerySchema = z.object({
+  session_id: z.string().min(1),
+  q: z.string().trim().min(2).max(200),
+  /** Match case: off matches any case. */
+  case_sensitive: searchFlag,
+  /** Match whole word: `q` only where no letter, digit or `_` touches it. */
+  whole_word: searchFlag,
+  /** Use regular expression: `q` is a POSIX extended expression, else the text as written. */
+  regex: searchFlag,
+});
+
+export type ProjectSearchQuery = z.infer<typeof projectSearchQuerySchema>;
+
+const projectSearchMatchSchema = z.object({
+  /** Relative to the Session's folder. */
+  path: z.string(),
+  line: z.number().int(),
+  column: z.number().int(),
+  /** The line, cut to 300 characters. */
+  text: z.string(),
+});
+
+export type ProjectSearchMatch = z.infer<typeof projectSearchMatchSchema>;
+
+export const projectSearchSchema = z.object({
+  matches: z.array(projectSearchMatchSchema),
+  /** More lines matched than the search returns. */
+  truncated: z.boolean(),
+});
+
+export type ProjectSearch = z.infer<typeof projectSearchSchema>;
+
+/** `GET /message-search`: Sessions whose messages hold `q`, any case. */
+export const messageSearchQuerySchema = z.object({ q: z.string().trim().min(3).max(200) });
+
+const messageMatchSchema = z.object({
+  session_id: z.string(),
+  message_id: z.string(),
+  /** Who wrote the message that matched. */
+  source: z.enum(['user', 'agent']),
+  /** The text around the match, on one line. */
+  snippet: z.string(),
+});
+
+export type MessageMatch = z.infer<typeof messageMatchSchema>;
+
+export const messageSearchSchema = z.object({ matches: z.array(messageMatchSchema) });
+
+export type MessageSearch = z.infer<typeof messageSearchSchema>;

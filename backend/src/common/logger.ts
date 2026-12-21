@@ -1,7 +1,11 @@
 import type { LoggerService } from '@nestjs/common';
+import { LOG_LEVEL_TEXT, LogLevel } from '@ops-console/shared';
 import { maskSecrets } from '../secrets/secret-values';
 
 export type WriteLog = (line: string) => void;
+
+/** Takes each line as it is written, masked: the Diagnostics tab's log. */
+export type KeepLog = (level: LogLevel, context: string, message: string) => void;
 
 /** Nest start-up chatter that says nothing an operator reading the daemon log needs. */
 const QUIET_CONTEXTS = new Set([
@@ -14,26 +18,30 @@ const QUIET_CONTEXTS = new Set([
 
 /** One line per entry: `<ISO time> <level> [<context>] <message>`. launchd sends stdout to the daemon log. */
 export class DaemonLogger implements LoggerService {
-  constructor(private readonly writeLog: WriteLog) {}
+  constructor(
+    private readonly writeLog: WriteLog,
+    private readonly keep: KeepLog = () => {},
+  ) {}
 
   log(message: unknown, ...rest: unknown[]): void {
-    this.write('INFO', message, rest);
+    this.write(LogLevel.Info, message, rest);
   }
 
   warn(message: unknown, ...rest: unknown[]): void {
-    this.write('WARN', message, rest);
+    this.write(LogLevel.Warn, message, rest);
   }
 
   error(message: unknown, ...rest: unknown[]): void {
-    this.write('ERROR', message, rest);
+    this.write(LogLevel.Error, message, rest);
   }
 
-  private write(level: string, message: unknown, rest: unknown[]): void {
+  private write(level: LogLevel, message: unknown, rest: unknown[]): void {
     const context = typeof rest.at(-1) === 'string' ? (rest.at(-1) as string) : 'daemon';
-    if (level === 'INFO' && QUIET_CONTEXTS.has(context)) return;
+    if (level === LogLevel.Info && QUIET_CONTEXTS.has(context)) return;
     const stack = rest.find((part) => typeof part === 'string' && part.includes('\n    at '));
     const text = message instanceof Error ? (message.stack ?? message.message) : String(message);
-    const line = `${new Date().toISOString()} ${level} [${context}] ${text}${stack ? `\n${stack}` : ''}`;
-    this.writeLog(maskSecrets(line));
+    const masked = maskSecrets(`${text}${stack ? `\n${stack}` : ''}`);
+    this.writeLog(`${new Date().toISOString()} ${LOG_LEVEL_TEXT[level]} [${maskSecrets(context)}] ${masked}`);
+    this.keep(level, maskSecrets(context), masked);
   }
 }

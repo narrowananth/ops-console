@@ -16,11 +16,21 @@ import { consoleRect, consoleWindow } from '../app/ui-store';
 import { useIncomingPicks } from '../browser/element-picks';
 import { AttachmentViewer, attachmentAddress, type Viewed } from '../components/ui/attachment-viewer';
 import { apiBlob } from '../lib/api';
+import { useRepoSessions } from '../lib/queries';
 import { AttachmentChips } from './attachment-chips';
 import { AttachButton, filesIn, type useAttachments } from './attachments';
 import { type ComposerCommand, useComposerMenus } from './composer-menus';
 import { type CopiedMessage, copiedFor, rememberCopy } from './copied-message';
-import { CHIP_CLASS, type KnownNames, type Token, taggable } from './mentions';
+import {
+  CHIP_CLASS,
+  dragsSession,
+  type KnownNames,
+  sessionDropped,
+  sessionIdOfLink,
+  sessionLink,
+  type Token,
+  taggable,
+} from './mentions';
 import { MessageEditor, type MessageEditorHandle } from './message-editor';
 import { type PastedText, PastedTextEditor } from './pasted-text-editor';
 import { PickedChips, type useElementPicks } from './picked-elements';
@@ -103,8 +113,10 @@ export function MessageBox({
   takesPicks,
   onFirstKey,
   onSubmit,
+  onKey,
   status,
   toolbar,
+  above,
 }: {
   session: Session;
   repos: Repo[];
@@ -118,7 +130,12 @@ export function MessageBox({
   /** Elements picked in the Browser panel land in this box; one box of the Session takes them at a time. */
   takesPicks: boolean;
   onFirstKey?: () => void;
+  /** Enter. */
   onSubmit: () => void;
+  /** Sees each key the open menu leaves; true means it was handled (prompt recall) and the editor leaves it. */
+  onKey?: (event: KeyboardEvent) => boolean;
+  /** Inside the box's frame, above the text: the stash menu. */
+  above?: ReactNode;
   /** Beside Attach: what went wrong with the last send. */
   status?: ReactNode;
   /** The right of the toolbar: the page's buttons. */
@@ -126,6 +143,7 @@ export function MessageBox({
 }) {
   const id = session.id;
   const { text, setText, attachments, elements } = draft;
+  const sessions = useRepoSessions();
   const own = useRef<MessageEditorHandle>(null);
   // The box the menus open against.
   const frame = useRef<HTMLDivElement>(null);
@@ -169,6 +187,20 @@ export function MessageBox({
   // Any other file the words name gets a file of its own: fetched from where the copied message had it, or copied from
   // this box's own, so two chips never share one file.
   const pasteMessage = (pasted: string): boolean => {
+    // A copied Session link comes in as the Session's chip, as an `@` pick of it would (t3code).
+    const linked = sessionIdOfLink(pasted);
+    const named = linked === null ? undefined : sessions.data?.find((one) => one.id === linked);
+    if (named) {
+      mentionSession(named);
+      return true;
+    }
+    return pasteCopied(pasted);
+  };
+  const mentionSession = (one: { id: string; title: string }) => {
+    if (one.id === id) return;
+    editor.current?.insertMessage(`${sessionLink(one.title, one.id)} `);
+  };
+  const pasteCopied = (pasted: string): boolean => {
     const copied = copiedFor(pasted);
     const named = namesInText(pasted);
     // The copy names this box's own file only when it lists the same saved file, as a copy from this box does.
@@ -231,8 +263,48 @@ export function MessageBox({
   };
   // An element picked in the Browser panel or a tab's window lands here with its crop attached.
   useIncomingPicks(id, elements.add, takesPicks);
+  // Side chats ask beside a Session that works in a folder of its own (docs/specs/side-chats.md).
+  const sideChats =
+    (session.kind === SessionKind.Repo || session.kind === SessionKind.Anonymous) && session.pr_action === null;
   const commands: ComposerCommand[] = [
     ...sessionCommands,
+    ...(sideChats
+      ? [
+          {
+            name: 'side',
+            description: 'Ask a side question in a side chat; this Session keeps working',
+            run: () => editor.current?.insertText('/side '),
+          },
+          {
+            name: 'btw',
+            description: 'By the way: a side question in a side chat',
+            run: () => editor.current?.insertText('/btw '),
+          },
+        ]
+      : []),
+    ...(session.supports.goals !== 'none'
+      ? [
+          {
+            name: 'goal',
+            description: 'Set a goal the agent works toward across turns; /goal shows it, /goal clear removes it',
+            run: () => editor.current?.insertText('/goal '),
+          },
+        ]
+      : []),
+    ...(session.supports.compact
+      ? [
+          {
+            name: 'compact',
+            description: 'Shorten the conversation to free up context',
+            run: () => editor.current?.insertText('/compact'),
+          },
+        ]
+      : []),
+    {
+      name: 'clear',
+      description: 'Start a fresh agent session here; the conversation so far stays above a line',
+      run: () => editor.current?.insertText('/clear'),
+    },
     { name: 'skills', description: 'Pick a skill to run', run: () => editor.current?.insertText('$') },
     { name: 'files', description: 'Search files to mention', run: () => editor.current?.insertText('@') },
   ];
@@ -267,8 +339,9 @@ export function MessageBox({
       <div
         ref={frame}
         onDragOver={(event) => {
-          if (!event.dataTransfer.types.includes('Files')) return;
+          if (!event.dataTransfer.types.includes('Files') && !dragsSession(event.dataTransfer)) return;
           event.preventDefault();
+          event.dataTransfer.dropEffect = 'copy';
           setDropping(true);
         }}
         onDragLeave={(event) => {
@@ -276,6 +349,13 @@ export function MessageBox({
         }}
         onDrop={(event) => {
           setDropping(false);
+          // A Session dragged from the Sessions list goes in as its chip.
+          const dropped = sessionDropped(event.dataTransfer);
+          if (dropped) {
+            event.preventDefault();
+            mentionSession(dropped);
+            return;
+          }
           const files = filesIn(event.dataTransfer);
           if (files.length === 0) return;
           event.preventDefault();
@@ -284,6 +364,7 @@ export function MessageBox({
         className={`relative rounded-3xl border bg-card shadow-md transition-[border-color,box-shadow] focus-within:border-accent-400 focus-within:shadow-[0_0_0_3px_var(--color-accent-100)] ${dropping ? 'border-dashed border-accent-400 bg-accent-100' : 'border-divider'}`}
       >
         {composerMenus.menu && <MenuLayer anchor={frame}>{composerMenus.menu}</MenuLayer>}
+        {above}
         <PickedChips
           picks={elements.picks}
           thumb={(name) => attachments.find(name)?.preview ?? null}
@@ -353,7 +434,7 @@ export function MessageBox({
           onPasteMessage={pasteMessage}
           onCopyText={copiedText}
           onSubmit={onSubmit}
-          onKey={composerMenus.onKey}
+          onKey={(event) => composerMenus.onKey(event) || (onKey?.(event) ?? false)}
         />
         <div className="flex flex-wrap items-center gap-1.5 px-3 pt-1 pb-3">
           <AttachButton onFiles={addFiles} />

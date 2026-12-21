@@ -8,17 +8,20 @@ import {
   connectBodySchema,
   LOG_SETUPS,
   type Pickable,
+  Scope,
   switchSetupSchema,
   updateConnectorSchema,
 } from '@ops-console/shared';
 import { z } from 'zod';
 import { parseInput } from '../common/errors';
+import { RequiresScope, TakesSecret } from '../remote/route-scope';
 import { ConnectorsService } from './connectors.service';
 
 const idParams = z.object({ id: z.enum(ConnectorId) });
 const datasourcesQuery = z.object({ setup: z.enum(LOG_SETUPS).optional() });
 const logGroupsQuery = z.object({ profile: z.string().optional(), region: z.string().optional() });
 
+@RequiresScope(Scope.Connections)
 @Controller('connectors')
 export class ConnectorsController {
   constructor(@Inject(ConnectorsService) private readonly connectors: ConnectorsService) {}
@@ -74,6 +77,7 @@ export class ConnectorsController {
   }
 
   @Post(':id/connect')
+  @TakesSecret(['api_key', 'pat', 'token'])
   @HttpCode(202)
   async connect(@Param() params: unknown, @Body() body: unknown): Promise<void> {
     await this.connectors.connect(

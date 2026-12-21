@@ -23,9 +23,9 @@ import {
   useRunDetail,
   useRunQueue,
 } from '../lib/queries';
-import { DeleteQueued } from '../workspace/delete-queued';
 import { alertPath, pullRequestPath } from '../workspace/links';
 import { previewOf } from '../workspace/queued-message';
+import { RemoveQueued } from '../workspace/remove-queued';
 import { AlertsPill } from './alerts-pill';
 import { ReasonLine } from './failure-look';
 import { ResumeLine } from './resume-line';
@@ -244,30 +244,35 @@ function RunBody({ run, to, where }: { run: AgentRun; to: string; where: string 
             {session.branch ? ` · ${session.branch}` : ''}
           </span>
         </div>
-        {session.queued_message !== null && (
-          <div className="mt-2.5 flex items-center gap-2 rounded-lg border border-info/25 bg-info/[0.07] px-2.5 py-1.5 text-xs">
+        {session.queued_messages.map((message, index) => (
+          <div
+            key={message.id}
+            className="mt-2.5 flex items-center gap-2 rounded-lg border border-info/25 bg-info/[0.07] px-2.5 py-1.5 text-xs"
+          >
             <span className="flex-none rounded-full bg-info/14 px-2 py-px font-mono text-[10.5px] text-info">
-              {run.running ? '1 queued' : 'on hold'}
+              {run.running ? `${index + 1} of ${session.queued_messages.length} queued` : 'on hold'}
             </span>
-            <span className="min-w-0 flex-1 truncate" title={previewOf(session.queued_message)}>
-              “{previewOf(session.queued_message)}”
+            <span className="min-w-0 flex-1 truncate" title={previewOf(message.text)}>
+              “{previewOf(message.text)}”
             </span>
-            <Pill className="py-0.5" disabled={queue.sendNow.isPending} onClick={() => queue.sendNow.mutate()}>
+            <Pill
+              className="py-0.5"
+              disabled={queue.sendNow.isPending}
+              onClick={() => queue.sendNow.mutate(message.id)}
+            >
               Send now
             </Pill>
-            <Pill className="py-0.5" disabled={queue.takeBack.isPending} onClick={() => queue.takeBack.mutate()}>
-              Take back
-            </Pill>
-            <DeleteQueued
+            <RemoveQueued
               sessionId={session.id}
-              button={(open) => (
-                <Pill className="py-0.5" disabled={queue.sendNow.isPending} onClick={open}>
-                  Delete
+              messageId={message.id}
+              button={(remove, removing) => (
+                <Pill className="py-0.5" disabled={queue.sendNow.isPending || removing} onClick={remove}>
+                  Remove
                 </Pill>
               )}
             />
           </div>
-        )}
+        ))}
       </div>
       {detail.isPending && <p className="m-0 px-1 text-xs text-neutral-700">Reading the run…</p>}
       {detail.isError && (
@@ -439,9 +444,9 @@ export function RunTray() {
     <>
       <PopoverHeader
         title={`${runs.length} agent ${runs.length === 1 ? 'run' : 'runs'}`}
-        to="/settings?tab=runs"
-        openLabel="Open Agent runs"
-        openTitle="Open Agent runs: health, time, errors and the steps of every run"
+        to="/activity"
+        openLabel="Open Activity"
+        openTitle="Open Activity: health, time, errors and the steps of every run"
         bordered
       >
         <AlertsPill />

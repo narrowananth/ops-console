@@ -1,8 +1,16 @@
 import path from 'node:path';
 import { Inject, Injectable } from '@nestjs/common';
-import { type FileMenu, type FileMenuItem, SessionKind } from '@ops-console/shared';
+import {
+  ErrorCode,
+  type FileMenu,
+  type FileMenuItem,
+  type ProjectSearch,
+  type ProjectSearchQuery,
+  SessionKind,
+} from '@ops-console/shared';
 import { eq, isNull } from 'drizzle-orm';
 import { SessionsService } from '../agent/sessions.service';
+import { ApiError } from '../common/errors';
 import { repos } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { GIT, Git } from '../repos/git';
@@ -10,8 +18,23 @@ import { WorkspaceSessionsService } from './workspace-sessions.service';
 
 /** Rows the menu returns: enough to scroll, few enough to render at once. */
 const LIMIT = 30;
+/** Lines a content search returns, and lines it reads from one file. */
+const SEARCH_LIMIT = 200;
+const SEARCH_PER_FILE = 20;
+/** A matched line is cut to this many characters. */
+const LINE_CHARS = 300;
 /** How long a folder's file list is reused, so typing a word does not list the folder once a letter. */
 const KEEP_MS = 5000;
+
+/** Whether `text` reads as a regular expression, so a typo answers with why rather than with no lines. */
+function isRegex(text: string): boolean {
+  try {
+    new RegExp(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * The `@` menu of a Session. A Repo Session lists its own worktree's files; an Anonymous Session has no folder of
@@ -43,6 +66,31 @@ export class FileMenuService {
       items = lists.flat();
     }
     return { items: rank(items, q).slice(0, LIMIT) };
+  }
+
+  /**
+   * Search the Repo's files: the lines of a Repo Session's folder that hold `q`, any case, in the order git lists the
+   * files. A Session with no Repo has no folder to search.
+   */
+  async search(query: ProjectSearchQuery): Promise<ProjectSearch> {
+    if (query.regex && !isRegex(query.q)) {
+      throw new ApiError(400, ErrorCode.ValidationFailed, `${query.q} is not a valid regular expression`);
+    }
+    const session = this.sessions.get(query.session_id);
+    if (session.kind !== SessionKind.Repo || session.repoId === null) {
+      throw new ApiError(409, ErrorCode.InvalidState, 'Only a Session in a Repo has files to search');
+    }
+    const folder = (await this.workspace.existingWorktree(session.id)) ?? this.repoPath(session.repoId);
+    if (folder === null) throw new ApiError(409, ErrorCode.InvalidState, 'The Session has no folder yet');
+    const found = await this.git.grep(folder, query.q, SEARCH_PER_FILE, {
+      caseSensitive: query.case_sensitive,
+      wholeWord: query.whole_word,
+      regex: query.regex,
+    });
+    return {
+      matches: found.slice(0, SEARCH_LIMIT).map((match) => ({ ...match, text: match.text.slice(0, LINE_CHARS) })),
+      truncated: found.length > SEARCH_LIMIT,
+    };
   }
 
   private repoPath(repoId: string): string | null {

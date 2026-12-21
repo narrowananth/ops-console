@@ -6,11 +6,12 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { type DynamicModule, type INestApplication, Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { ExpressAdapter } from '@nestjs/platform-express';
+import { ExpressAdapter, type NestExpressApplication } from '@nestjs/platform-express';
 import { API_PREFIX, WS_PATH } from '@ops-console/shared';
 import type Database from 'better-sqlite3';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { AppModule } from './app.module';
+import { bundledClaudeBin } from './claude-cli/bundled-claude';
 import { DaemonAddress } from './common/daemon-address';
 import { lockDataDir, writeRuntimeFile } from './common/data-dir';
 import { DaemonLogger, type WriteLog } from './common/logger';
@@ -23,9 +24,17 @@ import { WsHub } from './common/ws-hub';
 import { applyMigrations } from './db/migrate';
 import { openSqlite } from './db/open';
 import { Store } from './db/store';
+import { DaemonLogs } from './diagnostics/daemon-logs';
+import { otlpEnvironment } from './diagnostics/otlp-config';
+import { requestSpans } from './diagnostics/span-sources';
+import { TraceFile, traceFileConfig } from './diagnostics/trace-file';
+import { TraceSpans } from './diagnostics/trace-spans';
 import { KeychainHandoverTracker } from './keychain/handover-state';
 import { type Keychain, LoginKeychain } from './keychain/keychain';
 import { KeychainWaitTracker } from './keychain/keychain-wait';
+import { MachineHost, onPath } from './machine/local-tools';
+import { RemoteAccess } from './remote/remote-access.service';
+import { type Tailscale, TailscaleCli } from './remote/tailscale';
 import { Scheduler } from './scheduler/scheduler';
 import { maskKeychainValues } from './secrets/keychain-secrets';
 import { forgetSecrets } from './secrets/secret-values';
@@ -47,8 +56,18 @@ export type DaemonOptions = {
   /** Whether the start refused the Keychain handover; give the one the handover reports to. */
   keychainHandover?: KeychainHandoverTracker;
   claudeBin?: string;
+  /** The `tailscale` CLI Remote access drives; the one on the login PATH by default. */
+  tailscale?: Tailscale;
   /** When background start-up work begins and how it is paced; none by default, so tests run it at once. */
   startup?: StartupTiming;
+  /** The environment the OTLP export reads its variables from; the process's by default. */
+  otlpEnv?: NodeJS.ProcessEnv;
+  /** The environment the trace file's place and limits come from; the process's by default. */
+  traceEnv?: NodeJS.ProcessEnv;
+  /** `OPS_CONSOLE_LAN` from `service.env`; null or left out when unset. */
+  lan?: boolean | null;
+  /** Names `service.env` set that it may not, logged once the logger runs. */
+  ignoredServiceEnv?: string[];
 };
 
 export type Daemon = {
@@ -60,9 +79,14 @@ export type Daemon = {
 };
 
 export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
-  const logger = new DaemonLogger(options.writeLog);
+  const logs = new DaemonLogs();
+  const spans = new TraceSpans();
+  const logger = new DaemonLogger(options.writeLog, (level, context, message) => logs.add(level, context, message));
   Logger.overrideLogger(logger);
   const log = new Logger('daemon');
+  if (options.ignoredServiceEnv?.length) {
+    log.warn(`service.env may not set ${options.ignoredServiceEnv.join(', ')}; those lines are ignored`);
+  }
   const cleanups: (() => Promise<void> | void)[] = [];
   /** Runs the cleanups newest first, logging each one that takes a noticeable time. */
   const undo = async () => {
@@ -98,6 +122,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     cleanups.push(function closeHub() {
       hub.close();
     });
+    const expressApp = express();
     const app = await NestFactory.create(
       AppModule.forRoot({
         dataDir: options.dataDir,
@@ -109,10 +134,21 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         keychain,
         keychainWait,
         keychainHandover,
-        claudeBin: options.claudeBin ?? 'claude',
+        // The Claude Code the Agent SDK ships, so signing in needs no Claude Code of the operator's own.
+        claudeBin: options.claudeBin ?? bundledClaudeBin() ?? 'claude',
+        tailscale: options.tailscale ?? loginPathTailscale(),
+        lan: options.lan ?? null,
+        diagnostics: {
+          logs,
+          spans,
+          otlpEnv: otlpEnvironment(options.otlpEnv ?? process.env),
+          traceFile: new TraceFile(traceFileConfig(options.dataDir, options.traceEnv ?? process.env), (message) =>
+            log.warn(message),
+          ),
+        },
         modules: options.modules ?? [],
       }),
-      new ExpressAdapter(express()),
+      new ExpressAdapter(expressApp),
       { logger },
     );
     cleanups.push(function closeApp() {
@@ -120,6 +156,9 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       return app.close();
     });
     app.setGlobalPrefix(API_PREFIX);
+    // A message may hold 120,000 characters (MESSAGE_MAX_CHARS), past the parser's 100 kB default.
+    (app as NestExpressApplication).useBodyParser('json', { limit: '2mb' });
+    app.use(requestSpans(spans));
     if (options.uiDir) serveUi(app, options.uiDir);
     await app.init();
 
@@ -130,6 +169,12 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     const port = (server.address() as AddressInfo).port;
     address.port = port;
     hub.attach(server);
+
+    const remote = app.get(RemoteAccess);
+    await remote.start(expressApp);
+    cleanups.push(function closeRemoteAccess() {
+      return remote.stop();
+    });
 
     const scheduler = app.get(Scheduler);
     await scheduler.start();
@@ -161,10 +206,17 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       },
     };
   } catch (error) {
-    log.error(`failed to start: ${error instanceof Error ? error.message : String(error)}`);
+    // After the cleanups, so the cause is the last line `ops-console start` prints from the log.
     await undo();
+    log.error(`failed to start: ${error instanceof Error ? error.message : String(error)}`);
     throw error;
   }
+}
+
+/** The `tailscale` CLI on the operator's login PATH, looked up again at each use, so installing it needs no restart. */
+function loginPathTailscale(): Tailscale {
+  const host = new MachineHost();
+  return new TailscaleCli(async () => onPath('tailscale', await host.loginPath()));
 }
 
 function listen(server: Server, port: number): Promise<void> {

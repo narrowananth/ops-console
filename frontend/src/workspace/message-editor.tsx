@@ -5,11 +5,11 @@ import { filesIn } from './attachments';
 import {
   attachedName,
   CHIP_CLASS,
-  CUBE_PATH,
   chipsIn,
   describeMention,
-  FOLDER_PATH,
   type KnownNames,
+  MENTION_NOUN,
+  mentionIcon,
   type Token,
 } from './mentions';
 
@@ -24,6 +24,10 @@ export type MessageEditorHandle = {
   insertFile: (name: string) => void;
   /** Puts text at the cursor with a chip for each mention and file in it, as a paste of the box's own text does. */
   insertMessage: (text: string) => void;
+  /** The cursor sits, collapsed, on the box's first visual line (`start`) or its last (`end`). */
+  caretOnEdge: (edge: 'start' | 'end') => boolean;
+  /** The cursor sits, collapsed, before the box's first character. */
+  caretAtStart: () => boolean;
 };
 
 type Props = {
@@ -43,6 +47,7 @@ type Props = {
   onPasteMessage?: (text: string) => boolean;
   /** The text of what was just copied or cut from the box. */
   onCopyText?: (text: string) => void;
+  /** Enter. Enter with a modifier is left to the keybindings. */
   onSubmit: () => void;
   /** A click on an attached file's chip. */
   onOpenFile?: (name: string) => void;
@@ -62,7 +67,7 @@ const CLIPBOARD_TYPE = 'application/x-ops-console-composer';
 
 /**
  * The message box: text with a chip for each `$skill` and `@file` mention. Its value is the plain text the agent reads,
- * each chip written as its mention (`$code-review`, `@src/app.ts`). Enter sends, Shift+Enter adds a line, pasted text
+ * each chip written as its mention (`$code-review`, `@src/app.ts`). Enter sends, Shift+Enter adds a line, Enter with Cmd, Ctrl or Alt is a keybinding, pasted text
  * comes in plain, and a paste that came from this box brings its chips back.
  */
 export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function MessageEditor(
@@ -189,6 +194,19 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
         revealCaret(node);
         emit();
       },
+      caretOnEdge: (edge) => {
+        const node = root.current;
+        return node ? caretOnEdge(node, edge) : false;
+      },
+      caretAtStart: () => {
+        const node = root.current;
+        const caret = node ? caretIn(node) : null;
+        if (!node || !caret) return false;
+        const before = document.createRange();
+        before.setStart(node, 0);
+        before.setEnd(caret.startContainer, caret.startOffset);
+        return before.toString() === '' && before.cloneContents().querySelector(`[${MENTION_ATTR}], br`) === null;
+      },
       insertMessage: (text) => {
         const node = root.current;
         if (!node) return;
@@ -281,6 +299,9 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
             }
           }
           if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+          // Enter with Cmd, Ctrl or Alt is a keybinding (send the other way, send and go on, send the queue's
+          // oldest): the page's dispatcher runs it.
+          if (event.metaKey || event.ctrlKey || event.altKey) return;
           event.preventDefault();
           if (event.shiftKey) document.execCommand('insertLineBreak');
           else onSubmit();
@@ -381,16 +402,14 @@ function chip(raw: string): HTMLElement {
   element.setAttribute(MENTION_ATTR, raw);
   element.contentEditable = 'false';
   element.setAttribute('role', 'img');
-  element.setAttribute(
-    'aria-label',
-    `${kind === 'skill' ? 'Skill' : kind === 'attachment' ? 'Attached file' : kind === 'repo' ? 'Repo' : 'File'} ${label}`,
-  );
+  element.setAttribute('aria-label', `${MENTION_NOUN[kind]} ${label}`);
   element.title = title;
   element.className = CHIP_CLASS[kind];
   const name = Object.assign(document.createElement('span'), { className: 'min-w-0 truncate', textContent: label });
   // A group, not a button: the × inside it is a button of its own.
   if (kind === 'attachment') element.setAttribute('role', 'group');
-  if (kind === 'skill' || kind === 'repo') {
+  const icon = mentionIcon(kind);
+  if (icon !== null) {
     const svg = document.createElementNS(SVG, 'svg');
     svg.setAttribute('viewBox', '0 0 24 24');
     svg.setAttribute('width', '14');
@@ -402,7 +421,7 @@ function chip(raw: string): HTMLElement {
     svg.setAttribute('aria-hidden', 'true');
     svg.setAttribute('class', 'flex-none');
     const path = document.createElementNS(SVG, 'path');
-    path.setAttribute('d', kind === 'skill' ? CUBE_PATH : FOLDER_PATH);
+    path.setAttribute('d', icon);
     svg.append(path);
     element.append(svg, name);
   } else {
@@ -434,7 +453,9 @@ function tokenAtCaret(node: HTMLElement): { token: Token; text: Text; start: num
   const end = selection.anchorOffset;
   const word = /\S*$/.exec(at.data.slice(0, end))?.[0] ?? '';
   const trigger = word.charAt(0);
-  if (trigger !== '$' && trigger !== '@' && trigger !== '/' && trigger !== '&') return null;
+  if (trigger !== '$' && trigger !== '@' && trigger !== '/' && trigger !== '&' && trigger !== '#') return null;
+  // A pull request is found by its number or a word: `##` or `#(` is not one being typed.
+  if (trigger === '#' && !/^#[A-Za-z0-9_.-]*$/.test(word)) return null;
   // A Repo's name has no other characters: `&&` or `&(` is not one being typed.
   if (trigger === '&' && !/^&[A-Za-z0-9_.-]*$/.test(word)) return null;
   const start = end - word.length;
@@ -457,6 +478,36 @@ function insertHtml(html: string) {
   after.setStartAfter(inside);
   after.collapse(true);
   placeCaret(after);
+}
+
+/** The collapsed cursor when it is in `node`; null for a selection or a cursor elsewhere. */
+function caretIn(node: HTMLElement): Range | null {
+  const selection = document.getSelection();
+  if (!selection || selection.rangeCount === 0 || !selection.isCollapsed) return null;
+  const range = selection.getRangeAt(0);
+  return node.contains(range.startContainer) ? range : null;
+}
+
+/** Whether no line break, typed or wrapped, lies between the cursor and the box's start (or end). */
+function caretOnEdge(node: HTMLElement, edge: 'start' | 'end'): boolean {
+  const caret = caretIn(node);
+  if (!caret) return false;
+  const span = document.createRange();
+  if (edge === 'start') {
+    span.setStart(node, 0);
+    span.setEnd(caret.startContainer, caret.startOffset);
+  } else {
+    span.setStart(caret.startContainer, caret.startOffset);
+    span.setEnd(node, node.childNodes.length);
+  }
+  // The `<br>` that only holds the cursor at the very end is no line of its own.
+  const holder = edge === 'end' && node.lastChild?.nodeName === 'BR' ? 1 : 0;
+  if (span.toString().includes('\n') || span.cloneContents().querySelectorAll('br, div, p').length > holder)
+    return false;
+  const lines = new Set(
+    [...span.getClientRects()].filter((rect) => rect.height > 0).map((rect) => Math.round(rect.top)),
+  );
+  return lines.size <= 1;
 }
 
 function placeCaret(range: Range) {

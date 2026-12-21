@@ -1,6 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { ConnectionType, HealthStatus } from '@ops-console/shared';
+import { HealthStatus } from '@ops-console/shared';
 import { describe, expect, it } from 'vitest';
 import { McpConnectionTester } from '../src/connections/connection-tester';
 import { NpmPackages } from '../src/mcp/npm-packages';
@@ -19,7 +19,7 @@ describe('McpConnectionTester', () => {
         'process.exit(1);',
       ].join('\n'),
     );
-    const result = await new McpConnectionTester('test').run(ConnectionType.Postgres, {
+    const result = await new McpConnectionTester('test').run('postgres', {
       target: `${process.execPath} ${script}`,
       env: { DSN: 'postgres://reader:hunter2@db.example.com/orders' },
     });
@@ -33,7 +33,7 @@ describe('McpConnectionTester', () => {
       script,
       "console.error('MCP error -32001: Request timed out for redis://u:' + process.env.REDIS_PWD + '@db.example.com'); process.exit(1);",
     );
-    const result = await new McpConnectionTester('test').run(ConnectionType.Redis, {
+    const result = await new McpConnectionTester('test').run('redis', {
       target: `${process.execPath} ${script}`,
       env: { REDIS_HOST: 'db.example.com', REDIS_PORT: '6379', REDIS_DB: '0', REDIS_PWD: 'pw12' },
     });
@@ -57,11 +57,11 @@ await server.connect(new StdioServerTransport());`,
 
   it('fails a Firebase read that answers only an error, as the missing database does, and passes a null read', async () => {
     const missing = await new McpConnectionTester('test').run(
-      ConnectionType.Firebase,
+      'firebase',
       await serverAnswering('{\n  "error" : "404 Not Found"\n}\n'),
     );
     expect(missing).toMatchObject({ status: HealthStatus.Fail, detail: '404 Not Found' });
-    const empty = await new McpConnectionTester('test').run(ConnectionType.Firebase, await serverAnswering('null'));
+    const empty = await new McpConnectionTester('test').run('firebase', await serverAnswering('null'));
     expect(empty.status).toBe(HealthStatus.Ok);
   });
 });
@@ -90,11 +90,11 @@ await server.connect(new StdioServerTransport());`,
     const { launch, count } = await counting();
     const tester = new McpConnectionTester('test');
     try {
-      expect((await tester.run(ConnectionType.Postgres, launch, 'one')).status).toBe(HealthStatus.Ok);
-      expect((await tester.run(ConnectionType.Postgres, launch, 'one')).status).toBe(HealthStatus.Ok);
+      expect((await tester.run('postgres', launch, 'one')).status).toBe(HealthStatus.Ok);
+      expect((await tester.run('postgres', launch, 'one')).status).toBe(HealthStatus.Ok);
       expect(await count()).toBe(1);
       await tester.forget('one');
-      expect((await tester.run(ConnectionType.Postgres, launch, 'one')).status).toBe(HealthStatus.Ok);
+      expect((await tester.run('postgres', launch, 'one')).status).toBe(HealthStatus.Ok);
       expect(await count()).toBe(2);
     } finally {
       await tester.close();
@@ -105,11 +105,11 @@ await server.connect(new StdioServerTransport());`,
     const { launch, count } = await counting();
     const tester = new McpConnectionTester('test');
     try {
-      await tester.run(ConnectionType.Postgres, launch, 'one');
-      await tester.run(ConnectionType.Postgres, { ...launch, env: { DSN: 'b' } }, 'one');
+      await tester.run('postgres', launch, 'one');
+      await tester.run('postgres', { ...launch, env: { DSN: 'b' } }, 'one');
       expect(await count()).toBe(2);
-      await tester.run(ConnectionType.Postgres, launch);
-      await tester.run(ConnectionType.Postgres, launch);
+      await tester.run('postgres', launch);
+      await tester.run('postgres', launch);
       expect(await count()).toBe(4);
     } finally {
       await tester.close();
@@ -119,9 +119,9 @@ await server.connect(new StdioServerTransport());`,
   it('stops a kept server after it sits idle', async () => {
     const { launch, count } = await counting();
     const tester = new McpConnectionTester('test', 100);
-    await tester.run(ConnectionType.Postgres, launch, 'one');
+    await tester.run('postgres', launch, 'one');
     await new Promise((resolve) => setTimeout(resolve, 400));
-    await tester.run(ConnectionType.Postgres, launch, 'one');
+    await tester.run('postgres', launch, 'one');
     expect(await count()).toBe(2);
     await tester.close();
   });
@@ -162,7 +162,7 @@ await server.connect(new StdioServerTransport());`,
 
   it('starts the installed package, so a check starts what a run starts', async () => {
     const { tester, fake, started } = await installed(0);
-    const result = await tester.run(ConnectionType.Postgres, { target: TARGET, env: {}, ping });
+    const result = await tester.run('postgres', { target: TARGET, env: {}, ping });
     expect(result.status).toBe(HealthStatus.Ok);
     expect(await started()).toEqual([['--transport', 'stdio']]);
     expect(fake.state.installs).toBe(1);
@@ -171,13 +171,13 @@ await server.connect(new StdioServerTransport());`,
 
   it('leaves uvx alone', async () => {
     const { tester, fake } = await installed(0);
-    await tester.run(ConnectionType.Clickhouse, { target: 'uvx mcp-clickhouse', env: {}, ping });
+    await tester.run('clickhouse', { target: 'uvx mcp-clickhouse', env: {}, ping });
     expect(fake.calls).toEqual([]);
   });
 
   it('installs again and starts once more when the server dies at start for a missing module', async () => {
     const { tester, fake, started } = await installed(1);
-    const result = await tester.run(ConnectionType.Postgres, { target: TARGET, env: {}, ping });
+    const result = await tester.run('postgres', { target: TARGET, env: {}, ping });
     expect(result.status).toBe(HealthStatus.Ok);
     expect(await started()).toHaveLength(2);
     expect(fake.state.installs).toBe(2);
@@ -186,7 +186,7 @@ await server.connect(new StdioServerTransport());`,
 
   it('retries only once and says why the second start failed', async () => {
     const { tester, fake, started } = await installed(5);
-    const result = await tester.run(ConnectionType.Postgres, { target: TARGET, env: {}, ping });
+    const result = await tester.run('postgres', { target: TARGET, env: {}, ping });
     expect(result).toMatchObject({ status: HealthStatus.Fail, detail: "Error: Cannot find module 'iconv-lite'" });
     expect(await started()).toHaveLength(2);
     expect(fake.state.installs).toBe(2);

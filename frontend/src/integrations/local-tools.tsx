@@ -2,6 +2,7 @@ import { FoundSource, type LocalTool, type LocalToolId } from '@ops-console/shar
 import { BrandIcon } from '../components/ui/brand-icon';
 import type { BrandSlug } from '../components/ui/brands';
 import { Button, Spinner } from '../components/ui/button';
+import { CodeBlock } from '../components/ui/code-block';
 import { useFoundDatabases, useInstallLocalTools, useLocalTools, useRefreshLocalTools } from '../lib/queries';
 import { GroupHeader } from './group-header';
 
@@ -60,7 +61,52 @@ function InstallOutput({ tool }: { tool: LocalTool }) {
   );
 }
 
+/** The vendor's commands for this OS, each with a Copy button, for the operator to run in a terminal. */
+function Commands({ tool }: { tool: LocalTool }) {
+  return (
+    <ul aria-label={`Commands that install ${tool.name}`} className="m-0 flex list-none flex-col gap-1.5 p-0">
+      {tool.commands.map((one) => (
+        <li key={one.label + one.command} className="flex flex-col gap-0.5">
+          <span className="text-[11px] text-neutral-700">{one.label}</span>
+          <CodeBlock
+            text={one.command}
+            tone="light"
+            className="m-0 max-h-40 overflow-auto rounded bg-neutral-200/60 px-2 py-1 font-mono text-[10.5px] whitespace-pre-wrap break-all text-neutral-800"
+          />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** How to install a missing program by hand: shown open when the console cannot, folded beside its Install button. */
+function RunItYourself({ tool }: { tool: LocalTool }) {
+  if (tool.commands.length === 0) return null;
+  if (!tool.installable) {
+    return (
+      <div className="basis-full">
+        <Commands tool={tool} />
+      </div>
+    );
+  }
+  return (
+    <details className="basis-full text-xs text-neutral-700">
+      <summary className="cursor-pointer">Or run it yourself</summary>
+      <div className="pt-1.5">
+        <Commands tool={tool} />
+      </div>
+    </details>
+  );
+}
+
 function Status({ tool, busy, onInstall }: { tool: LocalTool; busy: boolean; onInstall: () => void }) {
+  if (tool.queued) {
+    return (
+      <Button className="ml-auto px-3 py-1 text-xs" aria-label={`${tool.name} queued to install`} disabled>
+        Queued
+      </Button>
+    );
+  }
   if (tool.installing) {
     return (
       <>
@@ -83,6 +129,7 @@ function Status({ tool, busy, onInstall }: { tool: LocalTool; busy: boolean; onI
         ) : (
           tool.hint && <span className="basis-full text-xs text-neutral-700">{tool.hint}</span>
         )}
+        <RunItYourself tool={tool} />
         <InstallOutput tool={tool} />
       </>
     );
@@ -159,7 +206,7 @@ function useProgramGroup(kind: LocalTool['kind']) {
   const all = tools.data ?? [];
   const group = all.filter((tool) => tool.kind === kind);
   // Only what the console can install on this OS: the rest say where to get them instead.
-  const missing = group.filter((tool) => !tool.found && tool.installable && !tool.installing);
+  const missing = group.filter((tool) => !tool.found && tool.installable && !tool.installing && !tool.queued);
   // A request while an install runs queues behind it, so only the request in flight holds the buttons.
   const busy = install.isPending;
   return { tools, refresh, install, all, group, missing, busy };

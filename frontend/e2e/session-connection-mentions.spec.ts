@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
+import { fakeSession, type SessionChange } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -26,35 +27,17 @@ const CONNECTIONS = [
   connection('c4', 'pg-staging', 'postgres', 'read'),
 ];
 
-const session = (overrides: Record<string, unknown> = {}) => ({
-  id: 's1',
-  kind: 'anonymous',
-  title: 'Where is acme stored',
-  model: 'claude-opus-5-5',
-  effort: 'medium',
-  access_mode: 'full',
-  agent: 'claude',
-  supports: { edit: true, warm: true },
-  account_id: null,
-  repo_id: null,
-  branch: null,
-  pr_number: null,
-  pr_action: null,
-  extra_repo_ids: [],
-  pull_request: null,
-  pull_requests: [],
-  alert_id: null,
-  state: 'idle',
-  last_message_preview: null,
-  last_error: null,
-  created_at: NOW,
-  last_active_at: NOW,
-  queued_message: null,
-  spawned_by: null,
-  spawned: [],
-  subagents: [],
-  ...overrides,
-});
+const session = (overrides: SessionChange = {}) =>
+  fakeSession({
+    kind: 'anonymous',
+    title: 'Where is acme stored',
+    access_mode: 'full',
+    repo_id: null,
+    branch: null,
+    created_at: NOW,
+    last_active_at: NOW,
+    ...overrides,
+  });
 
 async function mockSession(page: Page, sent: unknown[], overrides: Record<string, unknown> = {}) {
   await page.route('**/api/connections', (route) =>
@@ -76,7 +59,7 @@ async function mockSession(page: Page, sent: unknown[], overrides: Record<string
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
 }
 
-test("# opens no menu and a Connection's #name stays text: every Session reaches every Connection", async ({
+test("# opens the pull request menu, and a Connection's #name stays text: every Session reaches every Connection", async ({
   page,
 }) => {
   const sent: unknown[] = [];
@@ -86,7 +69,10 @@ test("# opens no menu and a Connection's #name stays text: every Session reaches
 
   await box.click();
   await page.keyboard.type('how many shops in #pg');
-  await expect(page.getByRole('listbox')).toHaveCount(0);
+  // `#` lists pull requests; a Session with no Repo has none to mention.
+  await expect(page.getByRole('listbox', { name: 'Pull requests' })).toContainText(
+    'This Session has no Repo, so it has no pull requests to mention.',
+  );
   await page.keyboard.type('-tenant and ## ');
   await expect(page.getByRole('listbox')).toHaveCount(0);
   await expect(box.locator('[data-mention]')).toHaveCount(0);

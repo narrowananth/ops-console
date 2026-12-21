@@ -1,39 +1,77 @@
 import type { Repo } from '@ops-console/shared';
-import { type EditedMessage, type Message, type Session, SessionState, type SkillRef } from '@ops-console/shared';
+import {
+  type EditedMessage,
+  FollowUpBehavior,
+  type Message,
+  type QueuedMessage,
+  type Session,
+  SessionKind,
+  SessionState,
+  type SkillRef,
+  sideChatCommand,
+} from '@ops-console/shared';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { ApprovalPrompts } from '../agents/approval-prompts';
 import { ConnectionTrouble } from '../agents/connection-trouble';
 import { PlayRun } from '../agents/play-run';
-import { QuestionPanel, trailingQuestions } from '../agents/question-panel';
+import { QuestionPanel } from '../agents/question-panel';
 import { SecretRequestCards } from '../agents/secret-request-card';
 import { StopRun } from '../agents/stop-run';
 import { responseAction } from '../agents/transcript';
 import { PaperClip } from '../components/ui/attachment-viewer';
-import { ClockIcon, PauseCircleIcon, SendIcon, TrashIcon, UndoIcon } from '../components/ui/icons';
-import { useRunQueue, useSendMessage, warmSession } from '../lib/queries';
+import { ClockIcon, PauseCircleIcon, PencilIcon, SendIcon } from '../components/ui/icons';
+import { runCommand, useCommand, useShortcutLabel } from '../keybindings/commands';
+import { useFollowUpBehavior } from '../lib/follow-up';
+import { modelShortName } from '../lib/model-names';
+import { useFanOut, useQuestions, useRunQueue, useSendMessage, useStartSideChat, warmSession } from '../lib/queries';
 import { useStored } from '../lib/remember';
 import { useAttachments } from './attachments';
+import { CiteChips } from './cite-chips';
+import { addCites, clearCites, useCites, withCites } from './cites';
 import type { ComposerCommand } from './composer-menus';
 import { ComposerSettings } from './composer-settings';
-import { DeleteQueued } from './delete-queued';
+import { type ComposerNote, StashBadge, StashMenu, useComposerStash } from './composer-stash';
+import { GoalRow } from './goal-row';
 import { sessionDraftKey } from './links';
 import { CHIP_CLASS, describeMention } from './mentions';
 import { listedAsSaved, MessageBox, type MessageDraft, outgoing } from './message-box';
 import type { MessageEditorHandle } from './message-editor';
+import { takesSeveralModels, useModelSelection } from './model-selection';
 import { draftPicksKey, useElementPicks } from './picked-elements';
+import { type RecallPosition, recallEntries, stepRecall } from './prompt-recall';
+import { closeQueuedEdit, openQueuedEdit, readQueuedEdit, useQueuedEdit } from './queued-edit';
 import { type UnpackedMessage, unpackMessage } from './queued-message';
+import { RemoveQueued } from './remove-queued';
+import {
+  addReviewComment,
+  clearReviewComments,
+  type ReviewComment,
+  removeReviewComment,
+  reviewCommentLabel,
+  useReviewComments,
+  withReviewComments,
+} from './review-comments';
 
 /** Whether the focus is in a place the operator types into. */
 const inField = (element: Element | null) =>
   element instanceof HTMLElement && (element.isContentEditable || element.matches('input, textarea, select'));
 
-/** What the last edit or delete did to the files, until the operator closes it or sends again. */
-export type Reverted = { result: Pick<EditedMessage, 'reverted' | 'revert_error'>; deleted: boolean };
+/**
+ * What the last edit, delete or Edit from here (`rewound`) did to the files, until the operator closes it or sends
+ * again.
+ */
+export type Reverted = { result: Pick<EditedMessage, 'reverted' | 'unrestored'>; deleted: boolean; rewound?: boolean };
+
+/** A queue longer than this folds: its first rows show, and the rest sit under "Show all N queued" (t3code). */
+const QUEUE_VISIBLE_ROWS = 3;
+
+/** A message the agent takes as a command: it waits for the turn to end rather than steering in. */
+const isCommand = (text: string) => /^\s*[/$][A-Za-z0-9:-]+/.test(text);
 
 /**
  * Everything below the conversation: the Approval prompts, the masked fields, the Connections that stopped answering,
- * the question panel, the queued message and the message box. The draft lives here, so a key redraws this and not the
+ * the question panel, the queue and the message box. The draft lives here, so a key redraws this and not the
  * conversation above it.
  */
 export function SessionComposer({
@@ -42,26 +80,45 @@ export function SessionComposer({
   messages,
   commands,
   reverted,
+  restored = null,
   takesPicks,
+  secondary = false,
+  onSideChat,
   onSent,
   onRevertedClose,
 }: {
   session: Session;
   repos: Repo[];
-  /** The conversation: a question the agent ended on is answered here, and the Connections it called are watched. */
+  /** The conversation: the Connections it called are watched, and ArrowUp recalls its prompts. */
   messages: Message[];
   /** What the `/` menu lists besides `skills` and `files`: the actions of the Session's view. */
   commands: ComposerCommand[];
   reverted: Reverted | null;
+  /** The prompt an Edit from here rewound to: its words, files, skill and elements come back into the box. */
+  restored?: { at: number; message: Message } | null;
   /** False while a message is being edited, whose box takes the elements picked. */
   takesPicks: boolean;
+  /**
+   * A composer beside the page's own, as a side chat's: its shortcuts act only while the focus is in it, and the main
+   * composer's only while the focus is in no other.
+   */
+  secondary?: boolean;
+  /** A side chat `/side` or `/btw` started: the page shows it. */
+  onSideChat?: (chat: Session) => void;
   onSent: () => void;
   onRevertedClose: () => void;
 }) {
   const id = session.id;
   const send = useSendMessage(id);
-  // What the operator typed while the agent was working: the daemon keeps it and sends it when the run ends, unless the
-  // operator stops the run, which holds it for Send now.
+  const fanOut = useFanOut(id);
+  // The models Shift picked for a new Repo Session's first message (t3code's multiple-model send).
+  const [several, setSeveral] = useModelSelection(id);
+  const fanning = takesSeveralModels(session) && several !== null && several.length > 1 ? several : null;
+  const startSideChat = useStartSideChat(id);
+  const sideChats =
+    (session.kind === SessionKind.Repo || session.kind === SessionKind.Anonymous) && session.pr_action === null;
+  // The daemon keeps the queue: it sends the oldest when a run ends done, and holds the whole queue after a Stop, a
+  // pause or a failure until Resume or a new message.
   const queue = useRunQueue(id);
   const [text, setText] = useStored(sessionDraftKey(id), z.string(), '', 'typing');
   const [skills, setSkills] = useState<SkillRef[]>([]);
@@ -69,67 +126,328 @@ export function SessionComposer({
   const attachments = useAttachments(id);
   const elements = useElementPicks(draftPicksKey(id), attachments);
   const draft: MessageDraft = { text, setText, skills, setSkills, carried, setCarried, attachments, elements };
+  // A queued message open to edit takes the box; the Session's own draft waits as it was.
+  const { edit, draft: editDraft } = useQueuedEdit(id);
+  const active = edit ? editDraft : draft;
   const editor = useRef<MessageEditorHandle>(null);
+  const frame = useRef<HTMLDivElement>(null);
+  const [comments] = useReviewComments(id);
+  const [cites, setCites] = useCites(id);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each Edit from here puts its prompt back once
+  useEffect(() => {
+    if (restored === null) return;
+    const back = unpackMessage(restored.message.parts.map((part) => ('text' in part ? part.text : '')).join('\n'));
+    attachments.restore(listedAsSaved(back.files));
+    setCarried(back.picks);
+    setSkills(restored.message.skill ? [{ kind: restored.message.skill.kind, name: restored.message.skill.name }] : []);
+    setText(back.text);
+    requestAnimationFrame(() => editor.current?.focusEnd());
+  }, [restored?.at]);
   // The view is made anew for each Session, so this runs when one opens: the cursor goes to the end of its draft,
   // unless the operator is typing in another field.
   useEffect(() => {
     if (!inField(document.activeElement)) editor.current?.focusEnd();
   }, []);
-  const running = session.state === SessionState.Working || session.state === SessionState.WaitingApproval;
-  const queued = session.queued_message;
-  // A question waiting on the operator still holds the run: the next message answers it.
-  const busy = running || session.state === SessionState.WaitingInput;
-  const message = outgoing(draft);
-  const { empty, uploading } = message;
-  const lastMessage = messages.at(-1);
-  const questions =
-    session.state === SessionState.WaitingInput && lastMessage?.role === 'agent'
-      ? trailingQuestions(lastMessage.parts)
-      : [];
+  // A run waiting on an Agent question is still going: its question is answered in the panel, and a message queues.
+  const running =
+    session.state === SessionState.Working ||
+    session.state === SessionState.WaitingApproval ||
+    session.state === SessionState.WaitingInput;
+  const queued = session.queued_messages;
+  const held = queued.length > 0 && !running;
+  const [followUp] = useFollowUpBehavior();
+  const message = outgoing(active);
+  const { uploading } = message;
+  // Review comments from the Diff panel go with the message, after the operator's words (T3 Code's comment chips).
+  // Cited passages go too, before the operator's words (t3code's Cite).
+  const empty = message.empty && comments.length === 0 && (edit !== null || cites.length === 0);
+  const [question] = useQuestions(id).data ?? [];
+  // Why a steer went to the queue, what the stash did: under the box until the next send.
+  const [note, setNote] = useState<ComposerNote | null>(null);
+  const steerKey = useShortcutLabel('session.steerQueuedMessage');
+  const editKey = useShortcutLabel('session.editQueuedMessage');
+  const alternateKey = useShortcutLabel('composer.sendAlternate');
+  const stashKey = useShortcutLabel('composer.stash');
+  // Where ArrowUp recall stands; any edit of the recalled words ends it.
+  const recall = useRef<RecallPosition | null>(null);
+
+  // An edit whose message left the queue (sent, removed elsewhere): a changed edit moves into an empty draft, else it
+  // is dropped, and the note says which (t3code `recoverQueuedMessageEdit`).
+  const editGone = edit !== null && !queued.some((one) => one.id === edit.message_id);
+  const movingToStash = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once when the message leaves
+  useEffect(() => {
+    if (!editGone || edit === null || movingToStash.current) return;
+    const changed = edit.text !== edit.original;
+    const keep = changed && text.trim() === '';
+    if (keep) {
+      setText(edit.text);
+      setSkills(edit.skills);
+      setCarried(edit.carried);
+      attachments.restore(editDraft.attachments.saved(editDraft.attachments.items.map((item) => item.name)));
+    }
+    closeQueuedEdit(id);
+    if (changed)
+      setNote({
+        text: `The queued message is no longer queued. Your unsaved edit was ${keep ? 'kept in the composer' : 'discarded'}.`,
+        tone: 'warning',
+      });
+  }, [editGone]);
+
+  const startEdit = (one: QueuedMessage) => {
+    if (question) return;
+    openQueuedEdit(id, one);
+    requestAnimationFrame(() => editor.current?.focusEnd());
+  };
+  const cancelEdit = () => {
+    closeQueuedEdit(id);
+    requestAnimationFrame(() => editor.current?.focusEnd());
+  };
+
+  const showNote = (result: { note: string | null }) => {
+    if (result.note) setNote({ text: result.note, tone: 'info' });
+  };
+  const sendNow = (messageId: string) => {
+    setNote(null);
+    queue.sendNow.mutate(messageId, { onSuccess: ({ data }) => showNote(data) });
+  };
+  const resume = () => {
+    setNote(null);
+    queue.resume.mutate();
+  };
+
   // The box empties at the click; a message the daemon refused comes back, in front of anything typed since.
   const putBack = (typed: string) => setText((now) => (now.trim() === '' ? typed : `${typed}\n\n${now}`));
-  const submit = () => {
-    if (empty || queued !== null || uploading) return;
+  /** Enter (`alternate` false) or mod+Enter (true): send, steer or queue, save an edit, or Resume an empty box. */
+  const submit = (alternate = false): boolean => {
+    // Steer or Queue: Enter does the browser's Follow-up behaviour, mod+Enter the other (t3code's composer).
+    const steer = (followUp === FollowUpBehavior.Steer) !== alternate;
+    if (edit) {
+      if (empty || uploading) return false;
+      const messageId = edit.message_id;
+      queue.edit.mutate(
+        { messageId, text: message.text },
+        {
+          onSuccess: () => {
+            if (readQueuedEdit(id)?.message_id === messageId) closeQueuedEdit(id);
+            // Only the opposite-action shortcut asks a saved message to steer, as for a new follow-up.
+            if (alternate && running && steer) sendNow(messageId);
+          },
+          onError: (failure) =>
+            setNote({ text: `Could not save the queued message: ${failure.message}`, tone: 'warning' }),
+        },
+      );
+      requestAnimationFrame(() => editor.current?.focusEnd());
+      return true;
+    }
+    // An empty box on a held queue: Enter does what Resume does.
+    if (empty && held && !question) {
+      resume();
+      return true;
+    }
+    if (empty || uploading) return false;
+    // `/side <question>` and `/btw <question>` ask in a side chat, also while the agent works (t3code).
+    const sideQuestion = sideChats ? sideChatCommand(text) : null;
+    if (sideQuestion !== null && attachments.items.length === 0 && elements.picks.length === 0) {
+      const typedCommand = text;
+      setText('');
+      setNote(null);
+      startSideChat.mutate(sideQuestion === '' ? undefined : sideQuestion, {
+        onSuccess: (chat) => onSideChat?.(chat),
+        onError: (failure) => {
+          putBack(typedCommand);
+          setNote({ text: `Could not start a side chat: ${failure.message}`, tone: 'warning' });
+        },
+      });
+      return true;
+    }
     onSent();
+    setNote(null);
     const typed = text;
     const sentPicks = elements.picks;
     const sentCarried = carried;
     const sentFiles = attachments.saved(message.attached);
     const kept = skills;
+    const sentComments = comments;
+    const sentCites = cites;
+    const outgoingText = withReviewComments(withCites(message.text, sentCites), sentComments);
+    clearReviewComments(id);
+    clearCites(id);
     // The files leave the Draft at the click. A promise, not the mutation's own callbacks, settles it: it runs after
     // the operator moved to another Session, so a sent file never stays to go out again.
     attachments.remove(message.attached);
     setText('');
     setCarried([]);
     setSkills([]);
+    recall.current = null;
     const sent = () => elements.drop(sentPicks.map((pick) => pick.id));
     const refused = () => {
       attachments.restore(sentFiles);
       putBack(typed);
       setSkills(kept);
       setCarried(sentCarried);
+      for (const comment of sentComments) addReviewComment(id, comment);
+      addCites(id, sentCites);
     };
     if (running) {
-      queue.queue.mutateAsync(message.text).then(sent, refused);
-      return;
+      (steer ? queue.steer : queue.queue).mutateAsync(outgoingText).then(({ data }) => {
+        sent();
+        showNote(data);
+      }, refused);
+      return true;
     }
-    send.mutateAsync({ text: message.text, ...(message.skill ? { skill: message.skill } : {}) }).then(sent, refused);
+    if (fanning) {
+      const skill = message.skill ? { skill: message.skill } : {};
+      fanOut.mutateAsync({ text: outgoingText, models: fanning, ...skill }).then(({ started }) => {
+        const failed = started.filter((one) => one.session_id === null);
+        const others = started.filter((one) => one.session_id !== null && one.session_id !== id).length;
+        if (failed.length === started.length) return refused();
+        sent();
+        // The models that could not start stay picked, and the words come back for them.
+        setSeveral(failed.length > 1 ? failed.map((one) => one.model) : null);
+        if (failed.length > 0) putBack(typed);
+        setNote({
+          text: [
+            others > 0 ? `Started ${others} more ${others === 1 ? 'Session' : 'Sessions'} in the background.` : '',
+            ...failed.map((one) => `${modelShortName(one.model, [])} did not start: ${one.error ?? 'unknown error'}`),
+          ]
+            .filter(Boolean)
+            .join(' '),
+          tone: failed.length > 0 ? 'warning' : 'info',
+        });
+      }, refused);
+      return true;
+    }
+    send.mutateAsync({ text: outgoingText, ...(message.skill ? { skill: message.skill } : {}) }).then(sent, refused);
+    return true;
   };
 
+  // ArrowUp with the cursor on the first line of an empty box brings back the Session's earlier prompts, and ArrowDown
+  // goes forward (t3code recall). A box holding files or elements keeps its arrows.
+  const onKey = (event: KeyboardEvent): boolean => {
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return false;
+    if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || event.isComposing) return false;
+    if (edit || question || attachments.items.length > 0 || elements.picks.length > 0 || carried.length > 0)
+      return false;
+    const up = event.key === 'ArrowUp';
+    if (!editor.current?.caretOnEdge(up ? 'start' : 'end')) return false;
+    const step = stepRecall({
+      direction: up ? 'backward' : 'forward',
+      entries: recallEntries(messages),
+      position: recall.current,
+      current: text,
+    });
+    if (step === null) return false;
+    recall.current = step.position;
+    setText(step.prompt);
+    requestAnimationFrame(() => editor.current?.focusEnd());
+    return true;
+  };
+
+  const stash = useComposerStash({
+    sessionId: id,
+    draft: active,
+    cites: edit ? null : { list: cites, set: setCites, add: (more) => addCites(id, more) },
+    editor,
+    onNote: setNote,
+    moveQueued: edit
+      ? async () => {
+          // The message leaving now is the move, not a lost edit: the recovery below leaves it alone.
+          movingToStash.current = true;
+          try {
+            await queue.takeBack.mutateAsync(edit.message_id);
+          } catch {
+            return false;
+          } finally {
+            movingToStash.current = false;
+          }
+          closeQueuedEdit(id);
+          return true;
+        }
+      : null,
+  });
+
+  // With two composers on the page, each takes the keys while the focus is in it; the page's own takes them otherwise.
+  const ownsKeys = () => {
+    const focused = document.activeElement;
+    const composer = focused instanceof Element ? focused.closest('[data-composer]') : null;
+    return composer !== null ? composer === frame.current : !secondary;
+  };
+  // The browser's own Save never opens over the composer: mod+S is always the stash's (t3code).
+  useCommand('composer.stash', () => {
+    if (!ownsKeys()) return false;
+    const focused = document.activeElement;
+    // Typing in another field: the key is claimed and nothing is stashed.
+    if (inField(focused) && !frame.current?.contains(focused)) return;
+    void stash.stash();
+  });
+  useCommand('composer.sendAlternate', () => {
+    if (!running || !ownsKeys()) return false;
+    submit(true);
+  });
+  useCommand('composer.sendAndNextSession', () => {
+    if (secondary || running || edit || !ownsKeys() || !submit()) return false;
+    runCommand('session.next');
+  });
+  useCommand('composer.sendAndNewSession', () => {
+    if (secondary || edit || !ownsKeys() || !submit()) return false;
+    runCommand('session.new');
+  });
+  // Send now on the oldest: steered into the running turn, or started when none goes.
+  useCommand('session.steerQueuedMessage', () => {
+    const oldest = queued[0];
+    if (!oldest || edit?.message_id === oldest.id || !ownsKeys()) return false;
+    sendNow(oldest.id);
+  });
+  // Alt+Up at the very start of the box edits the newest queued message.
+  useCommand('session.editQueuedMessage', () => {
+    const newest = queued.at(-1);
+    if (!newest || edit || question || !ownsKeys() || !editor.current?.caretAtStart()) return false;
+    startEdit(newest);
+  });
+
+  const busy =
+    send.isPending ||
+    fanOut.isPending ||
+    startSideChat.isPending ||
+    queue.queue.isPending ||
+    queue.steer.isPending ||
+    queue.edit.isPending;
+  const resumable = empty && held && !edit;
+  const sendLabel = edit
+    ? 'Update queued message'
+    : running
+      ? followUp === FollowUpBehavior.Steer
+        ? 'Steer'
+        : 'Queue'
+      : resumable
+        ? 'Resume'
+        : 'Send';
+  const otherKey = alternateKey ?? 'mod+Enter';
+  const sendTitle = edit
+    ? 'Enter saves the edit; the message keeps its place in the queue.'
+    : running
+      ? followUp === FollowUpBehavior.Steer
+        ? `The agent is working. Enter steers this into the running turn; ${otherKey} queues it.`
+        : `The agent is working. Enter queues this for when the turn ends; ${otherKey} steers it in.`
+      : resumable
+        ? 'Resume: the oldest queued message starts. Enter in the empty box does the same.'
+        : uploading
+          ? 'Waiting for the attached files to upload'
+          : 'Enter sends. Shift+Enter adds a new line.';
+
   return (
-    <div className="flex flex-col gap-2 px-6 pb-4">
+    <div
+      ref={frame}
+      data-focus-area="composer"
+      data-composer
+      data-empty={empty}
+      className="flex flex-col gap-2 px-6 pb-4"
+    >
       <ApprovalPrompts sessionId={id} />
       <SecretRequestCards sessionId={id} />
       <ConnectionTrouble messages={messages} />
-      {questions.length > 0 && (
-        <QuestionPanel
-          // A new question set starts at its first question.
-          key={questions.map((question) => question.text).join('\n')}
-          questions={questions}
-          pending={send.isPending}
-          onSend={(answer) => send.mutate(answer)}
-        />
-      )}
+      {question && <QuestionPanel key={question.request_id} sessionId={id} request={question} setPrompt={setText} />}
       {session.state === SessionState.Failed && session.last_error && (
         <div
           role="alert"
@@ -139,42 +457,90 @@ export function SessionComposer({
         </div>
       )}
       {reverted && <RevertNote reverted={reverted} onClose={onRevertedClose} />}
-      {/* The queued message sits on the box's top edge; the box, drawn after it, covers its lower rim. */}
+      <GoalRow
+        session={session}
+        working={running}
+        onCommand={(command) => {
+          setNote(null);
+          const failed = (failure: Error) => setNote({ text: failure.message, tone: 'warning' });
+          if (running) queue.steer.mutate(command, { onSuccess: ({ data }) => showNote(data), onError: failed });
+          else send.mutate(command, { onError: failed });
+        }}
+      />
+      {/* The queue sits on the box's top edge; the box, drawn after it, covers its lower rim. */}
       <div className="flex flex-col">
-        {queued !== null && (
-          <QueuedNote
-            text={queued}
-            held={!busy}
+        <div className="flex">
+          <StashBadge
+            count={stash.entries.length}
+            open={stash.open}
+            pulse={stash.pulse}
+            onToggle={() => stash.setOpen((now) => !now)}
+          />
+        </div>
+        {queued.length > 0 && (
+          <QueueCard
+            queued={queued}
+            held={held}
+            running={running}
+            editingId={edit?.message_id ?? null}
+            editBlocked={question ? "Answer the agent's question first." : null}
             sending={queue.sendNow.isPending}
-            onSendNow={() => queue.sendNow.mutate()}
+            resuming={queue.resume.isPending}
+            steerKey={steerKey}
+            editKey={editKey}
             sessionId={id}
-            onCancel={() => {
-              // The message comes back as the operator wrote it: the files it listed are attached again, and the
-              // elements it carried wait beside the box, instead of the list of paths showing in the text.
-              const back = unpackMessage(queued);
-              attachments.restore(listedAsSaved(back.files));
-              setCarried((now) => [...now, ...back.picks]);
-              setText((current) => (current.trim() === '' ? back.text : `${back.text}\n\n${current}`));
-              queue.takeBack.mutate();
-            }}
+            onSendNow={sendNow}
+            onMove={(messageId, beforeId) => queue.move.mutate({ messageId, beforeId })}
+            moving={queue.move.isPending}
+            onResume={resume}
+            onEdit={startEdit}
+            onCancelEdit={cancelEdit}
           />
         )}
+        {cites.length > 0 && !edit && <CiteChips sessionId={id} cites={cites} />}
+        {comments.length > 0 && <ReviewCommentChips sessionId={id} comments={comments} />}
         <MessageBox
           session={session}
           repos={repos}
           commands={commands}
-          draft={draft}
-          label="Message"
+          draft={active}
+          label={edit ? 'Edit queued message' : 'Message'}
           handle={editor}
           takesPicks={takesPicks}
+          above={
+            stash.open && (
+              <StashMenu
+                entries={stash.entries}
+                shortcut={stashKey}
+                composer={frame}
+                onRestore={(entry) => void stash.restore(entry)}
+                onDelete={stash.remove}
+                onClose={() => {
+                  stash.setOpen(false);
+                  editor.current?.focusEnd();
+                }}
+              />
+            )
+          }
           placeholder={
-            running
-              ? 'The agent is working. Type the next message: it sends when the run ends.'
-              : 'Ask anything. @ files, $ skills, / commands, & repos'
+            edit
+              ? 'Edit the queued message. Enter saves it in its place.'
+              : question
+                ? 'Answer the question above. A message typed here waits in the queue.'
+                : running
+                  ? followUp === FollowUpBehavior.Steer
+                    ? 'The agent is working. Enter steers this into the running turn.'
+                    : 'The agent is working. Enter queues this for when the turn ends.'
+                  : held
+                    ? 'The queue is on hold. Enter in the empty box resumes it; a new message joins it and resumes it.'
+                    : secondary
+                      ? 'Ask a side question. The Session keeps working.'
+                      : 'Ask anything. @ files, $ skills, / commands, & repos'
           }
           // The first key is the operator's turn to speak: the agent can start up meanwhile.
           onFirstKey={session.supports.warm ? () => warmSession(id) : undefined}
-          onSubmit={submit}
+          onSubmit={() => void submit()}
+          onKey={onKey}
           status={
             send.isError && (
               <span role="alert" className="text-xs text-accent-700">
@@ -184,22 +550,28 @@ export function SessionComposer({
           }
           toolbar={
             <>
-              <ComposerSettings session={session} />
+              <ComposerSettings
+                session={session}
+                several={takesSeveralModels(session) ? { selected: several, onChange: setSeveral } : undefined}
+              />
               <PlayRun sessionId={id} />
-              {busy && <StopRun sessionId={id} round />}
-              {(!busy || !empty) && (
+              {running && <StopRun sessionId={id} round />}
+              {edit && (
                 <button
                   type="button"
-                  aria-label={running ? 'Queue' : 'Send'}
-                  title={
-                    running
-                      ? 'The agent is working. The message waits and sends when the run ends.'
-                      : uploading
-                        ? 'Waiting for the attached files to upload'
-                        : 'Enter sends. Shift+Enter adds a new line.'
-                  }
-                  disabled={empty || queued !== null || uploading || send.isPending || queue.queue.isPending}
-                  onClick={submit}
+                  onClick={cancelEdit}
+                  className="cursor-pointer rounded-full border border-line bg-card px-3 py-1.5 text-xs text-text hover:bg-neutral-200"
+                >
+                  Cancel
+                </button>
+              )}
+              {(!running || !empty || edit) && (
+                <button
+                  type="button"
+                  aria-label={sendLabel}
+                  title={sendTitle}
+                  disabled={(empty && !resumable) || uploading || busy}
+                  onClick={() => void submit()}
                   className="flex size-10 flex-none cursor-pointer items-center justify-center rounded-full border-0 bg-accent text-on-fill shadow-sm transition-colors hover:bg-accent-600 disabled:cursor-not-allowed disabled:bg-neutral-300 disabled:text-neutral-600 disabled:shadow-none"
                 >
                   <svg
@@ -213,7 +585,7 @@ export function SessionComposer({
                     strokeLinejoin="round"
                     aria-hidden
                   >
-                    <path d="M12 19V5M5 12l7-7 7 7" />
+                    <path d={edit ? 'M5 12.5 10 17.5 19 7' : resumable ? 'M8 5v14l11-7Z' : 'M12 19V5M5 12l7-7 7 7'} />
                   </svg>
                 </button>
               )}
@@ -221,7 +593,217 @@ export function SessionComposer({
           }
         />
       </div>
+      {note && (
+        <p
+          role="status"
+          className={`m-0 flex items-start gap-2 px-2 text-xs ${note.tone === 'warning' ? 'text-accent-700' : 'text-neutral-700'}`}
+        >
+          <span className="min-w-0 flex-1">{note.text}</span>
+          <button
+            type="button"
+            aria-label="Close note"
+            onClick={() => setNote(null)}
+            className="cursor-pointer border-0 bg-transparent p-0 text-neutral-600 hover:text-text"
+          >
+            ×
+          </button>
+        </p>
+      )}
     </div>
+  );
+}
+
+/**
+ * The Session's queue as a tinted card the composer's top edge tucks over: Queued and the count while the run goes,
+ * On hold with Resume after a Stop, a pause, a failure or a restart. Over three messages it folds to the first two and
+ * "Show all N queued". Each row has Move up and down, Send now, Edit (in the composer) and Remove (t3code
+ * `QueuedRunsControl`).
+ */
+function QueueCard({
+  queued,
+  held,
+  running,
+  editingId,
+  editBlocked,
+  sending,
+  resuming,
+  steerKey,
+  editKey,
+  sessionId,
+  onSendNow,
+  onMove,
+  moving,
+  onResume,
+  onEdit,
+  onCancelEdit,
+}: {
+  queued: QueuedMessage[];
+  held: boolean;
+  running: boolean;
+  editingId: string | null;
+  /** Why Edit is off; null when it is on. */
+  editBlocked: string | null;
+  sending: boolean;
+  resuming: boolean;
+  steerKey: string | null;
+  editKey: string | null;
+  sessionId: string;
+  onSendNow: (messageId: string) => void;
+  /** Moves a message before another, or to the end with null (t3code `queuedRunMoves`). */
+  onMove: (messageId: string, beforeId: string | null) => void;
+  moving: boolean;
+  onResume: () => void;
+  onEdit: (message: QueuedMessage) => void;
+  onCancelEdit: () => void;
+}) {
+  const [showAll, setShowAll] = useState(false);
+  const foldable = queued.length > QUEUE_VISIBLE_ROWS;
+  const shown = foldable && !showAll ? queued.slice(0, QUEUE_VISIBLE_ROWS - 1) : queued;
+  const count = `${queued.length} queued`;
+  return (
+    <section
+      aria-label={`${queued.length} queued ${queued.length === 1 ? 'message' : 'messages'}`}
+      className={`relative -mb-5 rounded-t-3xl border border-b-0 px-3.5 pt-1.5 pb-7 text-[13px] ${held ? 'border-divider bg-neutral-100' : 'border-accent-200 bg-accent-100'}`}
+    >
+      <div className="flex min-h-7 items-center gap-2">
+        <span
+          className={`flex flex-none items-center gap-1.5 text-[11px] font-semibold tracking-[0.06em] uppercase [&>svg]:size-3.5 ${held ? 'text-neutral-700' : 'text-accent-700'}`}
+        >
+          {held ? <PauseCircleIcon /> : <ClockIcon />}
+          {held ? 'On hold' : 'Queued'}
+        </span>
+        <span className="min-w-0 truncate text-xs text-neutral-600">
+          {held ? `${count}: resume when you are ready` : `${count}: the oldest goes when the turn ends`}
+        </span>
+        {held && (
+          <button
+            type="button"
+            disabled={resuming}
+            onClick={onResume}
+            title="Resume: the oldest queued message starts, and the rest follow."
+            className="ml-auto cursor-pointer rounded-full border border-line bg-card px-2.5 py-0.5 text-xs text-text hover:bg-neutral-200 disabled:cursor-wait"
+          >
+            Resume
+          </button>
+        )}
+      </div>
+      <ol className="m-0 flex list-none flex-col gap-2 p-0">
+        {shown.map((one, position) => {
+          const editing = one.id === editingId;
+          const sendTip = !running
+            ? 'Start a turn with this message'
+            : isCommand(one.text)
+              ? 'Move this command to the front of the queue'
+              : 'Send into the current turn';
+          const editTip = editBlocked ?? 'Edit in the composer';
+          return (
+            <li
+              key={one.id}
+              aria-label={`Queued message ${position + 1} of ${queued.length}, not sent`}
+              aria-current={editing ? 'true' : undefined}
+              className="flex items-start gap-2"
+            >
+              <div className="min-w-0 flex-1">
+                <QueuedText message={one.text} />
+              </div>
+              <span className="flex flex-none items-center gap-0.5">
+                {editing ? (
+                  <>
+                    <span className="px-1 text-xs text-text">Editing in the composer</span>
+                    <button
+                      type="button"
+                      aria-label="Cancel editing queued message"
+                      onClick={onCancelEdit}
+                      className="cursor-pointer rounded-md border-0 bg-transparent px-1.5 py-0.5 text-xs text-accent-700 hover:bg-neutral-200"
+                    >
+                      Cancel
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {queued.length > 1 && editingId === null && (
+                      <>
+                        <button
+                          type="button"
+                          aria-label="Move up"
+                          title="Move up"
+                          disabled={moving || position === 0}
+                          onClick={() => onMove(one.id, queued[position - 1]?.id ?? null)}
+                          className={responseAction}
+                        >
+                          ↑
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Move down"
+                          title="Move down"
+                          disabled={moving || position === queued.length - 1}
+                          onClick={() => {
+                            // The last row of a folded queue opens the fold, so the moved message stays in sight.
+                            if (foldable && !showAll && position === shown.length - 1) setShowAll(true);
+                            onMove(one.id, queued[position + 2]?.id ?? null);
+                          }}
+                          className={responseAction}
+                        >
+                          ↓
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      aria-label="Send now"
+                      disabled={sending}
+                      onClick={() => onSendNow(one.id)}
+                      title={position === 0 && steerKey ? `${sendTip} (${steerKey})` : sendTip}
+                      className={responseAction}
+                    >
+                      <SendIcon />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Edit queued message"
+                      disabled={editBlocked !== null || editingId !== null}
+                      onClick={() => onEdit(one)}
+                      title={one === queued.at(-1) && editKey && !editBlocked ? `${editTip} (${editKey})` : editTip}
+                      className={responseAction}
+                    >
+                      <PencilIcon />
+                    </button>
+                    <RemoveQueued
+                      sessionId={sessionId}
+                      messageId={one.id}
+                      button={(remove, removing) => (
+                        <button
+                          type="button"
+                          aria-label="Remove queued message"
+                          disabled={removing}
+                          onClick={remove}
+                          title="Remove from queue: it is not sent and does not come back into the box."
+                          className={responseAction}
+                        >
+                          ×
+                        </button>
+                      )}
+                    />
+                  </>
+                )}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+      {foldable && (
+        <button
+          type="button"
+          aria-expanded={showAll}
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={() => setShowAll((now) => !now)}
+          className="mt-1.5 cursor-pointer border-0 bg-transparent p-0 text-xs text-neutral-700 hover:text-text"
+        >
+          {showAll ? 'Show fewer' : `Show all ${queued.length} queued`}
+        </button>
+      )}
+    </section>
   );
 }
 
@@ -287,87 +869,6 @@ function QueuedText({ message }: { message: string }) {
   );
 }
 
-/**
- * The message waiting for the run to end, as a tinted card the composer's top edge tucks over: Queued while the run
- * goes, On hold after Stop. Icon buttons send it now, take it back into the box to edit, or delete it after asking.
- */
-function QueuedNote({
-  text,
-  held,
-  sending,
-  onSendNow,
-  sessionId,
-  onCancel,
-}: {
-  text: string;
-  /** The operator stopped the run, so the message waits for Send now. */
-  held: boolean;
-  sending: boolean;
-  onSendNow: () => void;
-  sessionId: string;
-  onCancel: () => void;
-}) {
-  return (
-    <div
-      role="status"
-      className={`relative -mb-5 rounded-t-3xl border border-b-0 px-3.5 pt-1.5 pb-7 text-[13px] ${held ? 'border-divider bg-neutral-100' : 'border-accent-200 bg-accent-100'}`}
-    >
-      <div className="flex min-h-7 items-center gap-2">
-        <span
-          className={`flex flex-none items-center gap-1.5 text-[11px] font-semibold tracking-[0.06em] uppercase [&>svg]:size-3.5 ${held ? 'text-neutral-700' : 'text-accent-700'}`}
-        >
-          {held ? <PauseCircleIcon /> : <ClockIcon />}
-          {held ? 'On hold' : 'Queued'}
-        </span>
-        <span className="min-w-0 truncate text-xs text-neutral-600">
-          {held ? 'The run was stopped: send it when you are ready' : 'Sends when the run ends'}
-        </span>
-        <span className="ml-auto flex flex-none items-center gap-0.5">
-          <button
-            type="button"
-            aria-label="Send now"
-            disabled={sending}
-            onClick={onSendNow}
-            title={
-              held
-                ? 'Send now: you stopped the run, so this did not send.'
-                : 'Send now: stop the run and send this message instead of waiting for the run to end.'
-            }
-            className={responseAction}
-          >
-            <SendIcon />
-          </button>
-          <button
-            type="button"
-            aria-label="Take back"
-            onClick={onCancel}
-            title="Take back to edit: the message goes back into the box with its files."
-            className={responseAction}
-          >
-            <UndoIcon />
-          </button>
-          <DeleteQueued
-            sessionId={sessionId}
-            button={(open) => (
-              <button
-                type="button"
-                aria-label="Delete"
-                disabled={sending}
-                onClick={open}
-                title="Delete this message: it is not sent and does not come back into the box."
-                className={responseAction}
-              >
-                <TrashIcon />
-              </button>
-            )}
-          />
-        </span>
-      </div>
-      <QueuedText message={text} />
-    </div>
-  );
-}
-
 /** How long the note of what an edit or a delete put back stays before it hides. */
 const REVERT_NOTE_MS = 3000;
 
@@ -375,7 +876,13 @@ const REVERT_NOTE_MS = 3000;
  * What editing or deleting the last prompt did to the files: the ones put back, or why none were. It hides on its own
  * after a few seconds; its × closes it at once.
  */
-function RevertNote({ reverted: { result, deleted }, onClose }: { reverted: Reverted; onClose: () => void }) {
+function RevertNote({
+  reverted: { result, deleted, rewound = false },
+  onClose,
+}: {
+  reverted: Reverted;
+  onClose: () => void;
+}) {
   const { reverted } = result;
   const close = useRef(onClose);
   close.current = onClose;
@@ -388,19 +895,26 @@ function RevertNote({ reverted: { result, deleted }, onClose }: { reverted: Reve
     <div
       role="status"
       className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-xs ${
-        reverted ? 'border-line bg-card text-neutral-700' : 'border-accent-200 bg-accent-100 text-accent-900'
+        result.unrestored.length === 0
+          ? 'border-line bg-card text-neutral-700'
+          : 'border-accent-200 bg-accent-100 text-accent-900'
       }`}
     >
       <span className="min-w-0 flex-1">
         {reverted === null
-          ? deleted
-            ? `Files not put back: ${result.revert_error}. The prompt is deleted; the files stay as they are.`
-            : `Files not put back: ${result.revert_error}. The edited message ran on the files as they are.`
+          ? rewound
+            ? 'Rewound to before the message, which is back in the box. The files stay as they are.'
+            : deleted
+              ? 'Prompt deleted. The files stay as they are.'
+              : 'The edited message runs on the files as they are.'
           : reverted.files.length === 0
-            ? deleted
-              ? 'Prompt deleted. No files to put back.'
-              : 'No files to put back. The edited message runs again.'
+            ? rewound
+              ? 'Rewound to before the message, which is back in the box. No files to put back.'
+              : deleted
+                ? 'Prompt deleted. No files to put back.'
+                : 'No files to put back. The edited message runs again.'
             : `Put back ${reverted.files.length} ${reverted.files.length === 1 ? 'file' : 'files'} (+${reverted.insertions} −${reverted.deletions}): ${reverted.files.join(', ')}`}
+        {result.unrestored.length > 0 && ` Not put back, no checkpoint holds them: ${result.unrestored.join(', ')}.`}
       </span>
       <button
         type="button"
@@ -411,5 +925,36 @@ function RevertNote({ reverted: { result, deleted }, onClose }: { reverted: Reve
         ×
       </button>
     </div>
+  );
+}
+
+/**
+ * The Diff panel's review comments waiting to go, as chips above the box: each names its file and lines, shows its words
+ * on hover, and × drops it. They go with the next message, Steer or Queue included.
+ */
+function ReviewCommentChips({ sessionId, comments }: { sessionId: string; comments: ReviewComment[] }) {
+  return (
+    <ul aria-label="Review comments" className="m-0 mb-1.5 flex list-none flex-wrap gap-1.5 p-0">
+      {comments.map((comment) => (
+        <li
+          key={comment.id}
+          title={`${comment.sectionTitle} · ${comment.file} ${comment.rangeLabel}${comment.text.trim() ? `\n${comment.text.trim()}` : ''}`}
+          className={`${CHIP_CLASS.file} align-middle`}
+        >
+          <span className="min-w-0 truncate">
+            {reviewCommentLabel(comment)}
+            {comment.text.trim() ? '' : ' (quote)'}
+          </span>
+          <button
+            type="button"
+            aria-label={`Remove the comment on ${reviewCommentLabel(comment)}`}
+            onClick={() => removeReviewComment(sessionId, comment.id)}
+            className="ml-1 cursor-pointer border-0 bg-transparent p-0 text-neutral-600 hover:text-text"
+          >
+            ×
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }

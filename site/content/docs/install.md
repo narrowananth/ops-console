@@ -8,9 +8,11 @@ Install Ops Console with one command on macOS, Linux or Windows. It needs no sud
 | -- | -------- | ---- |
 | macOS | 13.5 or later | Apple silicon or Intel |
 | Linux | glibc; Ubuntu 22.04 or later is the reference | x64 or arm64 |
-| Windows | 10 1809 or later | x64 |
+| Windows | 10 1809 or later | x64 or ARM64 |
 
 The Browser panel also needs Google Chrome (or Chromium on Linux).
+
+On Windows on ARM64, the installer uses the ARM64 build from the next release on. Until then it installs the x64 build, which Windows 11 runs under emulation.
 
 ## Run the installer
 
@@ -42,7 +44,7 @@ ops-console start
 ops-console open
 ```
 
-If the installer says `~/.local/bin` is not on your PATH, add the line it prints to your shell profile. Homebrew on Linux works too, with the same commands as on macOS.
+If the installer says `~/.local/bin` is not on your PATH, add the line it prints to your shell profile. Homebrew on Linux is optional. If you have it, the macOS commands work too. Without it, the console installs tools with your distribution's package manager or each vendor's own download.
 
 </div>
 <div data-os="Windows">
@@ -55,7 +57,7 @@ ops-console start
 ops-console open
 ```
 
-Open a new terminal before the first `ops-console`. Or with Scoop:
+Open a new terminal before the first `ops-console`. Or with Scoop. Install Scoop first from [scoop.sh](https://scoop.sh), then run:
 
 ```
 scoop bucket add ops-console https://github.com/narrowananth/ops-console
@@ -67,7 +69,9 @@ ops-console open
 </div>
 </div>
 
-`ops-console start` starts the console and keeps it running across logins. `ops-console open` opens it in your browser, signed in. Next, follow the [Quick start](/docs/quick-start/).
+`ops-console start` starts the console and keeps it running across logins. `ops-console open` opens it signed in, in the [desktop app](/docs/desktop/) when it is installed, else your browser. Next, follow the [Quick start](/docs/quick-start/).
+
+A first install in a terminal at the machine also asks whether to install the desktop app, then starts the console and opens it. Over SSH, with no desktop to show windows on, or from a script, it opens nothing; run `ops-console open` yourself.
 
 Homebrew and Scoop install only the `ops-console` command; the first command you run installs the app from the package they downloaded.
 
@@ -86,8 +90,14 @@ To turn it off, run `curl … | OPS_CONSOLE_NO_ADMIN=1 sh`, set `$env:OPS_CONSOL
 
 </div>
 
-## Install a given version
+## Install a given version or the Nightly track
 
 Run `curl … | OPS_CONSOLE_VERSION=1.2.0 sh`, or set `$env:OPS_CONSOLE_VERSION = '1.2.0'` before `irm` on Windows. The [release notes](/releases/) list every version.
+
+For nightly builds, run `curl … | OPS_CONSOLE_CHANNEL=nightly sh`, or set `$env:OPS_CONSOLE_CHANNEL = 'nightly'` on Windows. A nightly console updates to newer nightlies; see [Update](/docs/update/#tracks) to move back.
+
+## The desktop app
+
+To install it without the question, add `OPS_CONSOLE_DESKTOP=1`; to never be asked, `OPS_CONSOLE_NO_DESKTOP=1`. With Homebrew, run `brew install --cask narrowananth/ops-console/ops-console-desktop`; with Scoop, `scoop install ops-console/ops-console-desktop`. See [Desktop app](/docs/desktop/).
 
 If the install fails, see [Troubleshooting](/docs/troubleshooting/).

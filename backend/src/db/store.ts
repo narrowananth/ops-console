@@ -29,10 +29,16 @@ export class Store {
    * Empties the write-ahead log and rebuilds the file without its free pages, so what was deleted stops taking disk. The
    * driver is synchronous, so the daemon waits for it: about a second for 200 MB. Never call it inside a transaction.
    * `VACUUM` writes the new file through the log, which grows to its size until the second checkpoint empties it.
+   * `tempOnDisk` builds VACUUM's copy in a temporary file instead of memory, for a database too large to copy in memory.
    */
-  compact(): void {
+  compact({ tempOnDisk = false }: { tempOnDisk?: boolean } = {}): void {
     this.sqlite.pragma('wal_checkpoint(TRUNCATE)');
-    this.sqlite.exec('VACUUM');
+    if (tempOnDisk) this.sqlite.pragma('temp_store = FILE');
+    try {
+      this.sqlite.exec('VACUUM');
+    } finally {
+      if (tempOnDisk) this.sqlite.pragma('temp_store = MEMORY');
+    }
     this.sqlite.pragma('wal_checkpoint(TRUNCATE)');
   }
 
@@ -43,6 +49,23 @@ export class Store {
       free: this.sqlite.pragma('freelist_count', { simple: true }) as number,
       size: this.sqlite.pragma('page_size', { simple: true }) as number,
     };
+  }
+
+  /** Copies the database, as it is now, into `file` with SQLite's online backup: writers keep going while it runs. */
+  async backup(file: string): Promise<void> {
+    await this.sqlite.backup(file);
+  }
+
+  /** The journal time (`when`) of the newest migration this database applied; null before the first. */
+  lastMigrationAt(): number | null {
+    try {
+      const row = this.sqlite.prepare('SELECT max(created_at) AS at FROM __drizzle_migrations').get() as {
+        at: number | null;
+      };
+      return row.at === null ? null : Number(row.at);
+    } catch {
+      return null;
+    }
   }
 
   /** Moves the write-ahead log into the database file without blocking readers or writers. */

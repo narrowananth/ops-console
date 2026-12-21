@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import type {
   CanUseTool,
@@ -27,11 +26,13 @@ import {
   ApprovalStatus,
   CONNECTOR_SERVERS,
   ConnectorId,
-  type EditedMessage,
   Effort,
   HealthStatus,
+  InteractionMode,
   type LogSource,
+  mcpAppToolResourceUri,
   type Part,
+  parseCliArgs,
   RunPurpose,
   type SkillCopy,
   type Subagent,
@@ -55,13 +56,25 @@ import { TriggersService } from '../../triggers/triggers.service';
 import { AGENT_CONFIG, type AgentConfig } from '../agent-config';
 import { Attachments } from '../attachments';
 import { ConnectionLookup } from '../connection-lookup';
+import { goalOf, goalRow, isGoalAcknowledgement, nextClaudeGoal } from '../goals';
+import { HandoffSettings } from '../handoff-settings';
 import { LocalToolsNote } from '../local-tools-note';
+import { McpApps } from '../mcp-apps';
 import { mcpScope } from '../mcp-scope';
 import { OutputFiles } from '../output-files';
-import { blockParts, contentSchema, EDIT_TOOLS, questionInputSchema, stepText } from '../parts';
+import {
+  attachResult,
+  blockParts,
+  contentSchema,
+  EDIT_TOOLS,
+  questionInputSchema,
+  stepText,
+  toolResults,
+} from '../parts';
 import { mergeLines, type UsageLine } from '../pricing';
 import { systemAppend } from '../prompts';
 import { CONSOLE_TOOLS_SERVER } from '../pull-request-tool';
+import { claudeQuestion, QUESTION_DISMISSED } from '../questions';
 import { ReachableConnections } from '../reachable-connections';
 import { saidIn } from '../run-failure';
 import { RunStepsLog } from '../run-steps';
@@ -82,10 +95,19 @@ import {
 import { CONSOLE_SUBAGENTS } from '../subagents';
 import { CLASSED_SERVERS, callSummary, isClassedTool, toolNote } from '../tool-classes';
 import { Transcripts } from '../transcripts';
-import { type AgentDriver, type AttemptResult, modelsOf, type RewindAt, SUPPORTS } from './agent-driver';
+import { type AgentDriver, type AttemptResult, modelsOf, SUPPORTS } from './agent-driver';
+import {
+  appQueryOf,
+  type ClaudeAppQuery,
+  callToolResult,
+  claudeAppCall,
+  claudeAppHost,
+  claudeSupportsMcpApps,
+} from './claude-mcp-apps';
 import { ConsoleTools } from './console-tools';
 import { OperatorWaits } from './operator-waits';
 import { RunHost } from './run-host';
+import { SteerInput } from './steer-input';
 
 /**
  * Claude Code starts a run's MCP servers in the background and lets the model in before they connect; a server
@@ -106,6 +128,10 @@ const PERMISSION_MODES: Record<AccessMode, PermissionMode> = {
   [AccessMode.Auto]: 'auto',
   [AccessMode.Full]: 'bypassPermissions',
 };
+
+/** What the agent is told when it calls `ExitPlanMode`: the plan is on the operator's screen (t3code's words). */
+export const PLAN_CAPTURED =
+  "The client captured your proposed plan. Stop here and wait for the user's feedback or implementation request in a later turn.";
 
 const SDK_EFFORT: Record<Effort, EffortLevel> = {
   [Effort.Low]: 'low',
@@ -168,11 +194,28 @@ const asRecord = (value: unknown): Record<string, unknown> =>
  * The Claude driver: runs each attempt on the Claude Agent SDK, which starts Claude Code with the run's options, and
  * turns its messages into the run's parts, steps, Approvals, subagents and usage.
  */
+/** A message that may say what became of the Session's goal: a synthetic reply, a Stop hook's feedback, a notice. */
+function mayTouchGoal(message: SDKMessage): boolean {
+  const record = message as { type: string; subtype?: string; isSynthetic?: boolean; message?: { model?: string } };
+  return (
+    (record.type === 'assistant' && record.message?.model === '<synthetic>') ||
+    (record.type === 'user' && record.isSynthetic === true) ||
+    (record.type === 'system' && record.subtype === 'informational')
+  );
+}
+
+/** How long a run waits for an MCP App's page before it shows the call as a plain step. */
+const APP_CAPTURE_TIMEOUT_MS = 20_000;
+
 @Injectable()
 export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
   readonly agent = Agent.Claude;
   readonly supports = SUPPORTS[Agent.Claude];
   private readonly logger = new Logger('agent');
+  /** What each Session's transcript held at its run's last main-agent request, kept to the run's end. */
+  private readonly context = new Map<string, number>();
+  /** Each run's query, once its Claude Code process said it serves MCP Apps. */
+  private readonly appQueries = new WeakMap<Run, ClaudeAppQuery>();
   private closing = false;
 
   constructor(
@@ -197,6 +240,8 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     @Inject(ConsoleTools) private readonly tools: ConsoleTools,
     @Inject(RunHost) private readonly host: RunHost,
     @Inject(OperatorWaits) private readonly waits: OperatorWaits,
+    @Inject(HandoffSettings) private readonly handoff: HandoffSettings,
+    @Inject(McpApps) private readonly mcpApps: McpApps,
     @Optional() @Inject(SIGN_IN_CHECKS) private readonly signInChecks?: SignInChecks,
   ) {}
 
@@ -294,37 +339,22 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     return warmed.run;
   }
 
-  /** Puts back the files the agent changed with its edit tools since `at.messageId`. */
-  async rewind({
-    messageId,
-    sdkSessionId,
-    workingDir,
-    configDir,
-  }: RewindAt): Promise<Pick<EditedMessage, 'reverted' | 'revert_error'>> {
-    const rewind = await this.config.sdk
-      .rewindFiles(messageId, {
-        cwd: workingDir,
-        resume: sdkSessionId,
-        env: claudeEnv(configDir),
-        enableFileCheckpointing: true,
-      })
-      .catch((error: unknown) => ({ canRewind: false, error: error instanceof Error ? error.message : String(error) }));
-    // Claude Code names files by their real path; the operator reads them from the working directory, with `/` as git
-    // and the rest of the console name a Repo's files on every OS.
-    const real = await realpath(workingDir).catch(() => workingDir);
-    const shown = (file: string) => {
-      const relative = path.relative(real, file);
-      return relative.startsWith('..') || path.isAbsolute(relative) ? file : relative.split(path.sep).join('/');
-    };
-    const reverted =
-      rewind.canRewind && 'filesChanged' in rewind
-        ? {
-            files: (rewind.filesChanged ?? []).map(shown),
-            insertions: rewind.insertions ?? 0,
-            deletions: rewind.deletions ?? 0,
-          }
-        : null;
-    return { reverted, revert_error: reverted ? null : (rewind.error ?? 'Claude Code could not put the files back') };
+  /**
+   * Rewinds the Session's transcript to just before the prompt `messageId`: the Session goes on from a copy cut there,
+   * or anew when nothing comes before it.
+   */
+  async rewind(session: SessionRow, messageId: string): Promise<void> {
+    const kind = this.kinds.get(session.kind);
+    if (session.sdkSessionId === null || session.accountId === null || !kind) {
+      throw new Error('the Session has no Claude Code conversation to rewind');
+    }
+    const cut = await this.transcripts.cutBefore(
+      session.sdkSessionId,
+      kind.workingDir(session),
+      this.relay.runDir(session.accountId),
+      messageId,
+    );
+    this.sessions.write(session.id, { sdkSessionId: cut });
   }
 
   /**
@@ -375,9 +405,38 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     return this.attemptAs(run, text, account, null);
   }
 
-  /** One attempt of `run` as Claude Code runs it: a Claude run, or with `harness` a harness agent's run. */
+  /**
+   * One attempt of `run` as Claude Code runs it: a Claude run, or with `harness` a harness agent's run. Its prompt goes
+   * as streaming input, so a Steer can follow it into the turn while the attempt goes.
+   */
   async attemptAs(run: Run, text: string, account: AccountRow, harness: HarnessRun | null): Promise<AttemptResult> {
+    const input = new SteerInput(text);
+    run.steerInto = async (steer) => {
+      const uuid = input.steer(steer);
+      // The run shows the steer as a part; the transcript's copy is left out while it goes.
+      if (uuid !== null) run.sdkUuids.add(uuid);
+      return uuid !== null;
+    };
+    // Steers sent while the run started go in after its prompt.
+    for (const steer of run.startSteers ?? []) void run.steerInto(steer);
+    run.startSteers = null;
+    try {
+      return await this.attemptWith(run, input, account, harness);
+    } finally {
+      run.steerInto = null;
+      run.unreadSteers.push(...input.close());
+    }
+  }
+
+  private async attemptWith(
+    run: Run,
+    input: SteerInput,
+    account: AccountRow,
+    harness: HarnessRun | null,
+  ): Promise<AttemptResult> {
     const began = performance.now();
+    // A harness agent has no plan mode through the relay: its run works as usual (`PLAN_MODE_UNAVAILABLE`).
+    if (harness !== null) run.interactionMode = InteractionMode.Default;
     const session = this.sessions.get(run.sessionId);
     const kind = this.kinds.get(session.kind);
     // The Session's own folder first: for a Repo Session, its worktree at the newest code. Other folders are ready.
@@ -447,10 +506,21 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     // Claude Code reports its background tasks per process and sends nothing at start: a new process has none yet.
     run.background = 0;
     const unwatch = this.host.watchSilence(run);
+    let detachApps = () => {};
     try {
-      for await (const message of spare ? spare.query(text) : this.config.sdk.query(text, options)) {
+      const query = spare ? spare.query(input) : this.config.sdk.query(input, options);
+      for await (const message of query) {
         run.lastMessageAt = Date.now();
-        if (message.type === 'system' && message.subtype === 'init') initAt ??= performance.now();
+        input.see(message);
+        if (message.type === 'system' && message.subtype === 'init') {
+          initAt ??= performance.now();
+          // MCP Apps reach their servers through this process while the run lasts.
+          const appQuery = appQueryOf(query);
+          if (appQuery !== null && claudeSupportsMcpApps(message.capabilities) && !this.appQueries.has(run)) {
+            this.appQueries.set(run, appQuery);
+            detachApps = this.mcpApps.attach(run.sessionId, claudeAppHost(appQuery));
+          }
+        }
         if (firstTokenAt === null && (message.type === 'stream_event' || message.type === 'assistant')) {
           firstTokenAt = performance.now();
           const ms = (from: number, to: number | null) => (to === null ? 'n/a' : `${Math.round(to - from)} ms`);
@@ -478,6 +548,13 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
           failed = message.is_error;
           // Claude Code prices a harness agent's model as it guesses; the console counts its tokens only.
           if (harness === null) reportedCost += message.total_cost_usd ?? 0;
+          // Each model's window and what the transcript holds, for the room a later handoff has.
+          for (const [model, used] of Object.entries(message.modelUsage ?? {})) {
+            this.handoff.noteWindow(model, used.contextWindow);
+          }
+          const held = this.context.get(run.sessionId);
+          if (held !== undefined) this.sessions.noteContext(run.sessionId, Agent.Claude, held);
+          this.context.delete(run.sessionId);
           const used = message.usage;
           reportedTokens +=
             (used?.input_tokens ?? 0) +
@@ -510,6 +587,8 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       if (!rejected && !signInFailed && !run.stopped) throw error;
     } finally {
       unwatch();
+      detachApps();
+      this.appQueries.delete(run);
       // A reply that needed no tool never waited for the code update: the run still ends after it.
       await run.fetching;
       // Through the Console relay the run counts for the account that served most of its requests.
@@ -569,7 +648,13 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     const logSource = this.logSourceOf(session.alertId);
     const consoleTools = this.tools.forRun(run, outputFolder, logSource);
     const connectionsNote = run.purpose === RunPurpose.Chat ? (kind?.connectionsNote?.() ?? undefined) : undefined;
-    const instructions = [kind?.instructions, connectionsNote, consoleTools.setup ? SETUP_INSTRUCTIONS : undefined]
+    const sessionNotes = run.purpose === RunPurpose.Chat ? this.kinds.notesFor(session) : undefined;
+    const instructions = [
+      kind?.instructions,
+      connectionsNote,
+      sessionNotes,
+      consoleTools.setup ? SETUP_INSTRUCTIONS : undefined,
+    ]
       .filter((part) => part !== undefined)
       .join('\n\n');
 
@@ -615,8 +700,21 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       unsigned.length === 0
         ? ''
         : `These MCP servers need a sign-in for this Claude account: ${unsigned.map((server) => server.label).join(', ')}. When a call to one fails for its sign-in, tell the operator to sign in from Integrations; do not retry it.`;
+    // An account on a Custom endpoint reaches it through the Console relay, whatever the hub; with the relay down the
+    // run does not start, as nothing bypasses the relay (ADR 0005).
+    const endpointEnv =
+      harness === null && account.endpointBaseUrl !== null
+        ? await this.relay.envFor(session.id, { agent: Agent.Claude, accountId: account.id })
+        : null;
+    if (endpointEnv !== null && Object.keys(endpointEnv).length === 0) {
+      throw new Error(`${account.label} sends to a Custom endpoint through the Console relay, which is not listening`);
+    }
+    // The account's Launch arguments as Claude Code flags; a bare word has no flag to go with and is left out.
+    const launchFlags = parseCliArgs(account.launchArgs ?? '').flags;
     const options: Options = {
       cwd: run.workingDir,
+      ...(account.program === null ? {} : { pathToClaudeCodeExecutable: account.program }),
+      ...(Object.keys(launchFlags).length === 0 ? {} : { extraArgs: launchFlags }),
       // A folder that holds pull request code never adds its own settings, hooks, servers or memory to the run.
       ...(run.projectSettings ? {} : { settingSources: ['user' as const] }),
       ...(scope.none ? { strictMcpConfig: true } : {}),
@@ -632,25 +730,32 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       ...(skillList === null ? {} : { skills: skillList }),
       model: harness !== null && this.cliProxy.enabled() ? viaCliProxy(session.model) : session.model,
       effort: SDK_EFFORT[session.effort],
-      permissionMode: PERMISSION_MODES[session.accessMode],
-      allowDangerouslySkipPermissions: session.accessMode === AccessMode.Full,
+      // Plan mode reads and proposes; Claude Code asks the permission callback for every write, in any Access mode.
+      ...(run.interactionMode === InteractionMode.Plan
+        ? { permissionMode: 'plan' as const }
+        : {
+            permissionMode: PERMISSION_MODES[session.accessMode],
+            allowDangerouslySkipPermissions: session.accessMode === AccessMode.Full,
+          }),
       ...(resume === null ? {} : { resume, ...(run.resumeAt === null ? {} : { resumeSessionAt: run.resumeAt }) }),
-      // Each message gets a file checkpoint, so editing it can put the agent's file edits back (Behavior 8a).
-      enableFileCheckpointing: true,
       env: {
         ...claudeEnv(configDir),
-        ...(harness === null
-          ? { ...(await this.cliProxy.env()), ...(await this.relay.envFor(session.id)) }
-          : this.cliProxy.enabled()
-            ? // Through CLIProxy, which picks the agent's account and answers in Claude's format.
-              {
-                ...(await this.cliProxy.env()),
-                ...harnessModels(viaCliProxy(session.model), viaCliProxy(harness.smallModel)),
-              }
-            : {
-                ...(await this.relay.envFor(session.id, { agent: harness.agent, accountId: account.id })),
-                ...harnessModels(session.model, harness.smallModel),
-              }),
+        // The account's own Environment, under the names the console sets for the run (docs/specs/agent-instances.md).
+        ...(await this.accounts.envFor(account)),
+        ...(endpointEnv !== null
+          ? endpointEnv
+          : harness === null
+            ? { ...(await this.cliProxy.env()), ...(await this.relay.envFor(session.id)) }
+            : this.cliProxy.enabled()
+              ? // Through CLIProxy, which picks the agent's account and answers in Claude's format.
+                {
+                  ...(await this.cliProxy.env()),
+                  ...harnessModels(viaCliProxy(session.model), viaCliProxy(harness.smallModel)),
+                }
+              : {
+                  ...(await this.relay.envFor(session.id, { agent: harness.agent, accountId: account.id })),
+                  ...harnessModels(session.model, harness.smallModel),
+                }),
         ...(await this.githubEnv()),
         CLAUDE_CODE_MCP_STARTUP_WAIT_MS: scope.none ? '0' : MCP_STARTUP_WAIT_MS,
         ...(run.resumeTurn ? { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: '1' } : {}),
@@ -724,6 +829,13 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       subagent.model = String(model);
       this.sessions.write(run.sessionId, { runSubagents: JSON.stringify([...run.subagents.values()]) });
     }
+    // What the conversation holds now: the main agent's last request, read in, cached and written to the cache.
+    if (agentId === null) {
+      this.context.set(
+        run.sessionId,
+        (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0),
+      );
+    }
     run.messageUsage.set(id, {
       agentId,
       model: String(model),
@@ -773,6 +885,19 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
 
   /** Turns SDK messages into parts. Text grows from stream deltas, then is replaced by its finished block. */
   private stream(run: Run, message: SDKMessage): void {
+    // Claude Code keeps `/goal` itself and says what became of it only in its replies (docs/specs/goals-and-compact.md).
+    if (mayTouchGoal(message)) {
+      const current = goalOf(this.sessions.get(run.sessionId).goal);
+      const next = nextClaudeGoal(current, message);
+      if (next !== undefined) this.sessions.write(run.sessionId, { goal: goalRow(next) });
+      // The goal row above the composer shows the change; the reply that only acknowledges it does not.
+      if (isGoalAcknowledgement(message)) return;
+    }
+    if ((message as { type: string; subtype?: string }).subtype === 'compact_boundary') {
+      run.parts.push({ kind: 'step', text: 'Compacted the conversation' });
+      this.host.output(run, run.parts.length - 1);
+      return;
+    }
     if (message.type === 'system' && message.subtype === 'init') {
       const session = this.sessions.get(run.sessionId);
       if (session.sdkSessionId !== message.session_id) {
@@ -827,6 +952,14 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       run.growing = null;
       for (let index = from; index < from + parts.length; index++) this.host.output(run, index);
       for (const part of parts) run.onPart?.(part);
+      return;
+    }
+    // A tool's result goes on the step of its call, for the work log to show.
+    if (message.type === 'user' && message.parent_tool_use_id === null) {
+      for (const result of toolResults(contentSchema.safeParse(message.message.content).data ?? [])) {
+        const index = attachResult(run.parts, result.id, result.content, result.failed);
+        if (index >= 0) this.host.output(run, index);
+      }
     }
   }
 
@@ -960,8 +1093,12 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
   private afterTool(run: Run): HookCallback {
     return async (input): Promise<HookJSONOutput> => {
       if (input.hook_event_name !== 'PostToolUse' && input.hook_event_name !== 'PostToolUseFailure') return {};
-      if (input.hook_event_name === 'PostToolUse') this.steps.finish(input.tool_use_id, { ok: true });
-      else this.steps.finish(input.tool_use_id, { ok: false, error: input.error });
+      // The call's end is word from Claude Code: the silence watchdog counts from it, not from the call's start.
+      run.lastMessageAt = Date.now();
+      if (input.hook_event_name === 'PostToolUse') {
+        this.steps.finish(input.tool_use_id, { ok: true });
+        void this.captureApp(run, input.tool_use_id, input.tool_name, input.tool_input, input.tool_response);
+      } else this.steps.finish(input.tool_use_id, { ok: false, error: input.error });
       // A failed call to a Connection's server checks it again, so a bad credential shows in the Sessions that use it.
       if (input.hook_event_name === 'PostToolUseFailure') {
         const mcp = mcpTool(input.tool_name);
@@ -976,18 +1113,71 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     };
   }
 
-  /** Permission prompts: the agent's questions, and edits and commands the access mode asks about. */
+  /**
+   * The MCP App of a finished MCP tool call, when its tool names a `ui://` page: the page is read through the run's
+   * process and the app drawn after the call. A capture that fails or takes too long leaves the plain step.
+   */
+  private async captureApp(
+    run: Run,
+    callId: string,
+    toolName: string,
+    toolInput: unknown,
+    response: unknown,
+  ): Promise<void> {
+    const query = this.appQueries.get(run);
+    if (query === undefined) return;
+    try {
+      const work = (async () => {
+        const call = await claudeAppCall(query, toolName);
+        if (call === null) return null;
+        return this.mcpApps.capture(
+          run.sessionId,
+          {
+            callId,
+            server: call.server,
+            tool: call.tool,
+            input: asRecord(toolInput),
+            result: callToolResult(response),
+          },
+          mcpAppToolResourceUri(call.definition._meta),
+        );
+      })();
+      const part = await Promise.race([
+        work,
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), APP_CAPTURE_TIMEOUT_MS).unref()),
+      ]);
+      if (part === null || this.runs.get(run.sessionId) !== run) return;
+      run.parts.push(part);
+      this.host.output(run, run.parts.length - 1);
+    } catch (error) {
+      this.logger.warn(`could not capture an MCP App: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /**
+   * Permission prompts: the agent's questions, its plan, and edits and commands the Access mode asks about. In plan
+   * mode every edit and command Claude Code asks about reaches the operator, in Full access too (ADR 0006).
+   */
   private permissionPrompt(run: Run): CanUseTool {
     return async (toolName, input, { toolUseID, agentID }) => {
+      // The plan shows as a card from the tool call itself (`blockParts`); Claude Code stays in plan mode and stops.
+      if (toolName === 'ExitPlanMode') {
+        this.steps.finish(toolUseID, { ok: true });
+        return { behavior: 'deny', message: PLAN_CAPTURED };
+      }
       if (toolName === 'AskUserQuestion') {
-        const answer = await this.waits.question(run, toolUseID);
         const parsed = questionInputSchema.safeParse(input);
         const questions = parsed.success ? parsed.data.questions : [];
+        const answers = await this.waits.question(run, toolUseID, questions.map(claudeQuestion));
+        if (answers === null) return { behavior: 'deny', message: QUESTION_DISMISSED };
+        // Claude Code takes one string per question, keyed by its text; several picks go as a list.
         return {
           behavior: 'allow',
           updatedInput: {
             ...input,
-            answers: Object.fromEntries(questions.map((question) => [question.question, answer])),
+            answers: Object.fromEntries(
+              questions.map((question) => [question.question, (answers[question.question] ?? []).join(', ')]),
+            ),
           },
         };
       }

@@ -3,7 +3,7 @@ import { OPEN_PR_BRANCHES } from '../repos/open-pr-branches';
 import { AgentReviewsService } from './agent-reviews.service';
 import { AnonymousSessionsService } from './anonymous-sessions.service';
 import { CliGitHosts } from './cli-git-hosts';
-import { FileMenuController } from './file-menu.controller';
+import { FileMenuController, ProjectSearchController } from './file-menu.controller';
 import { FileMenuService } from './file-menu.service';
 import { FOLDER_OPENER, type FolderOpener, openFolder } from './folder-opener';
 import { GIT_HOSTS, type GitHosts } from './git-host';
@@ -12,7 +12,11 @@ import { PrHostWrites } from './pr-host-writes';
 import { PullRequestOpeningService } from './pull-request-opening.service';
 import { PullRequestsService } from './pull-requests.service';
 import { RepoJoinService } from './repo-join.service';
+import { SessionAutoSettle } from './session-auto-settle';
+import { SessionDiffs } from './session-diffs.service';
 import { SessionSpawnService } from './session-spawn.service';
+import { StorageCleanupController } from './storage-cleanup.controller';
+import { StorageCleanupService } from './storage-cleanup.service';
 import { PullRequestsController, WorkspaceSessionsController } from './workspace.controller';
 import { WorkspaceSessionsService } from './workspace-sessions.service';
 
@@ -23,7 +27,13 @@ export class WorkspaceModule {
     return {
       module: WorkspaceModule,
       global: true,
-      controllers: [WorkspaceSessionsController, PullRequestsController, FileMenuController],
+      controllers: [
+        WorkspaceSessionsController,
+        PullRequestsController,
+        FileMenuController,
+        ProjectSearchController,
+        StorageCleanupController,
+      ],
       providers: [
         { provide: GIT_HOSTS, useValue: config.hosts ?? new CliGitHosts() },
         { provide: FOLDER_OPENER, useValue: config.opener ?? openFolder },
@@ -37,6 +47,9 @@ export class WorkspaceModule {
         AnonymousSessionsService,
         RepoJoinService,
         SessionSpawnService,
+        SessionAutoSettle,
+        SessionDiffs,
+        StorageCleanupService,
         { provide: OPEN_PR_BRANCHES, useExisting: PullRequestsService },
       ],
       exports: [

@@ -116,6 +116,8 @@ describe('Local tools on this Mac', () => {
         used_by: [],
         installable: true,
         hint: null,
+        queued: false,
+        commands: [{ label: 'Homebrew', command: 'brew install nginx' }],
         output: [],
         install_failed: false,
       });
@@ -353,24 +355,24 @@ describe('Local tools on this Mac', () => {
         event.event === 'local_tool.changed' && event.data.tool.id === id ? [event.data.tool] : [],
       );
 
-    it('shows the row as installing while Homebrew runs, and queues a second request behind it', async () => {
+    it('shows the row as installing while Homebrew runs, and a second request as queued behind it', async () => {
       const held = gate();
       const { host, brewed } = await mac({}, ['brew'], (_bin, args) =>
         args.includes('helm') ? held.promise : Promise.resolve(),
       );
       const daemon = await start(host);
       await api(daemon).post('/machine/local-tools/install', { ids: ['helm'] });
-      expect(row(await listOf(daemon), 'helm')).toMatchObject({ found: false, installing: true });
+      expect(row(await listOf(daemon), 'helm')).toMatchObject({ found: false, installing: true, queued: false });
       const second = await api(daemon).post('/machine/local-tools/install', { ids: ['az'] });
       expect(second.status).toBe(202);
-      expect(row(second.body.data, 'az')).toMatchObject({ installing: true });
+      expect(row(second.body.data, 'az')).toMatchObject({ installing: false, queued: true });
       // Only one Homebrew runs: the second waits for the first.
       await new Promise((resolve) => setTimeout(resolve, 100));
       expect(brewed).toEqual([['install', 'helm']]);
       held.open();
       await until(
         async () => await listOf(daemon),
-        (list) => !row(list, 'helm')?.installing && !row(list, 'az')?.installing,
+        (list) => !row(list, 'helm')?.installing && !row(list, 'az')?.installing && !row(list, 'az')?.queued,
         'both installs to end',
       );
       expect(brewed).toEqual([
@@ -733,6 +735,7 @@ describe('Connector programs on this Mac', () => {
     });
     expect(row(list, 'npx')).toMatchObject({ installable: false, hint: expect.stringContaining('Node.js') });
     expect(row(list, 'brew')).toMatchObject({ installable: false, hint: expect.stringContaining('brew.sh') });
+    expect(row(list, 'brew')?.commands[0]?.command).toContain('Homebrew/install/HEAD/install.sh');
     // The nine tools are all installable, with no hint.
     expect(list.slice(0, 9).every((tool) => tool.installable && tool.hint === null)).toBe(true);
   });

@@ -56,8 +56,10 @@ See [Monitor and Fix](/docs/monitor/).
 | Integrations | Connect services and see the programs on your machine |
 | Skills | Install Skill packs and write your own skills |
 | Settings › Accounts | Agent accounts, switching, CLIProxy, defaults for new Sessions |
-| Settings › Usage | Tokens and cost per account |
-| Settings › Privacy | What the console keeps, and cleanup |
-| Settings › Runs, Insights, Failures | What runs are doing, cost and why they failed |
-| Settings › General | Display size, notifications, Start at login, Administrator access |
+| Usage | Tokens and cost per account |
+| Settings › Storage & privacy | What the console keeps, and cleanup |
+| Activity: Runs, Failed runs, Insights | What runs are doing, cost and why they failed |
+| Settings › General | Start at login, Administrator access |
+| Settings › Appearance | Theme and display size |
+| Settings › Notifications | Alerts, sound and the screen reader |
 | Version at the foot of the sidebar | Release notes and updates |

@@ -10,6 +10,8 @@ export enum ErrorCode {
   UpstreamFailed = 'upstream_failed',
   Internal = 'internal',
   SessionBusy = 'session_busy',
+  /** The message and its attachments alone pass what the Session's model can take. */
+  MessageTooLarge = 'message_too_large',
   ConnectorNotConnected = 'connector_not_connected',
   NotARepo = 'not_a_repo',
   RepoHasSessions = 'repo_has_sessions',
@@ -35,6 +37,34 @@ export enum ErrorCode {
   PortBusy = 'port_busy',
   /** The agent's sign-in needs its OAuth client secret, entered once per Mac, and none is saved. */
   ClientSecretMissing = 'client_secret_missing',
+  PairingCodeInvalid = 'pairing_code_invalid',
+  /** A Paired device lacks the route's Scope; the message names it. */
+  ScopeMissing = 'scope_missing',
+  /** A Paired device called a route only a Loopback client may call. */
+  LoopbackOnly = 'loopback_only',
+  RemoteAccessOff = 'remote_access_off',
+  /** A Paired device waits for approval on the console's machine and may do nothing else yet. */
+  ApprovalPending = 'approval_pending',
+  PortInUse = 'port_in_use',
+  TailscaleUnavailable = 'tailscale_unavailable',
+  /** A Masked field sent from a Paired device over plain HTTP. */
+  SecretNeedsHttps = 'secret_needs_https',
+  /** An account's Program is not an absolute path to a file that runs, or its agent takes none. */
+  InvalidProgram = 'invalid_program',
+  /** An account's Environment names a variable the console sets itself. */
+  ReservedVariable = 'reserved_variable',
+  /** A Custom model id that is already one of the agent's models. */
+  ModelExists = 'model_exists',
+  /** A signal to the daemon itself, or to a process the daemon did not start. */
+  NotConsoleProcess = 'not_console_process',
+  /** A Repo's `worktreeLayout` command waits for the operator to approve its exact text. */
+  LayoutApprovalRequired = 'layout_approval_required',
+  /** A Repo's `ops-console.json` cannot be read; the message names the first error. */
+  ProjectFileInvalid = 'project_file_invalid',
+  /** An MCP App asked for its server while the Session's agent is not running: a message starts it. */
+  AgentNotRunning = 'agent_not_running',
+  /** An MCP App asked for a tool its server hides from apps, or does not have. */
+  ToolNotCallable = 'tool_not_callable',
 }
 
 export const errorBodySchema = z.object({

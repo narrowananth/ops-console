@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
+import { fakeSession } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -27,7 +28,7 @@ test('the URL from ops-console open signs in, hides the token and shows the shel
   await expect(again.getByRole('navigation').getByRole('link', { name: 'Monitor' })).toBeVisible();
 });
 
-test('the sidebar holds every page, and Setup and Connections are no page of it', async ({ page }) => {
+test('the sidebar holds every page, Connections among them, and Setup is no page of it', async ({ page }) => {
   await page.goto(`${daemon.url}/#token=${daemon.token}`);
   const nav = page.getByRole('navigation');
   await expect(nav.getByRole('link')).toHaveText([
@@ -35,6 +36,7 @@ test('the sidebar holds every page, and Setup and Connections are no page of it'
     'Pull requests',
     'Monitor',
     'Repos',
+    'Connections',
     'Integrations',
     'Skills',
   ]);
@@ -49,9 +51,12 @@ test('the sidebar holds every page, and Setup and Connections are no page of it'
   await nav.getByRole('link', { name: 'Integrations' }).click();
   await expect(page.getByRole('heading', { name: 'Integrations', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: /Setup agent/ })).toHaveCount(0);
-  // The agent in a Session sets up Connections; their old address goes back to the last page.
+  // No Connections page: the agent saves them in a Session, and the old address opens Sessions.
   await page.goto(`${daemon.url}/connections`);
-  await expect(page).toHaveURL(/\/integrations$/);
+  await expect(page).toHaveURL(/\/sessions$/);
+  // An address no page has goes back to the last page.
+  await page.goto(`${daemon.url}/setup`);
+  await expect(page).toHaveURL(/\/sessions$/);
 
   await page.getByRole('button', { name: 'Collapse sidebar' }).click();
   await nav.getByRole('link', { name: 'Monitor' }).hover();
@@ -116,7 +121,7 @@ test('Start at login shows in the On this machine section, after Notifications',
   await expect(login).toContainText('on');
   await expect(login.getByRole('button', { name: 'Open Login Items' })).toBeVisible();
   const headings = await main.getByRole('heading', { level: 2 }).allTextContents();
-  expect(headings.indexOf('On this machine')).toBeGreaterThan(headings.indexOf('Notifications'));
+  expect(headings.at(-1)).toBe('On this machine');
 });
 
 /** Answers `/api/machine/admin` from `state`, as the daemon would; a PUT runs `answer` and records its body. */
@@ -559,22 +564,25 @@ test('a stored choice that no longer reads falls back to the default', async ({ 
   await expect(whose.getByRole('button', { name: 'Mine', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
 
+/** The sidebar button's tip: its name and its shortcut, mod+b (t3code's), as this OS writes it. */
+const SIDEBAR_TIP = /^Collapse sidebar\s+(⌘B|Ctrl\+B)$/;
+
 test('a control explains itself on hover and on keyboard focus, then keeps its title', async ({ page }) => {
   await page.goto(`${daemon.url}/#token=${daemon.token}`);
   const collapse = page.getByRole('button', { name: 'Collapse sidebar' });
   const tip = page.getByRole('tooltip');
 
   await collapse.hover();
-  await expect(tip).toHaveText('Collapse sidebar [');
-  await expect(collapse).toHaveAccessibleDescription('Collapse sidebar [');
+  await expect(tip).toHaveText(SIDEBAR_TIP);
+  await expect(collapse).toHaveAccessibleDescription(SIDEBAR_TIP);
   await page.mouse.move(600, 400);
   await expect(tip).toHaveCount(0);
-  await expect(collapse).toHaveAttribute('title', 'Collapse sidebar  [');
+  await expect(collapse).toHaveAttribute('title', SIDEBAR_TIP);
 
   await collapse.focus();
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Tab');
-  await expect(tip).toHaveText('Collapse sidebar [');
+  await expect(tip).toHaveText(SIDEBAR_TIP);
   await page.keyboard.press('Escape');
   await expect(tip).toHaveCount(0);
 });
@@ -607,34 +615,11 @@ test('the Sessions page has no page bar: the Session header is the top bar and t
       },
     }),
   );
-  const session = {
-    id: 's1',
-    kind: 'repo',
+  const session = fakeSession({
     title: 'fresh start',
-    model: 'claude-opus-5-5',
-    effort: 'medium',
-    access_mode: 'auto',
-    agent: 'claude',
-    supports: { edit: true, warm: true },
-    account_id: null,
-    repo_id: 'r1',
-    branch: 'main',
-    pr_number: null,
-    pr_action: null,
-    extra_repo_ids: [],
-    pull_request: null,
-    pull_requests: [],
-    alert_id: null,
-    state: 'idle',
-    last_message_preview: null,
-    last_error: null,
     created_at: now,
     last_active_at: now,
-    queued_message: null,
-    spawned_by: null,
-    spawned: [],
-    subagents: [],
-  };
+  });
   await page.route(/\/api\/sessions\?kind=repo/, (route) => route.fulfill({ json: { data: [session] } }));
   await page.route('**/api/sessions/s1/messages', (route) => route.fulfill({ json: { data: [] } }));
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);

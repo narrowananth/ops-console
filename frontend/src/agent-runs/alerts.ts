@@ -1,20 +1,17 @@
-import { CheckTarget, isFailing, RunHealth } from '@ops-console/shared';
-import { useEffect, useRef, useState } from 'react';
+import { CheckTarget, isFailing } from '@ops-console/shared';
+import { useEffect, useState } from 'react';
 import { type NavigateFunction, useNavigate } from 'react-router-dom';
 import { z } from 'zod';
 import { useLiveEvent } from '../lib/live';
-import { useAgentRuns } from '../lib/queries';
 import { readStored, useStored } from '../lib/remember';
-import { connectorPath, mcpServerPath, sessionPath } from '../workspace/links';
-import { HEALTH } from './run-look';
+import { hasDesktopNotifications, useNotificationMode } from '../notifications/settings';
+import { connectorPath, mcpServerPath } from '../workspace/links';
 
-export const ALERT_NEEDS_KEY = 'agent-runs.alert-needs-you';
-export const ALERT_ENDS_KEY = 'agent-runs.alert-ends';
 export const ALERT_HEALTH_KEY = 'notify.alert-health';
 export const alertSchema = z.boolean();
 
 /** Sent on the window when the browser has answered a request for permission, so what shows the permission can read it again. */
-const PERMISSION_ASKED = 'ops-console:alert-permission';
+export const PERMISSION_ASKED = 'ops-console:alert-permission';
 
 /** Asks the browser for permission to show desktop alerts; false when it is refused or not offered. */
 export async function allowDesktopAlerts(): Promise<boolean> {
@@ -102,13 +99,11 @@ export async function sendTestAlert(): Promise<TestAlertResult> {
   }
 }
 
-type Seen = { title: string; health: RunHealth; running: boolean };
-
 /**
  * An alert about one Session, Connection, Connector or MCP server; a click opens `path`, that thing's page. The page is
  * also the tag, so a newer alert about the same thing takes the older one's place.
  */
-const show = (navigate: NavigateFunction, path: string, title: string, body: string) => {
+export const show = (navigate: NavigateFunction, path: string, title: string, body: string) => {
   try {
     notify(title, { body, tag: path, renotify: true }, () => navigate(path));
   } catch {
@@ -116,81 +111,33 @@ const show = (navigate: NavigateFunction, path: string, title: string, body: str
   }
 };
 
-/**
- * Desktop alerts for what the operator turned on: a run that needs them, and a run that ended. They show only while the
- * console is open in a tab, and only when that tab is not the one in front. What was already there when the page
- * loaded does not alert.
- */
-export function useRunAlerts(): void {
-  const runs = useAgentRuns().data;
-  const navigate = useNavigate();
-  const seen = useRef<Map<string, Seen> | null>(null);
-  useEffect(() => {
-    if (!runs) return;
-    const before = seen.current;
-    const now = new Map<string, Seen>(
-      runs.map((run) => [run.session.id, { title: run.session.title, health: run.health, running: run.running }]),
-    );
-    seen.current = now;
-    if (before === null || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
-    if (document.hasFocus()) return;
-    const needs = readStored(ALERT_NEEDS_KEY, alertSchema, false);
-    const ends = readStored(ALERT_ENDS_KEY, alertSchema, false);
-    for (const run of runs) {
-      const was = before.get(run.session.id);
-      const path = sessionPath(run.session.id);
-      if (needs && run.health === RunHealth.NeedsYou && was?.health !== RunHealth.NeedsYou) {
-        show(navigate, path, `Needs you: ${run.session.title}`, run.health_reason);
-      }
-      if (ends && !run.running && was?.running) {
-        show(navigate, path, `${HEALTH[run.health].label}: ${run.session.title}`, run.health_reason);
-      }
-    }
-    // A run that finished leaves the list, so it is told from what was going and is gone.
-    if (ends) {
-      for (const [id, was] of before) {
-        if (!was.running || now.has(id)) continue;
-        show(navigate, sessionPath(id), `Finished: ${was.title}`, 'The agent run ended.');
-      }
-    }
-  }, [runs, navigate]);
-}
-
-/** The three desktop alerts, each kept in the browser and each asking the browser for permission when turned on. */
-export function useDesktopAlerts() {
-  const [needs, setNeeds] = useStored(ALERT_NEEDS_KEY, alertSchema, false);
-  const [ends, setEnds] = useStored(ALERT_ENDS_KEY, alertSchema, false);
+/** The health alert, kept in the browser, which asks the browser for permission when turned on. */
+export function useHealthAlert() {
   const [health, setHealth] = useStored(ALERT_HEALTH_KEY, alertSchema, false);
   const [refused, setRefused] = useState(false);
-  const change = (set: (value: boolean) => void) => async (value: boolean) => {
+  const change = async (value: boolean) => {
     if (value && !(await allowDesktopAlerts())) {
       setRefused(true);
       return;
     }
     setRefused(false);
-    set(value);
+    setHealth(value);
   };
-  return {
-    needs,
-    ends,
-    health,
-    refused,
-    setNeeds: change(setNeeds),
-    setEnds: change(setEnds),
-    setHealth: change(setHealth),
-  };
+  return { health, refused, setHealth: change };
 }
 
 export type AlertsStatus = 'on' | 'off' | 'blocked';
 
-/** What the Alerts pill says: blocked when the browser refused, on when an alert is on and allowed, else off. */
+/**
+ * What the Alerts pill says: blocked when the browser refused, on when Session notifications or the health alert are
+ * on and allowed, else off.
+ */
 export function useAlertsStatus(): AlertsStatus {
-  const [needs] = useStored(ALERT_NEEDS_KEY, alertSchema, false);
-  const [ends] = useStored(ALERT_ENDS_KEY, alertSchema, false);
+  const [mode] = useNotificationMode();
   const [health] = useStored(ALERT_HEALTH_KEY, alertSchema, false);
   if (typeof Notification !== 'undefined' && Notification.permission === 'denied') return 'blocked';
   const allowed = typeof Notification !== 'undefined' && Notification.permission === 'granted';
-  return allowed && (needs || ends || health) ? 'on' : 'off';
+  return allowed && (hasDesktopNotifications(mode) || health) ? 'on' : 'off';
 }
 
 /** The page a health alert opens. An MCP server's id is its name. A Connection opens Sessions: the agent fixes it. */

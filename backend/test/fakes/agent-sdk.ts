@@ -6,9 +6,9 @@ import type {
   HookInput,
   HookJSONOutput,
   Options,
-  RewindFilesResult,
   SDKMessage,
   SDKPermissionDenial,
+  SDKUserMessage,
   WarmQuery,
 } from '@anthropic-ai/claude-agent-sdk';
 import { collectMessage, parseJson } from '../../src/accounts/harness/anthropic';
@@ -90,6 +90,12 @@ export type Step =
   | { taskEnds: { id: string; status: 'completed' | 'failed' | 'stopped'; summary?: string } }
   /** The live background tasks after a change, as `background_tasks_changed` says: a shell is `local_bash`. */
   | { background: { id: string; type?: string; ambient?: boolean }[] }
+  /** A reply of Claude Code's own, not the model's (`<synthetic>`), as it answers `/goal`. */
+  | { synthetic: string }
+  /** A blocking Stop hook continues the turn with its feedback, as the `/goal` check does. */
+  | { stopHook: string }
+  /** Claude Code compacts the conversation, as `/compact` does. */
+  | { compactBoundary: true }
   /** Claude Code names the conversation: an `ai-title` entry in the transcript, outside the message chain. */
   | { aiTitle: string }
   /** A request failed and Claude Code sends it again after a wait, as its `api_retry` message says. */
@@ -119,16 +125,6 @@ export class FakeAgentSdk implements AgentSdk {
   readonly modelAnswers: number[] = [];
   /** What the next runs' `init` message says about MCP servers. */
   mcpServers: { name: string; status: string }[] = [];
-  /** Each `rewindFiles` call, and what the next one answers. */
-  readonly rewinds: { userMessageId: string; options: Options }[] = [];
-  rewindResult: RewindFilesResult | Error = { canRewind: true, filesChanged: [], insertions: 0, deletions: 0 };
-
-  async rewindFiles(userMessageId: string, options: Options): Promise<RewindFilesResult> {
-    this.rewinds.push({ userMessageId, options });
-    if (this.rewindResult instanceof Error) throw this.rewindResult;
-    return this.rewindResult;
-  }
-
   /** Each process `startup` made, with whether a message used it or it was closed first. */
   readonly warmed: { options: Options; used: boolean; closed: boolean }[] = [];
 
@@ -138,7 +134,7 @@ export class FakeAgentSdk implements AgentSdk {
     return {
       query: (prompt) => {
         process.used = true;
-        if (typeof prompt !== 'string') throw new Error('the console sends its message as text');
+        if (typeof prompt === 'string') throw new Error('the console sends its message as streaming input');
         return this.query(prompt, options) as ReturnType<WarmQuery['query']>;
       },
       close: () => {
@@ -156,7 +152,29 @@ export class FakeAgentSdk implements AgentSdk {
     this.scripts.push(steps);
   }
 
-  async *query(prompt: string, options: Options): AsyncGenerator<SDKMessage> {
+  /** The Steers each run got after its prompt, in order. */
+  readonly steers: string[] = [];
+
+  async *query(input: AsyncIterable<SDKUserMessage>, options: Options): AsyncGenerator<SDKMessage> {
+    // The prompt is the first message; Steers follow it while the input stays open, as Claude Code reads them.
+    const reader = input[Symbol.asyncIterator]();
+    const first = await reader.next();
+    if (first.done) throw new Error('Claude Code got no prompt');
+    const textOf = (message: SDKUserMessage) =>
+      typeof message.message.content === 'string' ? message.message.content : JSON.stringify(message.message.content);
+    const prompt = textOf(first.value);
+    const promptUuid = first.value.uuid ?? crypto.randomUUID();
+    const inbox: { uuid: string; text: string }[] = [];
+    let inputEnded = false;
+    let heard = () => {};
+    void (async () => {
+      for (let next = await reader.next(); !next.done; next = await reader.next()) {
+        inbox.push({ uuid: next.value.uuid ?? crypto.randomUUID(), text: textOf(next.value) });
+        heard();
+      }
+      inputEnded = true;
+      heard();
+    })();
     const configDir = options.env?.CLAUDE_CONFIG_DIR ?? this.home;
     const sessionId = options.resume ?? crypto.randomUUID();
     const dir = path.join(configDir, 'projects', projectKey(options.cwd ?? ''));
@@ -180,9 +198,10 @@ export class FakeAgentSdk implements AgentSdk {
     const existing = options.resume ? (await readFile(file, 'utf8')).trim().split('\n') : [];
     let parent: string | null =
       options.resumeSessionAt ?? (existing.length ? JSON.parse(existing.at(-1) ?? '{}').uuid : null);
-    const write = async (type: 'user' | 'assistant', content: unknown): Promise<string> => {
+    const write = async (type: 'user' | 'assistant', content: unknown, model?: string): Promise<string> => {
       const uuid = crypto.randomUUID();
-      const message = type === 'user' ? { role: 'user', content } : { role: 'assistant', type: 'message', content };
+      const message =
+        type === 'user' ? { role: 'user', content } : { role: 'assistant', type: 'message', content, model };
       const entry = {
         parentUuid: parent,
         isSidechain: false,
@@ -230,7 +249,40 @@ export class FakeAgentSdk implements AgentSdk {
     const denials: SDKPermissionDenial[] = [];
     let cost = { usd: 0, tokens: 0 };
 
+    // The prompts the turn has read: its own, then each Steer folded in at a step, as `user_message_uuids` says.
+    const read: string[] = [promptUuid];
+    // A Steer that came while the turn ran is folded in at its next step: a `queued_command` attachment in the
+    // transcript, and the next reply echoes its uuid.
+    const foldIn = async function* (this: FakeAgentSdk) {
+      for (const steer of inbox.splice(0)) {
+        this.steers.push(steer.text);
+        const uuid = crypto.randomUUID();
+        await appendFile(
+          file,
+          `${JSON.stringify({
+            parentUuid: parent,
+            isSidechain: false,
+            type: 'attachment',
+            attachment: { type: 'queued_command', prompt: steer.text, source_uuid: steer.uuid },
+            uuid,
+            timestamp: new Date().toISOString(),
+            sessionId,
+          })}\n`,
+        );
+        parent = uuid;
+        read.push(steer.uuid);
+        yield await assistant([{ type: 'text', text: 'Noted.' }], {
+          user_message_uuid: steer.uuid,
+          user_message_uuids: [...read],
+        });
+      }
+    }.bind(this);
+
+    // Tool results as Claude Code streams them, after the call: a user message on the main thread.
+    const results: SDKMessage[] = [];
     for (const step of steps) {
+      yield* foldIn();
+      yield* results.splice(0);
       if ('cost' in step) {
         cost = step.cost;
       } else if ('wait' in step) {
@@ -311,6 +363,45 @@ export class FakeAgentSdk implements AgentSdk {
         await appendFile(file, `${JSON.stringify({ type: 'ai-title', aiTitle: step.aiTitle, sessionId })}\n`);
       } else if ('crash' in step) {
         throw new Error(step.crash);
+      } else if ('synthetic' in step) {
+        const content = [{ type: 'text', text: step.synthetic }];
+        yield sdk({
+          type: 'assistant',
+          message: { role: 'assistant', model: '<synthetic>', content },
+          parent_tool_use_id: null,
+          uuid: await write('assistant', content, '<synthetic>'),
+          session_id: sessionId,
+        });
+      } else if ('stopHook' in step) {
+        yield sdk({
+          type: 'user',
+          isSynthetic: true,
+          message: { role: 'user', content: `Stop hook feedback:\n${step.stopHook}` },
+          parent_tool_use_id: null,
+          uuid: crypto.randomUUID(),
+          session_id: sessionId,
+        });
+      } else if ('compactBoundary' in step) {
+        const uuid = crypto.randomUUID();
+        await appendFile(
+          file,
+          `${JSON.stringify({ type: 'system', subtype: 'compact_boundary', parentUuid: parent, uuid, sessionId, timestamp: new Date().toISOString() })}\n`,
+        );
+        parent = uuid;
+        // Claude Code goes on from its summary of what came before.
+        const summary = crypto.randomUUID();
+        await appendFile(
+          file,
+          `${JSON.stringify({ parentUuid: parent, isSidechain: false, type: 'user', isCompactSummary: true, message: { role: 'user', content: 'This session is being continued from a previous conversation.' }, uuid: summary, timestamp: new Date().toISOString(), userType: 'external', cwd: options.cwd, sessionId })}\n`,
+        );
+        parent = summary;
+        yield sdk({
+          type: 'system',
+          subtype: 'compact_boundary',
+          compact_metadata: { trigger: 'manual', pre_tokens: 1000 },
+          uuid,
+          session_id: sessionId,
+        });
       } else if ('text' in step) {
         const half = Math.ceil(step.text.length / 2);
         const event = (value: object) =>
@@ -506,8 +597,21 @@ export class FakeAgentSdk implements AgentSdk {
       } else {
         const id = `toolu_${crypto.randomUUID()}`;
         yield await assistant([{ type: 'tool_use', id, name: step.tool, input: step.input }]);
-        const result = (content: string, isError: boolean) =>
-          write('user', [{ type: 'tool_result', tool_use_id: id, content, is_error: isError }]);
+        const result = async (content: string, isError: boolean) => {
+          const blocks = [{ type: 'tool_result', tool_use_id: id, content, is_error: isError }];
+          const uuid = await write('user', blocks);
+          if (!step.agent) {
+            results.push(
+              sdk({
+                type: 'user',
+                message: { role: 'user', content: blocks },
+                parent_tool_use_id: null,
+                uuid,
+                session_id: sessionId,
+              }),
+            );
+          }
+        };
         const deny = async (message: string) => {
           denials.push({ tool_name: step.tool, tool_use_id: id, tool_input: step.input });
           await result(message, true);
@@ -577,10 +681,12 @@ export class FakeAgentSdk implements AgentSdk {
             { tool_name: step.tool, tool_input: input, tool_use_id: id, tool_response: step.output ?? 'ok' },
             id,
           );
-          await result('ok', false);
+          await result(step.output ?? 'ok', false);
         }
       }
     }
+    yield* results.splice(0);
+    yield* foldIn();
     yield sdk({
       type: 'result',
       subtype: 'success',
@@ -589,7 +695,39 @@ export class FakeAgentSdk implements AgentSdk {
       usage: { input_tokens: cost.tokens, output_tokens: 0 },
       permission_denials: denials,
       session_id: sessionId,
+      user_message_uuid: read.at(-1),
+      user_message_uuids: [...read],
     });
+    // A Steer that came after the turn's last step is answered as the next turn, until the input ends.
+    while (true) {
+      const steer = inbox.shift();
+      if (steer) {
+        this.steers.push(steer.text);
+        await write('user', steer.text);
+        yield await assistant([{ type: 'text', text: 'Done.' }], {
+          user_message_uuid: steer.uuid,
+          user_message_uuids: [steer.uuid],
+        });
+        yield sdk({
+          type: 'result',
+          subtype: 'success',
+          is_error: false,
+          total_cost_usd: 0,
+          usage: { input_tokens: 0, output_tokens: 0 },
+          permission_denials: [],
+          session_id: sessionId,
+          user_message_uuid: steer.uuid,
+          user_message_uuids: [steer.uuid],
+        });
+        continue;
+      }
+      if (inputEnded) return;
+      await abortable(
+        new Promise<void>((resolve) => {
+          heard = resolve;
+        }),
+      );
+    }
   }
 
   /**
@@ -616,9 +754,10 @@ export class FakeAgentSdk implements AgentSdk {
   }
 
   private asks(mode: string, step: { tool: string; classifierAsks?: boolean }): boolean {
-    if (step.tool === 'AskUserQuestion') return true;
+    if (step.tool === 'AskUserQuestion' || step.tool === 'ExitPlanMode') return true;
     if (READS.has(step.tool)) return false;
-    if (mode === 'default') return true;
+    // Plan mode sends every write and command to the callback.
+    if (mode === 'default' || mode === 'plan') return true;
     if (mode === 'acceptEdits') return !EDITS.has(step.tool);
     if (mode === 'auto') return step.classifierAsks === true;
     return false;

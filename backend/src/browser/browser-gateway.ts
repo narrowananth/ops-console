@@ -1,7 +1,8 @@
 import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
-import { browserClientMessageSchema, WS_PROTOCOL } from '@ops-console/shared';
+import { browserClientMessageSchema, Scope, WS_PROTOCOL } from '@ops-console/shared';
 import { WebSocketServer } from 'ws';
 import { WsHub } from '../common/ws-hub';
+import { holds } from '../remote/principal';
 import { BrowserService } from './browser.service';
 
 const REFUSALS = { 404: 'Not Found', 409: 'Conflict', 429: 'Too Many Requests' } as const;
@@ -26,7 +27,7 @@ export class BrowserGateway implements OnModuleInit, OnModuleDestroy {
   });
 
   onModuleInit(): void {
-    this.hub.route(/^\/browser\/([^/]+)\/devtools$/, (match, request, socket, head) => {
+    this.hub.route(/^\/browser\/([^/]+)\/devtools$/, Scope.Terminal, (match, request, socket, head) => {
       const id = match[1] ?? '';
       const refusal = this.browser.inspectorRefusal(id);
       if (refusal !== null) {
@@ -42,19 +43,22 @@ export class BrowserGateway implements OnModuleInit, OnModuleDestroy {
         }
       });
     });
-    this.hub.route(/^\/browser\/([^/]+)$/, (match, request, socket, head) => {
+    // Watching a tab needs `read`; driving it needs `terminal`, so a viewer without it sends only its size.
+    this.hub.route(/^\/browser\/([^/]+)$/, Scope.Read, (match, request, socket, head, principal) => {
       const id = match[1] ?? '';
       if (!this.browser.known(id)) {
         socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
         return;
       }
+      const drives = holds(principal, Scope.Terminal);
       this.server.handleUpgrade(request, socket, head, (client) => {
         client.on('error', () => {});
         client.on('close', () => void this.browser.detach(id, client));
         client.on('message', (raw) => {
           const parsed = browserClientMessageSchema.safeParse(parseJson(String(raw)));
           // A message that is not valid, or for a tab that closed, is dropped.
-          if (parsed.success) void this.browser.input(id, client, parsed.data).catch(() => {});
+          if (!parsed.success || (!drives && parsed.data.type !== 'resize')) return;
+          void this.browser.input(id, client, parsed.data).catch(() => {});
         });
         void this.browser.attach(id, client, sizeOf(request.url)).catch(() => client.close(1011, 'tab_unavailable'));
       });

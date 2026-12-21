@@ -1,5 +1,11 @@
 import { tool } from '@anthropic-ai/claude-agent-sdk';
-import { AccessLevel, ConnectionType, ConnectorId, createConnectionSchema } from '@ops-console/shared';
+import {
+  AccessLevel,
+  CONNECTION_CATALOG,
+  ConnectorId,
+  connectionTypeSchema,
+  createConnectionSchema,
+} from '@ops-console/shared';
 import { z } from 'zod';
 import { validationFailed } from '../common/errors';
 import { CONSOLE_TOOLS_SERVER, guarded, text } from './session-tools';
@@ -11,7 +17,7 @@ const secret = z
   .describe('A `{{secret:<n>}}` placeholder, or a secret the operator already wrote in the chat');
 
 const connectionFields = {
-  type: z.enum(ConnectionType),
+  type: connectionTypeSchema,
   config: z
     .record(z.string(), z.unknown())
     .describe("The type's non-secret fields, such as host, port, database, user"),
@@ -30,7 +36,10 @@ const setupToolSchemas = {
   test_connection: z.object(connectionFields),
   save_connection: z.object({
     name: createConnectionSchema.shape.name,
-    access: z.enum(AccessLevel).optional(),
+    access: z
+      .enum(AccessLevel)
+      .optional()
+      .describe('Only when the operator names one. Left out: read where the type offers it, else none'),
     ...connectionFields,
     check,
   }),
@@ -123,6 +132,8 @@ export interface SetupTools {
   plan(sessionId: string, call: SetupCall): ToolPlan;
   /** Runs the call. A secret in the answer is a `{{secret:<n>}}` placeholder: only the daemon holds the value. */
   run(sessionId: string, call: SetupCall, signal: AbortSignal | undefined): Promise<unknown>;
+  /** Keeps a secret the operator typed in a Masked field for the Session; returns its `{{secret:<n>}}` placeholder. */
+  keepSecret(sessionId: string, value: string): string;
 }
 
 /** Where database apps keep their saved connections on each OS, for the agent to look when the operator names none. */
@@ -150,24 +161,46 @@ function keychainImport(os: 'darwin' | 'linux' | 'win32'): string {
   return `- Many apps keep passwords in ${store}. list_keychain_items finds items by name without their secrets; read_keychain_secret returns one as a placeholder ${asks}. A placeholder is the value of the field it stands in: use it as a password only when that field holds the password. When neither holds one, ask with request_secret, once for Connections that share a user and host, and say in the label where you looked.`;
 }
 
+/** One line per catalog entry: its fields, its secret, the Access Levels it allows and why, and its note. */
+function typeLines(): string {
+  return CONNECTION_CATALOG.map((entry) => {
+    const secret =
+      entry.secret.holds === 'none'
+        ? 'none'
+        : `${entry.secret.label.toLowerCase()}${entry.secret.required ? '' : ', optional'}`;
+    const access = `Access Levels ${entry.access.join(', ')}${entry.accessNote ? ` (${entry.accessNote})` : ''}`;
+    const fields = entry.fields.map((field) => field.key).join(', ');
+    return `  - ${entry.id} (${entry.name}): config ${fields}; secret: ${secret}; ${access}.${entry.agentNote ? ` ${entry.agentNote}` : ''}`;
+  }).join('\n');
+}
+
+/** The connection URL schemes the catalog reads, such as `postgres://`. */
+function urlSchemes(): string {
+  return CONNECTION_CATALOG.flatMap((entry) => entry.url?.schemes ?? [])
+    .map((scheme) => `${scheme}://`)
+    .join(', ');
+}
+
 /**
  * What the agent is told about the Setup tools, after its Session's instructions, for the OS the daemon runs on. A run
  * that has the tools gets it; no other run does.
  */
 export function setupInstructions(platform: string = process.platform): string {
   const os = platform === 'darwin' || platform === 'win32' ? platform : 'linux';
-  return `You also set up and look after the operator's database Connections, remote MCP Servers and Connectors with the ops-console tools. The console has no Connections page: the operator creates, changes and deletes Connections by asking you.
-- Work out the type (postgres, mongodb, redis, clickhouse, firebase, kafka), host, port, database, user and Access Level from what the operator wrote, and ask for what is missing.
-- Pick the Connection yourself. Call list_connections first. Before saving one, look for a Connection that already reaches the same database (same type, host, port and database) or has the name the operator used, and change that one with update_connection instead of saving a second. For a change or a delete, pick the Connection by the name, host or database the operator gives, and ask only when two match.
-- save_connection and update_connection check first by default: the console runs one read with the settings and stores them in the Keychain only when it succeeds. A failed check stores nothing, and a changed Connection keeps its old settings; say why it failed and ask what to change. When the operator asks to store without a check, or the database cannot be reached from this machine, pass check: false and it is stored at once. A rename or an Access Level change alone is stored at once, and a kafka Connection, which has no server to check with yet, is stored unchecked. test_connection only tries settings and stores nothing.
+  return `You also set up and look after the operator's database Connections, remote MCP Servers and Connectors with the ops-console tools. The console has no Connections page: you save every Connection yourself.
+- Save a database as soon as you have it, without asking first: when the operator gives a database URL, credentials or a file in this Session, and when you find one yourself (find_local_databases, a .env or docker-compose.yml file, an app's config). Work out the type, its config fields (host, port, database, user) and a name from what you have, and call save_connection with check on. Ask only for what you cannot work out; a missing password goes through request_secret. The types:
+${typeLines()}
+- Pass access only when the operator names an Access Level. Left out, a new Connection gets the most restrictive level its type offers that still lets you read: read where the type offers it, else none.
+- Call list_connections first. A save of a database that is a Connection already (same type, host, port and database) changes that Connection and adds no second one, whatever name you pass. For a change or a delete, pick the Connection by the name, host or database the operator gives, and ask only when two match.
+- save_connection and update_connection check first by default: the console runs one read with the settings and stores them in the Keychain only when it succeeds. A failed check stores nothing, and a changed Connection keeps its old settings; tell the operator why it failed and what to change. When the operator asks to store without a check, or the database cannot be reached from this machine, pass check: false and it is stored at once. A rename or an Access Level change alone is stored at once, and a Connection of a type with no MCP server, which has nothing to check with, is stored unchecked. test_connection only tries settings and stores nothing.
 - delete_connection removes the Connection, its Keychain item and its MCP Server. check_connection runs a saved Connection's check again and records its status. When a Connection's tools fail with a sign-in or connection error, call check_connection, tell the operator what failed, and offer to change it.
 - A Connection you save or change reaches the operator's next message, not this one.
 - A secret from a file, a page, a Keychain item or a masked field reaches you only as {{secret:<n>}}. Pass the placeholder on as it is, in the secret field. Never ask the operator to paste or type a password, token or key into the chat: call request_secret, which shows a masked field in this Session, and use the placeholder it returns. You never see the value. When the operator already wrote one in the chat, pass it on as it is.
 - find_local_databases lists databases on this machine, in Docker or installed, that are not Connections yet. To import what is already set up on this machine or at a URL: call list_connections and list_mcp_servers first and skip a name the console has. read_local_file and list_local_folder read any path the operator can; fetch_url reads an http or https page. Secrets in what they return are already placeholders. For a big JSON file pass pick, the keys down to the part you need: ["mcpServers"] from ~/.claude.json.
 ${PLACES[os]}
 ${keychainImport(os)}
-- List what you found and ask which to bring in, then save them one at a time. Keep each source's name with every character other than a letter, digit, dot, dash or underscore made a dash. For mongodb the secret is the whole connection string; a clickhouse port is its http_port. For firebase the config is project_id, services (any of realtime_database, firestore, auth, storage) and, for realtime_database, database_url (the address Firebase shows on the Realtime Database page, such as https://my-project-default-rtdb.firebaseio.com; ask for it), and the secret is the service-account key, as JSON or base64, for that same project.
-- A database URL (postgres://, mongodb+srv://, redis://) gives the type, host, port, database and user. An MCP Server URL (https://.../mcp) is added with add_mcp_server, then signed in with authenticate_mcp_server. The operator finishes a sign-in in the browser.`;
+- Save each database you found one at a time, as above, then say what you saved and which failed their check and why. For MCP Servers you found, list them and ask which to bring in. Keep each source's name with every character other than a letter, digit, dot, dash or underscore made a dash.
+- A database URL (${urlSchemes()}) gives the type, host, port, database and user. An MCP Server URL (https://.../mcp) is added with add_mcp_server, then signed in with authenticate_mcp_server. The operator finishes a sign-in in the browser.`;
 }
 
 export const SETUP_INSTRUCTIONS = setupInstructions();
@@ -175,7 +208,7 @@ export const SETUP_INSTRUCTIONS = setupInstructions();
 const DESCRIPTIONS: Record<SetupToolName, string> = {
   test_connection: 'Starts the database server with the given secret and runs one read. Stores nothing.',
   save_connection:
-    'Saves a new Connection: the secret in the Keychain, the rest in the console, and its MCP Server. Checks first unless check is false. Fails if the name is taken: change that Connection with update_connection.',
+    'Saves a Connection: the secret in the Keychain, the rest in the console, and its MCP Server. Checks first unless check is false; a failed check stores nothing. When a Connection already reaches the same database (type, host, port and database), changes that one instead. Fails if the name belongs to a Connection to another database.',
   update_connection:
     'Changes a Connection by name: rename, config fields, Access Level or a new secret. Checks the changed settings first unless check is false; a failed check changes nothing.',
   delete_connection: 'Deletes a Connection by name: its Keychain item, its settings and its MCP Server.',

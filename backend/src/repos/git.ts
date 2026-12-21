@@ -1,8 +1,18 @@
 import { execFile } from 'node:child_process';
-import { lstat, readFile, realpath, rm, stat } from 'node:fs/promises';
+import { lstat, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { GitHost, gitHostOf, type SessionDiff, type SessionDiffFile, SessionDiffStatus } from '@ops-console/shared';
+import {
+  DIFF_COMMIT_LIMIT,
+  type DiffCommits,
+  type DiffRefs,
+  DiffSource,
+  GitHost,
+  gitHostOf,
+  type SessionDiff,
+  type SessionDiffFile,
+  SessionDiffStatus,
+} from '@ops-console/shared';
 import { gitPool } from '../common/spawn-pool';
 
 const exec = promisify(execFile);
@@ -18,7 +28,7 @@ const run = (
  * Repository settings that make `git` run a program: a hook or `core.fsmonitor`. The daemon runs `git` in folders an
  * agent run wrote in, so it turns both off on every call; `-c` outranks the repository's own config.
  */
-const NO_PROGRAMS = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
+export const NO_PROGRAMS = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
 
 /** Lines a file's diff keeps; a lockfile's thousands are cut, with the file marked truncated. */
 const DIFF_LINES = 3000;
@@ -26,8 +36,14 @@ const DIFF_LINES = 3000;
 const UNTRACKED_FILES = 200;
 /** An untracked file bigger than this shows as a file without its lines. */
 const UNTRACKED_BYTES = 512 * 1024;
+/** The hash of git's empty tree: what a diff of a root commit, or of a repository with no commit, starts from. */
+const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+/** A commit subject longer than this is cut, as T3 Code cuts it. */
+const SUBJECT_CHARS = 300;
 /** A fetch that takes longer is given up: a hung `ssh` must not stall a run, which reads the last fetched commit. */
 const FETCH_TIMEOUT_MS = 8000;
+/** Submodules clone from their own remotes; a large set takes a while, a hung one does not hold the Session forever. */
+const SUBMODULE_TIMEOUT_MS = 10 * 60_000;
 /** A fetch of the same ref this recent stands for a new one, for callers that do not need the very newest commit. */
 const FETCH_REUSE_MS = 30_000;
 
@@ -89,45 +105,170 @@ export class Git {
   }
 
   /**
-   * Everything the worktree `dir` changes against where it forked from the default branch, on origin when origin has
-   * it: its commits, and its staged, unstaged and untracked files. `branch` names the changes while `dir` is on a
-   * detached HEAD. `fallback` is the default branch when origin names none.
+   * Everything the worktree `dir` changes against where it forked from its base: its commits, and its staged, unstaged
+   * and untracked files (the Diff panel's Changes). The base is `base` when given, else the default branch, on origin
+   * when origin has it. `branch` names the changes while `dir` is on a detached HEAD. `fallback` is the default branch
+   * when origin names none.
    */
-  async changes(dir: string, fallback: string, branch: string | null): Promise<SessionDiff> {
-    const [named, head, untracked, current] = await Promise.all([
-      this.try(dir, ['symbolic-ref', '--short', '-q', 'refs/remotes/origin/HEAD']),
-      this.commitOf(dir, 'HEAD'),
-      this.try(dir, ['-c', 'core.quotePath=false', 'ls-files', '--others', '--exclude-standard', '-z']),
+  async changes(
+    dir: string,
+    fallback: string,
+    branch: string | null,
+    options: { base?: string | null; ignoreWhitespace?: boolean } = {},
+  ): Promise<SessionDiff> {
+    const [head, current] = await Promise.all([this.commitOf(dir, 'HEAD'), this.branchName(dir)]);
+    let base: string | null;
+    if (options.base) {
+      if ((await this.commitOf(dir, options.base)) === null) {
+        throw new GitFailed(`no ref ${options.base} in this repository`);
+      }
+      base = options.base;
+    } else base = await this.automaticBase(dir, fallback);
+    const fork = base && head ? ((await this.try(dir, ['merge-base', base, head]))?.trim() ?? head) : head;
+    const files = await this.workingTreeDiff(dir, fork, options.ignoreWhitespace ?? false);
+    return diffOf(files, {
+      branch: current ?? branch,
+      base: fork ? (base ?? branch) : null,
+      source: DiffSource.Branch,
+    });
+  }
+
+  /** The working tree against HEAD, untracked files included (the Diff panel's Uncommitted). */
+  async uncommitted(dir: string, options: { ignoreWhitespace?: boolean } = {}): Promise<SessionDiff> {
+    const [head, current] = await Promise.all([this.commitOf(dir, 'HEAD'), this.currentBranch(dir)]);
+    // A repository with no commit yet compares with the empty tree: every file is new.
+    const files = await this.workingTreeDiff(dir, head ?? EMPTY_TREE, options.ignoreWhitespace ?? false);
+    return diffOf(files, { branch: current, base: head ? 'HEAD' : null, source: DiffSource.Uncommitted });
+  }
+
+  /** One commit against its first parent; a root commit against the empty tree (the Diff panel's Commits). */
+  async commitDiff(dir: string, sha: string, options: { ignoreWhitespace?: boolean } = {}): Promise<SessionDiff> {
+    const commit = await this.commitOf(dir, sha);
+    if (commit === null) throw new GitFailed(`no commit ${sha} in this repository`);
+    const [parent, subject, current] = await Promise.all([
+      this.commitOf(dir, `${commit}^1`),
+      this.read(dir, ['log', '-1', '--no-show-signature', '--format=%s', commit]),
+      this.currentBranch(dir),
+    ]);
+    const diff = await this.read(dir, [
+      '-c',
+      'core.quotePath=false',
+      'diff',
+      '--no-color',
+      '--no-ext-diff',
+      '-M',
+      ...(options.ignoreWhitespace ? ['-w'] : []),
+      parent ?? EMPTY_TREE,
+      commit,
+    ]);
+    return diffOf(parseDiff(diff), {
+      branch: current,
+      base: parent ? parent.slice(0, 7) : null,
+      source: DiffSource.Commit,
+      commit: { sha: commit, subject: subject.trim() },
+    });
+  }
+
+  /**
+   * The branch's own commits since it forked from `base` (the automatic base when null), newest first, at most
+   * `DIFF_COMMIT_LIMIT` (T3 Code's `getReviewBranchCommits`).
+   */
+  async branchCommits(dir: string, fallback: string, base: string | null): Promise<DiffCommits> {
+    const head = await this.commitOf(dir, 'HEAD');
+    const against = base ?? (await this.automaticBase(dir, fallback));
+    if (head === null) return { base: against, commits: [], truncated: false };
+    const fork = against ? ((await this.try(dir, ['merge-base', against, head]))?.trim() ?? null) : null;
+    const out = await this.read(dir, [
+      'log',
+      '-z',
+      '--no-notes',
+      '--no-show-signature',
+      '--encoding=UTF-8',
+      '--format=%H%x00%s%x00%cI',
+      `--max-count=${DIFF_COMMIT_LIMIT + 1}`,
+      fork ? `${fork}..HEAD` : 'HEAD',
+    ]);
+    const fields = out.split('\0');
+    const commits: DiffCommits['commits'] = [];
+    for (let at = 0; at + 2 < fields.length; at += 3) {
+      const sha = (fields[at] ?? '').replace(/^\n/, '');
+      if (!/^[0-9a-f]{40,64}$/i.test(sha)) break;
+      const subject = fields[at + 1] ?? '';
+      commits.push({
+        sha,
+        subject: subject.length > SUBJECT_CHARS ? `${subject.slice(0, SUBJECT_CHARS - 1)}…` : subject,
+        committed_at: fields[at + 2] ?? '',
+      });
+    }
+    return {
+      base: against,
+      commits: commits.slice(0, DIFF_COMMIT_LIMIT),
+      truncated: commits.length > DIFF_COMMIT_LIMIT,
+    };
+  }
+
+  /** What Changes can compare with: every local branch and `origin` branch, by name, and the one it picks itself. */
+  async baseRefs(dir: string, fallback: string): Promise<DiffRefs> {
+    const [out, automatic, head] = await Promise.all([
+      this.try(dir, ['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes/origin']),
+      this.automaticBase(dir, fallback),
       this.branchName(dir),
     ]);
+    const byLabel = new Map<string, DiffRefs['choices'][number]>();
+    for (const ref of (out ?? '').split('\n').filter(Boolean)) {
+      const local = ref.startsWith('refs/heads/');
+      const label = local ? ref.slice('refs/heads/'.length) : ref.slice('refs/remotes/origin/'.length);
+      if (label === 'HEAD') continue;
+      const choice = byLabel.get(label) ?? { label, local: null, remote: null };
+      if (local) choice.local = label;
+      else choice.remote = `origin/${label}`;
+      byLabel.set(label, choice);
+    }
+    const choices = [...byLabel.values()].sort((a, b) => a.label.localeCompare(b.label));
+    return { automatic, head, choices };
+  }
+
+  /** The default branch on origin when origin has it, else the local one; null when neither has a commit. */
+  private async automaticBase(dir: string, fallback: string): Promise<string | null> {
+    const named = await this.try(dir, ['symbolic-ref', '--short', '-q', 'refs/remotes/origin/HEAD']);
     const main = named?.trim() ? named.trim().replace(/^origin\//, '') : fallback;
     const [remote, local] = await Promise.all([
       this.commitOf(dir, `refs/remotes/origin/${main}`),
       this.commitOf(dir, `refs/heads/${main}`),
     ]);
-    const base = remote ? `origin/${main}` : local ? main : null;
-    const fork = base && head ? ((await this.try(dir, ['merge-base', base, head]))?.trim() ?? head) : head;
-    const [diff, others] = await Promise.all([
-      fork
-        ? this.try(dir, ['-c', 'core.quotePath=false', 'diff', '--no-color', '--no-ext-diff', '-M', fork])
+    return remote ? `origin/${main}` : local ? main : null;
+  }
+
+  /** The working tree, untracked files included, against `from`, sorted by path; with no `from`, untracked files only. */
+  private async workingTreeDiff(
+    dir: string,
+    from: string | null,
+    ignoreWhitespace: boolean,
+  ): Promise<SessionDiffFile[]> {
+    const [diff, untracked] = await Promise.all([
+      from
+        ? this.try(dir, [
+            '-c',
+            'core.quotePath=false',
+            'diff',
+            '--no-color',
+            '--no-ext-diff',
+            '-M',
+            ...(ignoreWhitespace ? ['-w'] : []),
+            from,
+          ])
         : Promise.resolve(null),
-      Promise.all(
-        (untracked ?? '')
-          .split('\0')
-          .filter(Boolean)
-          .slice(0, UNTRACKED_FILES)
-          .map((name) => untrackedFile(path.join(dir, name), name)),
-      ),
+      this.try(dir, ['-c', 'core.quotePath=false', 'ls-files', '--others', '--exclude-standard', '-z']),
     ]);
-    const files: SessionDiffFile[] = [...(fork ? parseDiff(diff ?? '') : []), ...others];
-    files.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-    return {
-      branch: current ?? branch,
-      base: fork ? (base ?? branch) : null,
-      files,
-      additions: files.reduce((sum, file) => sum + file.additions, 0),
-      deletions: files.reduce((sum, file) => sum + file.deletions, 0),
-    };
+    const others = await Promise.all(
+      (untracked ?? '')
+        .split('\0')
+        .filter(Boolean)
+        .slice(0, UNTRACKED_FILES)
+        .map((name) => untrackedFile(path.join(dir, name), name)),
+    );
+    const files: SessionDiffFile[] = [...(from ? parseDiff(diff ?? '') : []), ...others];
+    return files.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   }
 
   /** `origin/HEAD` when set, else the current branch. */
@@ -230,6 +371,42 @@ export class Git {
   }
 
   /**
+   * The lines of `dir`'s files that hold `pattern`: tracked files and untracked ones no ignore rule hides, binary files
+   * left out. Any case unless `caseSensitive`; the text as written unless `regex`, a POSIX extended expression. At
+   * most `perFile` lines a file. Empty when nothing matches or git refuses.
+   */
+  async grep(
+    dir: string,
+    pattern: string,
+    perFile: number,
+    options: { caseSensitive?: boolean; wholeWord?: boolean; regex?: boolean } = {},
+  ): Promise<{ path: string; line: number; column: number; text: string }[]> {
+    const out = await this.try(dir, [
+      '-c',
+      'core.quotePath=false',
+      'grep',
+      '-z',
+      '-n',
+      '--column',
+      '-I',
+      options.regex ? '-E' : '-F',
+      ...(options.caseSensitive ? [] : ['-i']),
+      ...(options.wholeWord ? ['-w'] : []),
+      '--untracked',
+      '--no-color',
+      '-m',
+      String(perFile),
+      '-e',
+      pattern,
+    ]);
+    return (out ?? '').split('\n').flatMap((row) => {
+      const [path, line, column, ...text] = row.split('\0');
+      if (!path || !line || !column) return [];
+      return [{ path, line: Number(line), column: Number(column), text: text.join('\0') }];
+    });
+  }
+
+  /**
    * The tracked files of `dir` that hold `literal` as written, with tests, specs, docs and lockfiles left out: where
    * a Route's path is served, not where it is called or described. Empty when nothing matches or git refuses.
    */
@@ -287,6 +464,36 @@ export class Git {
       });
     } catch (error) {
       if (signal?.aborted) throw new GitFailed('Cancelled');
+      const { stderr } = error as { stderr?: unknown };
+      throw new GitFailed(typeof stderr === 'string' ? (stderr.trim().split('\n').at(-1) ?? '') : '');
+    }
+  }
+
+  /**
+   * Makes `dir` a new repository on `main` holding `files`, in one first commit by the operator's own git identity.
+   * Throws with git's first line when it refuses, such as when no identity is set.
+   */
+  async createRepository(dir: string, files: Record<string, string>): Promise<void> {
+    await mkdir(dir, { recursive: true });
+    await this.must(dir, ['init', '--quiet', '-b', 'main']);
+    for (const [name, text] of Object.entries(files)) await writeFile(path.join(dir, name), text);
+    await this.must(dir, ['add', '--', ...Object.keys(files)]);
+    await this.must(dir, ['commit', '--quiet', '-m', 'Initial commit']);
+  }
+
+  /**
+   * Makes a private GitHub repository named `name` for `dir` with the operator's `gh` login, sets it as `origin` and
+   * pushes. Throws with `gh`'s last line when it refuses.
+   */
+  async publishToGithub(dir: string, name: string): Promise<void> {
+    try {
+      await exec('gh', ['repo', 'create', name, '--private', '--source', dir, '--remote', 'origin', '--push'], {
+        encoding: 'utf8',
+        maxBuffer: 10 * 1024 * 1024,
+        timeout: CLONE_TIMEOUT_MS,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+      });
+    } catch (error) {
       const { stderr } = error as { stderr?: unknown };
       throw new GitFailed(typeof stderr === 'string' ? (stderr.trim().split('\n').at(-1) ?? '') : '');
     }
@@ -369,14 +576,53 @@ export class Git {
     branch: string | null,
     ref: string,
     shared = false,
+    options: { sparsePatterns?: string[] | null } = {},
   ): Promise<void> {
+    const sparse = options.sparsePatterns ?? null;
     await this.must(repo, [
       'worktree',
       'add',
       '--quiet',
+      ...(sparse === null ? [] : ['--no-checkout']),
       ...(shared ? ['--force'] : []),
       ...(branch === null ? ['--detach', dir, ref] : [dir, branch]),
     ]);
+    if (sparse === null) return;
+    try {
+      // The first sparse checkout in a repository turns on `extensions.worktreeConfig`, so the patterns stay this worktree's.
+      await this.must(dir, ['sparse-checkout', 'set', '--no-cone', '--', ...sparse]);
+      await this.must(dir, ['checkout', '--quiet']);
+    } catch (error) {
+      // A worktree without its files is no use.
+      await this.removeWorktree(dir);
+      throw error;
+    }
+  }
+
+  /** The text of `file` at `ref` in `repo`; null when the ref does not hold it. */
+  async showFile(repo: string, ref: string, file: string): Promise<string | null> {
+    return this.try(repo, ['cat-file', 'blob', `${ref}:${file}`]);
+  }
+
+  /** Whether the worktree's HEAD declares submodules: sparse patterns can leave `.gitmodules` out of the folder. */
+  async declaresSubmodules(dir: string): Promise<boolean> {
+    return (await this.try(dir, ['cat-file', '-e', 'HEAD:.gitmodules'])) !== null;
+  }
+
+  /** Checks out the worktree's submodules, the nested ones too with `recursive`. Throws with git's first line. */
+  async updateSubmodules(dir: string, recursive: boolean): Promise<void> {
+    await this.must(
+      dir,
+      ['submodule', 'update', '--init', ...(recursive ? ['--recursive'] : [])],
+      { GIT_TERMINAL_PROMPT: '0' },
+      SUBMODULE_TIMEOUT_MS,
+    );
+  }
+
+  /** The repository's shared git folder, as an absolute real path; null when `dir` is no repository. */
+  async commonDir(dir: string): Promise<string | null> {
+    const common = (await this.try(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir']))?.trim();
+    return common ? realpath(common).catch(() => common) : null;
   }
 
   /** The folder of the worktree that has `branch` checked out, the repository's own folder included; null when none has. */
@@ -438,6 +684,19 @@ export class Git {
     const common = (await this.try(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir']))?.trim();
     await rm(dir, { recursive: true, force: true });
     if (common) await this.try(common, ['worktree', 'prune']);
+  }
+
+  /** Whether `origin` has `branch`: null when origin could not be asked (offline, refused, timed out). */
+  async originHasBranch(dir: string, branch: string): Promise<boolean | null> {
+    try {
+      await run(this.bin, [...NO_PROGRAMS, '-C', dir, 'ls-remote', '--exit-code', '--heads', 'origin', branch], {
+        timeout: FETCH_TIMEOUT_MS,
+      });
+      return true;
+    } catch (error) {
+      // `--exit-code` exits 2 when origin answered and has no such ref.
+      return (error as { code?: unknown }).code === 2 ? false : null;
+    }
   }
 
   /** Fetches `branch` from `origin` and makes it a local branch tracking it. Throws with git's first line. */
@@ -517,6 +776,55 @@ export class Git {
     if ((await this.try(dir, ['diff', '--cached', '--quiet'])) !== null) return null;
     await this.must(dir, ['commit', '--quiet', '--no-verify', '-m', message]);
     return (await this.try(dir, ['rev-parse', 'HEAD']))?.trim() ?? null;
+  }
+
+  /** Stages every change in `dir` and reads what the commit would hold: the file summary and the patch. */
+  async stagedChanges(dir: string): Promise<{ summary: string; patch: string }> {
+    await this.must(dir, ['add', '--all']);
+    const [summary, patch] = await Promise.all([
+      this.try(dir, ['diff', '--cached', '--stat']),
+      this.try(dir, ['diff', '--cached', '--no-color']),
+    ]);
+    return { summary: summary?.trim() ?? '', patch: patch ?? '' };
+  }
+
+  /** The 20 newest commit subjects, merges left out; none when git cannot read them. */
+  async recentSubjects(dir: string): Promise<string[]> {
+    const out = await this.try(dir, [
+      'log',
+      '-n',
+      '20',
+      '--no-merges',
+      '--no-show-signature',
+      '--encoding=UTF-8',
+      '--pretty=format:%s',
+    ]);
+    return (out ?? '')
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+  }
+
+  /**
+   * What `branch` adds to `origin/<base>` (the local `base` without it): one line per commit, the diff stat and the
+   * patch. Empty when either is missing.
+   */
+  async rangeContext(
+    dir: string,
+    base: string,
+    branch: string,
+  ): Promise<{ commitSummary: string; diffSummary: string; diffPatch: string }> {
+    for (const from of [`refs/remotes/origin/${base}`, `refs/heads/${base}`]) {
+      const range = `${from}...refs/heads/${branch}`;
+      const commits = await this.try(dir, ['log', '--oneline', '--no-color', `${from}..refs/heads/${branch}`]);
+      if (commits === null) continue;
+      const [stat, patch] = await Promise.all([
+        this.try(dir, ['diff', '--stat', '--no-color', range]),
+        this.try(dir, ['diff', '--no-color', range]),
+      ]);
+      return { commitSummary: commits.trim(), diffSummary: stat?.trim() ?? '', diffPatch: patch ?? '' };
+    }
+    return { commitSummary: '', diffSummary: '', diffPatch: '' };
   }
 
   /** How many commits `branch` has that `origin/<base>` (the local `base` without it) lacks; 0 when either is missing. */
@@ -710,8 +1018,24 @@ export function parseRemote(url: string | null): { host: GitHost; slug: string |
   return host === GitHost.Local ? { host, slug: null } : { host, slug };
 }
 
+/** The files with their totals, as the Diff panel shows them. */
+export function diffOf(
+  files: SessionDiffFile[],
+  rest: Pick<SessionDiff, 'branch' | 'base' | 'source'> & Partial<Pick<SessionDiff, 'commit' | 'turn' | 'truncated'>>,
+): SessionDiff {
+  return {
+    commit: null,
+    turn: null,
+    truncated: false,
+    ...rest,
+    files,
+    additions: files.reduce((sum, file) => sum + file.additions, 0),
+    deletions: files.reduce((sum, file) => sum + file.deletions, 0),
+  };
+}
+
 /** A `git diff` split per file: its status, counts and lines, hunk headers kept for line numbers. */
-function parseDiff(diff: string): SessionDiffFile[] {
+export function parseDiff(diff: string): SessionDiffFile[] {
   const files: SessionDiffFile[] = [];
   let file: SessionDiffFile | null = null;
   let inHunk = false;

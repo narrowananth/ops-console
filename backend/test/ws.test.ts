@@ -1,4 +1,4 @@
-import { SessionState, WS_PROTOCOL, type WsEvent } from '@ops-console/shared';
+import { RunOutcome, SessionState, WS_PROTOCOL, type WsEvent } from '@ops-console/shared';
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
@@ -103,6 +103,7 @@ describe('WebSocket', () => {
       state: SessionState.Idle,
       error_code: null,
       started_by: 'operator',
+      outcome: RunOutcome.Done,
     });
     socket.resume();
     await new Promise((resolve) => setTimeout(resolve, 1000));

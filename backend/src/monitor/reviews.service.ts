@@ -31,7 +31,9 @@ export class ReviewsService {
     @Inject(FixesService) private readonly fixes: FixesService,
     @Inject(MessageInterceptors) interceptors: MessageInterceptors,
   ) {
-    interceptors.register((session, text) => this.confirmFromSession(session, text));
+    interceptors.register((session, text) =>
+      this.confirmFromSession(session, text) ? { message_id: crypto.randomUUID() } : null,
+    );
   }
 
   /** Confirm as bug or improvement, which starts the Fix, or dismiss. */

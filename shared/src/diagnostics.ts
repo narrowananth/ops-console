@@ -1,0 +1,227 @@
+import { z } from 'zod';
+
+/** A daemon log line's level; a filter shows its level and above. */
+export enum LogLevel {
+  Info = 'info',
+  Warn = 'warn',
+  Error = 'error',
+}
+
+export const LOG_LEVEL_RANK: Record<LogLevel, number> = { [LogLevel.Info]: 0, [LogLevel.Warn]: 1, [LogLevel.Error]: 2 };
+
+/** How a level reads in the log file, on the Diagnostics tab and as an OTLP severity text. */
+export const LOG_LEVEL_TEXT: Record<LogLevel, string> = {
+  [LogLevel.Info]: 'INFO',
+  [LogLevel.Warn]: 'WARN',
+  [LogLevel.Error]: 'ERROR',
+};
+
+/** Lines the daemon keeps for the Diagnostics tab; the log file keeps them all. */
+export const KEPT_LOG_LINES = 2000;
+
+export const logLineSchema = z.object({
+  seq: z.number().int(),
+  at: z.string(),
+  level: z.enum(LogLevel),
+  context: z.string(),
+  message: z.string(),
+});
+export type LogLine = z.infer<typeof logLineSchema>;
+
+export const logsQuerySchema = z.object({
+  level: z.enum(LogLevel).default(LogLevel.Info),
+  after: z.coerce.number().int().min(0).optional(),
+  limit: z.coerce.number().int().min(1).max(KEPT_LOG_LINES).default(500),
+});
+
+export const logsPageSchema = z.object({
+  data: z.array(logLineSchema),
+  meta: z.object({
+    next_cursor: z.string().nullable(),
+    kept: z.number().int(),
+    /** When this daemon started: a new value means a restart, and the sequence numbers began again. */
+    started_at: z.string(),
+  }),
+});
+
+const spanRef = { trace_id: z.string(), span_id: z.string() };
+
+export const traceSummarySchema = z.object({
+  read_at: z.string(),
+  span_count: z.number().int(),
+  failure_count: z.number().int(),
+  slow_count: z.number().int(),
+  slow_threshold_ms: z.number(),
+  first_span_at: z.string().nullable(),
+  last_span_at: z.string().nullable(),
+  top_spans: z.array(
+    z.object({
+      name: z.string(),
+      count: z.number().int(),
+      failure_count: z.number().int(),
+      average_ms: z.number(),
+      max_ms: z.number(),
+    }),
+  ),
+  slowest_spans: z.array(z.object({ name: z.string(), duration_ms: z.number(), ended_at: z.string(), ...spanRef })),
+  latest_failures: z.array(
+    z.object({ name: z.string(), cause: z.string(), duration_ms: z.number(), ended_at: z.string(), ...spanRef }),
+  ),
+  common_failures: z.array(
+    z.object({ name: z.string(), cause: z.string(), count: z.number().int(), last_seen_at: z.string() }),
+  ),
+});
+export type TraceSummary = z.infer<typeof traceSummarySchema>;
+
+/** What a Child process is, from where it sits under the daemon and what it runs. */
+export enum ProcessKind {
+  Daemon = 'daemon',
+  Agent = 'agent',
+  McpServer = 'mcp_server',
+  Terminal = 'terminal',
+  Other = 'other',
+}
+
+export const RESOURCE_WINDOW_MAX_MS = 60 * 60_000;
+
+export const resourcesQuerySchema = z.object({
+  window_ms: z.coerce
+    .number()
+    .int()
+    .min(1000)
+    .max(RESOURCE_WINDOW_MAX_MS)
+    .default(15 * 60_000),
+  bucket_ms: z.coerce.number().int().min(1000).optional(),
+});
+
+export const resourceHistorySchema = z.object({
+  read_at: z.string(),
+  window_ms: z.number().int(),
+  bucket_ms: z.number().int(),
+  sample_interval_ms: z.number().int(),
+  buckets: z.array(
+    z.object({
+      started_at: z.string(),
+      ended_at: z.string(),
+      avg_cpu_percent: z.number(),
+      max_cpu_percent: z.number(),
+      max_rss_bytes: z.number(),
+      max_process_count: z.number().int(),
+    }),
+  ),
+  top_processes: z.array(
+    z.object({
+      process_key: z.string(),
+      pid: z.number().int(),
+      name: z.string(),
+      kind: z.enum(ProcessKind),
+      avg_cpu_percent: z.number(),
+      max_cpu_percent: z.number(),
+      current_rss_bytes: z.number(),
+      max_rss_bytes: z.number(),
+      sample_count: z.number().int(),
+    }),
+  ),
+  error: z.string().nullable(),
+});
+export type ResourceHistory = z.infer<typeof resourceHistorySchema>;
+
+export enum ProcessSignal {
+  Interrupt = 'SIGINT',
+  Kill = 'SIGKILL',
+}
+
+export const childProcessSchema = z.object({
+  pid: z.number().int(),
+  ppid: z.number().int(),
+  start_time_ms: z.number(),
+  name: z.string(),
+  kind: z.enum(ProcessKind),
+  /** A Session process's name; null for the rest. */
+  label: z.string().nullable(),
+  status: z.string(),
+  cpu_percent: z.number(),
+  rss_bytes: z.number(),
+  elapsed: z.string(),
+  depth: z.number().int(),
+});
+export type ChildProcess = z.infer<typeof childProcessSchema>;
+
+export const childProcessesSchema = z.object({
+  daemon_pid: z.number().int(),
+  read_at: z.string(),
+  /** The signals the daemon can send on this OS: Windows has no interrupt, only SIGKILL. */
+  signals: z.array(z.enum(ProcessSignal)),
+  total_cpu_percent: z.number(),
+  total_rss_bytes: z.number(),
+  processes: z.array(childProcessSchema),
+  error: z.string().nullable(),
+});
+export type ChildProcesses = z.infer<typeof childProcessesSchema>;
+
+export const signalProcessSchema = z.object({
+  signal: z.enum(ProcessSignal),
+  start_time_ms: z.number(),
+});
+export type SignalProcess = z.infer<typeof signalProcessSchema>;
+
+export enum OtlpSignal {
+  Traces = 'traces',
+  Logs = 'logs',
+}
+
+export enum OtlpSource {
+  Environment = 'environment',
+  Settings = 'settings',
+  Off = 'off',
+}
+
+const httpUrlSchema = z.url({ protocol: /^https?$/, error: 'must be an http or https URL' });
+
+/** A saved OTLP URL: http(s), and nothing in it that could be a credential; headers come from the environment only. */
+export const savedOtlpUrlSchema = z
+  .string()
+  .trim()
+  .pipe(httpUrlSchema)
+  .refine(
+    (text) => !/^[a-z]+:\/\/[^/?#]*@/i.test(text) && !text.includes('?'),
+    'must not hold a user name, password or query: put credentials in OPS_CONSOLE_OTLP_HEADERS',
+  );
+
+export const otlpExportSettingSchema = z.object({
+  traces_url: savedOtlpUrlSchema.nullable(),
+  logs_url: savedOtlpUrlSchema.nullable(),
+});
+export type OtlpExportSetting = z.infer<typeof otlpExportSettingSchema>;
+
+export const otlpSignalStateSchema = z.object({
+  /** The URL in use, credentials and query values redacted; null when the signal is off. */
+  url: z.string().nullable(),
+  source: z.enum(OtlpSource),
+  /** The environment variable that set the URL. */
+  variable: z.string().nullable(),
+  saved_url: z.string().nullable(),
+  header_names: z.array(z.string()),
+  sent: z.number().int(),
+  failed: z.number().int(),
+  dropped: z.number().int(),
+  last_error: z.string().nullable(),
+  last_sent_at: z.string().nullable(),
+});
+export type OtlpSignalState = z.infer<typeof otlpSignalStateSchema>;
+
+export const otlpExportSchema = z.object({ traces: otlpSignalStateSchema, logs: otlpSignalStateSchema });
+export type OtlpExport = z.infer<typeof otlpExportSchema>;
+
+export const otlpCheckBodySchema = z.object({
+  signal: z.enum(OtlpSignal),
+  url: z.string().trim().pipe(httpUrlSchema).optional(),
+});
+export type OtlpCheckBody = z.infer<typeof otlpCheckBodySchema>;
+
+export const otlpCheckResultSchema = z.discriminatedUnion('result', [
+  z.object({ result: z.literal('accepted'), latency_ms: z.number() }),
+  z.object({ result: z.literal('rejected'), status: z.number().int() }),
+  z.object({ result: z.literal('unreachable'), timed_out: z.boolean() }),
+]);
+export type OtlpCheckResult = z.infer<typeof otlpCheckResultSchema>;

@@ -1,7 +1,7 @@
 # Connections
 
 **Status:** shipped
-**Design:** the design's Connections page is left out: the agent in a Session adds, changes and deletes Connections
+**Design:** no Connections page: the agent in a Session saves, changes and deletes Connections
 ([sessions-set-up-connections](sessions-set-up-connections.md)). Accounts & Privacy holds the On this machine section.
 
 ## Problem

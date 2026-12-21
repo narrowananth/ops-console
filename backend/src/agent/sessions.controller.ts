@@ -8,7 +8,6 @@ import {
   Param,
   Patch,
   Post,
-  Put,
   Query,
   Req,
   StreamableFile,
@@ -18,25 +17,49 @@ import {
   type AgentRun,
   type Attachment,
   accountUsageQuerySchema,
+  answerQuestionsSchema,
+  type CheckpointDiff,
+  createSideChatSchema,
   type DeletedPrompt,
+  deleteSessionQuerySchema,
   type EditedMessage,
+  editMessageSchema,
+  type FanOutResult,
+  type FollowUp,
+  fanOutSchema,
+  followUpBodySchema,
+  InteractionMode,
   type Message,
   type OutputFile,
+  orderBodySchema,
   type Page,
+  PLAN_IMPLEMENTATION_PROMPT_PREFIX,
+  pinBodySchema,
+  planBodySchema,
+  type QuestionRequest,
+  type QueuedMessage,
+  queueMoveBodySchema,
+  type RegeneratedTitle,
+  type RewoundMessage,
   type RunDetail,
   type RunFailure,
   type RunInsightsReport,
+  rewindMessageSchema,
   runFailuresQuerySchema,
   runInsightsQuerySchema,
+  Scope,
   type Session,
+  type SessionCheckpoints,
   SessionKind,
   sendMessageSchema,
   sessionListQuerySchema,
   sessionPatchSchema,
+  snoozeBodySchema,
 } from '@ops-console/shared';
 import type { Request } from 'express';
 import { z } from 'zod';
 import { parseInput, validationFailed } from '../common/errors';
+import { RequiresScope } from '../remote/route-scope';
 import { maskFile } from '../secrets/masked-file';
 import { AccountUsage } from './account-usage';
 import { Attachments } from './attachments';
@@ -47,16 +70,26 @@ import { RunFailures } from './run-failures';
 import { RunInsights } from './run-insights.service';
 import { RunRegistry } from './runs';
 import { AgentRuntime } from './runtime';
+import { SessionFanOut } from './session-fan-out';
 import { SessionForks } from './session-forks';
+import { SessionGroups } from './session-groups';
 import { SessionKinds } from './session-kinds';
+import { SessionLifecycle } from './session-lifecycle';
 import { SessionsService } from './sessions.service';
+import { SideChats } from './side-chats';
+import { TurnCheckpoints } from './turn-checkpoints';
 
 const idParams = z.object({ id: z.string().min(1) });
 const editParams = idParams.extend({ message_id: z.string().min(1) });
 const fileParams = idParams.extend({ file: z.string().min(1) });
+const questionParams = idParams.extend({ request_id: z.string().min(1) });
+const checkpointParams = idParams.extend({ ordinal: z.coerce.number().int().min(0) });
+/** `restore_files` on a delete; left out, the files go back when they can. */
+const deletePromptQuery = z.object({ restore_files: z.enum(['true', 'false']).optional() });
 const attachQuery = z.object({ name: z.string().trim().min(1).max(255) });
 
 /** What the console recorded for each Claude account: totals, per day, per kind, per subagent type and top runs. */
+@RequiresScope(Scope.Read)
 @Controller('agent-accounts/usage')
 export class AccountUsageController {
   constructor(@Inject(AccountUsage) private readonly usage: AccountUsage) {}
@@ -68,6 +101,7 @@ export class AccountUsageController {
 }
 
 /** The Running tray. */
+@RequiresScope(Scope.Sessions)
 @Controller('agent-runs')
 export class AgentRunsController {
   constructor(
@@ -143,6 +177,10 @@ export class AgentRunsController {
 /** Routes shared by every kind; each kind's own fields come from its handler in `SessionKinds`. */
 const subagentParams = z.object({ id: z.string().min(1), taskId: z.string().min(1) });
 
+/** A create body as the kinds read it, with the group a New Session in group joins. */
+const groupedBodySchema = z.looseObject({ group_id: z.string().min(1).optional() });
+
+@RequiresScope(Scope.Sessions)
 @Controller('sessions')
 export class SessionsController {
   constructor(
@@ -152,6 +190,11 @@ export class SessionsController {
     @Inject(Attachments) private readonly attachments: Attachments,
     @Inject(OutputFiles) private readonly outputs: OutputFiles,
     @Inject(SessionForks) private readonly forks: SessionForks,
+    @Inject(SessionLifecycle) private readonly lifecycle: SessionLifecycle,
+    @Inject(TurnCheckpoints) private readonly checkpoints: TurnCheckpoints,
+    @Inject(SessionGroups) private readonly groups: SessionGroups,
+    @Inject(SideChats) private readonly sideChats: SideChats,
+    @Inject(SessionFanOut) private readonly fanOut: SessionFanOut,
   ) {}
 
   /** Each kind's spec makes its own Sessions; a body without a `kind` is a `repo` Session. */
@@ -162,7 +205,13 @@ export class SessionsController {
       ? this.kinds.get(named as SessionKind)?.create
       : undefined;
     if (!create) throw validationFailed('invalid body: kind');
-    return { data: await create(body) };
+    // New Session in group: the group is the console's, not the kind's, so it comes off the body first.
+    const { group_id: groupId, ...rest } = parseInput(groupedBodySchema, body, 'body');
+    if (groupId !== undefined) this.groups.get(groupId);
+    const created = await create(rest);
+    if (groupId === undefined) return { data: created };
+    this.groups.join([created.id], { groupId });
+    return { data: this.sessions.view(this.sessions.get(created.id)) };
   }
 
   @Get()
@@ -183,31 +232,80 @@ export class SessionsController {
 
   @Delete(':id')
   @HttpCode(204)
-  async remove(@Param() params: unknown): Promise<void> {
+  async remove(@Param() params: unknown, @Query() query: unknown): Promise<void> {
     const { id } = parseInput(idParams, params, 'params');
-    this.sessions.remove(id);
-    await this.outputs.remove(id);
-    await this.attachments.remove(id);
+    // Its side chats go with it, and what they kept too.
+    const ids = [id, ...this.sessions.sideChatsOf(id).map((chat) => chat.id)];
+    this.sessions.remove(id, parseInput(deleteSessionQuerySchema, query, 'query'));
+    for (const one of ids) {
+      await this.outputs.remove(one);
+      await this.attachments.remove(one);
+    }
   }
 
-  /** Edits the last message and runs it again (Behavior 8a), with its files and skill as a send takes them. */
+  /**
+   * A side chat of the Session, with its conversation, folder, model and Access mode; `text`, when given, is sent to it
+   * (docs/specs/side-chats.md).
+   */
+  @Post(':id/side-chats')
+  @HttpCode(201)
+  sideChat(@Param() params: unknown, @Body() body: unknown): { data: Session } {
+    const { id } = parseInput(idParams, params, 'params');
+    const { text } = parseInput(createSideChatSchema, body ?? {}, 'body');
+    return { data: this.sideChats.start(id, text) };
+  }
+
+  /**
+   * Edits the last message and runs it again (Behavior 8a), with its files and skill as a send takes them. The files go
+   * back from the Turn checkpoint before it on `restore_files`; left out, when they can.
+   */
   @Post(':id/messages/:message_id/edit')
   @HttpCode(202)
   async edit(@Param() params: unknown, @Body() body: unknown): Promise<{ data: EditedMessage }> {
     const { id, message_id } = parseInput(editParams, params, 'params');
-    const { text, skill } = parseInput(sendMessageSchema, body, 'body');
-    return { data: await this.runtime.edit(id, message_id, text, skill) };
+    const { text, skill, restore_files } = parseInput(editMessageSchema, body, 'body');
+    return { data: await this.runtime.edit(id, message_id, text, skill, restore_files) };
   }
 
   /**
-   * Deletes the last prompt and the agent's reply after it, putting back the files the agent edited since; starts no
-   * run. 409 `session_busy` while a run goes, 409 `invalid_state` for an older prompt, 404 for an unknown one.
+   * Deletes the last prompt and the agent's reply after it, with the files back from the Turn checkpoint before it on
+   * `?restore_files=true` and, left out, when they can; starts no run. 409 `session_busy` while a run goes, 409 `invalid_state` for an
+   * older prompt, 404 for an unknown one.
    */
   @Delete(':id/messages/:message_id')
   @HttpCode(200)
-  async deletePrompt(@Param() params: unknown): Promise<{ data: DeletedPrompt }> {
+  async deletePrompt(@Param() params: unknown, @Query() query: unknown): Promise<{ data: DeletedPrompt }> {
     const { id, message_id } = parseInput(editParams, params, 'params');
-    return { data: await this.runtime.deletePrompt(id, message_id) };
+    const { restore_files } = parseInput(deletePromptQuery, query, 'query');
+    return {
+      data: await this.runtime.deletePrompt(
+        id,
+        message_id,
+        restore_files === undefined ? undefined : restore_files === 'true',
+      ),
+    };
+  }
+
+  /** Edit from here: rewinds the conversation to just before any prompt, with the files too on `restore_files`. */
+  @Post(':id/messages/:message_id/rewind')
+  @HttpCode(200)
+  async rewind(@Param() params: unknown, @Body() body: unknown): Promise<{ data: RewoundMessage }> {
+    const { id, message_id } = parseInput(editParams, params, 'params');
+    const { restore_files } = parseInput(rewindMessageSchema, body, 'body');
+    return { data: await this.runtime.rewind(id, message_id, restore_files) };
+  }
+
+  /** The Session's Turn checkpoints, oldest first, and why Revert files too is refused in it, if it is. */
+  @Get(':id/checkpoints')
+  async checkpointsOf(@Param() params: unknown): Promise<SessionCheckpoints> {
+    return this.checkpoints.list(parseInput(idParams, params, 'params').id);
+  }
+
+  /** One turn's patch, from the checkpoint before it; 404 when either is missing. */
+  @Get(':id/checkpoints/:ordinal/diff')
+  async checkpointDiff(@Param() params: unknown): Promise<{ data: CheckpointDiff }> {
+    const { id, ordinal } = parseInput(checkpointParams, params, 'params');
+    return { data: await this.checkpoints.diff(id, ordinal) };
   }
 
   /** Fork from this response: a new Session holding the conversation up to the end of that agent response. */
@@ -215,7 +313,10 @@ export class SessionsController {
   @HttpCode(201)
   async fork(@Param() params: unknown): Promise<{ data: Session }> {
     const { id, message_id } = parseInput(editParams, params, 'params');
-    return { data: await this.forks.fork(id, message_id) };
+    const forked = await this.forks.fork(id, message_id);
+    // A fork joins the group of the Session it came from; one with no group starts a new one with it.
+    this.groups.adopt(id, [forked.id]);
+    return { data: this.sessions.view(this.sessions.get(forked.id)) };
   }
 
   /**
@@ -242,26 +343,60 @@ export class SessionsController {
     this.runtime.stop(parseInput(idParams, params, 'params').id, true);
   }
 
-  /** Queues a message behind the run: it goes out when the run ends, unless the operator stops the run. */
-  @Put(':id/queue')
+  /** Queue: adds the message at the end of the Session's queue; with no run going the oldest starts. */
+  @Post(':id/queue')
   @HttpCode(200)
-  queue(@Param() params: unknown, @Body() body: unknown): { data: { queued: boolean } } {
-    const { text } = parseInput(sendMessageSchema, body, 'body');
+  queue(@Param() params: unknown, @Body() body: unknown): { data: FollowUp } {
+    const { text } = parseInput(followUpBodySchema, body, 'body');
     return { data: this.runtime.queue(parseInput(idParams, params, 'params').id, text) };
   }
 
-  /** Takes the queued message back. */
-  @Delete(':id/queue')
-  @HttpCode(204)
-  takeBack(@Param() params: unknown): void {
-    this.runtime.takeBack(parseInput(idParams, params, 'params').id);
+  /** Steer: puts the message into the running turn, or queues it with why. */
+  @Post(':id/steer')
+  @HttpCode(200)
+  async steer(@Param() params: unknown, @Body() body: unknown): Promise<{ data: FollowUp }> {
+    const { text } = parseInput(followUpBodySchema, body, 'body');
+    return { data: await this.runtime.steer(parseInput(idParams, params, 'params').id, text) };
   }
 
-  /** Sends the queued message now, stopping a run that goes first. */
-  @Post(':id/queue/send')
+  /** Resume on a held queue: the oldest Queued message starts. */
+  @Post(':id/queue/resume')
   @HttpCode(204)
-  sendQueued(@Param() params: unknown): void {
-    this.runtime.sendQueuedNow(parseInput(idParams, params, 'params').id);
+  resumeQueue(@Param() params: unknown): void {
+    this.runtime.resumeQueue(parseInput(idParams, params, 'params').id);
+  }
+
+  /** Edits a Queued message in its place; 404 once it has left the queue. */
+  @Patch(':id/queue/:message_id')
+  editQueued(@Param() params: unknown, @Body() body: unknown): { data: QueuedMessage } {
+    const { id, message_id } = parseInput(editParams, params, 'params');
+    const { text } = parseInput(followUpBodySchema, body, 'body');
+    return { data: this.runtime.editQueued(id, message_id, text) };
+  }
+
+  /** Removes a Queued message; one already gone is no error. */
+  @Delete(':id/queue/:message_id')
+  @HttpCode(204)
+  removeQueued(@Param() params: unknown): void {
+    const { id, message_id } = parseInput(editParams, params, 'params');
+    this.runtime.removeQueued(id, message_id);
+  }
+
+  /** Moves a Queued message before another, or to the end; 404 once either has left the queue. */
+  @Post(':id/queue/:message_id/move')
+  @HttpCode(204)
+  moveQueued(@Param() params: unknown, @Body() body: unknown): void {
+    const { id, message_id } = parseInput(editParams, params, 'params');
+    const { before_id } = parseInput(queueMoveBodySchema, body, 'body');
+    this.runtime.moveQueued(id, message_id, before_id);
+  }
+
+  /** Send now on one Queued message: steered into the running turn, or started when no run goes. */
+  @Post(':id/queue/:message_id/send')
+  @HttpCode(200)
+  async sendQueued(@Param() params: unknown): Promise<{ data: FollowUp }> {
+    const { id, message_id } = parseInput(editParams, params, 'params');
+    return { data: await this.runtime.sendQueuedNow(id, message_id) };
   }
 
   /** Starts a paused, stopped or failed run again; 409 `session_busy` while a run is going. */
@@ -277,6 +412,28 @@ export class SessionsController {
   resumeSubagent(@Param() params: unknown): { data: { message_id: string } } {
     const { id, taskId } = parseInput(subagentParams, params, 'params');
     return { data: this.runtime.resumeSubagent(id, taskId) };
+  }
+
+  /** The Agent questions the Session's run waits on, for the question panel; none once the run ends. */
+  @Get(':id/questions')
+  questions(@Param() params: unknown): { data: QuestionRequest[] } {
+    return { data: this.runtime.questions(parseInput(idParams, params, 'params').id) };
+  }
+
+  /** The operator's answers to one Agent question, one per question. */
+  @Post(':id/questions/:request_id')
+  @HttpCode(204)
+  answerQuestion(@Param() params: unknown, @Body() body: unknown): void {
+    const { id, request_id } = parseInput(questionParams, params, 'params');
+    this.runtime.answerQuestion(id, request_id, parseInput(answerQuestionsSchema, body, 'body').answers);
+  }
+
+  /** Dismisses one Agent question without an answer; the run carries on. */
+  @Delete(':id/questions/:request_id')
+  @HttpCode(204)
+  dismissQuestion(@Param() params: unknown): void {
+    const { id, request_id } = parseInput(questionParams, params, 'params');
+    this.runtime.dismissQuestion(id, request_id);
   }
 
   @Get(':id/messages')
@@ -329,11 +486,131 @@ export class SessionsController {
     return new StreamableFile(found.stream, { type: found.type, length: found.size, disposition: 'inline' });
   }
 
+  /** To the top of Pinned, or to `order` (Undo). */
+  @Post(':id/pin')
+  @HttpCode(200)
+  pin(@Param() params: unknown, @Body() body: unknown): { data: Session } {
+    const { id } = parseInput(idParams, params, 'params');
+    const { order } = parseInput(pinBodySchema, body ?? {}, 'body');
+    return this.lifecycleView(this.lifecycle.pin(id, order));
+  }
+
+  @Post(':id/unpin')
+  @HttpCode(200)
+  unpin(@Param() params: unknown): { data: Session } {
+    return this.lifecycleView(this.lifecycle.unpin(parseInput(idParams, params, 'params').id));
+  }
+
+  /** Moves the Session within Pinned or Active. */
+  @Post(':id/order')
+  @HttpCode(200)
+  order(@Param() params: unknown, @Body() body: unknown): { data: Session } {
+    const { id } = parseInput(idParams, params, 'params');
+    const to = parseInput(orderBodySchema, body, 'body');
+    return this.lifecycleView(this.lifecycle.order(id, 'order' in to ? { order: to.order } : { afterId: to.after_id }));
+  }
+
+  @Post(':id/settle')
+  @HttpCode(200)
+  settle(@Param() params: unknown): { data: Session } {
+    return this.lifecycleView(this.lifecycle.settle(parseInput(idParams, params, 'params').id));
+  }
+
+  @Post(':id/unsettle')
+  @HttpCode(200)
+  unsettle(@Param() params: unknown): { data: Session } {
+    return this.lifecycleView(this.lifecycle.unsettle(parseInput(idParams, params, 'params').id));
+  }
+
+  @Post(':id/snooze')
+  @HttpCode(200)
+  snooze(@Param() params: unknown, @Body() body: unknown): { data: Session } {
+    const { id } = parseInput(idParams, params, 'params');
+    return this.lifecycleView(this.lifecycle.snooze(id, parseInput(snoozeBodySchema, body, 'body').until));
+  }
+
+  @Post(':id/wake')
+  @HttpCode(200)
+  wake(@Param() params: unknown): { data: Session } {
+    return this.lifecycleView(this.lifecycle.wake(parseInput(idParams, params, 'params').id));
+  }
+
+  @Post(':id/archive')
+  @HttpCode(200)
+  archive(@Param() params: unknown): { data: Session } {
+    return this.lifecycleView(this.lifecycle.archive(parseInput(idParams, params, 'params').id));
+  }
+
+  @Post(':id/unarchive')
+  @HttpCode(200)
+  unarchive(@Param() params: unknown): { data: Session } {
+    return this.lifecycleView(this.lifecycle.unarchive(parseInput(idParams, params, 'params').id));
+  }
+
+  /** Regenerate title: the text generator writes the title again from the whole conversation. */
+  @Post(':id/title/regenerate')
+  @HttpCode(200)
+  async regenerateTitle(@Param() params: unknown): Promise<{ data: RegeneratedTitle }> {
+    return { data: await this.runtime.regenerateTitle(parseInput(idParams, params, 'params').id) };
+  }
+
+  private lifecycleView(row: Parameters<SessionsService['view']>[0]): { data: Session } {
+    return { data: this.sessions.view(row) };
+  }
+
+  /**
+   * Approve on a plan card: the Session leaves plan mode and the plan, as the card holds it, goes to the agent to carry
+   * out, as t3code's Implement does.
+   */
+  @Post(':id/plan/approve')
+  @HttpCode(202)
+  approvePlan(@Param() params: unknown, @Body() body: unknown): { data: { message_id: string } } {
+    const { id } = parseInput(idParams, params, 'params');
+    const { markdown } = parseInput(planBodySchema, body, 'body');
+    this.sessions.update(id, { interaction_mode: InteractionMode.Default });
+    return { data: this.runtime.send(id, `${PLAN_IMPLEMENTATION_PROMPT_PREFIX}${markdown}`) };
+  }
+
+  /** Save on a plan card: the plan as a Markdown file in the Session's output folder. */
+  @Post(':id/plan/save')
+  @HttpCode(201)
+  async savePlan(@Param() params: unknown, @Body() body: unknown): Promise<{ data: OutputFile }> {
+    const { id } = parseInput(idParams, params, 'params');
+    const { markdown } = parseInput(planBodySchema, body, 'body');
+    this.sessions.get(id);
+    return { data: await this.outputs.writePlan(id, markdown) };
+  }
+
   @Post(':id/messages')
   @HttpCode(202)
-  send(@Param() params: unknown, @Body() body: unknown): { data: { message_id: string } } {
+  async send(
+    @Param() params: unknown,
+    @Body() body: unknown,
+  ): Promise<{ data: { message_id: string; side_chat_id?: string } }> {
     const { id } = parseInput(idParams, params, 'params');
     const { text, skill } = parseInput(sendMessageSchema, body, 'body');
-    return { data: this.runtime.send(id, text, skill) };
+    return { data: await this.runtime.sendOperator(id, text, skill) };
+  }
+
+  /**
+   * A new Repo Session's first message to several models: this Session takes the first, and each other model starts a
+   * Session of its own on the same branch. 409 `invalid_state` once the Session has run or when it has no Repo.
+   */
+  @Post(':id/fan-out')
+  @HttpCode(202)
+  async fanOutSend(@Param() params: unknown, @Body() body: unknown): Promise<{ data: FanOutResult }> {
+    const { id } = parseInput(idParams, params, 'params');
+    const { models, text, skill } = parseInput(fanOutSchema, body, 'body');
+    return { data: await this.fanOut.send(id, models, text, skill) };
+  }
+
+  /**
+   * Restart agent session: the next message starts a new agent process, which reads skills, plugins and MCP servers
+   * again (docs/specs/goals-and-compact.md). 409 `session_busy` while a run goes.
+   */
+  @Post(':id/agent/restart')
+  @HttpCode(204)
+  restartAgent(@Param() params: unknown): void {
+    this.runtime.restartAgent(parseInput(idParams, params, 'params').id);
   }
 }

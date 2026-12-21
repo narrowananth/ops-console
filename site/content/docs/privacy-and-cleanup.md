@@ -1,6 +1,6 @@
 # Privacy and cleanup
 
-See how much the console keeps on your machine, delete Sessions, and turn on cleanup by itself. Everything here is in Settings › Privacy.
+See how much the console keeps on your machine, delete Sessions, and turn on cleanup by itself. Everything here is in Settings › Storage & privacy.
 
 ## See what it keeps
 

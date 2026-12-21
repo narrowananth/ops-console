@@ -1,6 +1,6 @@
 import { query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { UsageError } from '@ops-console/shared';
-import { claudeEnv } from '../claude-cli/claude-cli';
+import { type AccountRun, accountEnv } from '../claude-cli/claude-cli';
 
 export const USAGE_SOURCE = Symbol('USAGE_SOURCE');
 
@@ -27,10 +27,11 @@ export type UsageReading = { email?: string; fiveHour: UsageWindow | null; weekl
 /** Reads an account's current usage. Tests replace it with a scripted fake. */
 export interface UsageSource {
   /** `null` when the account has no plan limits (signed out, API key). Throws when Claude does not answer. */
-  read(configDir: string): Promise<UsageReading | null>;
+  read(configDir: string, account?: AccountRun): Promise<UsageReading | null>;
 }
 
-const TIMEOUT_MS = 20_000;
+/** How long a read waits when the account sets no Check timeout. */
+export const USAGE_TIMEOUT_MS = 20_000;
 
 /**
  * Claude Code's failure text when the saved sign-in no longer works: a 401, "unauthorized", "not logged in", a
@@ -62,13 +63,14 @@ export function usageFailure(error: unknown): UsageError {
  * and the console never touches the account's token: Claude Code reads it and makes the request itself.
  */
 export class SdkUsageSource implements UsageSource {
-  async read(configDir: string): Promise<UsageReading | null> {
+  async read(configDir: string, account: AccountRun = {}): Promise<UsageReading | null> {
+    const timeoutMs = account.timeoutMs ?? USAGE_TIMEOUT_MS;
     const abort = new AbortController();
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
       abort.abort();
-    }, TIMEOUT_MS);
+    }, timeoutMs);
     const idle = (async function* (): AsyncGenerator<SDKUserMessage> {
       await new Promise<void>((resolve) => abort.signal.addEventListener('abort', () => resolve(), { once: true }));
     })();
@@ -76,7 +78,7 @@ export class SdkUsageSource implements UsageSource {
       prompt: idle,
       options: {
         abortController: abort,
-        env: claudeEnv(configDir),
+        env: accountEnv(configDir, account.env ?? {}),
         persistSession: false,
         settingSources: [],
         settings: { disableAllHooks: true },
@@ -92,7 +94,7 @@ export class SdkUsageSource implements UsageSource {
       if (!usage.rate_limits_available || !usage.rate_limits) return null;
       return { email: account?.email, ...readingOf(usage.rate_limits) };
     } catch (error) {
-      if (timedOut) throw new Error(`Claude Code did not answer within ${TIMEOUT_MS / 1000} s`);
+      if (timedOut) throw new Error(`Claude Code did not answer within ${timeoutMs / 1000} s`);
       throw error;
     } finally {
       clearTimeout(timer);

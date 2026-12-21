@@ -152,6 +152,24 @@ describe("a Codex run reaches the console's own tools through the Console tools 
     await ctx.daemon.app.get(ProcessesService).stopByName(id, 'api');
   });
 
+  it("reads the Session's own conversation with read_session, as the page shows it", async () => {
+    const ctx = await start();
+    await ctx.script([[{ text: 'Read the code.' }], [call('read_session', { limit: 2 })]]);
+    const id = ctx.codexSession();
+    await converse(ctx.daemon, id, 'read it');
+    await converse(ctx.daemon, id, 'what did I ask first?');
+
+    const result = (await ctx.log()).find((one) => 'mcpResult' in one)?.mcpResult;
+    expect(result?.isError).not.toBe(true);
+    const answer = JSON.parse(result?.content[0]?.text ?? '{}');
+    expect(answer.items.map((one: { role: string; text: string }) => [one.role, one.text])).toEqual([
+      ['operator', 'read it'],
+      ['agent', 'Read the code.'],
+    ]);
+    // The turn going is not kept yet: the earlier ones are all there is to read.
+    expect(answer.next).toBeNull();
+  });
+
   it('refuses a wrong key, and the run key once its run has ended', async () => {
     const ctx = await start();
     await ctx.script([[{ text: 'Done.' }]]);

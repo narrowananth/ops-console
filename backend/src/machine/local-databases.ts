@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { ConnectionType, type FoundDatabase, FoundSource } from '@ops-console/shared';
+import { CONNECTION_CATALOG, type ConnectionType, type FoundDatabase, FoundSource } from '@ops-console/shared';
 import { z } from 'zod';
 import { connections } from '../db/schema';
 import { STORE, type Store } from '../db/store';
@@ -15,15 +15,13 @@ export const LOCAL_DATABASES_ENV = Symbol('LOCAL_DATABASES_ENV');
 
 type Found = Omit<FoundDatabase, 'ignored'>;
 
-/** What each kind is told apart by: words in a container's image, its usual container ports (first is preferred), and its program. */
-const KINDS: { type: ConnectionType; image: RegExp; ports: number[]; program: RegExp }[] = [
-  { type: ConnectionType.Postgres, image: /postgres|postgis|timescale/, ports: [5432], program: /^postgres/ },
-  { type: ConnectionType.Mongodb, image: /mongo/, ports: [27017], program: /^mongod/ },
-  { type: ConnectionType.Redis, image: /redis|valkey/, ports: [6379], program: /^(redis|valkey)-server/ },
-  { type: ConnectionType.Clickhouse, image: /clickhouse/, ports: [8123, 9000], program: /^clickhouse/ },
-  // A Kafka broker is a `java` process, so on its own port that name counts.
-  { type: ConnectionType.Kafka, image: /kafka|redpanda/, ports: [9092], program: /kafka|redpanda|^java$/ },
-];
+/**
+ * What each kind is told apart by, from its catalog entry: words in a container's image, its usual container ports
+ * (first is preferred), and its program.
+ */
+const KINDS: { type: ConnectionType; image: RegExp; ports: number[]; program: RegExp }[] = CONNECTION_CATALOG.flatMap(
+  (entry) => (entry.local ? [{ type: entry.id, ...entry.local }] : []),
+);
 
 /** Programs that forward ports for Docker; the container they serve is found through `docker ps`. */
 const DOCKER_PROGRAM = /docker|orbstack|colima|lima|vpnkit/i;
@@ -131,6 +129,17 @@ function endpoints(config: Record<string, unknown>): { host: string; port: numbe
   const direct = config.host;
   const port = config.port ?? config.http_port;
   if (typeof direct === 'string' && typeof port === 'number') return [{ host: direct, port }];
+  // InfluxDB, libSQL and DynamoDB Local keep their address as a URL.
+  const address = config.url ?? config.endpoint;
+  if (typeof address === 'string' && /^(https?|libsql):\/\//.test(address)) {
+    try {
+      const url = new URL(address.replace(/^libsql:/, 'https:'));
+      const at = Number(url.port) || (url.protocol === 'http:' ? 80 : 443);
+      return [{ host: url.hostname.replace(/^\[|\]$/g, ''), port: at }];
+    } catch {
+      return [];
+    }
+  }
   if (typeof config.bootstrap_servers !== 'string') return [];
   return config.bootstrap_servers.split(',').flatMap((server) => {
     const split = server.trim().lastIndexOf(':');

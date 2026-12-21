@@ -1,5 +1,7 @@
 import type { Message } from '@ops-console/shared';
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import type { TimelineHandle } from '../agents/timeline';
+import { useCommand } from '../keybindings/commands';
 import { useAddress } from '../lib/remember';
 
 /** How close to the end, in pixels, still counts as reading the newest message. */
@@ -60,6 +62,17 @@ export function ScrollToEnd({ show, onClick }: { show: boolean; onClick: () => v
   );
 }
 
+const NOTHING: ReadonlySet<string> = new Set();
+const NO_SUBSCRIBE = () => () => undefined;
+
+/** The last set of ids the map drew: a set with the same ids is the same, so `useSyncExternalStore` does not loop. */
+let lastSeen: ReadonlySet<string> = NOTHING;
+function sameSet(next: ReadonlySet<string>): ReadonlySet<string> {
+  if (next.size === lastSeen.size && [...next].every((id) => lastSeen.has(id))) return lastSeen;
+  lastSeen = next;
+  return next;
+}
+
 const gists = new WeakMap<Message, string>();
 
 /** The first line of what a message says, for the map's label; read once per message object. */
@@ -107,65 +120,59 @@ const Mark = memo(function Mark({
 
 /**
  * A rail beside the conversation with a mark per message, the operator's longer and darker; the marks of the messages
- * in view are tinted. A mark scrolls to its message and names it on hover. An IntersectionObserver tells which messages
- * are in view, so a resize or a streamed token measures nothing; only a message that enters or leaves the screen does.
+ * in view are tinted. A mark scrolls to its message and names it on hover. Which messages are in view comes from the
+ * timeline's virtual list, so a streamed token measures nothing.
  */
 export function ConversationMap({
   messages,
-  scroller,
-  content,
+  timeline,
   onJump,
 }: {
   messages: Message[];
-  scroller: HTMLElement | null;
-  content: HTMLElement | null;
+  timeline: TimelineHandle | null;
   /** Called before the view scrolls to a message. */
   onJump: () => void;
 }) {
-  const [inView, setInView] = useState<ReadonlySet<string>>(new Set());
-  const ids = messages.map((message) => message.id).join('\n');
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `ids` says when the list of messages changed; the items are read from the page
-  useEffect(() => {
-    if (!scroller || !content) return;
-    const seen = new Set<string>();
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          const id = (entry.target as HTMLElement).dataset.messageId;
-          if (id === undefined) continue;
-          if (entry.isIntersecting) seen.add(id);
-          else seen.delete(id);
-        }
-        setInView(new Set(seen));
-      },
-      { root: scroller },
-    );
-    const items = content.querySelectorAll<HTMLElement>(':scope > ul > li[data-message-id]');
-    for (const item of items) observer.observe(item);
-    return () => observer.disconnect();
-  }, [scroller, content, ids]);
+  const inView = useSyncExternalStore(timeline?.subscribe ?? NO_SUBSCRIBE, () =>
+    timeline ? sameSet(timeline.visible()) : NOTHING,
+  );
 
   const go = useCallback(
     (id: string) => {
-      const item = content?.querySelector<HTMLElement>(`:scope > ul > li[data-message-id="${CSS.escape(id)}"]`);
-      if (!scroller || !item) return;
+      if (!timeline) return;
       onJump();
       // At once, not smooth: a smooth scroll starts near the end, where the view would still read as following.
-      scroller.scrollTo({ top: Math.max(0, item.offsetTop - 8) });
+      timeline.scrollTo(id);
     },
-    [scroller, content, onJump],
+    [timeline, onJump],
   );
+
+  // The previous or next prompt of the operator's above or below the top of the view (t3code thread.previousTurn and
+  // thread.nextTurn, the minimap's arrows), by where each starts in the list, drawn or not.
+  const toPrompt = (by: 1 | -1) => {
+    if (!timeline) return;
+    const top = timeline.offset();
+    const prompts = messages
+      .filter((message) => message.role === 'user')
+      .flatMap((message) => {
+        const start = timeline.startOf(message.id);
+        return start === null ? [] : [{ id: message.id, at: start }];
+      });
+    const target = by === 1 ? prompts.find((one) => one.at > top + 1) : prompts.findLast((one) => one.at < top - 1);
+    if (target) go(target.id);
+  };
+  useCommand('session.previousTurn', timeline ? () => toPrompt(-1) : null);
+  useCommand('session.nextTurn', timeline ? () => toPrompt(1) : null);
 
   // A link to one message (`?message=`) puts it in view once, when the Session's messages are there; then the address
   // drops it, so the next visit to this Session opens at its end.
   const [address, setAddress] = useAddress('message');
   const wanted = address.message;
   useEffect(() => {
-    if (!wanted || !scroller || !content || !messages.some((message) => message.id === wanted)) return;
+    if (!wanted || !timeline || !messages.some((message) => message.id === wanted)) return;
     go(wanted);
     setAddress({ message: null }, { replace: true });
-  }, [wanted, scroller, content, messages, go, setAddress]);
+  }, [wanted, timeline, messages, go, setAddress]);
 
   if (messages.length < 2) return null;
   return (

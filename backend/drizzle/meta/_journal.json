@@ -547,6 +547,132 @@
       "when": 1797534608291,
       "tag": "0077_cursor_agent",
       "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "6",
+      "when": 1797798840077,
+      "tag": "0078_paired_devices",
+      "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "6",
+      "when": 1797798970142,
+      "tag": "0079_material_giant_man",
+      "breakpoints": true
+    },
+    {
+      "idx": 80,
+      "version": "6",
+      "when": 1797798887116,
+      "tag": "0080_session_lifecycle",
+      "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "6",
+      "when": 1797799152206,
+      "tag": "0081_turn_checkpoints",
+      "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "6",
+      "when": 1797798767299,
+      "tag": "0082_plan_mode",
+      "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "6",
+      "when": 1797798766112,
+      "tag": "0083_agent_instances",
+      "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "6",
+      "when": 1797798819471,
+      "tag": "0084_text_generators",
+      "breakpoints": true
+    },
+    {
+      "idx": 85,
+      "version": "6",
+      "when": 1797831187624,
+      "tag": "0085_paired_device_approval",
+      "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "6",
+      "when": 1797831187700,
+      "tag": "0086_repo_text_generation",
+      "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "6",
+      "when": 1797831187800,
+      "tag": "0087_account_identity",
+      "breakpoints": true
+    },
+    {
+      "idx": 88,
+      "version": "6",
+      "when": 1797834511511,
+      "tag": "0088_worktree_cleanup",
+      "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "6",
+      "when": 1797834600000,
+      "tag": "0089_session_harness",
+      "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "6",
+      "when": 1797834600000,
+      "tag": "0090_session_groups",
+      "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "6",
+      "when": 1797921000000,
+      "tag": "0091_side_chats",
+      "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "6",
+      "when": 1797921100000,
+      "tag": "0092_goals_and_clear",
+      "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "6",
+      "when": 1797921100000,
+      "tag": "0093_repo_project_file",
+      "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "6",
+      "when": 1797921200000,
+      "tag": "0094_html_renders_and_mcp_apps",
+      "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "6",
+      "when": 1797921200000,
+      "tag": "0095_repo_issue_tracker",
+      "breakpoints": true
     }
   ]
 }

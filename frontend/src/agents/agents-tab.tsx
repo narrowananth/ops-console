@@ -11,11 +11,13 @@ import {
   type SessionDefaults,
   SignInVia,
   type SmartPick,
+  siblingInitials,
   THRESHOLD_RULE,
 } from '@ops-console/shared';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Section } from '../app/page';
 import { MenuButton } from '../browser/menu-button';
+import { AccountBadge, accountName } from '../components/ui/account-badge';
 import { AgentBadge } from '../components/ui/agent-badge';
 import { AGENT_BRAND, BrandIcon } from '../components/ui/brand-icon';
 import { Button, buttonClasses, Spinner } from '../components/ui/button';
@@ -37,8 +39,10 @@ import {
   useRemoveAccount,
   useStartLogin,
 } from '../lib/queries';
+import { useScopes } from '../lib/remote-queries';
 import { ascending } from '../lib/sort';
 import { ICON_BUTTON, Icon, RefreshAll, RefreshIcon, UseIcon } from './account-actions';
+import { AccountSettingsPanel } from './account-settings-panel';
 import { AccountSwitch, AllDisabledBanner, allDisabled, successorOf } from './account-switch';
 import {
   AddAccountGrid,
@@ -113,6 +117,11 @@ function SignInMenu({
  * and Remove. Claude Code signs in through its CLI (a link opens `onShowLink`); the other agents through the console's
  * own sign-ins (`onDialog`). An agent the console runs shows its usage bars; one without a driver yet says so.
  */
+/** Each account's badge letters among one agent's accounts, so two never read the same where their names allow. */
+function initialsOf(list: ClaudeAccount[]): Map<string, string> {
+  return siblingInitials(list.map((account) => ({ id: account.id, name: accountName(account) })));
+}
+
 function AccountRow({
   account,
   number,
@@ -121,8 +130,11 @@ function AccountRow({
   proxied,
   onShowLink,
   onDialog,
+  initials,
 }: {
   account: ClaudeAccount;
+  /** The badge's letters, told apart from the agent's other accounts. */
+  initials?: string | undefined;
   number: number;
   isPick: boolean;
   /** The account runs move to when this one, if it is active, is disabled. */
@@ -139,7 +151,10 @@ function AccountRow({
   const readUsage = useReadUsage();
   const check = useCheckAccount();
   const [removing, setRemoving] = useState(false);
+  const [configuring, setConfiguring] = useState(false);
   const claude = account.agent === Agent.Claude;
+  // Other agents' sign-ins return to a loopback address, so they finish only in a browser on the console's machine.
+  const { remote, machine } = useScopes();
   const runnable = RUNNABLE_AGENTS.includes(account.agent);
   const name = AGENT_NAME[account.agent];
   // Claude Code's Refresh reads its usage; another agent's checks its sign-in.
@@ -156,8 +171,20 @@ function AccountRow({
       <BrandIcon brand={AGENT_BRAND[account.agent]} />
       <div className={`flex min-w-0 flex-col gap-1.25 ${account.enabled ? '' : 'opacity-55'}`}>
         <div className="flex flex-wrap items-center gap-2">
-          <strong className="font-mono text-[13px]">{account.label}</strong>
+          <AccountBadge account={account} initials={initials} />
+          <strong className="font-mono text-[13px]">{accountName(account)}</strong>
+          {account.settings.display_name !== null && (
+            <span className="font-mono text-xs text-neutral-700">{account.label}</span>
+          )}
           <AgentBadge agent={account.agent} />
+          {account.settings.endpoint !== null && (
+            <span
+              title={`Its runs go to ${account.settings.endpoint.base_url} through the Console relay`}
+              className="rounded-full bg-neutral-200 px-2 py-px text-xs font-semibold text-neutral-700"
+            >
+              CUSTOM ENDPOINT
+            </span>
+          )}
           {current && (
             <span
               title={`The one active account: new Sessions start on ${name} under it`}
@@ -299,6 +326,14 @@ function AccountRow({
                 >
                   {account.signed_in ? 'Sign in again' : 'Sign in'}
                 </Button>
+              ) : remote ? (
+                <Button
+                  className={ROW_BUTTON}
+                  disabled
+                  title="This sign-in returns to the console’s own machine: open the console there to finish it"
+                >
+                  Sign in on {machine ?? 'its machine'}
+                </Button>
               ) : (
                 <SignInMenu
                   account={account}
@@ -354,6 +389,18 @@ function AccountRow({
                 {refresh.isPending ? <Spinner /> : <RefreshIcon />}
               </Button>
             )}
+            <Button
+              icon
+              className={ICON_BUTTON}
+              aria-label={`Settings for ${account.label}`}
+              title="This account's Program, Check timeout, Custom models and Environment"
+              onClick={() => setConfiguring(true)}
+            >
+              <Icon>
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
+              </Icon>
+            </Button>
             <AccountSwitch account={account} current={current} successor={successor} proxied={proxied} />
             <Button
               icon
@@ -370,6 +417,7 @@ function AccountRow({
           </div>
         )}
       </div>
+      {configuring && <AccountSettingsPanel account={account} onClose={() => setConfiguring(false)} />}
       {removing && (
         <ConfirmDialog
           title={`Remove ${account.label}?`}
@@ -555,7 +603,11 @@ function ProviderGroup({
       title={`${name} accounts`}
       icon={groupIcon(agent)}
       level={3}
-      sub="Signed in by the console. Their tokens stay in the Keychain."
+      sub={
+        agent === Agent.Cursor
+          ? 'Signed in by the console. Their tokens stay in the Keychain.'
+          : 'Signed in by the console. Their tokens stay in the Keychain. Each sign-in serves every agent program through the Console relay.'
+      }
     >
       <ul aria-label={`${name} accounts`} className="m-0 list-none divide-y divide-line p-0">
         {ascending(list, (account) => account.label).map((account, index) => (
@@ -568,6 +620,7 @@ function ProviderGroup({
             proxied={false}
             onShowLink={() => {}}
             onDialog={onDialog}
+            initials={initialsOf(list).get(account.id)}
           />
         ))}
       </ul>
@@ -618,6 +671,7 @@ function AgentGroup({
                 proxied={proxied}
                 onShowLink={() => onLink(account.id)}
                 onDialog={onDialog}
+                initials={initialsOf(list).get(account.id)}
               />
             ))}
           </ul>
@@ -644,7 +698,7 @@ function SwitchingSection({
   return (
     <Section
       title="Account switching"
-      sub="How the console moves sessions between each agent's own accounts: a Session stays on its agent. The active account, Auto-switch at the threshold and Smart usage apply to every agent's accounts."
+      sub="How the console moves sessions between accounts: a Session moves to another agent once its own has no account with room, and keeps its program where the Console relay can carry the new agent. The active account, Auto-switch at the threshold and Smart usage apply to every agent's accounts."
     >
       <Switches setting={setting} onChange={(next) => patch.mutate({ agent_accounts: next })} />
       {pick && (
@@ -924,7 +978,11 @@ export function AccountsPane() {
       </section>
       {signIn !== null && <ProviderSignInDialog state={signIn} list={list} onState={setSignIn} onClose={closeSignIn} />}
       {linkFor !== null && (
-        <SignInLinkDialog account={list.find((account) => account.id === linkFor)} onClose={() => setLinkFor(null)} />
+        <SignInLinkDialog
+          accountId={linkFor}
+          account={list.find((account) => account.id === linkFor)}
+          onClose={() => setLinkFor(null)}
+        />
       )}
       {ready && (
         <>

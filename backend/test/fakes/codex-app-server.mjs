@@ -23,6 +23,7 @@ log({
     codexHome: process.env.CODEX_HOME,
     toolsKey: process.env.OPS_CONSOLE_TOOLS_KEY ?? null,
     cliproxyKey: process.env.OPS_CONSOLE_CLIPROXY_KEY ?? null,
+    relayKey: process.env.OPS_CONSOLE_RELAY_KEY ?? null,
   },
 });
 
@@ -40,6 +41,8 @@ const ask = (method, params) =>
   });
 
 let interrupt = () => {};
+/** The turn playing: its id, and what takes a `turn/steer` into it. Null between turns. */
+let active = null;
 
 /** Reads the TOML the console writes for an override: strings, numbers, lists and inline tables. */
 function parseToml(text) {
@@ -101,6 +104,70 @@ function mcpServers() {
   return servers;
 }
 
+/** The `-c` override of `key`, parsed; undefined when the console set none. */
+function override(key) {
+  for (let index = 0; index < args.length - 1; index++) {
+    if (args[index] !== '-c') continue;
+    const entry = args[index + 1];
+    const eq = entry.indexOf('=');
+    if (entry.slice(0, eq) === key) return parseToml(entry.slice(eq + 1));
+  }
+  return undefined;
+}
+
+/**
+ * One model request as Codex sends it to its model provider: `POST {base_url}/responses` with the key from the variable
+ * `env_key` names, streamed. Returns what came back: the status, the events' types, the text, the calls and the usage.
+ */
+async function callProvider({ body, model, threadId, text }) {
+  const name = override('model_provider');
+  const provider = name === undefined ? undefined : override(`model_providers.${name}`);
+  if (!provider) throw new Error('no model provider is configured');
+  const response = await fetch(`${provider.base_url}/responses`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${process.env[provider.env_key] ?? ''}`,
+      'content-type': 'application/json',
+      session_id: threadId,
+    },
+    body: JSON.stringify(
+      body ?? {
+        model,
+        instructions: 'You are Codex.',
+        input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text }] }],
+        tools: [],
+        tool_choice: 'auto',
+        parallel_tool_calls: true,
+        reasoning: { effort: 'medium' },
+        store: false,
+        stream: true,
+        include: [],
+        max_output_tokens: 1000,
+      },
+    ),
+  });
+  const raw = await response.text();
+  if (response.status !== 200) return { status: response.status, body: raw };
+  const events = raw
+    .split('\n')
+    .filter((line) => line.startsWith('data: '))
+    .map((line) => JSON.parse(line.slice(6)));
+  const said = events
+    .filter((event) => event.type === 'response.output_text.delta')
+    .map((event) => event.delta)
+    .join('');
+  const done = events.find((event) => event.type === 'response.completed');
+  const failed = events.find((event) => event.type === 'response.failed');
+  return {
+    status: 200,
+    types: events.map((event) => event.type),
+    text: said,
+    calls: events.filter((event) => event.type === 'response.output_item.done').map((event) => event.item),
+    usage: done?.response.usage ?? null,
+    failed: failed?.response.error ?? null,
+  };
+}
+
 /** Starts the server as Codex does and calls one tool; `list` logs its tools first. */
 async function callMcp({ server, tool, arguments: input, list }) {
   const config = mcpServers()[server];
@@ -146,7 +213,7 @@ const DEFAULT_MODELS = [
   { model: 'gpt-internal', displayName: 'Internal', hidden: true, isDefault: false, efforts: ['low'] },
 ];
 
-async function playTurn(threadId, turnId, steps, input) {
+async function playTurn(threadId, turnId, steps, input, model) {
   const items = [{ type: 'userMessage', id: `${turnId}-prompt`, clientId: null, content: input }];
   let status = 'completed';
   let error = null;
@@ -157,8 +224,24 @@ async function playTurn(threadId, turnId, steps, input) {
     items.push(item);
     notify('item/completed', { item, threadId, turnId, completedAtMs: Date.now() });
   };
+  // A steer is a user message in the turn, from the moment Codex takes it.
+  let steered = () => {};
+  active = {
+    turnId,
+    steer: (input) => {
+      const item = { type: 'userMessage', id: itemId(), clientId: null, content: input };
+      started(item);
+      completed(item);
+      steered();
+    },
+  };
   for (const step of steps) {
-    if (step.text !== undefined) {
+    if (step.goalComplete) {
+      // The agent finds the goal met, as Codex's `update_goal` does.
+      setGoal(threadId, { status: 'complete' });
+    } else if (step.compacted) {
+      notify('thread/compacted', { threadId, turnId });
+    } else if (step.text !== undefined) {
       const id = itemId();
       started({ type: 'agentMessage', id, text: '', phase: null });
       const half = Math.ceil(step.text.length / 2);
@@ -166,6 +249,12 @@ async function playTurn(threadId, turnId, steps, input) {
         notify('item/agentMessage/delta', { threadId, turnId, itemId: id, delta });
       }
       completed({ type: 'agentMessage', id, text: step.text, phase: null });
+    } else if (step.plan !== undefined) {
+      // Plan mode's proposed plan: streamed as `item/plan/delta`, whole in its completed item.
+      const id = itemId();
+      started({ type: 'plan', id, text: '' });
+      notify('item/plan/delta', { threadId, turnId, itemId: id, delta: step.plan });
+      completed({ type: 'plan', id, text: step.plan });
     } else if (step.command !== undefined) {
       const id = itemId();
       const base = {
@@ -242,6 +331,54 @@ async function playTurn(threadId, turnId, steps, input) {
         error: failed ? { message: failure ?? result.content?.[0]?.text ?? 'failed' } : null,
         result,
       });
+    } else if (step.exit !== undefined) {
+      // The app-server dies mid-turn.
+      process.exit(step.exit);
+    } else if (step.relay !== undefined) {
+      // A model request to the provider the console configured, as Codex makes one for the turn.
+      const text = input.map((part) => part.text ?? '').join('\n');
+      let result;
+      try {
+        result = await callProvider({ ...step.relay, model, threadId, text });
+      } catch (failure) {
+        result = { status: 0, body: String(failure) };
+      }
+      log({ relay: result });
+      if (result.status === 200 && result.failed === null) {
+        const id = itemId();
+        started({ type: 'agentMessage', id, text: '', phase: null });
+        completed({ type: 'agentMessage', id, text: result.text, phase: null });
+        if (result.usage) {
+          const last = {
+            totalTokens: result.usage.total_tokens,
+            inputTokens: result.usage.input_tokens,
+            cachedInputTokens: result.usage.input_tokens_details?.cached_tokens ?? 0,
+            outputTokens: result.usage.output_tokens,
+            reasoningOutputTokens: 0,
+            cacheWriteInputTokens: 0,
+          };
+          notify('thread/tokenUsage/updated', {
+            threadId,
+            turnId,
+            tokenUsage: { total: last, last, modelContextWindow: step.relay.window ?? null },
+          });
+        }
+      } else {
+        status = 'failed';
+        const info =
+          result.status === 429
+            ? 'usageLimitExceeded'
+            : result.status === 401 || result.status === 403
+              ? 'unauthorized'
+              : 'responseStreamDisconnected';
+        error = {
+          message: result.body ?? result.failed?.message ?? 'failed',
+          codexErrorInfo: info,
+          additionalDetails: null,
+        };
+        notify('error', { error, willRetry: false, threadId, turnId });
+        break;
+      }
     } else if (step.rateLimits !== undefined) {
       notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex', limitName: null, ...step.rateLimits } });
     } else if (step.usage !== undefined) {
@@ -257,18 +394,26 @@ async function playTurn(threadId, turnId, steps, input) {
         previousAccountId: null,
       });
       log({ refreshed: answer });
-    } else if (step.question !== undefined) {
+    } else if (step.question !== undefined || step.questions !== undefined) {
       const answer = await ask('item/tool/requestUserInput', {
         threadId,
         turnId,
         itemId: itemId(),
-        questions: [
+        questions: step.questions ?? [
           { id: 'q1', header: 'Choice', question: step.question, isOther: false, isSecret: false, options: null },
         ],
         isBlocking: true,
         autoResolutionMs: null,
       });
       log({ answered: answer });
+    } else if (step.unsteerable) {
+      // From here the turn refuses steers, as a `/review` turn does.
+      active.refuses = true;
+    } else if (step.waitSteer) {
+      // Holds the turn until a steer comes.
+      await new Promise((resolve) => {
+        steered = resolve;
+      });
     } else if (step.hang) {
       await new Promise((resolve) => {
         interrupt = resolve;
@@ -282,11 +427,56 @@ async function playTurn(threadId, turnId, steps, input) {
       break;
     }
   }
+  active = null;
   const turn = { id: turnId, items, status, error, startedAt: Math.floor(Date.now() / 1000), completedAt: null };
   const threads = readJson('threads.json', {});
   threads[threadId] = [...(threads[threadId] ?? []).filter((one) => one.id !== turnId), turn];
   writeFileSync(file('threads.json'), JSON.stringify(threads));
   notify('turn/completed', { threadId, turn });
+  // Codex starts the next turn toward an active goal on its own, while the script has turns for it.
+  const goal = readJson('goals.json', {})[threadId];
+  const script = readJson('script.json', { turns: [] });
+  if (goal?.status === 'active' && (script.continueGoal ?? 0) > 0 && script.turns.length > 0) {
+    script.continueGoal -= 1;
+    writeFileSync(file('script.json'), JSON.stringify(script));
+    setTimeout(
+      () => startTurn(threadId, [{ type: 'text', text: 'Continue toward the goal.', text_elements: [] }], model),
+      10,
+    );
+  }
+}
+
+/** Starts a turn of the script's next steps, as `turn/start` does and as Codex does for a goal. */
+function startTurn(threadId, input, model, steps) {
+  const script = readJson('script.json', { turns: [] });
+  const played = steps ?? script.turns.shift() ?? [{ text: 'Done.' }];
+  writeFileSync(file('script.json'), JSON.stringify(script));
+  const turnId = `turn-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+  notify('turn/started', { threadId, turn: { id: turnId, items: [], status: 'inProgress', error: null } });
+  void playTurn(threadId, turnId, played, input, model);
+  return turnId;
+}
+
+/** Changes the thread's goal and says so, as `thread/goal/updated` does. */
+function setGoal(threadId, change) {
+  const goals = readJson('goals.json', {});
+  const now = Math.floor(Date.now() / 1000);
+  const goal = {
+    threadId,
+    objective: '',
+    status: 'active',
+    tokensUsed: 0,
+    timeUsedSeconds: 0,
+    tokenBudget: null,
+    createdAt: now,
+    ...goals[threadId],
+    ...change,
+    updatedAt: now,
+  };
+  goals[threadId] = goal;
+  writeFileSync(file('goals.json'), JSON.stringify(goals));
+  notify('thread/goal/updated', { threadId, goal });
+  return goal;
 }
 
 async function handle(message) {
@@ -335,7 +525,18 @@ async function handle(message) {
       const threads = readJson('threads.json', {});
       const turns = threads[params.threadId];
       if (!turns) return fail(-32600, `no rollout found for thread id ${params.threadId}`);
-      return reply({ thread: thread(params.threadId, turns) });
+      return reply({ thread: thread(params.threadId, params.excludeTurns ? [] : turns) });
+    }
+    case 'thread/revert': {
+      // Replaces the thread's history with the turns before `beforeTurnId`; the files stay as they are.
+      const threads = readJson('threads.json', {});
+      const turns = threads[params.threadId];
+      if (!turns) return fail(-32600, `no rollout found for thread id ${params.threadId}`);
+      const at = turns.findIndex((one) => one.id === params.beforeTurnId);
+      if (at < 0) return fail(-32600, `turn ${params.beforeTurnId} is not in thread ${params.threadId}`);
+      threads[params.threadId] = turns.slice(0, at);
+      writeFileSync(file('threads.json'), JSON.stringify(threads));
+      return reply({ thread: thread(params.threadId, threads[params.threadId]) });
     }
     case 'turn/start': {
       const script = readJson('script.json', { turns: [] });
@@ -347,9 +548,45 @@ async function handle(message) {
         threadId: params.threadId,
         turn: { id: turnId, items: [], status: 'inProgress', error: null },
       });
-      void playTurn(params.threadId, turnId, steps, params.input);
+      void playTurn(params.threadId, turnId, steps, params.input, params.model);
       return;
     }
+    case 'thread/goal/set': {
+      if (readJson('script.json', {}).goalsDisabled) return fail(-32600, 'goals feature is disabled');
+      const before = readJson('goals.json', {})[params.threadId];
+      const goal = setGoal(params.threadId, {
+        ...(params.objective ? { objective: params.objective } : {}),
+        ...(params.status ? { status: params.status } : {}),
+      });
+      reply({ goal });
+      // An active goal that was not already being worked on starts a turn toward it.
+      if (goal.status === 'active' && (before?.status !== 'active' || params.objective)) {
+        startTurn(params.threadId, [{ type: 'text', text: goal.objective, text_elements: [] }], null);
+      }
+      return;
+    }
+    case 'thread/goal/get':
+      if (readJson('script.json', {}).goalsDisabled) return fail(-32600, 'goals feature is disabled');
+      return reply({ goal: readJson('goals.json', {})[params.threadId] ?? null });
+    case 'thread/goal/clear': {
+      const goals = readJson('goals.json', {});
+      delete goals[params.threadId];
+      writeFileSync(file('goals.json'), JSON.stringify(goals));
+      notify('thread/goal/cleared', { threadId: params.threadId });
+      return reply({});
+    }
+    case 'thread/compact/start':
+      reply({});
+      startTurn(params.threadId, [], null, [{ compacted: true }]);
+      return;
+    case 'turn/steer':
+      if (active?.refuses) return fail(-32600, 'activeTurnNotSteerable');
+      if (active === null || active.turnId !== params.expectedTurnId) {
+        return fail(-32600, `no active turn to steer: expected ${params.expectedTurnId}`);
+      }
+      reply({ turnId: active.turnId });
+      active.steer(params.input);
+      return;
     case 'turn/interrupt':
       reply({});
       interrupt();

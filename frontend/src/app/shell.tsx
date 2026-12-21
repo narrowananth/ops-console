@@ -1,16 +1,31 @@
 import { type ComponentType, lazy, type ReactNode, Suspense } from 'react';
-import { Navigate, Route, Routes, useSearchParams } from 'react-router-dom';
-import { useHealthAlerts, useRunAlerts } from '../agent-runs/alerts';
+import { Navigate, Route, Routes, useNavigate, useSearchParams } from 'react-router-dom';
+import { useHealthAlerts } from '../agent-runs/alerts';
 import { Empty } from '../components/ui/empty';
+import { useCommand, useKeybindingDispatch } from '../keybindings/commands';
+import { cycleFocusArea, useRememberAreaFocus } from '../keybindings/focus-areas';
+import { useBackgroundLease } from '../lib/background-lease';
 import { useLiveEvents } from '../lib/live';
-import { usePrefetchPullRequests } from '../lib/queries';
+import { useCreateAnonymousSession, usePrefetchPullRequests } from '../lib/queries';
+import { BackgroundSessionAnnouncer } from '../notifications/background-announcer';
+import { useSessionNotifications } from '../notifications/coordinator';
+import { NotificationToasts } from '../notifications/toasts';
+import { useWindowTitle } from '../notifications/window-title';
+import { CommandPalette } from '../palette/command-palette';
+import { DeviceRequests, usePairingAlerts } from '../remote/device-approval';
 import { OldAccountsAddress, OldAgentRunsAddress } from '../settings/old-addresses';
+import { sessionPath } from '../workspace/links';
+import { RecentSessionSwitcher } from '../workspace/recent-sessions';
+import { useSessionNavigation } from '../workspace/session-navigation';
 import { AdminAccessBanner } from './admin-access';
 import { KeychainWaitBanner } from './keychain-wait';
 import { lastPage, useKeepAddress } from './last-address';
+import { useOpenRequests } from './open-requests';
 import { Page } from './page';
 import { Sidebar } from './sidebar';
+import { useUi } from './ui-store';
 import { UpdateNotice } from './updates';
+import { useWebLinks } from './web-links';
 
 /**
  * A page's code loads when the page opens, so the first screen carries only the shell and the page the operator
@@ -20,6 +35,8 @@ function load<M, K extends keyof M>(importer: () => Promise<M>, named: K) {
   return lazy(async () => ({ default: (await importer())[named] as ComponentType }));
 }
 
+const ActivityPage = load(() => import('../activity/activity-page'), 'ActivityPage');
+const UsagePage = load(() => import('../usage/usage-page'), 'UsagePage');
 const IntegrationsTab = load(() => import('../integrations/integrations-tab'), 'IntegrationsTab');
 const MonitorView = load(() => import('../monitor/monitor-view'), 'MonitorView');
 const ReposTab = load(() => import('../repos/repos-tab'), 'ReposTab');
@@ -45,14 +62,44 @@ function OldWorkspaceAddress() {
 
 export function Shell() {
   useLiveEvents();
+  useBackgroundLease();
   usePrefetchPullRequests();
   useKeepAddress();
-  useRunAlerts();
+  useSessionNotifications();
+  useWindowTitle();
   useHealthAlerts();
+  usePairingAlerts();
+  useKeybindingDispatch();
+  useRememberAreaFocus();
+  useOpenRequests();
+  useWebLinks();
+  const navigate = useNavigate();
+  const toggleTheme = useUi((state) => state.toggleTheme);
+  useCommand('workspace.focusNext', () => cycleFocusArea(1));
+  useCommand('workspace.focusPrevious', () => cycleFocusArea(-1));
+  useCommand('navigation.back', () => navigate(-1));
+  useCommand('navigation.forward', () => navigate(1));
+  useCommand('appearance.cycle', toggleTheme);
+  useCommand('usage.open', () => navigate('/usage'));
+  // A new Session from any page: the Sessions inbox opens its New Session form.
+  const requestNew = useSessionNavigation((state) => state.requestNew);
+  useCommand('session.new', () => {
+    if (window.location.pathname !== '/sessions') navigate('/sessions');
+    requestNew();
+  });
+  const anonymous = useCreateAnonymousSession();
+  useCommand('session.newWithoutRepo', () => {
+    if (!anonymous.isPending) anonymous.mutate({}, { onSuccess: (session) => navigate(sessionPath(session.id)) });
+  });
   return (
     <div className="flex min-h-0 flex-1">
       <Sidebar />
+      <CommandPalette />
       <UpdateNotice />
+      <RecentSessionSwitcher />
+      <DeviceRequests />
+      <NotificationToasts />
+      <BackgroundSessionAnnouncer />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <KeychainWaitBanner />
         <AdminAccessBanner />
@@ -91,11 +138,31 @@ export function Shell() {
             <Route path="/workspace" element={<OldWorkspaceAddress />} />
             <Route path="/agent-runs" element={<OldAgentRunsAddress />} />
             <Route
+              path="/activity"
+              element={
+                <Page title="Activity" sub="Every agent run: going now, failed, and what the agents did">
+                  <Loading>
+                    <ActivityPage />
+                  </Loading>
+                </Page>
+              }
+            />
+            <Route
+              path="/usage"
+              element={
+                <Page title="Usage" sub="What each agent account spent">
+                  <Loading>
+                    <UsagePage />
+                  </Loading>
+                </Page>
+              }
+            />
+            <Route
               path="/settings"
               element={
                 <Page
                   title="Settings"
-                  sub="Agent accounts, what they spent, what this machine keeps, and the agents' runs, insights and failures"
+                  sub="How the console looks and behaves, the agents' accounts and defaults, worktrees, remote access and storage"
                   width="full"
                 >
                   <Loading>
@@ -119,6 +186,7 @@ export function Shell() {
                 </Page>
               }
             />
+            <Route path="/connections" element={<Navigate to="/sessions" replace />} />
             <Route
               path="/repos"
               element={

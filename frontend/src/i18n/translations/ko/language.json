@@ -1,0 +1,19 @@
+{
+  "_meta": {
+    "machineTranslated": true,
+    "needsReview": true
+  },
+  "section": "언어 및 시간",
+  "language": "언어",
+  "languageHint": "시스템 기본값은 브라우저 또는 OS 언어를 따릅니다.",
+  "systemDefault": "시스템 기본값",
+  "resetLanguage": "언어를 기본값으로 재설정",
+  "timeFormat": "시간 형식",
+  "timeFormatHint": "시스템 기본값은 브라우저 또는 OS의 시계 설정을 따릅니다.",
+  "twelveHour": "12시간제",
+  "twentyFourHour": "24시간제",
+  "resetTimeFormat": "시간 형식을 기본값으로 재설정",
+  "reset": "재설정",
+  "preview": "현재: {time}",
+  "machineTranslated": "이 언어는 기계 번역되었으며 검토를 기다리고 있습니다. 일부 문구가 어색할 수 있습니다."
+}

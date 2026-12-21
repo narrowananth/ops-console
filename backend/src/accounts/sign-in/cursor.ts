@@ -1,6 +1,8 @@
 import { type CursorCommand, cursorEnv, findCursorAgent } from '../../agent/drivers/cursor-cli';
 import { spawnProgram } from '../../common/platform';
+import { runnable } from '../account-settings';
 import {
+  type AccountCli,
   type PendingSignIn,
   type ProviderSignIn,
   type ProviderTokens,
@@ -13,8 +15,15 @@ const URL_WAIT_MS = 30_000;
 /** How long the printed page stays good. */
 const LOGIN_MS = 10 * 60_000;
 
-/** The CLI tests name by `endpoints.command` (and `endpoints.arg` before its own); else `cursor-agent` on the PATH. */
-async function cliOf(endpoints: SignInEndpoints | undefined): Promise<CursorCommand | null> {
+/**
+ * The account's own Program; else the CLI tests name by `endpoints.command` (and `endpoints.arg` before its own); else
+ * `cursor-agent` on the PATH. A Program that is gone or does not run answers `tool_missing` with its path.
+ */
+async function cliOf(endpoints: SignInEndpoints | undefined, account: AccountCli = {}): Promise<CursorCommand | null> {
+  if (account.program) {
+    if (!(await runnable(account.program))) throw missingProgram(account.program);
+    return { command: account.program, args: [] };
+  }
   if (typeof endpoints?.command === 'string') {
     return { command: endpoints.command, args: typeof endpoints.arg === 'string' ? [endpoints.arg] : [] };
   }
@@ -22,24 +31,27 @@ async function cliOf(endpoints: SignInEndpoints | undefined): Promise<CursorComm
 }
 
 const missing = () => new ToolMissingError("Cursor's CLI, cursor-agent, is not installed on this machine");
+const missingProgram = (program: string) =>
+  new ToolMissingError(`the account's Program, ${program}, is not there or does not run`);
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: a terminal's colour codes and hyperlink wrappers
 const ANSI = /\u001b\[[0-9;]*[A-Za-z]|\u001b\]8;[^\u0007\u001b]*(\u0007|\u001b\\)/g;
 
-/** A CLI that answers nothing this long is given up. */
+/** A CLI that answers nothing this long is given up, unless the account sets its own Check timeout. */
 const CLI_MS = 30_000;
 
 /** The first whole address in what the CLI printed: one followed by a space or line end, its trailing stop left off. */
 const addressIn = (text: string): string | null =>
   /https:\/\/\S+(?=\s)/.exec(text)?.[0].replace(/[.,;:)\]'"]+$/, '') ?? null;
 
-/** What `cursor-agent <args>` printed, in the account's folder; rejects when it fails. */
-function runCli(cli: CursorCommand, args: string[], home: string): Promise<string> {
+/** What `cursor-agent <args>` printed, in the account's folder; rejects when it fails or runs past its wait. */
+function runCli(cli: CursorCommand, args: string[], home: string, account: AccountCli = {}): Promise<string> {
+  const waitMs = account.timeoutMs ?? CLI_MS;
   return new Promise((resolve, reject) => {
     const child = spawnProgram(cli.command, [...cli.args, ...args], {
-      env: { ...process.env, ...cursorEnv(home) },
+      env: { ...process.env, ...cursorEnv(home, account.env) },
       stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: CLI_MS,
+      timeout: waitMs,
     });
     let out = '';
     child.stdout.on('data', (chunk: Buffer) => {
@@ -49,15 +61,19 @@ function runCli(cli: CursorCommand, args: string[], home: string): Promise<strin
       out += chunk.toString('utf8');
     });
     child.once('error', (error: NodeJS.ErrnoException) => reject(error.code === 'ENOENT' ? missing() : error));
-    child.once('close', (code) =>
-      code === 0 ? resolve(out.replace(ANSI, '')) : reject(new Error(out.replace(ANSI, '').trim() || `exit ${code}`)),
-    );
+    child.once('close', (code, signal) => {
+      if (code === 0) return resolve(out.replace(ANSI, ''));
+      if (signal === 'SIGTERM' && child.killed) {
+        return reject(new Error(`cursor-agent ${args.join(' ')} did not answer within ${waitMs / 1000} s`));
+      }
+      reject(new Error(out.replace(ANSI, '').trim() || `exit ${code}`));
+    });
   });
 }
 
 /** The account `cursor-agent status` names, as the console keeps a sign-in: its email; the CLI keeps the tokens. */
-async function signedInAs(cli: CursorCommand, home: string): Promise<ProviderTokens> {
-  const status = await runCli(cli, ['status'], home);
+async function signedInAs(cli: CursorCommand, home: string, account: AccountCli): Promise<ProviderTokens> {
+  const status = await runCli(cli, ['status'], home, account);
   const email = /[\w.+-]+@[\w-]+(\.[\w-]+)+/.exec(status)?.[0];
   if (!email) throw new Error(`cursor-agent status names no account: ${status.trim().slice(0, 200)}`);
   return {
@@ -79,12 +95,13 @@ async function signedInAs(cli: CursorCommand, home: string): Promise<ProviderTok
 export const CURSOR_SIGN_IN: ProviderSignIn = {
   modes: ['browser', 'link'],
   async start(_mode, options): Promise<PendingSignIn> {
-    const cli = await cliOf(options.endpoints);
+    const account = options.account ?? {};
+    const cli = await cliOf(options.endpoints, account);
     if (cli === null) throw missing();
     const home = options.home;
     if (home === undefined) throw new Error('a Cursor sign-in needs its account folder');
     const child = spawnProgram(cli.command, [...cli.args, 'login'], {
-      env: { ...process.env, ...cursorEnv(home), NO_OPEN_BROWSER: '1' },
+      env: { ...process.env, ...cursorEnv(home, account.env), NO_OPEN_BROWSER: '1' },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let printed = '';
@@ -119,7 +136,7 @@ export const CURSOR_SIGN_IN: ProviderSignIn = {
       if (child.exitCode !== null || child.signalCode !== null) return reject(new Error('cursor-agent login ended'));
       child.once('close', (code) =>
         code === 0
-          ? signedInAs(cli, home).then(resolve, reject)
+          ? signedInAs(cli, home, account).then(resolve, reject)
           : reject(new Error(printed.trim() || `cursor-agent login ended (${code})`)),
       );
     });
@@ -139,7 +156,7 @@ export const CURSOR_SIGN_IN: ProviderSignIn = {
     };
   },
   async signOut(options) {
-    const cli = await cliOf(options.endpoints);
-    if (cli !== null) await runCli(cli, ['logout'], options.home);
+    const cli = await cliOf(options.endpoints, options.account).catch(() => null);
+    if (cli !== null) await runCli(cli, ['logout'], options.home, options.account);
   },
 };

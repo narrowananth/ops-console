@@ -1,12 +1,17 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
   type AccessMode,
+  AGENT_NAME,
   agentOf,
   type Effort,
   ErrorCode,
+  type Harness,
+  harnessesFor,
+  harnessOf,
   type ModelId,
   type Page,
   type PrAction,
+  type QueuedMessage,
   RunOutcome,
   SESSION_DEFAULTS,
   type Session,
@@ -18,18 +23,19 @@ import {
   type sessionListQuerySchema,
   subagentSchema,
 } from '@ops-console/shared';
-import { and, desc, eq, inArray, isNull, lt, or, type SQL, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, max, min, or, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { ApiError, validationFailed } from '../common/errors';
 import { afterCursor, toPage } from '../common/pagination';
-import { repos, sessionPullRequests, sessions } from '../db/schema';
+import { clearedConversations, queuedMessages, repos, sessionPullRequests, sessions } from '../db/schema';
 import { type Emit, STORE, type Store } from '../db/store';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
-import { SUPPORTS } from './drivers/agent-driver';
+import { supportsOf } from './drivers/agent-driver';
+import { goalOf } from './goals';
 import { mentionedRepoNames } from './repo-mentions';
 import { RunRegistry } from './runs';
-import { SessionKinds } from './session-kinds';
+import { type RemoveOptions, SessionKinds } from './session-kinds';
 
 const SESSION_DEFAULTS_KEY = 'session_defaults';
 export const NEW_SESSION_TITLE = 'New session';
@@ -65,10 +71,20 @@ export type NewSession = {
   prAction?: { action: PrAction; headSha: string; threads: string | null };
   /** The Session whose agent started this one, and the `spawn_sessions` call that did. */
   spawnedBy?: { sessionId: string; callId: string };
+  /** A side chat: the Session it asks beside. */
+  sideChatOf?: string;
 };
 
-/** `pullRequests` are the Session's own, newest first, from `SessionsService.pullRequestsOf`. */
-export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[]): Session {
+/** The Sessions a Session links to: the one that spawned it and those it spawned, its side chats' Session and its own. */
+type SessionLinks = Pick<Session, 'spawned_by' | 'spawned' | 'side_chat_of' | 'side_chats'>;
+const noLinks = (): SessionLinks => ({ spawned_by: null, spawned: [], side_chat_of: null, side_chats: [] });
+
+/**
+ * `pullRequests` are the Session's own, newest first, from `SessionsService.pullRequestsOf`; `queued` its Queued
+ * messages, oldest first.
+ */
+
+export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[], queued: QueuedMessage[] = []): Session {
   return {
     id: row.id,
     kind: row.kind,
@@ -76,9 +92,12 @@ export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[]): S
     model: row.model,
     effort: row.effort,
     access_mode: row.accessMode,
+    interaction_mode: row.interactionMode,
     account_id: row.accountId,
     agent: row.agent,
-    supports: SUPPORTS[row.agent ?? agentOf(row.model)],
+    harness: harnessOf(row.harness, row.agent ?? agentOf(row.model)),
+    harnesses: harnessesFor(row.agent ?? agentOf(row.model)),
+    supports: supportsOf(harnessOf(row.harness, row.agent ?? agentOf(row.model)), row.agent ?? agentOf(row.model)),
     repo_id: row.repoId,
     branch: row.branch,
     pr_number: row.prNumber,
@@ -92,11 +111,41 @@ export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[]): S
     last_error: null,
     created_at: row.createdAt,
     last_active_at: row.lastActiveAt,
-    queued_message: row.queuedText,
+    queued_messages: queued,
     spawned_by: null,
     spawned: [],
     subagents: subagentsOf(row),
+    pinned_at: row.pinnedAt,
+    pin_order: row.pinOrder,
+    active_order: row.activeOrder,
+    settled_at: row.settledAt,
+    settled_by: row.settledBy,
+    reopened_at: row.reopenedAt,
+    snoozed_at: row.snoozedAt,
+    snoozed_until: row.snoozedUntil,
+    archived_at: row.archivedAt,
+    auto_settle: row.autoSettle,
+    group_id: row.groupId,
+    group_order: row.groupOrder,
+    side_chat_of: null,
+    side_chats: [],
+    goal: goalOf(row.goal),
   };
+}
+
+/** The states that wake a snoozed Session early: a new question, Approval or failure for the operator. */
+const WAKING_STATES: SessionState[] = [SessionState.WaitingInput, SessionState.WaitingApproval, SessionState.Failed];
+
+/** Refuses what an archived Session may not take: messages and lifecycle changes. */
+export function refuseArchived(row: SessionRow, what: 'messages' | 'changes'): void {
+  if (row.archivedAt === null) return;
+  throw new ApiError(
+    409,
+    ErrorCode.InvalidState,
+    what === 'messages'
+      ? 'the Session is archived and cannot receive messages. Unarchive it first.'
+      : 'the Session is archived. Unarchive it first.',
+  );
 }
 
 /** The newest pull request the Session opened from the branch it is on now. */
@@ -106,6 +155,18 @@ function pullRequestOnBranch(row: SessionRow, pullRequests: OpenedPullRequest[])
 }
 
 /** The subagents the Session's latest run started, as the run kept them. */
+const contextTokensSchema = z.record(z.string(), z.number().int().nonnegative());
+
+/** What each program's store held for the Session, as its last run reported it. */
+function contextTokensOf(row: SessionRow): Record<string, number> {
+  if (row.contextTokens === null) return {};
+  try {
+    return contextTokensSchema.parse(JSON.parse(row.contextTokens));
+  } catch {
+    return {};
+  }
+}
+
 export function subagentsOf(row: SessionRow): Subagent[] {
   if (row.runSubagents === null) return [];
   try {
@@ -141,7 +202,7 @@ export function emitSessionUpdated(emit: Emit, row: SessionRow): void {
 export class SessionsService {
   /** Why each Session's last run failed; a restart or the next run clears it. */
   private readonly failures = new Map<string, string>();
-  private readonly removedListeners: ((id: string, row: SessionRow) => Promise<void> | void)[] = [];
+  private readonly removedListeners: ((id: string, row: SessionRow, cleared: string[]) => Promise<void> | void)[] = [];
   /** The model a Session that names none starts on, from the Session defaults' model; Accounts sets it. */
   private defaultModel: (model: ModelId) => ModelId = (model) => model;
 
@@ -153,6 +214,7 @@ export class SessionsService {
     @Inject(SettingsRegistry) registry: SettingsRegistry,
   ) {
     registry.register({ key: SESSION_DEFAULTS_KEY, schema: sessionDefaultsSchema, default: SESSION_DEFAULTS });
+    kinds.useOwners((id) => this.store.db.select().from(sessions).where(eq(sessions.id, id)).get() ?? null);
   }
 
   /** The model the Session defaults name. */
@@ -190,6 +252,7 @@ export class SessionsService {
           prActionThreads: input.prAction?.threads ?? null,
           spawnedBySessionId: input.spawnedBy?.sessionId ?? null,
           spawnCallId: input.spawnedBy?.callId ?? null,
+          sideChatOf: input.sideChatOf ?? null,
         })
         .returning()
         .get(),
@@ -206,26 +269,34 @@ export class SessionsService {
     const filters: (SQL | undefined)[] = [
       query.kind === undefined ? undefined : eq(sessions.kind, query.kind),
       query.q ? sql`instr(lower(${sessions.title}), lower(${query.q})) > 0` : undefined,
+      query.archived === 'true' ? isNotNull(sessions.archivedAt) : isNull(sessions.archivedAt),
       // Kept with a removed Repo: they come back when the operator imports it again.
       sql`(${sessions.repoId} is null or ${sessions.repoId} not in (select ${repos.id} from ${repos} where ${repos.removedAt} is not null))`,
     ];
+    // The archived list is newest archived first; the inbox, last active first.
+    const archived = query.archived === 'true';
+    const time = archived ? sessions.archivedAt : sessions.lastActiveAt;
     const after = afterCursor(query.cursor);
     if (after !== undefined) {
       const [at = '', id = ''] = after.split('|');
-      filters.push(or(lt(sessions.lastActiveAt, at), and(eq(sessions.lastActiveAt, at), lt(sessions.id, id))));
+      filters.push(or(lt(time, at), and(eq(time, at), lt(sessions.id, id))));
     }
     const rows = this.store.db
       .select()
       .from(sessions)
       .where(and(...filters))
-      .orderBy(desc(sessions.lastActiveAt), desc(sessions.id))
+      .orderBy(desc(time), desc(sessions.id))
       .limit(query.limit + 1)
       .all();
     const pulls = this.pullRequestsOf(rows.map((row) => row.id));
+    const queued = this.queuedOf(rows.map((row) => row.id));
+    const links = this.linksOf(rows);
     return toPage(
-      rows.map((row) => this.view(row, pulls.get(row.id))),
+      rows.map((row) =>
+        this.view(row, pulls.get(row.id) ?? [], queued.get(row.id) ?? [], links.get(row.id) ?? noLinks()),
+      ),
       query.limit,
-      (row) => `${row.last_active_at}|${row.id}`,
+      (row) => `${archived ? row.archived_at : row.last_active_at}|${row.id}`,
     );
   }
 
@@ -273,6 +344,19 @@ export class SessionsService {
     });
   }
 
+  /** The tokens `store`'s conversation held for the Session at its last run's last request; null when none reported. */
+  contextOf(row: SessionRow, store: Harness): number | null {
+    return contextTokensOf(row)[store] ?? null;
+  }
+
+  /** Keeps what `store`'s conversation holds now, as the run's last request reported it, for the next handoff's room. */
+  noteContext(id: string, store: Harness, tokens: number): void {
+    const row = this.get(id);
+    const held = contextTokensOf(row);
+    if (held[store] === tokens) return;
+    this.write(id, { contextTokens: JSON.stringify({ ...held, [store]: tokens }) });
+  }
+
   /** Remembers why a Session's run failed, or forgets it with `null`. */
   setFailure(id: string, message: string | null): void {
     if (message === null) this.failures.delete(id);
@@ -280,11 +364,16 @@ export class SessionsService {
   }
 
   /** The Session with its last error and the Sessions it spawned or was spawned by. */
-  view(row: SessionRow, pullRequests: OpenedPullRequest[] = this.pullRequestsFor(row.id)): Session {
+  view(
+    row: SessionRow,
+    pullRequests: OpenedPullRequest[] = this.pullRequestsFor(row.id),
+    queued: QueuedMessage[] = this.queuedFor(row.id),
+    links: SessionLinks = this.linksOf([row]).get(row.id) ?? noLinks(),
+  ): Session {
     return {
-      ...toSession(row, pullRequests),
+      ...toSession(row, pullRequests, queued),
       last_error: this.failures.get(row.id) ?? null,
-      ...this.spawnLinks(row),
+      ...links,
     };
   }
 
@@ -307,6 +396,112 @@ export class SessionsService {
     return this.pullRequestsOf([id]).get(id) ?? [];
   }
 
+  /** The Queued messages of each Session, oldest first; a Session with none has no entry. One read. */
+  queuedOf(ids: string[]): Map<string, QueuedMessage[]> {
+    const rows = this.store.db
+      .select()
+      .from(queuedMessages)
+      .where(inArray(queuedMessages.sessionId, ids))
+      .orderBy(asc(queuedMessages.position), asc(queuedMessages.createdAt))
+      .all();
+    const byId = new Map<string, QueuedMessage[]>();
+    for (const { sessionId, id, text, createdAt } of rows) {
+      byId.set(sessionId, [...(byId.get(sessionId) ?? []), { id, text, created_at: createdAt }]);
+    }
+    return byId;
+  }
+
+  queuedFor(id: string): QueuedMessage[] {
+    return this.queuedOf([id]).get(id) ?? [];
+  }
+
+  /** Adds a Queued message at the end of the Session's queue, or at its front, and sends `session.updated`. */
+  enqueue(id: string, text: string, at: 'end' | 'front' = 'end'): QueuedMessage {
+    return this.store.write((tx, emit) => {
+      const row = tx.select().from(sessions).where(eq(sessions.id, id)).get();
+      if (!row) throw new ApiError(404, ErrorCode.NotFound, 'no such session');
+      const ends = tx
+        .select({ low: min(queuedMessages.position), high: max(queuedMessages.position) })
+        .from(queuedMessages)
+        .where(eq(queuedMessages.sessionId, id))
+        .get();
+      const position = at === 'front' ? (ends?.low ?? 1) - 1 : (ends?.high ?? -1) + 1;
+      const message = { id: crypto.randomUUID(), text, created_at: new Date().toISOString() };
+      tx.insert(queuedMessages)
+        .values({ id: message.id, sessionId: id, text, position, createdAt: message.created_at })
+        .run();
+      emitSessionUpdated(emit, row);
+      return message;
+    });
+  }
+
+  /** Changes a Queued message's text in its place. 404 once it has left the queue. */
+  editQueued(id: string, messageId: string, text: string): QueuedMessage {
+    return this.store.write((tx, emit) => {
+      const changed = tx
+        .update(queuedMessages)
+        .set({ text })
+        .where(and(eq(queuedMessages.sessionId, id), eq(queuedMessages.id, messageId)))
+        .returning()
+        .get();
+      if (!changed) throw new ApiError(404, ErrorCode.NotFound, 'that message is no longer queued');
+      const row = tx.select().from(sessions).where(eq(sessions.id, id)).get();
+      if (row) emitSessionUpdated(emit, row);
+      return { id: changed.id, text: changed.text, created_at: changed.createdAt };
+    });
+  }
+
+  /**
+   * Moves a Queued message before another, or to the end when `beforeId` is null; the queue is numbered again in its
+   * new order. 404 when either has left the queue.
+   */
+  moveQueued(id: string, messageId: string, beforeId: string | null): void {
+    this.store.write((tx, emit) => {
+      const order = tx
+        .select({ id: queuedMessages.id })
+        .from(queuedMessages)
+        .where(eq(queuedMessages.sessionId, id))
+        .orderBy(asc(queuedMessages.position), asc(queuedMessages.createdAt))
+        .all()
+        .map((one) => one.id);
+      if (!order.includes(messageId) || (beforeId !== null && !order.includes(beforeId)))
+        throw new ApiError(404, ErrorCode.NotFound, 'that message is no longer queued');
+      // Before itself is where it is.
+      if (beforeId === messageId) return;
+      const rest = order.filter((one) => one !== messageId);
+      const at = beforeId === null ? rest.length : rest.indexOf(beforeId);
+      rest.splice(at, 0, messageId);
+      for (const [position, one] of rest.entries())
+        tx.update(queuedMessages).set({ position }).where(eq(queuedMessages.id, one)).run();
+      const row = tx.select().from(sessions).where(eq(sessions.id, id)).get();
+      if (row) emitSessionUpdated(emit, row);
+    });
+  }
+
+  /** Takes a Queued message out of the queue; the one taken, or null when it was not there. */
+  dequeue(id: string, messageId: string): QueuedMessage | null {
+    return this.store.write((tx, emit) => {
+      const gone = tx
+        .delete(queuedMessages)
+        .where(and(eq(queuedMessages.sessionId, id), eq(queuedMessages.id, messageId)))
+        .returning()
+        .get();
+      if (!gone) return null;
+      const row = tx.select().from(sessions).where(eq(sessions.id, id)).get();
+      if (row) emitSessionUpdated(emit, row);
+      return { id: gone.id, text: gone.text, created_at: gone.createdAt };
+    });
+  }
+
+  /** Empties the Session's queue. */
+  clearQueue(id: string): void {
+    this.store.write((tx, emit) => {
+      const gone = tx.delete(queuedMessages).where(eq(queuedMessages.sessionId, id)).returning().all();
+      const row = gone.length > 0 ? tx.select().from(sessions).where(eq(sessions.id, id)).get() : undefined;
+      if (row) emitSessionUpdated(emit, row);
+    });
+  }
+
   /** Adds a pull request to the Session's list and sends `session.updated`; one already in the list stays as it is. */
   rememberPullRequest(id: string, pull: OpenedPullRequest): void {
     this.store.write((tx, emit) => {
@@ -319,23 +514,71 @@ export class SessionsService {
     });
   }
 
-  /** The Session that started this one and the Sessions this one started, with where each stands. */
-  private spawnLinks(row: SessionRow): Pick<Session, 'spawned_by' | 'spawned'> {
-    const parent =
-      row.spawnedBySessionId === null
-        ? null
-        : this.store.db.select().from(sessions).where(eq(sessions.id, row.spawnedBySessionId)).get();
+  /** The Side chats of a Session, oldest first. */
+  sideChatsOf(id: string): SessionRow[] {
+    return this.store.db.select().from(sessions).where(eq(sessions.sideChatOf, id)).orderBy(sessions.createdAt).all();
+  }
+
+  /**
+   * For each Session, the Session that spawned it and those it spawned, with where each stands, and its side chats'
+   * Session and its own side chats (docs/specs/side-chats.md); a Session with none has no entry. A fixed number of
+   * reads however many Sessions.
+   */
+  private linksOf(rows: SessionRow[]): Map<string, SessionLinks> {
+    const ids = rows.map((row) => row.id);
+    const parentIds = rows.flatMap((row) => [row.spawnedBySessionId, row.sideChatOf].filter((id) => id !== null));
+    const parents = new Map(
+      this.store.db
+        .select({ id: sessions.id, title: sessions.title })
+        .from(sessions)
+        .where(inArray(sessions.id, parentIds))
+        .all()
+        .map((parent) => [parent.id, parent]),
+    );
     const children = this.store.db
       .select({ row: sessions, repoName: repos.name })
       .from(sessions)
       .leftJoin(repos, eq(repos.id, sessions.repoId))
-      .where(eq(sessions.spawnedBySessionId, row.id))
+      .where(inArray(sessions.spawnedBySessionId, ids))
+      .orderBy(sessions.createdAt)
+      .all();
+    const sideChats = this.store.db
+      .select({
+        id: sessions.id,
+        title: sessions.title,
+        state: sessions.state,
+        runStartedAt: sessions.runStartedAt,
+        sideChatOf: sessions.sideChatOf,
+      })
+      .from(sessions)
+      .where(inArray(sessions.sideChatOf, ids))
       .orderBy(sessions.createdAt)
       .all();
     const pulls = this.pullRequestsOf(children.map(({ row: child }) => child.id));
-    return {
-      spawned_by: parent ? { id: parent.id, title: parent.title } : null,
-      spawned: children.map(({ row: child, repoName }) => ({
+    const links = new Map<string, SessionLinks>();
+    const own = (id: string): SessionLinks => {
+      const found = links.get(id) ?? noLinks();
+      links.set(id, found);
+      return found;
+    };
+    for (const row of rows) {
+      const spawnedBy = row.spawnedBySessionId === null ? undefined : parents.get(row.spawnedBySessionId);
+      if (spawnedBy) own(row.id).spawned_by = spawnedBy;
+      const chatOf = row.sideChatOf === null ? undefined : parents.get(row.sideChatOf);
+      if (chatOf) own(row.id).side_chat_of = chatOf;
+    }
+    for (const chat of sideChats) {
+      if (chat.sideChatOf === null) continue;
+      own(chat.sideChatOf).side_chats.push({
+        id: chat.id,
+        title: chat.title,
+        state: chat.state,
+        used: chat.runStartedAt !== null,
+      });
+    }
+    for (const { row: child, repoName } of children) {
+      if (child.spawnedBySessionId === null) continue;
+      own(child.spawnedBySessionId).spawned.push({
         id: child.id,
         title: child.title,
         call_id: child.spawnCallId,
@@ -344,11 +587,12 @@ export class SessionsService {
         state: child.state,
         run_outcome: child.runOutcome,
         pull_request: toSession(child, pulls.get(child.id) ?? []).pull_request,
-      })),
-    };
+      });
+    }
+    return links;
   }
 
-  /** Model, effort and access mode apply from the Session's next run. */
+  /** Model, effort, Access mode and interaction mode apply from the Session's next run. */
   update(id: string, patch: SessionPatch): SessionRow {
     const row = this.get(id);
     // Every field is checked before any is written.
@@ -362,8 +606,27 @@ export class SessionsService {
         "the session's run is still going; pick another agent's model once it ends",
       );
     }
+    // The program changes between runs only, to one that can carry the Session's agent (relay-shared-accounts).
+    const nextAgent = patch.model === undefined ? (row.agent ?? agentOf(row.model)) : agentOf(patch.model);
+    if (patch.harness !== undefined) {
+      if (this.runs.get(id)) {
+        throw new ApiError(
+          409,
+          ErrorCode.SessionBusy,
+          "the session's run is still going; change the program once it ends",
+        );
+      }
+      if (!harnessesFor(nextAgent).includes(patch.harness)) {
+        throw new ApiError(
+          422,
+          ErrorCode.ValidationFailed,
+          `${AGENT_NAME[patch.harness]} cannot run ${AGENT_NAME[nextAgent]}'s models`,
+        );
+      }
+    }
     const values = {
       ...extraRepos,
+      ...(patch.harness === undefined ? {} : { harness: patch.harness }),
       ...(patch.title === undefined ? {} : { title: patch.title }),
       // The Session moves to the agent the model names from its next run (docs/specs/cross-agent-sessions.md).
       ...(patch.model === undefined
@@ -371,7 +634,10 @@ export class SessionsService {
         : { model: patch.model, ...(row.agent === null ? {} : { agent: agentOf(patch.model) }) }),
       ...(patch.effort === undefined ? {} : { effort: patch.effort }),
       ...(patch.access_mode === undefined ? {} : { accessMode: patch.access_mode }),
+      ...(patch.auto_settle === undefined ? {} : { autoSettle: patch.auto_settle }),
+      ...(patch.interaction_mode === undefined ? {} : { interactionMode: patch.interaction_mode }),
     };
+    if (patch.auto_settle !== undefined) refuseArchived(row, 'changes');
     if (Object.keys(values).length > 0) return this.write(id, values);
     return row;
   }
@@ -415,10 +681,12 @@ export class SessionsService {
     return this.write(id, { state });
   }
 
-  /** Writes the row and sends `session.updated`. */
+  /** Writes the row and sends `session.updated`. A move to a state that needs the operator wakes a snoozed Session. */
   write(id: string, values: Partial<Omit<SessionRow, 'id'>>): SessionRow {
+    const wakes = values.state !== undefined && WAKING_STATES.includes(values.state);
+    const set = wakes ? { ...values, snoozedAt: null, snoozedUntil: null } : values;
     return this.store.write((tx, emit) => {
-      const row = tx.update(sessions).set(values).where(eq(sessions.id, id)).returning().get();
+      const row = tx.update(sessions).set(set).where(eq(sessions.id, id)).returning().get();
       if (!row) throw new ApiError(404, ErrorCode.NotFound, 'no such session');
       emitSessionUpdated(emit, row);
       return row;
@@ -426,20 +694,33 @@ export class SessionsService {
   }
 
   /** Runs after a Session is deleted, for what lives outside the database: browser tabs, processes, the transcript. */
-  onRemoved(listener: (id: string, row: SessionRow) => Promise<void> | void): void {
+  onRemoved(listener: (id: string, row: SessionRow, cleared: string[]) => Promise<void> | void): void {
     this.removedListeners.push(listener);
   }
 
   /** Action Log rows and Approvals lose their `session_id`; the transcript is deleted by a listener. */
-  remove(id: string): void {
+  remove(id: string, options: RemoveOptions = {}): void {
     const row = this.get(id);
     if (this.runs.get(id)) throw new ApiError(409, ErrorCode.SessionBusy, "the session's run is still going");
+    // Its side chats go with it, each as its own delete does (docs/specs/side-chats.md).
+    const sideChats = this.sideChatsOf(id);
+    if (sideChats.some((chat) => this.runs.get(chat.id))) {
+      throw new ApiError(409, ErrorCode.SessionBusy, "a side chat's run is still going");
+    }
+    for (const chat of sideChats) this.remove(chat.id);
+    // The transcripts of conversations `/clear` closed, which go with the Session.
+    const cleared = this.store.db
+      .select({ sdkSessionId: clearedConversations.sdkSessionId })
+      .from(clearedConversations)
+      .where(eq(clearedConversations.sessionId, id))
+      .all()
+      .flatMap((one) => (one.sdkSessionId === null ? [] : [one.sdkSessionId]));
     this.store.write((tx) => tx.delete(sessions).where(eq(sessions.id, id)).run());
     void this.kinds
       .get(row.kind)
-      ?.removed?.(row)
+      ?.removed?.(row, options)
       .catch(() => {});
-    for (const listener of this.removedListeners) void Promise.resolve(listener(id, row)).catch(() => {});
+    for (const listener of this.removedListeners) void Promise.resolve(listener(id, row, cleared)).catch(() => {});
   }
 }
 

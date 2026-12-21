@@ -1,4 +1,6 @@
+import path from 'node:path';
 import { AccessMode } from '@ops-console/shared';
+import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type AgentDaemon, api, converse, gate, startAgentDaemon, until } from './agent-fixtures';
 
@@ -18,6 +20,15 @@ const RETRY =
   /^Your last turn was cut short by an error between the console and Claude\. Continue where you left off\./;
 const RESTART =
   /^The console restarted\. Continue where you left off\. Before you repeat anything that changes state, confirm it did not take effect\./;
+
+/** Stops the daemon, then drops the record of a planned stop, so the next start sees what a crash leaves. */
+async function crash(daemon: AgentDaemon): Promise<void> {
+  running.splice(running.indexOf(daemon), 1);
+  await daemon.stop();
+  const db = new Database(path.join(daemon.dataDir, 'state.db'));
+  db.prepare("DELETE FROM settings WHERE key = 'planned_restart'").run();
+  db.close();
+}
 
 const tray = async (daemon: AgentDaemon) => (await api(daemon).get('/agent-runs')).body.data;
 const stateOf = (daemon: AgentDaemon, id: string, state: string) =>
@@ -175,7 +186,7 @@ describe('carrying on after a console restart', () => {
     await stateOf(again, id, 'idle');
   });
 
-  it('skips a run the operator stopped, and carries on at most 3 times in 5 minutes', async () => {
+  it('skips a run the operator stopped, and carries on after a crash at most 3 times in 5 minutes', async () => {
     let daemon = await start();
     const stopped = daemon.createSession();
     daemon.sdk.script({ wait: gate().promise });
@@ -189,7 +200,7 @@ describe('carrying on after a console restart', () => {
     await stateOf(daemon, cut, 'working');
 
     for (let restart = 1; restart <= 4; restart++) {
-      await running.pop()?.stop();
+      await crash(daemon);
       daemon = await start({ dataDir: daemon.dataDir, scripts: [[{ wait: gate().promise }]] });
       if (restart <= 3) {
         const restarted = daemon;
@@ -200,10 +211,52 @@ describe('carrying on after a console restart', () => {
         );
       }
     }
-    // The fourth restart within 5 minutes leaves the run interrupted.
+    // The fourth crash within 5 minutes leaves the run interrupted.
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(daemon.sdk.calls).toHaveLength(0);
     expect((await api(daemon).get(`/sessions/${cut}`)).body.data.state).toBe('failed');
+  });
+
+  it('carries on after every planned stop, which never counts toward the cap', async () => {
+    let daemon = await start();
+    const id = daemon.createSession();
+    daemon.sdk.script({ wait: gate().promise });
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'long work' });
+    await stateOf(daemon, id, 'working');
+    for (let restart = 1; restart <= 5; restart++) {
+      await running.pop()?.stop();
+      daemon = await start({ dataDir: daemon.dataDir, scripts: [[{ wait: gate().promise }]] });
+      const restarted = daemon;
+      await until(
+        () => restarted.sdk.calls.length,
+        (count) => count === 1,
+        `carry-on ${restart}`,
+      );
+    }
+  });
+
+  it('leaves cut runs interrupted with Carry on runs after a restart off, and never carries on one waiting on the operator', async () => {
+    const first = await start();
+    const asking = first.createSession({ access_mode: AccessMode.Supervised });
+    first.sdk.script({ tool: 'Bash', input: { command: 'pnpm test' } });
+    await api(first).post(`/sessions/${asking}/messages`, { text: 'test' });
+    await stateOf(first, asking, 'waiting_approval');
+    await running.pop()?.stop();
+    const second = await start({ dataDir: first.dataDir });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(second.sdk.calls).toHaveLength(0);
+    expect((await api(second).get(`/sessions/${asking}`)).body.data.state).toBe('failed');
+
+    const working = second.createSession();
+    second.sdk.script({ wait: gate().promise });
+    await api(second).post(`/sessions/${working}/messages`, { text: 'work' });
+    await stateOf(second, working, 'working');
+    await api(second).patch('/settings', { continue_after_restart: false });
+    await running.pop()?.stop();
+    const third = await start({ dataDir: first.dataDir });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(third.sdk.calls).toHaveLength(0);
+    expect((await api(third).get(`/sessions/${working}`)).body.data.state).toBe('failed');
   });
 });
 

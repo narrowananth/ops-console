@@ -2,11 +2,13 @@ import type { SessionProcess } from '@ops-console/shared';
 import { Fragment, type PointerEvent, type ReactNode, useRef, useState } from 'react';
 import { z } from 'zod';
 import { consolePx, consoleWindow } from '../app/ui-store';
+import { ActionIcon } from '../components/ui/action-icon';
 import { Button } from '../components/ui/button';
 import { useNow } from '../components/ui/elapsed';
 import {
   ChevronIcon,
   CloseIcon,
+  GlobeIcon,
   MaximizeIcon,
   PlusIcon,
   RestartIcon,
@@ -16,9 +18,11 @@ import {
   TrashIcon,
 } from '../components/ui/icons';
 import { XtermView } from '../components/ui/xterm-view';
+import { useCommand, useShortcutLabel } from '../keybindings/commands';
 import { useProcessAction, useProcesses, useScripts, useStartProcess } from '../lib/queries';
 import { useStored } from '../lib/remember';
 import { ascending } from '../lib/sort';
+import { useBrowserPanel } from './browser-links';
 import { MenuButton, MenuHeading, MenuItem } from './menu-button';
 import { bySource, isRunning, stateLabel, stateSentence, stateTone } from './processes';
 
@@ -150,6 +154,29 @@ export function TerminalsDock({
       },
     );
   const newTerminal = () => run({ name: 'shell' });
+  // The selected process is the one in focus: these keys move between processes and act on it (t3code terminal.*).
+  const box = useRef<HTMLDivElement>(null);
+  const focusProcess = (id: string) => {
+    setPicked(id);
+    requestAnimationFrame(() =>
+      box.current?.querySelector<HTMLElement>(`[data-process="${CSS.escape(id)}"] .xterm-helper-textarea`)?.focus(),
+    );
+  };
+  const order = groups.flat();
+  const step = (by: 1 | -1) => {
+    if (current === undefined || order.length < 2) return;
+    const at = order.indexOf(current.id);
+    const next = order[(at + by + order.length) % order.length];
+    if (next !== undefined) focusProcess(next);
+  };
+  useCommand('terminal.new', newTerminal);
+  useCommand('terminal.split', current === undefined ? null : () => run({ name: 'shell' }, true));
+  useCommand('terminal.close', current === undefined ? null : () => act.mutate({ id: current.id, action: 'close' }));
+  useCommand('terminal.next', () => step(1));
+  useCommand('terminal.previous', () => step(-1));
+  const newKey = useShortcutLabel('terminal.new');
+  const splitKey = useShortcutLabel('terminal.split');
+  const closeKey = useShortcutLabel('terminal.close');
   const error = start.error?.message ?? act.error?.message ?? null;
   // The menu appears once the folder lists scripts, or when reading them failed and the menu says why, or with folders to pick.
   const hasScripts = scripts.isError || (scripts.data?.scripts.length ?? 0) > 0;
@@ -157,9 +184,16 @@ export function TerminalsDock({
     folder === null ? "This Session's folder" : (folders.find((one) => one.path === folder)?.name ?? folder);
   const running = current !== undefined && isRunning(current);
   const now = useNow(running);
+  // An Action with a previewUrl opens it in the Session's Browser panel.
+  const previewer = useBrowserPanel();
 
   return (
-    <section aria-label="Terminals" style={{ height }} className="@container flex flex-none flex-col bg-bg">
+    <section
+      data-focus-area="terminals"
+      aria-label="Terminals"
+      style={{ height }}
+      className="@container flex flex-none flex-col bg-bg"
+    >
       <HeightHandle
         height={height}
         onHeight={(next) => {
@@ -186,7 +220,7 @@ export function TerminalsDock({
         </span>
         <IconButton
           label="New terminal"
-          title="New terminal: a shell you type commands in"
+          title={keyed('New terminal: a shell you type commands in', newKey)}
           disabled={start.isPending}
           onClick={newTerminal}
         >
@@ -228,24 +262,32 @@ export function TerminalsDock({
                     Could not read the scripts: {scripts.error.message}
                   </p>
                 ) : (
-                  bySource(scripts.data?.scripts ?? []).map(([source, group]) => (
-                    <Fragment key={source}>
-                      <MenuHeading>{source}</MenuHeading>
-                      {group.map((script) => (
-                        <MenuItem
-                          key={script.id}
-                          title={script.command || script.run}
-                          hint={script.run}
-                          onClick={() => {
-                            close();
-                            run({ name: script.name, script: script.id });
-                          }}
-                        >
-                          {script.name}
-                        </MenuItem>
-                      ))}
-                    </Fragment>
-                  ))
+                  <>
+                    {scripts.data?.action_error && (
+                      <p role="alert" className="m-0 px-2.5 py-1.5 text-xs text-warn">
+                        ops-console.json is invalid: {scripts.data.action_error}
+                      </p>
+                    )}
+                    {bySource(scripts.data?.scripts ?? []).map(([source, group]) => (
+                      <Fragment key={source}>
+                        <MenuHeading>{source}</MenuHeading>
+                        {group.map((script) => (
+                          <MenuItem
+                            key={script.id}
+                            title={script.command || script.run}
+                            hint={script.run}
+                            onClick={() => {
+                              close();
+                              run({ name: script.name, script: script.id });
+                            }}
+                          >
+                            {script.icon !== undefined && <ActionIcon icon={script.icon} />}
+                            {script.name}
+                          </MenuItem>
+                        ))}
+                      </Fragment>
+                    ))}
+                  </>
                 )}
               </>
             )}
@@ -253,11 +295,20 @@ export function TerminalsDock({
             <ChevronIcon />
           </MenuButton>
         )}
+        {current?.preview_url && previewer && (
+          <IconButton
+            label="Open preview"
+            title={`Open ${current.preview_url} in the Browser panel`}
+            onClick={() => previewer.open(current.preview_url as string)}
+          >
+            <GlobeIcon />
+          </IconButton>
+        )}
         {current !== undefined && (
           <>
             <IconButton
               label="Split terminal"
-              title="Split: a new shell beside this one"
+              title={keyed('Split: a new shell beside this one', splitKey)}
               disabled={start.isPending}
               onClick={() => run({ name: 'shell' }, true)}
             >
@@ -273,11 +324,12 @@ export function TerminalsDock({
             </IconButton>
             <IconButton
               label="Delete terminal"
-              title={
+              title={keyed(
                 running
                   ? 'Delete this terminal. It is still running: deleting stops it and removes it with its output.'
-                  : 'Delete this terminal and its output'
-              }
+                  : 'Delete this terminal and its output',
+                closeKey,
+              )}
               disabled={act.isPending}
               onClick={() => act.mutate({ id: current.id, action: 'close' })}
             >
@@ -314,13 +366,14 @@ export function TerminalsDock({
           {/* Every process keeps its view, stacked in one box, so a switch shows the screen as it was instead of reading
               the output again. The group on show lays its views side by side. A restart is a new run: its view attaches
               again and reads its output from the start. */}
-          <div className="relative min-w-0 flex-1">
+          <div ref={box} className="relative min-w-0 flex-1">
             {list.map((one) => {
               const slot = shown.indexOf(one.id);
               const on = slot >= 0;
               return (
                 <div
                   key={`${one.id}:${one.started_at}`}
+                  data-process={one.id}
                   onMouseDownCapture={() => setPicked(one.id)}
                   style={
                     on
@@ -370,6 +423,9 @@ export function TerminalsDock({
     </section>
   );
 }
+
+/** A button's tip with its shortcut, when it has one. */
+const keyed = (text: string, key: string | null) => (key ? `${text} (${key})` : text);
 
 /** What a terminal is for, shown while the Session has none, with the one button that makes the first. */
 function NoTerminals({ busy, onNew }: { busy: boolean; onNew: () => void }) {

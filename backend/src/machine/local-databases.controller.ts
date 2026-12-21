@@ -1,9 +1,11 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Post } from '@nestjs/common';
-import { type FoundDatabase, ignoreFoundSchema } from '@ops-console/shared';
+import { type FoundDatabase, ignoreFoundSchema, Scope } from '@ops-console/shared';
 import { parseInput } from '../common/errors';
+import { RequiresScope } from '../remote/route-scope';
 import { LocalDatabasesService } from './local-databases';
 
 /** Databases on this machine that are not Connections yet, shown on Connections under On this machine. */
+@RequiresScope(Scope.Connections)
 @Controller('machine/local-databases')
 export class LocalDatabasesController {
   constructor(@Inject(LocalDatabasesService) private readonly databases: LocalDatabasesService) {}

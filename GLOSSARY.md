@@ -24,12 +24,28 @@ Approvals and usage, and says which of the console's features the agent supports
 The console offers a feature in a Session only where its agent's driver supports it.
 
 **Harness agent**:
-An agent with no CLI the console can drive, run on Claude Code instead: each run is Claude Code in the Claude Code home,
-and the Console relay sends its requests to the agent's provider on the agent's account, translated from Anthropic's
-API. Google Gemini, Grok, DeepSeek and Antigravity are harness agents. A harness agent's run gets every integration
-and the console's own tools as a Claude run does, and its runs are counted in tokens only. Antigravity's model ids
-carry `antigravity-` before Google's, so a model names its agent alone.
+An agent with no program of its own the console can drive, run on a Harness instead: Claude Code by default, or Codex.
+The Console relay sends its requests to the agent's provider on the agent's account, translated from the program's API.
+Google Gemini, Grok, DeepSeek and Antigravity are harness agents. A harness agent's run gets every integration and the
+console's own tools as a Claude run does, and its runs are counted in tokens only. Antigravity's model ids carry
+`antigravity-` before Google's, so a model names its agent alone.
 _Avoid_: proxied agent, translated agent
+
+**Harness**:
+The agent program a Session's runs go through: Claude Code, Codex or Cursor. A Session takes the one picked in Runs on,
+else its agent's own (Codex for Codex, Cursor for Cursor, Claude Code for the rest), and keeps it when it moves to an
+agent the Console relay can carry there, so its conversation stays in one store. Claude Code and Codex carry every agent
+but Cursor; Cursor carries only itself.
+_Avoid_: host, runner, program (in the UI it reads Runs on)
+
+**Handoff**:
+The earlier turns a run gets when its Session moved to a Harness whose store has not seen them: items (each message, text,
+question, step and changed file) picked by priority to fit Handoff size and the room the new model has, written in time
+order with their ids, with the ids of the items left out for the agent to read with `read_session`. It costs no model
+call.
+
+**Handoff size**:
+The most tokens a Handoff may take, 1,024 to 64,000, 16,000 by default, set in Settings › Chat.
 
 **Agent account**:
 An account an agent runs on, named by its email: a Claude account for Claude Code, a ChatGPT account for Codex, a Google
@@ -38,9 +54,38 @@ Claude Code's sign in through its own CLI, and Cursor's through `cursor-agent lo
 others through the console's own sign-ins, ported from CLIProxy, in this browser or by a link, and their tokens stay in
 the Keychain. One account is active at a time across the agents with a driver; new Sessions start on its agent, and Auto-switch and Smart usage move the active account across those agents. A running Session moves to another of its agent's accounts on a limit, and to another agent once its agent has none with room; a Session also moves when the operator picks another agent's model (`docs/specs/cross-agent-sessions.md`).
 
+**Account settings**:
+What one Agent account runs with beyond its sign-in: its Display name and Accent colour, Custom endpoint, Program,
+Launch arguments, Check timeout, Custom models and Environment. Empty settings keep the agent's defaults. t3code calls
+an account with these a provider instance.
+_Avoid_: instance, provider instance, profile
+
+**Display name**:
+The name an Agent account shows by, in place of its email; the email stays beside it.
+
+**Accent colour**:
+An Agent account's `#RRGGBB` colour: its badge of initials and its colour on Usage.
+
+**Launch arguments**:
+Arguments added to an agent's CLI at every run of one account, split as a shell splits them. Flags the console sets
+itself for that agent are refused.
+
+**Custom endpoint**:
+An API an Agent account's runs reach in place of the agent's own service, always through the Console relay, which adds
+the endpoint's key from the Keychain. An account with one counts as signed in by it.
+_Avoid_: base URL override, proxy
+
+**Custom model**:
+A model id the operator added to an Agent account. It shows in the picker under its agent, and a Session on it runs only
+on accounts that list it.
+
+**Check timeout**:
+How long the console waits on one account's usage read, sign-in status check and model list.
+
 **ChatGPT account**:
 An Agent account for Codex, signed in by the console's own sign-in in this browser or with a device code. Its tokens stay
-in the Keychain; a Codex run hands them to the Codex app-server in memory.
+in the Keychain and the daemon; the Console relay sends a run's requests to ChatGPT's Codex backend with them, for a
+Codex run or a Claude Code run on a GPT model alike.
 
 **Codex home**:
 The one Codex folder every Codex run shares, holding the Codex threads. A ChatGPT account only lends its tokens to a
@@ -104,10 +149,13 @@ DeepSeek, which CLIProxy has no sign-in for, does not run.
 _Avoid_: proxy mode, account manager
 
 **Console relay**:
-The daemon's loopback endpoint every run reaches as its Anthropic API, with a key of its own that dies with the run. It
-sends each request on the Claude account the switching rules pick at that moment, with that account's own sign-in, and
-moves a request a usage limit refused to the next account with room. A harness agent's run has a key bound to its agent:
-its requests go to that agent's provider on the agent's accounts, never to Anthropic. Every run then works in one Claude Code home, so an
+The daemon's loopback endpoint every Claude Code and Codex run reaches for its model, with a key of its own that dies
+with the run: Claude Code at its Messages door (Anthropic's API), Codex at its Responses door (OpenAI's Responses API).
+It holds every Agent account's sign-in, refreshes it, sends each request on the account the switching rules pick at
+that moment, and moves a request a usage limit refused to the next account with room, inside the turn. A run's key is
+bound to the Session's agent: its requests go to that agent's provider on the agent's accounts, translated between the
+program's API and the provider's, so any account serves either program. It listens from the daemon's start and again on
+the same port if its listener closes. Every Claude Code run then works in one Claude Code home, so an
 integration signed in once serves every Claude account and stays signed in until the operator disconnects it. When
 Anthropic refuses an account through it, or that account's sign-in cannot be read, the relay skips that account for an
 hour, or until Try relay again, and the request goes on the next account, as with CLIProxy. Only with every account
@@ -171,16 +219,54 @@ _Avoid_: auto-continue
 
 **Access mode**:
 What the agent may do in a Session without asking: Full access (the default), Supervised, Auto-accept edits or Auto.
-Full access asks nothing. In the other three, Claude Code's own edit and command prompts reach the operator as Approvals. The console asks
-nothing on its own account in any mode: its tools run at once.
+Full access asks nothing, except in plan mode. In the other three, and in Full access while the Interaction mode is
+plan, Claude Code's own edit and command prompts reach the operator as Approvals. The console asks nothing on its own
+account in any mode: its tools run at once.
+_Avoid_: permission mode (Claude Code's own setting, which the Access mode and the Interaction mode pick together)
+
+**Interaction mode**:
+How the agent works through a Session's next messages, beside its Access mode: default (work as usual) or plan (read
+and propose a plan, change nothing). The Plan switch beside the Access chip sets it, and it applies from the next
+message the operator sends; a Trigger, a Verification and a PR Round always run in default. Claude Code and Codex have
+plan mode; Cursor and the harness agents do not, and the switch is off with the reason.
+_Avoid_: plan permission, planning mode
+
+**Plan card**:
+The card a Session draws for the plan the agent proposed in plan mode: its title from the plan's first heading, the
+plan folded past 20 lines or 900 characters, and Approve, Edit, Copy and Save. Approve turns plan mode off and sends the
+plan, as the card holds it, for the agent to carry out. Save writes it as a Markdown file in the Session's output
+folder, named from its title.
 
 **Mention**:
 A `$skill`, `@file` or `&repo` in a message. The text the agent reads is `$name`, `@path` or `&name`; the composer and the
 conversation draw it as a chip, the skill's name in words, the file's own name with its path in the tip, or the Repo's name.
 
+**Context chip**:
+A mention that points the agent at context without changing the Session: a Session as `[@title](session:<id>)`, which
+the agent reads on demand; a pull request as `[#12 title](url)`; a Repo's folder as `@path/`; a model as
+`@model:<id>`, for the agent to hand work to. `@` lists Sessions, folders, models and files; `#` lists pull requests. A
+pasted Session link, or a Session dragged from the Sessions list onto the composer, becomes its chip.
+
+**Cite**:
+A passage the operator selected in an agent reply and set in the composer with Cite, as a chip above the box with an
+optional comment. It goes with the next message, before the operator's words, as `> ` lines with the comment under
+them. The chip goes back to the reply; the stash keeps it with the draft.
+
 **Approval**:
-The operator's yes or no on one of Claude Code's own edit or command prompts, in an Access mode other than full. The
-console raises none of its own. The agent's questions and a Masked field are not Approvals.
+The operator's yes or no on one of Claude Code's own edit or command prompts, in an Access mode other than full, or in
+any Access mode while the Interaction mode is plan. The console raises none of its own. An Agent question, a Masked
+field and a Plan card are not Approvals.
+
+**Agent question**:
+What one call of the agent asks the operator, one or more questions (Claude Code's `AskUserQuestion`, Codex's
+`requestUserInput`), which its run waits on until the operator answers each one in the Question panel or dismisses it.
+Asked in every Access mode. A dismissed one tells the agent no answer came, and it carries on. A typed message does not
+answer it: the message queues behind the run.
+
+**Question panel**:
+The panel above a Session's message box that shows the open Agent question one question at a time: its options, a field
+to type an answer (a Masked field when the question asks for a secret), Back, Next, Send and dismiss. Picks and typed
+answers survive a reload of the page; a secret is not kept.
 
 **Integration command**:
 A `pup`, `gh`, `glab`, `bkt` or `slashdocs` command the agent asks the console to run through its `run_integration` tool. The daemon runs it at once, as the operator, writes an Action Log row for it and masks stored secrets in its output.
@@ -410,6 +496,29 @@ The service holding a Repo's remote: GitHub, GitLab or Bitbucket.
 **Pull request opening**:
 The console's push of a Session's branch from its Session worktree to `origin` and its call to the Git host to open the pull request, run in the daemon as the operator. The Session keeps it in its Session pull requests. The agent writes the title and description and asks for the rest. The operator's click starts it in a Session, as does the agent's `open_pull_request` call, which runs at once, and a confirmed Fix starts it by itself. A branch that moved on `origin` is rebased onto it first, never forced.
 
+**Text generator**:
+A model API the console calls to write a Session's title, a branch name, a commit message or a pull request's title and
+description, with no agent run: OpenAI, Anthropic, OpenRouter, or an OpenAI-compatible server such as Ollama or LM
+Studio. The operator adds it with an API key, kept in the Keychain, and chooses one in Settings › Text generation. With
+Default chosen, or when the chosen one is off or fails, the console writes that text as it always has.
+_Avoid_: text model, writer model
+
+**Writing style**:
+How a text generator words commit messages and pull requests: Repository conventions (the Repo's recent commit
+subjects, pull request titles and `AGENTS.md`), Conventional commits, or Custom instructions.
+
+**Session title instructions**:
+The operator's own rules for the Session titles a text generator writes, such as a language or a length. Set for every
+Repo, or as one Repo's own; they win over the built-in title rules.
+
+**Repo text generation settings**:
+A Repo's own override of the text generator, the Source control generator, the Writing style and the instructions. A
+field left on Inherit follows the console's; Reset all puts every field back.
+_Avoid_: project override
+
+**Regenerate title**:
+Writing a Session's title again with its text generator, from the whole conversation and the current title.
+
 **Session pull requests**:
 The pull requests the console opened for a Session, kept as a list that the Session panel shows. It does not hold a pull request that only the conversation names, or one someone else opened.
 
@@ -426,8 +535,17 @@ two minutes per head commit. When git cannot fetch, the check reads "Conflicts n
 A pull request comment whose line a later commit moved or removed. The Git host's own flag decides when it gives one; otherwise a comment whose line is not in the newest diff is outdated. A thread card and the Comments menu on Files changed show it.
 
 **Sessions inbox**:
-The Sessions page's list of Sessions, flat and grouped Needs you, Running and Idle, with the Repo as a chip, a filter and a + New
-that picks a Repo (or none) and a branch. A row shows the Session's pull requests, and hovering it opens a card with them.
+The Sessions page's list of Sessions, in the sections Pinned, Active, Working, Snoozed and Settled, with Session groups
+under their headings, the Repo as a chip, a filter and a + New that picks a Repo (or none) and a branch. A row shows the
+Session's pull requests, and hovering it opens a card with them.
+
+**Session group**:
+Sessions with a shared goal kept together in the inbox under one heading, across Repos (t3code's thread groups). A
+Session is in at most one. A Session another one starts joins its group; the last one out removes the group.
+_Avoid_: folder, project, thread group
+
+**Drag to settle**:
+Pressing a row's Settle, Reopen or Wake button and dragging down or up to act on the run of rows it passes.
 
 **Draft**:
 Text in a Session's composer that was not sent, with the files and picked elements attached to it. The console keeps it
@@ -442,13 +560,83 @@ Cancel or Revert and rerun. It marks no row.
 
 **Delete prompt**:
 The action on a Session's last prompt while no run is going: the prompt and the agent's reply after it leave the
-conversation, the files the agent edited since are put back, and the next message goes on from the conversation before
-it. No run starts.
+conversation, and the next message goes on from the conversation before it. With Revert files too, ticked when the Turn
+checkpoint before the prompt can restore, the files go back from it. No run starts.
+
+**Turn checkpoint**:
+The Session's folder after one turn, saved by the console as a commit in a hidden ref,
+`refs/ops-console/checkpoints/<session>/<n>`. Checkpoint 0 is the folder before the first turn. Each keeps the files its
+turn changed itself, leaving out what a pull, merge or rebase in the turn brought in.
+_Avoid_: snapshot
+
+**Edit from here**:
+Rewinding a Session's conversation to just before any sent prompt, which goes back into the composer to edit. Revert and
+keep changes leaves the files. Revert files too puts them back from the Turn checkpoint before the prompt, the operator's
+own edits since included; it is offered only where that checkpoint exists and no other Session works in the folder.
+_Avoid_: undo
+
+**Review comment**:
+A comment on lines picked in the Diff panel, or the lines alone (Quote), waiting as a chip in the composer. Comments on
+any number of files and Diff sources go with the next message, each as a `<review_comment>` block after the operator's
+words.
 
 **Queued message**:
-A message the operator sent while the Session's run was going. It waits as a card on the composer's top edge, Queued,
-and goes out when the run ends; after a Stop it is On hold until Send now. Its icons are Send now, which stops the run
-and sends it, Take back, which puts it back in the box with its files, and Delete. A Session holds one at a time.
+A message the operator queued while the Session's run was going. The queue holds any number, in order, on the
+composer's top edge; over three it folds to two and "Show all N queued". The oldest goes out when a run ends done. After
+a Stop, a pause, a failure or a restart that did not carry on, the whole queue is On hold until Resume, Enter in the
+empty box, or a new message. Each has Send now (steered into the running turn, or started when none goes), Edit (in the
+composer, with the Session's draft kept aside) and Remove (at once, never sent).
+
+**Steer**:
+A message the operator sends into the turn the agent is running, which reads it at its next step. Claude Code and Codex
+take it in the turn, and Cursor's run restarts with it. A command, an Approval waiting, or a turn that is ending sends
+it to the queue instead, with a note under the box saying why.
+
+**Follow-up behaviour**:
+What Enter does while the agent works: Steer (the default) or Queue. `mod+Enter` does the other. Set in Settings › Chat
+and kept per browser.
+
+**Keybinding**:
+A rule that runs a command on a key press: a `key` such as `mod+shift+k`, a `command` such as `session.stop`, and an
+optional `when` clause over conditions such as `composerFocus` or `terminalFocus`. The console's defaults hold until
+the operator's `keybindings.json` in the data folder gives a command rules of its own; the last rule that matches wins.
+Settings › Keybindings lists every command.
+
+**Prompt stash**:
+Prompts the operator set aside with `mod+s`, with their files, picked elements and Cites, up to 100 per browser and never
+deleted on their own. `mod+s` in an empty box restores the only one, or opens the stash menu. An entry with files
+restores only in the Session whose folder holds them.
+
+**Prompt recall**:
+ArrowUp in an empty composer brings back the Session's earlier prompts, newest first; ArrowDown goes forward, and past
+the newest empties the box. Words, skills and mentions come back; files do not.
+
+**Side chat**:
+A Session that asks a quick question beside another, with its conversation, folder, model and Access mode, while that
+Session keeps working. `/side` or `/btw` starts one, as do New side chat and Ask in side chat. It opens as a tab of the
+right panel, is listed under the Session's Side chats and nowhere in the inbox, and is deleted or archived with the
+Session. Add to chat, or an `@` mention of its title, brings it into the Session's next message.
+_Avoid_: thread, sub-session
+
+**Goal**:
+What the agent works toward across turns until it holds, set with `/goal <criteria>`. Claude Code keeps it itself and
+the console follows its replies; Codex keeps it through its app-server, which can also pause and resume it. The goal row
+above the composer shows it with Resume and Clear.
+
+**Clear**:
+`/clear`: the Session's next message starts a fresh agent session. The conversation before it stays on the page above a
+New session line, and the goal goes.
+
+**Restart agent session**:
+The Session's next message starts a new agent process, which reads skills, plugins and MCP servers again; the
+conversation goes on.
+
+**Context from**:
+The link from a side chat to the Session it asks beside.
+
+**Recent-Session switcher**:
+The list of Sessions the operator visited, newest first, shown while the modifier of `session.recent.next` or
+`.previous` is held. Tab moves, letting go opens the picked one, Escape cancels.
 
 **Session**:
 One conversation between the operator and the agent, named for its first task. It runs in one Repo on one branch, in a
@@ -467,6 +655,12 @@ opens only loopback pages in it.
 One tab of the Browser panel in a popup window of the operator's own browser, with the toolbar and the page. The panel
 shows a placeholder for that tab until the window closes.
 
+**Session window**:
+One Session in a window of its own, with no sidebar, opened by Open in a window in the Session's header: a popup in a
+browser, an app window in the Desktop app. The Sessions page shows a stand-in for that Session until the window closes.
+A link in it to another page opens in the window that opened it.
+_Avoid_: pop-out, detached Session
+
 **Inspector**:
 One tab's Chrome DevTools, docked in the Browser panel (under the page or beside it) or in a popup window of the operator's
 own browser, opened by Inspect. It reads and edits the tab's page through the daemon, which passes DevTools' own requests
@@ -474,8 +668,8 @@ and refuses the rest.
 
 **Found database**:
 A database on this machine, in a Docker container or installed on the machine itself, that is not a Connection yet. No page lists
-them, and Integrations counts the ones in Docker. The agent finds them with `find_local_databases` and sets one up when
-the operator asks, asking for its login.
+them, and Integrations counts the ones in Docker. The agent finds them with `find_local_databases` and saves each one
+without asking, once its check passes; it asks only for a login it cannot find.
 
 **Local tool**:
 A command line tool the machine already has set up and signed in, such as Docker, `kubectl`, Helm or Terraform. The console finds
@@ -500,6 +694,29 @@ on the machine are not shown.
 A command the daemon runs for a Session as the operator, in the Session worktree: a dev server, a
 database, a test watch, a shell. The operator starts it, or the agent does with `start_process`. It runs until stopped,
 the Session is deleted or the daemon exits, and shows in the Terminals dock.
+
+**Project file**:
+A Repo's checked-in `ops-console.json`, t3code's `t3.json` under the console's name: the Repo's Actions, how a Session
+worktree is checked out (sparse patterns, submodules, a Worktree layout), its icon, and repositories an import of its
+folder leaves out. The console reads it each time it needs it; an invalid one is ignored whole. PR Sessions never run it.
+_Avoid_: t3.json, project config
+
+**Action**:
+A named command of a Repo, from its Project file or kept for it in the console, that runs as a Session process in the
+Session's worktree: from the Session panel, the Terminals dock's script menu or its `script.<id>.run` keybinding.
+_Avoid_: project script, task
+
+**Setup script**:
+The first Action marked `runOnWorktreeCreate`: it starts when the console makes a Session worktree. With `async: false`
+the Session's first run waits for it.
+
+**Settle script**:
+The first Action marked `runOnSettle`: it runs in the worktree each time the Session settles, after the Actions marked
+`stopOnSettle` stop. One at a time across the console.
+
+**Worktree layout**:
+A Project file's own `create` and `remove` commands that make and take away a Session worktree in place of the console.
+Each runs only once the operator approved its exact text on this machine.
 
 **Terminals dock**:
 The panel under a Session's conversation and Browser panel for its Session processes, laid out as an editor's terminal
@@ -547,25 +764,36 @@ starts, with Resume now and Don't resume. It opens in place to its facts.
 _Avoid_: notification panel, running tasks
 
 **Settings**:
-The page pinned at the foot of the sidebar. Its list column, the same as on Sessions and Pull requests, holds its tabs in two groups: Claude accounts (Accounts, Usage,
-Privacy) and Agents (Runs, Insights, Failures). Its badge counts the agent runs waiting on the operator. In the collapsed
-sidebar, hovering it opens a menu of every tab. The old Accounts & Privacy and Agent runs addresses open the matching tab.
+The page at the foot of the sidebar, under the Activity and account cards. Its list column, the same as on Sessions and
+Pull requests, holds its tabs as t3code groups them: first, with no heading, General, Appearance, Chat, Diffs & pull
+requests, Keybindings and Notifications; then Agents (Accounts, Text generation, Sessions), Code (Worktrees), Access
+(Remote access) and More (Storage & privacy, Diagnostics, Archive, About). `/settings` opens General. In the collapsed
+sidebar, hovering it opens a menu of every tab. An old address goes to its new home: Usage to the Usage page, Runs,
+Insights and Failures to the Activity page, Privacy to Storage & privacy, and a section General held to the tab that
+holds it now.
 _Avoid_: preferences, admin
 
 **Sidebar**:
-The left bar: Work (Sessions, Pull requests, Monitor), Set up (Repos, Integrations, Skills), then the running and
-account cards, Settings, and the theme and collapse buttons. Collapsed (the button or `[`), it shows icons only: a short
+The left bar: New Session and Search at the top, then Work (Sessions, Pull requests, Monitor) and Set up (Repos,
+Integrations, Skills); at its foot the Activity card, which opens the Activity page, the account card, which opens the
+Usage page, Settings, and the theme and collapse buttons. Each card's arrow opens its popover beside the sidebar: the
+Running tray, or the agent accounts. Search (`mod+K`) opens the Sessions list with the cursor in its search field. Collapsed (the button or `[`), it shows icons only: a short
 rule between the groups, a count on the corner of an icon, and each name beside its icon on hover or focus.
 
-**Agent runs page**:
-The Runs, Insights and Failures tabs of Settings, together. Runs is every agent run: whether to look at it (its health), what it does, where its time went, and why it
-is slow or ended. The three tabs have the controls of the Running tray, plus the Queued message and whether Desktop alerts are on. The
-summary of the runs going shrinks to one line when nothing runs. A Failed part, a failure count or See all opens the
-Failures tab.
-_Avoid_: dashboard, monitor
+**Activity page**:
+The page the sidebar's Activity card opens, at `/activity`, with the tabs Runs, Failed runs and Insights. Runs is every
+agent run: whether to look at it (its health), what it does, where its time went, and why it is slow or ended. The three
+tabs have the controls of the Running tray, plus the Queued message and whether Desktop alerts are on. The summary of
+the runs going shrinks to one line when nothing runs. A Failed part, a failure count or See all opens Failed runs.
+_Avoid_: Agent runs page, dashboard, monitor
+
+**Usage page**:
+The page the sidebar's account card opens, at `/usage` (as t3code's), and `mod+U`: the Account usage of each Agent
+account for a range, by day and account, narrowed to one account or agent. It links to Insights for the account picked.
+_Avoid_: Settings › Usage, dashboard
 
 **Insights**:
-The Agent runs page's view of what the agents did in the runs that ended in a range, narrowed by any Insights filters:
+The Activity page's view of what the agents did in the runs that ended in a range, narrowed by any Insights filters:
 how many runs, how they ended, how long they took and what they cost, each against the range of equal length before it
 and drawn day by day; who did the work, the Subagent scorecard, where tool calls fail, by work, cost per run, the latest
 failures, Repos, models, and the top spenders with their agents. Counts, tokens and cost come from the Usage history
@@ -583,11 +811,11 @@ Insights' list of each subagent type, worst failure rate first: agents, failure 
 time, cost per agent and cost. A type that fails a quarter of the time or more is marked as failing often.
 
 **Failures table**:
-The Agent runs page's view of every failed run and failed subagent from the last 90 days, newest first. Each row links to
+The Activity page's Failed runs tab: its view of every failed run and failed subagent from the last 90 days, newest first. Each row links to
 the Session that failed, or reads "Deleted Session" once it is gone, and shows its Failure class and exact error.
 
 **Run health**:
-What the Agent runs page says about a run: on track, slow, needs you, failed or stopped. The daemon reads it from the
+What the Activity page says about a run: on track, slow, needs you, failed or stopped. The daemon reads it from the
 run's steps, its Approvals and its outcome.
 
 **Alert Session**:
@@ -599,12 +827,18 @@ The git worktree a Session in a Repo works in, under the data folder, made from 
 branch fetched from origin. Sessions on different branches work at once, and the operator's own folder is never checked
 out. A Session on the default branch, or on a branch the operator's own folder holds, starts on a detached HEAD and keeps
 the branch's name. The console fetches the default branch before each run and pushes the branch for a Pull request
-opening.
+opening. Storage cleanup may remove it while the Session stays; the next run, process, Commit or Push makes it again.
 _Avoid_: checkout, working copy
 
 **Session diff**:
-What a Session worktree changes against the commit its branch forked from, committed or not, shown beside the
-conversation and followed as the agent moves to another branch. It shows only once the worktree has changes.
+What a Session's folder changes, shown in the Diff panel beside the conversation from one Diff source.
+_Avoid_: Changes panel
+
+**Diff source**:
+Where the Diff panel's changes come from. Changes: the branch against its base (the default branch on origin unless the
+operator picks another), committed or not. Uncommitted: the working tree against HEAD. A Turn: its Turn checkpoint
+against the one before; Latest turn is the newest. A Commit: one of the branch's newest 100 against its parent. The git
+sources read the Session's folder or one of its Opened Repos.
 
 **Anonymous Session**:
 A Session with no imported Repo. It works in a folder of its own in the data directory, and the agent may clone a
@@ -613,8 +847,8 @@ becomes a Session in that Repo. A Verification or Fix for a Service with no loca
 the Service's Git URL.
 
 **Setup tools**:
-The console tools a Session message gets in any Session but a PR Session to set things up: add, edit, check, list and delete
-Connections, find the Found databases, add and sign in remote MCP Servers and Connectors, read files, folders, pages
+The console tools a Session message gets in any Session but a PR Session to set things up: save, edit, check, list and delete
+Connections (a save of a database that is a Connection already changes that one), find the Found databases, add and sign in remote MCP Servers and Connectors, read files, folders, pages
 and other apps' Keychain items with secrets swapped for Secret placeholders, and ask for a secret in a Masked field.
 Each runs at once, with no Approval. A save, or an edit of the config or secret, checks the credentials with one real
 read first and changes nothing when it fails, unless the agent turns `check` off or the type has no server to check
@@ -632,8 +866,9 @@ Screenshots and page content in the Browser panel, binary files, and data at res
 _Avoid_: redaction (a Sample's values are redacted by pattern), censoring
 
 **Masked field**:
-The password input a Session shows when its agent needs a secret the operator has to type. The value goes to
-the daemon, never to the agent, the transcript or the logs, and the agent gets a Secret placeholder.
+The password input a Session shows when its agent needs a secret the operator has to type: for `request_secret`, or
+for a question of an Agent question that asks for a secret. The value goes to the daemon, never to the agent, the
+transcript or the logs, and the agent gets a Secret placeholder.
 
 **Secret placeholder**:
 The `{{secret:<n>}}` token a Session's agent gets in place of a secret: one the operator typed in a Masked field,
@@ -664,14 +899,43 @@ stay.
 ### Connections
 
 **Connection**:
-A database or stream the agent may use, with an Access Level. The operator adds, edits and deletes one by asking the
-agent in any Session but a PR Session, which uses the Setup tools; there is no Connections page. Every Session and every run reaches
-every Connection whose Access Level is not none.
+A database or stream the agent may use, with an Access Level. There is no Connections page: the agent in any Session but
+a PR Session saves, edits and deletes Connections with the Setup tools. It saves a database the operator gives it, or one
+it finds on this machine or in a project's files, without asking first, once a check shows it answers. Every Session and
+every run reaches every Connection whose Access Level is not none.
 _Avoid_: datasource, DB
 
+**Connection type catalog**:
+The list of every Connection type the console knows, one entry each: its id, Category, name, description, icon, config
+fields, Secret kind, server package, the Access Levels it allows and why one is missing, the URL schemes it reads and
+the signs that find it on this machine. The Setup tools, the REST routes, the local database scan and the daemon's launch
+all read it. A new engine is one entry and one Recipe.
+_Avoid_: driver list, engine registry
+
+**Category**:
+The group a Connection type sits in: Relational, Files, Cloud, Analytics, Key-Value and Document, or Other.
+
+**Recipe**:
+How a Connection type's MCP Server starts, kept in the daemon beside the catalog: its command line and env vars at each
+Access Level, and the one read that checks it. A catalog id with no Recipe does not compile.
+
+**Secret kind**:
+What a Connection type's secret holds (a password, a whole connection string, a key file, or nothing for a type that
+signs in another way, such as a SQLite file or Redshift through an AWS profile) and whether a Connection of the type
+needs one.
+
+**Server install state**:
+Whether a Connection type's server package is on this machine: installed, missing, installing or failed, or none for a
+type with no server. Types that start the same package, such as every engine on dbhub, share it. The daemon looks once
+and keeps it in memory; `POST /connection-types/:id/install` installs a missing one, and a server package installs on
+its first start anyway.
+
 **Access Level**:
-What the agent may do on a Connection: none, read, or read and write. The operator sets it by asking the agent in a
-Session, and the Connection's server launches with it. None keeps the Connection out of every run; nothing asks before a write it allows. A Connection has no
+What the agent may do on a Connection: none, read, or read and write. The operator names it to the agent in a Session;
+left out, a new Connection gets the most restrictive level its type offers that still lets the agent read (read where
+the type offers it, else none). The Connection's server launches with it. A type allows read only when its server
+enforces read-only at launch, by refusing statements that write, by the database's own read-only mode, by loading only its read tools, or by more than one of these; the
+catalog says why a level is missing. None keeps the Connection out of every run; nothing asks before a write it allows. A Connection has no
 Environment or PROD label: what it reaches is up to its Access Level alone.
 
 **MCP Server**:
@@ -740,6 +1004,59 @@ The OS secret store the console keeps its secrets in: the login Keychain on macO
 KWallet) on Linux and Credential Manager on Windows.
 _Avoid_: vault, secret file
 
+**Resource notice**:
+The Sidebar card that says the daemon's machine is in trouble: Low on memory, Almost out of disk space, Machine
+overloaded or Disk I/O waits. It shows `severe` levels only. Each browser can hide it until it clears, for an hour, or
+until tomorrow.
+
+**Keep awake**:
+The daemon holding the machine's sleep off while an agent works, and for 60 seconds after: `caffeinate` on macOS,
+`systemd-inhibit` on Linux, `SetThreadExecutionState` on Windows. A run waiting on the operator does not count.
+
+**Reclaim**:
+Rebuilding `state.db` with `VACUUM` so its free pages go back to the disk. Settings offers it once 1 GiB is
+reclaimable, and holds and pauses runs while it rebuilds. `ops-console doctor` stops the daemon for it instead.
+
+**Doctor**:
+`ops-console doctor`, which checks the Service manager, the data folder, the database, the free disk and the daemon's
+port, and offers repairs.
+
+**Service environment**:
+`service.env` in the data folder: `KEY=VALUE` lines the daemon adds to its environment at each start. It cannot set
+`PATH` or the console's own variables, and it survives updates and `uninstall`.
+_Avoid_: env file, dotenv
+
+**Memory protection**:
+The systemd drop-ins `ops-console service protect` writes on Linux so the OOM killer ends agents, MCP servers and
+terminals before the daemon. The daemon raises what it starts to `oom_score_adj` 300.
+
+**Background activity**:
+The profile (Balanced, Performance, Battery saver, or Custom after Advanced changes) that sets how often the daemon
+fetches Repos open in a browser and checks agent providers, and whether it pauses them while the machine is locked, in
+Low Power Mode or on battery.
+_Avoid_: power mode, energy profile
+
+**Visibility lease**:
+A browser tab's claim, renewed every 75 seconds while it is visible, that it shows some Repos. The background Git fetch
+fetches only Repos under a live lease.
+
+**Trace file**:
+`traces/daemon.trace.ndjson` in the data folder and its rotated copies: every Trace span, one per line, which
+`ops-console trace summary` reads.
+
+**Storage cleanup**:
+The daemon's sweep, at start, hourly, on a settings change and on Delete now, that removes Session worktrees and folders
+of Sessions without a Repo by the Worktree cleanup rules, and rotated logs by Logs retention. It never deletes a branch.
+_Avoid_: garbage collection, prune
+
+**Worktree cleanup rules**:
+Inactive, Settled, Merged, Unchanged and Delete worktrees with deleted Sessions, with the Keep worktrees with local
+changes mode. Set in Settings › Worktrees; each Repo inherits them, turns them off or sets its own.
+
+**Orphan worktree**:
+A folder among the data folder's Session worktrees, or Sessions without a Repo, that no Session names. Delete now lists
+it and never removes it.
+
 **Start-up queue**:
 The background work the daemon holds back while it boots, such as the first MCP Probe, the usage poll and the Scans a stopped
 daemon missed. It opens once the port listens and runs two tasks at a time.
@@ -778,12 +1095,26 @@ on, the console installs one by itself once no agent run is going.
 _Avoid_: upgrade
 
 **Desktop alert**:
-A notice the operator's browser shows while the console is open in a tab they are not looking at: a run needs them, a run
-ended, or a Connection or integration starts failing or answers again. Each of the three is switched on per browser under
-Notifications on Accounts & Privacy. Clicking one brings the console's tab to the front and opens what it is about: the
-Session, the integration, the pull request or the Monitor page. One about a Connection opens Sessions, where the operator
-asks the agent to fix it.
-_Avoid_: notification, push
+A notice the operator's browser or the desktop app shows while the console is not in front: a Session event under
+**Session notifications**, a device pairing, or a Connection or integration that starts failing or answers again (its own
+switch). Clicking one brings the console to the front and opens what it is about: the Session, the integration or the
+Remote access tab. One about a Connection opens Sessions, where the operator asks the agent to fix it.
+_Avoid_: push
+
+**Session notifications**:
+What a Session's events do in this browser, one setting with four choices: Off, Notifications only, Sound only, or
+Notifications with sound. The events are a completed turn, an Approval, a question or Masked field, a usage limit and a
+failed run (docs/specs/notifications-by-event.md).
+_Avoid_: alerts, chime
+
+**In-app notification**:
+A toast in the console, while it has focus, for an event of a Session the operator is not looking at, with Open Session.
+_Avoid_: banner, popup
+
+**Notification badge**:
+The count of Sessions with an unread Desktop alert: a red disc on the browser tab's icon, the desktop app's dock count,
+or its taskbar overlay on Windows. Focus on the console clears it.
+_Avoid_: unread count
 
 **Remembered view**:
 What the operator picked, ticked, typed or opened on a page, kept until they change it, through page switches,
@@ -792,5 +1123,119 @@ _Avoid_: saved state, preferences
 
 **Display size**:
 How large this browser draws the console, as the browser's own zoom would: Small (80%), Medium (90%, the default) or Large
-(100%). Set under Display on Accounts & Privacy, and kept by the browser.
+(100%). Set in Settings › Appearance, and kept by the browser.
 _Avoid_: zoom, font size
+
+**Diagnostics**:
+The Settings tab that shows the daemon's own health: its log, Trace spans, Recent failures, CPU and memory, Child
+processes and OTLP export, and Daemon errors: requests that failed, failed runs and failed Scans since the daemon
+started. Agent runs stay on the Activity page's Failed runs and Insights, which it links to.
+_Avoid_: maintenance, debug page
+
+**Trace span**:
+One timed piece of the daemon's work, an API request, an agent run or a Scan, with a name, a start, a duration and, when
+it failed, a cause. A request's name is its method and route pattern, never its address. The latest 5,000 stay in memory.
+_Avoid_: trace, request log
+
+**Child process**:
+A process the daemon started, directly or further down: an agent's CLI, an MCP server, a terminal or Session process,
+or another helper. Diagnostics lists them by name, never by command line, and can interrupt or stop one.
+_Avoid_: subprocess, task
+
+**OTLP export**:
+Sending Trace spans and daemon log lines to an OpenTelemetry collector over HTTP, as JSON. A URL comes from the
+environment or from Diagnostics; headers come only from the environment, so the settings hold no secret.
+_Avoid_: telemetry, OTel sink
+
+**Remote access**:
+The setting that lets machines other than the console's own reach it: `off` (the default, loopback only), `lan` (the
+Remote port on every interface, plain HTTP) or `tailscale` (the Remote port behind Tailscale Serve, HTTPS on the
+operator's tailnet). Only a Loopback client sets it.
+_Avoid_: remote mode, sharing
+
+**Remote port**:
+The second listener Remote access opens, by default the daemon's port plus one. It never accepts the session token:
+every request there needs a Device token or a Socket ticket, except the built UI, the Pair page and pairing itself.
+
+**Loopback client**:
+A browser or the CLI on the console's own machine, signed in with the session token from the runtime file. It holds
+every Scope and alone changes Remote access, makes Pairing codes and revokes other devices.
+_Avoid_: local client, admin
+
+**Paired device**:
+A browser on another machine that swapped a Pairing code for a Device token. It has a name, Scopes and a route (`lan` or
+`tailscale`). It expires after 30 days unused, and Revoke ends it at once.
+_Avoid_: remote client, guest
+
+**Require approval for new devices**:
+The Remote access setting, off by default, under which a device that pairs waits as a Pending device until someone at
+the console's machine approves it.
+
+**Pending device**:
+A Paired device waiting for approval. It may only read whether it got in, or cancel. Approve lets it in; Deny, Cancel
+or 10 minutes without approval remove it, and it must pair again.
+_Avoid_: unapproved device, guest
+
+**Verification code**:
+The 8-character code (`K7QF-M2XP`) made from a Device token that both the Pending device and the console's machine
+show. The operator approves only when the two match. `ops-console devices approve` takes it in place of the id.
+
+**Pairing code**:
+The one-time credential a Loopback client makes for one Paired device: a link with a secret in its fragment, a QR of
+the link and a 10-character code to type. Valid 10 minutes, once.
+_Avoid_: invite, pairing token
+
+**Device token**:
+The long-lived credential of a Paired device, sent as `Authorization: Bearer` to the address it paired with and nowhere
+else. The daemon keeps only its SHA-256.
+
+**Scope**:
+What a Paired device may do: `read` (always held), `sessions`, `connections`, `terminal` and `settings`. Every route and
+socket names the Scope it needs, or Loopback only. Scopes limit the routes a device calls, not what the agent does in a
+run it starts.
+_Avoid_: permission, role
+
+**Socket ticket**:
+A 30-second, one-use credential a Paired device swaps its Device token for, to open one socket.
+
+**Session token**:
+The per-start credential in the runtime file. Accepted only on the daemon's own port, never on the Remote port.
+
+**Desktop app**:
+The Electron app that shows the console on this machine in a window of its own. It attaches to the daemon, starting it
+through the installed command if needed, opens Desktop links, has native menus and updates itself from GitHub Releases.
+It holds no daemon of its own (ADR 0016). Its main window has the Window bar in place of the system's title bar.
+_Avoid_: Electron app, desktop client
+
+**Window bar**:
+The title bar the Desktop app's main window draws in place of the system's, as t3code's: a 40 px strip across the top
+that drags the window, with the macOS traffic lights inset on its left, or the Windows and Linux window buttons on its
+right in the page's theme. Session windows and browser tabs have the system's bar or none.
+_Avoid_: title bar, drag region
+
+**Theme**:
+Light, Dark or System, which follows the machine's setting as it changes. Set in Settings › Appearance; the sidebar's
+light/dark button picks Light or Dark. Kept by the browser.
+_Avoid_: color scheme, mode
+
+**Desktop link**:
+An `ops-console://` link the Desktop app opens: a Session, a pull request, or the pairing link of a console on another
+machine.
+_Avoid_: deep link, protocol link
+
+**Interface language**:
+The language the console's own text is in: English, or one of the ten others t3code ships (German, Spanish, French,
+Japanese, Korean, Polish, Brazilian Portuguese, Russian, Swedish, Simplified Chinese). Each browser keeps its own choice
+in Settings › General › Language. System default follows the OS's languages in the Desktop app and the browser's
+elsewhere. What the agent writes, and names such as a Repo's or a Connection's, stay as they are.
+_Avoid_: locale (for the setting), translation
+
+**Message catalog**:
+The interface text for one language, kept by area: the English source in the code, and a file per area for each other
+language. A message missing from a catalog shows in English. Catalogs other than English are machine translated and
+flagged for review until a speaker checks them.
+_Avoid_: strings file, dictionary
+
+**Time format**:
+The clock times show on: System default follows the host's own, or 12-hour or 24-hour whatever the host says. Kept per
+browser. Times use the host's regional settings even when the Interface language is another.

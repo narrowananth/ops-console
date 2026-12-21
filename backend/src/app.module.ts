@@ -1,7 +1,8 @@
 import { type DynamicModule, Module } from '@nestjs/common';
-import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ActionLogService } from './action-log/action-log.service';
 import { AuthModule } from './auth/auth.module';
+import { ScopeGuard } from './auth/scope.guard';
 import { ClaudeCliModule } from './claude-cli/claude-cli.module';
 import { DAEMON_ADDRESS, type DaemonAddress } from './common/daemon-address';
 import { DaemonStop, DaemonStopController } from './common/daemon-stop';
@@ -13,10 +14,13 @@ import { SESSION, type Session } from './common/session';
 import { StartupQueue } from './common/startup-queue';
 import { WsHub } from './common/ws-hub';
 import { STORE, type Store } from './db/store';
+import { DiagnosticsModule, type DiagnosticsParts } from './diagnostics/diagnostics.module';
 import type { KeychainHandoverTracker } from './keychain/handover-state';
 import type { Keychain } from './keychain/keychain';
 import { KeychainModule } from './keychain/keychain.module';
 import type { KeychainWaitTracker } from './keychain/keychain-wait';
+import { RemoteModule } from './remote/remote.module';
+import type { Tailscale } from './remote/tailscale';
 import { SchedulerModule } from './scheduler/scheduler.module';
 import { MaskSecretsInterceptor } from './secrets/mask-secrets.interceptor';
 import { SettingsModule } from './settings/settings.module';
@@ -32,6 +36,11 @@ export type AppParts = {
   keychainWait: KeychainWaitTracker;
   keychainHandover: KeychainHandoverTracker;
   claudeBin: string;
+  tailscale: Tailscale;
+  /** `OPS_CONSOLE_LAN` from `service.env`; null when unset. */
+  lan: boolean | null;
+  /** The daemon's kept log lines and Trace spans, and the OTLP variables it started with. */
+  diagnostics: DiagnosticsParts;
   /** Feature modules; each later spec adds its own. */
   modules: DynamicModule[];
 };
@@ -43,8 +52,10 @@ export class AppModule {
       module: AppModule,
       global: true,
       imports: [
+        RemoteModule.forRoot(parts.tailscale, parts.lan),
         AuthModule,
         SettingsModule,
+        DiagnosticsModule.forRoot(parts.diagnostics),
         SchedulerModule,
         KeychainModule.forRoot(parts.keychain, parts.keychainWait, parts.keychainHandover),
         ClaudeCliModule.forRoot(parts.claudeBin),
@@ -62,6 +73,7 @@ export class AppModule {
         ActionLogService,
         { provide: StartupQueue, useValue: parts.startup },
         { provide: APP_FILTER, useClass: ErrorFilter },
+        { provide: APP_GUARD, useClass: ScopeGuard },
         { provide: APP_INTERCEPTOR, useClass: MaskSecretsInterceptor },
       ],
       exports: [DATA_DIR, DAEMON_ADDRESS, SESSION, STORE, WsHub, StartupRecovery, StartupQueue, DaemonStop],

@@ -13,6 +13,9 @@ export type CliPaths = {
   /** The program the service manager runs: Ops Console.app on a Mac, so macOS lists it by that name; else Node. */
   program: string;
   daemon: string;
+  /** The bundled Node every `ops-console` command runs on, and the command's own script: what the desktop app runs. */
+  node: string;
+  entry: string;
   binLink: string;
   data: string;
   runtimeFile: string;
@@ -54,6 +57,8 @@ export function cliPaths(platform: ConsolePlatform, home: string, env: Env): Cli
     install: folders.install,
     compileCache: p.join(folders.install, 'compile-cache'),
     daemon: p.join(current, 'app', 'main.js'),
+    node: platform === 'win32' ? p.join(current, 'node', 'node.exe') : p.join(current, 'node', 'bin', 'node'),
+    entry: p.join(current, 'cli', 'ops-console.js'),
     data: folders.data,
     runtimeFile: p.join(folders.data, 'runtime.json'),
     logs: folders.logs,

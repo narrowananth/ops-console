@@ -35,6 +35,14 @@ const realNpm: NpmRunner = async (args) =>
     })
   ).stdout;
 
+/**
+ * Dependencies whose install script builds or fetches a native binding the server cannot start without. npm 11 runs a
+ * dependency's install script only when the project's `allowScripts` names it, so the install writes one that does.
+ */
+const INSTALL_SCRIPTS: Record<string, string[]> = {
+  '@confluentinc/mcp-confluent': ['@confluentinc/kafka-javascript'],
+};
+
 const PACKAGE_NAME = /^(@[a-z0-9~][a-z0-9._~-]*\/)?[a-z0-9~][a-z0-9._~-]*$/;
 const VERSION = z.string().regex(/^[0-9A-Za-z][0-9A-Za-z.+-]*$/);
 const pointerSchema = z.object({ version: VERSION, checkedAt: z.number() });
@@ -94,7 +102,7 @@ export class NpmPackages {
     const plain = { command, args, dir: null };
     const parsed = command === 'npx' ? parseNpx(args) : null;
     if (!parsed) return plain;
-    const root = path.join(this.base, parsed.name.replace('/', '_'));
+    const root = this.rootOf(parsed.name);
     try {
       const current = (await readCurrent(root)) ?? (await this.installFirst(parsed.name, root));
       const bin = await binOf(current.dir, parsed.name);
@@ -108,6 +116,26 @@ export class NpmPackages {
       // No npm, no network with nothing installed, or a lock that stayed held: start as before.
       return plain;
     }
+  }
+
+  /** The version a start of the package would use; null when it is not installed here. */
+  async installedVersion(name: string): Promise<string | null> {
+    return (await readCurrent(this.rootOf(name)))?.version ?? null;
+  }
+
+  /**
+   * Installs the package's latest version unless one is there, as a first start would; resolves with the version.
+   * Unlike `prepare`, a failure rejects with npm's reason.
+   */
+  async ensure(name: string): Promise<string> {
+    if (!PACKAGE_NAME.test(name)) throw new Error(`${name} is not an npm package name`);
+    const root = this.rootOf(name);
+    const current = (await readCurrent(root)) ?? (await this.installFirst(name, root));
+    return path.basename(current.dir);
+  }
+
+  private rootOf(name: string): string {
+    return path.join(this.base, name.replace('/', '_'));
   }
 
   /** Resolves when the background refreshes started so far are done. */
@@ -156,6 +184,12 @@ export class NpmPackages {
   private async install(name: string, root: string, version: string) {
     const tmp = await mkdtemp(path.join(root, '.tmp-'));
     try {
+      const scripts = INSTALL_SCRIPTS[name];
+      if (scripts)
+        await writeFile(
+          path.join(tmp, 'package.json'),
+          JSON.stringify({ private: true, allowScripts: Object.fromEntries(scripts.map((one) => [one, true])) }),
+        );
       const args = [
         'install',
         '--prefix',

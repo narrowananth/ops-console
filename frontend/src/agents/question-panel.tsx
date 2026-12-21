@@ -1,61 +1,89 @@
-import type { Part } from '@ops-console/shared';
+import type { AgentQuestion, QuestionAnswers, QuestionRequest } from '@ops-console/shared';
 import { useEffect, useRef, useState } from 'react';
+import { z } from 'zod';
 import { Button, Spinner } from '../components/ui/button';
 import { Markdown } from '../components/ui/markdown';
+import { useAnswerQuestion } from '../lib/queries';
+import { dropStored, useStored } from '../lib/remember';
+import { carryDisplacedAnswer, withdrawDisplacedAnswer } from './displaced-answer';
 
-export type Question = Extract<Part, { kind: 'question' }>;
+const draftSchema = z.object({
+  at: z.number().int().nonnegative(),
+  answers: z.record(z.string(), z.object({ picked: z.array(z.string()), custom: z.string() })),
+});
 
-type Answer = { picked: string[]; custom: string };
+type Draft = z.infer<typeof draftSchema>;
+type Answer = Draft['answers'][string];
 
 const NONE: Answer = { picked: [], custom: '' };
+const EMPTY: Draft = { at: 0, answers: {} };
 
-/** The answer to one question: what the operator typed wins over the options they ticked. */
-const answerOf = (answer: Answer): string => answer.custom.trim() || answer.picked.join(', ');
+/** Where a question's picks and typed answers wait in the browser, so a reload keeps them. A secret is never kept. */
+export const questionDraftKey = (sessionId: string, requestId: string) =>
+  `workspace.question.${sessionId}.${requestId}`;
 
-/** The message that answers every question. One question: just the answer. */
-function answersText(questions: Question[], answers: Answer[]): string {
-  const [only] = questions;
-  if (questions.length === 1 && only) return answerOf(answers[0] ?? NONE);
-  return questions.map((question, at) => `${question.text}\n→ ${answerOf(answers[at] ?? NONE)}`).join('\n\n');
-}
-
-/** The questions trailing a message, in order. */
-export function trailingQuestions(parts: Part[]): Question[] {
-  const found: Question[] = [];
-  for (const part of parts.toReversed()) {
-    if (part.kind !== 'question') break;
-    found.unshift(part);
-  }
-  return found;
+/**
+ * One question's answer, or null while it has none: typed text wins over the options picked; a multi-select question
+ * with nothing picked answers "none of these"; a secret is sent as typed.
+ */
+export function answerOf(question: AgentQuestion, answer: Answer): string[] | null {
+  if (question.secret) return answer.custom === '' ? null : [answer.custom];
+  const typed = answer.custom.trim();
+  if (typed !== '') return [typed];
+  if (question.multi_select) return answer.picked;
+  return answer.picked.length > 0 ? answer.picked.slice(0, 1) : null;
 }
 
 /**
- * The agent's open questions, one at a time above the message box: tick an option or type your own, 1-9 picks an
- * option, and the last question sends all the answers as one message.
+ * The agent's open question above the message box, one question at a time: pick an option (1-9 picks by number) or
+ * type an answer, a secret in a Masked field. Each question keeps its own answer; the last question sends them all.
+ * Dismiss ends the question with no answer, and the agent carries on.
  */
 export function QuestionPanel({
-  questions,
-  pending,
-  onSend,
+  sessionId,
+  request,
+  setPrompt,
 }: {
-  questions: Question[];
-  pending: boolean;
-  onSend: (text: string) => void;
+  sessionId: string;
+  request: QuestionRequest;
+  /** Changes the Session's message box, where an answer an option replaced goes. */
+  setPrompt: (update: (now: string) => string) => void;
 }) {
-  const [at, setAt] = useState(0);
-  const [answers, setAnswers] = useState<Answer[]>(() => questions.map(() => NONE));
+  const key = questionDraftKey(sessionId, request.request_id);
+  const [draft, setDraft] = useStored(key, draftSchema, EMPTY, 'typing');
+  // A secret stays in this page's memory only.
+  const [secrets, setSecrets] = useState<Record<string, string>>({});
+  const reply = useAnswerQuestion(sessionId);
   const advance = useRef<number | null>(null);
+  // Typed answers an option replaced, oldest first, while they sit in the message box.
+  const [setAside, setSetAside] = useState<{ questionId: string; text: string }[]>([]);
+  const { questions } = request;
+  const at = Math.min(draft.at, questions.length - 1);
   const question = questions[at];
-  const answer = answers[at] ?? NONE;
+  const answerFor = (one: AgentQuestion): Answer =>
+    one.secret ? { picked: [], custom: secrets[one.id] ?? '' } : (draft.answers[one.id] ?? NONE);
+  const answer = question ? answerFor(question) : NONE;
   const last = at === questions.length - 1;
-  const answered = answerOf(answer) !== '';
-  const everyAnswered = questions.every((_, index) => answerOf(answers[index] ?? NONE) !== '');
+  const pending = reply.isPending;
+  const answered = question !== undefined && answerOf(question, answer) !== null;
+  const everyAnswered = questions.every((one) => answerOf(one, answerFor(one)) !== null);
 
   useEffect(() => () => window.clearTimeout(advance.current ?? undefined), []);
 
-  const change = (next: Answer) => setAnswers((current) => current.map((old, index) => (index === at ? next : old)));
+  const goTo = (next: number) => setDraft((now) => ({ ...now, at: next }));
+  const change = (next: Answer) => {
+    if (!question) return;
+    if (question.secret) setSecrets((now) => ({ ...now, [question.id]: next.custom }));
+    else setDraft((now) => ({ ...now, answers: { ...now.answers, [question.id]: next } }));
+  };
   const pick = (label: string) => {
     if (!question || pending) return;
+    // The option replaces a typed answer. What was typed is the operator's own text: it goes to the message box.
+    const typed = answer.custom.trim();
+    if (!question.secret && typed !== '') {
+      setPrompt((now) => carryDisplacedAnswer(now, typed));
+      setSetAside((now) => [...now, { questionId: question.id, text: typed }]);
+    }
     if (question.multi_select) {
       const picked = answer.picked.includes(label)
         ? answer.picked.filter((one) => one !== label)
@@ -66,11 +94,25 @@ export function QuestionPanel({
     change({ picked: [label], custom: '' });
     // A single choice moves on by itself, except on the last question, which waits for Send.
     window.clearTimeout(advance.current ?? undefined);
-    if (!last) advance.current = window.setTimeout(() => setAt((current) => current + 1), 200);
+    if (!last) advance.current = window.setTimeout(() => goTo(at + 1), 200);
   };
+  /** Put back: the set-aside text is this question's answer again, and leaves the message box. */
+  const putBack = (index: number) => {
+    const entry = setAside[index];
+    if (!entry || !question) return;
+    const later = setAside.slice(index + 1).map((one) => one.text);
+    setPrompt((now) => withdrawDisplacedAnswer(now, entry.text, later));
+    setSetAside((now) => now.filter((_, at) => at !== index));
+    change({ picked: [], custom: entry.text });
+  };
+  const shownAside = setAside.findLastIndex((entry) => entry.questionId === question?.id);
+  const settle = (answers: QuestionAnswers | null) =>
+    reply.mutate({ requestId: request.request_id, answers }, { onSuccess: () => dropStored(key) });
   const send = () => {
     if (!everyAnswered || pending) return;
-    onSend(answersText(questions, answers));
+    const answers: QuestionAnswers = {};
+    for (const one of questions) answers[one.id] = answerOf(one, answerFor(one)) ?? [];
+    settle(answers);
   };
 
   // 1-9 picks the option of that number, unless the operator is typing. The Session browser's page takes keys in a
@@ -102,11 +144,23 @@ export function QuestionPanel({
           </span>
         )}
         <span className="text-xs tracking-[0.08em] text-neutral-700 uppercase">The agent asks</span>
-        {questions.length > 1 && (
-          <span className="ml-auto text-xs text-neutral-700">
-            {at + 1} / {questions.length}
-          </span>
-        )}
+        <span className="ml-auto flex items-center gap-2">
+          {questions.length > 1 && (
+            <span className="text-xs text-neutral-700">
+              {at + 1} / {questions.length}
+            </span>
+          )}
+          <button
+            type="button"
+            aria-label="Dismiss question without answering"
+            title="Dismiss without answering: the agent carries on without an answer."
+            disabled={pending}
+            onClick={() => settle(null)}
+            className="cursor-pointer border-0 bg-transparent p-0 text-neutral-600 hover:text-text disabled:cursor-not-allowed"
+          >
+            ×
+          </button>
+        </span>
       </div>
       <div className="text-sm font-semibold">
         <Markdown source={question.text} />
@@ -124,7 +178,7 @@ export function QuestionPanel({
             >
               <input
                 type={question.multi_select ? 'checkbox' : 'radio'}
-                name={`question-${at}`}
+                name={`question-${request.request_id}-${at}`}
                 checked={selected}
                 disabled={pending}
                 onChange={() => pick(option.label)}
@@ -139,9 +193,12 @@ export function QuestionPanel({
           );
         })}
         <input
-          type="text"
-          aria-label="Or type your own answer"
-          placeholder="Or type your own answer"
+          key={question.id}
+          type={question.secret ? 'password' : 'text'}
+          autoComplete="off"
+          spellCheck={!question.secret}
+          aria-label={question.secret ? 'Secret answer' : 'Or type your own answer'}
+          placeholder={question.secret ? 'Type the secret' : 'Or type your own answer'}
           value={answer.custom}
           disabled={pending}
           onChange={(event) => change({ picked: [], custom: event.target.value })}
@@ -149,14 +206,32 @@ export function QuestionPanel({
             if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
             event.preventDefault();
             if (last) send();
-            else if (answered) setAt(at + 1);
+            else if (answered) goTo(at + 1);
           }}
           className="mt-1 rounded-md border border-divider bg-card px-2.5 py-1.5 text-sm outline-none focus:border-accent-400"
         />
+        {question.secret && (
+          <span className="text-xs text-neutral-700">
+            The agent never sees it: it gets a placeholder, and the console keeps the secret.
+          </span>
+        )}
       </fieldset>
+      {shownAside >= 0 && (
+        <div role="status" className="flex items-center gap-2 text-xs text-neutral-700">
+          <span className="min-w-0 flex-1">Your typed answer moved to the message box, so it isn't lost.</span>
+          <Button className="px-2.5 py-0.5 text-xs" disabled={pending} onClick={() => putBack(shownAside)}>
+            Put back
+          </Button>
+        </div>
+      )}
+      {reply.isError && (
+        <span role="alert" className="text-xs text-accent-700">
+          {reply.error.message}
+        </span>
+      )}
       <div className="flex items-center gap-2">
         {at > 0 && (
-          <Button className="px-3 py-1 text-xs" disabled={pending} onClick={() => setAt(at - 1)}>
+          <Button className="px-3 py-1 text-xs" disabled={pending} onClick={() => goTo(at - 1)}>
             Back
           </Button>
         )}
@@ -173,7 +248,7 @@ export function QuestionPanel({
             {questions.length > 1 ? 'Send answers' : 'Send answer'}
           </Button>
         ) : (
-          <Button variant="primary" className="px-3 py-1 text-xs" disabled={!answered} onClick={() => setAt(at + 1)}>
+          <Button variant="primary" className="px-3 py-1 text-xs" disabled={!answered} onClick={() => goTo(at + 1)}>
             Next
           </Button>
         )}

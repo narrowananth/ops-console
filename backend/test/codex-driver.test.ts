@@ -1,11 +1,20 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { chmod, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AccessMode, Agent, Effort, Model, type WsEvent } from '@ops-console/shared';
+import {
+  AccessMode,
+  Agent,
+  Effort,
+  InteractionMode,
+  Model,
+  type QuestionRequest,
+  type WsEvent,
+} from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CLIPROXY_KEY } from '../src/accounts/cliproxy.service';
 import { AgentSignIns } from '../src/accounts/sign-in/agent-sign-ins';
+import { AgentRuntime } from '../src/agent/runtime';
 import { SessionsService } from '../src/agent/sessions.service';
 import { runUsage } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
@@ -23,9 +32,9 @@ afterEach(async () => {
 });
 
 /** A daemon with a Claude account and a signed-in ChatGPT account, whose Codex is the fake app-server. */
-async function start(plan = 'plus') {
+async function start(plan = 'plus', options: Partial<Parameters<typeof startAgentDaemon>[0]> = {}) {
   const state = await tempDir('ops-console-codex-');
-  const daemon = await startAgentDaemon({ codex: { command: process.execPath, args: [FAKE, state] } });
+  const daemon = await startAgentDaemon({ codex: { command: process.execPath, args: [FAKE, state] }, ...options });
   running.push(daemon);
   const added = await api(daemon).post('/agent-accounts', { agent: Agent.Codex });
   const accountId: string = added.body.data.account.id;
@@ -51,7 +60,7 @@ async function start(plan = 'plus') {
         .map((line) => JSON.parse(line)),
     sent: async (method: string) => (await codex.log()).filter((one) => one.method === method),
   };
-  return { daemon, accountId, codex };
+  return { daemon, accountId, codex, state };
 }
 
 const session = (daemon: AgentDaemon, id: string) => daemon.app.get(SessionsService).get(id);
@@ -66,7 +75,7 @@ async function withoutClaude(daemon: AgentDaemon): Promise<void> {
 const USAGE_LIMIT = { fail: { message: "You've hit your usage limit.", codexErrorInfo: 'usageLimitExceeded' } };
 
 describe('a Codex Session runs on the Codex app-server', () => {
-  it('streams its text, signs in with the account tokens, and resumes its thread on the next message', async () => {
+  it('streams its text, signs in through the Console relay, and resumes its thread on the next message', async () => {
     const { daemon, codex } = await start();
     await codex.script([[{ text: 'Hello from Codex.' }], [{ text: 'Second answer.' }]]);
     const id = daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full });
@@ -78,14 +87,11 @@ describe('a Codex Session runs on the Codex app-server', () => {
       event.event === 'session.output' && event.data.session_id === id ? [event.data.part] : [],
     );
     expect(streamed).toContainEqual({ kind: 'text', text: 'Hello from Codex.' });
-    const [login] = await codex.sent('account/login/start');
-    expect(login?.params).toMatchObject({
-      type: 'chatgptAuthTokens',
-      accessToken: 'at-codex',
-      chatgptAccountId: 'acct-1',
-    });
+    // The app-server gets no sign-in: its model requests go through the Console relay (relay-shared-accounts).
+    expect(await codex.sent('account/login/start')).toHaveLength(0);
     const [startLog] = (await codex.log()).flatMap((one) => ('start' in one ? [one.start as { args: string[] }] : []));
     expect(startLog?.args).toContain('cli_auth_credentials_store="ephemeral"');
+    expect(startLog?.args).toContain('model_provider="ops-console"');
     expect(session(daemon, id).codexThreadId).toBe('thread-1');
 
     await converse(daemon, id, 'again');
@@ -174,6 +180,34 @@ describe('a Codex Session runs on the Codex app-server', () => {
     expect(started?.params).toMatchObject({ approvalPolicy: 'untrusted', sandbox: 'workspace-write' });
   });
 
+  it('names the Session interaction mode on every turn, and shows the plan Codex proposed as a plan part', async () => {
+    const { daemon, codex } = await start();
+    const plan = '# Ship it\n\n1. Build.\n2. Release.';
+    await codex.script([[{ plan }], [{ text: 'Shipped.' }]]);
+    const id = daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full });
+    await api(daemon).patch(`/sessions/${id}`, { interaction_mode: InteractionMode.Plan });
+    await converse(daemon, id, 'plan the release');
+    const messages = (await api(daemon).get(`/sessions/${id}/messages`)).body.data as { parts: object[] }[];
+    expect(messages.at(-1)?.parts).toEqual([{ kind: 'plan', text: plan }]);
+
+    await api(daemon).post(`/sessions/${id}/plan/approve`, { markdown: plan });
+    await until(
+      async () => (await codex.sent('turn/start')).length,
+      (count) => count === 2,
+      'the approved turn',
+    );
+    await until(
+      () => session(daemon, id).state,
+      (state) => state === 'idle',
+      'the run to end',
+    );
+    const turns = await codex.sent('turn/start');
+    expect(turns.map((one) => one.params?.collaborationMode)).toEqual([
+      { mode: 'plan', settings: { model: Model.GptAstra, reasoning_effort: turns[0]?.params?.effort } },
+      { mode: 'default', settings: { model: Model.GptAstra, reasoning_effort: turns[1]?.params?.effort } },
+    ]);
+  });
+
   it('interrupts the turn on Stop', async () => {
     const { daemon, codex } = await start();
     await codex.script([[{ text: 'Working on it.' }, { hang: true }]]);
@@ -192,6 +226,76 @@ describe('a Codex Session runs on the Codex app-server', () => {
     );
     expect(await codex.sent('turn/interrupt')).toHaveLength(1);
     expect(session(daemon, id).runOutcome).toBe('stopped');
+  });
+
+  it('steers a message into the running turn with turn/steer, and shows it in the turn after a reload', async () => {
+    const { daemon, codex } = await start();
+    await codex.script([[{ text: 'Looking.' }, { waitSteer: true }, { text: 'Skipped the migration.' }]]);
+    const id = daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full });
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'fix the bug' });
+    const [turn] = await until(
+      () => codex.sent('turn/start'),
+      (sent) => sent.length === 1,
+      'the turn to start',
+    );
+    await until(
+      async () => (await api(daemon).get(`/sessions/${id}/messages`)).body.data.at(-1)?.parts.length ?? 0,
+      (count) => count > 0,
+      'the turn to stream',
+    );
+
+    const steer = await api(daemon).post(`/sessions/${id}/steer`, { text: 'skip the migration' });
+    expect(steer.body.data).toEqual({ steered: true, queued: false, id: null, note: null });
+    await until(
+      () => session(daemon, id).state,
+      (state) => state === 'idle',
+      'the run to end',
+    );
+    const messages = (await api(daemon).get(`/sessions/${id}/messages`)).body.data as {
+      id: string;
+      role: string;
+      parts: object[];
+    }[];
+    // The agent message of a Codex turn carries the turn's id.
+    const [sent] = await codex.sent('turn/steer');
+    expect(sent?.params).toEqual({
+      threadId: turn?.params?.threadId,
+      expectedTurnId: messages[1]?.id,
+      input: [{ type: 'text', text: 'skip the migration', text_elements: [] }],
+    });
+    expect(messages.map((one) => [one.role, one.parts])).toEqual([
+      ['user', [{ kind: 'text', text: 'fix the bug' }]],
+      [
+        'agent',
+        [
+          { kind: 'text', text: 'Looking.' },
+          { kind: 'steer', text: 'skip the migration' },
+          { kind: 'text', text: 'Skipped the migration.' },
+        ],
+      ],
+    ]);
+  });
+
+  it('queues a steer the turn refuses, and says why', async () => {
+    const { daemon, codex } = await start();
+    await codex.script([[{ unsteerable: true }, { text: 'Reviewing.' }, { hang: true }], [{ text: 'Next.' }]]);
+    const id = daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full });
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'review it' });
+    await until(
+      () => codex.sent('turn/start'),
+      (sent) => sent.length === 1,
+      'the turn to start',
+    );
+
+    const steer = await api(daemon).post(`/sessions/${id}/steer`, { text: 'and the tests' });
+    expect(steer.body.data).toMatchObject({
+      steered: false,
+      queued: true,
+      note: expect.stringContaining('did not take it'),
+    });
+    expect((await api(daemon).get(`/sessions/${id}`)).body.data.queued_messages).toEqual([
+      expect.objectContaining({ id: steer.body.data.id, text: 'and the tests' }),
+    ]);
   });
 
   it('ends a turn over the usage limit rate limited when no other agent has room, keeping the windows and the reset', async () => {
@@ -234,8 +338,8 @@ describe('a Codex Session runs on the Codex app-server', () => {
     expect(ended).toMatchObject({ state: 'idle', agent: Agent.Claude, last_message_preview: 'Claude finished it.' });
     const prompt = daemon.sdk.calls[0]?.prompt ?? '';
     expect(prompt).toMatch(/^This Session moved from Codex to Claude Code/);
-    expect(prompt).toContain('Codex:\nCodex read the code.');
-    expect(prompt).toContain('Operator:\nnow fix it');
+    expect(prompt).toMatch(/Codex:\n\[[^\]]+\] Codex read the code\./);
+    expect(prompt).toMatch(/Operator:\n\[[^\]]+\] now fix it/);
     expect(prompt).toContain('The agent before you ran out of tokens');
     const streamed = socket.events.flatMap((event: WsEvent) =>
       event.event === 'session.output' && event.data.session_id === id ? [event.data.part] : [],
@@ -255,14 +359,15 @@ describe('a Codex Session runs on the Codex app-server', () => {
     ]);
   });
 
-  it('moves a Session that ran on Claude Code to Codex by its model, handing over the turns Codex has not seen', async () => {
+  it('moves a Session that ran on Claude Code to Codex by its model and Runs on, handing over the turns Codex has not seen', async () => {
     const { daemon, codex } = await start();
     daemon.sdk.script({ text: 'Claude wrote the plan.' });
     const id = daemon.createSession({ model: Model.Sonnet, access_mode: AccessMode.Full });
     await converse(daemon, id, 'plan it');
 
-    const moved = await api(daemon).patch(`/sessions/${id}`, { model: Model.GptAstra });
-    expect(moved.body.data).toMatchObject({ agent: Agent.Codex, model: Model.GptAstra });
+    // Runs on Codex: Claude Code could carry the GPT model on and keep its transcript; the operator picks Codex itself.
+    const moved = await api(daemon).patch(`/sessions/${id}`, { model: Model.GptAstra, harness: Agent.Codex });
+    expect(moved.body.data).toMatchObject({ agent: Agent.Codex, model: Model.GptAstra, harness: Agent.Codex });
     await codex.script([[{ text: 'Codex built it.' }]]);
     expect(await converse(daemon, id, 'build it')).toMatchObject({ state: 'idle', agent: Agent.Codex });
     const [turn] = await codex.sent('turn/start');
@@ -325,8 +430,22 @@ describe("Codex models come from the account's catalog", () => {
       efforts: string[];
     }[];
     expect(models.filter((one) => one.agent === 'codex')).toEqual([
-      { id: 'gpt-6.3-astra', agent: 'codex', name: 'GPT 6.3 Astra', efforts: ['low', 'medium', 'high', 'xhigh'] },
-      { id: 'gpt-6-luna', agent: 'codex', name: 'GPT 6.0 Luna', efforts: ['low', 'medium'] },
+      {
+        id: 'gpt-6.3-astra',
+        agent: 'codex',
+        name: 'GPT 6.3 Astra',
+        efforts: ['low', 'medium', 'high', 'xhigh'],
+        custom: false,
+        account_ids: null,
+      },
+      {
+        id: 'gpt-6-luna',
+        agent: 'codex',
+        name: 'GPT 6.0 Luna',
+        efforts: ['low', 'medium'],
+        custom: false,
+        account_ids: null,
+      },
     ]);
     expect(models.some((one) => one.agent === 'claude')).toBe(true);
   });
@@ -366,5 +485,124 @@ describe("Codex models come from the account's catalog", () => {
     expect(await converse(daemon, id, 'hi')).toMatchObject({ agent: 'claude', last_message_preview: 'From Claude.' });
     expect(daemon.sdk.calls).toHaveLength(1);
     expect(await codex.sent('turn/start')).toHaveLength(0);
+  });
+
+  it('asks its questions in the question panel, a secret one in a Masked field, and hands Codex each answer', async () => {
+    const { daemon, codex } = await start();
+    const questions = [
+      {
+        id: 'env',
+        header: 'Env',
+        question: 'Which environment?',
+        isOther: true,
+        isSecret: false,
+        options: [{ label: 'staging', description: 'The staging stack' }],
+      },
+      { id: 'key', header: 'Key', question: 'Paste the API key', isOther: false, isSecret: true, options: null },
+    ];
+    await codex.script([
+      [{ questions }, { text: 'Configured.' }],
+      [{ questions }, { text: 'Skipped.' }],
+    ]);
+    const id = daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full });
+    // The Setup tools module keeps a Masked field's secret; this daemon has no such module, so a stand-in keeps it.
+    const kept: string[] = [];
+    daemon.app.get(AgentRuntime).setSetupTools({
+      offers: () => false,
+      plan: () => ({ target: '', command: '' }),
+      run: async () => null,
+      keepSecret: (_session, value) => `{{secret:${kept.push(value)}}}`,
+    });
+    const open = () =>
+      until(
+        async () => (await api(daemon).get(`/sessions/${id}/questions`)).body.data,
+        (list: QuestionRequest[]) => list.length === 1,
+        'the question',
+      );
+
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'set it up' });
+    const [request] = await open();
+    expect(request?.questions).toEqual([
+      {
+        id: 'env',
+        header: 'Env',
+        text: 'Which environment?',
+        multi_select: false,
+        secret: false,
+        options: [{ label: 'staging', description: 'The staging stack' }],
+      },
+      { id: 'key', header: 'Key', text: 'Paste the API key', multi_select: false, secret: true, options: [] },
+    ]);
+    const answered = await api(daemon).post(`/sessions/${id}/questions/${request?.request_id}`, {
+      answers: { env: ['staging'], key: ['sk-live-0123456789'] },
+    });
+    expect(answered.status).toBe(204);
+    await until(
+      () => session(daemon, id).state,
+      (state) => state === 'idle',
+      'the run to end',
+    );
+    const replies = () => codex.log().then((log) => log.filter((one) => one.result && 'answers' in one.result));
+    // The secret stays in the daemon: Codex gets its placeholder.
+    expect((await replies()).map((one) => one.result)).toEqual([
+      { answers: { env: { answers: ['staging'] }, key: { answers: ['{{secret:1}}'] } } },
+    ]);
+    expect(JSON.stringify(await codex.log())).not.toContain('sk-live-0123456789');
+    expect(kept).toEqual(['sk-live-0123456789']);
+
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'again' });
+    const [second] = await open();
+    expect((await api(daemon).delete(`/sessions/${id}/questions/${second?.request_id}`)).status).toBe(204);
+    await until(
+      () => session(daemon, id).state,
+      (state) => state === 'idle',
+      'the run to end',
+    );
+    expect((await replies()).at(-1)?.result).toEqual({ answers: {} });
+  });
+});
+
+describe("a Codex account's own Program, Launch arguments and Custom endpoint", () => {
+  const starts = async (codex: { log: () => Promise<Logged[]> }) =>
+    (await codex.log()).flatMap((one) =>
+      'start' in one ? [one.start as { args: string[]; relayKey: string | null }] : [],
+    );
+
+  it("starts the account's Program, with its Launch arguments after app-server", async () => {
+    const { daemon, accountId, codex, state } = await start();
+    const program = path.join(await tempDir('ops-console-codex-program-'), 'codex');
+    await writeFile(program, `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" "${state}" "$@"\n`);
+    await chmod(program, 0o755);
+    expect((await api(daemon).patch(`/agent-accounts/${accountId}`, { program })).status).toBe(200);
+    const args = await api(daemon).patch(`/agent-accounts/${accountId}`, { launch_args: '--listen "stdio://"' });
+    expect(args.body.data.settings.launch_args).toBe('--listen "stdio://"');
+    const taken = await api(daemon).patch(`/agent-accounts/${accountId}`, { launch_args: '-c model=o3' });
+    expect([taken.status, taken.body.error.message]).toEqual([
+      422,
+      expect.stringContaining('-c is set by the console'),
+    ]);
+
+    await codex.script([[{ text: 'From my own codex.' }]]);
+    await converse(daemon, daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full }), 'hi');
+    const last = (await starts(codex)).at(-1);
+    expect(last?.args.slice(-3)).toEqual(['app-server', '--listen', 'stdio://']);
+  });
+
+  it('sends a run on a Custom endpoint through the Console relay, which listens with or without Anthropic upstream', async () => {
+    const on = await start();
+    await api(on.daemon).put(`/agent-accounts/${on.accountId}/endpoint`, {
+      base_url: 'https://llm.example.com/v1',
+      auth: 'bearer',
+      api_key: 'sk-endpoint',
+    });
+    await on.codex.script([[{ text: 'Through the relay.' }]]);
+    await converse(on.daemon, on.daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full }), 'hi');
+    const started = (await starts(on.codex)).at(-1);
+    expect(started?.relayKey).toMatch(/^ocr-/);
+    expect(started?.args.join(' ')).toMatch(/model_provider="ops-console"/);
+    expect(started?.args.join(' ')).toMatch(/127\.0\.0\.1:\d+\/v1"/);
+    expect(started?.args.join(' ')).not.toContain('sk-endpoint');
+    // No ChatGPT sign-in goes to an endpoint run.
+    expect(await on.codex.sent('account/login/start')).toHaveLength(0);
   });
 });

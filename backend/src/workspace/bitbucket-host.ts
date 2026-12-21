@@ -196,6 +196,8 @@ function toPullRequest(pr: BitbucketPr): HostPullRequest {
     body: withMentionNames(pr.description ?? '', pr.summary?.html),
     opened_at: pr.created_on,
     merged_at: pr.state === 'MERGED' ? (pr.updated_on ?? null) : null,
+    // Bitbucket keeps no close time: the last update of a merged or declined pull request is its close.
+    closed_at: pr.state === 'OPEN' ? null : (pr.updated_on ?? null),
     comment_count: pr.comment_count ?? 0,
     resolved_count: 0,
   };

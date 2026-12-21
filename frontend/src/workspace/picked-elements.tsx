@@ -1,9 +1,10 @@
 import { type ElementCapture, elementCaptureSchema, type PickedElement } from '@ops-console/shared';
 import { z } from 'zod';
+import { randomId } from '../lib/random-id';
 import { useStored } from '../lib/remember';
 import type { useAttachments } from './attachments';
 
-const pickedSchema = z.object({
+export const pickedSchema = z.object({
   id: z.string(),
   label: z.string(),
   /** The name of the crop among the message's attached files; null when the pick has no image. */
@@ -50,7 +51,7 @@ export function useElementPicks(list: string, attachments: ReturnType<typeof use
         let label = base;
         for (let n = 2; taken.has(label); n++) label = `${base} (${n})`;
         taken.add(label);
-        return { id: crypto.randomUUID(), label, crop, capture };
+        return { id: randomId(), label, crop, capture };
       });
       // Files go under the names the attachments settle on, which can differ from the label.
       const names = attachments.add(fresh.flatMap((pick) => (pick.crop ? [cropFile(pick.crop, pick.label)] : [])));
@@ -70,6 +71,9 @@ export function useElementPicks(list: string, attachments: ReturnType<typeof use
       if (pick?.crop) attachments.remove([pick.crop]);
       setPicks((now) => now.filter((candidate) => candidate.id !== id));
     },
+    /** Puts picks back whose crops the attachments already hold, as a restored stash had them. */
+    restore: (back: Picked[]) =>
+      setPicks((now) => [...now, ...back.filter((pick) => !now.some((one) => one.id === pick.id))]),
     /** Takes the sent picks out; one picked while the message was going stays. */
     drop: (ids: string[]) => setPicks((now) => now.filter((pick) => !ids.includes(pick.id))),
   };

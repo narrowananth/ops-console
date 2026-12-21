@@ -1,10 +1,20 @@
 import { createSdkMcpServer, type McpSdkServerConfigWithInstance, tool } from '@anthropic-ai/claude-agent-sdk';
-import { FindingSeverity, PrAction, ReplyVerdict, ReviewVerdict, ThreadOutcome } from '@ops-console/shared';
+import {
+  FindingSeverity,
+  modelIdSchema,
+  PrAction,
+  ReplyVerdict,
+  ReviewVerdict,
+  ThreadOutcome,
+} from '@ops-console/shared';
 import { z } from 'zod';
 import { ApiError } from '../common/errors';
+import { type HtmlRenderTools, htmlRenderTools } from './html-render-tool';
 import { type IntegrationRunner, integrationInputSchema } from './integration-cli';
 import { type NewRelicQuery, newRelicQueryInputSchema, runNewRelicQuery } from './new-relic-tool';
 import { type FileSaver, runSaveFile, saveFileInputSchema } from './output-files';
+import { readSessionTool, type SessionReader } from './read-session-tool';
+import { type SessionGroupToolsDeps, sessionGroupTools } from './session-group-tools';
 import { type BrowserTools, CONSOLE_TOOLS_SERVER, type ProcessTools, sessionTools } from './session-tools';
 import { type SetupTools, setupSessionTools } from './setup-tools';
 
@@ -111,7 +121,16 @@ export interface RepoJoiner {
 
 export const spawnSessionsInputSchema = z.object({
   /** One entry per Repo: the Repo's name, path or Git URL, and the task its Session starts with. */
-  sessions: z.array(z.object({ repo: z.string().trim().min(1), task: z.string().trim().min(1) })).min(1),
+  sessions: z
+    .array(
+      z.object({
+        repo: z.string().trim().min(1),
+        task: z.string().trim().min(1),
+        /** A model the operator named with `@model:<id>`; this Session's model when left out. */
+        model: modelIdSchema.optional(),
+      }),
+    )
+    .min(1),
 });
 
 export type SpawnSessionsInput = z.infer<typeof spawnSessionsInputSchema>;
@@ -232,6 +251,12 @@ export function consoleToolsServer(
     processes?: ProcessTools | null;
     /** The Setup tools of the operator's chat. */
     setup?: SetupTools | null;
+    /** Who reads the Session's conversation for `read_session`. */
+    reader?: SessionReader | null;
+    /** The Session group tools, while groups are on. */
+    groups?: SessionGroupToolsDeps | null;
+    /** `html_preview` and `html_render`; `localImages` in Full access, `callId` the `html_render` call being run. */
+    html?: { tools: HtmlRenderTools; localImages: boolean; callId: () => string } | null;
     /** Aborts when the operator stops the run. */
     signal?: AbortSignal;
   },
@@ -249,6 +274,9 @@ export function consoleToolsServer(
     browser = null,
     processes = null,
     setup = null,
+    reader = null,
+    groups = null,
+    html = null,
     signal,
   } = tools;
   return createSdkMcpServer({
@@ -319,7 +347,10 @@ export function consoleToolsServer(
           ]
         : []),
       ...(setup ? setupSessionTools(setup, sessionId, signal) : []),
+      ...(groups ? sessionGroupTools(groups, sessionId) : []),
       ...sessionTools(browser, processes, sessionId, signal),
+      ...(reader ? [readSessionTool(reader, sessionId)] : []),
+      ...(html ? htmlRenderTools(html.tools, sessionId, html.localImages, html.callId) : []),
     ],
   });
 }

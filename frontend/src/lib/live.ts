@@ -1,10 +1,9 @@
 import { WS_PATH, WS_PROTOCOL, wsEventSchema } from '@ops-console/shared';
 import { type QueryKey, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
-import { playChime, unlockChime } from './chime';
 import { type Listener, listeners } from './live-bus';
 import { patchLocalTool, patchTranscript, queryKeys } from './queries';
-import { sessionToken } from './session';
+import { sessionToken, socketCredential } from './session';
 
 /** Runs `listener` for every event the console's one socket brings, for as long as the caller is mounted. */
 export function useLiveEvent(listener: Listener): void {
@@ -44,8 +43,7 @@ const RECONNECT_MAX_MS = 10_000;
 export function useLiveEvents(): void {
   const client = useQueryClient();
   useEffect(() => {
-    const token = sessionToken();
-    if (token === null) return;
+    if (sessionToken() === null) return;
     const due = new Map<string, QueryKey>();
     let timer: ReturnType<typeof setTimeout> | null = null;
     let closed = false;
@@ -74,9 +72,6 @@ export function useLiveEvents(): void {
         for (const key of keys) void client.invalidateQueries({ queryKey: key });
       }, BATCH_MS);
     };
-    // Audio may start only after the operator touched the page.
-    document.addEventListener('pointerdown', unlockChime);
-    document.addEventListener('keydown', unlockChime);
     const url = `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}${WS_PATH}`;
     let socket: WebSocket | null = null;
     let reopen: ReturnType<typeof setTimeout> | null = null;
@@ -91,12 +86,30 @@ export function useLiveEvents(): void {
         refetch(queryKeys.settings);
         refetch(queryKeys.cliProxy);
       }
+      if (event.event === 'keybindings.changed') refetch(queryKeys.keybindings);
+      if (event.event === 'maintenance.changed') client.setQueryData(queryKeys.maintenance, event.data);
+      if (event.event === 'background_activity.changed') {
+        client.setQueryData(queryKeys.backgroundActivity, event.data);
+      }
+      if (event.event === 'storage_cleanup.finished') refetch(queryKeys.storageCleanup);
+      if (event.event === 'remote_access.changed') refetch(queryKeys.remoteAccess);
+      if (event.event === 'paired_device.changed') {
+        refetch(queryKeys.remoteAccess);
+        refetch(queryKeys.pairedDevices);
+      }
       if (event.event === 'keychain.wait_changed') refetch(queryKeys.keychainWait);
       if (event.event === 'keychain.handover_refused') refetch(queryKeys.keychainHandover);
       if (event.event === 'secret.requested' || event.event === 'secret.settled') {
         refetch(queryKeys.secretRequests(event.data.session_id));
       }
+      if (event.event === 'question.asked' || event.event === 'question.settled') {
+        refetch(queryKeys.questions(event.data.session_id));
+      }
       if (event.event === 'update.changed' || event.event === 'settings.updated') refetch(queryKeys.updates);
+      if (event.event === 'agent_clis.changed' || event.event === 'settings.updated') refetch(queryKeys.agentClis);
+      if (event.event === 'account.removed' && event.data.reason) {
+        client.setQueryData(queryKeys.signInFailure(event.data.account_id), event.data.reason);
+      }
       if (
         event.event === 'account.updated' ||
         event.event === 'account.switched' ||
@@ -117,8 +130,10 @@ export function useLiveEvents(): void {
       if (event.event === 'approval.requested' || event.event === 'approval.decided') {
         refetch(queryKeys.approvals);
       }
+      if (event.event === 'session_group.changed') refetch(queryKeys.sessionGroups);
       if (event.event === 'session.updated') {
         refetchEvery(queryKeys.sessions, SESSION_MS);
+        refetchEvery(queryKeys.sessionGroups, SESSION_MS);
         refetchEvery(queryKeys.sessionDiff(event.data.session_id), SESSION_MS);
       }
       if (event.event === 'local_tool.changed') patchLocalTool(client, event.data.tool);
@@ -141,8 +156,6 @@ export function useLiveEvents(): void {
       if (event.event === 'session.finished') {
         refetch(queryKeys.outputs(event.data.session_id));
         refetch(queryKeys.sessionDiff(event.data.session_id));
-        // Only the operator's own runs: a Monitor job's steps would chime once per step.
-        if (event.data.started_by === 'operator') playChime(event.data.status);
       }
       if (
         event.event === 'pull_request.refreshed' ||
@@ -173,9 +186,16 @@ export function useLiveEvents(): void {
         refetch(queryKeys.skillPacks);
       }
     };
-    const connect = () => {
-      const current = sessionToken();
-      if (closed || current === null) return;
+    const connect = async () => {
+      // A Paired device asks for a new Socket ticket each time; a ticket opens one socket.
+      const current = await socketCredential();
+      if (closed) return;
+      if (current === null) {
+        if (sessionToken() === null) return;
+        reopen = setTimeout(() => void connect(), wait);
+        wait = Math.min(wait * 2, RECONNECT_MAX_MS);
+        return;
+      }
       const next = new WebSocket(url, [WS_PROTOCOL, current]);
       socket = next;
       next.addEventListener('open', () => {
@@ -188,19 +208,17 @@ export function useLiveEvents(): void {
       next.addEventListener('close', () => {
         if (closed || socket !== next) return;
         dropped = true;
-        reopen = setTimeout(connect, wait);
+        reopen = setTimeout(() => void connect(), wait);
         wait = Math.min(wait * 2, RECONNECT_MAX_MS);
       });
     };
-    connect();
+    void connect();
     return () => {
       closed = true;
       if (timer) clearTimeout(timer);
       if (reopen) clearTimeout(reopen);
       for (const wake of waiting.values()) clearTimeout(wake);
       socket?.close();
-      document.removeEventListener('pointerdown', unlockChime);
-      document.removeEventListener('keydown', unlockChime);
     };
   }, [client]);
 }

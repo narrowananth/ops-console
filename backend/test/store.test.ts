@@ -27,7 +27,9 @@ async function migrationsWith(extra: { tag: string; sql: string }): Promise<stri
   const journalFile = path.join(dir, 'meta', '_journal.json');
   const journal = JSON.parse(await readFile(journalFile, 'utf8'));
   const last = journal.entries.at(-1);
-  journal.entries.push({ ...last, idx: last.idx + 1, tag: extra.tag, when: last.when + 1 });
+  // Branches merged together leave the journal's times out of order; the runner applies what is newer than all of them.
+  const newest = Math.max(...journal.entries.map((entry: { when: number }) => entry.when));
+  journal.entries.push({ ...last, idx: last.idx + 1, tag: extra.tag, when: newest + 1 });
   await writeFile(journalFile, JSON.stringify(journal));
   await writeFile(path.join(dir, `${extra.tag}.sql`), extra.sql);
   return dir;
@@ -35,6 +37,23 @@ async function migrationsWith(extra: { tag: string; sql: string }): Promise<stri
 
 /** The agent platform migration's `agent` for a Session row: Claude Code's once it has run, else none. */
 const agentAfterMigration = (row: Row) => (row.sdk_session_id != null || row.run_started_at != null ? 'claude' : null);
+
+/**
+ * The Session lifecycle migration's new columns, as a Session row has them after it: not pinned, ordered, settled,
+ * snoozed or archived, and settled on its own when it goes quiet.
+ */
+const LIFECYCLE_AFTER_MIGRATION = {
+  pinned_at: null,
+  pin_order: null,
+  active_order: null,
+  settled_at: null,
+  settled_by: null,
+  reopened_at: null,
+  snoozed_at: null,
+  snoozed_until: null,
+  archived_at: null,
+  auto_settle: 1,
+};
 
 /** Later migrations give `sessions` the columns of a PR action Session and drop `run_blocked_hosts`. */
 const withoutPrAction = (row: Row): Row =>
@@ -174,15 +193,26 @@ describe('migration that drops the connector CHECK', () => {
     const rows = Object.fromEntries(tables.map((table) => [table, dump(db, table)]));
     // A later migration moves these columns out of `sessions`, another drops `run_blocked_hosts`, another moves
     // every Session to Full access, the agent platform migration names the agent of a Session that has run, and the
-    // cross-agent migration takes that agent as its last run's.
+    // cross-agent migration takes that agent as its last run's, and the harness migration its program. The plan mode
+    // migration puts every Session in default, the Session groups migration in none, and the side chats migration
+    // makes none a side chat.
+    // The queue migration moves `queued_text` into `queued_messages`, and the lifecycle migration adds its columns.
     rows.sessions = (rows.sessions as Row[]).map(
-      ({ opened_pr_number, opened_pr_url, opened_pr_branch, run_blocked_hosts, ...rest }) => ({
+      ({ opened_pr_number, opened_pr_url, opened_pr_branch, run_blocked_hosts, queued_text, ...rest }) => ({
         ...rest,
+        ...LIFECYCLE_AFTER_MIGRATION,
         access_mode: 'full',
         agent: agentAfterMigration(rest),
         codex_thread_id: null,
         cursor_session_id: null,
         last_run_agent: agentAfterMigration(rest),
+        interaction_mode: 'default',
+        harness: agentAfterMigration(rest),
+        last_run_harness: agentAfterMigration(rest),
+        context_tokens: null,
+        group_id: null,
+        group_order: null,
+        side_chat_of: null,
       }),
     );
     // The Trigger skills migration drops a Report's Playbook id and branches and adds `skill`. The Playbook leftovers
@@ -243,12 +273,12 @@ describe('migration that moves the opened pull request into a list', () => {
       opened_pr_branch: 'fix-total',
     });
     insert(db, 'sessions', { id: 'plain', title: 'Look around' });
-    insert(db, 'sessions', { id: 'half', opened_pr_number: 9 });
+    insert(db, 'sessions', { id: 'half', opened_pr_number: 9, queued_text: 'then the tests' });
     const sessionsBefore = db.prepare('SELECT * FROM sessions ORDER BY id').all() as Row[];
 
     applyMigrations(db, MIGRATIONS_DIR, () => {});
 
-    expect(db.prepare('SELECT * FROM session_pull_requests').all()).toEqual([
+    expect(db.prepare('SELECT session_id, number, url, branch, created_at FROM session_pull_requests').all()).toEqual([
       {
         session_id: 'remembered',
         number: 41,
@@ -257,23 +287,38 @@ describe('migration that moves the opened pull request into a list', () => {
         created_at: '2026-10-01T10:00:00.000Z',
       },
     ]);
-    const dropped = ['opened_pr_number', 'opened_pr_url', 'opened_pr_branch', 'run_blocked_hosts'];
+    // The queue migration moves a Session's one held message into the queue, first in it.
+    expect(db.prepare('SELECT session_id, text, position FROM queued_messages').all()).toEqual([
+      { session_id: 'half', text: 'then the tests', position: 0 },
+    ]);
+    const dropped = ['opened_pr_number', 'opened_pr_url', 'opened_pr_branch', 'run_blocked_hosts', 'queued_text'];
     const sessionsAfter = (db.prepare('SELECT * FROM sessions ORDER BY id').all() as Row[]).map(withoutPrAction);
-    // A later migration moves every Session to Full access, and another names the agent of a Session that has run.
+    // A later migration moves every Session to Full access, another names the agent of a Session that has run, the
+    // plan mode migration puts every Session in default, and the lifecycle migration adds its columns.
     expect(sessionsAfter).toEqual(
       sessionsBefore.map((row) => ({
         ...Object.fromEntries(Object.entries(row).filter(([name]) => !dropped.includes(name))),
+        ...LIFECYCLE_AFTER_MIGRATION,
         access_mode: 'full',
         agent: agentAfterMigration(row),
         codex_thread_id: null,
         cursor_session_id: null,
         last_run_agent: agentAfterMigration(row),
+        interaction_mode: 'default',
+        harness: agentAfterMigration(row),
+        last_run_harness: agentAfterMigration(row),
+        context_tokens: null,
+        group_id: null,
+        group_order: null,
+        side_chat_of: null,
       })),
     );
     expect(db.pragma('foreign_key_check')).toEqual([]);
     // The list goes with its Session.
     db.prepare("DELETE FROM sessions WHERE id = 'remembered'").run();
-    expect(db.prepare('SELECT * FROM session_pull_requests').all()).toEqual([]);
+    expect(db.prepare('SELECT session_id, number, url, branch, created_at FROM session_pull_requests').all()).toEqual(
+      [],
+    );
     db.close();
   });
 });

@@ -1,4 +1,7 @@
 import { z } from 'zod';
+import { issueTrackerUrlSchema } from './issue-trackers';
+import { MISSING_PROJECT_FILE, repoActionInputSchema, repoProjectFileSchema, WorktreeSubmodules } from './project-file';
+import { repoWorktreeCleanupPatchSchema, repoWorktreeCleanupSchema } from './storage-cleanup';
 
 export enum GitHost {
   Github = 'github',
@@ -15,6 +18,15 @@ export function gitHostOf(hostname: string): GitHost {
   if (hostname === 'github.com') return GitHost.Github;
   if (hostname === 'gitlab.com') return GitHost.Gitlab;
   return BITBUCKET_HOSTNAMES.includes(hostname) ? GitHost.Bitbucket : GitHost.Local;
+}
+
+/** A commit's page on the Repo's Git host; null for a local Repo. */
+export function commitPageUrl(host: GitHost, slug: string | null, sha: string): string | null {
+  if (slug === null) return null;
+  if (host === GitHost.Github) return `https://github.com/${slug}/commit/${sha}`;
+  if (host === GitHost.Gitlab) return `https://gitlab.com/${slug}/-/commit/${sha}`;
+  if (host === GitHost.Bitbucket) return `https://bitbucket.org/${slug}/commits/${sha}`;
+  return null;
 }
 
 export const repoSchema = z.object({
@@ -35,6 +47,16 @@ export const repoSchema = z.object({
   missing: z.boolean(),
   /** Sessions in this Repo; removing it asks whether to keep or delete them. */
   session_count: z.number().int(),
+  /** The Repo's own Worktree cleanup: null inherits Settings › Worktrees. */
+  worktree_cleanup: repoWorktreeCleanupSchema.default(null),
+  /** The Repo's Issue tracker address; null works it out from the folder's `origin` remote. */
+  issue_tracker_url: z.string().nullable().default(null),
+  /** The Repo's `ops-console.json` as its own folder holds it. */
+  project_file: repoProjectFileSchema.default(MISSING_PROJECT_FILE),
+  /** The Repo's own Actions, kept by the console; the file's follow them. */
+  actions: z.array(repoActionInputSchema).default([]),
+  /** The Repo's own Submodules choice: null inherits this machine's, then the file's. */
+  worktree_submodules: z.enum(WorktreeSubmodules).nullable().default(null),
 });
 
 export type Repo = z.infer<typeof repoSchema>;
@@ -80,6 +102,41 @@ export type ReposSetting = z.infer<typeof reposSettingSchema>;
 export const REPOS_SETTING_DEFAULT: ReposSetting = { clone_folder: null };
 
 /** Clones the repository at `url` into a new folder of the clone folder. `name` replaces the folder name the address gives. */
+/** `GET /repos/browse`: the folders inside `path`, absolute or under `~`, for the command palette's Local folder. */
+export const browseFoldersQuerySchema = z.object({ path: z.string().trim().min(1).max(4096) });
+
+export const folderEntrySchema = z.object({
+  name: z.string(),
+  /** Absolute. */
+  path: z.string(),
+  /** The folder is the top of a git repository. */
+  repo: z.boolean(),
+});
+
+export const folderBrowseSchema = z.object({
+  /** The folder listed, absolute. */
+  path: z.string(),
+  /** The folder above it; null at the top. */
+  parent: z.string().nullable(),
+  /** Its folders, by name, hidden ones left out. */
+  entries: z.array(folderEntrySchema),
+});
+export type FolderBrowse = z.infer<typeof folderBrowseSchema>;
+
+/** `POST /repos/new`: a new git repository in the clone folder, with a README and a first commit, imported. */
+export const newRepoSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  /** Also make it a private repository on GitHub, through `gh`, and push to it. */
+  publish: z.boolean().default(false),
+});
+
+export const newRepoResultSchema = z.object({
+  repo: z.lazy(() => repoSchema),
+  /** Why publishing to GitHub failed; null when it was not asked for or worked. The Repo is imported either way. */
+  publish_error: z.string().nullable(),
+});
+export type NewRepoResult = z.infer<typeof newRepoResultSchema>;
+
 export const cloneRepoSchema = z.object({
   url: z.string().trim().min(1).max(1000),
   name: z.string().trim().min(1).max(100).optional(),
@@ -150,7 +207,35 @@ export function parseCloneAddress(input: string): CloneAddress {
   return { ok: true, url, protocol, hostname, host: gitHostOf(hostname), name };
 }
 
-export const renameRepoSchema = z.object({ name: z.string().trim().min(1) });
+/** `PATCH /repos/:id`: a new name, the Repo's Worktree cleanup, its Issue tracker address, or several. */
+export const renameRepoSchema = z
+  .object({
+    name: z.string().trim().min(1).optional(),
+    worktree_cleanup: repoWorktreeCleanupPatchSchema.optional(),
+    issue_tracker_url: issueTrackerUrlSchema.optional(),
+    /** `inherit` drops the Repo's own Submodules choice. */
+    worktree_submodules: z.union([z.enum(WorktreeSubmodules), z.literal('inherit')]).optional(),
+  })
+  .refine(
+    (body) =>
+      body.name !== undefined ||
+      body.worktree_cleanup !== undefined ||
+      body.worktree_submodules !== undefined ||
+      body.issue_tracker_url !== undefined,
+    'name, worktree_cleanup, worktree_submodules or issue_tracker_url',
+  );
+
+/** `POST /repos/folder-imports`: a folder that is no repository, whose repositories are imported. */
+export const importFolderSchema = z.object({ path: z.string().trim().min(1) });
+
+export const folderImportSchema = z.object({
+  imported: z.array(z.lazy(() => repoSchema)),
+  /** Repositories the folder's `ops-console.json` leaves out, relative to it. */
+  ignored: z.array(z.string()),
+  /** Repositories already imported, by folder. */
+  skipped: z.array(z.string()),
+});
+export type FolderImport = z.infer<typeof folderImportSchema>;
 
 export const branchSchema = z.object({
   name: z.string(),

@@ -12,11 +12,14 @@ import { ICON_BUTTON, RefreshIcon, UseIcon } from '../agents/account-actions';
 import { AccountSwitch, successorOf } from '../agents/account-switch';
 import { AGENTS, NO_WINDOWS } from '../agents/options';
 import { ago, FIVE_HOUR_HOT, resetsIn, UsageBar, WEEKLY_HOT } from '../agents/usage-bar';
+import { AccountBadge, accountName } from '../components/ui/account-badge';
 import { AgentBadge } from '../components/ui/agent-badge';
 import { AGENT_BRAND, BrandIcon } from '../components/ui/brand-icon';
 import { Button, Spinner } from '../components/ui/button';
 import { useActivateAccount, useAgentAccounts, useCheckAccount, useCliProxy, useReadUsage } from '../lib/queries';
 import { ascending } from '../lib/sort';
+import { settingsTabPath } from '../settings/tabs';
+import { lastAddress } from './last-address';
 import { OpensBeside } from './running-tasks';
 import { PopoverHeader, SidebarPopover, useSidebarPopover } from './sidebar-popover';
 
@@ -109,7 +112,8 @@ function AccountItem({
         <div
           className={`flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 ${account.enabled ? '' : 'opacity-55'}`}
         >
-          <strong className="truncate font-mono text-[13px]">{account.label}</strong>
+          <AccountBadge account={account} />
+          <strong className="truncate font-mono text-[13px]">{accountName(account)}</strong>
           <AgentBadge agent={account.agent} />
           {account.plan && <span className="text-xs text-neutral-700">{account.plan}</span>}
         </div>
@@ -190,7 +194,7 @@ function AccountItem({
               ? 'Waiting for a sign-in through the link. '
               : 'Finish signing in with Anthropic in your browser. '
             : 'Not signed in. '}
-          <NavLink to="/settings" className="font-semibold text-accent-700 underline">
+          <NavLink to={settingsTabPath('accounts')} className="font-semibold text-accent-700 underline">
             {account.signing_in ? 'Open Accounts' : 'Sign in'}
           </NavLink>
         </div>
@@ -221,7 +225,7 @@ function AccountItem({
               {account.usage_error.reason === 'auth' ? (
                 <>
                   <strong>Sign-in expired.</strong> Sign in again in{' '}
-                  <NavLink to="/settings" className="font-semibold underline">
+                  <NavLink to={settingsTabPath('accounts')} className="font-semibold underline">
                     Settings
                   </NavLink>
                 </>
@@ -301,9 +305,9 @@ function AccountsPopover({
       <PopoverHeader
         title="Agent accounts"
         count={signedIn}
-        to="/settings"
-        openLabel="Open Settings"
-        openTitle="Open Settings"
+        to={settingsTabPath('accounts')}
+        openLabel="Open Accounts"
+        openTitle="Open Accounts in Settings"
         bordered
       >
         <span
@@ -395,7 +399,7 @@ function GaugeIcon() {
 }
 
 /**
- * The sidebar's Agent accounts: one card in the footer, like the agent runs tray, that opens a popover beside the
+ * The sidebar's account card, under the Activity card. It opens the Usage page; its arrow opens a popover beside the
  * sidebar with each agent's accounts, their usage and their actions (`AccountsPopover`). Open, the card shows the
  * initial and name of the one active account with its agent's badge, counts the accounts, and draws its 5-hour and
  * weekly windows as labelled bars; the initial and a
@@ -455,64 +459,88 @@ export function SidebarUsage({ collapsed }: { collapsed: boolean }) {
   const status = connected ? 'connected' : (hub?.status ?? '').replace('_', ' ');
   return (
     <div ref={box} className="relative">
-      <button
-        ref={trigger}
-        type="button"
-        aria-label="Agent accounts"
-        aria-expanded={open}
-        aria-haspopup="dialog"
-        title={title}
-        onClick={() => setOpen(!open)}
-        className={`group relative flex w-full cursor-pointer items-center gap-2.5 rounded-lg border bg-card text-left text-xs text-text shadow-sm transition-colors ${
-          open ? 'border-divider' : 'border-line hover:border-divider hover:bg-neutral-100'
-        } ${collapsed ? 'h-10 justify-center' : 'px-2.5 py-2.5'}`}
+      <div
+        className={`group relative flex w-full items-stretch rounded-lg border bg-card text-xs text-text shadow-sm transition-colors ${
+          open ? 'border-divider' : 'border-line hover:border-divider'
+        }`}
       >
-        {collapsed ? (
-          <>
-            <GaugeIcon />
-            <span aria-hidden className={`absolute top-1.5 right-2.5 size-2 rounded-full ring-2 ring-card ${level}`} />
-          </>
-        ) : (
-          <>
-            <span
-              aria-hidden
-              className={`grid size-7 flex-none place-items-center self-start rounded-full text-[12px] font-extrabold uppercase ${
-                level === 'bg-accent'
-                  ? 'bg-accent text-on-fill'
-                  : level === 'bg-text'
-                    ? 'bg-text text-card'
-                    : 'bg-neutral-300 text-neutral-700'
-              }`}
-            >
-              {name.charAt(0)}
-            </span>
-            <span className="flex min-w-0 flex-1 flex-col gap-1.25">
-              <span className="flex items-baseline gap-2">
-                <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                  <span className="min-w-0 truncate text-[13px] leading-5 font-semibold">{name}</span>
-                  {active && !proxied && <AgentBadge agent={active.agent} compact />}
+        <NavLink
+          to={lastAddress('/usage')}
+          aria-label="Usage"
+          title={`Open Usage. ${title}`}
+          className={`relative flex min-w-0 flex-1 items-center gap-2.5 rounded-lg text-left text-inherit no-underline hover:bg-neutral-100 hover:text-inherit ${
+            collapsed ? 'h-10 justify-center' : 'px-2.5 py-2.5'
+          }`}
+        >
+          {collapsed ? (
+            <>
+              <GaugeIcon />
+              <span
+                aria-hidden
+                className={`absolute top-1.5 right-2.5 size-2 rounded-full ring-2 ring-card ${level}`}
+              />
+            </>
+          ) : (
+            <>
+              <span
+                aria-hidden
+                className={`grid size-7 flex-none place-items-center self-start rounded-full text-[12px] font-extrabold uppercase ${
+                  level === 'bg-accent'
+                    ? 'bg-accent text-on-fill'
+                    : level === 'bg-text'
+                      ? 'bg-text text-card'
+                      : 'bg-neutral-300 text-neutral-700'
+                }`}
+              >
+                {name.charAt(0)}
+              </span>
+              <span className="flex min-w-0 flex-1 flex-col gap-1.25">
+                <span className="flex items-baseline gap-2">
+                  <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                    <span className="min-w-0 truncate text-[13px] leading-5 font-semibold">{name}</span>
+                    {active && !proxied && <AgentBadge agent={active.agent} compact />}
+                  </span>
+                  {proxied ? (
+                    <span className={`flex-none text-[11px] ${connected ? 'text-ok' : 'text-accent-700'}`}>
+                      {status}
+                    </span>
+                  ) : (
+                    <span className="flex-none text-[11px] text-neutral-700">{count}</span>
+                  )}
                 </span>
                 {proxied ? (
-                  <span className={`flex-none text-[11px] ${connected ? 'text-ok' : 'text-accent-700'}`}>{status}</span>
+                  <span className="truncate text-[11px] leading-4 text-neutral-700">Picks the account</span>
+                ) : active ? (
+                  <>
+                    <Meter
+                      label="5-hour"
+                      pct={active.five_hour_pct}
+                      hot={(active.five_hour_pct ?? 0) >= FIVE_HOUR_HOT}
+                    />
+                    <Meter label="Weekly" pct={active.weekly_pct} hot={(active.weekly_pct ?? 0) >= WEEKLY_HOT} />
+                  </>
                 ) : (
-                  <span className="flex-none text-[11px] text-neutral-700">{count}</span>
+                  <span className="truncate text-[11px] leading-4 text-neutral-700">Pick one to run agents on</span>
                 )}
               </span>
-              {proxied ? (
-                <span className="truncate text-[11px] leading-4 text-neutral-700">Picks the account</span>
-              ) : active ? (
-                <>
-                  <Meter label="5-hour" pct={active.five_hour_pct} hot={(active.five_hour_pct ?? 0) >= FIVE_HOUR_HOT} />
-                  <Meter label="Weekly" pct={active.weekly_pct} hot={(active.weekly_pct ?? 0) >= WEEKLY_HOT} />
-                </>
-              ) : (
-                <span className="truncate text-[11px] leading-4 text-neutral-700">Pick one to run agents on</span>
-              )}
-            </span>
+            </>
+          )}
+        </NavLink>
+        {!collapsed && (
+          <button
+            ref={trigger}
+            type="button"
+            aria-label="Agent accounts"
+            aria-expanded={open}
+            aria-haspopup="dialog"
+            title={`Agent accounts beside the sidebar. ${title}`}
+            onClick={() => setOpen(!open)}
+            className="flex flex-none cursor-pointer items-center rounded-r-lg border-0 border-l border-line bg-transparent px-1.5 hover:bg-neutral-100"
+          >
             <OpensBeside />
-          </>
+          </button>
         )}
-      </button>
+      </div>
       {open && (
         <SidebarPopover label="Agent accounts" room={room} width="w-128 max-w-[calc(100vw-20rem)]">
           <AccountsPopover groups={groups} others={others} proxied={hubOn} />

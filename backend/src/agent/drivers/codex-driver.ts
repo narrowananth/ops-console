@@ -7,10 +7,14 @@ import {
   type AgentModel,
   ApprovalKind,
   ApprovalStatus,
+  agentOf,
+  ErrorCode,
+  GoalStatus,
   type LogSource,
   type Message,
   type Part,
   RunPurpose,
+  tokenizeCliArgs,
 } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -22,6 +26,7 @@ import type { UsageReading } from '../../accounts/usage-source';
 import { ActionLogService } from '../../action-log/action-log.service';
 import { classifyCall } from '../../action-log/classify';
 import { DATA_DIR, RUNTIME_FILE } from '../../common/data-dir';
+import { ApiError } from '../../common/errors';
 import { alerts } from '../../db/schema';
 import { STORE, type Store } from '../../db/store';
 import { defaultLauncher, helperArgv } from '../../mcp/launcher';
@@ -29,14 +34,17 @@ import { AGENT_CONFIG, type AgentConfig } from '../agent-config';
 import { ConnectionLookup } from '../connection-lookup';
 import { CONSOLE_BRIDGE_COMMAND, CONSOLE_BRIDGE_ENV, CONSOLE_TOOLS_SERVER } from '../console-tools-bridge';
 import { ConsoleToolsBridges } from '../console-tools-bridges';
+import { codexGoalSchema, goalFromCodex, goalOf, goalRow } from '../goals';
+import { HandoffSettings } from '../handoff-settings';
 import { LocalToolsNote } from '../local-tools-note';
+import { McpApps } from '../mcp-apps';
 import { OutputFiles } from '../output-files';
 import { mergeLines, type UsageLine } from '../pricing';
 import { systemAppend } from '../prompts';
 import { ReachableConnections } from '../reachable-connections';
 import { type McpSources, runMcpServers } from '../run-mcp-servers';
 import { RunStepsLog } from '../run-steps';
-import { isOperatorChat, type Run } from '../runs';
+import { type GoalControl, isOperatorChat, type Run, RunRegistry } from '../runs';
 import { SessionKinds } from '../session-kinds';
 import { type SessionRow, SessionsService } from '../sessions.service';
 import { SETUP_INSTRUCTIONS } from '../setup-tools';
@@ -53,14 +61,17 @@ import { CodexAppServer, CodexRpcError, codexHome, EPHEMERAL_AUTH, openSession }
 import {
   type CodexItem,
   changedFiles,
+  codexAppResourceUri,
   commandText,
   itemOf,
   itemParts,
+  itemTool,
   mcpCallText,
   mcpToolName,
   threadMessages,
   threadReadSchema,
 } from './codex-items';
+import { codexAppHost } from './codex-mcp-apps';
 import { CATALOG_WAIT_MS, type CodexModel, CodexModels, nearestEffort, readCatalog, within } from './codex-models';
 import { ConsoleTools, type RunConsoleTools } from './console-tools';
 import { OperatorWaits } from './operator-waits';
@@ -71,6 +82,26 @@ const CONSOLE_TOOL_TIMEOUT_SEC = 60 * 60;
 
 /** After Stop, how long the turn has to end before the app-server is closed. */
 const INTERRUPT_WAIT_MS = 3_000;
+/** How long a run waits for an MCP App's page before it shows the call as a plain step. */
+const APP_CAPTURE_TIMEOUT_MS = 20_000;
+const asObject = (value: unknown): Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+/** Codex starts the next turn toward an active goal just after the last one completes (t3code's grace). */
+const GOAL_CONTINUATION_MS = 5_000;
+/** How long a goal or compact command waits for the turn Codex starts for it. */
+const NATIVE_TURN_WAIT_MS = 30_000;
+const goalNoteSchema = z.object({ threadId: z.string(), goal: codexGoalSchema });
+const goalAnswerSchema = z.object({ goal: codexGoalSchema.nullable().optional() });
+
+/** Codex answers this way when its goals feature is off, or when it has no goal methods at all. */
+function goalsOff(error: unknown): boolean {
+  return (
+    error instanceof CodexRpcError &&
+    (/goals feature is disabled|unknown method|unknown variant/i.test(error.message) || error.code === -32601)
+  );
+}
+const GOALS_OFF =
+  "Codex has goals turned off. Turn on its goals feature (features.goals = true in Codex's config.toml), then send /goal again.";
 
 type ApprovalPolicy = 'untrusted' | 'on-request' | 'never';
 type SandboxMode = 'workspace-write' | 'danger-full-access';
@@ -121,7 +152,9 @@ const breakdownSchema = z.object({
   cacheWriteInputTokens: z.number().optional(),
   outputTokens: z.number(),
 });
-const tokenUsageSchema = z.object({ tokenUsage: z.object({ last: breakdownSchema }) });
+const tokenUsageSchema = z.object({
+  tokenUsage: z.object({ last: breakdownSchema, modelContextWindow: z.number().nullable().optional() }),
+});
 const errorNoteSchema = z.object({ error: turnErrorSchema, willRetry: z.boolean() });
 const commandApprovalSchema = z.object({
   itemId: z.string(),
@@ -142,6 +175,8 @@ const questionSchema = z.object({
       id: z.string(),
       header: z.string(),
       question: z.string(),
+      /** The answer is a secret, such as a key: the panel asks for it in a Masked field. */
+      isSecret: z.boolean().optional(),
       options: z.array(z.object({ label: z.string(), description: z.string() })).nullable(),
     }),
   ),
@@ -170,6 +205,8 @@ type Attempt = {
   /** The last windows the app-server reported. */
   limits: { primary: Window; secondary: Window };
   usageCount: number;
+  /** What the thread held at its last request, for the room a later handoff has. */
+  context: number | null;
 };
 
 /** Seconds since the epoch, as Codex sends a reset, in ISO. */
@@ -192,6 +229,9 @@ function toml(value: unknown): string {
 /** The model provider a Codex run uses through CLIProxy, and the variable that carries CLIProxy's key. */
 const CLIPROXY_PROVIDER = 'cliproxy';
 const CLIPROXY_KEY_ENV = 'OPS_CONSOLE_CLIPROXY_KEY';
+/** The model provider a Codex run uses through the Console relay, and the variable that carries the run's relay key. */
+const RELAY_PROVIDER = 'ops-console';
+const RELAY_KEY_ENV = 'OPS_CONSOLE_RELAY_KEY';
 
 /**
  * The Codex driver: runs each attempt on `codex app-server` (the pinned `@openai/codex`), one process per attempt with
@@ -224,6 +264,9 @@ export class CodexDriver implements AgentDriver {
     @Inject(ConsoleTools) private readonly tools: ConsoleTools,
     @Inject(ConsoleToolsBridges) private readonly bridges: ConsoleToolsBridges,
     @Inject(AGENT_CONFIG) private readonly config: AgentConfig,
+    @Inject(HandoffSettings) private readonly handoff: HandoffSettings,
+    @Inject(McpApps) private readonly mcpApps: McpApps,
+    @Inject(RunRegistry) private readonly runs: RunRegistry,
   ) {}
 
   models(): AgentModel[] {
@@ -248,6 +291,83 @@ export class CodexDriver implements AgentDriver {
     }
   }
 
+  /**
+   * Rewinds the Session's thread to just before the prompt `messageId` (T3 Code's `revertCodexThread`): `thread/read`
+   * finds the turn that holds the prompt, and `thread/revert` drops it and every later turn from Codex's history.
+   * Codex leaves the files alone; the runtime puts them back from the Turn checkpoints.
+   */
+  async rewind(session: SessionRow, messageId: string): Promise<void> {
+    const threadId = session.codexThreadId;
+    if (threadId === null) throw new Error('the Session has no Codex thread to rewind');
+    const server = CodexAppServer.start(this.catalog.launch(), await codexHome(this.dataDir), [EPHEMERAL_AUTH]);
+    try {
+      await openSession(server, null);
+      const read = threadReadSchema.parse(await server.request('thread/read', { threadId, includeTurns: true }));
+      const turn = read.thread.turns.find((one) =>
+        one.items.some((value) => {
+          const item = itemOf(value);
+          return item?.type === 'userMessage' && item.id === messageId;
+        }),
+      );
+      if (turn === undefined) throw new Error('Codex has no turn holding that prompt');
+      // Revert works on a loaded thread, as T3 Code's adapter loads it first; its turns are not needed.
+      await server.request('thread/resume', { threadId, excludeTurns: true });
+      await server.request('thread/revert', { threadId, beforeTurnId: turn.id });
+    } finally {
+      server.close();
+    }
+  }
+
+  /**
+   * `/goal` with no run going: pauses, clears or reads the Session's goal with a short-lived app-server, and keeps what
+   * Codex answers (docs/specs/goals-and-compact.md).
+   */
+  async goal(session: SessionRow, op: GoalControl): Promise<void> {
+    const threadId = session.codexThreadId;
+    if (threadId === null) {
+      if (op === 'show') return;
+      this.sessions.write(session.id, { goal: null });
+      return;
+    }
+    const server = CodexAppServer.start(this.catalog.launch(), await codexHome(this.dataDir), [EPHEMERAL_AUTH]);
+    try {
+      await openSession(server, null);
+      try {
+        await this.controlGoal(server, threadId, session.id, op);
+      } catch (error) {
+        if (!(error instanceof CodexRpcError) || goalsOff(error)) throw error;
+        // A thread the app-server has not loaded takes the call once it is.
+        await server.request('thread/resume', { threadId, excludeTurns: true });
+        await this.controlGoal(server, threadId, session.id, op);
+      }
+    } catch (error) {
+      if (goalsOff(error)) throw new ApiError(409, ErrorCode.InvalidState, GOALS_OFF);
+      throw error;
+    } finally {
+      server.close();
+    }
+  }
+
+  /** One goal call on `server` for the thread; what Codex answers becomes the Session's goal. */
+  private async controlGoal(
+    server: CodexAppServer,
+    threadId: string,
+    sessionId: string,
+    op: GoalControl,
+  ): Promise<void> {
+    if (op === 'clear') {
+      await server.request('thread/goal/clear', { threadId });
+      this.sessions.write(sessionId, { goal: null });
+      return;
+    }
+    const answer = goalAnswerSchema.safeParse(
+      op === 'pause'
+        ? await server.request('thread/goal/set', { threadId, status: 'paused' })
+        : await server.request('thread/goal/get', { threadId }),
+    ).data;
+    this.sessions.write(sessionId, { goal: goalRow(answer?.goal ? goalFromCodex(answer.goal) : null) });
+  }
+
   async attempt(run: Run, prompt: string, account: AccountRow): Promise<AttemptResult> {
     const session = this.sessions.get(run.sessionId);
     const kind = this.kinds.get(session.kind);
@@ -261,12 +381,30 @@ export class CodexDriver implements AgentDriver {
     if (session.accountId !== account.id) this.sessions.write(run.sessionId, { accountId: account.id });
     // A retry on another account starts clean: the error that ends the run is this attempt's.
     run.error = undefined;
-    // Through CLIProxy, which picks the ChatGPT account: no sign-in of the console's is used.
-    const proxy = await this.cliProxy.target();
-    const tokens = proxy === null ? await this.signIns.fresh(Agent.Codex, account.id) : null;
-    if (proxy === null && (tokens === null || tokens.account_id === null)) {
-      run.error = { message: `${account.label} has no ChatGPT sign-in`, code: 'authentication_failed' };
+    // Through CLIProxy, which picks the account by the model: no sign-in of the console's is used. Otherwise every model
+    // request goes through the Console relay, which holds the account's sign-in or sends to its Custom endpoint
+    // (docs/specs/relay-shared-accounts.md). An account on a Custom endpoint goes through the relay whatever the hub.
+    const agent = session.agent ?? agentOf(session.model);
+    const onEndpoint = account.endpointBaseUrl !== null;
+    const proxy = onEndpoint ? null : await this.cliProxy.target();
+    if (proxy === null && agent === Agent.Codex && !onEndpoint) {
+      const tokens = await this.signIns.read(Agent.Codex, account.id);
+      if (tokens === null || tokens.account_id === null) {
+        run.error = { message: `${account.label} has no ChatGPT sign-in`, code: 'authentication_failed' };
+        return 'unauthorized';
+      }
+    }
+    const relay = proxy === null ? this.relay.codexProvider(run.sessionId, agent, account.id) : null;
+    if (proxy === null && relay === null && onEndpoint) {
+      run.error = {
+        message: `${account.label} sends to a Custom endpoint through the Console relay, which is not listening`,
+        code: 'authentication_failed',
+      };
       return 'unauthorized';
+    }
+    if (proxy === null && relay === null) {
+      run.failure = 'Codex runs go through the Console relay, which is not running';
+      return 'upstream_failed';
     }
     if (run.stopped) return 'stopped';
 
@@ -284,7 +422,15 @@ export class CodexDriver implements AgentDriver {
       ...mcp.config,
       ...(bridge === null ? [] : [`mcp_servers.${CONSOLE_TOOLS_SERVER}=${toml(this.bridgeEntry())}`]),
       ...(proxy === null
-        ? []
+        ? [
+            `model_provider=${toml(RELAY_PROVIDER)}`,
+            `model_providers.${RELAY_PROVIDER}=${toml({
+              name: 'Ops Console relay',
+              base_url: relay?.baseUrl ?? '',
+              env_key: RELAY_KEY_ENV,
+              wire_api: 'responses',
+            })}`,
+          ]
         : [
             `model_provider=${toml(CLIPROXY_PROVIDER)}`,
             `model_providers.${CLIPROXY_PROVIDER}=${toml({
@@ -296,8 +442,11 @@ export class CodexDriver implements AgentDriver {
           ]),
     ];
     const env = {
+      // The account's own Environment, under the names the console sets for the run (docs/specs/agent-instances.md).
+      ...(await this.accounts.envFor(account)),
       ...mcp.env,
       ...(proxy === null ? {} : { [CLIPROXY_KEY_ENV]: proxy.key }),
+      ...(relay === null ? {} : { [RELAY_KEY_ENV]: relay.key }),
       ...(bridge === null
         ? {}
         : {
@@ -314,19 +463,68 @@ export class CodexDriver implements AgentDriver {
       texts: new Map(),
       limits: { primary: null, secondary: null },
       usageCount: 0,
+      context: null,
     };
-    const server = CodexAppServer.start(this.catalog.launch(), home, config, env);
+    // The account's own Program in place of the pinned Codex, and its Launch arguments after `app-server`.
+    const launch = account.program === null ? this.catalog.launch() : { command: account.program, args: [] };
+    const server = CodexAppServer.start(launch, home, config, env, tokenizeCliArgs(account.launchArgs));
     let settle: (end: TurnEnd) => void = () => {};
     const ended = new Promise<TurnEnd>((resolve) => {
       settle = resolve;
     });
     let threadId: string | null = null;
     let turnId: string | null = null;
+    // A turn that ended while the goal is active may be followed by the next one Codex starts toward it; a goal or
+    // compact command waits for the turn Codex starts for it.
+    let pendingEnd: TurnEnd | null = null;
+    let endTimer: ReturnType<typeof setTimeout> | null = null;
+    const waitForTurn = (end: TurnEnd, ms: number) => {
+      pendingEnd = end;
+      if (endTimer) clearTimeout(endTimer);
+      endTimer = setTimeout(() => {
+        run.steerInto = null;
+        settle(end);
+      }, ms);
+      endTimer.unref?.();
+    };
     server.onNotification((method, params) => {
       run.lastMessageAt = Date.now();
+      if (method === 'turn/started') {
+        const turn = turnHolderSchema.safeParse(params).data?.turn;
+        if (turn && pendingEnd !== null) {
+          if (endTimer) clearTimeout(endTimer);
+          endTimer = null;
+          const continuing = turnId !== null;
+          pendingEnd = null;
+          turnId = turn.id;
+          if (continuing) this.addPart(run, { kind: 'step', text: 'Working toward the goal' });
+        }
+        return;
+      }
       if (method === 'turn/completed') {
         const turn = turnHolderSchema.safeParse(params).data?.turn;
-        if (turn && (turnId === null || turn.id === turnId)) settle({ status: turn.status, error: turn.error });
+        if (turn && (turnId === null || turn.id === turnId)) {
+          const goal = goalOf(this.sessions.get(run.sessionId).goal);
+          if (turn.status === 'completed' && goal?.status === GoalStatus.Active && !run.stopped) {
+            waitForTurn({ status: turn.status, error: turn.error }, GOAL_CONTINUATION_MS);
+            return;
+          }
+          run.steerInto = null;
+          settle({ status: turn.status, error: turn.error });
+        }
+        return;
+      }
+      if (method === 'thread/goal/updated') {
+        const note = goalNoteSchema.safeParse(params).data;
+        if (note) this.sessions.write(run.sessionId, { goal: goalRow(goalFromCodex(note.goal)) });
+        return;
+      }
+      if (method === 'thread/goal/cleared') {
+        this.sessions.write(run.sessionId, { goal: null });
+        return;
+      }
+      if (method === 'thread/compacted') {
+        this.addPart(run, { kind: 'step', text: 'Compacted the conversation' });
         return;
       }
       this.notified(run, state, method, params);
@@ -341,34 +539,84 @@ export class CodexDriver implements AgentDriver {
     run.abort.signal.addEventListener('abort', stop, { once: true });
     run.lastMessageAt = Date.now();
     const unwatch = this.host.watchSilence(run);
+    let detachApps = () => {};
     try {
-      await openSession(
-        server,
-        tokens === null || tokens.account_id === null
-          ? null
-          : { accessToken: tokens.access_token, accountId: tokens.account_id, plan: tokens.plan },
-      );
+      // No sign-in: the relay or CLIProxy holds it.
+      await openSession(server, null);
       if (folders.length > 0) {
         await server.request('skills/extraRoots/set', {
           extraRoots: folders.map((folder) => path.join(folder, 'skills')),
         });
       }
-      // CLIProxy serves the models its accounts have; the app-server's catalog is the ChatGPT plan's.
+      // The app-server's catalog is the ChatGPT plan's: CLIProxy's, a Custom endpoint's and other agents' models go as
+      // the Session names them.
       const model =
-        proxy === null
+        proxy === null && agent === Agent.Codex && !onEndpoint
           ? await this.modelFor(run, server, session)
           : { id: session.model, name: session.model, efforts: [], isDefault: false };
       state.model = model.id;
       threadId = await this.thread(run, server, session, model.id, outputFolder, consoleTools);
-      const started = turnHolderSchema.parse(
-        await server.request('turn/start', {
-          threadId,
-          input: [{ type: 'text', text: prompt, text_elements: [] }],
-          model: model.id,
-          effort: nearestEffort(session.effort, model.efforts),
-        }),
-      );
-      turnId = started.turn.id;
+      const effort = nearestEffort(session.effort, model.efforts);
+      const thread = threadId;
+      // MCP Apps reach their servers through this app-server while the run lasts.
+      detachApps = this.mcpApps.attach(run.sessionId, codexAppHost(server, thread));
+      // `/goal` pauses, clears or reads the goal through this app-server while the turn runs.
+      run.goalControl = (op) => this.controlGoal(server, thread, run.sessionId, op);
+      const command = run.nativeCommand;
+      if (command !== null) {
+        // The goal or the compaction starts a turn of Codex's own; the run follows it.
+        waitForTurn({ status: 'completed', error: null }, NATIVE_TURN_WAIT_MS);
+        try {
+          if (command.kind === 'compact') await server.request('thread/compact/start', { threadId });
+          else {
+            const answer = goalAnswerSchema.safeParse(
+              await server.request('thread/goal/set', {
+                threadId,
+                status: 'active',
+                ...(command.objective === null ? {} : { objective: command.objective }),
+              }),
+            ).data;
+            if (answer?.goal) this.sessions.write(run.sessionId, { goal: goalRow(goalFromCodex(answer.goal)) });
+          }
+        } catch (error) {
+          if (command.kind === 'goal' && goalsOff(error)) {
+            run.failure = GOALS_OFF;
+            return 'upstream_failed';
+          }
+          throw error;
+        }
+      } else {
+        const started = turnHolderSchema.parse(
+          await server.request('turn/start', {
+            threadId,
+            input: [{ type: 'text', text: prompt, text_elements: [] }],
+            model: model.id,
+            effort,
+            // Codex keeps its own plan-mode instructions; every turn names its mode, so a `default` turn leaves plan.
+            collaborationMode: { mode: run.interactionMode, settings: { model: model.id, reasoning_effort: effort } },
+          }),
+        );
+        turnId = started.turn.id;
+      }
+      // A Steer joins the running turn; any error means the turn did not take it (it ended, or cannot be steered).
+      const steerTurn = (text: string) =>
+        turnId === null
+          ? Promise.resolve(false)
+          : server
+              .request('turn/steer', {
+                threadId: thread,
+                expectedTurnId: turnId,
+                input: [{ type: 'text', text, text_elements: [] }],
+              })
+              .then(
+                () => true,
+                () => false,
+              );
+      run.steerInto = steerTurn;
+      // Steers sent while the run started join the turn now; one it refuses goes back to the queue.
+      const early = run.startSteers ?? [];
+      run.startSteers = null;
+      for (const text of early) if (!(await steerTurn(text))) run.unreadSteers.push(text);
       if (run.abort.signal.aborted) stop();
       const end = await Promise.race([
         ended,
@@ -383,11 +631,24 @@ export class CodexDriver implements AgentDriver {
       if (run.silent) return 'upstream_failed';
       throw error;
     } finally {
+      detachApps();
+      run.steerInto = null;
+      run.goalControl = null;
+      if (endTimer) clearTimeout(endTimer);
       unwatch();
       run.abort.signal.removeEventListener('abort', stop);
       server.close();
       await bridge?.close();
-      this.steps.addUsage(run, 0, this.takeUsage(run), 0, account.id, run.purpose);
+      if (state.context !== null) this.sessions.noteContext(run.sessionId, Agent.Codex, state.context);
+      // Counted once, for the account that served most of the run's requests through the relay.
+      this.steps.addUsage(
+        run,
+        0,
+        this.takeUsage(run),
+        0,
+        this.relay.servedMost(run.sessionId) ?? account.id,
+        run.purpose,
+      );
       for (const row of run.toolRows.values()) {
         this.actionLog.finish(row, ActionOutcome.Failed, run.stopped ? 'stopped' : 'no result');
       }
@@ -452,7 +713,13 @@ export class CodexDriver implements AgentDriver {
   ): Promise<string> {
     const kind = this.kinds.get(session.kind);
     const connectionsNote = run.purpose === RunPurpose.Chat ? (kind?.connectionsNote?.() ?? undefined) : undefined;
-    const instructions = [kind?.instructions, connectionsNote, consoleTools.setup ? SETUP_INSTRUCTIONS : undefined]
+    const sessionNotes = run.purpose === RunPurpose.Chat ? this.kinds.notesFor(session) : undefined;
+    const instructions = [
+      kind?.instructions,
+      connectionsNote,
+      sessionNotes,
+      consoleTools.setup ? SETUP_INSTRUCTIONS : undefined,
+    ]
       .filter((part) => part !== undefined)
       .join('\n\n');
     const settings = {
@@ -618,8 +885,11 @@ export class CodexDriver implements AgentDriver {
         return;
       }
       case 'thread/tokenUsage/updated': {
-        const last = tokenUsageSchema.safeParse(params).data?.tokenUsage.last;
+        const usage = tokenUsageSchema.safeParse(params).data?.tokenUsage;
+        const last = usage?.last;
         if (!last) return;
+        if (usage?.modelContextWindow) this.handoff.noteWindow(state.model, usage.modelContextWindow);
+        state.context = last.inputTokens + (last.cacheWriteInputTokens ?? 0);
         run.messageUsage.set(`codex-${++state.usageCount}`, {
           agentId: null,
           model: state.model,
@@ -657,6 +927,16 @@ export class CodexDriver implements AgentDriver {
     this.show(run, state, item);
   }
 
+  /** The step a command or tool call showed when it started gets its output and outcome. */
+  private finishTool(run: Run, item: CodexItem): void {
+    const tool = itemTool(item);
+    const index = run.parts.findIndex((part) => part.kind === 'step' && part.tool?.id === item.id);
+    const part = run.parts[index];
+    if (tool === null || part?.kind !== 'step') return;
+    run.parts[index] = { ...part, tool };
+    this.host.output(run, index);
+  }
+
   /** An item's parts, once. */
   private show(run: Run, state: Attempt, item: CodexItem): void {
     if (state.shown.has(item.id)) return;
@@ -685,6 +965,7 @@ export class CodexDriver implements AgentDriver {
       case 'commandExecution': {
         this.openCommand(run, state, item.id, item.command, item.cwd);
         this.show(run, state, item);
+        this.finishTool(run, item);
         const ok = item.status === 'completed' && (item.exitCode === null || item.exitCode === 0);
         const output = (item.aggregatedOutput ?? '').trim().slice(-500);
         this.close(
@@ -706,20 +987,46 @@ export class CodexDriver implements AgentDriver {
       case 'mcpToolCall': {
         this.openMcpCall(run, state, item);
         this.show(run, state, item);
+        this.finishTool(run, item);
         const failed = item.status !== 'completed';
         if (failed) {
           const connection = this.connections.find(item.server);
           if (connection) this.connections.failed(connection.id);
         }
         this.close(run, item.id, failed ? (item.error?.message ?? item.status) : 'ok');
+        if (!failed) void this.captureApp(run, item);
         return;
       }
+      // The completed plan item is the whole plan; its deltas are not drawn.
       case 'reasoning':
+      case 'plan':
         this.show(run, state, item);
         return;
       case 'userMessage':
         return;
     }
+  }
+
+  /** The MCP App of a finished call whose tool declares a `ui://` page, drawn after the call's step. */
+  private async captureApp(run: Run, item: Extract<CodexItem, { type: 'mcpToolCall' }>): Promise<void> {
+    const resourceUri = codexAppResourceUri(item);
+    if (resourceUri === undefined || item.result === undefined || item.result === null) return;
+    const part = await Promise.race([
+      this.mcpApps.capture(
+        run.sessionId,
+        {
+          callId: item.id,
+          server: item.server,
+          tool: item.tool,
+          input: asObject(item.arguments),
+          result: item.result,
+        },
+        resourceUri,
+      ),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), APP_CAPTURE_TIMEOUT_MS).unref()),
+    ]);
+    if (part === null || this.runs.get(run.sessionId) !== run) return;
+    this.addPart(run, part);
   }
 
   private openCommand(run: Run, state: Attempt, id: string, command: string, cwd: string): void {
@@ -849,9 +1156,21 @@ export class CodexDriver implements AgentDriver {
           this.addPart(run, part);
           run.onPart?.(part);
         }
-        const answer = await this.waits.question(run, asked.itemId);
+        const answers = await this.waits.question(
+          run,
+          asked.itemId,
+          asked.questions.map((question) => ({
+            id: question.id,
+            header: question.header,
+            text: question.question,
+            multi_select: false,
+            secret: question.isSecret ?? false,
+            options: question.options ?? [],
+          })),
+        );
+        // A dismissed question goes back with no answers, and Codex carries on without them.
         return {
-          answers: Object.fromEntries(asked.questions.map((question) => [question.id, { answers: [answer] }])),
+          answers: Object.fromEntries(Object.entries(answers ?? {}).map(([id, values]) => [id, { answers: values }])),
         };
       }
       case 'mcpServer/elicitation/request': {
@@ -877,13 +1196,6 @@ export class CodexDriver implements AgentDriver {
           text: `${asked.serverName} asked for input the console cannot show; declined`,
         });
         return { action: 'decline', content: null, _meta: null };
-      }
-      case 'account/chatgptAuthTokens/refresh': {
-        const tokens = await this.signIns.fresh(Agent.Codex, state.account.id, true);
-        if (tokens === null || tokens.account_id === null) {
-          throw new CodexRpcError(method, -32000, `${state.account.label} must sign in again`);
-        }
-        return { accessToken: tokens.access_token, chatgptAccountId: tokens.account_id, chatgptPlanType: tokens.plan };
       }
       default:
         throw new CodexRpcError(method, -32601, 'the console does not answer this request');

@@ -1,20 +1,86 @@
 name: Release
 
-# A tag builds, proves and publishes a release. A run by hand (`gh workflow run release.yml --ref <branch>`) is a dry run:
-# every artifact is built, installed with its own installer, started and driven end to end, then kept as a workflow
-# artifact; nothing is published and no formula or manifest is committed.
+# A tag builds, proves and publishes a stable release. The schedule builds a nightly from main, as t3code's: at most every
+# six hours and only with new commits, versioned `<major>.<minor>.<patch+1>-nightly.<yyyymmdd>.<run>`, published as a
+# prerelease that is never "latest", with the update-feed release's nightly.json pointing at it; the PAUSE_NIGHTLY
+# repository variable stops it. A run by hand (`gh workflow run release.yml --ref <branch>`) is a dry run unless asked
+# for a nightly: every artifact is built, installed with its own installer, started and driven end to end, then kept as
+# a workflow artifact; nothing is published and no formula or manifest is committed.
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*.*.*", "!v*-nightly.*"]
+  schedule:
+    - cron: "8,38 * * * *"
   workflow_dispatch:
+    inputs:
+      nightly:
+        description: Publish a nightly from this commit, past the six-hour gate
+        type: boolean
+        default: false
+
+concurrency:
+  group: release-${{ github.event_name == 'push' && 'stable' || 'nightly' }}
+  cancel-in-progress: false
 
 permissions:
   contents: write
 
 jobs:
+  # What this run builds: the tag's version, a nightly's, or a dry run's; and whether it publishes.
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      channel: ${{ steps.plan.outputs.channel }}
+      publish: ${{ steps.plan.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PAUSED: ${{ vars.PAUSE_NIGHTLY }}
+          FORCED: ${{ github.event.inputs.nightly }}
+        shell: bash
+        run: |
+          set -eu
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            { echo "version=${GITHUB_REF_NAME#v}"; echo "channel=stable"; echo "publish=true"; } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == schedule || "${FORCED:-false}" == true ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == schedule && -n "${PAUSED:-}" ]]; then
+              { echo "version=0.0.0"; echo "channel=nightly"; echo "publish=false"; } >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            base=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName 2>/dev/null || echo "v$(node -p "require('./package.json').version")")
+            last=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 50 --json tagName,publishedAt,isPrerelease \
+              -q '[.[] | select(.isPrerelease and (.tagName | test("-nightly[.]")))][0] // empty | "\(.tagName) \(.publishedAt)"')
+            ahead=true
+            published=-
+            if [[ -n "$last" ]]; then
+              tag=${last%% *}
+              published=${last#* }
+              git fetch --tags --force >/dev/null 2>&1 || true
+              if [[ -z "$(git log --oneline "$tag..HEAD" 2>/dev/null | head -n 1)" ]]; then ahead=false; fi
+            fi
+            if [[ "${FORCED:-false}" == true ]]; then ahead=true; published=-; fi
+            node scripts/nightly.mjs "${base#v}" "$(date -u +%Y%m%d)" "$GITHUB_RUN_NUMBER" "$published" "$ahead" >> "$GITHUB_OUTPUT"
+            echo "channel=nightly" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          { echo "version=$(node -p "require('./package.json').version")-dryrun.$GITHUB_RUN_NUMBER"; echo "channel=stable"; echo "publish=false"; } >> "$GITHUB_OUTPUT"
+
   # Chrome's DevTools frontend for the Inspector window: static files, the same for every OS, built once here with
   # Chrome's own Linux tools and handed to each package job.
   devtools:
+    needs: plan
+    # A scheduled run the gate held back builds nothing.
+    if: needs.plan.outputs.publish == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     # The name is fixed here, on Linux: hashFiles reads a CRLF checkout on Windows and would name another artifact.
     outputs:
@@ -39,7 +105,7 @@ jobs:
           include-hidden-files: true
 
   build:
-    needs: devtools
+    needs: [plan, devtools]
     strategy:
       # Each OS reports on its own: one failed build does not cancel the others.
       fail-fast: false
@@ -50,6 +116,7 @@ jobs:
           - { os: linux, arch: x64, runner: ubuntu-22.04, artifact: ops-console-linux-x64.tar.gz }
           - { os: linux, arch: arm64, runner: ubuntu-22.04-arm, artifact: ops-console-linux-arm64.tar.gz }
           - { os: win32, arch: x64, runner: windows-latest, artifact: ops-console-win32-x64.zip }
+          - { os: win32, arch: arm64, runner: windows-11-arm, artifact: ops-console-win32-arm64.zip }
     # GitHub's runner of the build's own OS and architecture: npm builds the native modules for it. Linux builds on
     # Ubuntu 22.04, so they link against glibc 2.35 and run there and on anything newer.
     runs-on: ${{ matrix.runner }}
@@ -68,18 +135,12 @@ jobs:
         with:
           name: ${{ needs.devtools.outputs.artifact }}
           path: frontend/public/devtools-frontend
-      # The tag's version. A dry run's is the branch's package.json version with a `-dryrun.<run>` suffix, which the
-      # installers, `--version` and health report alike; the daemon reads it as that version, never older than the
-      # latest release, so its auto-update leaves the smoke alone.
+      # The plan's version: the tag's, a nightly's, or a dry run's `<package.json>-dryrun.<run>`, which the installers,
+      # `--version` and health report alike; the daemon reads a dry run as the version it previews, so its auto-update
+      # leaves the smoke alone.
       - name: Version
         shell: bash
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            version="${GITHUB_REF_NAME#v}"
-          else
-            version="$(node -p "require('./package.json').version")-dryrun.$GITHUB_RUN_NUMBER"
-          fi
-          echo "VERSION=$version" >> "$GITHUB_ENV"
+        run: echo "VERSION=${{ needs.plan.outputs.version }}" >> "$GITHUB_ENV"
       - name: Package
         env:
           GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
@@ -211,10 +272,56 @@ jobs:
           path: out/${{ matrix.artifact }}
           if-no-files-found: error
 
+  # The desktop app (desktop/): electron-builder makes this OS's installers and the update feed electron-updater reads
+  # (latest*.yml). One macOS run builds both architectures, so latest-mac.yml names both. Signing reads the secrets
+  # below; a repository without them gets unsigned builds, and an unsigned macOS build tells its users to download
+  # updates by hand.
+  desktop:
+    needs: plan
+    if: needs.plan.outputs.publish == 'true' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: darwin, runner: macos-latest }
+          - { os: linux, runner: ubuntu-22.04 }
+          - { os: win32, runner: windows-latest }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      - name: Version
+        shell: bash
+        run: echo "VERSION=${{ needs.plan.outputs.version }}" >> "$GITHUB_ENV"
+      - name: Package
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          # electron-builder looks for a keychain identity unless told not to; only the secrets above sign.
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: pnpm --filter @ops-console/desktop package "$VERSION"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: desktop-${{ matrix.os }}
+          path: |
+            desktop/out/ops-console-desktop-*
+            desktop/out/latest*.yml
+          if-no-files-found: error
+
   publish:
-    needs: build
-    # Tags only: a dry run publishes nothing.
-    if: startsWith(github.ref, 'refs/tags/')
+    needs: [plan, build, desktop]
+    # A tag, or a nightly the gate let through: a dry run publishes nothing.
+    if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v7
@@ -222,22 +329,64 @@ jobs:
           path: release
           pattern: ops-console-*
           merge-multiple: true
-      # One checksums.txt over every artifact; the tap job reads only the darwin lines from it.
+      - uses: actions/download-artifact@v7
+        with:
+          path: desktop
+          pattern: desktop-*
+          merge-multiple: true
+      # One checksums.txt over every artifact: install.sh and install.ps1 check the desktop installers against it too,
+      # and the tap job reads the dmg and Windows installer lines for the cask and the Scoop manifest. electron-updater
+      # checks each desktop file against the sha512 in its latest*.yml or nightly*.yml.
       - name: Attach the artifacts and checksums to the release
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          CHANNEL: ${{ needs.plan.outputs.channel }}
         run: |
           set -eu
+          cp desktop/ops-console-desktop-* release/
           cd release
           files="ops-console-darwin-arm64.tar.gz ops-console-darwin-x64.tar.gz ops-console-linux-x64.tar.gz
-            ops-console-linux-arm64.tar.gz ops-console-win32-x64.zip"
-          sha256sum $files > checksums.txt
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes $files checksums.txt
+            ops-console-linux-arm64.tar.gz ops-console-win32-x64.zip ops-console-win32-arm64.zip"
+          sha256sum $files ops-console-desktop-* > checksums.txt
+          if [ "$CHANNEL" = nightly ]; then
+            # A draft first, published once every file is up, so no updater sees half a release.
+            gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease \
+              --title "Ops Console Nightly $VERSION ($(echo "$GITHUB_SHA" | cut -c1-12))" --generate-notes \
+              $files ops-console-desktop-* checksums.txt
+            gh release upload "v$VERSION" --repo "$GITHUB_REPOSITORY" ../desktop/*.yml
+            gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+          else
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes \
+              $files ops-console-desktop-* checksums.txt
+            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" ../desktop/*.yml
+          fi
+      # The update-feed release (a prerelease, never latest) keeps nightly.json, the pointer the daemon, the CLI and
+      # the installers read for the newest nightly without spending API quota.
+      - name: Point the update feed at the new nightly
+        if: needs.plan.outputs.channel == 'nightly'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -eu
+          printf '{"tag_name":"v%s","name":"Ops Console Nightly %s","body":""}\n' "$VERSION" "$VERSION" > nightly.json
+          gh release view update-feed --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create update-feed --repo "$GITHUB_REPOSITORY" --prerelease --latest=false \
+              --title "Update feed" --notes "The newest nightly's pointer. Not a release."
+          gh release upload update-feed --repo "$GITHUB_REPOSITORY" nightly.json --clobber
+          for attempt in $(seq 1 18); do
+            if gh release download update-feed --repo "$GITHUB_REPOSITORY" --pattern nightly.json --output - | grep -q "v$VERSION"; then exit 0; fi
+            sleep 10
+          done
+          echo "nightly.json did not read back v$VERSION" >&2
+          exit 1
 
   # A failure here leaves the published release as it is; rerun the job.
   tap:
-    needs: publish
-    if: startsWith(github.ref, 'refs/tags/')
+    needs: [plan, publish]
+    # Stable releases only: Homebrew and Scoop follow the Stable track.
+    if: needs.plan.outputs.channel == 'stable' && needs.plan.outputs.publish == 'true'
     runs-on: macos-latest
     permissions:
       contents: write
@@ -257,6 +406,8 @@ jobs:
           gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern checksums.txt
           node scripts/homebrew/render.mjs "${GITHUB_REF_NAME#v}" checksums.txt > ops-console.rb
           node scripts/scoop/render.mjs "${GITHUB_REF_NAME#v}" checksums.txt > ops-console.json
+          node scripts/homebrew/render-cask.mjs "${GITHUB_REF_NAME#v}" checksums.txt > ops-console-desktop.rb
+          node scripts/scoop/render-desktop.mjs "${GITHUB_REF_NAME#v}" checksums.txt > ops-console-desktop.json
       - name: Check the formula from a local tap before it reaches main
         run: |
           set -eu
@@ -268,6 +419,9 @@ jobs:
           brew audit --strict --formula local/ops-console/ops-console
           brew install local/ops-console/ops-console
           brew test local/ops-console/ops-console
+          mkdir -p "$tap/Casks"
+          cp ops-console-desktop.rb "$tap/Casks/ops-console-desktop.rb"
+          brew style --cask local/ops-console/ops-console-desktop
       - uses: actions/checkout@v6
         with:
           ref: main
@@ -275,11 +429,13 @@ jobs:
       - name: Commit the formula and the Scoop manifest to main
         run: |
           set -eu
-          mkdir -p main/Formula main/bucket
+          mkdir -p main/Formula main/Casks main/bucket
           cp ops-console.rb main/Formula/ops-console.rb
+          cp ops-console-desktop.rb main/Casks/ops-console-desktop.rb
           cp ops-console.json main/bucket/ops-console.json
+          cp ops-console-desktop.json main/bucket/ops-console-desktop.json
           cd main
-          git add Formula/ops-console.rb bucket/ops-console.json
+          git add Formula/ops-console.rb Casks/ops-console-desktop.rb bucket/ops-console.json bucket/ops-console-desktop.json
           if git diff --cached --quiet; then
             echo "Formula/ops-console.rb and bucket/ops-console.json already hold ${GITHUB_REF_NAME}"
             exit 0

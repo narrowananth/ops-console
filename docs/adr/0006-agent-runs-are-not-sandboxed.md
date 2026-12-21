@@ -17,8 +17,16 @@ can then do what the machine's administrator can.
 Nothing in a run is blocked or asks on the console's account, in any Access mode. The agent may merge, push, sign in or
 out, change a credential, delete what the operator can and write to a Connection its Access Level allows
 ([ADR 0002](0002-console-pushes-and-opens-pull-requests.md)). Full, the default Access mode, asks nothing. In Supervised,
-Auto-accept edits and Auto, Claude Code's own edit and command prompts reach the operator as Approvals. The agent's questions
-and the masked field for a secret wait for the operator in every mode. `WebFetch` and `WebSearch` are open.
+Auto-accept edits and Auto, Claude Code's own edit and command prompts reach the operator as Approvals.
+
+Plan mode is the one exception to Full asking nothing. While a Session's Interaction mode is plan, Claude Code runs with
+its `plan` permission mode in place of the Access mode's, and every edit or command it asks about reaches the operator
+as an Approval, in Full access too. The agent's own prompts are the only ones: the console still raises none on its
+account. Claude Code's `ExitPlanMode` call is refused with the message t3code sends ("The client captured your
+proposed plan…"), so the run stops and the plan shows as a Plan card. Codex gets plan mode as its own
+`collaborationMode` on each turn; whatever it asks about in plan mode reaches the operator the same way. An Agent question
+and the masked field for a secret wait for the operator in every mode; the operator may answer an Agent question or
+dismiss it. `WebFetch` and `WebSearch` are open.
 
 What the console still does in a run, in every Access mode:
 
@@ -60,6 +68,10 @@ Commit hooks run as the operator, in any language. The agent is told never to sk
 
 ## Considered Options
 
+- **Plan mode follows the Access mode**: Full access would still ask nothing in plan mode, and Claude Code's `plan`
+  permission mode would get `bypassPermissions` beside it. It lost to t3code's approach, which routes every write Claude
+  Code asks about in plan mode to the operator whatever the Access mode, so a plan run never changes a file the operator
+  has not seen first.
 - **Crucial operations ask in every Access mode**: the previous design. A sign-in or sign-out of Claude or an
   integration, a credential change, a delete of the console's data or a whole repo, a write to `state.db` and a use of
   the session token raised a red Approval in every mode, Full included, found by reading each command part by part in the

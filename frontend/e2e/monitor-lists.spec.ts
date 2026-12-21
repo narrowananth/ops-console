@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
+import { fakeSession } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -243,34 +244,12 @@ test('a pull request row says how long ago it opened, and a Session row how long
   await page.route(/\/api\/sessions\?kind=repo/, (route) =>
     route.fulfill(
       list([
-        {
+        fakeSession({
           id: 'ss1',
-          kind: 'repo',
           title: 'Fix empty cart',
-          model: 'claude-opus-5-5',
-          effort: 'medium',
-          access_mode: 'auto',
-          agent: 'claude',
-          supports: { edit: true, warm: true },
-          account_id: null,
-          repo_id: 'r1',
-          branch: 'main',
-          pr_number: null,
-          pr_action: null,
-          extra_repo_ids: [],
-          pull_request: null,
-          pull_requests: [],
-          alert_id: null,
-          state: 'idle',
-          last_message_preview: null,
-          last_error: null,
           created_at: started,
           last_active_at: started,
-          queued_message: null,
-          spawned_by: null,
-          spawned: [],
-          subagents: [],
-        },
+        }),
       ]),
     ),
   );

@@ -16,6 +16,9 @@ Ops Console does the same work on macOS, Linux and Windows. This page shows what
 | Choose folder dialog | Finder | `zenity` or `kdialog`, else type the path | Windows folder dialog |
 | Browser panel | Google Chrome | Google Chrome or Chromium | Google Chrome |
 | Full Disk Access row | Yes | No | No |
+| [Desktop app](/docs/desktop/) | dmg, or the Homebrew cask | AppImage | Installer, or Scoop |
+| Default browser | The desktop app can be one | No | No |
+| Add to PATH writes | `.zshrc` (or `config.fish`) | `.zshrc`, `.bashrc` or `config.fish` | Your user PATH |
 
 Folders for each OS: [CLI and files](/docs/cli/#files-and-folders).
 

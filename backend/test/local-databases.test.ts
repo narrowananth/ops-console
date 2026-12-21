@@ -1,4 +1,4 @@
-import { ConnectionType, type FoundDatabase } from '@ops-console/shared';
+import type { ConnectionType, FoundDatabase } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { connections, settings } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
@@ -79,6 +79,90 @@ describe('Databases found on this Mac', () => {
       expect(byName.geo).toMatchObject({ type: 'postgres', port: 5433 });
     });
 
+    it('finds the SQL wire databases by image, each at its usual port', async () => {
+      const { host } = await mac(
+        {
+          ...DOCKER,
+          [PS]: ps(
+            ['my', 'mysql:8.4', '0.0.0.0:3307->3306/tcp'],
+            ['maria', 'mariadb:11', '0.0.0.0:3308->3306/tcp'],
+            ['mssql', 'mcr.microsoft.com/mssql/server:2022-latest', '0.0.0.0:1433->1433/tcp'],
+            ['roach', 'cockroachdb/cockroach:v25.4', '0.0.0.0:26257->26257/tcp, 0.0.0.0:8080->8080/tcp'],
+            ['ti', 'pingcap/tidb:v8.5', '0.0.0.0:4000->4000/tcp'],
+            ['ob', 'oceanbase/oceanbase-ce:4.3', '0.0.0.0:2881->2881/tcp'],
+            ['sr', 'starrocks/allin1-ubuntu:3.4', '0.0.0.0:9030->9030/tcp, 0.0.0.0:8030->8030/tcp'],
+            ['bend', 'datafuselabs/databend:latest', '0.0.0.0:8000->8000/tcp, 0.0.0.0:3307->3307/tcp'],
+          ),
+        },
+        ['docker'],
+      );
+      const found = Object.fromEntries(
+        (await listOf(await start(host))).map((one) => [one.name, [one.type, one.port]]),
+      );
+      expect(found).toEqual({
+        my: ['mysql', 3307],
+        maria: ['mariadb', 3308],
+        mssql: ['sqlserver', 1433],
+        roach: ['cockroachdb', 26257],
+        ti: ['tidb', 4000],
+        ob: ['oceanbase', 2881],
+        sr: ['starrocks', 9030],
+        bend: ['databend', 8000],
+      });
+    });
+
+    it('finds the cloud warehouse and enterprise engines that run locally, by image', async () => {
+      const { host } = await mac(
+        {
+          ...DOCKER,
+          [PS]: ps(
+            ['ora', 'gvenzl/oracle-free:slim-faststart', '0.0.0.0:1522->1521/tcp'],
+            ['kb', 'wephoon/kingbase:latest', '0.0.0.0:54321->54321/tcp'],
+            ['influx', 'influxdb:3-core', '0.0.0.0:8181->8181/tcp'],
+            ['sqld', 'ghcr.io/tursodatabase/libsql-server:latest', '0.0.0.0:8081->8080/tcp'],
+            ['ddb', 'amazon/dynamodb-local:latest', '0.0.0.0:8001->8000/tcp'],
+            ['tr', 'trinodb/trino:latest', '0.0.0.0:8082->8080/tcp'],
+            ['pr', 'prestodb/presto:latest', '0.0.0.0:8083->8080/tcp'],
+            ['hx', 'saplabs/hanaexpress:2.00', '0.0.0.0:39041->39041/tcp, 0.0.0.0:39017->39017/tcp'],
+            ['dm', 'example/dm8:latest', '0.0.0.0:5236->5236/tcp'],
+          ),
+        },
+        ['docker'],
+      );
+      const found = Object.fromEntries(
+        (await listOf(await start(host))).map((one) => [one.name, [one.type, one.port]]),
+      );
+      expect(found).toEqual({
+        ora: ['oracle', 1522],
+        kb: ['kingbase', 54321],
+        influx: ['influxdb', 8181],
+        sqld: ['libsql', 8081],
+        ddb: ['dynamodb', 8001],
+        tr: ['trino', 8082],
+        pr: ['presto', 8083],
+        hx: ['hana', 39041],
+        dm: ['dameng', 5236],
+      });
+    });
+
+    it('leaves out one a Connection already reaches by its URL', async () => {
+      const { host } = await mac(
+        {
+          ...DOCKER,
+          [PS]: ps(
+            ['influx', 'influxdb:3-core', '0.0.0.0:8181->8181/tcp'],
+            ['sqld', 'ghcr.io/tursodatabase/libsql-server:latest', '0.0.0.0:8081->8080/tcp'],
+            ['ddb', 'amazon/dynamodb-local:latest', '0.0.0.0:8001->8000/tcp'],
+          ),
+        },
+        ['docker'],
+      );
+      const daemon = await start(host);
+      connection(daemon, 'influx', 'influxdb', { url: 'http://localhost:8181' });
+      connection(daemon, 'sqld', 'libsql', { url: 'http://127.0.0.1:8081' });
+      expect((await listOf(daemon)).map((one) => one.name)).toEqual(['ddb']);
+    });
+
     it('leaves out a container that is not a database, or publishes no port for its kind', async () => {
       const { host } = await mac(
         {
@@ -131,14 +215,30 @@ describe('Databases found on this Mac', () => {
         at('redis-server', 6379),
         at('clickhouse', 8123),
         at('java', 9092, '0.0.0.0'),
+        at('mysqld', 3306),
+        at('mariadbd', 3306, '[::1]'),
+        at('sqlservr', 1433),
+        at('cockroach', 26257),
+        at('tidb-serv', 4000),
+        at('observer', 2881),
+        at('java', 9030),
+        at('databend-q', 8000),
       ]);
       const list = await listOf(await start(host));
       expect(keys(list)).toEqual([
         'installed:clickhouse:8123:clickhouse',
+        'installed:cockroachdb:26257:cockroach',
+        'installed:databend:8000:databend-q',
         'installed:kafka:9092:java',
+        'installed:mariadb:3306:mariadbd',
         'installed:mongodb:27017:mongod',
+        'installed:mysql:3306:mysqld',
+        'installed:oceanbase:2881:observer',
         'installed:postgres:5432:postgres',
         'installed:redis:6379:redis-server',
+        'installed:sqlserver:1433:sqlservr',
+        'installed:starrocks:9030:java',
+        'installed:tidb:4000:tidb-serv',
       ]);
       expect(list.find((one) => one.type === 'postgres')).toEqual({
         key: 'installed:postgres:5432:postgres',
@@ -234,17 +334,17 @@ describe('Databases found on this Mac', () => {
       const daemon = await start(host);
       expect(await listOf(daemon)).toHaveLength(6);
       const pg = { database: 'app', user: 'ro' };
-      connection(daemon, 'pg', ConnectionType.Postgres, { host: 'localhost', port: 5001, ...pg });
-      connection(daemon, 'redis', ConnectionType.Redis, { host: '127.0.0.1', port: 5002, db_index: 0 });
-      connection(daemon, 'ch', ConnectionType.Clickhouse, { host: '::1', http_port: 5003, ...pg });
-      connection(daemon, 'kafka', ConnectionType.Kafka, {
+      connection(daemon, 'pg', 'postgres', { host: 'localhost', port: 5001, ...pg });
+      connection(daemon, 'redis', 'redis', { host: '127.0.0.1', port: 5002, db_index: 0 });
+      connection(daemon, 'ch', 'clickhouse', { host: '::1', http_port: 5003, ...pg });
+      connection(daemon, 'kafka', 'kafka', {
         bootstrap_servers: 'broker.example.com:9092, localhost:5004',
         sasl_mechanism: '',
         schema_registry_url: '',
         kafbat_url: '',
       });
       // The same port on a host that is not this Mac is another database.
-      connection(daemon, 'remote', ConnectionType.Postgres, { host: 'db.example.com', port: 5005, ...pg });
+      connection(daemon, 'remote', 'postgres', { host: 'db.example.com', port: 5005, ...pg });
       // Without a rescan, the list already leaves them out.
       expect(keys(await listOf(daemon))).toEqual(['docker:postgres:5005:e', 'docker:postgres:5006:f']);
     });

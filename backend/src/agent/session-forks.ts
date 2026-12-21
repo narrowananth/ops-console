@@ -6,13 +6,15 @@ import { ReachableConnections } from './reachable-connections';
 import { SessionKinds } from './session-kinds';
 import { SessionsService } from './sessions.service';
 import { Transcripts } from './transcripts';
+import { TurnCheckpoints } from './turn-checkpoints';
 
 const FORKABLE: SessionKind[] = [SessionKind.Repo, SessionKind.Anonymous];
 
 /**
  * Fork from this response: a new Session of the same kind, Repo, branch and settings, whose conversation is the
  * source's up to the end of one agent response. The source goes on as it was. The fork gets a fresh working folder: a
- * worktree on the same branch (code the source left uncommitted is not carried over), or an empty folder.
+ * worktree on the same branch (code the source left uncommitted is not carried over), or an empty folder. A Repo
+ * Session's fork gets the source's Turn checkpoints up to that response, so it can rewind past the fork.
  */
 @Injectable()
 export class SessionForks {
@@ -22,6 +24,7 @@ export class SessionForks {
     @Inject(Transcripts) private readonly transcripts: Transcripts,
     @Inject(ConsoleRelay) private readonly relay: ConsoleRelay,
     @Inject(ReachableConnections) private readonly reachable: ReachableConnections,
+    @Inject(TurnCheckpoints) private readonly checkpoints: TurnCheckpoints,
   ) {}
 
   async fork(sessionId: string, messageId: string): Promise<Session> {
@@ -38,14 +41,30 @@ export class SessionForks {
       throw new ApiError(409, ErrorCode.InvalidState, 'a Session that has run on Codex or Cursor cannot be forked');
     }
     const configDir = this.relay.runDir(source.accountId);
+    const label = (server: string) => this.reachable.label(server);
     const forked = await this.transcripts.fork(
       source.sdkSessionId,
       kind.workingDir(source),
       configDir,
       messageId,
-      (server) => this.reachable.label(server),
+      label,
     );
     if (forked === null) throw new ApiError(404, ErrorCode.NotFound, 'no such response in this session');
+    // The prompts the fork keeps: those before the end of the response it is forked from.
+    const said = await this.transcripts.messages(
+      source.sdkSessionId,
+      kind.workingDir(source),
+      configDir,
+      undefined,
+      label,
+    );
+    const kept = said
+      .slice(
+        0,
+        said.findIndex((message) => message.id === messageId && message.role === 'agent'),
+      )
+      .filter((message) => message.role === 'user')
+      .map((message) => message.id);
     const common = {
       model: source.model,
       effort: source.effort,
@@ -62,6 +81,7 @@ export class SessionForks {
         accountId: source.accountId,
         title: `${source.title} (fork)`,
       });
+      await this.checkpoints.copy(source, created.id, kept);
     } catch (error) {
       this.sessions.remove(created.id);
       throw error;

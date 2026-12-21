@@ -1,17 +1,32 @@
-import { readdir } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { Inject, Injectable, type OnApplicationBootstrap, Optional } from '@nestjs/common';
 import {
+  applyRepoWorktreeCleanup,
   ErrorCode,
+  type FolderBrowse,
+  type FolderImport,
+  type IssueTracker,
   isCloneFolderName,
+  issueTrackerFromRemote,
+  issueTrackerKindOf,
+  type NewRepoResult,
   parseCloneAddress,
   REPOS_SETTING,
   REPOS_SETTING_DEFAULT,
   RemovedRepoSessions,
   type Repo,
+  type RepoWorktreeCleanup,
+  type RepoWorktreeCleanupPatch,
   reposSettingSchema,
+  repoWorktreeCleanupSchema,
   SessionState,
+  WORKTREE_CLEANUP_DEFAULT,
+  WORKTREE_CLEANUP_SETTING,
+  type WorktreeCleanupRules,
+  type WorktreeSubmodules,
+  worktreeCleanupRulesSchema,
 } from '@ops-console/shared';
 import { and, count, eq, isNull } from 'drizzle-orm';
 import { SessionsService } from '../agent/sessions.service';
@@ -23,6 +38,7 @@ import { STORE, type Store } from '../db/store';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 import { GIT, Git, GitFailed, parseRemote } from './git';
+import { ProjectFileService, repoActionsOf } from './project-file.service';
 
 type Row = typeof repos.$inferSelect;
 
@@ -55,10 +71,33 @@ export class ReposService implements OnApplicationBootstrap {
     @Inject(GIT) private readonly git: Git,
     @Inject(SettingsService) private readonly settings: SettingsService,
     @Inject(SettingsRegistry) registry: SettingsRegistry,
+    @Inject(ProjectFileService) private readonly projectFile: ProjectFileService,
     /** Deletes a removed Repo's Sessions the way one is deleted; absent where no agent runs. */
     @Optional() @Inject(SessionsService) private readonly sessions?: SessionsService,
   ) {
     registry.register({ key: REPOS_SETTING, schema: reposSettingSchema, default: REPOS_SETTING_DEFAULT });
+    registry.register({
+      key: WORKTREE_CLEANUP_SETTING,
+      schema: worktreeCleanupRulesSchema,
+      default: WORKTREE_CLEANUP_DEFAULT,
+      onChange: () => this.cleanupChanged(),
+    });
+  }
+
+  private readonly cleanupListeners: (() => void)[] = [];
+
+  /** Hears a change to the global Worktree cleanup rules or to a Repo's own. */
+  onWorktreeCleanupChange(listener: () => void): void {
+    this.cleanupListeners.push(listener);
+  }
+
+  private cleanupChanged(): void {
+    for (const listener of this.cleanupListeners) listener();
+  }
+
+  /** The global Worktree cleanup rules (Settings › Worktrees). */
+  worktreeCleanupRules(): WorktreeCleanupRules {
+    return this.settings.get(WORKTREE_CLEANUP_SETTING, worktreeCleanupRulesSchema);
   }
 
   /** The pull request list reads the stored host and slug, so they are right before anyone opens the Repos page. */
@@ -145,6 +184,33 @@ export class ReposService implements OnApplicationBootstrap {
   }
 
   /**
+   * Imports every git repository inside a folder that is no repository itself, one level down and one more inside
+   * folders that are none; the folder's `ops-console.json` may leave some out with `ignoreRepositories`. Repositories
+   * already imported are skipped.
+   */
+  async importFolder(rawPath: string): Promise<FolderImport> {
+    const folder = path.resolve(expandHome(rawPath));
+    if ((await this.git.topFolder(folder)) !== null) {
+      return { imported: [await this.import(folder)], ignored: [], skipped: [] };
+    }
+    const { found, ignored } = await this.projectFile.discover(folder);
+    if (found.length === 0 && ignored.length === 0) {
+      throw new ApiError(400, ErrorCode.NotARepo, 'No git repository in that folder');
+    }
+    const imported: Repo[] = [];
+    const skipped: string[] = [];
+    for (const dir of found) {
+      try {
+        imported.push(await this.import(dir));
+      } catch (error) {
+        if (error instanceof ApiError && error.code === ErrorCode.Duplicate) skipped.push(dir);
+        else throw error;
+      }
+    }
+    return { imported, ignored, skipped };
+  }
+
+  /**
    * Clones the repository at `input.url` into a new folder of the operator's clone folder, then imports it. The address
    * is checked first (https and ssh only, no password in it). The clone runs with the operator's own git login; an
    * aborted `signal` stops it.
@@ -169,12 +235,94 @@ export class ReposService implements OnApplicationBootstrap {
     return this.import(dir);
   }
 
-  /** Changes the display name only. */
-  async rename(id: string, name: string): Promise<Repo> {
-    this.row(id);
-    this.store.write((tx) => {
-      tx.update(repos).set({ name }).where(eq(repos.id, id)).run();
+  /**
+   * A new repository named `input.name` in the clone folder: a README and a first commit, then imported. With
+   * `publish`, also a private GitHub repository it pushes to; the Repo stays imported when that fails.
+   */
+  async create(input: { name: string; publish: boolean }): Promise<NewRepoResult> {
+    const { clone_folder: folder } = this.settings.get(REPOS_SETTING, reposSettingSchema);
+    if (folder === null) throw validationFailed('Choose a clone folder first');
+    if (!isCloneFolderName(input.name)) {
+      throw validationFailed('A folder name takes letters, digits, dots, dashes and underscores');
+    }
+    const dir = path.join(path.resolve(folder), input.name);
+    if (await isTaken(dir)) throw new ApiError(409, ErrorCode.Duplicate, `${dir} already exists`);
+    try {
+      await this.git.createRepository(dir, { 'README.md': `# ${input.name}\n` });
+    } catch (error) {
+      const why = error instanceof GitFailed && error.message ? `: ${error.message}` : '';
+      throw new ApiError(502, ErrorCode.UpstreamFailed, `Could not make the repository${why}`);
+    }
+    let publishError: string | null = null;
+    if (input.publish) {
+      try {
+        await this.git.publishToGithub(dir, input.name);
+      } catch (error) {
+        publishError = `Not published to GitHub${error instanceof GitFailed && error.message ? `: ${error.message}` : ''}`;
+      }
+    }
+    return { repo: await this.import(dir), publish_error: publishError };
+  }
+
+  /**
+   * The folders inside `rawPath` (absolute, or under `~`), by name, each marked when it is a repository's top; hidden
+   * ones left out. 400 for a relative path, 404 for no folder.
+   */
+  async browse(rawPath: string): Promise<FolderBrowse> {
+    const expanded = expandHome(rawPath);
+    if (!path.isAbsolute(expanded)) throw validationFailed('Type a folder from / or ~');
+    const dir = path.resolve(expanded);
+    const names = await readdir(dir, { withFileTypes: true }).catch(() => {
+      throw new ApiError(404, ErrorCode.NotFound, `${dir} is not a folder this machine can read`);
     });
+    const folders = names.filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'));
+    const entries = await Promise.all(
+      folders.map(async (entry) => {
+        const full = path.join(dir, entry.name);
+        const repo = await stat(path.join(full, '.git')).then(
+          () => true,
+          () => false,
+        );
+        return { name: entry.name, path: full, repo };
+      }),
+    );
+    const parent = path.dirname(dir);
+    return {
+      path: dir,
+      parent: parent === dir ? null : parent,
+      entries: entries.sort((left, right) => left.name.localeCompare(right.name)),
+    };
+  }
+
+  /** Changes the display name, the Repo's own Worktree cleanup, or both. */
+  async update(
+    id: string,
+    patch: {
+      name?: string;
+      worktree_cleanup?: RepoWorktreeCleanupPatch;
+      worktree_submodules?: WorktreeSubmodules | 'inherit';
+      issue_tracker_url?: string | null;
+    },
+  ): Promise<Repo> {
+    const row = this.row(id);
+    const cleanup =
+      patch.worktree_cleanup === undefined
+        ? undefined
+        : applyRepoWorktreeCleanup(this.worktreeCleanupRules(), cleanupOf(row), patch.worktree_cleanup);
+    this.store.write((tx) => {
+      tx.update(repos)
+        .set({
+          ...(patch.name === undefined ? {} : { name: patch.name }),
+          ...(cleanup === undefined ? {} : { worktreeCleanup: cleanup === null ? null : JSON.stringify(cleanup) }),
+          ...(patch.issue_tracker_url === undefined ? {} : { issueTrackerUrl: patch.issue_tracker_url || null }),
+          ...(patch.worktree_submodules === undefined
+            ? {}
+            : { worktreeSubmodules: patch.worktree_submodules === 'inherit' ? null : patch.worktree_submodules }),
+        })
+        .where(eq(repos.id, id))
+        .run();
+    });
+    if (cleanup !== undefined) this.cleanupChanged();
     return this.get(id);
   }
 
@@ -285,7 +433,29 @@ export class ReposService implements OnApplicationBootstrap {
       missing,
       session_count:
         this.store.db.select({ n: count() }).from(sessions).where(eq(sessions.repoId, row.id)).get()?.n ?? 0,
+      worktree_cleanup: cleanupOf(row),
+      issue_tracker_url: row.issueTrackerUrl,
+      project_file: await this.projectFile.view(row),
+      actions: repoActionsOf(row),
+      worktree_submodules: row.worktreeSubmodules ?? null,
     };
+  }
+
+  /**
+   * Where the Repo's issues are: its Issue tracker address when the operator set one, else the issue list of the host
+   * its `origin` remote names. Null when neither says.
+   */
+  async issueTracker(id: string): Promise<IssueTracker | null> {
+    const row = this.row(id);
+    if (row.issueTrackerUrl !== null)
+      return { url: row.issueTrackerUrl, kind: issueTrackerKindOf(row.issueTrackerUrl), from: 'setting' };
+    const remote = await this.git.originUrl(row.path);
+    return remote === null ? null : issueTrackerFromRemote(remote);
+  }
+
+  /** The Repo's stored row; 404 when it is not imported. */
+  rowOf(id: string): Row {
+    return this.row(id);
   }
 
   private row(id: string): Row {
@@ -297,6 +467,19 @@ export class ReposService implements OnApplicationBootstrap {
     if (!row) throw new ApiError(404, ErrorCode.NotFound, 'no such Repo');
     return row;
   }
+}
+
+/** A Repo row's own Worktree cleanup; a value that no longer parses inherits. */
+export function cleanupOf(row: { worktreeCleanup: string | null }): RepoWorktreeCleanup {
+  if (row.worktreeCleanup === null) return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(row.worktreeCleanup);
+  } catch {
+    return null;
+  }
+  const parsed = repoWorktreeCleanupSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
 }
 
 /** A leading `~` is the home folder; a relative path stays relative to the daemon. */

@@ -1,4 +1,4 @@
-import { AccessLevel, ConnectionType, ConnectorId, HealthStatus } from '@ops-console/shared';
+import { AccessLevel, CONNECTION_TYPES, ConnectorId, HealthStatus } from '@ops-console/shared';
 import { REDACTED } from '../action-log/redact';
 
 /** A shorter value would hit ordinary words. */
@@ -13,7 +13,7 @@ const SECRET_FIELD = /(?:token|secret|password|passwd|private_key|api_?key)$/i;
  * a local Postgres; the field keeps it, and the secret is masked everywhere else.
  */
 const FIXED_FIELDS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
-  ['type', new Set<string>(Object.values(ConnectionType))],
+  ['type', new Set<string>(CONNECTION_TYPES)],
   ['access', new Set<string>(Object.values(AccessLevel))],
   ['status', new Set<string>(Object.values(HealthStatus))],
   ['id', new Set<string>(Object.values(ConnectorId))],

@@ -88,8 +88,8 @@ function Usage({
 }
 
 /**
- * Privacy: what the console keeps on this machine, and the ways to delete it: every Session with its files, what no Session
- * holds any more, the Monitor's saved log lines, and what the console cleans up by itself.
+ * The data half of Settings › Storage & privacy: what the console keeps on this machine, then each kind with its ways to
+ * delete it, now or by itself: Sessions, then the files and log lines runs and the Monitor leave behind.
  */
 export function PrivacyPane() {
   const storage = useStorage();
@@ -160,7 +160,7 @@ export function PrivacyPane() {
           report
             ? `${formatBytes(report.total_bytes)} in all, for ${sessions.total} Sessions${
                 sessions.running > 0 ? `, ${sessions.running} with a run going` : ''
-              }.`
+              }. Usage history stays for good; run details go after 90 days.`
             : 'Measuring what the console has saved.'
         }
         aside={
@@ -189,9 +189,63 @@ export function PrivacyPane() {
             ))}
           </ul>
         )}
+        {done && (
+          <p role="status" className="m-0 border-t border-line px-5 py-3 text-xs text-neutral-700">
+            {done}
+          </p>
+        )}
+        {failure && (
+          <p role="alert" className="m-0 border-t border-line px-5 py-3 text-xs text-accent-700">
+            {failure.message}
+          </p>
+        )}
+        {patch.error && (
+          <p role="alert" className="m-0 border-t border-line px-5 py-3 text-xs text-accent-700">
+            {patch.error.message}
+          </p>
+        )}
       </Section>
 
-      <Section title="Clean up now" sub="Each asks first. Deleted Sessions and files cannot be brought back.">
+      <Section
+        title="Sessions"
+        sub="A deleted Session goes with its worktree, conversation and files, and cannot be brought back."
+      >
+        <div className="divide-y divide-line">
+          <Row title="Ended Sessions" text="Every Session with no run going. Asks first.">
+            <Button
+              className="px-3 py-1.25 text-xs"
+              disabled={sessions.total === 0 || busy}
+              onClick={() => setAsk('ended')}
+            >
+              Delete ended Sessions
+            </Button>
+          </Row>
+          <Row title="Delete ended Sessions by itself" text="Checked once a day. Off until you pick an age.">
+            <Dropdown
+              label="Delete ended Sessions automatically"
+              value={
+                setting.delete_ended_sessions_after_days === null
+                  ? 'off'
+                  : String(setting.delete_ended_sessions_after_days)
+              }
+              options={KEEP_SESSIONS}
+              onChange={choose('delete_ended_sessions_after_days')}
+              className="w-44"
+            />
+          </Row>
+          <Row title="Delete every Session" text="Stops each run that is going first. Asks you to type DELETE.">
+            <Button
+              className="px-3 py-1.25 text-xs text-accent-700"
+              disabled={sessions.total === 0 || busy}
+              onClick={() => setAsk('all')}
+            >
+              Delete all Sessions
+            </Button>
+          </Row>
+        </div>
+      </Section>
+
+      <Section title="Files and logs" sub="What runs and the Monitor leave behind. Each Clear asks first.">
         <div className="divide-y divide-line">
           <Row
             title="Clear what no Session holds"
@@ -233,62 +287,7 @@ export function PrivacyPane() {
               Clear
             </Button>
           </Row>
-          <Row
-            title="Delete Sessions that have ended"
-            text="Each Session with no run going goes with its worktree, conversation and files. A Session with a run going stays."
-          >
-            <Button
-              className="px-3 py-1.25 text-xs"
-              disabled={sessions.total === 0 || busy}
-              onClick={() => setAsk('ended')}
-            >
-              Delete ended Sessions
-            </Button>
-          </Row>
-          <Row
-            title="Delete every Session"
-            text="Stops each run that is going, then deletes every Session, live or ended, with its worktree, conversation and files."
-          >
-            <Button
-              className="px-3 py-1.25 text-xs text-accent-700"
-              disabled={sessions.total === 0 || busy}
-              onClick={() => setAsk('all')}
-            >
-              Delete all Sessions
-            </Button>
-          </Row>
-        </div>
-        <p className="m-0 border-t border-line px-5 py-3 text-xs text-neutral-700">
-          Usage history is never deleted here. Run details are kept 90 days, then cleared automatically.
-        </p>
-        {done && (
-          <p role="status" className="m-0 border-t border-line px-5 py-3 text-xs text-neutral-700">
-            {done}
-          </p>
-        )}
-        {failure && (
-          <p role="alert" className="m-0 border-t border-line px-5 py-3 text-xs text-accent-700">
-            {failure.message}
-          </p>
-        )}
-      </Section>
-
-      <Section title="Clean up by itself" sub="Once a day. Both are off until you turn them on.">
-        <div className="divide-y divide-line">
-          <Row title="Delete ended Sessions" text="With their worktree, conversation and files.">
-            <Dropdown
-              label="Delete ended Sessions automatically"
-              value={
-                setting.delete_ended_sessions_after_days === null
-                  ? 'off'
-                  : String(setting.delete_ended_sessions_after_days)
-              }
-              options={KEEP_SESSIONS}
-              onChange={choose('delete_ended_sessions_after_days')}
-              className="w-44"
-            />
-          </Row>
-          <Row title="Clear resolved Alerts’ log lines" text="The Alerts stay; only the saved log lines go.">
+          <Row title="Clear resolved Alerts’ log lines by itself" text="Checked once a day. Off until you pick an age.">
             <Dropdown
               label="Clear resolved Alerts’ log lines automatically"
               value={
@@ -302,11 +301,6 @@ export function PrivacyPane() {
             />
           </Row>
         </div>
-        {patch.error && (
-          <p role="alert" className="m-0 border-t border-line px-5 py-3 text-xs text-accent-700">
-            {patch.error.message}
-          </p>
-        )}
       </Section>
 
       {ask === 'leftovers' && (

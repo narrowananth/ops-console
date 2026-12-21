@@ -6,19 +6,23 @@ import {
   ApprovalStatus,
   PrAction,
   partSchema,
+  RunOutcome,
   SessionState,
   SwitchReason,
 } from './agents';
+import { backgroundActivitySchema } from './background-activity';
 import { sessionProcessSchema } from './browser';
-import { keychainWaitSchema } from './connections';
+import { connectionTypeStateSchema, keychainWaitSchema } from './connections';
 import { HealthArea } from './health-watch';
 import { localToolSchema } from './local-tools';
+import { maintenanceSchema } from './maintenance';
 import { CheckTarget, HealthStatus } from './mcp';
 import { FixStage, FixStatus, ReviewDecision, ScanStatus, Severity } from './monitor';
+import { PairedDeviceChange, PairedDeviceState, remoteAccessSchema } from './remote-access';
 import { UpdateStatus } from './updates';
 import { PrActionState, prRefreshStatus } from './workspace';
 
-/** First WebSocket subprotocol; the session token is the second. */
+/** First WebSocket subprotocol; the session token, or a Paired device's Socket ticket, is the second. */
 export const WS_PROTOCOL = 'ops-console';
 export const WS_PATH = '/ws';
 
@@ -32,12 +36,33 @@ export const wsEventSchema = z.discriminatedUnion('event', [
   event('process.changed', z.object({ session_id: z.string(), process: sessionProcessSchema })),
   event('process.removed', z.object({ session_id: z.string(), process_id: z.string() })),
   event('settings.updated', z.object({ keys: z.array(z.string()) })),
+  /** `keybindings.json` changed, by a save on Settings › Keybindings or by hand; read `GET /keybindings` again. */
+  event('keybindings.changed', z.object({})),
   /** A program's row on On this Mac changed while Homebrew installs it: a new line, the end, the failure. */
   event('local_tool.changed', z.object({ tool: localToolSchema })),
+  /** A resource level, the Keep awake hold or a reclaim changed. */
+  event('maintenance.changed', maintenanceSchema),
+  /** The Background activity setting, the machine's lock or power state, or the Repos fetched changed. */
+  event('background_activity.changed', backgroundActivitySchema),
+  /** A Storage cleanup sweep ended; read `GET /storage-cleanup` for its report. */
+  event(
+    'storage_cleanup.finished',
+    z.object({
+      trigger: z.enum(['automatic', 'manual']),
+      removed: z.number().int(),
+      failed: z.number().int(),
+      freed_bytes: z.number().int(),
+    }),
+  ),
   event('update.changed', z.object({ status: z.enum(UpdateStatus) })),
+  /** An agent CLI's version, latest version or Update moved. */
+  event('agent_clis.changed', z.object({})),
   event('keychain.wait_changed', keychainWaitSchema),
   event('secret.requested', z.object({ session_id: z.string(), request_id: z.string(), label: z.string() })),
   event('secret.settled', z.object({ session_id: z.string(), request_id: z.string() })),
+  /** An Agent question opened, or left: answered, dismissed, or its run ended. */
+  event('question.asked', z.object({ session_id: z.string(), request_id: z.string() })),
+  event('question.settled', z.object({ session_id: z.string(), request_id: z.string() })),
   event('keychain.handover_refused', z.object({ refused: z.literal(true), reason: z.string() })),
   event(
     'session.output',
@@ -53,6 +78,8 @@ export const wsEventSchema = z.discriminatedUnion('event', [
       error_code: z.string().nullable(),
       /** `operator` for a run the operator's message started; `console` for one a job started, such as a Verify step. */
       started_by: z.enum(['operator', 'console']),
+      /** How the run ended: what a notification says, and whether it says anything (a stopped run stays quiet). */
+      outcome: z.enum(RunOutcome).nullable().default(null),
     }),
   ),
   event(
@@ -65,6 +92,8 @@ export const wsEventSchema = z.discriminatedUnion('event', [
       branch: z.string().nullable(),
     }),
   ),
+  /** A Session group was made, edited, moved or removed; its Sessions send `session.updated` for their own changes. */
+  event('session_group.changed', z.object({ group_id: z.string() })),
   event(
     'approval.requested',
     z.object({
@@ -101,7 +130,14 @@ export const wsEventSchema = z.discriminatedUnion('event', [
       usage_seen_at: z.string().nullable(),
     }),
   ),
-  event('account.removed', z.object({ account_id: z.string() })),
+  event(
+    'account.removed',
+    z.object({
+      account_id: z.string(),
+      /** Why a new account's sign-in failed, when that removed it: what the operator sees in its sign-in dialog. */
+      reason: z.string().nullable().optional(),
+    }),
+  ),
   event(
     'health.changed',
     z.object({
@@ -119,6 +155,8 @@ export const wsEventSchema = z.discriminatedUnion('event', [
   ),
   /** A Connection was deleted: a list that shows it reads again. */
   event('connection.removed', z.object({ id: z.string() })),
+  /** A Connection type's server install moved on: a new line, the end, the failure. */
+  event('connection_type.install', connectionTypeStateSchema),
   event(
     'connection.checked',
     z.object({
@@ -215,6 +253,18 @@ export const wsEventSchema = z.discriminatedUnion('event', [
       to: z.string(),
       reason: z.enum(SwitchReason),
       five_hour_pct: z.number().nullable(),
+    }),
+  ),
+  /** To every client; a Paired device's copy has no device count and no `device`. */
+  event('remote_access.changed', remoteAccessSchema.omit({ device: true })),
+  /** To Loopback clients only. */
+  event(
+    'paired_device.changed',
+    z.object({
+      id: z.string(),
+      state: z.union([z.enum(PairedDeviceState), z.literal('removed')]),
+      change: z.enum(PairedDeviceChange),
+      name: z.string(),
     }),
   ),
 ]);

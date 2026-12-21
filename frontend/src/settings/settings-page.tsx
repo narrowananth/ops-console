@@ -1,48 +1,71 @@
-import { RunHealth } from '@ops-console/shared';
-import { type KeyboardEvent, useRef } from 'react';
-import { useLocation } from 'react-router-dom';
-import { AgentRunsActions, RunsView } from '../agent-runs/agent-runs-view';
-import { FILTER_KEYS } from '../agent-runs/insights-filters';
-import { FailuresView } from '../agent-runs/run-failures';
-import { InsightsView } from '../agent-runs/run-insights';
-import { AccountUsageView } from '../agents/account-usage-view';
+import { Scope } from '@ops-console/shared';
+import { type KeyboardEvent, useEffect, useRef } from 'react';
+import { Navigate, useLocation } from 'react-router-dom';
 import { AccountsPane } from '../agents/agents-tab';
 import { item } from '../components/ui/item';
-import { useAgentAccounts, useAgentRuns } from '../lib/queries';
+import { useAgentAccounts } from '../lib/queries';
 import { useAddress } from '../lib/remember';
-import { PrivacyPane } from '../privacy/privacy-pane';
+import { useScopes } from '../lib/remote-queries';
+import { NotificationsSection, ScreenReaderSection } from '../notifications/notifications-section';
 import { ListPage } from '../workspace/list-page';
 import { ListGroup, useFolded } from '../workspace/list-parts';
-import { GENERAL_SECTIONS, GeneralPane } from './general-pane';
-import { type SettingsTab, TABS } from './tabs';
-
-/** The address parts a tab can carry; moving to another tab drops all of them. */
-const PARTS = ['run', 'view', 'class', 'account', 'type', 'source', 'range', ...FILTER_KEYS] as const;
+import { AboutPane } from './about-pane';
+import { AgentClisSection } from './agent-clis';
+import { AppearancePane } from './appearance-pane';
+import { ArchivePane } from './archive-pane';
+import { ChatPane } from './chat-pane';
+import { DiagnosticsPane } from './diagnostics-pane';
+import { DiffsPane } from './diffs-pane';
+import { GeneralPane } from './general-pane';
+import { KeybindingsPane } from './keybindings-pane';
+import { RemoteAccessPane } from './remote-access-pane';
+import { SessionsSettingsPane } from './sessions-settings-pane';
+import { StoragePane } from './storage-pane';
+import { FIRST_TAB, movedSettingsAddress, type SettingsTab, TAB_GROUPS, TABS, tabOf } from './tabs';
+import { TextGenerationPane } from './text-generation-pane';
+import { WorktreesPane } from './worktrees-pane';
 
 /**
- * The tab the address names. The Failures table, opened from a count anywhere, is its own tab; an address with no tab
- * that names a section of General after `#`, as the alerts pill's `/settings#notifications`, opens General.
+ * Tabs whose changes need the `settings` Scope on a Paired device. Appearance, Chat's composer choices, Notifications
+ * and General stay open: they are this browser's own.
  */
-export function tabOf(tab: string | null, view: string | null, hash = ''): SettingsTab {
-  if (view === 'failures') return 'failures';
-  if (tab === null && GENERAL_SECTIONS.includes(hash)) return 'general';
-  return TABS.find((one) => one.id === tab)?.id ?? 'accounts';
+const SETTINGS_SCOPED: SettingsTab[] = ['accounts', 'storage', 'text', 'keybindings', 'worktrees'];
+
+/** A section a link names after `#` scrolls into view once its tab is drawn. */
+function useScrollToSection(tab: SettingsTab) {
+  const { hash } = useLocation();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a tab change draws the section the hash names
+  useEffect(() => {
+    const id = decodeURIComponent(hash.slice(1));
+    if (!id) return;
+    const frame = requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView());
+    return () => cancelAnimationFrame(frame);
+  }, [hash, tab]);
+}
+
+/** Settings as t3code groups it. An old address (Usage, Runs, Privacy, a section General held) goes to its new home. */
+export function SettingsPage() {
+  const { search, hash } = useLocation();
+  const moved = movedSettingsAddress(search, hash);
+  if (moved !== null) return <Navigate to={moved} replace />;
+  return <SettingsTabs />;
 }
 
 /**
- * Settings: the agent accounts, what they spent and what the console keeps, then the agents' runs, insights and
- * failures, then General: the display, notifications and this machine. The tabs sit in the same list column as the Sessions and Pull requests pages, and fold to a strip like them.
+ * The tabs in the same list column as the Sessions and Pull requests pages, folding to a strip like them: a first group
+ * with no heading (General, Appearance, Chat, Diffs & pull requests, Keybindings, Notifications), then Agents, Code,
+ * Access and More.
  */
-export function SettingsPage() {
-  const [address, setAddress] = useAddress('tab', ...PARTS);
-  const { hash } = useLocation();
-  const tab = tabOf(address.tab, address.view, hash);
+function SettingsTabs() {
+  const [address, setAddress] = useAddress('tab');
+  const tab = tabOf(address.tab);
+  useScrollToSection(tab);
   const [isFolded, toggleFold] = useFolded('settings');
+  // A Paired device without `settings` reads these tabs but changes nothing on them.
+  const readOnly = !useScopes().holds(Scope.Settings) && SETTINGS_SCOPED.includes(tab);
   const buttons = useRef<Partial<Record<SettingsTab, HTMLButtonElement | null>>>({});
   const accounts = useAgentAccounts(true).data?.data.length;
-  const waiting = (useAgentRuns().data ?? []).filter((run) => run.health === RunHealth.NeedsYou).length;
-  const pick = (id: SettingsTab) =>
-    setAddress({ tab: id === 'accounts' ? null : id, ...Object.fromEntries(PARTS.map((key) => [key, null])) });
+  const pick = (id: SettingsTab) => setAddress({ tab: id === FIRST_TAB ? null : id });
   // Arrow keys move between the tabs, Home and End go to the first and last, and focus follows.
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const at = TABS.findIndex((one) => one.id === tab);
@@ -62,107 +85,105 @@ export function SettingsPage() {
     pick(next.id);
     buttons.current[next.id]?.focus();
   };
-  const count = (id: SettingsTab) =>
-    id === 'accounts' && accounts !== undefined ? (
-      <span className="flex-none font-mono text-[11px] text-neutral-600">{accounts}</span>
-    ) : id === 'runs' && waiting > 0 ? (
-      <span
-        title={`${waiting} agent runs wait on you`}
-        className="flex-none rounded-full bg-accent px-1.5 font-mono text-[10.5px] leading-4 font-semibold text-on-fill"
-      >
-        {waiting}
-      </span>
-    ) : null;
-  const groups = [...new Set(TABS.map((one) => one.group))];
   const current = TABS.find((one) => one.id === tab);
+  const button = (one: (typeof TABS)[number]) => {
+    const on = one.id === tab;
+    return (
+      <li key={one.id}>
+        <button
+          ref={(node) => {
+            buttons.current[one.id] = node;
+          }}
+          type="button"
+          aria-current={on ? 'page' : undefined}
+          title={one.sub}
+          onClick={() => pick(one.id)}
+          className={`flex w-full items-center gap-2.5 px-2.5 py-2 text-[13px] ${item(on)}`}
+        >
+          <span className={`flex-none ${on ? 'text-accent-700' : 'text-neutral-700'}`}>{one.icon}</span>
+          <span className={`min-w-0 flex-1 truncate ${on ? 'font-semibold' : ''}`}>{one.label}</span>
+          {one.id === 'accounts' && accounts !== undefined && (
+            <span className="flex-none font-mono text-[11px] text-neutral-600">{accounts}</span>
+          )}
+        </button>
+      </li>
+    );
+  };
 
   return (
     <ListPage
       page="settings"
       title="Settings"
-      tip="Agent accounts, what they spent, what this machine keeps, and the agents' runs, insights and failures"
+      tip="How the console looks and behaves, the agents' accounts and defaults, worktrees, remote access and storage"
       icon={SETTINGS_ICON}
-      badge={waiting}
-      rail={groups.map((group) =>
-        TABS.filter((one) => one.group === group).map((one) => ({
+      rail={TAB_GROUPS.map(({ tabs }) =>
+        tabs.map((one) => ({
           key: one.id,
           label: one.label,
           icon: one.icon,
           on: one.id === tab,
-          count: one.id === 'runs' && waiting > 0 ? String(waiting) : undefined,
-          urgent: true,
           onPick: () => pick(one.id),
         })),
       )}
       list={
         <nav aria-label="Settings" onKeyDown={onKeyDown} className="pt-1 pb-3">
-          {groups.map((group) => (
-            <ListGroup
-              key={group}
-              label={group}
-              count={TABS.filter((one) => one.group === group).length}
-              dot="bg-neutral-400"
-              folded={isFolded(group)}
-              onToggle={() => toggleFold(group)}
-            >
-              {TABS.filter((one) => one.group === group).map((one) => {
-                const on = one.id === tab;
-                return (
-                  <li key={one.id}>
-                    <button
-                      ref={(node) => {
-                        buttons.current[one.id] = node;
-                      }}
-                      type="button"
-                      aria-current={on ? 'page' : undefined}
-                      title={one.sub}
-                      onClick={() => pick(one.id)}
-                      className={`flex w-full items-center gap-2.5 px-2.5 py-2 text-[13px] ${item(on)}`}
-                    >
-                      <span className={`flex-none ${on ? 'text-accent-700' : 'text-neutral-700'}`}>{one.icon}</span>
-                      <span className={`min-w-0 flex-1 truncate ${on ? 'font-semibold' : ''}`}>{one.label}</span>
-                      {count(one.id)}
-                    </button>
-                  </li>
-                );
-              })}
-            </ListGroup>
-          ))}
+          {TAB_GROUPS.map(({ group, tabs }) =>
+            group.heading ? (
+              <ListGroup
+                key={group.name}
+                label={group.name}
+                count={tabs.length}
+                dot="bg-neutral-400"
+                folded={isFolded(group.name)}
+                onToggle={() => toggleFold(group.name)}
+              >
+                {tabs.map(button)}
+              </ListGroup>
+            ) : (
+              <section key={group.name} aria-label={group.name} className="px-2 pt-1 pb-2">
+                <ul className="m-0 list-none p-0">{tabs.map(button)}</ul>
+              </section>
+            ),
+          )}
         </nav>
       }
     >
       <div className="mx-auto w-full max-w-[1400px] px-8 py-6 max-[900px]:px-4 max-[900px]:py-4">
         <section aria-label={current?.label} className="min-w-0 motion-safe:animate-rise-in" key={tab}>
-          {(tab === 'runs' || tab === 'insights' || tab === 'failures') && (
-            <div className="mb-4 flex flex-wrap items-center justify-end gap-2 [&>button]:py-1 [&>button]:text-[13px]">
-              <AgentRunsActions />
-            </div>
+          {readOnly && (
+            <p className="m-0 mb-4 text-xs text-neutral-700">
+              This device can read this tab but not change it. Pair it with the settings scope to change it.
+            </p>
           )}
-          {tab === 'accounts' && <AccountsPane />}
-          {tab === 'usage' && (
-            <AccountUsageView
-              account={address.account}
-              agent={address.agent}
-              range={address.range}
-              onChange={(next) => setAddress(next, { replace: true })}
-              onOpenAccounts={() => pick('accounts')}
-            />
-          )}
-          {tab === 'privacy' && <PrivacyPane />}
-          {tab === 'general' && <GeneralPane />}
-          {tab === 'runs' && <RunsView />}
-          {tab === 'insights' && <InsightsView />}
-          {tab === 'failures' && (
-            <>
-              <div className="mb-3 flex flex-wrap items-baseline gap-3">
-                <h2 className="m-0 text-[15px]">Failures</h2>
-                <span className="text-xs text-neutral-700">
-                  every failed run and failed subagent, each linked to its Session
-                </span>
-              </div>
-              <FailuresView />
-            </>
-          )}
+          <div ref={(node) => node?.toggleAttribute('inert', readOnly)} className="contents">
+            {tab === 'general' && <GeneralPane />}
+            {tab === 'appearance' && <AppearancePane />}
+            {tab === 'chat' && <ChatPane />}
+            {tab === 'diffs' && <DiffsPane />}
+            {tab === 'keybindings' && <KeybindingsPane />}
+            {tab === 'notifications' && (
+              <>
+                <NotificationsSection />
+                <ScreenReaderSection />
+              </>
+            )}
+            {tab === 'accounts' && (
+              <>
+                <AccountsPane />
+                <div className="mt-8">
+                  <AgentClisSection />
+                </div>
+              </>
+            )}
+            {tab === 'text' && <TextGenerationPane />}
+            {tab === 'sessions' && <SessionsSettingsPane />}
+            {tab === 'worktrees' && <WorktreesPane />}
+            {tab === 'storage' && <StoragePane />}
+            {tab === 'archive' && <ArchivePane />}
+          </div>
+          {tab === 'remote' && <RemoteAccessPane />}
+          {tab === 'diagnostics' && <DiagnosticsPane />}
+          {tab === 'about' && <AboutPane />}
         </section>
       </div>
     </ListPage>

@@ -3,10 +3,16 @@ packages:
   - backend
   - frontend
   - cli
+  - desktop
 allowBuilds:
   esbuild: true
   better-sqlite3: true
   node-pty: true
+  # Electron's install script downloads a 100 MB runtime. Only the desktop scripts need it, and they fetch it themselves,
+  # so `pnpm install` and `pnpm check` never do.
+  electron: false
+  # Squirrel.Windows only; the Windows build is NSIS.
+  electron-winstaller: false
 # Two self-hosted runners, arm64 and x64, share one pnpm; install the native packages of both so biome, esbuild and
 # the others start under whichever node the job gets.
 supportedArchitectures:

@@ -265,7 +265,7 @@ test('Use and the Enable switch work from the popover, and disabling the active 
 
 test('the popover closes after its link to the page already open', async ({ page }) => {
   await listAccounts(page, four(), 'a2');
-  await page.goto(`${daemon.url}/settings#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=accounts#token=${daemon.token}`);
   const pill = page.getByRole('button', { name: 'Agent accounts', exact: true });
   const popover = page.getByRole('dialog', { name: 'Agent accounts' });
 

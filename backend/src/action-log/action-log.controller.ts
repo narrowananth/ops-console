@@ -6,13 +6,16 @@ import {
   approvalDecisionSchema,
   approvalListQuerySchema,
   type Page,
+  Scope,
 } from '@ops-console/shared';
 import { z } from 'zod';
 import { parseInput } from '../common/errors';
+import { RequiresScope } from '../remote/route-scope';
 import { ActionLogService } from './action-log.service';
 import { ApprovalsService } from './approvals.service';
 
 /** Read only: no route updates or deletes an Action Log row (Behavior 16). */
+@RequiresScope(Scope.Read)
 @Controller('action-log')
 export class ActionLogController {
   constructor(@Inject(ActionLogService) private readonly actionLog: ActionLogService) {}
@@ -23,6 +26,7 @@ export class ActionLogController {
   }
 }
 
+@RequiresScope(Scope.Sessions)
 @Controller('approvals')
 export class ApprovalsController {
   constructor(@Inject(ApprovalsService) private readonly approvals: ApprovalsService) {}

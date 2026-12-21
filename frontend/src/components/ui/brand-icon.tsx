@@ -1,4 +1,4 @@
-import { Agent, ConnectionType, ConnectorId, GitHost } from '@ops-console/shared';
+import { Agent, ConnectorId, GitHost } from '@ops-console/shared';
 import { BRANDS, type Brand, type BrandSlug } from './brands';
 
 /** Each agent's mark, on its group in Settings › Accounts and beside its models. */
@@ -10,15 +10,6 @@ export const AGENT_BRAND: Record<Agent, BrandSlug> = {
   [Agent.DeepSeek]: 'deepseek',
   [Agent.Antigravity]: 'antigravity',
   [Agent.Cursor]: 'cursor',
-};
-
-export const CONNECTION_BRAND: Record<ConnectionType, BrandSlug> = {
-  [ConnectionType.Postgres]: 'postgresql',
-  [ConnectionType.Mongodb]: 'mongodb',
-  [ConnectionType.Redis]: 'redis',
-  [ConnectionType.Clickhouse]: 'clickhouse',
-  [ConnectionType.Firebase]: 'firebase',
-  [ConnectionType.Kafka]: 'apachekafka',
 };
 
 export const CONNECTOR_BRAND: Record<ConnectorId, BrandSlug> = {
@@ -72,8 +63,22 @@ const SERVER_HINTS: [RegExp, BrandSlug][] = [
   [/google-drive/, 'googledrive'],
   [/mongo/, 'mongodb'],
   [/postgres|\bpg[-_]|\bpg$/, 'postgresql'],
+  [/mariadb/, 'mariadb'],
   [/mysql/, 'mysql'],
+  [/cockroach/, 'cockroachlabs'],
+  [/tidb/, 'tidb'],
+  [/oceanbase/, 'oceanbase'],
   [/sqlite/, 'sqlite'],
+  [/bigquery/, 'googlebigquery'],
+  [/spanner/, 'googlecloudspanner'],
+  [/snowflake/, 'snowflake'],
+  [/duckdb|motherduck/, 'duckdb'],
+  [/trino/, 'trino'],
+  [/presto/, 'presto'],
+  [/influx/, 'influxdb'],
+  [/turso|libsql/, 'turso'],
+  [/teradata/, 'teradata'],
+  [/\bhana\b|\bsap\b/, 'sap'],
   [/redis/, 'redis'],
   [/clickhouse/, 'clickhouse'],
   [/firebase|firestore/, 'firebase'],

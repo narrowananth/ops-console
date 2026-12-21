@@ -1,14 +1,5 @@
-import { type Cell, type Connection, ConnectionType, type Part } from '@ops-console/shared';
+import { type Cell, type Connection, catalogEntry, type Part } from '@ops-console/shared';
 import { COPY_FAILED, copyLabel, useCopy } from '../lib/clipboard';
-
-const TYPE_LABELS: Record<ConnectionType, string> = {
-  [ConnectionType.Postgres]: 'Postgres',
-  [ConnectionType.Mongodb]: 'MongoDB',
-  [ConnectionType.Redis]: 'Redis',
-  [ConnectionType.Clickhouse]: 'ClickHouse',
-  [ConnectionType.Firebase]: 'Firebase',
-  [ConnectionType.Kafka]: 'Kafka',
-};
 
 type ResultPart = Extract<Part, { kind: 'result' }>;
 type ComparisonPart = Extract<Part, { kind: 'comparison' }>;
@@ -115,7 +106,7 @@ export function ResultView({
       <div className="flex items-center gap-2 font-semibold">
         <span>
           ── {part.connection}
-          {connection && ` · ${TYPE_LABELS[connection.type]}`}
+          {connection && ` · ${catalogEntry(connection.type).name}`}
         </span>
         <span className="ml-auto flex gap-1.5">
           {onExpand && (

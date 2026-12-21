@@ -3,8 +3,12 @@ import {
   type AccessMode,
   type Agent,
   type AgentRun,
+  type Harness,
+  type InteractionMode,
   type Part,
   type PrAction,
+  type QuestionAnswers,
+  type QuestionRequest,
   RunPurpose,
   type SkillCopy,
   type Subagent,
@@ -12,7 +16,16 @@ import {
 } from '@ops-console/shared';
 import type { RunError } from './run-failure';
 
+/** An Agent question the run waits on. `settle` ends it with the answers, or with null when it is dismissed or the run ends. */
+export type OpenQuestion = { request: QuestionRequest; settle: (answers: QuestionAnswers | null) => void };
+
 /** A run in progress. It lives in memory only: a daemon restart ends it (Behavior 18). */
+/** A command a driver runs through its agent's API rather than as a prompt. */
+export type NativeCommand = { kind: 'goal'; objective: string | null } | { kind: 'compact' };
+
+/** What `/goal` asks of a goal the agent keeps: pause it, clear it, or read it again. */
+export type GoalControl = 'pause' | 'clear' | 'show';
+
 export type Run = {
   sessionId: string;
   /** The in-flight agent message `session.output` streams into. */
@@ -21,6 +34,11 @@ export type Run = {
   workingDir: string;
   /** The Session's Access mode when the run began; a change applies from the next run. */
   accessMode: AccessMode;
+  /**
+   * The Session's interaction mode when the run began, for an operator's message; `default` for any other run. A
+   * driver with no plan mode runs `plan` as `default`.
+   */
+  interactionMode: InteractionMode;
   /** The console's lines for the run's Trigger; null for none. */
   lines: string | null;
   /** The skills the run may load: its Trigger skill, or a skill message's own. */
@@ -51,8 +69,8 @@ export type Run = {
    * cut a JSON answer whose string holds a fenced block of its own.
    */
   said: string[];
-  /** Set while the agent waits for the operator's answer to its question. */
-  answer: ((text: string) => void) | null;
+  /** The Agent questions the run waits on, by request id, oldest first. */
+  questions: Map<string, OpenQuestion>;
   /** Approvals the run waits on. */
   waits: number;
   createdAt: string;
@@ -74,8 +92,22 @@ export type Run = {
   joinedRepo: boolean;
   /** The tool-use ids of the `spawn_sessions` calls the tool has not run yet, oldest first. */
   spawnCallIds: string[];
-  /** Set when Send now stopped the run: its queued message goes out as the run ends. */
+  /** The tool-use ids of the `html_render` calls the tool has not run yet, oldest first. */
+  renderCallIds: string[];
+  /** Set when Send now or a restart Steer stopped the run: the oldest Queued message goes out as the run ends. */
   sendQueuedAfter: boolean;
+  /**
+   * Puts a Steer into the running turn; resolves false when the turn cannot take it. Set by a `native` steer driver
+   * while an attempt can take one, null otherwise.
+   */
+  steerInto: ((text: string) => Promise<boolean>) | null;
+  /** Steers the agent had not read when its attempt ended, oldest first: they go back to the front of the queue. */
+  unreadSteers: string[];
+  /**
+   * Steers sent before the run's first attempt opened its turn (while its Turn checkpoint or a free place is awaited),
+   * oldest first: a `native` driver puts them in as its turn opens, and sets this null.
+   */
+  startSteers: string[] | null;
   /** The subagents the run started, by task id. */
   subagents: Map<string, Subagent>;
   /**
@@ -104,6 +136,19 @@ export type Run = {
   movedFrom: Agent | null;
   /** The agent the run goes on; a move on a limit changes it. */
   movedTo: Agent;
+  /** The program of the Session's last run, when `movedFrom` is set; a handoff goes only where the program changes. */
+  fromHarness: Harness | null;
+  /** The program the run goes through; a move the relay cannot carry changes it. */
+  harness: Harness;
+  /** The run opened with a handoff: it may read what the handoff left out with `read_session`. */
+  handedOver: boolean;
+  /**
+   * A command the agent's own API runs in place of a prompt (Codex): set or resume a goal, or compact the thread. The
+   * turn the agent starts for it is the run's (docs/specs/goals-and-compact.md).
+   */
+  nativeCommand: NativeCommand | null;
+  /** While a Codex turn runs: pauses, clears or reads the Session's goal through the run's own app-server. */
+  goalControl: ((op: GoalControl) => Promise<void>) | null;
   /** The one follow-up about unresumed subagents went out. */
   nudged: boolean;
   /** How many more times a Round's opening turn that ends with no submit call that passed is reminded of the call. */
@@ -123,6 +168,8 @@ export type Run = {
   error?: RunError | undefined;
   /** The title the console gave a new Session from its first message; null when the Session was already named. */
   autoTitle: string | null;
+  /** The text generator's title for a new Session, under way or done: true once it named the Session. */
+  titling: Promise<boolean> | null;
   /** The code update that runs while the run starts; no tool starts before it ends. Null when there is none. */
   fetching: Promise<void> | null;
   /** A spare Claude Code process `warm` started for this run; used once, by the first `query`. */

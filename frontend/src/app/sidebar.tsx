@@ -1,10 +1,10 @@
-import { CONNECTOR_SERVERS, HealthArea, HealthStatus, isFailing, RunHealth } from '@ops-console/shared';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { NavLink, useLocation } from 'react-router-dom';
+import { CONNECTOR_SERVERS, HealthArea, HealthStatus, isFailing, RemoteAccessMode } from '@ops-console/shared';
+import { type ReactNode, useRef, useState } from 'react';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { item } from '../components/ui/item';
+import { useCommand, useShortcutLabel } from '../keybindings/commands';
 import {
   useAgentAccounts,
-  useAgentRuns,
   useAlertSummary,
   useConnectors,
   useHealthWatch,
@@ -12,12 +12,19 @@ import {
   useNeedsYouCount,
   useRepos,
 } from '../lib/queries';
+import { writeStored } from '../lib/remember';
+import { useRemoteAccess } from '../lib/remote-queries';
+import { remoteOrigin } from '../lib/session';
 import { accountsToSignIn } from '../mcp/sign-in-section';
-import { settingsTabPath, TABS } from '../settings/tabs';
+import { openPalette } from '../palette/palette-store';
+import { settingsTabPath, TAB_GROUPS, tabOf } from '../settings/tabs';
+import { useSessionNavigation } from '../workspace/session-navigation';
 import { lastAddress } from './last-address';
+import { ResourceNotice } from './resource-notice';
 import { RunningTasks } from './running-tasks';
 import { SidebarUsage } from './sidebar-usage';
 import { useNarrow, useUi } from './ui-store';
+import { UpdateEverythingButton } from './update-everything-button';
 import { UpdateCard, VersionLine } from './updates';
 
 function Logo({ size = 28 }: { size?: number }) {
@@ -82,7 +89,7 @@ const PAGES = [
   { group: 'Set up', path: '/skills', label: 'Skills', icon: ICONS.skills },
 ] as const;
 
-/** Settings, pinned at the foot of the sidebar; its quick menu lists every tab. */
+/** Settings, at the foot of the sidebar under the Activity and account cards; its quick menu lists every tab. */
 const SETTINGS = { path: '/settings', label: 'Settings', icon: ICONS.settings } as const;
 
 /** A count short enough for the corner of an icon: 7914 reads 7.9k. */
@@ -102,7 +109,6 @@ function useBadges(): Record<string, Badge | undefined> {
   const brokenIntegrations = watched.filter(
     (item) => item.area === HealthArea.Integrations && isFailing(item.status),
   ).length;
-  const waiting = (useAgentRuns().data ?? []).filter((run) => run.health === RunHealth.NeedsYou).length;
   const open = useAlertSummary().data?.open ?? 0;
   const needYou = useNeedsYouCount();
   // A per-account sign-in another agent account still lacks counts too, on its Connector or its own row.
@@ -131,8 +137,6 @@ function useBadges(): Record<string, Badge | undefined> {
         : attention > 0
           ? { text: String(attention), tip: `${attention} need you: sign in again or reconnect`, tone: 'attention' }
           : undefined,
-    '/settings':
-      waiting > 0 ? { text: String(waiting), tip: `${waiting} agent runs wait on you`, tone: 'alert' } : undefined,
     '/repos': repos?.length
       ? { text: String(repos.length), tip: `${repos.length} imported Repos`, tone: 'count' }
       : undefined,
@@ -228,24 +232,10 @@ function SideTip({ tip }: { tip: Tip | null }) {
 }
 
 /** Settings at the foot of the sidebar. Collapsed, hovering it opens a menu of every tab. */
-function SettingsItem({
-  badge,
-  collapsed,
-  onTip,
-}: {
-  badge: Badge | undefined;
-  collapsed: boolean;
-  onTip: (tip: Tip | null) => void;
-}) {
+function SettingsItem({ collapsed, onTip }: { collapsed: boolean; onTip: (tip: Tip | null) => void }) {
   const [menu, setMenu] = useState(false);
   const { pathname, search } = useLocation();
-  const params = new URLSearchParams(search);
-  const here =
-    pathname === SETTINGS.path
-      ? params.get('view') === 'failures'
-        ? 'failures'
-        : (params.get('tab') ?? 'accounts')
-      : null;
+  const here = pathname === SETTINGS.path ? tabOf(new URLSearchParams(search).get('tab')) : null;
   const accounts = useAgentAccounts().data?.data.length;
   const hide = useRef<ReturnType<typeof setTimeout>>(undefined);
   const open = () => {
@@ -269,7 +259,7 @@ function SettingsItem({
         to={lastAddress(SETTINGS.path)}
         label={SETTINGS.label}
         icon={SETTINGS.icon}
-        badge={badge}
+        badge={undefined}
         collapsed={collapsed}
         onTip={(tip) => onTip(collapsed ? null : tip)}
       />
@@ -278,27 +268,21 @@ function SettingsItem({
           role="menu"
           aria-label="Settings"
           // Placed as the runs and accounts popovers are: past the sidebar's edge by 8px, its foot on the button's.
-          className="absolute bottom-0 left-full z-50 ml-5 w-66 rounded-2xl border border-line bg-popover p-1.5 shadow-lg"
+          className="absolute bottom-0 left-full z-50 ml-5 max-h-[80vh] w-66 overflow-y-auto rounded-2xl border border-line bg-popover p-1.5 shadow-lg"
         >
           <div className="mb-1 flex items-center gap-2 border-b border-line px-2.5 pt-1 pb-2">
             <span className="text-accent-700">{SETTINGS.icon}</span>
             <span className="text-[13px] font-bold">Settings</span>
           </div>
-          {[...new Set(TABS.map((one) => one.group))].map((group) => (
-            <div key={group}>
-              <div className="px-2.5 pt-1.5 pb-0.5 text-[10.5px] font-semibold tracking-[0.06em] text-neutral-600 uppercase">
-                {group}
-              </div>
-              {TABS.filter((one) => one.group === group).map((one) => {
+          {TAB_GROUPS.map(({ group, tabs }) => (
+            <div key={group.name} className={group.heading ? '' : 'pb-1'}>
+              {group.heading && (
+                <div className="px-2.5 pt-1.5 pb-0.5 text-[10.5px] font-semibold tracking-[0.06em] text-neutral-600 uppercase">
+                  {group.name}
+                </div>
+              )}
+              {tabs.map((one) => {
                 const on = here === one.id;
-                const count =
-                  one.id === 'runs' && badge ? (
-                    <span className="flex-none rounded-full bg-accent px-1.5 font-mono text-[10.5px] leading-4 font-semibold text-on-fill">
-                      {badge.text}
-                    </span>
-                  ) : one.id === 'accounts' && accounts !== undefined ? (
-                    <span className="flex-none font-mono text-[11px] text-neutral-600">{accounts}</span>
-                  ) : null;
                 return (
                   <NavLink
                     key={one.id}
@@ -311,7 +295,9 @@ function SettingsItem({
                   >
                     <span className={`flex-none ${on ? 'text-accent-700' : 'text-neutral-700'}`}>{one.icon}</span>
                     <span className={`min-w-0 flex-1 truncate ${on ? 'font-semibold' : ''}`}>{one.label}</span>
-                    {count}
+                    {one.id === 'accounts' && accounts !== undefined && (
+                      <span className="flex-none font-mono text-[11px] text-neutral-600">{accounts}</span>
+                    )}
                   </NavLink>
                 );
               })}
@@ -323,7 +309,72 @@ function SettingsItem({
   );
 }
 
-/** The left sidebar: every view, Settings, the agent accounts' usage, the theme and collapse buttons. */
+/** Opens the Sessions page with its list unfolded, where New Session and Search land. */
+function useOpenSessions() {
+  const navigate = useNavigate();
+  return () => {
+    // The list may be folded to its strip: unfold it, so the form or the search field is there.
+    writeStored('sessions.pane-collapsed', false, true);
+    if (window.location.pathname !== '/sessions') navigate(lastAddress('/sessions'));
+  };
+}
+
+const TOP_BUTTON = 'flex h-9 cursor-pointer items-center gap-2 rounded-md text-[13px] transition-colors';
+
+/**
+ * New Session and Search at the top of the sidebar; collapsed, each is an icon. Search opens the Sessions list and
+ * puts the cursor in its search field.
+ */
+function TopActions({ collapsed }: { collapsed: boolean }) {
+  const openSessions = useOpenSessions();
+  const requestNew = useSessionNavigation((state) => state.requestNew);
+  const newKey = useShortcutLabel('session.new');
+  const searchKey = useShortcutLabel('commandPalette.toggle');
+  const search = () => openPalette();
+  const size = collapsed ? 'w-10 justify-center self-center' : 'w-full px-3';
+  return (
+    <div className="flex flex-none flex-col gap-1.5 px-3 pt-1 pb-1">
+      <button
+        type="button"
+        onClick={() => {
+          openSessions();
+          requestNew();
+        }}
+        aria-label="New Session"
+        title={`New Session: pick a Repo and a branch, or none${newKey ? `  ${newKey}` : ''}`}
+        className={`${TOP_BUTTON} ${size} border-0 bg-accent font-semibold text-on-fill shadow-sm hover:bg-accent-600`}
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden>
+          <path d="M12 5v14M5 12h14" strokeLinecap="round" />
+        </svg>
+        {!collapsed && <span className="flex-1 text-left">New Session</span>}
+      </button>
+      <button
+        type="button"
+        onClick={search}
+        aria-label="Search"
+        title={`Search Sessions, Repos, files, settings and commands${searchKey ? `  ${searchKey}` : ''}`}
+        className={`${TOP_BUTTON} ${size} border border-line bg-card text-neutral-700 hover:border-divider hover:text-text`}
+      >
+        <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden>
+          <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+          <path d="M10.5 10.5 14 14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+        {!collapsed && <span className="flex-1 text-left">Search</span>}
+        {!collapsed && searchKey && (
+          <kbd className="rounded border border-line bg-surface px-1.5 font-mono text-[10.5px] leading-4.5 text-neutral-600">
+            {searchKey}
+          </kbd>
+        )}
+      </button>
+    </div>
+  );
+}
+
+/**
+ * The left sidebar: New Session and Search, then Work (Sessions, Pull requests, Monitor) and Set up (Repos,
+ * Integrations, Skills); at its foot the Activity and account cards, Settings, and the theme and collapse buttons.
+ */
 export function Sidebar() {
   const { theme, toggleTheme, collapsed: chosen, toggleCollapsed } = useUi();
   // A narrow window has no room for names: icons only, whatever the operator chose.
@@ -334,21 +385,22 @@ export function Sidebar() {
   const groups = [...new Set(PAGES.map((page) => page.group))];
   // Each link goes back to its page's last address; moving re-reads them.
   useLocation();
-  // `[` collapses or expands the sidebar, outside a text field.
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (event.key !== '[' || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
-      if (target?.closest('.xterm') || narrow) return;
-      toggleCollapsed();
-      setTip(null);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [toggleCollapsed, narrow]);
+  const sidebarKey = useShortcutLabel('sidebar.toggle');
+  // A narrow window shows icons only, whatever the shortcut says.
+  useCommand(
+    'sidebar.toggle',
+    narrow
+      ? null
+      : (event) => {
+          // Ctrl+B in a terminal is tmux's prefix: the terminal keeps it. Cmd+B still works on macOS.
+          if (event.ctrlKey && document.activeElement?.closest('.xterm')) return false;
+          toggleCollapsed();
+          setTip(null);
+        },
+  );
   return (
     <aside
+      data-focus-area="sidebar"
       className={`flex min-h-0 flex-none font-brand flex-col border-r border-line bg-surface transition-[width] duration-200 ${
         collapsed ? 'w-17' : 'w-62'
       }`}
@@ -357,6 +409,7 @@ export function Sidebar() {
         <Logo />
         {!collapsed && <div className="font-brand text-[17px] font-extrabold tracking-[-0.02em]">Ops Console</div>}
       </div>
+      <TopActions collapsed={collapsed} />
       <nav aria-label="Ops Console" className="min-h-0 flex-1 overflow-auto px-3 pb-3" onScroll={() => setTip(null)}>
         {groups.map((group) => (
           <div key={group}>
@@ -382,11 +435,14 @@ export function Sidebar() {
         ))}
       </nav>
       <div className="flex flex-none flex-col gap-3 p-3.5">
-        <RunningTasks collapsed={collapsed} />
+        <ResourceNotice collapsed={collapsed} />
+        {!collapsed && <UpdateEverythingButton />}
         {!collapsed && <UpdateCard />}
+        <RemoteChip collapsed={collapsed} />
+        <RunningTasks collapsed={collapsed} />
         <SidebarUsage collapsed={collapsed} />
         <div className="-mx-0.5 border-t border-line pt-1.5">
-          <SettingsItem badge={badges[SETTINGS.path]} collapsed={collapsed} onTip={setTip} />
+          <SettingsItem collapsed={collapsed} onTip={setTip} />
         </div>
         <div className={`flex gap-2 ${collapsed ? 'flex-col' : ''}`}>
           <button
@@ -424,8 +480,7 @@ export function Sidebar() {
                 setTip(null);
               }}
               aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              aria-keyshortcuts="["
-              title={collapsed ? 'Expand sidebar  [' : 'Collapse sidebar  ['}
+              title={`${collapsed ? 'Expand sidebar' : 'Collapse sidebar'}${sidebarKey ? `  ${sidebarKey}` : ''}`}
               className={footButton}
             >
               {collapsed ? '⟩' : '⟨ Collapse'}
@@ -436,6 +491,39 @@ export function Sidebar() {
       </div>
       <SideTip tip={tip} />
     </aside>
+  );
+}
+
+/**
+ * Remote access at a glance, opening its Settings tab: on this machine while it is on, "Remote access on · 2 devices · 1 waiting";
+ * on a Paired device, the machine it reaches with a Remote chip.
+ */
+function RemoteChip({ collapsed }: { collapsed: boolean }) {
+  const access = useRemoteAccess().data;
+  const remote = remoteOrigin();
+  if (!access || (!remote && access.mode === RemoteAccessMode.Off)) return null;
+  const devices = access.active_devices ?? 0;
+  const waiting = access.pending_devices ?? 0;
+  const text = remote
+    ? access.machine
+    : `Remote access on · ${devices} ${devices === 1 ? 'device' : 'devices'}${waiting > 0 ? ` · ${waiting} waiting` : ''}`;
+  return (
+    <NavLink
+      to={settingsTabPath('remote')}
+      title={remote ? `This device reaches ${access.machine} remotely` : text}
+      aria-label={remote ? `${access.machine}, remote` : text}
+      className={`flex min-w-0 items-center gap-2 rounded-md border border-line bg-card px-2.5 py-1.5 text-xs text-text hover:bg-neutral-200 ${
+        collapsed ? 'justify-center' : ''
+      }`}
+    >
+      <span aria-hidden className="size-2 flex-none rounded-full bg-accent" />
+      {!collapsed && <span className="min-w-0 flex-1 truncate">{text}</span>}
+      {!collapsed && remote && (
+        <span className="flex-none rounded-full bg-accent/15 px-1.5 text-[10.5px] font-semibold text-accent-700">
+          Remote
+        </span>
+      )}
+    </NavLink>
   );
 }
 

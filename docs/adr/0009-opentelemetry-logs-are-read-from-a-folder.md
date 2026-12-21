@@ -15,7 +15,7 @@ A push receiver for OTLP or a webhook source needs its own ADR, because it rewri
 ## Considered Options
 
 - **A receiver on loopback**: Collectors export to an OTLP endpoint with a fixed header, but the session token of ADR 0003 changes at every start. A stable ingest token amends that ADR.
-- **A webhook receiver**: a service that pushes to the console needs an address it can reach, which means a tunnel or a relay. ADR 0003 forbids both.
+- **A webhook receiver**: a service that pushes to the console needs an address it can reach, which means a tunnel or a relay. ADR 0003 opens the console only to devices the operator paired, never to a service.
 - **A Monitor source concept beside Connectors**: a second place to connect a source. Integrations is the one place, so the Log folder is a Connector.
 - **A folder tool for the agent**: a tool would need its own review of what it may read, and the Samples in the brief are enough to start from.
 - **A typed path**: the operator had to know and spell the folder. The daemon is local ([ADR 0003](0003-local-only-server.md)), so its folder dialog opens on the operator's own screen.

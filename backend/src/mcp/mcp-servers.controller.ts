@@ -1,12 +1,14 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post } from '@nestjs/common';
-import { createMcpServerSchema, type McpServer, updateMcpServerSchema } from '@ops-console/shared';
+import { createMcpServerSchema, type McpServer, Scope, updateMcpServerSchema } from '@ops-console/shared';
 import { z } from 'zod';
 import { parseInput } from '../common/errors';
+import { LOOPBACK_ONLY, RequiresScope, TakesSecret } from '../remote/route-scope';
 import { McpServersService } from './mcp-servers.service';
 
 const nameParams = z.object({ name: z.string().min(1) });
 const bridgeTokenBody = z.object({ key: z.string().min(1), url: z.string().min(1), refused: z.string().optional() });
 
+@RequiresScope(Scope.Connections)
 @Controller('mcp-servers')
 export class McpServersController {
   constructor(@Inject(McpServersService) private readonly servers: McpServersService) {}
@@ -17,11 +19,13 @@ export class McpServersController {
   }
 
   @Post()
+  @TakesSecret(['env', 'headers'])
   async create(@Body() body: unknown): Promise<{ data: McpServer }> {
     return { data: await this.servers.create(parseInput(createMcpServerSchema, body, 'body')) };
   }
 
   @Patch(':name')
+  @TakesSecret(['env', 'headers'])
   async update(@Param() params: unknown, @Body() body: unknown): Promise<{ data: McpServer }> {
     const { name } = parseInput(nameParams, params, 'params');
     return { data: await this.servers.update(name, parseInput(updateMcpServerSchema, body, 'body')) };
@@ -62,6 +66,7 @@ export class McpServersController {
 
   /** A Hosted bridge asks for an access token; its key proves the launcher started it. */
   @Post(':name/bridge-token')
+  @RequiresScope(LOOPBACK_ONLY)
   @HttpCode(200)
   async bridgeToken(@Param() params: unknown, @Body() body: unknown): Promise<{ data: { access_token: string } }> {
     const { name } = parseInput(nameParams, params, 'params');

@@ -55,7 +55,7 @@ A stopped prompt could not be deleted.
     failed Session reads idle after its last prompt is deleted.
 14. After a delete, the next message goes on from the conversation before the deleted prompt. Deleting the only prompt
     starts the conversation anew. A prompt an earlier edit replaced does not come back.
-15. The deleted prompt's run goes with it: it leaves the Running tray and the Agent runs page, Play is gone, a resume
+15. The deleted prompt's run goes with it: it leaves the Running tray and the Activity page, Play is gone, a resume
     at the reset is cancelled, and the message held after Stop and the subagents the run cut are dropped. The run's
     history and usage stay.
 16. Deleting a Session, a Repo with its Sessions, or Sessions from Privacy leaves nothing of them in this browser: no

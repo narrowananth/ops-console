@@ -1,12 +1,14 @@
 import { Body, Controller, Get, HttpCode, Inject, Param, Post } from '@nestjs/common';
-import { answerSecretRequestSchema, type SecretRequest } from '@ops-console/shared';
+import { answerSecretRequestSchema, Scope, type SecretRequest } from '@ops-console/shared';
 import { z } from 'zod';
 import { parseInput } from '../common/errors';
+import { RequiresScope, TakesSecret } from '../remote/route-scope';
 import { SetupToolsService } from './setup-tools.service';
 
 const sessionParams = z.object({ id: z.string().min(1) });
 const requestParams = z.object({ id: z.string().min(1), request_id: z.string().min(1) });
 
+@RequiresScope(Scope.Sessions)
 @Controller('sessions/:id/secret-requests')
 export class SetupToolsController {
   constructor(@Inject(SetupToolsService) private readonly tools: SetupToolsService) {}
@@ -19,6 +21,7 @@ export class SetupToolsController {
 
   /** The operator's answer. Nothing here logs or returns the value. */
   @Post(':request_id')
+  @TakesSecret()
   @HttpCode(204)
   answer(@Param() params: unknown, @Body() body: unknown): void {
     const { id, request_id } = parseInput(requestParams, params, 'params');

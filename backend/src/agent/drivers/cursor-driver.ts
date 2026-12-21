@@ -7,14 +7,17 @@ import {
   type AgentModel,
   ApprovalKind,
   ApprovalStatus,
+  InteractionMode,
   type LogSource,
   type Message,
   type Part,
   partSchema,
   RunPurpose,
+  tokenizeCliArgs,
 } from '@ops-console/shared';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq, gte } from 'drizzle-orm';
 import { z } from 'zod';
+import { runnable } from '../../accounts/account-settings';
 import { type AccountRow, AccountsService } from '../../accounts/accounts.service';
 import { ConsoleRelay } from '../../accounts/console-relay';
 import { ActionLogService } from '../../action-log/action-log.service';
@@ -27,6 +30,7 @@ import { AGENT_CONFIG, type AgentConfig } from '../agent-config';
 import { CONSOLE_BRIDGE_COMMAND, CONSOLE_BRIDGE_ENV, CONSOLE_TOOLS_SERVER } from '../console-tools-bridge';
 import { ConsoleToolsBridges } from '../console-tools-bridges';
 import { handoffText } from '../handoff';
+import { HandoffSettings } from '../handoff-settings';
 import { LocalToolsNote } from '../local-tools-note';
 import { OutputFiles } from '../output-files';
 import { ReachableConnections } from '../reachable-connections';
@@ -146,6 +150,7 @@ export class CursorDriver implements AgentDriver {
     @Inject(OperatorWaits) private readonly waits: OperatorWaits,
     @Inject(ConsoleTools) private readonly tools: ConsoleTools,
     @Inject(ConsoleToolsBridges) private readonly bridges: ConsoleToolsBridges,
+    @Inject(HandoffSettings) private readonly handoff: HandoffSettings,
     @Inject(AGENT_CONFIG) private readonly config: AgentConfig,
     @Inject(LocalToolsNote) private readonly machineNote: LocalToolsNote,
   ) {}
@@ -170,14 +175,44 @@ export class CursorDriver implements AgentDriver {
       });
   }
 
+  /**
+   * ACP has no rewind (T3 Code's ACP checkpoints): the recorded turns from the prompt on go, and the Cursor session is
+   * dropped, so the next turn starts a new one with the kept turns handed over.
+   */
+  async rewind(session: SessionRow, messageId: string): Promise<void> {
+    const prompt = this.store.db
+      .select({ createdAt: cursorTurns.createdAt })
+      .from(cursorTurns)
+      .where(and(eq(cursorTurns.sessionId, session.id), eq(cursorTurns.id, messageId), eq(cursorTurns.role, 'user')))
+      .get();
+    if (!prompt) throw new Error('no such prompt in the Cursor conversation');
+    this.store.write((tx) =>
+      tx
+        .delete(cursorTurns)
+        .where(and(eq(cursorTurns.sessionId, session.id), gte(cursorTurns.createdAt, prompt.createdAt)))
+        .run(),
+    );
+    this.sessions.write(session.id, { cursorSessionId: null });
+  }
+
   async attempt(run: Run, prompt: string, account: AccountRow): Promise<AttemptResult> {
+    // ACP has no plan mode: the run works as usual (`PLAN_MODE_UNAVAILABLE`).
+    run.interactionMode = InteractionMode.Default;
     const session = this.sessions.get(run.sessionId);
     const kind = this.kinds.get(session.kind);
     if (kind?.prepare && run.workingDir === kind.workingDir(session)) await kind.prepare(session);
     if (kind?.refresh && run.workingDir === kind.workingDir(session)) await kind.refresh(session);
     if (session.accountId !== account.id) this.sessions.write(run.sessionId, { accountId: account.id });
     run.error = undefined;
-    const cli = this.config.cursor ?? (await findCursorAgent());
+    // The account's own Program first (docs/specs/agent-instances.md), else the one on the login PATH.
+    if (account.program !== null && !(await runnable(account.program))) {
+      run.failure = `${account.label}'s Program, ${account.program}, is not there or does not run: fix it in the account's settings`;
+      return 'upstream_failed';
+    }
+    const cli =
+      account.program !== null
+        ? { command: account.program, args: [] }
+        : (this.config.cursor ?? (await findCursorAgent()));
     if (cli === null) {
       run.failure =
         "Cursor's CLI, cursor-agent, is not installed: install it from the Cursor card in Settings › Accounts";
@@ -198,8 +233,8 @@ export class CursorDriver implements AgentDriver {
     const servers = await this.mcpServers(run, bridge?.key ?? null, logSource);
     const server = StdioRpc.spawn(
       cli.command,
-      [...cli.args, 'acp'],
-      cursorEnv(account.configDir),
+      [...cli.args, ...tokenizeCliArgs(account.launchArgs), 'acp'],
+      cursorEnv(account.configDir, await this.accounts.envFor(account)),
       "Cursor's ACP server",
       true,
     );
@@ -233,7 +268,7 @@ export class CursorDriver implements AgentDriver {
       }
       const opened = await this.session(run, server, session, offered, state, capabilities?.loadSession !== false);
       sessionId = opened.id;
-      await this.useModel(run, server, sessionId, session.model);
+      if (!(await this.useModel(run, server, sessionId, session.model))) return 'upstream_failed';
       if (run.stopped) return 'stopped';
       const text = opened.fresh ? await this.opening(run, session, consoleTools.setup, prompt) : prompt;
       const ended = await Promise.race([
@@ -312,16 +347,26 @@ export class CursorDriver implements AgentDriver {
     return { id: created.sessionId, fresh: true };
   }
 
-  /** Picks the Session's model; `cursor-auto` leaves Cursor's own pick. A model Cursor refuses is said and passed by. */
-  private async useModel(run: Run, server: StdioRpc, sessionId: string, model: string): Promise<void> {
+  /**
+   * Picks the Session's model; `cursor-auto` leaves Cursor's own pick. A model Cursor refuses is said and passed by,
+   * except a Custom model: the operator asked for that one, so the run fails with Cursor's words.
+   */
+  private async useModel(run: Run, server: StdioRpc, sessionId: string, model: string): Promise<boolean> {
     const modelId = model.replace(/^cursor-/, '');
-    if (modelId === 'auto') return;
+    if (modelId === 'auto') return true;
     try {
       await server.request('session/set_model', { sessionId, modelId });
     } catch (error) {
       if (!(error instanceof RpcError)) throw error;
+      if (this.accounts.isCustomModel(model)) {
+        // Cursor's own words, in the run's output and its Run outcome (docs/specs/agent-instances.md, Behavior 10).
+        this.addPart(run, { kind: 'step', text: `Cursor refused the Custom model ${modelId}: ${error.message}` });
+        run.error = { message: error.message, code: 'model_not_found' };
+        return false;
+      }
       this.addPart(run, { kind: 'step', text: `Cursor did not take ${modelId}; it picks the model` });
     }
+    return true;
   }
 
   /**
@@ -330,7 +375,7 @@ export class CursorDriver implements AgentDriver {
    */
   private async opening(run: Run, session: SessionRow, setup: boolean, prompt: string): Promise<string> {
     const earlier = await this.messages(session);
-    const handoff = earlier.length === 0 ? null : handoffText(Agent.Cursor, Agent.Cursor, earlier);
+    const handoff = earlier.length === 0 ? null : handoffText(Agent.Cursor, Agent.Cursor, earlier, this.handoff.cap());
     return this.withInstructions(run, session, setup, handoff === null ? prompt : `${handoff}\n\n${prompt}`);
   }
 
@@ -338,9 +383,11 @@ export class CursorDriver implements AgentDriver {
   private withInstructions(run: Run, session: SessionRow, setup: boolean, prompt: string): string {
     const kind = this.kinds.get(session.kind);
     const connectionsNote = run.purpose === RunPurpose.Chat ? (kind?.connectionsNote?.() ?? undefined) : undefined;
+    const sessionNotes = run.purpose === RunPurpose.Chat ? this.kinds.notesFor(session) : undefined;
     const instructions = [
       kind?.instructions,
       connectionsNote,
+      sessionNotes,
       setup ? SETUP_INSTRUCTIONS : undefined,
       this.machineNote.adminText(),
     ]

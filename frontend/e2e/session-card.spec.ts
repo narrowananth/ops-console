@@ -1,39 +1,21 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
+import { fakeSession, type SessionChange } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 const NOW = '2026-11-02T09:00:00.000Z';
 
-const session = (extra: Record<string, unknown> = {}) => ({
-  id: 's1',
-  kind: 'repo',
-  title: 'Perf audit',
-  model: 'claude-opus-5-5',
-  effort: 'medium',
-  access_mode: 'full',
-  agent: 'claude',
-  supports: { edit: true, warm: true },
-  account_id: null,
-  repo_id: 'r1',
-  branch: 'perf/audit',
-  pr_number: null,
-  pr_action: null,
-  extra_repo_ids: [],
-  pull_request: null,
-  pull_requests: [],
-  alert_id: null,
-  state: 'working',
-  last_message_preview: null,
-  last_error: null,
-  created_at: NOW,
-  last_active_at: NOW,
-  queued_message: null,
-  spawned_by: null,
-  spawned: [],
-  subagents: [],
-  ...extra,
-});
+const session = (extra: SessionChange = {}) =>
+  fakeSession({
+    title: 'Perf audit',
+    access_mode: 'full',
+    branch: 'perf/audit',
+    state: 'working',
+    created_at: NOW,
+    last_active_at: NOW,
+    ...extra,
+  });
 
 async function route(page: Page, sessions: unknown[]) {
   await page.route('**/api/repos', (route) =>

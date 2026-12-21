@@ -102,6 +102,12 @@ export const DOCS = [
     blurb: 'What differs on macOS, Linux and Windows: start at login, secrets and tool installs.',
   },
   {
+    slug: 'desktop',
+    title: 'Desktop app',
+    group: 'Your machine',
+    blurb: 'The console in a window of its own: updates, the ops-console command, Custom frontends and links.',
+  },
+  {
     slug: 'administrator-access',
     title: 'Administrator access',
     group: 'Your machine',
@@ -572,6 +578,8 @@ function pager(slug) {
 export async function build() {
   await rm(path.join(here, 'dist'), { recursive: true, force: true });
   await cp(path.join(here, 'assets'), path.join(here, 'dist', 'assets'), { recursive: true });
+  // The Project file's JSON Schema, at the address its `$schema` names (opsconsole.org/schema/ops-console.json).
+  await cp(path.join(here, 'schema'), path.join(here, 'dist', 'schema'), { recursive: true });
   for (const name of ['styles.css', 'theme.js', 'site.js']) {
     const content = await readFile(path.join(here, 'assets', name));
     versions.set(name, createHash('sha256').update(content).digest('hex').slice(0, 10));

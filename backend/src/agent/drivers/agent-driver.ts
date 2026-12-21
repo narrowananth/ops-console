@@ -3,14 +3,14 @@ import {
   AGENT_ORDER,
   Agent,
   type AgentModel,
-  type EditedMessage,
   Effort,
+  type Harness,
   type Message,
   Model,
   type SkillCopy,
 } from '@ops-console/shared';
 import type { AccountRow } from '../../accounts/accounts.service';
-import type { Run } from '../runs';
+import type { GoalControl, Run } from '../runs';
 import type { SessionRow } from '../sessions.service';
 
 /** How one attempt of a run ended, as the runtime reads it for its retries, account moves and Run outcome. */
@@ -24,10 +24,24 @@ export type AttemptResult =
 
 /** The console features an agent may lack; the console offers each only where the Session's driver supports it. */
 export type DriverSupport = {
-  /** Edit and delete of a sent message, with the agent's file changes since put back. */
+  /** Rewinding its conversation to just before a sent prompt: edit, delete and Edit from here. */
   edit: boolean;
   /** A spare agent process started ahead of the next message. */
   warm: boolean;
+  /**
+   * How a Steer reaches the running turn: `native` through the run's `steerInto`, which the driver sets while a turn can
+   * take one; `restart` by stopping the run and starting the next with the message.
+   */
+  steer: 'native' | 'restart';
+  /** Plan mode: the agent reads and proposes a plan, changes nothing, and the plan reaches the operator as a card. */
+  plan: boolean;
+  /**
+   * `/goal`: `native` when the agent keeps goals itself and takes the command as a prompt (Claude Code), `controls` when
+   * the console sets, shows, clears, pauses and resumes it through the agent's API (Codex), `none` without goals.
+   */
+  goals: 'none' | 'native' | 'controls';
+  /** `/compact`: as a prompt (Claude Code) or through the agent's API (Codex). */
+  compact: boolean;
 };
 
 /**
@@ -50,30 +64,44 @@ export interface AgentDriver {
   takeWarm?(sessionId: string): Run | null;
   /** `supports.warm`: closes the Session's spare process, if it has one. */
   dropWarm?(sessionId: string): void;
-  /** `supports.edit`: puts back the files the agent changed since `at.messageId`, the Session's last prompt. */
-  rewind?(at: RewindAt): Promise<Pick<EditedMessage, 'reverted' | 'revert_error'>>;
+  /**
+   * `supports.edit`: rewinds the Session's conversation to just before `messageId`, one of its prompts; that prompt and
+   * everything after it go. Throws when the agent refuses; the files are the runtime's (Turn checkpoints).
+   */
+  rewind?(session: SessionRow, messageId: string): Promise<void>;
   /**
    * The Session's conversation as the agent keeps it, oldest first, for an agent whose transcript is not Claude Code's.
    * While a run streams, the turn it is on shows only its prompt: the runtime adds the streaming reply.
    */
   messages?(session: SessionRow, running: boolean): Promise<Message[]>;
+  /** `supports.goals` `controls`: pauses, clears or reads the Session's goal with no run going. */
+  goal?(session: SessionRow, op: GoalControl): Promise<void>;
 }
-
-/** Where a rewind goes back to: a prompt in the agent's conversation, run in `workingDir` from `configDir`. */
-export type RewindAt = { messageId: string; sdkSessionId: string; workingDir: string; configDir: string };
 
 /** What each agent supports, for code that only needs to know, such as a Session's view. */
 export const SUPPORTS: Record<Agent, DriverSupport> = {
-  [Agent.Claude]: { edit: true, warm: true },
-  [Agent.Codex]: { edit: false, warm: false },
-  // A harness agent's run is Claude Code, so edit with file rewind works as on Claude; the spare process is started for
-  // Claude accounts only.
-  [Agent.Gemini]: { edit: true, warm: false },
-  [Agent.Grok]: { edit: true, warm: false },
-  [Agent.DeepSeek]: { edit: true, warm: false },
-  [Agent.Antigravity]: { edit: true, warm: false },
-  [Agent.Cursor]: { edit: false, warm: false },
+  [Agent.Claude]: { edit: true, warm: true, steer: 'native', plan: true, goals: 'native', compact: true },
+  // Codex rewinds its thread with the app-server's `thread/revert` (ADR 0011).
+  [Agent.Codex]: { edit: true, warm: false, steer: 'native', plan: true, goals: 'controls', compact: true },
+  // A harness agent's run is Claude Code, so its transcript rewinds as Claude's; the spare process is started for Claude
+  // accounts only.
+  [Agent.Gemini]: { edit: true, warm: false, steer: 'native', plan: false, goals: 'native', compact: true },
+  [Agent.Grok]: { edit: true, warm: false, steer: 'native', plan: false, goals: 'native', compact: true },
+  [Agent.DeepSeek]: { edit: true, warm: false, steer: 'native', plan: false, goals: 'native', compact: true },
+  [Agent.Antigravity]: { edit: true, warm: false, steer: 'native', plan: false, goals: 'native', compact: true },
+  // ACP has no rewind: Cursor drops its session, and the next turn starts a new one with the kept turns (T3 Code's ACP).
+  [Agent.Cursor]: { edit: true, warm: false, steer: 'restart', plan: false, goals: 'none', compact: false },
 };
+
+/**
+ * What a Session offers on `harness` with `agent`'s model: Codex and Cursor as on their own agent, Claude Code as for
+ * Claude, but the warm start and plan mode only with a Claude model (docs/specs/relay-shared-accounts.md).
+ */
+export function supportsOf(harness: Harness, agent: Agent): DriverSupport {
+  if (harness === Agent.Codex) return SUPPORTS[Agent.Codex];
+  if (harness === Agent.Cursor) return SUPPORTS[Agent.Cursor];
+  return agent === Agent.Claude ? SUPPORTS[Agent.Claude] : SUPPORTS[Agent.Gemini];
+}
 
 /** The agents the console has a driver for, in the order the pickers list them: by name. */
 export const AGENT_DRIVERS_SUPPORTED: readonly Agent[] = AGENT_ORDER;

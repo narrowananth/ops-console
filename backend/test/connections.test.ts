@@ -1,6 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { AccessLevel, ConnectionType, connectionListSchema, FirebaseService, type WsEvent } from '@ops-console/shared';
+import { AccessLevel, connectionListSchema, FirebaseService, type WsEvent } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ConnectionsModule } from '../src/connections/connections.module';
 import { ConnectionsService } from '../src/connections/connections.service';
@@ -151,7 +151,7 @@ describe('Access Level', () => {
   it('keeps the read-only config one argument when the app folder has a space, as ~/Library/Application Support does', () => {
     const launchDir = '/Users/operator/Library/Application Support/ops-console/app/launch';
     const launch = launchFor({
-      type: ConnectionType.Postgres,
+      type: 'postgres',
       config: { host: 'db.example.com', port: 5432, user: 'reader', database: 'orders' },
       secret: 'pw',
       access: AccessLevel.Read,
@@ -221,36 +221,65 @@ describe('Access Level', () => {
       access: 'read',
     });
     expect(refused.status).toBe(400);
+    expect(refused.body.error.message).toContain('redis-mcp-server has no read-only mode');
     const prod = await api(ctx.daemon).post('/connections', { name: 'r', type: 'redis', config: redis });
     expect(prod.body.data.access).toBe('none');
-    const kafka = { bootstrap_servers: 'k:9092', sasl_mechanism: '', schema_registry_url: '', kafbat_url: '' };
+    const presto = { host: 'presto.example.com', port: 8080, user: 'analyst' };
+    const prestoWrite = await api(ctx.daemon).post('/connections', {
+      name: 'p',
+      type: 'presto',
+      config: presto,
+      access: 'write',
+    });
+    expect(prestoWrite.status).toBe(400);
+    expect(prestoWrite.body.error.message).toContain('No published MCP Server speaks Presto');
     expect(
       (
         await api(ctx.daemon).post('/connections', {
-          name: 'k',
-          type: 'kafka',
-          config: kafka,
-          access: 'write',
-        })
-      ).status,
-    ).toBe(400);
-    expect(
-      (
-        await api(ctx.daemon).post('/connections', {
-          name: 'k',
-          type: 'kafka',
-          config: kafka,
+          name: 'p',
+          type: 'presto',
+          config: presto,
           access: 'none',
         })
       ).status,
     ).toBe(201);
+    for (const [type, reason] of [
+      ['starrocks', 'mcp-server-starrocks has no read-only mode'],
+      ['databend', "mcp-databend's safe mode still lets the agent create"],
+    ]) {
+      const config = { host: 'olap.example.com', port: 9030, database: 'default', user: 'root' };
+      const read = await api(ctx.daemon).post('/connections', { name: type, type, config, access: 'read' });
+      expect(read.status, type).toBe(400);
+      expect(read.body.error.message, type).toContain(reason);
+      const saved = await api(ctx.daemon).post('/connections', { name: type, type, config });
+      expect(saved.body.data.access, type).toBe('none');
+    }
+  });
+
+  it('saves a SQLite file with no secret, read-only by default', async () => {
+    const ctx = await start();
+    const created = await api(ctx.daemon).post('/connections', {
+      name: 'app-db',
+      type: 'sqlite',
+      config: { path: '/Users/me/app.db' },
+    });
+    expect(created.status).toBe(201);
+    expect(created.body.data).toMatchObject({ access: 'read', secret_stored: false });
+    await settled(ctx);
+    expect(JSON.parse(ctx.keychain.values.get('mcp:app-db') ?? '{}')).toEqual({ DSN: 'sqlite:///Users/me/app.db' });
+    const relative = await api(ctx.daemon).post('/connections', {
+      name: 'rel',
+      type: 'sqlite',
+      config: { path: 'app.db' },
+    });
+    expect(relative.status).toBe(400);
   });
 });
 
 describe('Firebase test read', () => {
   const launch = (services: FirebaseService[]) =>
     launchFor({
-      type: ConnectionType.Firebase,
+      type: 'firebase',
       config: { project_id: 'shop-123', services },
       secret: JSON.stringify({ type: 'service_account', project_id: 'shop-123' }),
       access: AccessLevel.Read,
@@ -274,7 +303,7 @@ describe('Firebase test read', () => {
 
   it('reads the Realtime Database address the Connection names, not the project default', () => {
     const named = launchFor({
-      type: ConnectionType.Firebase,
+      type: 'firebase',
       config: {
         project_id: 'shop-123',
         services: [FirebaseService.RealtimeDatabase],

@@ -26,13 +26,13 @@ import {
   type PullRequestSummary,
   SessionKind,
 } from '@ops-console/shared';
-import { and, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { ActionLogService } from '../action-log/action-log.service';
 import { turnRunning } from '../agent/sessions.service';
 import { ApiError, validationFailed } from '../common/errors';
 import { asBackground } from '../common/spawn-pool';
 import { ConnectorsService } from '../connectors/connectors.service';
-import { agentComments, connectors, prAgentReviews, repos, sessions } from '../db/schema';
+import { agentComments, connectors, prAgentReviews, repos, sessionPullRequests, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { GIT, Git } from '../repos/git';
 import type { OpenPrBranches } from '../repos/open-pr-branches';
@@ -203,6 +203,15 @@ const detailChanged = (before: HostDetail, after: HostDetail) =>
   });
 
 /** Pull requests live on the Git host. This keeps list reads in memory for 30 minutes and adds what only the console knows. */
+/** A pull request's state, when it finished, and its head and base as the host last reported them. */
+export type FinishState = {
+  state: PrState;
+  finished_at: string | null;
+  head_sha: string;
+  branch: string;
+  base_branch: string;
+};
+
 @Injectable()
 export class PullRequestsService implements OpenPrBranches {
   private readonly logger = new Logger('pull-requests');
@@ -787,6 +796,7 @@ export class PullRequestsService implements OpenPrBranches {
       body: opened.body,
       opened_at: new Date().toISOString(),
       merged_at: null,
+      closed_at: null,
       comment_count: 0,
       resolved_count: 0,
     });
@@ -815,6 +825,48 @@ export class PullRequestsService implements OpenPrBranches {
       }
     }
     return this.reload(repo, number);
+  }
+
+  /**
+   * A pull request's state and when it finished, from one read of it on the host, for auto-settle. Null when the Repo
+   * has no host the console reads, or the host did not answer.
+   */
+  async finishState(repoId: string, number: number): Promise<FinishState | null> {
+    const repo = this.store.db
+      .select()
+      .from(repos)
+      .where(and(eq(repos.id, repoId), isNull(repos.removedAt)))
+      .get();
+    if (!repo?.remoteSlug || !this.hosts.supports(repo.host)) return null;
+    const slug = repo.remoteSlug;
+    const pr = await this.asking(repo.host, () => this.adapter(repo).find(slug, number)).catch(() => null);
+    if (!pr) return null;
+    // Kept for Worktree cleanup: a squash or rebase merge is told by the head commit the host last named.
+    this.store.write((tx) => {
+      tx.update(sessionPullRequests)
+        .set({ headSha: pr.head_sha, state: pr.state })
+        .where(
+          and(eq(sessionPullRequests.number, number), inArray(sessionPullRequests.sessionId, this.sessionsOf(repoId))),
+        )
+        .run();
+    });
+    return {
+      state: pr.state,
+      finished_at: pr.closed_at ?? pr.merged_at,
+      head_sha: pr.head_sha,
+      branch: pr.branch,
+      base_branch: pr.base_branch,
+    };
+  }
+
+  /** The ids of the Sessions in a Repo. */
+  private sessionsOf(repoId: string): string[] {
+    return this.store.db
+      .select({ id: sessions.id })
+      .from(sessions)
+      .where(eq(sessions.repoId, repoId))
+      .all()
+      .map((row) => row.id);
   }
 
   /** Changes a pull request in every kept list that holds it and in its kept detail. */
