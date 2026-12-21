@@ -32,7 +32,9 @@ import { HarnessModels } from './drivers/harness-models';
 import { OperatorWaits } from './drivers/operator-waits';
 import { RunHost } from './drivers/run-host';
 import { HandoffSettings } from './handoff-settings';
+import { HtmlRenders } from './html-renders';
 import { LocalToolsNote } from './local-tools-note';
+import { McpApps } from './mcp-apps';
 import { MessageInterceptors } from './message-interceptors';
 import { OutputFiles } from './output-files';
 import { ReachableConnections } from './reachable-connections';
@@ -120,6 +122,8 @@ export class AgentModule {
         RunFailures,
         RunAnalytics,
         ResumeAtReset,
+        HtmlRenders,
+        McpApps,
         ConsoleTools,
         ConsoleToolsBridges,
         RunHost,

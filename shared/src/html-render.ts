@@ -278,7 +278,12 @@ export function readHtmlRenderImageRequest(data: unknown): { images: HtmlRenderI
   const parsed = rpc
     .extend({
       method: z.literal(OPEN_IMAGE_METHOD),
-      params: z.object({ src: z.unknown(), name: z.unknown(), images: z.array(z.unknown()).optional(), index: z.number().optional() }),
+      params: z.object({
+        src: z.unknown(),
+        name: z.unknown(),
+        images: z.array(z.unknown()).optional(),
+        index: z.number().optional(),
+      }),
     })
     .safeParse(data);
   if (!parsed.success) return undefined;
@@ -334,7 +339,13 @@ export function readHtmlRenderKeyDown(data: unknown): HtmlRenderKey | undefined 
   };
 }
 
-export type HtmlRenderShortcut = { key: string; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean };
+export type HtmlRenderShortcut = {
+  key: string;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  shiftKey: boolean;
+  altKey: boolean;
+};
 
 export const htmlRenderShortcutsMessage = (shortcuts: HtmlRenderShortcut[], blocked: HtmlRenderShortcut[]) =>
   ({ jsonrpc: '2.0', method: SHORTCUTS_METHOD, params: { shortcuts, blocked } }) as const;
@@ -436,7 +447,8 @@ export function injectHtmlRenderBootstrap(html: string): string {
   const head = /<head(?:\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?>/i.exec(scan);
   if (head) return html.slice(0, head.index + head[0].length) + markup + html.slice(head.index + head[0].length);
   const root = /<html(?:\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?>/i.exec(scan);
-  if (root) return `${html.slice(0, root.index + root[0].length)}<head>${markup}</head>${html.slice(root.index + root[0].length)}`;
+  if (root)
+    return `${html.slice(0, root.index + root[0].length)}<head>${markup}</head>${html.slice(root.index + root[0].length)}`;
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
   if (doctype) return `${doctype[0]}<head>${markup}</head>${html.slice(doctype[0].length)}`;
   return `<!doctype html><head>${markup}</head>${html}`;

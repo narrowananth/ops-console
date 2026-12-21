@@ -150,7 +150,7 @@ const LOCAL_IMAGE_PATTERN = new RegExp(
     String.raw`|url\(\s*(${ABSOLUTE_PATH}[^\r\n"'\x60()]{0,2048}?\.(?:${IMAGE_EXTENSIONS}))(?:(?<=\.svg)#[^\s"'\x60()]{0,2048})?\s*\)`,
   'gid',
 );
-const HTML_TAG_END = String.raw`(?:[^"'<>]|"[^"]*(?:"|$)|'[^']*(?:'|$))*(?:>|$)`;
+const HTML_TAG_END = `(?:[^"'<>]|"[^"]*(?:"|$)|'[^']*(?:'|$))*(?:>|$)`;
 const HTML_TOKEN = new RegExp(
   String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<(\/?)(?=([a-z][^\s"'<>/=]*))\2${HTML_TAG_END}|<[!/?]${HTML_TAG_END}`,
   'gi',
@@ -444,8 +444,10 @@ export class HtmlRenders {
   /** The page the call passed: its text, or the file at `path`, which only a Session in Full access may pass. */
   async source(input: { html?: string; path?: string }, localImages: boolean): Promise<string> {
     if (input.html !== undefined && input.path === undefined) return input.html;
-    if (input.path === undefined || input.html !== undefined) throw new HtmlRenderRefusal('Pass exactly one of html or path.');
-    if (!localImages) throw new HtmlRenderRefusal('Pass html instead of path: only a Session in Full access may pass a path.');
+    if (input.path === undefined || input.html !== undefined)
+      throw new HtmlRenderRefusal('Pass exactly one of html or path.');
+    if (!localImages)
+      throw new HtmlRenderRefusal('Pass html instead of path: only a Session in Full access may pass a path.');
     return this.readPageFile(input.path);
   }
 
@@ -460,13 +462,16 @@ export class HtmlRenders {
       real = await realpath(first);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-        throw new HtmlRenderRefusal(`${filePath} does not exist. Write the file first or fix the path, or pass html instead.`);
+        throw new HtmlRenderRefusal(
+          `${filePath} does not exist. Write the file first or fix the path, or pass html instead.`,
+        );
       }
       throw unreadable;
     }
     // The resolved file, so a link named .html reaches nothing else; never a file of the console's own.
     const dataDir = await realpath(this.dataDir).catch(() => this.dataDir);
-    if (!HTML_FILE_EXTENSION.test(real) || real === dataDir || real.startsWith(`${dataDir}${path.sep}`)) throw unreadable;
+    if (!HTML_FILE_EXTENSION.test(real) || real === dataDir || real.startsWith(`${dataDir}${path.sep}`))
+      throw unreadable;
     const handle = await open(real, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)).catch(() => null);
     if (handle === null) throw unreadable;
     try {
@@ -556,10 +561,18 @@ export class HtmlRenders {
     });
   }
 
-  private async withPage<T>(width: number, scheme: 'light' | 'dark', work: (page: import('playwright-core').Page) => Promise<T>): Promise<T> {
+  private async withPage<T>(
+    width: number,
+    scheme: 'light' | 'dark',
+    work: (page: import('playwright-core').Page) => Promise<T>,
+  ): Promise<T> {
     const executable = this.chromePath();
     if (executable === null) {
-      throw new ApiError(503, ErrorCode.ChromeMissing, 'Chrome is not installed on this machine, so the page cannot be previewed.');
+      throw new ApiError(
+        503,
+        ErrorCode.ChromeMissing,
+        'Chrome is not installed on this machine, so the page cannot be previewed.',
+      );
     }
     return this.places.run(async () => {
       const browser: Browser = await chromium.launch({ executablePath: executable, headless: true });
@@ -595,7 +608,9 @@ export class HtmlRenders {
             heights.push([width, clampHtmlRenderHeight(height)]);
           }
         }),
-        new Promise((_resolve, reject) => setTimeout(() => reject(new Error('measuring took too long')), MEASURE_TIMEOUT_MS).unref()),
+        new Promise((_resolve, reject) =>
+          setTimeout(() => reject(new Error('measuring took too long')), MEASURE_TIMEOUT_MS).unref(),
+        ),
       ]);
       return heights.sort(([left], [right]) => left - right);
     } catch (error) {
@@ -609,7 +624,10 @@ export class HtmlRenders {
     input: { html?: string; path?: string; width?: number; appearance?: 'light' | 'dark' },
     localImages: boolean,
   ): Promise<HtmlPreview> {
-    const width = Math.min(MAX_PREVIEW_WIDTH, Math.max(MIN_PREVIEW_WIDTH, Math.round(input.width ?? HTML_RENDER_COLUMN_WIDTH)));
+    const width = Math.min(
+      MAX_PREVIEW_WIDTH,
+      Math.max(MIN_PREVIEW_WIDTH, Math.round(input.width ?? HTML_RENDER_COLUMN_WIDTH)),
+    );
     const source = await this.source(input, localImages);
     const found = viewportHeightIn(source);
     if (found !== undefined) {
@@ -626,19 +644,30 @@ export class HtmlRenders {
       this.withPage(width, input.appearance ?? 'dark', async (page) => {
         page.on('console', (message) => {
           const type = message.type();
-          note(type === 'error' ? 'error' : type === 'warning' ? 'warning' : type === 'info' ? 'info' : 'log', message.text());
+          note(
+            type === 'error' ? 'error' : type === 'warning' ? 'warning' : type === 'info' ? 'info' : 'log',
+            message.text(),
+          );
         });
         page.on('pageerror', (error) => note('error', error.message));
-        page.on('requestfailed', (request) => note('error', `Failed to load ${request.url()}: ${request.failure()?.errorText ?? 'failed'}`));
+        page.on('requestfailed', (request) =>
+          note('error', `Failed to load ${request.url()}: ${request.failure()?.errorText ?? 'failed'}`),
+        );
         await page.setContent(inlined.html, { waitUntil: 'load' });
         const contentHeight = await page.evaluate<number>(PAGE_HEIGHT);
         const capturedHeight = Math.min(contentHeight, 4000);
         await page.setViewportSize({ width, height: Math.max(1, capturedHeight) });
-        const png = await page.screenshot({ type: 'png', clip: { x: 0, y: 0, width, height: Math.max(1, capturedHeight) } });
+        const png = await page.screenshot({
+          type: 'png',
+          clip: { x: 0, y: 0, width, height: Math.max(1, capturedHeight) },
+        });
         return { png: png.toString('base64'), contentHeight, capturedHeight };
       }),
       new Promise<never>((_resolve, reject) =>
-        setTimeout(() => reject(new HtmlRenderRefusal('The preview took longer than 20 seconds.')), PREVIEW_TIMEOUT_MS).unref(),
+        setTimeout(
+          () => reject(new HtmlRenderRefusal('The preview took longer than 20 seconds.')),
+          PREVIEW_TIMEOUT_MS,
+        ).unref(),
       ),
     ]);
     return {

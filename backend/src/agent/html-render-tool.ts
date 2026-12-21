@@ -123,12 +123,7 @@ export async function runHtmlRender(
  * page file and the local images it names for the agent. `callId` is the `html_render` call being run, set by the
  * PreToolUse hook. Both are read-only to the Session's folder, so plan mode keeps them.
  */
-export function htmlRenderTools(
-  tools: HtmlRenderTools,
-  sessionId: string,
-  localImages: boolean,
-  callId: () => string,
-) {
+export function htmlRenderTools(tools: HtmlRenderTools, sessionId: string, localImages: boolean, callId: () => string) {
   return [
     tool(
       HTML_PREVIEW_TOOL,

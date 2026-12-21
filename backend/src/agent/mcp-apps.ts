@@ -25,18 +25,24 @@ import {
 } from '@ops-console/shared';
 import { and, asc, eq } from 'drizzle-orm';
 import { z } from 'zod';
+import { AccountsService } from '../accounts/accounts.service';
 import { ConsoleRelay } from '../accounts/console-relay';
 import { DATA_DIR } from '../common/data-dir';
 import { ApiError } from '../common/errors';
 import { mcpApps } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { readRegistered } from '../mcp/claude-config';
-import { AccountsService } from '../accounts/accounts.service';
 import { CONSOLE_TOOLS_SERVER } from './console-tools-bridge';
 import { SessionsService } from './sessions.service';
 
 /** One MCP server tool as a host lists it: its name, annotations and `_meta`. */
-export type McpAppHostTool = { name: string; title?: string; annotations?: unknown; _meta?: unknown; [key: string]: unknown };
+export type McpAppHostTool = {
+  name: string;
+  title?: string;
+  annotations?: unknown;
+  _meta?: unknown;
+  [key: string]: unknown;
+};
 
 /**
  * Where an app's requests go: the Session's running agent, which already holds the server (Claude Code's control
@@ -115,7 +121,10 @@ const contentBlocks = z.array(z.object({ type: z.literal('text'), text: z.string
  * Inserts an `mcp_app` part after each MCP tool step whose call has a captured app, where the message does not hold
  * one for it yet. The transcript's messages are shared between reads, so a changed message is a copy.
  */
-export function withMcpApps(messages: Message[], apps: ReadonlyMap<string, { server: string; tool: string }>): Message[] {
+export function withMcpApps(
+  messages: Message[],
+  apps: ReadonlyMap<string, { server: string; tool: string }>,
+): Message[] {
   if (apps.size === 0) return messages;
   return messages.map((message) => {
     if (message.role !== 'agent') return message;
@@ -237,7 +246,9 @@ export class McpApps implements OnModuleDestroy {
       return { kind: 'mcp_app', call_id: call.callId, server: call.server, tool: call.tool };
     } catch (error) {
       // The call shows as a plain step, as t3code shows a capture that failed.
-      this.logger.warn(`could not capture the ${call.server} app: ${error instanceof Error ? error.message : String(error)}`);
+      this.logger.warn(
+        `could not capture the ${call.server} app: ${error instanceof Error ? error.message : String(error)}`,
+      );
       return null;
     }
   }
@@ -299,7 +310,12 @@ export class McpApps implements OnModuleDestroy {
   }
 
   /** Runs a tool for the app. A tool the server hides from apps is refused here, whatever the page asked. */
-  async callTool(sessionId: string, callId: string, name: string, args: Record<string, unknown>): Promise<McpCallToolResult> {
+  async callTool(
+    sessionId: string,
+    callId: string,
+    name: string,
+    args: Record<string, unknown>,
+  ): Promise<McpCallToolResult> {
     const app = this.row(sessionId, callId);
     const tool = (await this.tools(sessionId, app.server)).find((one) => one.name === name);
     if (tool === undefined || !mcpAppToolCallableByApp(tool._meta)) {
@@ -323,7 +339,11 @@ export class McpApps implements OnModuleDestroy {
       return await work();
     } catch (error) {
       if (error instanceof ApiError) throw error;
-      throw new ApiError(502, ErrorCode.UpstreamFailed, error instanceof Error && error.message ? error.message : 'Request failed.');
+      throw new ApiError(
+        502,
+        ErrorCode.UpstreamFailed,
+        error instanceof Error && error.message ? error.message : 'Request failed.',
+      );
     }
   }
 
@@ -374,7 +394,11 @@ export class McpApps implements OnModuleDestroy {
       return `<external_${key} updated_at="${row.modelContextAt ?? ''}">${row.modelContext}</external_${key}>`;
     });
     for (const row of rows) {
-      this.store.db.update(mcpApps).set({ deliveredContext: row.modelContext }).where(eq(mcpApps.callId, row.callId)).run();
+      this.store.db
+        .update(mcpApps)
+        .set({ deliveredContext: row.modelContext })
+        .where(eq(mcpApps.callId, row.callId))
+        .run();
     }
     return `${notes.join('\n')}\n\n${prompt}`;
   }
@@ -432,7 +456,9 @@ export class McpApps implements OnModuleDestroy {
           }),
         );
       } else if (entry.url !== null) {
-        await client.connect(new StreamableHTTPClientTransport(new URL(entry.url), { requestInit: { headers: entry.headers } }));
+        await client.connect(
+          new StreamableHTTPClientTransport(new URL(entry.url), { requestInit: { headers: entry.headers } }),
+        );
       } else continue;
       return client;
     }
