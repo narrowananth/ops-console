@@ -29,6 +29,7 @@ import { CodexModels } from './drivers/codex-models';
 import { ConsoleTools } from './drivers/console-tools';
 import { CursorDriver } from './drivers/cursor-driver';
 import { HarnessModels } from './drivers/harness-models';
+import { HandoffSettings } from './handoff-settings';
 import { OperatorWaits } from './drivers/operator-waits';
 import { RunHost } from './drivers/run-host';
 import { LocalToolsNote } from './local-tools-note';
@@ -122,6 +123,7 @@ export class AgentModule {
         CursorDriver,
         HarnessModels,
         AgentDrivers,
+        HandoffSettings,
         AgentRuntime,
         SessionLifecycle,
         TriggersService,

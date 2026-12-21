@@ -140,7 +140,7 @@ describe('a Cursor Session runs on cursor-agent acp', () => {
       return received?.method === 'session/prompt' ? [received.params?.prompt?.[0]?.text ?? ''] : [];
     });
     expect(prompts.at(-1)).toContain('This Session moved from an earlier Cursor session to a new one');
-    expect(prompts.at(-1)).toContain('Cursor:\nFirst answer.');
+    expect(prompts.at(-1)).toMatch(/Cursor:\n\[[^\]]+\] First answer\./);
   });
 
   it("asks before a command in Supervised, and Cursor gets the operator's answer", async () => {
@@ -184,7 +184,7 @@ describe('a Cursor Session runs on cursor-agent acp', () => {
     expect(ended).toMatchObject({ state: 'idle', agent: Agent.Claude });
     const prompt = daemon.sdk.calls[0]?.prompt ?? '';
     expect(prompt).toMatch(/^This Session moved from Cursor to Claude Code/);
-    expect(prompt).toContain('Cursor:\nCursor started it.');
+    expect(prompt).toMatch(/Cursor:\n\[[^\]]+\] Cursor started it\./);
   });
 
   it('refuses a run while Use CLIProxy is on: CLIProxy has no Cursor sign-in', async () => {

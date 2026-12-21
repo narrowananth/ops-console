@@ -103,6 +103,70 @@ function mcpServers() {
   return servers;
 }
 
+/** The `-c` override of `key`, parsed; undefined when the console set none. */
+function override(key) {
+  for (let index = 0; index < args.length - 1; index++) {
+    if (args[index] !== '-c') continue;
+    const entry = args[index + 1];
+    const eq = entry.indexOf('=');
+    if (entry.slice(0, eq) === key) return parseToml(entry.slice(eq + 1));
+  }
+  return undefined;
+}
+
+/**
+ * One model request as Codex sends it to its model provider: `POST {base_url}/responses` with the key from the variable
+ * `env_key` names, streamed. Returns what came back: the status, the events' types, the text, the calls and the usage.
+ */
+async function callProvider({ body, model, threadId, text }) {
+  const name = override('model_provider');
+  const provider = name === undefined ? undefined : override(`model_providers.${name}`);
+  if (!provider) throw new Error('no model provider is configured');
+  const response = await fetch(`${provider.base_url}/responses`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${process.env[provider.env_key] ?? ''}`,
+      'content-type': 'application/json',
+      session_id: threadId,
+    },
+    body: JSON.stringify(
+      body ?? {
+        model,
+        instructions: 'You are Codex.',
+        input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text }] }],
+        tools: [],
+        tool_choice: 'auto',
+        parallel_tool_calls: true,
+        reasoning: { effort: 'medium' },
+        store: false,
+        stream: true,
+        include: [],
+        max_output_tokens: 1000,
+      },
+    ),
+  });
+  const raw = await response.text();
+  if (response.status !== 200) return { status: response.status, body: raw };
+  const events = raw
+    .split('\n')
+    .filter((line) => line.startsWith('data: '))
+    .map((line) => JSON.parse(line.slice(6)));
+  const said = events
+    .filter((event) => event.type === 'response.output_text.delta')
+    .map((event) => event.delta)
+    .join('');
+  const done = events.find((event) => event.type === 'response.completed');
+  const failed = events.find((event) => event.type === 'response.failed');
+  return {
+    status: 200,
+    types: events.map((event) => event.type),
+    text: said,
+    calls: events.filter((event) => event.type === 'response.output_item.done').map((event) => event.item),
+    usage: done?.response.usage ?? null,
+    failed: failed?.response.error ?? null,
+  };
+}
+
 /** Starts the server as Codex does and calls one tool; `list` logs its tools first. */
 async function callMcp({ server, tool, arguments: input, list }) {
   const config = mcpServers()[server];
@@ -148,7 +212,7 @@ const DEFAULT_MODELS = [
   { model: 'gpt-internal', displayName: 'Internal', hidden: true, isDefault: false, efforts: ['low'] },
 ];
 
-async function playTurn(threadId, turnId, steps, input) {
+async function playTurn(threadId, turnId, steps, input, model) {
   const items = [{ type: 'userMessage', id: `${turnId}-prompt`, clientId: null, content: input }];
   let status = 'completed';
   let error = null;
@@ -261,6 +325,50 @@ async function playTurn(threadId, turnId, steps, input) {
         error: failed ? { message: failure ?? result.content?.[0]?.text ?? 'failed' } : null,
         result,
       });
+    } else if (step.exit !== undefined) {
+      // The app-server dies mid-turn.
+      process.exit(step.exit);
+    } else if (step.relay !== undefined) {
+      // A model request to the provider the console configured, as Codex makes one for the turn.
+      const text = input.map((part) => part.text ?? '').join('\n');
+      let result;
+      try {
+        result = await callProvider({ ...step.relay, model, threadId, text });
+      } catch (failure) {
+        result = { status: 0, body: String(failure) };
+      }
+      log({ relay: result });
+      if (result.status === 200 && result.failed === null) {
+        const id = itemId();
+        started({ type: 'agentMessage', id, text: '', phase: null });
+        completed({ type: 'agentMessage', id, text: result.text, phase: null });
+        if (result.usage) {
+          const last = {
+            totalTokens: result.usage.total_tokens,
+            inputTokens: result.usage.input_tokens,
+            cachedInputTokens: result.usage.input_tokens_details?.cached_tokens ?? 0,
+            outputTokens: result.usage.output_tokens,
+            reasoningOutputTokens: 0,
+            cacheWriteInputTokens: 0,
+          };
+          notify('thread/tokenUsage/updated', {
+            threadId,
+            turnId,
+            tokenUsage: { total: last, last, modelContextWindow: step.relay.window ?? null },
+          });
+        }
+      } else {
+        status = 'failed';
+        const info =
+          result.status === 429
+            ? 'usageLimitExceeded'
+            : result.status === 401 || result.status === 403
+              ? 'unauthorized'
+              : 'responseStreamDisconnected';
+        error = { message: result.body ?? result.failed?.message ?? 'failed', codexErrorInfo: info, additionalDetails: null };
+        notify('error', { error, willRetry: false, threadId, turnId });
+        break;
+      }
     } else if (step.rateLimits !== undefined) {
       notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex', limitName: null, ...step.rateLimits } });
     } else if (step.usage !== undefined) {
@@ -386,7 +494,7 @@ async function handle(message) {
         threadId: params.threadId,
         turn: { id: turnId, items: [], status: 'inProgress', error: null },
       });
-      void playTurn(params.threadId, turnId, steps, params.input);
+      void playTurn(params.threadId, turnId, steps, params.input, params.model);
       return;
     }
     case 'turn/steer':

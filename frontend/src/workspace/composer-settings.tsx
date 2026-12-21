@@ -4,10 +4,12 @@ import {
   type Agent,
   agentOf,
   Effort,
+  type Harness,
   InteractionMode,
   type Model,
   PLAN_MODE_UNAVAILABLE,
   type Session,
+  SessionState,
 } from '@ops-console/shared';
 import { type KeyboardEvent, type ReactElement, useEffect, useRef, useState } from 'react';
 import { ACCESS_MODES, AGENTS, EFFORTS, MODELS, type ModelOption, useModelOptions } from '../agents/options';
@@ -70,6 +72,61 @@ const DefaultTag = () => (
  * Access mode chip. Plan is off, with the reason, on an agent with no plan mode. A change applies from the Session's next run. The popover
  * sits over the composer box, the nearest positioned ancestor, so it never runs wider than the Session column.
  */
+/**
+ * Runs on: the agent program the Session's runs go through, among those that can carry its agent through the Console
+ * relay. Staying keeps the conversation whole; moving between programs hands it over (relay-shared-accounts).
+ */
+function RunsOn({ session, onPick }: { session: Session; onPick: (harness: Harness) => void }) {
+  const group = useRef<HTMLDivElement>(null);
+  const busy = session.state !== SessionState.Idle && session.state !== SessionState.Failed;
+  const tip = busy
+    ? 'Applies after this run.'
+    : 'Moving between programs hands the conversation over; staying keeps it whole.';
+  if (session.harnesses.length < 2) {
+    return (
+      <div className="flex items-center justify-between gap-2 px-1 text-xs" title={tip}>
+        <span className="font-semibold text-neutral-700">Runs on</span>
+        <span className="text-text">{AGENT_NAME[session.harness]}</span>
+      </div>
+    );
+  }
+  return (
+    <div className="flex items-center justify-between gap-2 px-1">
+      <span className="text-xs font-semibold text-neutral-700">Runs on</span>
+      <div
+        ref={group}
+        role="radiogroup"
+        aria-label="Runs on"
+        title={tip}
+        onKeyDown={(event) => walk(event, group.current)}
+        className="flex gap-0.5 rounded-lg bg-neutral-200 p-0.5"
+      >
+        {session.harnesses.map((one) => {
+          const selected = one === session.harness;
+          return (
+            // biome-ignore lint/a11y/useSemanticElements: the radio is a styled button, as the segmented rows are
+            <button
+              key={one}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              disabled={busy}
+              onClick={() => {
+                if (!selected) onPick(one);
+              }}
+              className={`cursor-pointer rounded-md border-0 px-2 py-1 text-xs outline-none transition-colors focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-60 ${
+                selected ? 'bg-card text-text shadow-sm' : 'bg-transparent text-neutral-700 hover:text-text'
+              }`}
+            >
+              {AGENT_NAME[one]}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export function ComposerSettings({ session }: { session: Session }) {
   const update = useUpdateSession(session.id);
   const defaults = useAgentSettings().data?.data.session_defaults;
@@ -102,7 +159,8 @@ export function ComposerSettings({ session }: { session: Session }) {
   const planning = session.interaction_mode === InteractionMode.Plan;
   const noPlan = session.supports.plan
     ? null
-    : (PLAN_MODE_UNAVAILABLE[current] ?? `${AGENT_NAME[current]} has no plan mode.`);
+    : (PLAN_MODE_UNAVAILABLE[current] ??
+      `${AGENT_NAME[current]} runs on ${AGENT_NAME[session.harness]} through the Console relay, which offers no plan mode for it.`);
 
   useEffect(() => {
     if (!open) return;
@@ -302,6 +360,7 @@ export function ComposerSettings({ session }: { session: Session }) {
             </div>
           </div>
           <div className="flex flex-none flex-col gap-2 border-t border-line p-2">
+            <RunsOn session={session} onPick={(harness) => update.mutate({ harness })} />
             {accessOpen && (
               <div id={`access-${session.id}`} className="flex flex-col gap-1.5 px-1 pt-0.5 pb-1">
                 <div className="text-xs font-semibold text-neutral-700">Access</div>

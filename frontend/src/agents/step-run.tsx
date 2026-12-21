@@ -30,9 +30,10 @@ function stepLabel(text: string): string {
  * A run of the agent's tool steps, folded to one line: how many, and the latest. Open, each step is one short line.
  * The commands themselves are on hover; the conversation reads the agent's words, not its shell.
  */
-export function StepRun({ steps, end }: { steps: string[]; end: PathwayState }) {
+export function StepRun({ steps, end }: { steps: { text: string; tip?: string | undefined }[]; end: PathwayState }) {
   const [open, setOpen] = useState(false);
-  const latest = steps.at(-1) ?? '';
+  const last = steps.at(-1);
+  const latest = last?.text ?? '';
   return (
     <div className="flex flex-col gap-1">
       <button
@@ -55,7 +56,7 @@ export function StepRun({ steps, end }: { steps: string[]; end: PathwayState }) 
           {steps.length} {steps.length === 1 ? 'step' : 'steps'}
         </span>
         {!open && (
-          <span className="min-w-0 truncate" title={latest}>
+          <span className="min-w-0 truncate" title={last?.tip ?? latest}>
             · {stepLabel(latest)}
           </span>
         )}
@@ -71,10 +72,10 @@ export function StepRun({ steps, end }: { steps: string[]; end: PathwayState }) 
         <Pathway
           compact
           label="Agent steps"
-          steps={steps.map((text, position) => ({
+          steps={steps.map(({ text, tip }, position) => ({
             key: String(position),
             title: (
-              <span className="block max-w-full truncate text-neutral-700" title={text}>
+              <span className="block max-w-full truncate text-neutral-700" title={tip ?? text}>
                 {stepLabel(text)}
               </span>
             ),

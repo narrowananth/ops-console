@@ -2,6 +2,9 @@ import { Inject, Injectable } from '@nestjs/common';
 import {
   type AccessMode,
   agentOf,
+  type Harness,
+  harnessesFor,
+  harnessOf,
   type Effort,
   ErrorCode,
   type ModelId,
@@ -27,7 +30,7 @@ import { queuedMessages, repos, sessionPullRequests, sessions } from '../db/sche
 import { type Emit, STORE, type Store } from '../db/store';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
-import { SUPPORTS } from './drivers/agent-driver';
+import { supportsOf } from './drivers/agent-driver';
 import { mentionedRepoNames } from './repo-mentions';
 import { RunRegistry } from './runs';
 import { SessionKinds } from './session-kinds';
@@ -83,7 +86,9 @@ export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[], qu
     interaction_mode: row.interactionMode,
     account_id: row.accountId,
     agent: row.agent,
-    supports: SUPPORTS[row.agent ?? agentOf(row.model)],
+    harness: harnessOf(row.harness, row.agent ?? agentOf(row.model)),
+    harnesses: harnessesFor(row.agent ?? agentOf(row.model)),
+    supports: supportsOf(harnessOf(row.harness, row.agent ?? agentOf(row.model)), row.agent ?? agentOf(row.model)),
     repo_id: row.repoId,
     branch: row.branch,
     pr_number: row.prNumber,
@@ -136,6 +141,18 @@ function pullRequestOnBranch(row: SessionRow, pullRequests: OpenedPullRequest[])
 }
 
 /** The subagents the Session's latest run started, as the run kept them. */
+const contextTokensSchema = z.record(z.string(), z.number().int().nonnegative());
+
+/** What each program's store held for the Session, as its last run reported it. */
+function contextTokensOf(row: SessionRow): Record<string, number> {
+  if (row.contextTokens === null) return {};
+  try {
+    return contextTokensSchema.parse(JSON.parse(row.contextTokens));
+  } catch {
+    return {};
+  }
+}
+
 export function subagentsOf(row: SessionRow): Subagent[] {
   if (row.runSubagents === null) return [];
   try {
@@ -306,6 +323,19 @@ export class SessionsService {
       for (const row of rows) emitSessionUpdated(emit, row);
       return rows.length;
     });
+  }
+
+  /** The tokens `store`'s conversation held for the Session at its last run's last request; null when none reported. */
+  contextOf(row: SessionRow, store: Harness): number | null {
+    return contextTokensOf(row)[store] ?? null;
+  }
+
+  /** Keeps what `store`'s conversation holds now, as the run's last request reported it, for the next handoff's room. */
+  noteContext(id: string, store: Harness, tokens: number): void {
+    const row = this.get(id);
+    const held = contextTokensOf(row);
+    if (held[store] === tokens) return;
+    this.write(id, { contextTokens: JSON.stringify({ ...held, [store]: tokens }) });
   }
 
   /** Remembers why a Session's run failed, or forgets it with `null`. */
@@ -480,8 +510,19 @@ export class SessionsService {
         "the session's run is still going; pick another agent's model once it ends",
       );
     }
+    // The program changes between runs only, to one that can carry the Session's agent (relay-shared-accounts).
+    const nextAgent = patch.model === undefined ? (row.agent ?? agentOf(row.model)) : agentOf(patch.model);
+    if (patch.harness !== undefined) {
+      if (this.runs.get(id)) {
+        throw new ApiError(409, ErrorCode.SessionBusy, "the session's run is still going; change the program once it ends");
+      }
+      if (!harnessesFor(nextAgent).includes(patch.harness)) {
+        throw new ApiError(422, ErrorCode.ValidationFailed, `${patch.harness} cannot run this Session's agent`);
+      }
+    }
     const values = {
       ...extraRepos,
+      ...(patch.harness === undefined ? {} : { harness: patch.harness }),
       ...(patch.title === undefined ? {} : { title: patch.title }),
       // The Session moves to the agent the model names from its next run (docs/specs/cross-agent-sessions.md).
       ...(patch.model === undefined

@@ -1,9 +1,9 @@
-import type { Agent, AgentModel } from '@ops-console/shared';
+import { Agent, type AgentModel } from '@ops-console/shared';
 import type { AccountRow } from '../../accounts/accounts.service';
 import type { HarnessRoute } from '../../accounts/harness/harness-route';
 import type { Run } from '../runs';
 import type { SessionRow } from '../sessions.service';
-import { type AgentDriver, type AttemptResult, type DriverSupport, modelsOf, SUPPORTS } from './agent-driver';
+import { type AgentDriver, type AttemptResult, type DriverSupport, modelsOf, supportsOf } from './agent-driver';
 import type { ClaudeDriver } from './claude-driver';
 
 /**
@@ -20,7 +20,7 @@ export class HarnessDriver implements AgentDriver {
     private readonly claude: ClaudeDriver,
   ) {
     this.agent = route.agent;
-    this.supports = SUPPORTS[route.agent];
+    this.supports = supportsOf(Agent.Claude, route.agent);
   }
 
   models(): AgentModel[] {

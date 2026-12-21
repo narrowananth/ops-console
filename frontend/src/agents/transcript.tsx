@@ -475,7 +475,9 @@ function MessageParts({ message, sessionId }: { message: Message; sessionId: str
     const tail = index === groups.length - 1;
     const end: PathwayState =
       tail && message.status === 'streaming' ? 'running' : tail && message.status === 'failed' ? 'failed' : 'done';
-    return <StepRun key={group.at} end={end} steps={group.parts.map((part) => ('text' in part ? part.text : ''))} />;
+    return <StepRun key={group.at} end={end} steps={group.parts.map((part) =>
+          part.kind === 'step' ? { text: part.text, tip: part.tip } : { text: 'text' in part ? part.text : '' },
+        )} />;
   });
 }
 

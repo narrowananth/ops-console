@@ -275,6 +275,8 @@ const agentSettingsSchema = z.object({
       agent_accounts: agentAccountsSettingSchema,
       /** Optional so a daemon that does not send it yet still parses. */
       health_checks: healthChecksSettingSchema.optional(),
+      /** Handoff size, in tokens; optional so a daemon that does not send it yet still parses. */
+      handoff_tokens: z.number().optional(),
     })
     .loose(),
 });
@@ -302,6 +304,7 @@ export function usePatchSettings() {
       health_checks?: HealthChecksSetting;
       repos?: ReposSetting;
       privacy?: PrivacySetting;
+      handoff_tokens?: number;
     }) => apiSend('PATCH', '/settings', patch, agentSettingsSchema),
     onMutate: async (patch) => {
       await client.cancelQueries({ queryKey: queryKeys.settings });

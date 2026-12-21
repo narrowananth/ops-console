@@ -3,6 +3,7 @@ import { AGENT_NAME, AGENT_SIGN_INS, Agent, ErrorCode, SignInVia } from '@ops-co
 import { z } from 'zod';
 import { ApiError } from '../../common/errors';
 import { KEYCHAIN, type Keychain } from '../../keychain/keychain';
+import { isNetwork } from '../network-error';
 import { ANTIGRAVITY_SIGN_IN } from './antigravity';
 import { CODEX_SIGN_IN } from './codex';
 import { CURSOR_SIGN_IN } from './cursor';
@@ -26,7 +27,7 @@ export const SIGN_IN_ENDPOINTS = Symbol('SIGN_IN_ENDPOINTS');
 export type SignInEndpointsByAgent = Partial<Record<Agent, SignInEndpoints>>;
 
 /** The agents whose accounts the console signs in itself; Claude Code's sign in through its own CLI. */
-type ConsoleAgent = Exclude<Agent, Agent.Claude>;
+export type ConsoleAgent = Exclude<Agent, Agent.Claude>;
 
 const FLOWS: Record<ConsoleAgent, ProviderSignIn> = {
   [Agent.Codex]: CODEX_SIGN_IN,
@@ -226,6 +227,8 @@ export class AgentSignIns {
         await this.save(agent, accountId, next);
         return next;
       } catch (error) {
+        // The provider could not be reached: a token that has not ended yet still serves.
+        if (isNetwork(error) && !force && Date.parse(tokens.expires_at) > Date.now()) return tokens;
         if (!(error instanceof RefreshRefusedError)) throw error;
         await this.drop(agent, accountId);
         return null;

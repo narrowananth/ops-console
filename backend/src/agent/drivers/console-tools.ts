@@ -21,6 +21,7 @@ import {
   SPAWN_SESSIONS_TOOL,
   spawnSessionsInputSchema,
 } from '../pull-request-tool';
+import type { SessionReader } from '../read-session-tool';
 import { isOperatorChat, type Run } from '../runs';
 import {
   BROWSER_EVALUATE_TOOL,
@@ -71,6 +72,8 @@ export class ConsoleTools {
   setupTools: SetupTools | null = null;
   /** Who runs the process tools. Set once by the Processes module. */
   processTools: ProcessTools | null = null;
+  /** Who reads a Session's conversation for `read_session`. Set once by the runtime. */
+  sessionReader: SessionReader | null = null;
 
   constructor(@Inject(OutputFiles) private readonly outputs: OutputFiles) {}
 
@@ -114,7 +117,9 @@ export class ConsoleTools {
     // New Relic read with a User API key has no MCP server: the daemon runs the query with the key.
     const newRelic =
       offersNewRelicQuery(run.purpose, logSource) && this.newRelicQuery?.offers() ? this.newRelicQuery : null;
-    const offered = { opener, prAction, joiner, spawner, saver, integrations, newRelic, browser, processes, setup };
+    // The operator's chat, and any run that opened with a handoff, reads its own Session's conversation.
+    const reader = operatorChat || run.handedOver ? this.sessionReader : null;
+    const offered = { opener, prAction, joiner, spawner, saver, integrations, newRelic, browser, processes, setup, reader };
     const names = Object.entries(offered)
       .filter(([, one]) => one)
       .map(([name]) => name);

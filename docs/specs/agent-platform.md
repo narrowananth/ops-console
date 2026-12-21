@@ -86,8 +86,9 @@ Claude run. Phase 2 (P2) adds Codex.
   itself with a per-run key; the Claude driver keeps its in-process server.
 - **Agent fixed per Session**: set at the first run, stored on the Session.
 - **Sign-in**: Claude Code's own CLI for Claude accounts; the console's own sign-in for ChatGPT accounts, ported from
-  CLIProxy (`docs/specs/provider-sign-ins.md`). The Codex driver hands the tokens to the app-server
-  (`account/login/start` with ChatGPT tokens) and answers its refresh requests from the Keychain.
+  CLIProxy (`docs/specs/provider-sign-ins.md`). A Codex run's model requests go through the Console relay, which sends
+  them to ChatGPT's Codex backend with the account's tokens and refreshes them; the app-server holds none
+  (`docs/specs/relay-shared-accounts.md`).
 - **Usage read**: Codex's `account/rateLimits/read`, primary window as 5-hour, secondary as weekly; updated from
   `account/rateLimits/updated` during a run.
 - **Codex home**: one shared Codex folder (`codex-home`) holds every Codex thread; the account only lends its tokens,
@@ -186,8 +187,7 @@ Claude run. Phase 2 (P2) adds Codex.
   where a Claude run's in-process tool sees it.
 - **MCP servers only Claude Code can sign in to**: a server that signs in only through Claude Code's own OAuth, with no
   sign-in of the console's, stays Claude Code's.
-- **Moving a Codex run to another ChatGPT account at a limit, and a timed usage read**: a Codex run that meets a usage
-  limit or a refused sign-in ends there; the account's usage bars update from each run's rate limits.
+- **A timed usage read for Codex**: the account's usage bars update from each run's answers.
 - **"Sign in for Codex" on MCP server rows**: a server that signs in through the agent's own OAuth works for Claude Code
   only until that row lands.
 - **A Trigger run on Codex sees only its skills**: Codex reads every skill on its path.
