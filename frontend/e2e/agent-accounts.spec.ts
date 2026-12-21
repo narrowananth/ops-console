@@ -238,7 +238,7 @@ const session = (change: Record<string, unknown> = {}) => ({
   effort: 'medium',
   access_mode: 'auto',
   agent: null,
-  supports: { edit: true, warm: true },
+  supports: { edit: true, warm: true, steer: 'native' },
   account_id: null,
   repo_id: 'r1',
   branch: 'main',
@@ -253,10 +253,20 @@ const session = (change: Record<string, unknown> = {}) => ({
   last_error: null,
   created_at: NOW,
   last_active_at: NOW,
-  queued_message: null,
+  queued_messages: [],
   spawned_by: null,
   spawned: [],
   subagents: [],
+  pinned_at: null,
+  pin_order: null,
+  active_order: null,
+  settled_at: null,
+  settled_by: null,
+  reopened_at: null,
+  snoozed_at: null,
+  snoozed_until: null,
+  archived_at: null,
+  auto_settle: true,
   ...change,
 });
 
@@ -395,12 +405,12 @@ test('an agent with no account shows its empty state, and its card in Add an acc
   await expect(page.getByText('Could not load the agent accounts.')).toHaveCount(0);
 });
 
-test('General holds Display, Notifications and On this machine', async ({ page }) => {
+test('General holds Display, Notifications, On this machine and Maintenance', async ({ page }) => {
   await routeAccounts(page, TWO);
   await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
 
   const pane = page.getByRole('region', { name: 'General', exact: true });
-  await expect(pane.getByRole('heading', { level: 2 })).toHaveText(['Display', 'Notifications', 'On this machine']);
+  await expect(pane.getByRole('heading', { level: 2 })).toHaveText(['Display', 'Notifications', 'On this machine', 'Maintenance']);
   await expect(pane.getByRole('region', { name: 'Agent accounts' })).toHaveCount(0);
 });
 
@@ -891,7 +901,7 @@ test("a Session that has run offers every signed-in agent's models, and edit and
   page,
 }) => {
   await routeAccounts(page, [...TWO, account('c1', 'dev@example.com', { agent: 'codex', plan: 'plus' })]);
-  const warmed = await routeSession(page, { agent: 'claude', supports: { edit: false, warm: false } });
+  const warmed = await routeSession(page, { agent: 'claude', supports: { edit: false, warm: false, steer: 'restart' } });
   const patches = await recordPatches(page);
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
 
