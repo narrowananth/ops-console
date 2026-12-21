@@ -168,7 +168,10 @@ test('Add to chat puts the side chat in the Session’s next message; closing an
   await page.getByRole('button', { name: 'Session', exact: true }).click();
   await page.getByRole('button', { name: 'New side chat' }).click();
   await expect.poll(() => state.chats.length).toBe(2);
-  await page.getByRole('region', { name: 'Side chat Side chat' }).getByRole('button', { name: 'Close side chat' }).click();
+  await page
+    .getByRole('region', { name: 'Side chat Side chat' })
+    .getByRole('button', { name: 'Close side chat' })
+    .click();
   await expect.poll(() => state.deleted).toEqual(['c2']);
 });
 
@@ -177,7 +180,10 @@ test('the Session panel lists side chats, and Settings can open them in the main
   await box(page).first().fill('/side first question');
   await box(page).first().press('Enter');
   await expect.poll(() => state.chats.length).toBe(1);
-  await page.getByRole('region', { name: 'Side chat Side chat' }).getByRole('button', { name: 'Close side chat' }).click();
+  await page
+    .getByRole('region', { name: 'Side chat Side chat' })
+    .getByRole('button', { name: 'Close side chat' })
+    .click();
   await page.getByRole('button', { name: 'Session', exact: true }).click();
   const panel = page.getByRole('complementary', { name: 'Session' });
   await expect(panel.getByRole('link', { name: /Side chat/ })).toBeVisible();

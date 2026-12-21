@@ -62,7 +62,9 @@ export async function routeInbox(page: Page, sessions: FakeSession[], groups: Gr
         data:
           kind === 'devtools'
             ? []
-            : state.sessions.filter((one) => one.archived_at === null && (kind === 'anonymous') === (one.kind === 'anonymous')),
+            : state.sessions.filter(
+                (one) => one.archived_at === null && (kind === 'anonymous') === (one.kind === 'anonymous'),
+              ),
       },
     });
   });
