@@ -1,12 +1,31 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { lstat, readdir, readFile, rm } from 'node:fs/promises';
-import { userInfo } from 'node:os';
+import { homedir, userInfo } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
-import { LAN_ENV, maintenanceSchema, RemoteAccessMode, type Runtime, remoteAccessSchema } from '@ops-console/shared';
+import {
+  channelOfVersion,
+  compareVersions,
+  downgradeRefused,
+  exactVersionSchema,
+  feedReleaseFolder,
+  isNightlyVersion,
+  LAN_ENV,
+  maintenanceSchema,
+  managedNightlyDeniedMessage,
+  ReleaseChannel,
+  type Runtime,
+  RemoteAccessMode,
+  remoteAccessSchema,
+  rolledBackMessage,
+  schemaRefused,
+  UPDATE_GUARD_MS,
+  UpdateMode,
+} from '@ops-console/shared';
 import { z } from 'zod';
 import { adminCall, hasTerminal, mechanismName, readPassword, readStdin, STATE_LINES, stateOf } from './admin';
+import { installedDesktop, openTarget, rememberBrowser, rememberedBrowser } from './browser';
 import { runningDaemon } from './daemon';
 import { runDoctor } from './doctor';
 import { followLog } from './follow-log';
@@ -24,6 +43,7 @@ import {
 } from './paths';
 import { powershellEnv } from './powershell';
 import { machineProtectHost, protect, protectedService, unprotect } from './protect';
+import { newestVersion, readUpdatePolicy } from './releases';
 import { call, devices, pair, printRemote, remote } from './remote';
 import type { ServiceManager } from './service';
 import { readServiceEnv, restoreServiceEnv, serviceEnvFile, setServiceEnv } from './service-env';
@@ -31,6 +51,7 @@ import { serviceStatusLines } from './service-status';
 import { systemd } from './systemd';
 import { taskScheduler } from './task-scheduler';
 import { traceSummary } from './trace';
+import { checkBackupSpace, pointCurrent, readsDatabase, settleUpdate, snapshotDatabase } from './update-safety';
 
 const manager: ServiceManager = { darwin: launchd, linux: systemd, win32: taskScheduler }[PLATFORM];
 
@@ -78,9 +99,18 @@ const USAGE = `Usage: ops-console <command>
   trace summary [--since <duration>] [--limit <n>] [--base-dir <dir>]
               The busiest spans in the daemon's trace files: count, rate, p50, p90, longest, interrupted,
               failed. --since 30m keeps spans that ended in the last 30 minutes; --limit defaults to 25.
-  open [app]  Open the console in the browser, or in the browser app named
+  open [app] [--browser]
+              Open the console signed in: in the desktop app when it is installed, else the browser.
+              A browser app named, --browser (the default browser), OPS_CONSOLE_BROWSER or the browser
+              set with ops-console browser opens a browser instead
+  browser [<name>|default|show]
+              Remember the browser open uses (an app name on macOS, a program elsewhere), go back to the
+              default one, or show which it uses
   logs        Follow the daemon log
-  update      Install the latest version
+  update [<version>] [--channel stable|nightly] [--allow-downgrade] [--yes]
+              Install the newest release of the installed version's track, or the version named,
+              keeping a copy of the database; a daemon that does not answer on the new version goes
+              back to this one and the copy. --yes restarts a running daemon without asking
   uninstall   Remove ops-console, keeping data and logs
   admin on|off|status
               Administrator access, on unless you turn it off. On macOS and Linux, admin on asks for
@@ -454,6 +484,7 @@ async function up(): Promise<number> {
 }
 
 async function open(): Promise<number> {
+  const args = process.argv.slice(3);
   const running = await runningDaemon(BUSY_MS);
   if (!running) {
     console.error('The daemon is not running. Run `ops-console start`.');
@@ -461,9 +492,23 @@ async function open(): Promise<number> {
   }
   // Only the password: UAC belongs to start, which may register the task again.
   await completeAdmin(false);
+  const target = openTarget({
+    named: args.find((arg) => !arg.startsWith('--')) ?? null,
+    forceBrowser: args.includes('--browser'),
+    env: process.env,
+    remembered: rememberedBrowser(DATA_DIR),
+    desktop: installedDesktop(PLATFORM, homedir(), process.env),
+    platform: PLATFORM,
+  });
+  if (target.kind === 'desktop') {
+    // The app attaches to the running daemon and signs itself in from the runtime file.
+    console.log('Opening the Ops Console desktop app');
+    if (PLATFORM === 'darwin') return spawnSync('open', ['-a', target.app], { stdio: 'inherit' }).status ?? 1;
+    return runDetached(target.app, []);
+  }
   const url = `http://127.0.0.1:${running.port}/#token=${running.token}`;
   // A second browser signs in the same way, by name; the token never shows in the terminal.
-  const browser = process.argv[3];
+  const browser = target.browser;
   console.log(`Opening http://127.0.0.1:${running.port}${browser ? ` in ${browser}` : ''}`);
   if (PLATFORM === 'darwin') {
     return spawnSync('open', browser ? ['-a', browser, url] : [url], { stdio: 'inherit' }).status ?? 1;
@@ -471,8 +516,8 @@ async function open(): Promise<number> {
   // A browser named on Linux or Windows is a program on PATH, given the URL as its one argument.
   if (browser) return runDetached(browser, [url]);
   // rundll32 takes the URL as one argument and runs no shell, so the `&` and `#` in it reach the browser.
-  const [opener, ...args] = PLATFORM === 'linux' ? ['xdg-open'] : ['rundll32', 'url.dll,FileProtocolHandler'];
-  return spawnSync(opener ?? '', [...args, url], { stdio: 'inherit' }).status ?? 1;
+  const [opener, ...openerArgs] = PLATFORM === 'linux' ? ['xdg-open'] : ['rundll32', 'url.dll,FileProtocolHandler'];
+  return spawnSync(opener ?? '', [...openerArgs, url], { stdio: 'inherit' }).status ?? 1;
 }
 
 /** Starts a browser that may keep running long after this command returns. */
@@ -496,19 +541,236 @@ function logs(): Promise<number> {
   return new Promise((resolve) => tail.on('exit', (code) => resolve(code ?? 0)));
 }
 
+/** `browser [<name>|default|show]`: the browser `open` uses, kept in the data folder. */
+async function browser(): Promise<number> {
+  const [choice, ...extra] = process.argv.slice(3);
+  if (extra.length > 0 || choice === '') {
+    console.error(USAGE);
+    return 2;
+  }
+  if (choice === undefined || choice === 'show') {
+    const target = openTarget({
+      named: null,
+      forceBrowser: false,
+      env: process.env,
+      remembered: rememberedBrowser(DATA_DIR),
+      desktop: installedDesktop(PLATFORM, homedir(), process.env),
+      platform: PLATFORM,
+    });
+    const why = { named: '', env: ' (OPS_CONSOLE_BROWSER)', remembered: '', 'linux-env': ' ($BROWSER)', default: '' };
+    console.log(
+      target.kind === 'desktop'
+        ? `the desktop app, ${target.app} (ops-console open --browser opens the default browser)`
+        : `${target.browser ?? 'the default browser'}${why[target.why]}`,
+    );
+    return 0;
+  }
+  if (choice === 'default') {
+    await rememberBrowser(DATA_DIR, null);
+    console.log('ops-console open uses the desktop app when it is installed, else the default browser.');
+    return 0;
+  }
+  await rememberBrowser(DATA_DIR, choice);
+  console.log(`ops-console open uses ${choice}. ops-console browser default goes back.`);
+  return 0;
+}
+
+/** The version the installed command belongs to. */
+function installedVersion(): string {
+  const file = path.join(VERSION_ROOT, 'VERSION');
+  return existsSync(file) ? readFileSync(file, 'utf8').trim() : 'dev';
+}
+
+/** The version `current` points at now. */
+function currentVersion(): string | null {
+  try {
+    return readFileSync(path.join(INSTALL_DIR, 'current', 'VERSION'), 'utf8').trim();
+  } catch {
+    return null;
+  }
+}
+
+const UPDATE_SWITCHES = new Set(['--allow-downgrade', '--yes', '-y']);
+
+/** How long a new version gets to answer: OPS_CONSOLE_UPDATE_GUARD_MS, for tests, else 10 minutes. */
+const GUARD_MS = z.coerce
+  .number()
+  .int()
+  .positive()
+  .default(UPDATE_GUARD_MS)
+  .parse(process.env.OPS_CONSOLE_UPDATE_GUARD_MS);
+
+const folders = () => ({ dataDir: DATA_DIR, installDir: INSTALL_DIR, platform: PLATFORM });
+
+/**
+ * `update [<version>] [--channel stable|nightly] [--allow-downgrade] [--yes]`, as t3code's `t3 update`: the newest
+ * release of the installed version's track, another track's, or the version named. An older version needs
+ * `--allow-downgrade` and must read this database. The Managed policy may turn updates off, keep the machine on Stable
+ * or name a mirror. A running daemon restarts on the new version once the operator says so (`--yes`, or yes at the
+ * prompt), after a copy of its database; one that does not answer on it goes back to this version and the copy.
+ */
 async function update(): Promise<number> {
+  const args = process.argv.slice(3);
+  let channelFlag: string | null = null;
+  let version: string | null = null;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] ?? '';
+    if (arg === '--channel') channelFlag = args[++i] ?? '';
+    else if (arg.startsWith('--channel=')) channelFlag = arg.slice('--channel='.length);
+    else if (UPDATE_SWITCHES.has(arg)) continue;
+    else if (!arg.startsWith('-') && version === null) version = arg.replace(/^v/, '');
+    else {
+      console.error(USAGE);
+      return 2;
+    }
+  }
+  const allowDowngrade = args.includes('--allow-downgrade');
+  const yes = args.includes('--yes') || args.includes('-y');
+  if (channelFlag !== null && channelFlag !== ReleaseChannel.Stable && channelFlag !== ReleaseChannel.Nightly) {
+    console.error('--channel takes stable or nightly.');
+    return 2;
+  }
+  if (version !== null && !exactVersionSchema.safeParse(version).success) {
+    console.error(`'${version}' is not an exact ops-console version.`);
+    return 2;
+  }
+  const policy = readUpdatePolicy();
+  if (policy.mode === UpdateMode.Off) {
+    console.error(policy.message ?? 'Updates are turned off on this machine.');
+    return 1;
+  }
+  const installed = installedVersion();
   const before = await runningDaemon(BUSY_MS);
-  // The installer takes the latest release; PSModulePath goes for Windows PowerShell's sake, and means nothing to sh.
+  const newestInstalled = before && compareVersions(before.version, installed) > 0 ? before.version : installed;
+  const channel =
+    (channelFlag as ReleaseChannel | null) ?? (version ? channelOfVersion(version) : channelOfVersion(installed));
+  if ((channel === ReleaseChannel.Nightly || (version !== null && isNightlyVersion(version))) && !policy.allowNightly) {
+    console.error(
+      policy.organization
+        ? managedNightlyDeniedMessage(policy.organization)
+        : (policy.message ?? 'Nightly updates are turned off on this machine.'),
+    );
+    return 1;
+  }
+  // OPS_CONSOLE_RELEASE_URL names a release folder, whose version shows only once it is installed.
+  const releaseFolder = process.env.OPS_CONSOLE_RELEASE_URL?.trim() || null;
+  let target = version;
+  if (target === null && releaseFolder === null) {
+    try {
+      target = await newestVersion(channel, policy);
+    } catch (error) {
+      console.error(`Could not find the newest ${channel} release: ${(error as Error).message}`);
+      return 1;
+    }
+  }
+  if (target !== null) {
+    const order = compareVersions(target, newestInstalled);
+    if (order === 0) {
+      console.log(`ops-console is already on ${target} (${channel}).`);
+      return 0;
+    }
+    if (order < 0 && !allowDowngrade) {
+      console.error(downgradeRefused(target, newestInstalled));
+      return 1;
+    }
+  }
+  // PSModulePath goes for Windows PowerShell's sake, and means nothing to sh.
   const env = powershellEnv();
   delete env.OPS_CONSOLE_VERSION;
-  const [command, ...args] =
+  delete env.OPS_CONSOLE_CHANNEL;
+  if (target !== null) env.OPS_CONSOLE_VERSION = target;
+  if (releaseFolder === null && policy.feedUrl && target !== null) {
+    env.OPS_CONSOLE_RELEASE_URL = feedReleaseFolder(policy.feedUrl, target);
+  }
+  // An update installs the console alone: it neither opens it nor offers the Desktop app, which updates itself.
+  env.OPS_CONSOLE_NO_OPEN = '1';
+  env.OPS_CONSOLE_NO_DESKTOP = '1';
+  const [command, ...installArgs] =
     PLATFORM === 'win32'
       ? ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(VERSION_ROOT, 'install.ps1')]
       : ['sh', path.join(VERSION_ROOT, 'install.sh')];
-  const installed = spawnSync(command ?? '', args, { stdio: 'inherit', env });
-  if (installed.status !== 0) return installed.status ?? 1;
-  if (!before) return 0;
-  return launch(before.pid);
+  const ran = spawnSync(command ?? '', installArgs, { stdio: 'inherit', env });
+  if (ran.status !== 0) return ran.status ?? 1;
+  const now = currentVersion() ?? target ?? installed;
+  if (compareVersions(now, newestInstalled) < 0) {
+    // What a release folder held may turn out older; and an older version must read this database.
+    const refusal = !allowDowngrade
+      ? downgradeRefused(now, newestInstalled)
+      : !(await readsDatabase(folders(), now))
+        ? schemaRefused(now)
+        : null;
+    if (refusal !== null) {
+      await pointCurrent(folders(), installed);
+      console.error(refusal);
+      return 1;
+    }
+  }
+  if (!before || before.version === now) return 0;
+  if (!yes) {
+    console.log(
+      'Restarting the daemon stops the agent runs going; they carry on after it unless Carry on runs after a restart is off.',
+    );
+    if (!hasTerminal() || !(await confirm('Restart the daemon on the new version now?', true))) {
+      console.log(
+        `ops-console ${now} is installed; the daemon still runs ${before.version}. Restart it with ops-console update --yes, or ops-console stop and ops-console start.`,
+      );
+      return 0;
+    }
+  }
+  let backupDir: string;
+  try {
+    await checkBackupSpace(folders());
+    backupDir = await snapshotDatabase(folders(), before.version, now);
+  } catch (error) {
+    console.error(`${(error as Error).message} The daemon was not stopped.`);
+    return 1;
+  }
+  const restarted = await manager.restart();
+  if (!restarted.ok) {
+    console.error(`${manager.loadFailure}: ${restarted.output}`);
+    return 1;
+  }
+  const settled = await settleUpdate(
+    { folders: folders(), manager, running: () => runningDaemon(), deadlineMs: GUARD_MS },
+    { from: before.version, to: now, backupDir },
+  );
+  if (!settled.ok) {
+    console.error(rolledBackMessage({ from: before.version, to: now, reason: settled.reason }));
+    return 1;
+  }
+  const running = await runningDaemon();
+  if (running) {
+    console.log(`ops-console ${running.version} is running on http://127.0.0.1:${running.port} (pid ${running.pid}).`);
+    if (restarted.notice) console.log(restarted.notice);
+  }
+  return 0;
+}
+
+/**
+ * `__update-guard --from <v> --to <v> --backup <dir>`: the watcher a daemon starts before it restarts on an update, on
+ * the old version's own files. It waits for the new version to answer; otherwise it brings the old one back with the
+ * database copy.
+ */
+async function updateGuard(): Promise<number> {
+  const args = process.argv.slice(3);
+  const value = (flag: string) => (args.includes(flag) ? (args[args.indexOf(flag) + 1] ?? '') : '');
+  const [from, to, backupDir] = [value('--from'), value('--to'), value('--backup')];
+  if (!from || !to || !backupDir) return 2;
+  const settled = await settleUpdate(
+    { folders: folders(), manager, running: () => runningDaemon(), deadlineMs: GUARD_MS },
+    { from, to, backupDir },
+  );
+  return settled.ok ? 0 : 1;
+}
+
+async function confirm(question: string, yes: boolean): Promise<boolean> {
+  const prompt = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer = (await prompt.question(`${question} ${yes ? '[Y/n]' : '[y/N]'} `)).trim().toLowerCase();
+    return answer === '' ? yes : answer.startsWith('y');
+  } finally {
+    prompt.close();
+  }
 }
 
 async function uninstall(): Promise<number> {
@@ -707,6 +969,8 @@ const commands: Record<string, () => Promise<number> | number> = {
   open,
   logs,
   update,
+  browser,
+  '__update-guard': updateGuard,
   uninstall,
   admin,
   service,

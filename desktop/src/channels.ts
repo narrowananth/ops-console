@@ -12,3 +12,17 @@ export const QUIT_HINT_CHANNEL = 'ops-console:quit-hint';
 export const QUIT_MODE_GET_CHANNEL = 'ops-console:quit-mode-get';
 /** Saves the Quit shortcut setting (invoke); the payload is a `QuitShortcutMode`. */
 export const QUIT_MODE_SET_CHANNEL = 'ops-console:quit-mode-set';
+/** A web page the OS handed the app as the default browser; and the page saying it can take them. */
+export const WEB_LINK_CHANNEL = 'ops-console:web-link';
+export const WEB_LINK_READY_CHANNEL = 'ops-console:web-link-ready';
+/** The Desktop app's own updates: read, checked, downloaded, installed, moved to a track; and their state as it moves. */
+export const UPDATES_CHANNEL = 'ops-console:updates';
+export const UPDATES_STATE_CHANNEL = 'ops-console:updates-state';
+/** Settings › About › ops-console command. */
+export const CLI_CHANNEL = 'ops-console:cli';
+/** The Custom frontend: its state, back to the bundled UI, the picker. */
+export const FRONTEND_CHANNEL = 'ops-console:frontend';
+/** Brings a window the page opened (a Session window) to the front, by its name. */
+export const REVEAL_CHANNEL = 'ops-console:reveal-window';
+/** Restarts the daemon through the installed command. */
+export const RESTART_DAEMON_CHANNEL = 'ops-console:restart-daemon';

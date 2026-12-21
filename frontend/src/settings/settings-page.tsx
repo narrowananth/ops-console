@@ -14,6 +14,7 @@ import { useScopes } from '../lib/remote-queries';
 import { PrivacyPane } from '../privacy/privacy-pane';
 import { ListPage } from '../workspace/list-page';
 import { ListGroup, useFolded } from '../workspace/list-parts';
+import { AboutPane } from './about-pane';
 import { ArchivePane } from './archive-pane';
 import { DiagnosticsPane } from './diagnostics-pane';
 import { DiffsPane } from './diffs-pane';
@@ -179,6 +180,7 @@ export function SettingsPage() {
           </div>
           {tab === 'remote' && <RemoteAccessPane />}
           {tab === 'diagnostics' && <DiagnosticsPane />}
+          {tab === 'about' && <AboutPane />}
           {tab === 'runs' && <RunsView />}
           {tab === 'insights' && <InsightsView />}
           {tab === 'failures' && (

@@ -4,6 +4,7 @@ import { Section } from '../app/page';
 import { Button, Spinner } from '../components/ui/button';
 import { Toggle } from '../components/ui/toggle';
 import { useMaintenance, useReclaim, useSetKeepAwake } from '../lib/maintenance-queries';
+import { useContinueAfterRestart, useUpdates } from '../lib/queries';
 import { BackgroundActivityRows } from './background-activity';
 import { StorageCleanupRows } from './storage-cleanup';
 
@@ -42,6 +43,8 @@ export function MaintenanceSection() {
   const maintenance = useMaintenance();
   const setKeepAwake = useSetKeepAwake();
   const reclaim = useReclaim();
+  const updates = useUpdates().data?.data;
+  const continueAfterRestart = useContinueAfterRestart();
   const data = maintenance.data;
   const database = data?.database;
   const reclaiming = database?.reclaiming === true || reclaim.isPending;
@@ -65,6 +68,17 @@ export function MaintenanceSection() {
               checked={data?.keep_awake.on ?? true}
               disabled={!data}
               onChange={(on) => setKeepAwake.mutate(on)}
+            />
+          </Row>
+          <Row
+            title="Carry on runs after a restart"
+            text="After an update, a crash or a reboot, runs the restart cut off carry on by themselves once the console is up. Runs waiting on you do not; after three crashes in a row a run waits for your next message."
+          >
+            <Toggle
+              label="Carry on runs after a restart"
+              checked={updates?.continue_after_restart ?? true}
+              disabled={!updates}
+              onChange={(on) => continueAfterRestart.mutate(on)}
             />
           </Row>
           <Row

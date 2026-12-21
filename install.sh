@@ -1,13 +1,17 @@
 #!/bin/sh
 # Installs ops-console for the current user: curl -fsSL <install url> | sh
 #
-# OPS_CONSOLE_VERSION       install this version instead of the latest release
+# OPS_CONSOLE_CHANNEL       stable (the default) or nightly: the track whose newest release installs
+# OPS_CONSOLE_VERSION       install this version instead of the track's newest
 # OPS_CONSOLE_RELEASE_URL   fetch the release files from this folder instead of GitHub
 # OPS_CONSOLE_NO_LINK       make no link in ~/.local/bin and print no PATH hint
 # OPS_CONSOLE_NO_ADMIN      turn Administrator access off (`ops-console admin off`); it stays off until `ops-console admin on`
+# OPS_CONSOLE_DESKTOP       1 installs the desktop app too without asking; OPS_CONSOLE_NO_DESKTOP skips the question
+# OPS_CONSOLE_NO_OPEN       leave the console closed after the first install
 #
 # Administrator access is on unless turned off. In a terminal the first install asks for the sudo password; with none,
-# it waits, and the first `ops-console start` in a terminal asks.
+# it waits, and the first `ops-console start` in a terminal asks. A first install in a terminal at the machine (not over
+# SSH, not headless) also offers the desktop app and opens the console once it runs.
 #
 # Needs no sudo and writes only under $HOME.
 set -eu
@@ -50,10 +54,30 @@ else
   fi
 fi
 
+channel=${OPS_CONSOLE_CHANNEL:-stable}
+case $channel in
+  stable | nightly) ;;
+  *) fail "OPS_CONSOLE_CHANNEL must be stable or nightly" ;;
+esac
+
+# The newest nightly's tag, from the pointer the nightly job keeps (no API quota), else the API's release list.
+newest_nightly() {
+  tag=$(curl -fsSL "https://github.com/$repo/releases/download/update-feed/nightly.json" 2>/dev/null |
+    sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"v\{0,1\}\([^"]*-nightly\.[0-9]\{8\}\.[0-9]*\)".*/\1/p' | head -n 1)
+  if [ -z "$tag" ]; then
+    tag=$(curl -fsSL "https://api.github.com/repos/$repo/releases?per_page=100" 2>/dev/null |
+      sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"v\{0,1\}\([^"]*-nightly\.[0-9]\{8\}\.[0-9]*\)".*/\1/p' | head -n 1)
+  fi
+  [ -n "$tag" ] || fail "could not find a nightly release; set OPS_CONSOLE_VERSION"
+  echo "$tag"
+}
+
 if [ -n "${OPS_CONSOLE_RELEASE_URL:-}" ]; then
   base=$OPS_CONSOLE_RELEASE_URL
 elif [ -n "${OPS_CONSOLE_VERSION:-}" ]; then
   base=https://github.com/$repo/releases/download/v$OPS_CONSOLE_VERSION
+elif [ "$channel" = nightly ]; then
+  base=https://github.com/$repo/releases/download/v$(newest_nightly)
 else
   base=https://github.com/$repo/releases/latest/download
 fi
@@ -130,10 +154,89 @@ if [ -n "${OPS_CONSOLE_NO_ADMIN:-}" ]; then
   else
     echo "Administrator access could not be turned off; run: ops-console admin off"
   fi
-elif [ -z "$previous" ]; then
+fi
+
+# A terminal at this machine: not a script, not an SSH session, and on Linux a desktop to show windows on.
+at_desk=
+if (exec </dev/tty) 2>/dev/null && [ -z "${SSH_CONNECTION:-}${SSH_CLIENT:-}${SSH_TTY:-}" ]; then
+  if [ "$platform" = darwin ] || [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then at_desk=1; fi
+fi
+
+# The desktop app: a window of its own onto this console, from the same release. Asked once, on a first install at the
+# desk; OPS_CONSOLE_DESKTOP=1 installs it anyway, and OPS_CONSOLE_NO_DESKTOP never asks.
+install_desktop() {
+  if [ "$platform" = darwin ]; then
+    file=ops-console-desktop-mac-$arch.dmg
+  else
+    # electron-builder names an x64 AppImage x86_64.
+    file=ops-console-desktop-linux-$( [ "$arch" = x64 ] && echo x86_64 || echo arm64 ).AppImage
+  fi
+  echo "Downloading $file"
+  if ! curl -fsSL "$base/$file" -o "$work/$file"; then
+    echo "The desktop app could not be downloaded; get it from https://github.com/$repo/releases"
+    return 0
+  fi
+  expected=$(awk -v file="$file" '$2 == file { print $1 }' "$work/checksums.txt")
+  if command -v shasum >/dev/null 2>&1; then
+    actual=$(shasum -a 256 "$work/$file" | awk '{ print $1 }')
+  else
+    actual=$(sha256sum "$work/$file" | awk '{ print $1 }')
+  fi
+  if [ -z "$expected" ] || [ "$expected" != "$actual" ]; then
+    echo "The desktop app did not match its checksum and was not installed."
+    return 0
+  fi
+  mkdir -p "$HOME/Applications"
+  if [ "$platform" = darwin ]; then
+    mount="$work/desktop-volume"
+    mkdir "$mount"
+    hdiutil attach -nobrowse -quiet -mountpoint "$mount" "$work/$file"
+    rm -rf "$HOME/Applications/Ops Console.app"
+    cp -R "$mount/Ops Console.app" "$HOME/Applications/"
+    hdiutil detach -quiet "$mount" || true
+    echo "Installed the desktop app in ~/Applications/Ops Console.app"
+  else
+    app="$HOME/Applications/Ops-Console.AppImage"
+    mv "$work/$file" "$app"
+    chmod +x "$app"
+    entries="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+    mkdir -p "$entries"
+    cat >"$entries/ops-console-desktop.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Ops Console
+Exec="$app" %U
+Terminal=false
+Categories=Development;
+MimeType=x-scheme-handler/ops-console;
+EOF
+    command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$entries" >/dev/null 2>&1 || true
+    command -v xdg-mime >/dev/null 2>&1 && xdg-mime default ops-console-desktop.desktop x-scheme-handler/ops-console || true
+    echo "Installed the desktop app in ~/Applications/Ops-Console.AppImage"
+  fi
+}
+
+if [ -z "$previous" ] && [ -z "${OPS_CONSOLE_NO_DESKTOP:-}" ]; then
+  if [ -n "${OPS_CONSOLE_DESKTOP:-}" ]; then
+    install_desktop
+  elif [ -n "$at_desk" ]; then
+    printf 'Install the Ops Console desktop app too? [y/N] '
+    read -r answer </dev/tty || answer=
+    case $answer in [yY]*) install_desktop ;; esac
+  fi
+fi
+
+if [ -z "${OPS_CONSOLE_NO_ADMIN:-}" ] && [ -z "$previous" ]; then
   if (exec </dev/tty) 2>/dev/null; then
     # start asks only while Administrator access waits for the password, never when it was turned off.
-    "$cli" start </dev/tty || echo "ops-console did not start; run: ops-console start"
+    if "$cli" start </dev/tty; then
+      # Opens it once, in the desktop app when it was just installed, else the browser; never over SSH or headless.
+      if [ -n "$at_desk" ] && [ -z "${OPS_CONSOLE_NO_OPEN:-}" ]; then
+        "$cli" open || true
+      fi
+    else
+      echo "ops-console did not start; run: ops-console start"
+    fi
   else
     echo "Administrator access waits for your sudo password, unless you turned it off: the first ops-console start in a terminal asks for it."
   fi

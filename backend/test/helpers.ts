@@ -89,13 +89,15 @@ export async function startTestDaemon(
     traceEnv?: NodeJS.ProcessEnv;
     /** `OPS_CONSOLE_LAN` from `service.env`; unset by default. */
     lan?: boolean | null;
+    /** The version the daemon reports; `1.2.3-test` by default. */
+    version?: string;
   } = {},
 ): Promise<TestDaemon> {
   const log = options.log ?? [];
   const daemon = await startDaemon({
     dataDir: options.dataDir ?? (await tempDir()),
     port: options.port ?? 0,
-    version: '1.2.3-test',
+    version: options.version ?? '1.2.3-test',
     uiDir: options.uiDir ?? null,
     migrationsDir: options.migrationsDir ?? MIGRATIONS_DIR,
     writeLog: (line) => log.push(line),

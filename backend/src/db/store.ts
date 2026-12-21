@@ -51,6 +51,23 @@ export class Store {
     };
   }
 
+  /** Copies the database, as it is now, into `file` with SQLite's online backup: writers keep going while it runs. */
+  async backup(file: string): Promise<void> {
+    await this.sqlite.backup(file);
+  }
+
+  /** The journal time (`when`) of the newest migration this database applied; null before the first. */
+  lastMigrationAt(): number | null {
+    try {
+      const row = this.sqlite.prepare('SELECT max(created_at) AS at FROM __drizzle_migrations').get() as {
+        at: number | null;
+      };
+      return row.at === null ? null : Number(row.at);
+    } catch {
+      return null;
+    }
+  }
+
   /** Moves the write-ahead log into the database file without blocking readers or writers. */
   checkpoint(): void {
     this.sqlite.pragma('wal_checkpoint(PASSIVE)');

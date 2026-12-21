@@ -1,12 +1,16 @@
 # Installs ops-console for the current user: irm <install url>/install.ps1 | iex
 #
-# OPS_CONSOLE_VERSION       install this version instead of the latest release
+# OPS_CONSOLE_CHANNEL       stable (the default) or nightly: the track whose newest release installs
+# OPS_CONSOLE_VERSION       install this version instead of the track's newest
 # OPS_CONSOLE_RELEASE_URL   fetch the release files from this folder instead of GitHub
 # OPS_CONSOLE_NO_LINK       add nothing to PATH and print no PATH hint
 # OPS_CONSOLE_NO_ADMIN      turn Administrator access off (`ops-console admin off`); it stays off until `ops-console admin on`
+# OPS_CONSOLE_DESKTOP       1 installs the desktop app too without asking; OPS_CONSOLE_NO_DESKTOP skips the question
+# OPS_CONSOLE_NO_OPEN       leave the console closed after the first install
 #
 # Administrator access is on unless turned off. An interactive first install starts the console, which asks UAC once;
-# otherwise the first `ops-console start` asks.
+# otherwise the first `ops-console start` asks. An interactive first install, not over SSH, also offers the desktop
+# app and opens the console once it runs.
 #
 # Needs no administrator and writes only under %LOCALAPPDATA%. Runs on Windows PowerShell 5.1 and PowerShell 7.
 # The work runs in a script block: `exit` in a script piped to iex would close the operator's window.
@@ -35,10 +39,31 @@
   }
   $zip = "ops-console-win32-$arch.zip"
 
+  $channel = if ($env:OPS_CONSOLE_CHANNEL) { $env:OPS_CONSOLE_CHANNEL } else { 'stable' }
+  if ($channel -notin 'stable', 'nightly') { Fail 'OPS_CONSOLE_CHANNEL must be stable or nightly' }
+
+  # The newest nightly's tag, from the pointer the nightly job keeps (no API quota), else the API's release list.
+  function Get-NewestNightly {
+    $pattern = '^v?(\d+\.\d+\.\d+-nightly\.\d{8}\.\d+)$'
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    try {
+      $pointer = Invoke-RestMethod -Uri "https://github.com/$repo/releases/download/update-feed/nightly.json" -UseBasicParsing
+      if ($pointer.tag_name -match $pattern) { return $Matches[1] }
+    } catch {}
+    try {
+      foreach ($release in Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases?per_page=100" -UseBasicParsing) {
+        if (-not $release.draft -and $release.tag_name -match $pattern) { return $Matches[1] }
+      }
+    } catch {}
+    Fail 'could not find a nightly release; set OPS_CONSOLE_VERSION'
+  }
+
   if ($env:OPS_CONSOLE_RELEASE_URL) {
     $base = $env:OPS_CONSOLE_RELEASE_URL.TrimEnd('/')
   } elseif ($env:OPS_CONSOLE_VERSION) {
     $base = "https://github.com/$repo/releases/download/v$($env:OPS_CONSOLE_VERSION)"
+  } elseif ($channel -eq 'nightly') {
+    $base = "https://github.com/$repo/releases/download/v$(Get-NewestNightly)"
   } else {
     $base = "https://github.com/$repo/releases/latest/download"
   }
@@ -82,7 +107,8 @@
     Get-ReleaseFile 'checksums.txt' (Join-Path $work 'checksums.txt')
 
     $expected = $null
-    foreach ($line in [IO.File]::ReadAllLines((Join-Path $work 'checksums.txt'))) {
+    $checksumLines = [IO.File]::ReadAllLines((Join-Path $work 'checksums.txt'))
+    foreach ($line in $checksumLines) {
       $fields = $line.Trim() -split '\s+'
       if ($fields.Count -eq 2 -and $fields[1] -eq $zip) { $expected = $fields[0].ToLowerInvariant() }
     }
@@ -177,10 +203,58 @@
     } else {
       Write-Output 'Administrator access could not be turned off; run: ops-console admin off'
     }
-  } elseif (-not $previous) {
+  }
+
+  # A person at this machine: an interactive session that is not SSH.
+  $atDesk = [Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and -not $env:SSH_CONNECTION -and -not $env:SSH_CLIENT
+
+  # The desktop app: a window of its own onto this console, from the same release, installed for this user by its own
+  # installer. Asked once, on a first install at the desk; OPS_CONSOLE_DESKTOP=1 installs it anyway.
+  function Install-Desktop {
+    $setup = "ops-console-desktop-win-$arch.exe"
+    $folder = Join-Path ([IO.Path]::GetTempPath()) ("ops-console-desktop." + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Path $folder | Out-Null
+    try {
+      Write-Output "Downloading $setup"
+      try { Get-ReleaseFile $setup (Join-Path $folder $setup) } catch {
+        Write-Output "The desktop app could not be downloaded; get it from https://github.com/$repo/releases"
+        return
+      }
+      $want = $null
+      foreach ($line in $checksumLines) {
+        $fields = $line.Trim() -split '\s+'
+        if ($fields.Count -eq 2 -and $fields[1] -eq $setup) { $want = $fields[0].ToLowerInvariant() }
+      }
+      if (-not $want -or $want -ne (Get-Sha256 (Join-Path $folder $setup))) {
+        Write-Output 'The desktop app did not match its checksum and was not installed.'
+        return
+      }
+      $process = Start-Process -FilePath (Join-Path $folder $setup) -ArgumentList '/S' -Wait -PassThru
+      if ($process.ExitCode -eq 0) { Write-Output 'Installed the Ops Console desktop app.' }
+      else { Write-Output "The desktop app's installer exited $($process.ExitCode)." }
+    } finally {
+      Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
+    }
+  }
+
+  if (-not $previous -and -not $env:OPS_CONSOLE_NO_DESKTOP) {
+    if ($env:OPS_CONSOLE_DESKTOP) {
+      Install-Desktop
+    } elseif ($atDesk) {
+      $answer = Read-Host 'Install the Ops Console desktop app too? [y/N]'
+      if ($answer -match '^[yY]') { Install-Desktop }
+    }
+  }
+
+  if (-not $env:OPS_CONSOLE_NO_ADMIN -and -not $previous) {
     if ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
       & $cli start
-      if ($LASTEXITCODE -ne 0) { Write-Output 'ops-console did not start; run: ops-console start' }
+      if ($LASTEXITCODE -ne 0) {
+        Write-Output 'ops-console did not start; run: ops-console start'
+      } elseif ($atDesk -and -not $env:OPS_CONSOLE_NO_OPEN) {
+        # Opens it once, in the desktop app when it was just installed, else the browser.
+        & $cli open
+      }
     } else {
       Write-Output 'Administrator access waits for your approval, unless you turned it off: the first ops-console start asks UAC for it.'
     }

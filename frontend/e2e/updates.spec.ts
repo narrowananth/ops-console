@@ -19,13 +19,18 @@ const base = {
   auto_update: true,
   runs_going: 0,
   updated: null,
+  channel: 'stable',
+  tracks: { stable: null, nightly: null },
+  continue_after_restart: true,
+  rolled_back: null,
+  policy: { managed: false, mode: 'auto', allow_nightly: true, feed_url: null, message: null },
 };
 
 /** Answers `/api/updates` with `state`, and records what the page sends. */
 async function updates(page: Page, state: Record<string, unknown>) {
   const sent: { url: string; body: unknown }[] = [];
   let current = { ...base, ...state };
-  await page.route('**/api/updates**', (route) => {
+  await page.route(/\/api\/updates(\/checks)?(\?.*)?$/, (route) => {
     const request = route.request();
     if (request.method() === 'GET') return route.fulfill({ json: { data: current } });
     sent.push({ url: new URL(request.url()).pathname, body: request.postDataJSON() });
@@ -77,7 +82,9 @@ test('Update with agent runs going asks first; Wait until idle installs once the
 
   const card = page.getByRole('region', { name: 'Update' });
   await card.getByRole('button', { name: 'Update' }).click();
-  await expect(card.getByRole('alert')).toContainText('2 agent runs going. They stop when the console restarts.');
+  await expect(card.getByRole('alert')).toContainText(
+    '2 agent runs going. They stop when the console restarts and carry on after it.',
+  );
   await card.getByRole('button', { name: 'Wait until idle' }).click();
 
   await expect(card).toContainText('v0.1.3 waits for agent runs');

@@ -1,41 +1,76 @@
-import { readFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { runningDaemon } from '@ops-console/cli/daemon';
 import { cliPaths, LOG_FILE, PLATFORM } from '@ops-console/cli/paths';
+import { readUpdatePolicy } from '@ops-console/cli/releases';
 import {
   DEFAULT_QUIT_SHORTCUT_MODE,
   DESKTOP_SCHEME,
+  type DesktopUpdateState,
   quitShortcutModeSchema,
+  ReleaseChannel,
+  type Runtime,
   readDesktopLink,
 } from '@ops-console/shared';
-import { app, BrowserWindow, dialog, type IpcMainEvent, ipcMain, Menu, shell } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  clipboard,
+  dialog,
+  type IpcMainEvent,
+  type IpcMainInvokeEvent,
+  ipcMain,
+  Menu,
+  net,
+  powerMonitor,
+  screen,
+  session,
+  shell,
+} from 'electron';
 import { autoUpdater } from 'electron-updater';
 import {
   type AttachProblem,
   attachDaemon,
   BUSY_MS,
+  type InstalledCli,
   installedCli,
   loginShellPath,
   mergePaths,
   runStart,
 } from './attach';
 import {
+  CLI_CHANNEL,
+  FRONTEND_CHANNEL,
   OPEN_CHANNEL,
   QUIT_HINT_CHANNEL,
   QUIT_MODE_GET_CHANNEL,
   QUIT_MODE_SET_CHANNEL,
   READY_CHANNEL,
+  RESTART_DAEMON_CHANNEL,
   RETRY_CHANNEL,
+  REVEAL_CHANNEL,
   SIGN_IN_CHANNEL,
+  UPDATES_CHANNEL,
+  UPDATES_STATE_CHANNEL,
+  WEB_LINK_CHANNEL,
+  WEB_LINK_READY_CHANNEL,
 } from './channels';
-import { DesktopSettings } from './desktop-settings';
+import { addWindowsPath, CliCommand } from './cli-command';
+import { readChoice } from './custom-frontend';
+import { FrontendHost, type TrustQuestion } from './frontend-host';
+import { pickerAction, pickerPage } from './frontend-pages';
 import { menuTemplate } from './menu';
 import { openTarget } from './open-policy';
 import { PairedConsoles } from './paired-consoles';
 import { makeQuitShortcutHandler } from './quit-hold';
+import { CrashReloads, isPopOutName, popOutSize } from './popouts';
+import { DesktopSettings } from './settings';
 import { statusPage, statusText } from './status-page';
-import { CHECK_EVERY_MS, FIRST_CHECK_MS, RELEASES_URL, updateBlocker, updateFlow } from './updates';
+import { DaemonSupervisor, type RecoveryOffer, recoveryDetails, recoveryPage } from './supervisor';
+import { DesktopUpdates, RELEASES_URL, updateBlocker } from './updates';
+import { isWebLink, isWebPageFile, WebLinks, webPageFileUrl } from './web-links';
 
 /**
  * A development run against `pnpm dev`: the UI comes from Vite at this address and the app attaches to the dev backend
@@ -62,18 +97,39 @@ const listening = new Set<number>();
 const pairedThisRun = new Set<string>();
 let paired: PairedConsoles | null = null;
 let settings: DesktopSettings | null = null;
+let updates: DesktopUpdates | null = null;
+let frontend: FrontendHost | null = null;
+let cli: CliCommand | null = null;
+let supervisor: DaemonSupervisor | null = null;
+let recovery: BrowserWindow | null = null;
+let lastFailure: { reason: string; output: string } | null = null;
+/** The windows the main page opened (Session windows), by the name it gave them. */
+const popOuts = new Map<string, BrowserWindow>();
+const crashes = new CrashReloads();
 
 // Links can arrive before the app is ready: macOS sends the launch link to open-url first.
 const early: string[] = [];
-let handleLink = (raw: string) => void early.push(raw);
+let handleLink: (raw: string) => void = (raw) => void early.push(raw);
 const linksIn = (argv: readonly string[]) => argv.filter((arg) => arg.toLowerCase().startsWith(`${DESKTOP_SCHEME}://`));
+const webLinks = new WebLinks(
+  (url) => main?.webContents.send(WEB_LINK_CHANNEL, url),
+  () => void revealMain(),
+);
+let handleWeb: (url: string) => void = (url) => void early.push(url);
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('open-url', (event, url) => {
     event.preventDefault();
-    handleLink(url);
+    if (isWebLink(url)) handleWeb(url);
+    else handleLink(url);
+  });
+  // An HTML file opened with the app, as with a browser.
+  app.on('open-file', (event, file) => {
+    if (!isWebPageFile(file)) return;
+    event.preventDefault();
+    handleWeb(webPageFileUrl(file));
   });
   app.on('second-instance', (_event, argv) => {
     const links = linksIn(argv);
@@ -84,6 +140,21 @@ if (!app.requestSingleInstanceLock()) {
   void app.whenReady().then(start);
 }
 
+const userFile = (name: string) => path.join(app.getPath('userData'), name);
+
+function readJson<T>(name: string): T | null {
+  try {
+    return JSON.parse(readFileSync(userFile(name), 'utf8')) as T;
+  } catch {
+    return null;
+  }
+}
+
+function writeJson(name: string, value: unknown): void {
+  if (value === null) rmSync(userFile(name), { force: true });
+  else writeFileSync(userFile(name), `${JSON.stringify(value)}\n`, { mode: 0o600 });
+}
+
 function start(): void {
   // A development run passes its script, so the OS starts this Electron with it.
   if (process.defaultApp && process.argv[1]) {
@@ -92,8 +163,8 @@ function start(): void {
     app.setAsDefaultProtocolClient(DESKTOP_SCHEME);
   }
   app.setAboutPanelOptions({ applicationName: 'Ops Console', applicationVersion: app.getVersion() });
-  paired = new PairedConsoles(path.join(app.getPath('userData'), 'paired-consoles.json'));
-  settings = new DesktopSettings(path.join(app.getPath('userData'), 'desktop-settings.json'));
+  paired = new PairedConsoles(userFile('paired-consoles.json'));
+  settings = new DesktopSettings(userFile('settings.json'), app.getVersion());
   ipcMain.handle(QUIT_MODE_GET_CHANNEL, () => settings?.quitShortcut());
   ipcMain.handle(QUIT_MODE_SET_CHANNEL, (_event, mode: unknown) => {
     const parsed = quitShortcutModeSchema.safeParse(mode);
@@ -101,33 +172,53 @@ function start(): void {
     settings?.setQuitShortcut(parsed.data);
     return parsed.data;
   });
-  ipcMain.on(READY_CHANNEL, (event: IpcMainEvent, on: unknown) => {
-    if (on === true) listening.add(event.sender.id);
-    else listening.delete(event.sender.id);
+  frontend = new FrontendHost({
+    settings,
+    fetch: (input, init) => net.fetch(input as string, { ...init, bypassCustomProtocolHandlers: true }),
+    changed: frontendChanged,
+    log: (line) => console.error(line),
   });
-  ipcMain.on(SIGN_IN_CHANNEL, (event) => {
-    if (main && event.sender === main.webContents) void signInAgain();
+  const paths = cliPaths(PLATFORM, homedir(), process.env);
+  cli = new CliCommand({
+    platform: process.platform,
+    home: homedir(),
+    env: process.env,
+    command:
+      PLATFORM === 'win32'
+        ? path.join(paths.install, 'current', 'bin', 'ops-console.cmd')
+        : path.join(paths.install, 'current', 'bin', 'ops-console'),
+    loginPath: async () =>
+      mergePaths(await loginShellPath(process.platform, process.env), process.env.PATH, path.delimiter),
+    addWindowsPath,
   });
-  ipcMain.on(RETRY_CHANNEL, (event) => {
-    if (main && event.sender === main.webContents) void attach(pendingPath);
-  });
-  buildMenu();
+  const fresh = !settings.existed;
+  void cli.firstLaunch(!fresh || settings.cliFirstLaunch, () => settings?.update({ cli_first_launch: true }));
+  wireIpc();
   handleLink = (raw) => {
     const link = readDesktopLink(raw);
     if (link?.kind === 'page') showPage(link.path);
     else if (link?.kind === 'pair') void pair(link.url);
   };
+  handleWeb = (url) => webLinks.receive(url);
   // The first page link picks the page the window opens on.
   for (const raw of early.splice(0)) {
+    if (isWebLink(raw) || raw.startsWith('file:')) {
+      webLinks.receive(raw);
+      continue;
+    }
     const link = readDesktopLink(raw);
     if (link?.kind === 'page') pendingPath = link.path;
     else handleLink(raw);
   }
   createMain();
+  // The saved Custom frontend is checked while the daemon attaches; the menu follows once it is known.
+  void frontend.start().finally(buildMenu);
+  buildMenu();
   void attach(pendingPath);
   startUpdates();
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) showPage('/');
+    if (recovery && !recovery.isDestroyed()) recovery.show();
+    else if (BrowserWindow.getAllWindows().length === 0) showPage('/');
   });
   app.on('window-all-closed', () => {
     // The daemon keeps running either way: the Service manager owns it.
@@ -135,14 +226,73 @@ function start(): void {
   });
 }
 
+/** The bridge's calls, each taken only from the main window's own page. */
+function wireIpc(): void {
+  const fromMain = (event: IpcMainEvent | IpcMainInvokeEvent) => main !== null && event.sender === main.webContents;
+  ipcMain.on(READY_CHANNEL, (event: IpcMainEvent, on: unknown) => {
+    if (on === true) listening.add(event.sender.id);
+    else listening.delete(event.sender.id);
+  });
+  ipcMain.on(SIGN_IN_CHANNEL, (event) => {
+    if (fromMain(event)) void signInAgain();
+  });
+  ipcMain.on(RETRY_CHANNEL, (event) => {
+    if (fromMain(event)) void attach(pendingPath);
+  });
+  ipcMain.on(WEB_LINK_READY_CHANNEL, (event, on: unknown) => {
+    if (fromMain(event)) webLinks.setReady(on === true);
+  });
+  ipcMain.on(REVEAL_CHANNEL, (event, name: unknown) => {
+    if (!fromMain(event) || typeof name !== 'string') return;
+    const win = popOuts.get(name);
+    if (!win || win.isDestroyed()) return;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  });
+  ipcMain.handle(RESTART_DAEMON_CHANNEL, async (event) => {
+    if (fromMain(event)) await restartDaemon();
+  });
+  ipcMain.handle(UPDATES_CHANNEL, async (event, action: unknown, value: unknown) => {
+    if (!fromMain(event) || !updates) return null;
+    if (action === 'check') return updates.check(true);
+    if (action === 'download') {
+      await updates.download(true);
+      return updates.current();
+    }
+    if (action === 'install') {
+      updates.install();
+      return updates.current();
+    }
+    if (action === 'channel' && (value === ReleaseChannel.Stable || value === ReleaseChannel.Nightly)) {
+      return updates.setChannel(value);
+    }
+    return updates.current();
+  });
+  ipcMain.handle(CLI_CHANNEL, async (event, action: unknown) => {
+    if (!fromMain(event) || !cli) return null;
+    if (action === 'install') return cli.install();
+    if (action === 'remove') return cli.remove();
+    if (action === 'path') return cli.addToPath();
+    return cli.state();
+  });
+  ipcMain.handle(FRONTEND_CHANNEL, async (event, action: unknown) => {
+    if (!fromMain(event) || !frontend) return null;
+    if (action === 'bundled') await restoreFrontend();
+    if (action === 'choose') openPicker();
+    return frontend.state();
+  });
+}
+
 const secure = { contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true } as const;
+const MAIN_MIN = { width: 960, height: 640 };
 
 function createMain(): BrowserWindow {
   const win = new BrowserWindow({
     width: 1440,
     height: 960,
-    minWidth: 960,
-    minHeight: 640,
+    minWidth: MAIN_MIN.width,
+    minHeight: MAIN_MIN.height,
     title: 'Ops Console',
     show: false,
     webPreferences: { ...secure, preload: path.join(__dirname, 'preload.cjs') },
@@ -152,17 +302,33 @@ function createMain(): BrowserWindow {
   win.once('ready-to-show', () => win.show());
   win.on('closed', () => {
     listening.delete(id);
+    webLinks.setReady(false);
+    closePopOuts();
     if (main === win) main = null;
   });
   win.webContents.on('did-start-navigation', (event) => {
-    if (event.isMainFrame && !event.isSameDocument) listening.delete(id);
+    if (!event.isMainFrame || event.isSameDocument) return;
+    listening.delete(id);
+    webLinks.setReady(false);
+    // Session windows belong to the page that opened them.
+    closePopOuts();
   });
   win.webContents.on('did-fail-load', (_event, code, _description, url, isMainFrame) => {
     // -3 is a load this app replaced with another; anything else from the console means the daemon went away.
     if (!isMainFrame || code === -3 || consoleAt === null || !url.startsWith(consoleAt.origin)) return;
     void attach(pagePath(url));
   });
-  guard(win, () => consoleAt?.origin ?? null);
+  // A crashed page reloads after half a second, three times a minute at most, as t3code's.
+  win.webContents.on('render-process-gone', (_event, details) => {
+    webLinks.setReady(false);
+    if (!['crashed', 'oom', 'killed', 'abnormal-exit'].includes(details.reason)) return;
+    closePopOuts();
+    const wait = crashes.next(Date.now());
+    setTimeout(() => {
+      if (!win.isDestroyed()) win.webContents.reload();
+    }, wait);
+  });
+  guard(win, () => consoleAt?.origin ?? null, true);
   holdToQuit(win);
   return win;
 }
@@ -203,6 +369,12 @@ function holdToQuit(win: BrowserWindow): void {
   });
 }
 
+function closePopOuts(): void {
+  for (const win of popOuts.values()) if (!win.isDestroyed()) win.destroy();
+  popOuts.clear();
+  main?.webContents.setBackgroundThrottling(true);
+}
+
 /** A console page's path, query and nothing else: the token never rides along. */
 function pagePath(url: string): string {
   try {
@@ -214,16 +386,27 @@ function pagePath(url: string): string {
 }
 
 /**
- * Keeps a window on its console: pages of the same console open as windows of the app, web pages in the operator's
- * browser, and nothing else opens or navigates. Windows the page opens get the same rule.
+ * Keeps a window on its console: pages of the same console open as windows of the app (a Session window at its own
+ * size, kept until the main page leaves), web pages in the operator's browser, and nothing else opens or navigates.
  */
-function guard(win: BrowserWindow, origin: () => string | null): void {
-  win.webContents.setWindowOpenHandler(({ url }) => {
+function guard(win: BrowserWindow, origin: () => string | null, isMain: boolean): void {
+  win.webContents.setWindowOpenHandler(({ url, frameName }) => {
     const at = origin();
     const target = at === null ? 'nowhere' : openTarget(url, at);
-    if (target === 'app') return { action: 'allow' };
     if (target === 'browser') void shell.openExternal(url);
-    return { action: 'deny' };
+    if (target !== 'app') return { action: 'deny' };
+    if (isMain && isPopOutName(frameName)) {
+      const area = screen.getDisplayMatching(win.getBounds()).workAreaSize;
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          ...popOutSize(area, MAIN_MIN),
+          autoHideMenuBar: true,
+          webPreferences: { ...secure, preload: path.join(__dirname, 'preload.cjs') },
+        },
+      };
+    }
+    return { action: 'allow' };
   });
   win.webContents.on('will-navigate', (event) => {
     const at = origin();
@@ -232,7 +415,24 @@ function guard(win: BrowserWindow, origin: () => string | null): void {
     event.preventDefault();
     if (target === 'browser') void shell.openExternal(event.url);
   });
-  win.webContents.on('did-create-window', (child) => guard(child, origin));
+  win.webContents.on('did-create-window', (child, details) => {
+    if (isMain && isPopOutName(details.frameName)) {
+      popOuts.set(details.frameName, child);
+      // A covered main window keeps drawing while a Session sits in its own window.
+      win.webContents.setBackgroundThrottling(false);
+      child.on('closed', () => {
+        if (popOuts.get(details.frameName) === child) popOuts.delete(details.frameName);
+        if (popOuts.size === 0 && !win.isDestroyed()) win.webContents.setBackgroundThrottling(true);
+      });
+      // A Session window stays on its Session: links go to the window that opened it, or to the browser.
+      child.webContents.on('will-navigate', (event) => {
+        event.preventDefault();
+        const at = origin();
+        if (at !== null && openTarget(event.url, at) === 'browser') void shell.openExternal(event.url);
+      });
+    }
+    guard(child, origin, false);
+  });
 }
 
 function revealMain(): BrowserWindow {
@@ -271,28 +471,37 @@ function showStatus(state: Parameters<typeof statusText>[0]): void {
   void win.loadURL(statusPage(statusText(state, process.platform)));
 }
 
+function startEnv(): Promise<NodeJS.ProcessEnv> {
+  return loginShellPath(process.platform, process.env).then((loginPath) => ({
+    ...process.env,
+    PATH: mergePaths(loginPath, process.env.PATH, path.delimiter),
+  }));
+}
+
+function installed(): InstalledCli | null {
+  const paths = cliPaths(PLATFORM, homedir(), process.env);
+  return installedCli({ node: paths.node, entry: paths.entry });
+}
+
 /** Attaches to the daemon, starting it through the installed CLI when none runs, then loads `page` signed in. */
 function attach(page: string): Promise<void> {
   pendingPath = page;
   if (attaching) return attaching;
   attaching = (async () => {
     showStatus({ kind: 'starting' });
-    const loginPath = await loginShellPath(process.platform, process.env);
-    const env = { ...process.env, PATH: mergePaths(loginPath, process.env.PATH, path.delimiter) };
-    const paths = cliPaths(PLATFORM, homedir(), process.env);
+    const env = await startEnv();
     const attached = await attachDaemon({
       running: runningDaemon,
-      cli: installedCli({ node: paths.node, entry: paths.entry }),
+      cli: installed(),
       dev: DEV_UI !== null,
-      start: (cli) => runStart(cli, env),
+      start: (cliFound) => runStart(cliFound, env),
     });
     if (!attached.ok) {
       consoleAt = null;
       showProblem(attached.problem);
       return;
     }
-    consoleAt = { origin: DEV_UI ?? `http://127.0.0.1:${attached.runtime.port}`, token: attached.runtime.token };
-    load(main ?? createMain(), consoleAt, pendingPath);
+    daemonUp(attached.runtime, pendingPath);
     pendingPath = '/';
   })().finally(() => {
     attaching = null;
@@ -300,8 +509,100 @@ function attach(page: string): Promise<void> {
   return attaching;
 }
 
+/** The daemon answers: sign the main window in, close the recovery window, and watch it from now on. */
+function daemonUp(runtime: Runtime, page?: string): void {
+  const next = { origin: DEV_UI ?? `http://127.0.0.1:${runtime.port}`, token: runtime.token };
+  const moved = consoleAt?.origin !== next.origin;
+  consoleAt = next;
+  if (moved) syncInterception();
+  const win = main ?? createMain();
+  load(win, next, page ?? pagePath(win.webContents.getURL()));
+  if (recovery && !recovery.isDestroyed()) recovery.close();
+  recovery = null;
+  lastFailure = null;
+  ensureSupervisor().watch(runtime);
+}
+
+function ensureSupervisor(): DaemonSupervisor {
+  supervisor ??= new DaemonSupervisor({
+    running: () => runningDaemon(),
+    start: async () => {
+      const found = installed();
+      if (found === null) return { code: 1, output: 'Ops Console is not installed.' };
+      return runStart(found, await startEnv());
+    },
+    setTimer: (run, ms) => setTimeout(run, ms),
+    clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+    up: (runtime) => daemonUp(runtime),
+    failing: (failure) => showRecovery(failure.reason, failure.output),
+    log: (line) => console.error(line),
+  });
+  return supervisor;
+}
+
 function showProblem(problem: AttachProblem): void {
   showStatus(problem);
+  // A start that failed keeps being tried in the background; the recovery window says so.
+  if (problem.kind === 'start_failed' && DEV_UI === null) {
+    ensureSupervisor().failedAtLaunch('ops-console start did not bring the daemon up.', problem.output);
+  }
+}
+
+/** What the recovery window offers: the desktop app's own update when one may fix it, else the releases page. */
+function recoveryOffer(state: DesktopUpdateState | null): RecoveryOffer {
+  if (state?.managed && state.status === 'disabled') return { kind: 'managed' };
+  if (state?.available_version && state.status === 'downloaded')
+    return { kind: 'update', version: state.available_version };
+  if (state?.available_version && state.status === 'downloading') {
+    return { kind: 'downloading', version: state.available_version, progress: state.progress ?? 0 };
+  }
+  if (state?.available_version && state.status === 'available')
+    return { kind: 'update', version: state.available_version };
+  if (state?.status === 'checking') return { kind: 'checking' };
+  return { kind: 'releases' };
+}
+
+/** The recovery window, from the third failed start on: why, what may fix it, and that the app keeps trying. */
+function showRecovery(reason: string, output: string): void {
+  const firstTime = lastFailure === null;
+  lastFailure = { reason, output };
+  if (firstTime) void updates?.check(false);
+  const html = recoveryPage({
+    reason,
+    output,
+    offer: recoveryOffer(updates?.current() ?? null),
+    version: app.getVersion(),
+    logFile: LOG_FILE,
+  });
+  if (!recovery || recovery.isDestroyed()) {
+    recovery = new BrowserWindow({
+      width: 640,
+      height: 480,
+      minWidth: 420,
+      minHeight: 320,
+      title: 'Ops Console could not start',
+      webPreferences: { ...secure, javascript: false },
+    });
+    recovery.webContents.on('will-navigate', (event) => {
+      event.preventDefault();
+      const action = /^https:\/\/startup-recovery\.invalid\/(\w+)$/.exec(event.url)?.[1];
+      if (action === 'retry') void supervisor?.restart();
+      else if (action === 'copy' && lastFailure) {
+        clipboard.writeText(
+          recoveryDetails(app.getVersion(), process.platform, process.arch, lastFailure.reason, lastFailure.output),
+        );
+      } else if (action === 'quit') app.quit();
+      else if (action === 'releases') void shell.openExternal(RELEASES_URL);
+      else if (action === 'update' && updates) {
+        if (updates.current().status === 'downloaded') updates.install();
+        else void updates.download(true).then(() => updates?.install());
+      }
+    });
+    recovery.on('closed', () => {
+      recovery = null;
+    });
+  }
+  void recovery.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
 }
 
 /**
@@ -318,8 +619,19 @@ async function signInAgain(): Promise<void> {
     return;
   }
   if (consoleAt !== null && running.token === consoleAt.token) return;
-  consoleAt = { origin: DEV_UI ?? `http://127.0.0.1:${running.port}`, token: running.token };
-  load(win, consoleAt, page);
+  daemonUp(running, page);
+}
+
+/** Help › Restart the Daemon: `ops-console stop`, then `start`, through the installed command. */
+async function restartDaemon(): Promise<void> {
+  const found = installed();
+  if (found === null || DEV_UI !== null) return;
+  const env = await startEnv();
+  await new Promise<void>((resolve) => execFile(found.node, [found.entry, 'stop'], { env }, () => resolve()));
+  const started = await runStart(found, env);
+  const running = started.code === 0 ? await runningDaemon(BUSY_MS) : null;
+  if (running) daemonUp(running);
+  else showRecovery(`ops-console start exited ${started.code}.`, started.output);
 }
 
 /** Opens another machine's Pair page in a window of its own, once the operator confirms the address. */
@@ -349,26 +661,138 @@ async function pair(url: string): Promise<void> {
 /** Another machine's console in a window: no desktop bridge, and the same rule for links as the main window. */
 function openConsoleWindow(origin: string, url: string): void {
   const win = new BrowserWindow({ width: 1280, height: 860, minWidth: 720, minHeight: 480, webPreferences: secure });
-  guard(win, () => origin);
+  guard(win, () => origin, false);
   void win.loadURL(url);
 }
 
+let intercepting = false;
+
+/**
+ * While a Custom frontend is in use, the main window's session answers requests to the console's address itself: the
+ * UI's files from the Custom frontend, everything else (the API, sockets, other hosts) from the network as before.
+ */
+function syncInterception(): void {
+  const custom = frontend !== null && frontend.state().active.kind !== 'bundled';
+  if (custom && !intercepting) {
+    session.defaultSession.protocol.handle('http', async (request) => {
+      const at = consoleAt;
+      if (at !== null && frontend !== null && new URL(request.url).origin === at.origin) {
+        const answer = await frontend.handle(request);
+        if (answer !== null) return answer;
+      }
+      return net.fetch(request, { bypassCustomProtocolHandlers: true });
+    });
+    intercepting = true;
+  } else if (!custom && intercepting) {
+    session.defaultSession.protocol.unhandle('http');
+    intercepting = false;
+  }
+}
+
+/** The source changed, appeared or came back: the window reloads on it, and the View menu follows. */
+function frontendChanged(): void {
+  syncInterception();
+  buildMenu();
+  if (main && consoleAt !== null && !main.isDestroyed()) main.webContents.reloadIgnoringCache();
+}
+
+async function restoreFrontend(): Promise<void> {
+  const problem = await frontend?.restore();
+  if (problem) await dialog.showMessageBox({ type: 'warning', message: problem, buttons: ['OK'] });
+}
+
+/** View › Use Custom Frontend…: a small window of its own, modal to the main one, that runs no script. */
+function openPicker(): void {
+  const saved = frontend ? settings?.customFrontend : null;
+  const initial = saved ? (saved.kind === 'folder' ? saved.path : saved.url) : '';
+  const picker = new BrowserWindow({
+    width: 560,
+    height: 355,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    title: 'Custom frontend',
+    ...(main ? { parent: main, modal: true } : {}),
+    webPreferences: { ...secure, javascript: false },
+  });
+  const render = (value: string, error: string | null) =>
+    void picker.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(pickerPage(value, error))}`);
+  picker.webContents.on('before-input-event', (_event, input) => {
+    if (input.type === 'keyDown' && input.key === 'Escape') picker.close();
+  });
+  picker.webContents.on('will-navigate', (event) => {
+    const asked = pickerAction(event.url);
+    event.preventDefault();
+    if (asked === null) {
+      if (/^https:\/\//.test(event.url)) void shell.openExternal(event.url);
+      return;
+    }
+    if (asked.action === 'cancel') {
+      picker.close();
+      return;
+    }
+    if (asked.action === 'browse') {
+      void dialog.showOpenDialog(picker, { properties: ['openDirectory'] }).then((chosen) => {
+        render(chosen.filePaths[0] ?? asked.value, null);
+      });
+      return;
+    }
+    void frontend
+      ?.use(readChoice(asked.value), (question) => trust(picker, question))
+      .then((used) => {
+        if (used) picker.close();
+      })
+      .catch((error: Error) => render(asked.value, error.message));
+  });
+  render(initial, null);
+}
+
+async function trust(parent: BrowserWindow, question: TrustQuestion): Promise<boolean> {
+  const lines = [
+    question.url,
+    ...(question.plainHttp
+      ? ['Plain HTTP can expose your code and hot reload traffic. Use HTTPS or Tailscale on shared networks.']
+      : []),
+    'Compare this fingerprint with the one the development server prints. Only continue if they match and you trust the network.',
+    question.fingerprint,
+  ];
+  const { response } = await dialog.showMessageBox(parent, {
+    type: 'warning',
+    message: question.changed ? 'The frontend server identity has changed' : 'Trust this frontend server?',
+    detail: lines.join('\n\n'),
+    buttons: ['Cancel', 'Trust and Use'],
+    defaultId: 0,
+    cancelId: 0,
+  });
+  return response === 1;
+}
+
 function buildMenu(): void {
+  const saved = settings?.customFrontend ?? null;
   const template = menuTemplate(
     process.platform,
     {
       openPage: showPage,
-      checkForUpdates: () => void updates?.check(true),
+      checkForUpdates: () => void checkByOperator(),
       openExternal: (url) => void shell.openExternal(url),
       showDaemonLog: () => shell.showItemInFolder(LOG_FILE),
+      restartDaemon: () => void restartDaemon(),
       openPairedConsole: (origin) => openConsoleWindow(origin, `${origin}/`),
+      useCustomFrontend: openPicker,
+      restoreBundledFrontend: () => void restoreFrontend(),
+      pasteAsText: () => {
+        const focused = BrowserWindow.getFocusedWindow();
+        void Promise.resolve(clipboard.readText()).then((text) => focused?.webContents.insertText(String(text)));
+      },
     },
-    paired?.list() ?? [],
+    {
+      pairedConsoles: paired?.list() ?? [],
+      savedFrontend: saved === null ? null : saved.kind === 'folder' ? saved.path : saved.url,
+      savedFrontendAvailable: frontend?.savedAvailable() ?? true,
+    },
   );
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
-
-let updates: ReturnType<typeof updateFlow> | null = null;
 
 /** Whether the packaged build was signed: the release writes it into the app's package.json. */
 function builtSigned(): boolean {
@@ -383,30 +807,118 @@ function builtSigned(): boolean {
 }
 
 function startUpdates(): void {
+  const policy = readUpdatePolicy();
   const blocker = updateBlocker({
     packaged: app.isPackaged,
     platform: process.platform,
     disabledByEnv: Boolean(process.env.OPS_CONSOLE_DISABLE_AUTO_UPDATE?.trim()),
     appImage: process.env.APPIMAGE,
     signed: builtSigned(),
+    policy,
   });
   autoUpdater.autoDownload = false;
-  autoUpdater.autoInstallOnAppQuit = true;
-  updates = updateFlow(blocker, {
+  autoUpdater.autoInstallOnAppQuit = false;
+  let onProgress: ((percent: number) => void) | null = null;
+  autoUpdater.on('download-progress', (progress) => onProgress?.(progress.percent));
+  updates = new DesktopUpdates({
     updater: {
-      checkForUpdates: () => autoUpdater.checkForUpdates(),
-      downloadUpdate: () => autoUpdater.downloadUpdate(),
-      quitAndInstall: () => autoUpdater.quitAndInstall(),
+      configure: ({ channel, allowDowngrade, feedUrl }) => {
+        const nightly = channel === ReleaseChannel.Nightly;
+        if (feedUrl)
+          autoUpdater.setFeedURL({ provider: 'generic', url: feedUrl, channel: nightly ? 'nightly' : 'latest' });
+        autoUpdater.channel = nightly ? 'nightly' : 'latest';
+        autoUpdater.allowPrerelease = nightly;
+        autoUpdater.allowDowngrade = allowDowngrade;
+        autoUpdater.fullChangelog = nightly;
+      },
+      check: async () => {
+        const result = await autoUpdater.checkForUpdates();
+        if (!result?.isUpdateAvailable) return null;
+        const notes = result.updateInfo.releaseNotes;
+        return {
+          version: result.updateInfo.version,
+          notes:
+            typeof notes === 'string'
+              ? notes
+              : Array.isArray(notes)
+                ? notes.map((one) => one.note ?? '').join('\n\n')
+                : null,
+        };
+      },
+      download: async (progress) => {
+        onProgress = progress;
+        try {
+          await autoUpdater.downloadUpdate();
+        } finally {
+          onProgress = null;
+        }
+      },
+      install: () => autoUpdater.quitAndInstall(true, true),
     },
-    ask: async (message, detail, buttons) => {
-      const options = { message, detail, buttons, defaultId: 0, cancelId: buttons.length - 1 };
-      return (main ? await dialog.showMessageBox(main, options) : await dialog.showMessageBox(options)).response;
+    version: app.getVersion(),
+    blocker,
+    policy,
+    channel: {
+      get: () => settings?.channel ?? ReleaseChannel.Stable,
+      set: (channel) => settings?.update({ update_channel: channel }),
     },
-    openReleases: () => void shell.openExternal(RELEASES_URL),
-    currentVersion: app.getVersion(),
+    records: {
+      install: {
+        read: () => readJson('desktop-update-install.json'),
+        write: (r) => writeJson('desktop-update-install.json', r),
+      },
+      download: {
+        read: () => readJson('desktop-update-download.json'),
+        write: (r) => writeJson('desktop-update-download.json', r),
+      },
+    },
+    now: () => Date.now(),
+    setTimer: (run, ms) => setTimeout(run, ms),
+    clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+    onState: (state) => {
+      main?.webContents.send(UPDATES_STATE_CHANNEL, state);
+      if (lastFailure) showRecovery(lastFailure.reason, lastFailure.output);
+    },
     log: (line) => console.error(line),
   });
-  if (blocker !== null) return;
-  setTimeout(() => void updates?.check(false), FIRST_CHECK_MS);
-  setInterval(() => void updates?.check(false), CHECK_EVERY_MS);
+  updates.start();
+  powerMonitor.on('resume', () => updates?.wake());
+}
+
+/** Check for Updates…: always checks, and says what it found. */
+async function checkByOperator(): Promise<void> {
+  if (!updates) return;
+  const ask = async (message: string, detail: string, buttons: string[]) => {
+    const options = { message, detail, buttons, defaultId: 0, cancelId: buttons.length - 1 };
+    return (main ? await dialog.showMessageBox(main, options) : await dialog.showMessageBox(options)).response;
+  };
+  const state = await updates.check(true);
+  if (state.blocker !== null) {
+    if ((await ask('Updates unavailable', state.blocker, ['Open Releases', 'OK'])) === 0) {
+      void shell.openExternal(RELEASES_URL);
+    }
+    return;
+  }
+  if (state.status === 'up_to_date') {
+    await ask(
+      "You're up to date!",
+      `Ops Console ${state.version} is the newest version on the ${state.channel} track.`,
+      ['OK'],
+    );
+  } else if (state.status === 'downloaded') {
+    const restart = await ask(
+      `Ops Console ${state.available_version} is ready`,
+      'Ops Console will restart to install it. Any running work in this window is interrupted; the daemon keeps running.',
+      ['Restart', 'Later'],
+    );
+    if (restart === 0) updates.install();
+  } else if (state.status === 'available' || state.status === 'downloading') {
+    await ask(
+      `Ops Console ${state.available_version} is downloading`,
+      'It downloads in the background. Restart from Settings › About or this menu once it is ready.',
+      ['OK'],
+    );
+  } else if (state.error) {
+    await ask('Update check failed', state.error, ['OK']);
+  }
 }

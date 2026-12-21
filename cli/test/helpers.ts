@@ -33,6 +33,7 @@ export async function makeRelease(
   version: string,
   arch: 'arm64' | 'x64' = 'arm64',
   os: 'darwin' | 'linux' = 'darwin',
+  options: { broken?: boolean } = {},
 ): Promise<string> {
   const stage = await tempDir('stage-');
   await writeFile(path.join(stage, 'VERSION'), `${version}\n`);
@@ -47,6 +48,8 @@ export async function makeRelease(
   await writeFile(path.join(stage, 'cli/package.json'), '{ "type": "module" }\n');
   await cp(path.join(REPO, 'backend/dist'), path.join(stage, 'app'), { recursive: true });
   await writeFile(path.join(stage, 'app/package.json'), '{ "type": "module" }\n');
+  // A version that never comes up, as a daemon that fails its migration would.
+  if (options.broken) await writeFile(path.join(stage, 'app/main.js'), 'process.exit(1);\n');
   await symlink(path.join(REPO, 'backend/node_modules'), path.join(stage, 'app/node_modules'));
   await cp(path.join(REPO, 'install.sh'), path.join(stage, 'install.sh'));
 
@@ -95,6 +98,8 @@ export async function machine(release: string, port: number): Promise<Machine> {
       FAKE_LAUNCHCTL_STATE: state,
       FAKE_SYSTEMCTL_STATE: path.join(home, '.fake-systemctl'),
       FAKE_OPEN_RECORD: openRecord,
+      // No Desktop app, whatever this machine has installed.
+      OPS_CONSOLE_DESKTOP_APP: '',
       FAKE_UNAME_S: 'Darwin',
       FAKE_UNAME_M: 'arm64',
     },

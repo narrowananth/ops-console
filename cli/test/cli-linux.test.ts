@@ -67,7 +67,7 @@ describe.runIf(onLinux)('on Linux with a systemd user manager', () => {
     m.env.DISPLAY = ':2';
 
     m.env.OPS_CONSOLE_RELEASE_URL = `file://${nextRelease}`;
-    expect((await opsConsole(m, 'update')).code).toBe(0);
+    expect((await opsConsole(m, 'update', '--yes')).code).toBe(0);
 
     const jobEnv = JSON.parse(await readFile(path.join(m.home, '.fake-systemctl/job-env.json'), 'utf8'));
     expect(jobEnv.DISPLAY).toBe(':2');
@@ -92,7 +92,7 @@ describe.runIf(onLinux)('on Linux with a systemd user manager', () => {
     await opsConsole(m, 'start');
 
     m.env.OPS_CONSOLE_RELEASE_URL = `file://${nextRelease}`;
-    const result = await opsConsole(m, 'update');
+    const result = await opsConsole(m, 'update', '--yes');
 
     expect(result).toMatchObject({ code: 0, stderr: '' });
     expect((await opsConsole(m, 'status')).stdout).toMatch(/version\s+1\.1\.0/);
@@ -139,7 +139,7 @@ describe.runIf(onLinux)('on Linux with no systemd user manager', () => {
     const before = (await runtime(m)).pid;
 
     m.env.OPS_CONSOLE_RELEASE_URL = `file://${nextRelease}`;
-    expect((await opsConsole(m, 'update')).code).toBe(0);
+    expect((await opsConsole(m, 'update', '--yes')).code).toBe(0);
 
     expect((await opsConsole(m, 'status')).stdout).toMatch(/version\s+1\.1\.0/);
     expect(() => process.kill(before, 0)).toThrow();

@@ -9,10 +9,11 @@ import {
   type SkillRef,
 } from '@ops-console/shared';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { z } from 'zod';
 import { SubagentRow } from '../agents/subagent-row';
 import { MessageView, outputsByMessage } from '../agents/transcript';
+import { BROWSE_PARAM, setActiveBrowserPanel } from '../app/web-links';
 import { BrowserLinksProvider } from '../browser/browser-links';
 import { BROWSER_PANEL, BrowserPanel, type OpenRequest } from '../browser/browser-panel';
 import { MenuButton, MenuItem } from '../browser/menu-button';
@@ -350,6 +351,31 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   };
   const widths = rightPanel === 'browser' ? browserPanel : rightPanel === 'session' ? sessionPanelWidth : panel;
   const size = rightPanel === 'browser' ? BROWSER_PANEL : rightPanel === 'session' ? SESSION_PANEL : DIFF_PANEL;
+  // The Desktop app as the default browser opens a web page in this Session's Browser panel while it is open.
+  const browsing = hasBrowser && rightPanel === 'browser';
+  const openLink = useRef(openInBrowser);
+  openLink.current = openInBrowser;
+  useEffect(() => {
+    if (!browsing) return;
+    const open = (url: string) => openLink.current(url);
+    setActiveBrowserPanel(open);
+    return () => setActiveBrowserPanel(null);
+  }, [browsing]);
+  // A Session started for a web page (`?browse=`) opens it in the Browser panel once, then drops it from the address.
+  const [params, setParams] = useSearchParams();
+  const browse = params.get(BROWSE_PARAM);
+  useEffect(() => {
+    if (!browse || !hasBrowser) return;
+    openLink.current(browse);
+    setParams(
+      (now) => {
+        const next = new URLSearchParams(now);
+        next.delete(BROWSE_PARAM);
+        return next;
+      },
+      { replace: true },
+    );
+  }, [browse, hasBrowser, setParams]);
   // The `/` menu's actions for this view; the composer adds `skills` and `files`.
   const commands: ComposerCommand[] = [
     ...(working ? [{ name: 'stop', description: 'Stop the agent where it is', run: () => stop.mutate() }] : []),

@@ -13,6 +13,7 @@ import {
   InteractionMode,
   type Message,
   type Part,
+  PlannedRestartReason,
   type QuestionAnswers,
   type QuestionRequest,
   type QueuedMessage,
@@ -40,6 +41,7 @@ import { StartupQueue } from '../common/startup-queue';
 import { cursorTurns, messageSkills, nowIso, repos, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { KeychainTimeout } from '../keychain/keychain';
+import { RestartContinuation } from '../settings/restart-continuation';
 import type { TitleMessage } from '../text-generation/prompts';
 import { TextGenerationService, type TitleRepo } from '../text-generation/text-generation.service';
 import { TriggersService } from '../triggers/triggers.service';
@@ -275,6 +277,7 @@ export class AgentRuntime implements OnModuleDestroy {
     @Inject(TextGenerationService) private readonly textGeneration: TextGenerationService,
     @Inject(TurnCheckpoints) private readonly checkpoints: TurnCheckpoints,
     @Inject(RunHost) host: RunHost,
+    @Inject(RestartContinuation) private readonly continuation: RestartContinuation,
   ) {
     recovery.register('agent sessions and approvals', () => this.recover());
     host.use({ output: (run, index) => this.output(run, index), watchSilence: (run) => this.watchSilence(run) });
@@ -314,6 +317,17 @@ export class AgentRuntime implements OnModuleDestroy {
    */
   async onModuleDestroy(): Promise<void> {
     this.closing = true;
+    // A stop on purpose: the runs it cuts carry on at the next start without counting as a crash (an Update has
+    // already recorded itself).
+    if (this.runs.all().length > 0) {
+      try {
+        this.continuation.markPlanned(PlannedRestartReason.Stop);
+      } catch (error) {
+        this.logger.warn(
+          `could not record the planned stop: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
     for (const run of this.runs.all()) {
       run.abort.abort();
     }
@@ -407,6 +421,16 @@ export class AgentRuntime implements OnModuleDestroy {
 
   /** A run does not survive a restart: its Session fails and its Approvals expire (Behavior 18). */
   private recover(): void {
+    const planned = this.continuation.takePlanned();
+    // What each cut run was doing: one waiting on the operator does not carry on without them, as t3code's.
+    const waited = new Set(
+      this.store.db
+        .select({ id: sessions.id })
+        .from(sessions)
+        .where(inArray(sessions.state, [SessionState.WaitingInput, SessionState.WaitingApproval]))
+        .all()
+        .map((row) => row.id),
+    );
     const interrupted = this.store.write((tx, emit) => {
       const rows = tx
         .update(sessions)
@@ -449,8 +473,12 @@ export class AgentRuntime implements OnModuleDestroy {
     this.steps.closeAllOpen(RESTARTED);
     this.approvals.expirePending();
     // Once the daemon is up, each run the restart cut off carries on by itself.
-    const cut = interrupted.map((row) => ({ id: row.id, runStartedAt: row.runStartedAt }));
-    if (cut.length > 0) this.startup.add('carry on runs the restart cut off', () => this.carryOnAfterRestart(cut));
+    const cut = interrupted
+      .filter((row) => !waited.has(row.id))
+      .map((row) => ({ id: row.id, runStartedAt: row.runStartedAt }));
+    if (cut.length > 0) {
+      this.startup.add('carry on runs the restart cut off', () => this.carryOnAfterRestart(cut, planned !== null));
+    }
   }
 
   /**
@@ -458,8 +486,11 @@ export class AgentRuntime implements OnModuleDestroy {
    * Smart usage is on. A Session the operator moved on (a new message, a dismiss), one whose kind takes no messages,
    * and one past `AUTO_RESUMES` restarts within the window stay as they are.
    */
-  private async carryOnAfterRestart(cut: { id: string; runStartedAt: string | null }[]): Promise<void> {
-    if (!this.accounts.switching()) return;
+  private async carryOnAfterRestart(
+    cut: { id: string; runStartedAt: string | null }[],
+    planned: boolean,
+  ): Promise<void> {
+    if (!this.continuation.enabled()) return;
     for (const { id, runStartedAt } of cut) {
       const session = this.store.db.select().from(sessions).where(eq(sessions.id, id)).get();
       if (
@@ -468,7 +499,8 @@ export class AgentRuntime implements OnModuleDestroy {
         session.runStartedAt !== runStartedAt ||
         this.runs.get(id) ||
         !this.kinds.get(session.kind)?.acceptsMessages ||
-        !this.resumes.mayContinue(id)
+        // A planned stop (an Update, `ops-console stop`) never counts toward the crash cap.
+        (!planned && !this.resumes.mayContinue(id))
       )
         continue;
       const carry = subagentsOf(session).filter((one) => one.status === SubagentStatus.Interrupted);

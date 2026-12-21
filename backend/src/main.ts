@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-import { lanFromEnv, parseServiceEnv, SERVICE_ENV_FILE } from '@ops-console/shared';
+import { lanFromEnv, PlannedRestartReason, parseServiceEnv, SERVICE_ENV_FILE } from '@ops-console/shared';
 import { z } from 'zod';
 import { SdkUsageSource } from './accounts/usage-source';
 import { AgentModule } from './agent/agent.module';
@@ -36,9 +36,11 @@ import { MonitorModule } from './monitor/monitor.module';
 import { PrivacyModule } from './privacy/privacy.module';
 import { ProcessesModule } from './processes/processes.module';
 import { ReposModule } from './repos/repos.module';
+import { RestartContinuation } from './settings/restart-continuation';
 import { SetupToolsModule } from './setup-tools/setup-tools.module';
 import { ScriptInstaller } from './updates/installer';
 import { GithubReleases } from './updates/releases';
+import { FileUpdateSafety } from './updates/update-safety';
 import { UpdatesModule } from './updates/updates.module';
 import { WorkspaceModule } from './workspace/workspace.module';
 
@@ -200,7 +202,11 @@ const daemon = await startDaemon({
     ProcessesModule.forRoot(),
     ConnectionsModule.forRoot({ tester: new McpConnectionTester(version), launchDir: path.join(appDir, 'launch') }),
     ConnectorsModule.forRoot({ tools: new CliConnectorTools(), google: new LoopbackGoogleAuth(googleClient) }),
-    UpdatesModule.forRoot({ releases: new GithubReleases(), installer: new ScriptInstaller(path.join(appDir, '..')) }),
+    UpdatesModule.forRoot({
+      releases: new GithubReleases(),
+      installer: new ScriptInstaller(path.join(appDir, '..')),
+      safety: new FileUpdateSafety(dataDir, path.join(appDir, '..')),
+    }),
     HealthWatchModule.forRoot(),
     MaintenanceModule.forRoot(),
     McpServersModule.forRoot({
@@ -217,9 +223,14 @@ const STOP_DEADLINE_MS = 20_000;
 
 let stopping = false;
 /** The graceful stop: a signal or `POST /api/daemon/stop`, which Windows' `ops-console stop` sends. */
-function shutdown(): void {
+function shutdown(reason: PlannedRestartReason = PlannedRestartReason.Stop): void {
   if (stopping) return;
   stopping = true;
+  try {
+    daemon.app.get(RestartContinuation).markPlanned(reason);
+  } catch {
+    // The stop goes on; the next start treats the cut runs as after a crash.
+  }
   setTimeout(() => process.exit(1), STOP_DEADLINE_MS).unref();
   daemon.stop().then(
     () => process.exit(0),
@@ -227,5 +238,5 @@ function shutdown(): void {
   );
 }
 
-for (const signal of ['SIGTERM', 'SIGINT'] as const) process.once(signal, shutdown);
-daemon.app.get(DaemonStop).onStop(shutdown);
+for (const signal of ['SIGTERM', 'SIGINT'] as const) process.once(signal, () => shutdown(PlannedRestartReason.Signal));
+daemon.app.get(DaemonStop).onStop(() => shutdown(PlannedRestartReason.Stop));
