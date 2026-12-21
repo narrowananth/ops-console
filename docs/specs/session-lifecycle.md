@@ -15,13 +15,23 @@ The Sessions inbox only grows. A Session whose pull request merged a week ago si
 2. Pinned is in the operator's own order, the newest pin on top. Active is in last-active order, newest on top, except for the Sessions the operator dragged to a place, which keep it. Snoozed is in wake order, soonest first. Settled is in settle order, newest first.
 3. With the Working section on (the default, a setting of this browser), an Active Session whose run is going (state `working`) shows under Working instead. When the run ends, fails or waits on the operator, the Session goes back to the top of Active. With the setting off, it stays in Active.
 4. The filter tabs (All, Needs you, Running), the Repo picker and the search narrow every section. The search matches settled and snoozed Sessions as well. Archived Sessions are in no section and no search.
-5. A section's header folds it and keeps its count, as before. Settled starts folded and lists its first 10 Sessions with "Show N more".
+5. A section's header folds it and keeps its count, as before. Settled starts folded and lists 10 Sessions at a time: "Show more (N)" adds the next 10. A search, or the open Session, shows past the limit.
 
 ### Pin
 
 6. Pin puts the Session at the top of Pinned. Pinning a settled Session reopens it, and pinning a snoozed one wakes it.
 7. Unpin moves the Session back to Active, at the place it had there.
 8. Dragging a Pinned or Active row onto another row of the same section moves it there. Dragging between sections acts: onto Pinned pins, from Pinned onto Active unpins, onto Settled settles, from Settled onto Active or Pinned reopens, from Snoozed onto Active or Pinned wakes. The drop then places the row where it fell.
+
+### Drag to settle
+
+8a. Each row shows Settle on hover, Reopen in Settled and Wake in Snoozed (t3code's row controls). A click acts on the row. Pressing it and dragging down or up acts on the run of rows it passes in that section, highlighted as it goes; releasing acts on all of them, and one toast offers Undo for every one. Escape cancels the drag. A row that refuses (a run going, a question waiting) stays as it is, and the toast counts the others.
+
+### The Session menu
+
+8b. The row's ⋯ menu, and the same menu in the open Session's header, hold: Pin or Unpin, Settle or Reopen, Snooze or Wake, Add to or Move to group and Remove from group (`session-groups`), **Regenerate title** (`text-generation-model`; it reads Regenerating… while it runs and the toast says Renamed or Kept), **Copy link**, **Copy Session ID**, **Copy branch**, Auto-settle and Archive. Copy reference (the pull request's address, else the Session link) is `mod+shift+c` and the header's Copy menu (`keybinding-registry`).
+8c. After a run ended on a usage limit, the menu adds **Resume** (start the run again now), **Snooze until reset** (when the limit's reset time is known and ahead) and **Cancel auto-resume** (while Resume at reset is set for it), as t3code's Limited thread offers.
+8d. `session.regenerateTitle` regenerates the open Session's title; it has no key by default, as in t3code, and Settings › Keybindings binds one.
 
 ### Settle
 
@@ -75,10 +85,8 @@ The Sessions inbox only grows. A Session whose pull request merged a week ago si
 
 ## Not required
 
-- **Drag a range to settle** (T3 Code's drag-to-settle down a column): one row at a time.
 - **Offline queueing** of settle and snooze: the console is local, a failed call shows its error.
 - **Closing idle terminals and running scripts on settle**: left for `repo-project-file` and `worktree-cleanup`.
-- **Groups**: `session-groups` builds on this.
 - **A "Woke" marker** on a Session that woke early: it shows in its section and its state word says why.
 - **Per-Repo auto-settle rules**: one set for the console.
 - **Archive refusing while a Spawned Session runs**: Ops Console's Spawned Sessions do not report back to their parent, so T3 Code's delegated-task guard has nothing to protect.
@@ -212,10 +220,9 @@ None. The change keeps SQLite rows (ADR 0001) and contradicts no ADR.
 
 - **Backend + SQLite** (`backend/test/session-lifecycle.test.ts`, Supertest against the agent daemon): 6, 7, 9, 10, 11, 13, 14, 16, 17, 18, 19, 20, 21, 22, 23, 26, 29 (list and search), and the order routes of 8.
 - **Unit** (same file, the `shared` functions): 1, 2, 3, 12, 15, 25, 28 (the undo plan).
-- **Frontend** (Playwright, `frontend/e2e/session-lifecycle.spec.ts`): 4, 5, 8 (menu path), 24, 27 and the Archive page of 19.
+- **Frontend** (Playwright, `frontend/e2e/session-lifecycle.spec.ts`): 4, 8 (menu path), 24, 27 and the Archive page of 19; `frontend/e2e/session-groups.spec.ts`: 5 (paging), 8a, 8b (Regenerate title, Copy link), 8c (Snooze until reset).
 
 ## Out of scope
 
-- Session groups: `session-groups`.
 - Worktree cleanup on settle: `worktree-cleanup`.
 - Settle scripts: `repo-project-file`.

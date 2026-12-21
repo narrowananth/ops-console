@@ -136,8 +136,10 @@ export function useLiveEvents(): void {
       if (event.event === 'approval.requested' || event.event === 'approval.decided') {
         refetch(queryKeys.approvals);
       }
+      if (event.event === 'session_group.changed') refetch(queryKeys.sessionGroups);
       if (event.event === 'session.updated') {
         refetchEvery(queryKeys.sessions, SESSION_MS);
+        refetchEvery(queryKeys.sessionGroups, SESSION_MS);
         refetchEvery(queryKeys.sessionDiff(event.data.session_id), SESSION_MS);
       }
       if (event.event === 'local_tool.changed') patchLocalTool(client, event.data.tool);

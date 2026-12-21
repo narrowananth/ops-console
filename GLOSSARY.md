@@ -524,8 +524,17 @@ two minutes per head commit. When git cannot fetch, the check reads "Conflicts n
 A pull request comment whose line a later commit moved or removed. The Git host's own flag decides when it gives one; otherwise a comment whose line is not in the newest diff is outdated. A thread card and the Comments menu on Files changed show it.
 
 **Sessions inbox**:
-The Sessions page's list of Sessions, flat and grouped Needs you, Running and Idle, with the Repo as a chip, a filter and a + New
-that picks a Repo (or none) and a branch. A row shows the Session's pull requests, and hovering it opens a card with them.
+The Sessions page's list of Sessions, in the sections Pinned, Active, Working, Snoozed and Settled, with Session groups
+under their headings, the Repo as a chip, a filter and a + New that picks a Repo (or none) and a branch. A row shows the
+Session's pull requests, and hovering it opens a card with them.
+
+**Session group**:
+Sessions with a shared goal kept together in the inbox under one heading, across Repos (t3code's thread groups). A
+Session is in at most one. A Session another one starts joins its group; the last one out removes the group.
+_Avoid_: folder, project, thread group
+
+**Drag to settle**:
+Pressing a row's Settle, Reopen or Wake button and dragging down or up to act on the run of rows it passes.
 
 **Draft**:
 Text in a Session's composer that was not sent, with the files and picked elements attached to it. The console keeps it

@@ -179,6 +179,7 @@ export const queryKeys = {
   connectionTypes: ['connection-types'] as const,
   repos: ['repos'] as const,
   sessions: ['sessions'] as const,
+  sessionGroups: ['session-groups'] as const,
   agentRuns: ['sessions', 'runs'] as const,
   privacyStorage: ['privacy', 'storage'] as const,
   branches: (repoId: string) => ['branches', repoId] as const,
@@ -1517,7 +1518,7 @@ export function useStartSideChat(parentId: string) {
 export function useCreateAnonymousSession() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (input: { title?: string } = {}) =>
+    mutationFn: (input: { title?: string; group_id?: string } = {}) =>
       apiSend('POST', '/sessions', { kind: 'anonymous', ...input }, z.object({ data: sessionSchema })).then(
         (body) => body.data,
       ),
@@ -1528,8 +1529,13 @@ export function useCreateAnonymousSession() {
 export function useCreateRepoSession() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (input: { repo_id: string; branch: string; from_origin?: boolean; new_branch?: boolean }) =>
-      apiSend('POST', '/sessions', input, z.object({ data: sessionSchema })).then((body) => body.data),
+    mutationFn: (input: {
+      repo_id: string;
+      branch: string;
+      from_origin?: boolean;
+      new_branch?: boolean;
+      group_id?: string;
+    }) => apiSend('POST', '/sessions', input, z.object({ data: sessionSchema })).then((body) => body.data),
     onSuccess: (session) => addSession(client, session),
   });
 }
