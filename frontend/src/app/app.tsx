@@ -9,6 +9,7 @@ import { desktopBridge, openMessage } from '../lib/desktop';
 import { useHealth, useUpdates } from '../lib/queries';
 import { useRemoteAccess } from '../lib/remote-queries';
 import { forgetToken, machineName, remoteOrigin, sessionToken } from '../lib/session';
+import { pageIcon } from '../notifications/badge';
 import { WaitingForApproval } from '../remote/device-approval';
 import { PairPage } from '../remote/pair-page';
 import { useDiffColors } from '../workspace/diff-settings';
@@ -156,7 +157,7 @@ export function App() {
   useDiffColors();
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    document.querySelector('link[rel="icon"]')?.setAttribute('href', FAVICON[theme]);
+    pageIcon()?.setAttribute('href', FAVICON[theme]);
   }, [theme]);
   return (
     <div className="theme-anim flex h-full min-h-160 flex-col bg-bg font-body text-text">

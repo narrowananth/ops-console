@@ -1036,12 +1036,26 @@ on, the console installs one by itself once no agent run is going.
 _Avoid_: upgrade
 
 **Desktop alert**:
-A notice the operator's browser shows while the console is open in a tab they are not looking at: a run needs them, a run
-ended, or a Connection or integration starts failing or answers again. Each of the three is switched on per browser under
-Notifications on Accounts & Privacy. Clicking one brings the console's tab to the front and opens what it is about: the
-Session, the integration, the pull request or the Monitor page. One about a Connection opens Sessions, where the operator
-asks the agent to fix it.
-_Avoid_: notification, push
+A notice the operator's browser or the desktop app shows while the console is not in front: a Session event under
+**Session notifications**, a device pairing, or a Connection or integration that starts failing or answers again (its own
+switch). Clicking one brings the console to the front and opens what it is about: the Session, the integration or the
+Remote access tab. One about a Connection opens Sessions, where the operator asks the agent to fix it.
+_Avoid_: push
+
+**Session notifications**:
+What a Session's events do in this browser, one setting with four choices: Off, Notifications only, Sound only, or
+Notifications with sound. The events are a completed turn, an Approval, a question or Masked field, a usage limit and a
+failed run (docs/specs/notifications-by-event.md).
+_Avoid_: alerts, chime
+
+**In-app notification**:
+A toast in the console, while it has focus, for an event of a Session the operator is not looking at, with Open Session.
+_Avoid_: banner, popup
+
+**Notification badge**:
+The count of Sessions with an unread Desktop alert: a red disc on the browser tab's icon, the desktop app's dock count,
+or its taskbar overlay on Windows. Focus on the console clears it.
+_Avoid_: unread count
 
 **Remembered view**:
 What the operator picked, ticked, typed or opened on a page, kept until they change it, through page switches,
