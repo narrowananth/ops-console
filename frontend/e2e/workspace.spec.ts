@@ -1246,37 +1246,47 @@ test('a Session opens at its newest message', async ({ page }) => {
   await expect(marks.nth(39)).not.toHaveAttribute('aria-current', 'location');
 });
 
-/** A daemon that keeps the queued message as the real one does: Stop holds it, Send now stops a run and sends it. */
+/**
+ * A daemon that keeps the Queued messages as the real one does: Queue adds one at the end, Stop holds them, Send now on
+ * one sends it (starting a run), Take back and Delete remove one. `queued` is the texts in order.
+ */
 async function routeQueue(page: Page) {
-  const daemonState: { state: FakeSession['state']; queued: string | null; sent: string[]; stops: number } = {
+  const daemonState: {
+    state: FakeSession['state'];
+    queue: { id: string; text: string; created_at: string }[];
+    readonly queued: string | null;
+    sent: string[];
+    stops: number;
+  } = {
     state: 'working',
-    queued: null,
+    queue: [],
+    get queued() {
+      return this.queue[0]?.text ?? null;
+    },
     sent: [],
     stops: 0,
   };
+  let next = 0;
   await page.route('**/api/repos', (route) =>
     route.fulfill({ json: { data: [repo('r1', 'apis', 1)], meta: { next_cursor: null } } }),
   );
   await page.route(/\/api\/sessions\?kind=repo/, (route) =>
     route.fulfill({
       json: {
-        data: [
-          {
-            ...session('s1', 'r1', 'engage platform', daemonState.state),
-            queued_message: daemonState.queued,
-          },
-        ],
+        data: [{ ...session('s1', 'r1', 'engage platform', daemonState.state), queued_messages: daemonState.queue }],
       },
     }),
   );
   await page.route('**/api/sessions/s1/messages', (route) => route.fulfill({ json: { data: [] } }));
   await page.route('**/api/sessions/s1/queue', (route) => {
-    const method = route.request().method();
-    if (method === 'PUT') {
-      daemonState.queued = route.request().postDataJSON().text;
-      return route.fulfill({ json: { data: { queued: true } } });
-    }
-    daemonState.queued = null;
+    const text = (route.request().postDataJSON() as { text: string }).text;
+    const id = `q${++next}`;
+    daemonState.queue.push({ id, text, created_at: NOW });
+    return route.fulfill({ json: { data: { steered: false, queued: true, id, note: null } } });
+  });
+  await page.route(/\/api\/sessions\/s1\/queue\/q\d+$/, (route) => {
+    const id = new URL(route.request().url()).pathname.split('/').at(-1);
+    daemonState.queue = daemonState.queue.filter((one) => one.id !== id);
     return route.fulfill({ status: 204 });
   });
   await page.route('**/api/sessions/s1/stop', (route) => {
@@ -1284,13 +1294,20 @@ async function routeQueue(page: Page) {
     daemonState.stops++;
     return route.fulfill({ status: 204 });
   });
-  await page.route('**/api/sessions/s1/queue/send', (route) => {
-    if (daemonState.queued !== null) daemonState.sent.push(daemonState.queued);
-    daemonState.queued = null;
+  await page.route(/\/api\/sessions\/s1\/queue\/q\d+\/send$/, (route) => {
+    const id = new URL(route.request().url()).pathname.split('/').at(-2);
+    const sent = daemonState.queue.find((one) => one.id === id);
+    if (sent) daemonState.sent.push(sent.text);
+    daemonState.queue = daemonState.queue.filter((one) => one.id !== id);
     daemonState.state = 'working';
-    return route.fulfill({ status: 204 });
+    return route.fulfill({ json: { data: { steered: false, queued: false, id: null, note: null } } });
   });
   return daemonState;
+}
+
+/** Queue: mod+Enter does the other of the browser's Follow-up behaviour, which is Steer by default. */
+async function queueTyped(page: Page) {
+  await page.getByRole('textbox', { name: 'Message' }).press('ControlOrMeta+Enter');
 }
 
 test('a queued message waits through Stop, and Send now sends it', async ({ page }) => {
@@ -1300,7 +1317,7 @@ test('a queued message waits through Stop, and Send now sends it', async ({ page
   const box = page.getByRole('textbox', { name: 'Message' });
   await expect(box).toBeEnabled();
   await box.fill('also add a test');
-  await page.getByRole('button', { name: 'Queue' }).click();
+  await queueTyped(page);
   await expect(page.getByRole('status').filter({ hasText: 'Queued' })).toContainText('also add a test');
   await expect(box).toHaveText('');
   expect(daemonState.sent).toEqual([]);
@@ -1322,13 +1339,13 @@ test('Send now sends the queued message of a run that is going, and Take back pu
 
   const box = page.getByRole('textbox', { name: 'Message' });
   await box.fill('do it now');
-  await page.getByRole('button', { name: 'Queue' }).click();
+  await queueTyped(page);
   await page.getByRole('button', { name: 'Send now' }).click();
   await expect.poll(() => daemonState.sent).toEqual(['do it now']);
 
   daemonState.state = 'working';
   await box.fill('never mind this');
-  await page.getByRole('button', { name: 'Queue' }).click();
+  await queueTyped(page);
   await expect(page.getByRole('status').filter({ hasText: 'Queued' })).toContainText('never mind this');
   await page.getByRole('button', { name: 'Take back' }).click();
   await expect(box).toHaveText('never mind this');
@@ -1339,7 +1356,11 @@ test('a queued message is a card on the composer: two lines with More, its skill
   page,
 }) => {
   const daemonState = await routeQueue(page);
-  daemonState.queued = `$pr ${'also check the guest cart total when shipping is missing. '.repeat(8)}`;
+  daemonState.queue.push({
+    id: 'q0',
+    text: `$pr ${'also check the guest cart total when shipping is missing. '.repeat(8)}`,
+    created_at: NOW,
+  });
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
 
   const note = page.getByRole('status').filter({ hasText: 'Queued' });
@@ -1363,7 +1384,7 @@ test('a queued message shows the operator’s words and file chips, and Take bac
   const PATH = '/Users/example/Library/Application Support/ops-console/attachments/s1/0f0b64c6.png';
   const stored = `[📎 ${NAME}] also need to add this\n\nAttached files (open each with the Read tool):\n- ${NAME}: ${PATH} (image/png, 20 KB)`;
   const daemonState = await routeQueue(page);
-  daemonState.queued = stored;
+  daemonState.queue.push({ id: 'q0', text: stored, created_at: NOW });
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
 
   const note = page.getByRole('status').filter({ hasText: 'Queued' });
@@ -1381,7 +1402,7 @@ test('a queued message shows the operator’s words and file chips, and Take bac
   await expect(box).not.toContainText('/Users/example');
 
   // Sent again, the file goes with it exactly as it did.
-  await page.getByRole('button', { name: 'Queue' }).click();
+  await queueTyped(page);
   await expect.poll(() => daemonState.queued).toBe(stored);
 });
 
@@ -1903,7 +1924,7 @@ test('Delete drops a queued message after asking: nothing is sent, nothing comes
 
   const box = page.getByRole('textbox', { name: 'Message' });
   await box.fill('drop this one');
-  await page.getByRole('button', { name: 'Queue' }).click();
+  await queueTyped(page);
   const note = page.getByRole('status').filter({ hasText: 'Queued' });
   await expect(note).toContainText('drop this one');
   await box.fill('and keep this');
@@ -1930,7 +1951,7 @@ test('Delete drops a message held after Stop, and it stays gone after a reload',
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
 
   await page.getByRole('textbox', { name: 'Message' }).fill('held then dropped');
-  await page.getByRole('button', { name: 'Queue' }).click();
+  await queueTyped(page);
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
   const held = page.getByRole('status').filter({ hasText: 'On hold' });
   await expect(held).toContainText('held then dropped');
@@ -1950,14 +1971,14 @@ test('Delete drops a message held after Stop, and it stays gone after a reload',
 
 test('Delete is off while Send now is sending', async ({ page }) => {
   await routeQueue(page);
-  await page.route('**/api/sessions/s1/queue/send', async (route) => {
+  await page.route(/\/api\/sessions\/s1\/queue\/q\d+\/send$/, async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 1000));
-    return route.fulfill({ status: 204 });
+    return route.fulfill({ json: { data: { steered: false, queued: false, id: null, note: null } } });
   });
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
 
   await page.getByRole('textbox', { name: 'Message' }).fill('on its way');
-  await page.getByRole('button', { name: 'Queue' }).click();
+  await queueTyped(page);
   const note = page.getByRole('status').filter({ hasText: 'Queued' });
   await note.getByRole('button', { name: 'Send now' }).click();
   await expect(note.getByRole('button', { name: 'Delete' })).toBeDisabled();
@@ -1965,7 +1986,7 @@ test('Delete is off while Send now is sending', async ({ page }) => {
 
 test('when the daemon refuses Delete, the question says why and the message stays', async ({ page }) => {
   const daemonState = await routeQueue(page);
-  await page.route('**/api/sessions/s1/queue', (route) =>
+  await page.route(/\/api\/sessions\/s1\/queue\/q\d+$/, (route) =>
     route.request().method() === 'DELETE'
       ? route.fulfill({ status: 500, json: { error: { code: 'internal_error', message: 'could not clear it' } } })
       : route.fallback(),
@@ -1973,7 +1994,7 @@ test('when the daemon refuses Delete, the question says why and the message stay
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
 
   await page.getByRole('textbox', { name: 'Message' }).fill('stuck message');
-  await page.getByRole('button', { name: 'Queue' }).click();
+  await queueTyped(page);
   const note = page.getByRole('status').filter({ hasText: 'Queued' });
   await note.getByRole('button', { name: 'Delete' }).click();
   const ask = page.getByRole('alertdialog', { name: 'Delete the queued message?' });
