@@ -146,6 +146,8 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   private readonly logger = new Logger('accounts');
   /** Sign-ins waiting on the operator, by account id. */
   private readonly logins = new Map<string, Login>();
+  /** Why a new account's sign-in failed, while its removal runs: the `account.removed` event carries it. */
+  private readonly removalReasons = new Map<string, string>();
   private usageTimer: NodeJS.Timeout | undefined;
   /** Usage reads waiting or going. Reads run one at a time, in the order asked. */
   private reads = 0;
@@ -583,18 +585,21 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     }
     // A cancel deletes through `cancelLogin`, and a turned-down code starts a new link through `submitCode`. A
     // sign-in the operator declined, or that failed or timed out, ends here.
-    if (failure && !login.abort.signal.aborted && !login.codeSent) await this.discardIfNew(account.id);
+    if (failure && !login.abort.signal.aborted && !login.codeSent) await this.discardIfNew(account.id, failure.message);
     return failure;
   }
 
   /** Deletes an account that was added but never signed in, so an abandoned sign-in leaves no row behind. */
-  private async discardIfNew(id: string): Promise<void> {
+  private async discardIfNew(id: string, reason?: string): Promise<void> {
     const row = this.store.db.select().from(claudeAccounts).where(eq(claudeAccounts.id, id)).get();
     if (!row || row.signedIn || row.email !== null || row.label !== NEW_ACCOUNT_LABEL) return;
+    if (reason !== undefined) this.removalReasons.set(id, reason);
     try {
       await this.remove(id);
     } catch (error) {
       this.logger.warn(`removing "${row.label}" failed: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      this.removalReasons.delete(id);
     }
   }
 
@@ -1143,7 +1148,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
             .values({ id, agent: account.agent, email: account.email, label: account.label, removedAt: nowIso })
             .run();
         }
-        emit('account.removed', { account_id: id });
+        emit('account.removed', { account_id: id, reason: this.removalReasons.get(id) ?? null });
       });
       await this.signIns.drop(account.agent, id);
       await rm(this.configDir(account), { recursive: true, force: true });
@@ -1177,7 +1182,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
           .values({ id, email: account.email, label: account.label, removedAt: nowIso })
           .run();
       }
-      emit('account.removed', { account_id: id });
+      emit('account.removed', { account_id: id, reason: this.removalReasons.get(id) ?? null });
     });
     await rm(this.configDir(account), { recursive: true, force: true });
   }

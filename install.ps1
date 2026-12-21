@@ -23,17 +23,28 @@
     throw "ops-console install: $message"
   }
 
+  # The machine's own CPU. The system environment in the registry names it even to an x64 PowerShell that Windows on
+  # ARM runs under emulation, where the process environment reads AMD64; .NET Framework's OSArchitecture can answer
+  # nothing at all, so a blank answer never replaces one already read.
   $cpu = $env:PROCESSOR_ARCHITECTURE
   if ($env:PROCESSOR_ARCHITEW6432) { $cpu = $env:PROCESSOR_ARCHITEW6432 }
   try {
-    # An x64 PowerShell emulated on an ARM64 machine reads AMD64 from the environment; the OS answers ARM64.
-    $cpu = [string][System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+    $native = [string](Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' -Name PROCESSOR_ARCHITECTURE -ErrorAction Stop).PROCESSOR_ARCHITECTURE
+    if ($native) { $cpu = $native }
   } catch {}
-  switch ($cpu) {
-    { $_ -in 'AMD64', 'X64' } { $arch = 'x64' }
-    default { Fail "unsupported platform Windows $cpu; ops-console runs on Windows x64" }
+  try {
+    $os = [string][System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+    if ($os) { $cpu = $os }
+  } catch {}
+  # The builds to take, best first. Windows 11 on ARM runs x64 programs, so an ARM64 machine falls back to the x64 build
+  # when the release has no ARM64 one; Windows 10 on ARM cannot run them.
+  switch (([string]$cpu).ToUpperInvariant()) {
+    { $_ -in 'AMD64', 'X64' } { $arches = @('x64') }
+    'ARM64' {
+      $arches = if ([Environment]::OSVersion.Version.Build -ge 22000) { @('arm64', 'x64') } else { @('arm64') }
+    }
+    default { Fail "unsupported CPU '$cpu': ops-console runs on Windows x64 and ARM64" }
   }
-  $zip = "ops-console-win32-$arch.zip"
 
   if ($env:OPS_CONSOLE_RELEASE_URL) {
     $base = $env:OPS_CONSOLE_RELEASE_URL.TrimEnd('/')
@@ -77,16 +88,24 @@
   $work = Join-Path $installDir (".install." + [Guid]::NewGuid().ToString('N').Substring(0, 8))
   New-Item -ItemType Directory -Path $work | Out-Null
   try {
-    Write-Output "Downloading $zip"
-    Get-ReleaseFile $zip (Join-Path $work $zip)
     Get-ReleaseFile 'checksums.txt' (Join-Path $work 'checksums.txt')
-
-    $expected = $null
+    $sums = @{}
     foreach ($line in [IO.File]::ReadAllLines((Join-Path $work 'checksums.txt'))) {
       $fields = $line.Trim() -split '\s+'
-      if ($fields.Count -eq 2 -and $fields[1] -eq $zip) { $expected = $fields[0].ToLowerInvariant() }
+      if ($fields.Count -eq 2) { $sums[$fields[1]] = $fields[0].ToLowerInvariant() }
     }
-    if (-not $expected) { Fail "checksums.txt has no entry for $zip" }
+    # The first build this release publishes, in the order above.
+    $zip = $null
+    foreach ($arch in $arches) {
+      if ($sums.ContainsKey("ops-console-win32-$arch.zip")) { $zip = "ops-console-win32-$arch.zip"; break }
+    }
+    if (-not $zip) { Fail "this release has no build for Windows $($arches -join ' or ')" }
+    if ($zip -ne "ops-console-win32-$($arches[0]).zip") {
+      Write-Output "This release has no Windows $($arches[0]) build: installing the $arch build, which Windows runs under emulation."
+    }
+    $expected = $sums[$zip]
+    Write-Output "Downloading $zip"
+    Get-ReleaseFile $zip (Join-Path $work $zip)
     $actual = Get-Sha256 (Join-Path $work $zip)
     if ($expected -ne $actual) { Fail "checksum mismatch for $zip; nothing was installed" }
 

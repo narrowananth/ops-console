@@ -924,7 +924,11 @@ export function AccountsPane() {
       </section>
       {signIn !== null && <ProviderSignInDialog state={signIn} list={list} onState={setSignIn} onClose={closeSignIn} />}
       {linkFor !== null && (
-        <SignInLinkDialog account={list.find((account) => account.id === linkFor)} onClose={() => setLinkFor(null)} />
+        <SignInLinkDialog
+          accountId={linkFor}
+          account={list.find((account) => account.id === linkFor)}
+          onClose={() => setLinkFor(null)}
+        />
       )}
       {ready && (
         <>

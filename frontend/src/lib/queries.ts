@@ -143,6 +143,8 @@ export const queryKeys = {
   health: ['health'] as const,
   settings: ['settings'] as const,
   accounts: ['agent-accounts'] as const,
+  /** Why a new account's sign-in failed, as `account.removed` told it; never fetched, only set by the live socket. */
+  signInFailure: (accountId: string) => ['sign-in-failure', accountId] as const,
   accountUsage: ['account-usage'] as const,
   /** Not under `sessions`: a step does not refetch them; opening the view or its range does. */
   runFailures: ['run-failures'] as const,

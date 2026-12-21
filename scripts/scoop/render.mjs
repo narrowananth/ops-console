@@ -5,44 +5,54 @@
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
-const ZIP = 'ops-console-win32-x64.zip';
+const ZIP = { '64bit': 'ops-console-win32-x64.zip', arm64: 'ops-console-win32-arm64.zip' };
 
-/** The bucket's manifest, as Scoop reads it: JSON with a final newline. */
-export function renderManifest({ version, sha256 }) {
+/** Scoop's script for one architecture: the release folder install.ps1 reads, with that zip and its checksum line. */
+function installerScript(zip, sha256) {
+  return [
+    "$release = Join-Path $dir 'release'",
+    'New-Item -ItemType Directory -Force -Path $release | Out-Null',
+    `Move-Item -LiteralPath (Join-Path $dir 'ops-console.download') -Destination (Join-Path $release '${zip}') -Force`,
+    `[IO.File]::WriteAllText((Join-Path $release 'checksums.txt'), "${sha256}  ${zip}\`n")`,
+    'Add-Type -AssemblyName System.IO.Compression.FileSystem',
+    `$zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $release '${zip}'))`,
+    'try {',
+    '  foreach ($entry in $zip.Entries) {',
+    "    $name = $entry.FullName -replace '^\\./', ''",
+    "    if ($name -in 'install.ps1', 'VERSION', 'scoop-entry.ps1') {",
+    '      [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $release $name), $true)',
+    '    }',
+    '  }',
+    '} finally {',
+    '  $zip.Dispose()',
+    '}',
+    "Move-Item -LiteralPath (Join-Path $release 'scoop-entry.ps1') -Destination (Join-Path $dir 'ops-console.ps1') -Force",
+  ];
+}
+
+/**
+ * The bucket's manifest, as Scoop reads it: JSON with a final newline. `arm64Sha256` adds the ARM64 build; a release
+ * without one leaves ARM64 machines to Scoop's x64 entry, which Windows 11 runs under emulation.
+ */
+export function renderManifest({ version, sha256, arm64Sha256 }) {
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`version "${version}" is not a plain release version`);
-  if (!/^[0-9a-f]{64}$/.test(sha256)) throw new Error(`sha256 "${sha256}" is not 64 hex digits`);
+  for (const sum of [sha256, ...(arm64Sha256 === undefined ? [] : [arm64Sha256])]) {
+    if (!/^[0-9a-f]{64}$/.test(sum)) throw new Error(`sha256 "${sum}" is not 64 hex digits`);
+  }
+  const entry = (arch, sum) => ({
+    // A name with no archive extension: Scoop keeps the file as downloaded instead of extracting it.
+    url: `https://github.com/narrowananth/ops-console/releases/download/v${version}/${ZIP[arch]}#/ops-console.download`,
+    hash: sum,
+    installer: { script: installerScript(ZIP[arch], sum) },
+  });
   const manifest = {
     version,
     description: 'Local web console for production ops on top of Claude Code',
     homepage: 'https://opsconsole.org',
     license: 'MIT',
     architecture: {
-      '64bit': {
-        // A name with no archive extension: Scoop keeps the file as downloaded instead of extracting it.
-        url: `https://github.com/narrowananth/ops-console/releases/download/v${version}/${ZIP}#/ops-console.download`,
-        hash: sha256,
-      },
-    },
-    installer: {
-      script: [
-        "$release = Join-Path $dir 'release'",
-        'New-Item -ItemType Directory -Force -Path $release | Out-Null',
-        `Move-Item -LiteralPath (Join-Path $dir 'ops-console.download') -Destination (Join-Path $release '${ZIP}') -Force`,
-        `[IO.File]::WriteAllText((Join-Path $release 'checksums.txt'), "${sha256}  ${ZIP}\`n")`,
-        'Add-Type -AssemblyName System.IO.Compression.FileSystem',
-        `$zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $release '${ZIP}'))`,
-        'try {',
-        '  foreach ($entry in $zip.Entries) {',
-        "    $name = $entry.FullName -replace '^\\./', ''",
-        "    if ($name -in 'install.ps1', 'VERSION', 'scoop-entry.ps1') {",
-        '      [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $release $name), $true)',
-        '    }',
-        '  }',
-        '} finally {',
-        '  $zip.Dispose()',
-        '}',
-        "Move-Item -LiteralPath (Join-Path $release 'scoop-entry.ps1') -Destination (Join-Path $dir 'ops-console.ps1') -Force",
-      ],
+      '64bit': entry('64bit', sha256),
+      ...(arm64Sha256 === undefined ? {} : { arm64: entry('arm64', arm64Sha256) }),
     },
     bin: 'ops-console.ps1',
     notes: [
@@ -64,5 +74,6 @@ export function checksumOf(checksums, file) {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const [version, checksumsFile] = process.argv.slice(2);
   const checksums = await readFile(checksumsFile, 'utf8');
-  process.stdout.write(renderManifest({ version, sha256: checksumOf(checksums, ZIP) }));
+  const arm64 = checksums.includes(` ${ZIP.arm64}`) ? checksumOf(checksums, ZIP.arm64) : undefined;
+  process.stdout.write(renderManifest({ version, sha256: checksumOf(checksums, ZIP['64bit']), arm64Sha256: arm64 }));
 }

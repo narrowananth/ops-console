@@ -50,6 +50,7 @@ jobs:
           - { os: linux, arch: x64, runner: ubuntu-22.04, artifact: ops-console-linux-x64.tar.gz }
           - { os: linux, arch: arm64, runner: ubuntu-22.04-arm, artifact: ops-console-linux-arm64.tar.gz }
           - { os: win32, arch: x64, runner: windows-latest, artifact: ops-console-win32-x64.zip }
+          - { os: win32, arch: arm64, runner: windows-11-arm, artifact: ops-console-win32-arm64.zip }
     # GitHub's runner of the build's own OS and architecture: npm builds the native modules for it. Linux builds on
     # Ubuntu 22.04, so they link against glibc 2.35 and run there and on anything newer.
     runs-on: ${{ matrix.runner }}
@@ -230,7 +231,7 @@ jobs:
           set -eu
           cd release
           files="ops-console-darwin-arm64.tar.gz ops-console-darwin-x64.tar.gz ops-console-linux-x64.tar.gz
-            ops-console-linux-arm64.tar.gz ops-console-win32-x64.zip"
+            ops-console-linux-arm64.tar.gz ops-console-win32-x64.zip ops-console-win32-arm64.zip"
           sha256sum $files > checksums.txt
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes $files checksums.txt
 

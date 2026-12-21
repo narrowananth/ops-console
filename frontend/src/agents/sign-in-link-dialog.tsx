@@ -1,8 +1,9 @@
 import { type ClaudeAccount, SignInVia } from '@ops-console/shared';
+import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { BrandIcon } from '../components/ui/brand-icon';
 import { Button, Spinner } from '../components/ui/button';
-import { useCancelLogin, useStartLogin, useSubmitSignInCode } from '../lib/queries';
+import { queryKeys, useCancelLogin, useStartLogin, useSubmitSignInCode } from '../lib/queries';
 
 function left(iso: string, now: number): string {
   const seconds = Math.max(0, Math.round((Date.parse(iso) - now) / 1000));
@@ -41,7 +42,15 @@ function Step({ number, title, children }: { number: number; title: string; chil
  * whose Show link opens it again, until the link runs out and a new account is removed; Delete sign-in stops it now.
  * Escape, Close and a click on the dimmed page close it.
  */
-export function SignInLinkDialog({ account, onClose }: { account: ClaudeAccount | undefined; onClose: () => void }) {
+export function SignInLinkDialog({
+  accountId,
+  account,
+  onClose,
+}: {
+  accountId: string;
+  account: ClaudeAccount | undefined;
+  onClose: () => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [code, setCode] = useState('');
   const [copied, setCopied] = useState(false);
@@ -49,6 +58,15 @@ export function SignInLinkDialog({ account, onClose }: { account: ClaudeAccount 
   const submit = useSubmitSignInCode();
   const restart = useStartLogin();
   const cancel = useCancelLogin();
+  // The list can lag the add by a refetch: "removed" only once the account was there and is gone.
+  const seen = useRef(false);
+  if (account) seen.current = true;
+  // Set by the live socket when a failed sign-in removed the new account; never fetched.
+  const failure = useQuery({
+    queryKey: queryKeys.signInFailure(accountId),
+    queryFn: () => null as string | null,
+    enabled: false,
+  }).data;
 
   useEffect(() => {
     const box = dialog.current;
@@ -105,10 +123,21 @@ export function SignInLinkDialog({ account, onClose }: { account: ClaudeAccount 
         </Button>
       </div>
 
-      {!account ? (
-        <p className="m-0 px-5 pt-3 pb-5 text-[13px] text-neutral-700">
-          This sign-in ended and the new account was removed. Add by sign-in link again for a new link.
+      {!account && !seen.current && !failure ? (
+        <p className="m-0 flex items-center gap-2 px-5 pt-3 pb-5 text-[13px] text-neutral-700">
+          <Spinner /> Starting the sign-in…
         </p>
+      ) : !account ? (
+        <div className="flex flex-col gap-2 px-5 pt-3 pb-5 text-[13px] text-neutral-700">
+          {failure && (
+            <p role="alert" className="m-0 text-accent-800">
+              The sign-in failed: {failure}
+            </p>
+          )}
+          <p className="m-0">
+            This sign-in ended and the new account was removed. Add by sign-in link again for a new link.
+          </p>
+        </div>
       ) : account.signed_in && !account.signing_in ? (
         <p role="status" className="m-0 px-5 pt-3 pb-5 text-[13px]">
           Signed in as <strong className="font-mono">{account.email ?? account.label}</strong>. The account is in the

@@ -194,6 +194,14 @@ export class ClaudeCli {
     // Only a sign-in through the link takes a pasted code.
     if (openBrowser) child.stdin.end();
     let output = '';
+    // A program that cannot start (not found, not executable) closes with no output: say which one, not just "failed".
+    let startError: string | null = null;
+    child.on('error', (error: NodeJS.ErrnoException) => {
+      startError =
+        error.code === 'ENOENT'
+          ? `Claude Code is not installed: ${this.bin} was not found`
+          : `Claude Code could not start: ${error.message}`;
+    });
     const link = new Promise<string>((resolve, reject) => {
       const read = (data: Buffer) => {
         output = (output + data.toString()).slice(-4000);
@@ -210,7 +218,7 @@ export class ClaudeCli {
       signal.addEventListener('abort', () => reject(signal.reason), { once: true });
       child.on('close', (code) => {
         if (code === 0) resolve();
-        else reject(new ApiError(502, ErrorCode.UpstreamFailed, authLoginFailure(output)));
+        else reject(new ApiError(502, ErrorCode.UpstreamFailed, startError ?? authLoginFailure(output)));
       });
     });
     return {
