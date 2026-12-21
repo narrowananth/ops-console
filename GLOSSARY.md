@@ -925,6 +925,19 @@ A browser on another machine that swapped a Pairing code for a Device token. It 
 `tailscale`). It expires after 30 days unused, and Revoke ends it at once.
 _Avoid_: remote client, guest
 
+**Require approval for new devices**:
+The Remote access setting, off by default, under which a device that pairs waits as a Pending device until someone at
+the console's machine approves it.
+
+**Pending device**:
+A Paired device waiting for approval. It may only read whether it got in, or cancel. Approve lets it in; Deny, Cancel
+or 10 minutes without approval remove it, and it must pair again.
+_Avoid_: unapproved device, guest
+
+**Verification code**:
+The 8-character code (`K7QF-M2XP`) made from a Device token that both the Pending device and the console's machine
+show. The operator approves only when the two match. `ops-console devices approve` takes it in place of the id.
+
 **Pairing code**:
 The one-time credential a Loopback client makes for one Paired device: a link with a secret in its fragment, a QR of
 the link and a 10-character code to type. Valid 10 minutes, once.

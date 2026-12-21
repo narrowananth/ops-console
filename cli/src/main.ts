@@ -55,11 +55,14 @@ const USAGE = `Usage: ops-console <command>
   remote [off|lan|tailscale] [--port <n>]
               Show Remote access, or set it: off (this machine only), lan (this network, plain HTTP)
               or tailscale (your tailnet, HTTPS through Tailscale Serve).
+  remote approval on|off
+              Require approval for new devices: a device that pairs waits until you approve it here.
   pair [--scope <scope>]… [--name <label>]
               Make a Pairing code for another device: a QR code, a link and a code to type, valid 10
               minutes, once. read is always on; add sessions, connections, terminal or settings.
-  devices [revoke <id>]
-              List Paired devices, or revoke one at once.
+  devices [approve|deny|revoke <code-or-id>]
+              List Paired devices with their verification codes. approve lets in the waiting device
+              that shows the code, deny turns it away, revoke ends a device at once.
   --version   Print the installed version`;
 
 async function start(): Promise<number> {

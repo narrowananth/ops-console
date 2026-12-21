@@ -6,6 +6,7 @@ import { useCommand, useKeybindingDispatch } from '../keybindings/commands';
 import { cycleFocusArea, useRememberAreaFocus } from '../keybindings/focus-areas';
 import { useLiveEvents } from '../lib/live';
 import { usePrefetchPullRequests } from '../lib/queries';
+import { DeviceRequests, usePairingAlerts } from '../remote/device-approval';
 import { OldAccountsAddress, OldAgentRunsAddress } from '../settings/old-addresses';
 import { AdminAccessBanner } from './admin-access';
 import { KeychainWaitBanner } from './keychain-wait';
@@ -54,6 +55,7 @@ export function Shell() {
   useKeepAddress();
   useRunAlerts();
   useHealthAlerts();
+  usePairingAlerts();
   useKeybindingDispatch();
   useRememberAreaFocus();
   useOpenRequests();
@@ -68,6 +70,7 @@ export function Shell() {
     <div className="flex min-h-0 flex-1">
       <Sidebar />
       <UpdateNotice />
+      <DeviceRequests />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <KeychainWaitBanner />
         <AdminAccessBanner />

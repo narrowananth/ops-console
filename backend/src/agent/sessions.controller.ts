@@ -34,6 +34,7 @@ import {
   planBodySchema,
   type QuestionRequest,
   type QueuedMessage,
+  type RegeneratedTitle,
   type RewoundMessage,
   type RunDetail,
   type RunFailure,
@@ -496,6 +497,13 @@ export class SessionsController {
   @HttpCode(200)
   unarchive(@Param() params: unknown): { data: Session } {
     return this.lifecycleView(this.lifecycle.unarchive(parseInput(idParams, params, 'params').id));
+  }
+
+  /** Regenerate title: the text generator writes the title again from the whole conversation. */
+  @Post(':id/title/regenerate')
+  @HttpCode(200)
+  async regenerateTitle(@Param() params: unknown): Promise<{ data: RegeneratedTitle }> {
+    return { data: await this.runtime.regenerateTitle(parseInput(idParams, params, 'params').id) };
   }
 
   private lifecycleView(row: Parameters<SessionsService['view']>[0]): { data: Session } {

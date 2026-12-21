@@ -1,7 +1,9 @@
-import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Put } from '@nestjs/common';
 import {
   createTextGeneratorSchema,
   listTextGeneratorModelsSchema,
+  putRepoTextGenerationSchema,
+  type RepoTextGeneration,
   Scope,
   type TextGeneration,
   type TextGenerator,
@@ -14,6 +16,7 @@ import { RequiresScope, TakesSecret } from '../remote/route-scope';
 import { TextGenerationService } from './text-generation.service';
 
 const generatorParams = z.object({ id: z.string().min(1) });
+const repoParams = z.object({ repo_id: z.string().min(1) });
 
 /** Text generators. The choice and the writing style go through `PATCH /settings` key `text_generation`. */
 @RequiresScope(Scope.Settings)
@@ -44,6 +47,28 @@ export class TextGenerationController {
   async remove(@Param() params: unknown): Promise<void> {
     const { id } = parseInput(generatorParams, params, 'params');
     await this.textGeneration.remove(id);
+  }
+
+  /** A Repo's own settings; every field null when it inherits them all. */
+  @Get('repos/:repo_id')
+  repo(@Param() params: unknown): { data: RepoTextGeneration } {
+    const { repo_id } = parseInput(repoParams, params, 'params');
+    return { data: this.textGeneration.repo(repo_id) };
+  }
+
+  /** Replaces a Repo's own settings; a field left out or null inherits the console's. */
+  @Put('repos/:repo_id')
+  putRepo(@Param() params: unknown, @Body() body: unknown): { data: RepoTextGeneration } {
+    const { repo_id } = parseInput(repoParams, params, 'params');
+    return { data: this.textGeneration.putRepo(repo_id, parseInput(putRepoTextGenerationSchema, body, 'body')) };
+  }
+
+  /** Reset all: the Repo inherits every setting again. */
+  @Delete('repos/:repo_id')
+  @HttpCode(204)
+  resetRepo(@Param() params: unknown): void {
+    const { repo_id } = parseInput(repoParams, params, 'params');
+    this.textGeneration.resetRepo(repo_id);
   }
 
   /** The models a generator serves; with `test`, a tiny request proves the key, endpoint and model. */

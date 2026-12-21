@@ -139,7 +139,7 @@ export class PullRequestOpeningService implements PullRequestOpener {
   async draft(sessionId: string, requestedBase?: string): Promise<PullRequestDraft> {
     const found = await this.openable(sessionId, requestedBase);
     const base = requestedBase ?? found.repo.defaultBranch;
-    if (this.textGeneration.active()) {
+    if (this.textGeneration.active(found.repo.id)) {
       const context = await this.git.rangeContext(found.repo.path, base, found.branch);
       const written = await this.textGeneration.pullRequest(
         { dir: found.repo.path, repoId: found.repo.id },

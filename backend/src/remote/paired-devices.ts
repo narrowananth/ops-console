@@ -7,7 +7,6 @@ import {
   APPROVAL_WAIT_MS,
   DEVICE_IDLE_EXPIRY_MS,
   ErrorCode,
-  normalizeVerificationCode,
   type PairedDevice,
   PairedDeviceChange,
   type PairedDeviceRoute,
@@ -121,14 +120,6 @@ export class PairedDevices {
     this.logAction(`approve ${row.name} (${row.id})`);
     this.changed(approved, PairedDeviceChange.Approved);
     return this.view(approved, null);
-  }
-
-  /** The devices a verification code or an id names, for the CLI. */
-  find(codeOrId: string): PairedDevice[] {
-    const wanted = normalizeVerificationCode(codeOrId);
-    return this.list(null).filter(
-      (device) => device.id === codeOrId || normalizeVerificationCode(device.verification_code) === wanted,
-    );
   }
 
   /**
@@ -253,6 +244,7 @@ export class PairedDevices {
       verification_code: verificationCode(row.tokenHash),
       approval_expires_at:
         row.approvedAt === null ? new Date(Date.parse(row.createdAt) + APPROVAL_WAIT_MS).toISOString() : null,
+      approved_at: row.approvedAt,
       current: row.id === currentId,
     };
   }

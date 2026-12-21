@@ -52,6 +52,8 @@ export const pairedDeviceSchema = z.object({
   verification_code: z.string(),
   /** When a pending device's wait ends; null once approved. */
   approval_expires_at: z.string().nullable(),
+  /** When it was let in: on pairing, or on approval when the console requires it. Null while it waits. */
+  approved_at: z.string().nullable(),
   /** True for the device asking. */
   current: z.boolean(),
 });
@@ -128,6 +130,15 @@ export enum PairedDeviceChange {
 /** A verification code as the operator may type it: any case, with or without the dash. */
 export function normalizeVerificationCode(code: string): string {
   return code.toUpperCase().replace(/[^0-9A-Z]/g, '');
+}
+
+/** The devices an id or a verification code names. Two devices can show one code; a caller acts only on one match. */
+export function devicesNamed(devices: readonly PairedDevice[], codeOrId: string): PairedDevice[] {
+  const wanted = normalizeVerificationCode(codeOrId);
+  return devices.filter(
+    (device) =>
+      device.id === codeOrId || (wanted !== '' && normalizeVerificationCode(device.verification_code) === wanted),
+  );
 }
 
 /** Whether a browser's hostname names the machine it runs on. */

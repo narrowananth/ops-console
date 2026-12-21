@@ -4,6 +4,7 @@ import { Button, Spinner } from '../components/ui/button';
 import { ApiError } from '../lib/api';
 import { pair } from '../lib/remote-queries';
 import { machineName } from '../lib/session';
+import { takePairNote } from './device-approval';
 
 const FIELD =
   'w-full rounded-md border border-divider bg-card px-2.5 py-1.5 text-[13px] text-text outline-none focus:border-accent-400';
@@ -44,13 +45,14 @@ function codeFromFragment(): string {
 
 /**
  * The Pair page, served to anyone on the Remote port: swaps a Pairing code for a Device token kept in this browser,
- * then opens the console.
+ * then opens the console, or the wait for approval when the console requires it.
  */
 export function PairPage() {
   const machine = machineName();
   const [code, setCode] = useState(codeFromFragment);
   const [name, setName] = useState(() => deviceNameFrom(navigator.userAgent));
   const [error, setError] = useState<string | null>(null);
+  const [note] = useState(takePairNote);
   const [busy, setBusy] = useState(false);
   const codeId = useId();
   const nameId = useId();
@@ -92,6 +94,11 @@ export function PairPage() {
             Make a code on {machine} under Settings › Remote access, or with <code>ops-console pair</code>.
           </p>
         </div>
+        {note && (
+          <p role="status" className="m-0 text-xs text-accent-700">
+            {note}
+          </p>
+        )}
         <label htmlFor={codeId} className="flex flex-col gap-1 text-xs font-semibold">
           Pairing code
           <input
