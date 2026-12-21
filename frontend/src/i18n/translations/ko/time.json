@@ -1,0 +1,21 @@
+{
+  "_meta": {
+    "machineTranslated": true,
+    "needsReview": true
+  },
+  "justNow": "방금",
+  "ago": "전",
+  "secondsShort": "{count}초",
+  "minutesShort": "{count}분",
+  "hoursShort": "{count}시간",
+  "daysShort": "{count}일",
+  "minutesAgo": "{count}분 전",
+  "hoursAgo": "{count}시간 전",
+  "daysAgo": "{count}일 전",
+  "yesterdayAt": "어제 {time}",
+  "tomorrowAt": "내일 {time}",
+  "timeThenDate": "{date} {time}",
+  "expired": "만료됨",
+  "expiresInAMoment": "곧 만료됨",
+  "expiresIn": "{duration} 후 만료"
+}

@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import { App } from './app/app';
 import { applyDisplaySize, useUi } from './app/ui-store';
+import { startI18n, whenLocaleReady } from './i18n/runtime';
 import { takeTokenFromUrl } from './lib/session';
 import { migrateNotificationMode } from './notifications/settings';
 import { APP_NAME } from './notifications/window-title';
@@ -20,6 +21,8 @@ useUi.subscribe((state, before) => {
   if (state.displaySize !== before.displaySize) applyDisplaySize(state.displaySize);
 });
 
+startI18n();
+
 const root = document.getElementById('root');
 if (!root) throw new Error('index.html has no #root');
 
@@ -31,12 +34,15 @@ const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 15_000, refetchOnWindowFocus: false, retry: 1 } },
 });
 
-createRoot(root).render(
-  <StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
-        <App />
-      </BrowserRouter>
-    </QueryClientProvider>
-  </StrictMode>,
+// The picked language's catalog loads before the first paint, so the console never draws in English and then switches.
+void whenLocaleReady().then(() =>
+  createRoot(root).render(
+    <StrictMode>
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <App />
+        </BrowserRouter>
+      </QueryClientProvider>
+    </StrictMode>,
+  ),
 );

@@ -1,0 +1,21 @@
+{
+  "_meta": {
+    "machineTranslated": true,
+    "needsReview": true
+  },
+  "justNow": "только что",
+  "ago": "назад",
+  "secondsShort": "{count} с",
+  "minutesShort": "{count} мин",
+  "hoursShort": "{count} ч",
+  "daysShort": "{count} д",
+  "minutesAgo": "{count} мин назад",
+  "hoursAgo": "{count} ч назад",
+  "daysAgo": "{count} д назад",
+  "yesterdayAt": "вчера в {time}",
+  "tomorrowAt": "завтра в {time}",
+  "timeThenDate": "{time}, {date}",
+  "expired": "Истекло",
+  "expiresInAMoment": "Истекает через мгновение",
+  "expiresIn": "Истекает через {duration}"
+}

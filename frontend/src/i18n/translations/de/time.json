@@ -1,0 +1,21 @@
+{
+  "_meta": {
+    "machineTranslated": true,
+    "needsReview": true
+  },
+  "justNow": "gerade eben",
+  "ago": "her",
+  "secondsShort": "{count} s",
+  "minutesShort": "{count} Min.",
+  "hoursShort": "{count} Std.",
+  "daysShort": "{count} T.",
+  "minutesAgo": "vor {count} Min.",
+  "hoursAgo": "vor {count} Std.",
+  "daysAgo": "vor {count} T.",
+  "yesterdayAt": "gestern um {time}",
+  "tomorrowAt": "morgen um {time}",
+  "timeThenDate": "{time}, {date}",
+  "expired": "Abgelaufen",
+  "expiresInAMoment": "Läuft gleich ab",
+  "expiresIn": "Läuft ab in {duration}"
+}
