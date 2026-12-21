@@ -92,6 +92,8 @@ describe('the catalog', () => {
       'oceanbase',
       'redshift',
       'pglite',
+      'bigquery',
+      'spanner',
     ]);
   });
 
@@ -114,6 +116,8 @@ describe('the catalog', () => {
       redshift: 'analytics',
       pglite: 'relational',
       databend: 'analytics',
+      bigquery: 'analytics',
+      spanner: 'cloud',
     });
   });
 

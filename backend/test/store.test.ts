@@ -194,7 +194,7 @@ describe('migration that drops the connector CHECK', () => {
     // A later migration moves these columns out of `sessions`, another drops `run_blocked_hosts`, another moves
     // every Session to Full access, the agent platform migration names the agent of a Session that has run, and the
     // cross-agent migration takes that agent as its last run's, and the harness migration its program. The plan mode
-    // migration puts every Session in default.
+    // migration puts every Session in default, and the Session groups migration in none.
     // The queue migration moves `queued_text` into `queued_messages`, and the lifecycle migration adds its columns.
     rows.sessions = (rows.sessions as Row[]).map(
       ({ opened_pr_number, opened_pr_url, opened_pr_branch, run_blocked_hosts, queued_text, ...rest }) => ({
@@ -209,6 +209,8 @@ describe('migration that drops the connector CHECK', () => {
         harness: agentAfterMigration(rest),
         last_run_harness: agentAfterMigration(rest),
         context_tokens: null,
+        group_id: null,
+        group_order: null,
       }),
     );
     // The Trigger skills migration drops a Report's Playbook id and branches and adds `skill`. The Playbook leftovers
@@ -304,6 +306,8 @@ describe('migration that moves the opened pull request into a list', () => {
         harness: agentAfterMigration(row),
         last_run_harness: agentAfterMigration(row),
         context_tokens: null,
+        group_id: null,
+        group_order: null,
       })),
     );
     expect(db.pragma('foreign_key_check')).toEqual([]);
