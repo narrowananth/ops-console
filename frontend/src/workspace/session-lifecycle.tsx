@@ -102,7 +102,7 @@ export function LifecycleNotice() {
   const current = useSyncExternalStore(subscribe, () => notice);
   const apply = useApplySession();
   const [undoing, setUndoing] = useState(false);
-  const shortcut = useShortcutLabel('sessions.undo');
+  const shortcut = useShortcutLabel('session.undo');
 
   useEffect(() => {
     if (current === null) return;
@@ -128,7 +128,7 @@ export function LifecycleNotice() {
       setUndoing(false);
     }
   };
-  useCommand('sessions.undo', current?.undo ? () => void undo() : null);
+  useCommand('session.undo', current?.undo ? () => void undo() : null);
 
   if (current === null) return null;
   return (

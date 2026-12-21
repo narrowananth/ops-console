@@ -16,6 +16,7 @@ export * from './monitor';
 export * from './plan';
 export * from './platform-paths';
 export * from './privacy';
+export * from './quit-shortcut';
 export * from './remote-access';
 export * from './repos';
 export * from './run-time';

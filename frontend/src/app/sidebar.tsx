@@ -370,7 +370,9 @@ export function Sidebar() {
     'sidebar.toggle',
     narrow
       ? null
-      : () => {
+      : (event) => {
+          // Ctrl+B in a terminal is tmux's prefix: the terminal keeps it. Cmd+B still works on macOS.
+          if (event.ctrlKey && document.activeElement?.closest('.xterm')) return false;
           toggleCollapsed();
           setTip(null);
         },

@@ -5,6 +5,7 @@ import {
   agentOf,
   Effort,
   InteractionMode,
+  MODEL_PICKER_JUMP_COMMANDS,
   type Model,
   PLAN_MODE_UNAVAILABLE,
   type Session,
@@ -15,6 +16,7 @@ import { AGENT_BRAND } from '../components/ui/brand-icon';
 import { BRANDS, type Brand } from '../components/ui/brands';
 import { LockIcon, PencilIcon, ShieldOffIcon, SparkleIcon } from '../components/ui/icons';
 import { item } from '../components/ui/item';
+import { MODEL_PICKER_ATTR, useCommand, useShortcutLabel } from '../keybindings/commands';
 import { modelFullName, modelShortName } from '../lib/model-names';
 import { useAgentSettings, useUpdateSession } from '../lib/queries';
 
@@ -115,6 +117,49 @@ export function ComposerSettings({ session }: { session: Session }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [open]);
 
+  // The part of the open popover a shortcut asked for: the search, the Reasoning row or the Access row.
+  const [focusOn, setFocusOn] = useState<'search' | 'reasoning' | 'access' | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when a shortcut asks, once the popover is drawn
+  useEffect(() => {
+    if (!open || focusOn === null) return;
+    const group = focusOn === 'reasoning' ? reasoning.current : focusOn === 'access' ? modes.current : null;
+    if (group) (group.querySelector<HTMLElement>('[aria-checked="true"]') ?? group.querySelector('button'))?.focus();
+    else search.current?.focus();
+    setFocusOn(null);
+  }, [open, focusOn, accessOpen]);
+  const openAt = (part: 'search' | 'reasoning' | 'access') => {
+    setQuery('');
+    if (part === 'access') setAccessOpen(true);
+    setOpen(true);
+    setFocusOn(part);
+  };
+  const pickerKey = useShortcutLabel('modelPicker.toggle');
+  useCommand('modelPicker.toggle', () => {
+    if (open) {
+      setOpen(false);
+      trigger.current?.focus();
+    } else openAt('search');
+  });
+  useCommand('composer.effort', () => openAt('reasoning'));
+  useCommand('composer.mode', () => openAt('access'));
+  // A step along the model's efforts, without opening the picker (t3code `composer.increaseEffort`).
+  const stepEffort = (step: 1 | -1) => {
+    const at = efforts.findIndex((one) => one.value === session.effort);
+    const next = efforts[at + step];
+    if (at < 0 || !next) return;
+    update.mutate({ effort: next.value });
+  };
+  useCommand('composer.increaseEffort', () => stepEffort(1));
+  useCommand('composer.decreaseEffort', () => stepEffort(-1));
+  const stepAgent = (step: 1 | -1) => {
+    if (!open || agents.length < 2) return false;
+    const at = agents.indexOf(shown);
+    setAgent(agents[(at + step + agents.length) % agents.length] ?? shown);
+    setQuery('');
+  };
+  useCommand('modelPicker.previousProvider', open ? () => stepAgent(-1) : null);
+  useCommand('modelPicker.nextProvider', open ? () => stepAgent(1) : null);
+
   const firstPickable = matching[0];
   // A model that does not take the Session's effort moves it to High, or the model's nearest.
   const pickModel = (picked: ModelOption) => {
@@ -123,6 +168,11 @@ export function ComposerSettings({ session }: { session: Session }) {
     const next = keeps ? session.effort : picked.efforts.includes(Effort.High) ? Effort.High : picked.efforts.at(-1);
     update.mutate({ model: picked.value as Model, ...(keeps || next === undefined ? {} : { effort: next }) });
   };
+  // mod+1 to mod+9 while the picker is open pick the models it lists, in order.
+  for (const [index, command] of MODEL_PICKER_JUMP_COMMANDS.entries()) {
+    // biome-ignore lint/correctness/useHookAtTopLevel: a fixed list of nine, called in the same order every render
+    useCommand(command, open && matching[index] ? () => matching[index] && pickModel(matching[index]) : null);
+  }
   // Typing from anywhere in the list goes to the search box.
   const typeToSearch = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key.length === 1 && event.key !== ' ' && !event.ctrlKey && !event.metaKey && !event.altKey)
@@ -146,7 +196,7 @@ export function ComposerSettings({ session }: { session: Session }) {
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label="Model, effort and access"
-        title={`${modelFullName(session.model, named)}, ${effort?.label ?? session.effort} effort. Access: ${mode?.label ?? session.access_mode}.${planning ? ' Plan mode.' : ''} A change applies from the Session's next run.`}
+        title={`${modelFullName(session.model, named)}, ${effort?.label ?? session.effort} effort. Access: ${mode?.label ?? session.access_mode}.${planning ? ' Plan mode.' : ''} A change applies from the Session's next run.${pickerKey ? ` (${pickerKey})` : ''}`}
         onClick={() => {
           setQuery('');
           setOpen((now) => !now);
@@ -168,6 +218,7 @@ export function ComposerSettings({ session }: { session: Session }) {
       {open && (
         <div
           role="dialog"
+          {...{ [MODEL_PICKER_ATTR]: true }}
           aria-label="Model, effort and access"
           className="@container absolute right-0 bottom-[calc(100%+6px)] z-51 flex max-h-[min(30rem,70vh)] w-[min(40rem,100%)] max-w-[calc(100vw-1rem)] min-w-72 flex-col overflow-hidden rounded-xl border border-line bg-popover shadow-lg"
         >

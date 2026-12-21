@@ -5,9 +5,9 @@ import { Link } from 'react-router-dom';
 import { AccountName } from '../components/ui/agent-badge';
 import { modelFullName } from '../lib/model-names';
 import { useAgentAccounts, useRunDetail, useRunQueue } from '../lib/queries';
-import { DeleteQueued } from '../workspace/delete-queued';
 import { alertPath, pullRequestPath, sessionPath } from '../workspace/links';
 import { previewOf } from '../workspace/queued-message';
+import { RemoveQueued } from '../workspace/remove-queued';
 import { Split, SubagentTable } from './run-breakdown';
 import { Pill, PillLink } from './run-controls';
 import { SlowBox } from './run-diagnostics';
@@ -46,12 +46,12 @@ function QueueBox({ run }: { run: AgentRun }) {
           <Pill className="py-0.5" disabled={queue.sendNow.isPending} onClick={() => queue.sendNow.mutate(message.id)}>
             Send now
           </Pill>
-          <DeleteQueued
+          <RemoveQueued
             sessionId={run.session.id}
             messageId={message.id}
-            button={(open) => (
-              <Pill className="py-0.5" disabled={queue.sendNow.isPending} onClick={open}>
-                Delete
+            button={(remove, removing) => (
+              <Pill className="py-0.5" disabled={queue.sendNow.isPending || removing} onClick={remove}>
+                Remove
               </Pill>
             )}
           />

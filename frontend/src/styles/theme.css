@@ -250,6 +250,15 @@
     background: color-mix(in srgb, var(--color-accent) 30%, transparent);
   }
 
+  /* Find in the Session: every match drawn, and the one the bar is on. */
+  ::highlight(session-find) {
+    background-color: var(--color-accent-200);
+  }
+
+  ::highlight(session-find-current) {
+    background-color: color-mix(in srgb, var(--color-accent) 55%, transparent);
+  }
+
   code {
     font-family: var(--font-mono);
   }

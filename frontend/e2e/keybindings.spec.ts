@@ -38,7 +38,7 @@ test('Settings › Keybindings rebinds a command: capture, conflict and unknown-
   const saved = page.getByRole('list', { name: 'Keybindings' }).getByRole('listitem').first();
   await expect(saved).toContainText('Custom');
   await page.locator('h2', { hasText: 'Keybindings' }).click();
-  await page.keyboard.press('[');
+  await page.keyboard.press('ControlOrMeta+b');
   await expect(page.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible();
   await page.keyboard.press('ControlOrMeta+g');
   await expect(page.getByRole('button', { name: 'Expand sidebar' })).toBeVisible();
@@ -48,9 +48,9 @@ test('Settings › Keybindings rebinds a command: capture, conflict and unknown-
   await saved.getByRole('button', { name: 'Reset to default' }).click();
   await expect(page.getByRole('list', { name: 'Keybindings' }).getByRole('listitem').first()).toContainText('Default');
   await page.locator('h2', { hasText: 'Keybindings' }).click();
-  await page.keyboard.press('[');
+  await page.keyboard.press('ControlOrMeta+b');
   await expect(page.getByRole('button', { name: 'Expand sidebar' })).toBeVisible();
-  await page.keyboard.press('[');
+  await page.keyboard.press('ControlOrMeta+b');
   await expect(page.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible();
 });
 

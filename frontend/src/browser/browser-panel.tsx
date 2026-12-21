@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Button } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { Empty } from '../components/ui/empty';
+import { PREVIEW_ATTR, useCommand } from '../keybindings/commands';
 import {
   useBrowserState,
   useClearBrowserData,
@@ -29,8 +30,11 @@ import { browserWindowPath, usePopOuts } from './use-pop-outs';
 /** The Browser panel's size: its width until the operator drags it, its narrowest, and the room the conversation keeps. */
 export const BROWSER_PANEL = { key: 'workspace.session-browser-width', initial: 640, narrowest: 360, keep: 360 };
 
-/** A link the operator clicked in the conversation. `id` is new for every click, so the same link opens again. */
-export type OpenRequest = { id: number; url: string };
+/**
+ * A link the operator clicked in the conversation. `id` is new for every click, so the same link opens again. `fresh`
+ * opens it in a tab of its own instead of the tab already on its site, as a reopened tab does.
+ */
+export type OpenRequest = { id: number; url: string; fresh?: boolean };
 
 /**
  * The Session's Chrome beside its conversation: tabs, the toolbar, and the page. The tabs live in the daemon, so
@@ -39,11 +43,20 @@ export type OpenRequest = { id: number; url: string };
 export function BrowserPanel({
   sessionId,
   request,
+  newTab = null,
+  onHandled,
   onClose,
+  onTabClosed,
 }: {
   sessionId: string;
   request: OpenRequest | null;
+  /** New for every ask for a blank tab, as `rightPanel.new` makes while the panel was closed. */
+  newTab?: number | null;
+  /** The request or new tab asked for is done; the view drops it, so the panel opening again does not repeat it. */
+  onHandled?: (what: 'request' | 'newTab') => void;
   onClose: () => void;
+  /** A tab the operator closed, with its address, so `view.reopenClosed` can open it again. */
+  onTabClosed?: (url: string) => void;
 }) {
   const state = useBrowserState(sessionId, true);
   // Without `terminal` a Paired device watches the page and sends it nothing.
@@ -88,8 +101,45 @@ export function BrowserPanel({
   useEffect(() => {
     if (!request || handled.current === request.id || !state.data || missing) return;
     handled.current = request.id;
-    open(request.url, true);
+    open(request.url, !request.fresh);
+    onHandled?.('request');
   }, [request, state.data, missing]);
+
+  const newTabHandled = useRef<number | null>(null);
+  const addTab = () => {
+    setRefused(null);
+    create.mutate({}, { onSuccess: (tab) => setPicked(tab.id), onError: (error) => setRefused(error.message) });
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: an ask opens one tab, once the panel can make it
+  useEffect(() => {
+    if (newTab === null || newTabHandled.current === newTab || !state.data || missing) return;
+    newTabHandled.current = newTab;
+    addTab();
+    onHandled?.('newTab');
+  }, [newTab, state.data, missing]);
+
+  const closeTab = (tab: Tab) => {
+    if (!isBlank(tab)) onTabClosed?.(tab.url);
+    close.mutate(tab.id);
+  };
+  const aside = useRef<HTMLElement>(null);
+  // The page's own keys while the panel has the focus (t3code preview.refresh and preview.focusUrl).
+  useCommand('browser.refresh', () => {
+    if (!active) return false;
+    act({ action: TabAction.Reload });
+  });
+  useCommand('browser.focusUrl', () => {
+    const field = aside.current?.querySelector<HTMLInputElement>('input[aria-label="Address"]');
+    if (!field || field.disabled) return false;
+    field.focus();
+    field.select();
+  });
+  useCommand('rightPanel.new', missing ? null : addTab);
+  // The active tab closes; with none, the key goes on and closes the panel.
+  useCommand('rightPanel.close', () => {
+    if (!active) return false;
+    closeTab(active);
+  });
 
   const act = (body: { action?: TabAction; viewport?: Viewport }) => {
     if (!active) return;
@@ -171,18 +221,23 @@ export function BrowserPanel({
   }
 
   return (
-    <aside aria-label="Browser" className="flex min-h-0 min-w-0 flex-1 flex-col bg-bg">
+    <aside
+      ref={aside}
+      aria-label="Browser"
+      {...{ [PREVIEW_ATTR]: '' }}
+      className="flex min-h-0 min-w-0 flex-1 flex-col bg-bg"
+    >
       <div className="flex items-start">
         <div className="min-w-0 flex-1">
           <TabStrip
             tabs={tabs}
             activeId={active?.id}
             onPick={setPicked}
-            onClose={(id) => close.mutate(id)}
-            onNew={() => {
-              setRefused(null);
-              create.mutate({}, { onSuccess: (tab) => setPicked(tab.id) });
+            onClose={(id) => {
+              const tab = tabs.find((one) => one.id === id);
+              if (tab) closeTab(tab);
             }}
+            onNew={addTab}
           />
         </div>
         <div className="flex flex-none items-center self-stretch bg-surface px-1.5">

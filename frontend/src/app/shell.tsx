@@ -5,8 +5,11 @@ import { Empty } from '../components/ui/empty';
 import { useCommand, useKeybindingDispatch } from '../keybindings/commands';
 import { cycleFocusArea, useRememberAreaFocus } from '../keybindings/focus-areas';
 import { useLiveEvents } from '../lib/live';
-import { usePrefetchPullRequests } from '../lib/queries';
+import { useCreateAnonymousSession, usePrefetchPullRequests } from '../lib/queries';
 import { OldAccountsAddress, OldAgentRunsAddress } from '../settings/old-addresses';
+import { sessionPath } from '../workspace/links';
+import { RecentSessionSwitcher } from '../workspace/recent-sessions';
+import { useSessionNavigation } from '../workspace/session-navigation';
 import { AdminAccessBanner } from './admin-access';
 import { KeychainWaitBanner } from './keychain-wait';
 import { lastPage, useKeepAddress } from './last-address';
@@ -64,10 +67,22 @@ export function Shell() {
   useCommand('navigation.back', () => navigate(-1));
   useCommand('navigation.forward', () => navigate(1));
   useCommand('appearance.cycle', toggleTheme);
+  useCommand('usage.open', () => navigate('/settings?tab=usage'));
+  // A new Session from any page: the Sessions inbox opens its New Session form.
+  const requestNew = useSessionNavigation((state) => state.requestNew);
+  useCommand('session.new', () => {
+    if (window.location.pathname !== '/sessions') navigate('/sessions');
+    requestNew();
+  });
+  const anonymous = useCreateAnonymousSession();
+  useCommand('session.newWithoutRepo', () => {
+    if (!anonymous.isPending) anonymous.mutate({}, { onSuccess: (session) => navigate(sessionPath(session.id)) });
+  });
   return (
     <div className="flex min-h-0 flex-1">
       <Sidebar />
       <UpdateNotice />
+      <RecentSessionSwitcher />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <KeychainWaitBanner />
         <AdminAccessBanner />

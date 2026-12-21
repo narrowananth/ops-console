@@ -23,9 +23,9 @@ import {
   useRunDetail,
   useRunQueue,
 } from '../lib/queries';
-import { DeleteQueued } from '../workspace/delete-queued';
 import { alertPath, pullRequestPath } from '../workspace/links';
 import { previewOf } from '../workspace/queued-message';
+import { RemoveQueued } from '../workspace/remove-queued';
 import { AlertsPill } from './alerts-pill';
 import { ReasonLine } from './failure-look';
 import { ResumeLine } from './resume-line';
@@ -262,12 +262,12 @@ function RunBody({ run, to, where }: { run: AgentRun; to: string; where: string 
             >
               Send now
             </Pill>
-            <DeleteQueued
+            <RemoveQueued
               sessionId={session.id}
               messageId={message.id}
-              button={(open) => (
-                <Pill className="py-0.5" disabled={queue.sendNow.isPending} onClick={open}>
-                  Delete
+              button={(remove, removing) => (
+                <Pill className="py-0.5" disabled={queue.sendNow.isPending || removing} onClick={remove}>
+                  Remove
                 </Pill>
               )}
             />

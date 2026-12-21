@@ -3,7 +3,12 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { runningDaemon } from '@ops-console/cli/daemon';
 import { cliPaths, LOG_FILE, PLATFORM } from '@ops-console/cli/paths';
-import { DESKTOP_SCHEME, readDesktopLink } from '@ops-console/shared';
+import {
+  DEFAULT_QUIT_SHORTCUT_MODE,
+  DESKTOP_SCHEME,
+  quitShortcutModeSchema,
+  readDesktopLink,
+} from '@ops-console/shared';
 import { app, BrowserWindow, dialog, type IpcMainEvent, ipcMain, Menu, shell } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import {
@@ -15,10 +20,20 @@ import {
   mergePaths,
   runStart,
 } from './attach';
-import { OPEN_CHANNEL, READY_CHANNEL, RETRY_CHANNEL, SIGN_IN_CHANNEL } from './channels';
+import {
+  OPEN_CHANNEL,
+  QUIT_HINT_CHANNEL,
+  QUIT_MODE_GET_CHANNEL,
+  QUIT_MODE_SET_CHANNEL,
+  READY_CHANNEL,
+  RETRY_CHANNEL,
+  SIGN_IN_CHANNEL,
+} from './channels';
+import { DesktopSettings } from './desktop-settings';
 import { menuTemplate } from './menu';
 import { openTarget } from './open-policy';
 import { PairedConsoles } from './paired-consoles';
+import { makeQuitShortcutHandler } from './quit-hold';
 import { statusPage, statusText } from './status-page';
 import { CHECK_EVERY_MS, FIRST_CHECK_MS, RELEASES_URL, updateBlocker, updateFlow } from './updates';
 
@@ -46,6 +61,7 @@ const listening = new Set<number>();
 /** Pairing links already confirmed this run: the code in each works once. */
 const pairedThisRun = new Set<string>();
 let paired: PairedConsoles | null = null;
+let settings: DesktopSettings | null = null;
 
 // Links can arrive before the app is ready: macOS sends the launch link to open-url first.
 const early: string[] = [];
@@ -77,6 +93,14 @@ function start(): void {
   }
   app.setAboutPanelOptions({ applicationName: 'Ops Console', applicationVersion: app.getVersion() });
   paired = new PairedConsoles(path.join(app.getPath('userData'), 'paired-consoles.json'));
+  settings = new DesktopSettings(path.join(app.getPath('userData'), 'desktop-settings.json'));
+  ipcMain.handle(QUIT_MODE_GET_CHANNEL, () => settings?.quitShortcut());
+  ipcMain.handle(QUIT_MODE_SET_CHANNEL, (_event, mode: unknown) => {
+    const parsed = quitShortcutModeSchema.safeParse(mode);
+    if (!parsed.success) throw new Error('Not a Quit shortcut setting');
+    settings?.setQuitShortcut(parsed.data);
+    return parsed.data;
+  });
   ipcMain.on(READY_CHANNEL, (event: IpcMainEvent, on: unknown) => {
     if (on === true) listening.add(event.sender.id);
     else listening.delete(event.sender.id);
@@ -139,7 +163,44 @@ function createMain(): BrowserWindow {
     void attach(pagePath(url));
   });
   guard(win, () => consoleAt?.origin ?? null);
+  holdToQuit(win);
   return win;
+}
+
+/** Hides a window while the quit keys are still down, so their last repeats never reach the next app. */
+function conceal(win: BrowserWindow): void {
+  if (win.isDestroyed()) return;
+  if (win.isFullScreen()) win.setFullScreen(false);
+  // Linux has no window opacity: there the window stays until the keys come up.
+  win.setOpacity(0);
+}
+
+/**
+ * Cmd+Q or Ctrl+Q in the main window and the windows its page opens (Session pop-outs) follows the Quit shortcut
+ * setting. The menu's Quit never comes here, so it always quits at once.
+ */
+function holdToQuit(win: BrowserWindow): void {
+  const children = new Set<BrowserWindow>();
+  const handler = makeQuitShortcutHandler({
+    platform: process.platform,
+    getMode: async () => settings?.quitShortcut() ?? DEFAULT_QUIT_SHORTCUT_MODE,
+    notify: (hint) => {
+      if (!win.isDestroyed()) win.webContents.send(QUIT_HINT_CHANNEL, hint);
+      for (const child of children) if (!child.isDestroyed()) child.webContents.send(QUIT_HINT_CHANNEL, hint);
+    },
+    concealWindow: () => {
+      conceal(win);
+      for (const child of children) conceal(child);
+    },
+    quit: () => app.quit(),
+  });
+  win.webContents.on('before-input-event', handler);
+  win.webContents.on('did-create-window', (child) => {
+    children.add(child);
+    // A focused pop-out must not let the quit keys skip the setting.
+    child.webContents.on('before-input-event', handler);
+    child.once('closed', () => children.delete(child));
+  });
 }
 
 /** A console page's path, query and nothing else: the token never rides along. */

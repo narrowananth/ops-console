@@ -1323,6 +1323,12 @@ export function useRunQueue(sessionId: string) {
         ),
       onSettled: settled,
     }),
+    /** Moves a Queued message before another, or to the end with `beforeId` null. */
+    move: useMutation({
+      mutationFn: ({ messageId, beforeId }: { messageId: string; beforeId: string | null }) =>
+        apiSend('POST', `/sessions/${sessionId}/queue/${messageId}/move`, { before_id: beforeId }, z.undefined()),
+      onSettled: settled,
+    }),
     /** Resume on a held queue: the oldest Queued message starts. */
     resume: useMutation({
       mutationFn: () => apiSend('POST', `/sessions/${sessionId}/queue/resume`, undefined, z.undefined()),

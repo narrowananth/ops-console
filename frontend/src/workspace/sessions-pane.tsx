@@ -2,6 +2,7 @@ import {
   isIndefiniteSnooze,
   PrState,
   type Repo,
+  SESSION_JUMP_COMMANDS,
   type Session,
   SessionKind,
   SessionSection,
@@ -12,7 +13,7 @@ import {
   snoozeWakeLabel,
   sortSection,
 } from '@ops-console/shared';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { z } from 'zod';
 import { modelName } from '../agent-runs/run-look';
 import { StopIcon } from '../agents/stop-run';
@@ -22,6 +23,7 @@ import { useNow } from '../components/ui/elapsed';
 import { Empty } from '../components/ui/empty';
 import { BranchIcon, PullRequestIcon } from '../components/ui/icons';
 import { item } from '../components/ui/item';
+import { useCommand } from '../keybindings/commands';
 import {
   useAgentRuns,
   useBranches,
@@ -46,6 +48,7 @@ import {
   useSessionPulls,
 } from './session-hover-card';
 import { LifecycleNotice, SessionMenu, useLifecycleAct } from './session-lifecycle';
+import { useSessionNavigation } from './session-navigation';
 
 /** Settled Sessions listed before "Show N more". A search, or the open Session, lifts the limit. */
 const SETTLED_SHOWN = 10;
@@ -402,6 +405,7 @@ function SessionRow({
       >
         <button
           type="button"
+          data-session-row
           aria-current={selected}
           title={tip ?? undefined}
           onClick={onSelect}
@@ -490,6 +494,35 @@ const matcher =
     return needle === '' || texts.some((text) => text?.toLowerCase().includes(needle));
   };
 
+/**
+ * Keyboard browsing of the inbox, as t3code's thread list: Up and Down move between rows without opening them, Enter
+ * opens (the row is a button), Right and Left unfold and fold a section from its header, and Shift+F10 or the Context
+ * Menu key opens the focused row's menu.
+ */
+function browseByKeyboard(event: React.KeyboardEvent<HTMLElement>) {
+  const target = event.target instanceof HTMLElement ? event.target : null;
+  if (!target || event.altKey || event.metaKey || event.ctrlKey) return;
+  const row = target.closest<HTMLElement>('[data-session-row]');
+  if (row && (event.key === 'ArrowDown' || event.key === 'ArrowUp') && !event.shiftKey) {
+    const rows = [...event.currentTarget.querySelectorAll<HTMLElement>('[data-session-row]')];
+    const next = rows[rows.indexOf(row) + (event.key === 'ArrowDown' ? 1 : -1)];
+    event.preventDefault();
+    next?.focus();
+    return;
+  }
+  if (row && (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey))) {
+    event.preventDefault();
+    row.closest('li')?.querySelector<HTMLElement>('button[aria-label^="Actions for"]')?.click();
+    return;
+  }
+  const fold = target.closest<HTMLElement>('button[aria-label^="Fold "]');
+  if (fold && (event.key === 'ArrowRight' || event.key === 'ArrowLeft')) {
+    const open = fold.getAttribute('aria-expanded') === 'true';
+    if (open !== (event.key === 'ArrowRight')) fold.click();
+    event.preventDefault();
+  }
+}
+
 /** The inbox's sections, top to bottom, with each header's dot. */
 const SECTIONS: { section: SessionSection; label: string; dot: string }[] = [
   { section: SessionSection.Pinned, label: 'Pinned', dot: 'bg-accent' },
@@ -524,9 +557,35 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
   const [all, setAll] = useStored('workspace.sessions-all-settled', z.boolean(), false);
   const [isFolded, toggleFold] = useFolded('session');
   const [dragged, setDragged] = useState<{ session: Session; from: SessionSection } | null>(null);
+  // `session.new` from any page opens the form here.
+  const newRequested = useSessionNavigation((nav) => nav.newRequested);
+  const takeNewRequest = useSessionNavigation((nav) => nav.takeNewRequest);
+  useEffect(() => {
+    if (!newRequested) return;
+    setStarting(true);
+    takeNewRequest();
+  }, [newRequested, takeNewRequest]);
   const anySnoozed = (sessions.data ?? []).some((session) => session.snoozed_until !== null);
   // A wake time that passes moves its row back without a reload.
   const now = useNow(anySnoozed, 30_000);
+  // The inbox in its order, as it shows: the sections top to bottom, a folded one left out (t3code thread order).
+  const order: string[] = [];
+  const step = (by: 1 | -1) => {
+    if (order.length === 0) return false;
+    const at = selected === null ? -1 : order.indexOf(selected);
+    const next = at < 0 ? (by === 1 ? order[0] : order.at(-1)) : order[(at + by + order.length) % order.length];
+    if (next) onSelect(next);
+  };
+  useCommand('session.next', () => step(1));
+  useCommand('session.previous', () => step(-1));
+  for (const [index, command] of SESSION_JUMP_COMMANDS.entries()) {
+    // biome-ignore lint/correctness/useHookAtTopLevel: a fixed list of nine, called in the same order every render
+    useCommand(command, () => {
+      const target = order[index];
+      if (!target) return false;
+      onSelect(target);
+    });
+  }
   if (repos.isPending || sessions.isPending) return <Empty>Reading Sessions…</Empty>;
   if (repos.isError || sessions.isError) return <Empty>Could not read Sessions.</Empty>;
 
@@ -626,6 +685,7 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
         ? rows.filter((session, index) => index < SETTLED_SHOWN || session.id === selected)
         : rows;
     const hidden = rows.length - shown.length;
+    if (!folded) order.push(...shown.map((session) => session.id));
     return (
       // biome-ignore lint/a11y/noStaticElementInteractions: a drop target for a row dragged with the pointer; the row menu does the same by keyboard
       <div
@@ -661,7 +721,8 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
   };
 
   return (
-    <div className="pb-3">
+    // biome-ignore lint/a11y/noStaticElementInteractions: arrow keys move between the rows' own buttons (t3code keyboard focus)
+    <div className="pb-3" onKeyDown={browseByKeyboard}>
       <div className="sticky top-0 z-10 flex flex-col gap-2 border-b border-divider bg-bg px-3 pt-0.5 pb-2">
         <div className="flex items-center gap-1.5">
           <SearchField
