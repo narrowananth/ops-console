@@ -103,7 +103,7 @@ export class SessionLifecycle {
           : 'the Session is still running. Stop it before settling.',
       );
     }
-    if (row.queuedText !== null) {
+    if (this.sessions.queuedFor(id).length > 0) {
       throw invalid('the Session has a queued message. Send it or take it back before settling.');
     }
     return this.sessions.write(id, this.settled(new Date().toISOString(), SettledBy.Operator));
@@ -124,7 +124,7 @@ export class SessionLifecycle {
     if (row.state === SessionState.WaitingApproval) {
       throw invalid('the Session is waiting on an Approval and cannot be snoozed');
     }
-    if (row.queuedText !== null) throw invalid('the Session has a queued message and cannot be snoozed');
+    if (this.sessions.queuedFor(id).length > 0) throw invalid('the Session has a queued message and cannot be snoozed');
     return this.sessions.write(id, {
       snoozedAt: new Date(now).toISOString(),
       snoozedUntil: new Date(until).toISOString(),
@@ -142,7 +142,8 @@ export class SessionLifecycle {
     const row = this.sessions.get(id);
     if (row.archivedAt !== null) throw invalid('the Session is already archived');
     if (this.runs.get(id)) this.runtime.stop(id);
-    return this.sessions.write(id, { archivedAt: new Date().toISOString(), queuedText: null });
+    this.sessions.clearQueue(id);
+    return this.sessions.write(id, { archivedAt: new Date().toISOString() });
   }
 
   unarchive(id: string): SessionRow {

@@ -10,14 +10,15 @@ const latest = (...times: (string | null)[]): number =>
   Math.max(...times.map((time) => (time === null ? Number.NEGATIVE_INFINITY : Date.parse(time))).filter(Number.isFinite));
 
 /** Whether auto-settle may look at the Session at all (Behavior 21). */
-export function autoSettleCandidate(row: SessionRow): boolean {
+/** `queued` is how many Queued messages the Session holds; one blocks auto-settle as a running turn does. */
+export function autoSettleCandidate(row: SessionRow, queued = 0): boolean {
   return (
     row.archivedAt === null &&
     row.settledAt === null &&
     row.pinnedAt === null &&
     row.autoSettle &&
     row.reopenedAt === null &&
-    row.queuedText === null &&
+    queued === 0 &&
     row.state !== SessionState.Working &&
     row.state !== SessionState.WaitingInput &&
     row.state !== SessionState.WaitingApproval
@@ -33,9 +34,10 @@ export function autoSettleDue(input: {
   pulls: SettlingPullRequest[];
   rules: SessionLifecycleSetting;
   now: number;
+  queued?: number;
 }): { at: string; by: SettledBy } | null {
   const { row, pulls, rules, now } = input;
-  if (!autoSettleCandidate(row)) return null;
+  if (!autoSettleCandidate(row, input.queued ?? 0)) return null;
   const activity = latest(row.createdAt, row.lastActiveAt, row.runFinishedAt);
   const at = new Date(activity).toISOString();
   // An open pull request, or one the host did not answer for, may not have finished: only inactivity settles then.

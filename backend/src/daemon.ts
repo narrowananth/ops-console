@@ -26,7 +26,7 @@ import { Store } from './db/store';
 import { KeychainHandoverTracker } from './keychain/handover-state';
 import { type Keychain, LoginKeychain } from './keychain/keychain';
 import { KeychainWaitTracker } from './keychain/keychain-wait';
-import { MacHost, onPath } from './machine/local-tools';
+import { MachineHost, onPath } from './machine/local-tools';
 import { RemoteAccess } from './remote/remote-access.service';
 import { type Tailscale, TailscaleCli } from './remote/tailscale';
 import { Scheduler } from './scheduler/scheduler';
@@ -182,7 +182,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
 
 /** The `tailscale` CLI on the operator's login PATH, looked up again at each use, so installing it needs no restart. */
 function loginPathTailscale(): Tailscale {
-  const host = new MacHost();
+  const host = new MachineHost();
   return new TailscaleCli(async () => onPath('tailscale', await host.loginPath()));
 }
 

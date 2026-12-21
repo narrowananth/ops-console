@@ -57,6 +57,14 @@ const PartView = memo(function PartView({ part, sessionId }: { part: Part; sessi
     );
   }
   if (part.kind === 'diff') return <FileChange file={part.file} lines={part.lines} />;
+  if (part.kind === 'steer') {
+    return (
+      <div className="rounded-lg border border-neutral-200 px-3.5 py-2 text-[13px] text-neutral-700">
+        <span className="mr-1.5 text-xs font-semibold tracking-wide text-neutral-500 uppercase">Steered</span>
+        {part.text}
+      </div>
+    );
+  }
   return (
     <div className="flex flex-col gap-1 rounded-lg bg-accent-100 px-3.5 py-2.5 text-[13px] text-accent-900">
       {part.header && <span className="text-xs font-semibold tracking-wide uppercase">{part.header}</span>}

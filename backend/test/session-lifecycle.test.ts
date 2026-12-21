@@ -14,6 +14,7 @@ import {
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ConnectorsModule } from '../src/connectors/connectors.module';
+import { SessionsService } from '../src/agent/sessions.service';
 import { repos, sessionPullRequests, sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
@@ -317,7 +318,8 @@ describe('auto-settle', () => {
     const never = session(8);
     const pinned = session(8, [], { pinnedAt: ago(8), pinOrder: 0 });
     const reopened = session(8, [], { reopenedAt: ago(8) });
-    const queued = session(8, [], { queuedText: 'next' });
+    const queued = session(8);
+    daemon.app.get(SessionsService).enqueue(queued, 'next');
     await api(daemon).patch(`/sessions/${never}`, { auto_settle: false });
 
     expect(await settle()).toBe(1);
