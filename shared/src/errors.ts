@@ -65,6 +65,12 @@ export enum ErrorCode {
   AgentNotRunning = 'agent_not_running',
   /** An MCP App asked for a tool its server hides from apps, or does not have. */
   ToolNotCallable = 'tool_not_callable',
+  /** A Git action named the branch it expected and the checkout is on another one. */
+  BranchChanged = 'branch_changed',
+  /** A push would run a `pre-push` hook the operator has not approved as it is now. */
+  PushHooksUnapproved = 'push_hooks_unapproved',
+  /** A Repo hook, or the package install it needs, refused a Git action; the message holds its last lines. */
+  HookFailed = 'hook_failed',
 }
 
 export const errorBodySchema = z.object({

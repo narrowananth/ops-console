@@ -116,6 +116,12 @@ describe('Pull request opening', () => {
       pull_request: null,
       base_branch: 'main',
       uncommitted_files: 0,
+      branch: 'work',
+      ahead: 0,
+      behind: 0,
+      has_upstream: false,
+      on_default_branch: false,
+      host_supported: true,
     });
     // Changes not committed are left out, and counted so the form can say so.
     await writeFile(path.join(worktree(ctx, id), 'draft.txt'), 'wip\n');

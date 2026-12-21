@@ -6,6 +6,8 @@ import { CliGitHosts } from './cli-git-hosts';
 import { FileMenuController, ProjectSearchController } from './file-menu.controller';
 import { FileMenuService } from './file-menu.service';
 import { FOLDER_OPENER, type FolderOpener, openFolder } from './folder-opener';
+import { GitActionsService } from './git-actions.service';
+import { HookCommits } from './hook-commits';
 import { GIT_HOSTS, type GitHosts } from './git-host';
 import { PrActionsService } from './pr-actions.service';
 import { PrHostWrites } from './pr-host-writes';
@@ -39,11 +41,13 @@ export class WorkspaceModule {
         { provide: FOLDER_OPENER, useValue: config.opener ?? openFolder },
         PullRequestsService,
         AgentReviewsService,
+        HookCommits,
         PrHostWrites,
         PrActionsService,
         WorkspaceSessionsService,
         FileMenuService,
         PullRequestOpeningService,
+        GitActionsService,
         AnonymousSessionsService,
         RepoJoinService,
         SessionSpawnService,
@@ -55,6 +59,7 @@ export class WorkspaceModule {
       exports: [
         PullRequestsService,
         PullRequestOpeningService,
+        GitActionsService,
         WorkspaceSessionsService,
         AnonymousSessionsService,
         OPEN_PR_BRANCHES,

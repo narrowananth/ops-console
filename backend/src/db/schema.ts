@@ -47,6 +47,7 @@ import {
   type Severity,
   type SubagentStatus,
   type TextGeneratorKind,
+  WorkspaceMode,
   type WorktreeSubmodules,
   type WritingStyle,
 } from '@ops-console/shared';
@@ -323,6 +324,8 @@ export const sessions = sqliteTable(
     sideChatOf: text('side_chat_of').references((): AnySQLiteColumn => sessions.id, { onDelete: 'cascade' }),
     /** JSON `SessionGoal`: the goal the agent works toward across turns; null with none (docs/specs/goals-and-compact.md). */
     goal: text(),
+    /** Where a Session in a Repo works: its Session worktree or the Repo folder (docs/specs/git-actions.md). */
+    workspaceMode: text('workspace_mode').$type<WorkspaceMode>().notNull().default(WorkspaceMode.Worktree),
   },
   (table) => [
     index('sessions_archived_idx').on(table.archivedAt),
@@ -700,6 +703,33 @@ export const repos = sqliteTable('repos', {
   actions: text(),
   /** The Repo's own Submodules choice for new worktrees; null inherits this machine's, then the Project file's. */
   worktreeSubmodules: text('worktree_submodules').$type<WorktreeSubmodules>(),
+  /** A theme accent name for its badge; null for the default (docs/specs/git-actions.md). */
+  color: text(),
+  /** An emoji for its badge; null for the monogram, or the Project file's icon. */
+  icon: text(),
+  /** Pinned Repos sort first; hidden ones stay out of New Session and the Repo filter. */
+  pinnedAt: text('pinned_at'),
+  hiddenAt: text('hidden_at'),
+  /** The Repo group it lists under; null for none. */
+  groupName: text('group_name'),
+  /** Moves the clean folder forward to origin's default branch after each background fetch. */
+  autoPull: bool('auto_pull').notNull().default(false),
+  /** New Session's choices for this Repo; null takes the console's. */
+  defaultWorkspaceMode: text('default_workspace_mode').$type<WorkspaceMode>(),
+  defaultAccessMode: text('default_access_mode').$type<AccessMode>(),
+});
+
+/**
+ * The `pre-push` hook of a Repo the operator approved, by the SHA-256 over its files' names and text: one changed byte
+ * asks again (docs/specs/git-actions.md).
+ */
+export const pushHookApprovals = sqliteTable('push_hook_approvals', {
+  repoId: text('repo_id')
+    .primaryKey()
+    .notNull()
+    .references(() => repos.id, { onDelete: 'cascade' }),
+  digest: text().notNull(),
+  approvedAt: text('approved_at').notNull().default(nowIso),
 });
 
 /**

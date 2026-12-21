@@ -21,7 +21,7 @@ import { ApiError, validationFailed } from '../common/errors';
 import { ConnectorsService } from '../connectors/connectors.service';
 import { repos } from '../db/schema';
 import { STORE, type Store } from '../db/store';
-import { BranchMoved, GIT, Git, GitFailed, RebaseConflict } from '../repos/git';
+import { BranchMoved, GIT, Git, GitFailed, HookFailed, type PushHooks, RebaseConflict } from '../repos/git';
 import { maskSecrets } from '../secrets/secret-values';
 import { limitSection as limit } from '../text-generation/prompts';
 import { TextGenerationService } from '../text-generation/text-generation.service';
@@ -48,6 +48,10 @@ export type PublishInput = {
   base: string;
   title: string;
   body: string;
+  /** The branch is on origin already: a Git action pushed it with the Repo's hooks. */
+  pushed?: boolean;
+  /** Runs the Repo's approved `pre-push` hook on the push. */
+  hooks?: PushHooks;
 };
 
 export type Published = { number: number; url: string; created: boolean };
@@ -83,53 +87,47 @@ export class PullRequestOpeningService implements PullRequestOpener {
   }
 
   /** What the Session's header shows: the open pull request, or whether one can be opened. */
-  async status(sessionId: string): Promise<SessionPullRequest> {
-    const none: SessionPullRequest = { can_open: false, pull_request: null, base_branch: null, uncommitted_files: 0 };
+  async status(sessionId: string, repoId?: string): Promise<SessionPullRequest> {
+    const none: SessionPullRequest = {
+      can_open: false,
+      pull_request: null,
+      base_branch: null,
+      uncommitted_files: 0,
+      branch: null,
+      ahead: 0,
+      behind: 0,
+      has_upstream: false,
+      on_default_branch: false,
+      host_supported: false,
+    };
     const found = this.target(sessionId);
     if (!found) return none;
-    const { repo, branch } = found;
-    if (repo.host === GitHost.Local || repo.remoteSlug === null || !this.hosts.supports(repo.host)) return none;
+    const checkout = await this.workspace.checkoutOf(sessionId, repoId, false).catch(() => null);
+    const repo = checkout?.repo ?? found.repo;
+    // The Session's own branch while its checkout is detached; an Opened Repo's default branch.
+    const branch = checkout?.branch ?? (checkout?.opened ? repo.defaultBranch : found.branch);
+    const dir = checkout?.dir ?? null;
+    const checkedOut = dir !== null && checkout?.branch === branch;
+    const counts = dir !== null && checkout?.branch ? await this.git.aheadBehind(dir, checkout.branch) : null;
     const base = repo.defaultBranch;
+    const local = {
+      branch,
+      uncommitted_files: dir !== null && (checkedOut || checkout?.branch === null) ? await this.git.uncommittedFiles(dir) : 0,
+      ahead: counts?.ahead ?? 0,
+      behind: counts?.behind ?? 0,
+      has_upstream: counts !== null,
+      on_default_branch: branch === base,
+    };
+    if (!this.supported({ host: repo.host, slug: repo.remoteSlug })) return { ...none, ...local };
     const open = await this.openFor(repo.id, branch);
-    const dir = await this.workspace.existingWorktree(sessionId);
-    const checkedOut = dir !== null && (await this.git.branchName(dir)) === branch;
     const ahead = branch === base ? 0 : await this.git.commitsAhead(repo.path, base, branch);
     return {
+      ...local,
       can_open: open === null && ahead > 0,
       pull_request: open,
       base_branch: base,
-      uncommitted_files: checkedOut ? await this.git.uncommittedFiles(dir) : 0,
+      host_supported: true,
     };
-  }
-
-  /** Pushes the Session's branch with the operator's git access, never forced; no pull request opens. */
-  async pushBranch(sessionId: string): Promise<{ branch: string }> {
-    const found = this.target(sessionId);
-    if (!found) throw new ApiError(409, ErrorCode.InvalidState, 'Only a Session in a Repo pushes a branch');
-    const { repo } = found;
-    if (repo.host === GitHost.Local || repo.remoteSlug === null || !this.hosts.supports(repo.host)) {
-      throw new ApiError(409, ErrorCode.InvalidState, 'origin is not on a Git host the console can push to from here');
-    }
-    const { dir, branch } = await this.workspace.pushTarget(sessionId);
-    if (branch === repo.defaultBranch) {
-      throw new ApiError(409, ErrorCode.InvalidState, `${branch} is the default branch: push it from your own folder`);
-    }
-    const base = repo.defaultBranch;
-    const failed = await this.push(
-      {
-        sessionId,
-        dir,
-        repoId: repo.id,
-        remote: { host: repo.host, slug: repo.remoteSlug },
-        branch,
-        base,
-        title: '',
-        body: '',
-      },
-      repo.remoteSlug,
-    );
-    if (failed) throw failed;
-    return { branch };
   }
 
   /**
@@ -138,7 +136,12 @@ export class PullRequestOpeningService implements PullRequestOpener {
    */
   async draft(sessionId: string, requestedBase?: string): Promise<PullRequestDraft> {
     const found = await this.openable(sessionId, requestedBase);
-    const base = requestedBase ?? found.repo.defaultBranch;
+    return this.draftFor(found.repo, found.branch, requestedBase ?? found.repo.defaultBranch);
+  }
+
+  /** `draft` for any Repo and branch, such as an Opened Repo's. */
+  async draftFor(repo: { id: string; path: string }, branch: string, base: string): Promise<PullRequestDraft> {
+    const found = { repo, branch };
     if (this.textGeneration.active(found.repo.id)) {
       const context = await this.git.rangeContext(found.repo.path, base, found.branch);
       const written = await this.textGeneration.pullRequest(
@@ -167,7 +170,7 @@ export class PullRequestOpeningService implements PullRequestOpener {
     const found = this.target(sessionId);
     return (
       found !== null &&
-      this.workspace.worktreeDir(sessionId) === dir &&
+      this.workspace.dirOf(this.sessions.get(sessionId)) === dir &&
       found.repo.host !== GitHost.Local &&
       found.repo.remoteSlug !== null &&
       this.hosts.supports(found.repo.host)
@@ -246,7 +249,10 @@ export class PullRequestOpeningService implements PullRequestOpener {
     const adapter = this.hosts.for(remote.host);
     // The base check and the push each take a round trip to origin, so they run side by side. A missing base is
     // reported after the push: the branch is on origin by then, and nothing was forced.
-    const [baseError, pushError] = await Promise.all([this.checkBase(input.dir, input.base), this.push(input, slug)]);
+    const [baseError, pushError] = await Promise.all([
+      this.checkBase(input.dir, input.base),
+      input.pushed ? Promise.resolve(null) : this.push(input, slug),
+    ]);
     if (baseError) throw baseError;
     if (pushError) throw pushError;
     // A retry, a second browser or a Fix retry finds the pull request the first call opened.
@@ -311,6 +317,21 @@ export class PullRequestOpeningService implements PullRequestOpener {
     }
   }
 
+  /** Pushes `input.branch` from `input.dir` with an Action Log row, never forced. Throws the error to report. */
+  async pushFrom(input: PublishInput): Promise<void> {
+    const slug = input.remote.slug;
+    if (slug === null || !this.supported(input.remote)) {
+      throw new ApiError(409, ErrorCode.InvalidState, 'origin is not on a Git host the console can push to from here');
+    }
+    const failed = await this.push(input, slug);
+    if (failed) throw failed;
+  }
+
+  /** Whether the console pushes to and opens pull requests on `remote`. */
+  supported(remote: { host: GitHost; slug: string | null }): boolean {
+    return remote.host !== GitHost.Local && remote.slug !== null && this.hosts.supports(remote.host);
+  }
+
   /** Pushes the branch with an Action Log row; the error to report, or null when it is on origin. */
   private async push(input: PublishInput, slug: string): Promise<ApiError | null> {
     try {
@@ -323,11 +344,12 @@ export class PullRequestOpeningService implements PullRequestOpener {
           try {
             // A branch checked out in `dir` that moved on origin is rebased onto the new tip and pushed again, never forced.
             if ((await this.git.currentBranch(input.dir)) === input.branch) {
-              await this.git.pushHeadRebasing(input.dir, input.branch);
+              await this.git.pushHeadRebasing(input.dir, input.branch, 3, input.hooks);
             } else {
-              await this.git.pushHead(input.dir, input.branch, `refs/heads/${input.branch}`);
+              await this.git.pushHead(input.dir, input.branch, `refs/heads/${input.branch}`, input.hooks);
             }
           } catch (error) {
+            if (error instanceof HookFailed) throw new ApiError(409, ErrorCode.HookFailed, error.message);
             if (error instanceof RebaseConflict) {
               throw new ApiError(
                 409,

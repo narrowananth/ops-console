@@ -13,6 +13,7 @@ import {
 import { backgroundActivitySchema } from './background-activity';
 import { sessionProcessSchema } from './browser';
 import { connectionTypeStateSchema, keychainWaitSchema } from './connections';
+import { gitActionProgressSchema } from './git-actions';
 import { HealthArea } from './health-watch';
 import { localToolSchema } from './local-tools';
 import { maintenanceSchema } from './maintenance';
@@ -82,6 +83,10 @@ export const wsEventSchema = z.discriminatedUnion('event', [
       outcome: z.enum(RunOutcome).nullable().default(null),
     }),
   ),
+  /** A Git action's step, hook or install line, end or failure (docs/specs/git-actions.md). */
+  event('git_action.progressed', gitActionProgressSchema),
+  /** A Session's checkout may have new commits, a new branch or new counts against origin: read its status again. */
+  event('session.git_changed', z.object({ session_id: z.string() })),
   event(
     'session.updated',
     z.object({

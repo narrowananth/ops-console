@@ -10,7 +10,7 @@ import { STORE, type Store } from '../src/db/store';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { ReposModule } from '../src/repos/repos.module';
 import { WorkspaceModule } from '../src/workspace/workspace.module';
-import { commitMessage } from '../src/workspace/workspace-sessions.service';
+import { commitMessage } from '../src/workspace/git-actions.service';
 import { type AgentDaemon, api, startAgentDaemon } from './agent-fixtures';
 import { FakeConnectorTools } from './fakes/connector-tools';
 import { FakeGitHost } from './fakes/git-host';

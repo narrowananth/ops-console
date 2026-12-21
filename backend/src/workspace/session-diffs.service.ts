@@ -114,7 +114,11 @@ export class SessionDiffs {
         throw new ApiError(404, ErrorCode.NotFound, 'no such Repo opened to this Session');
       }
       const repo = this.repo(repoId);
-      return { dir: repo.path, fallback: repo.defaultBranch, branch: null };
+      return {
+        dir: this.kinds.openedRepoFolder(session, repoId, repo.path),
+        fallback: repo.defaultBranch,
+        branch: null,
+      };
     }
     const kind = this.kinds.get(session.kind);
     if (!kind || (session.kind !== SessionKind.Repo && session.kind !== SessionKind.Anonymous)) {

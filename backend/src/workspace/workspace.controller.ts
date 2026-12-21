@@ -5,6 +5,11 @@ import {
   commitSessionSchema,
   type DiffCommits,
   type DiffRefs,
+  ErrorCode,
+  GitAction,
+  type GitActionResult,
+  gitActionRequestSchema,
+  moveWorkspaceSchema,
   openFolderSchema,
   openPullRequestSchema,
   type PrAgentReview,
@@ -17,6 +22,8 @@ import {
   prFileQuerySchema,
   pullRequestDraftRequestSchema,
   pullRequestQuerySchema,
+  type PushHooks,
+  pushHookApprovalSchema,
   refreshPullRequestsSchema,
   resolveCommentSchema,
   reviewPullRequestSchema,
@@ -29,9 +36,10 @@ import {
 } from '@ops-console/shared';
 import type { Response } from 'express';
 import { z } from 'zod';
-import { parseInput } from '../common/errors';
+import { ApiError, parseInput } from '../common/errors';
 import { RequiresScope } from '../remote/route-scope';
 import { AgentReviewsService } from './agent-reviews.service';
+import { GitActionsService } from './git-actions.service';
 import { PrActionsService } from './pr-actions.service';
 import { PullRequestOpeningService } from './pull-request-opening.service';
 import { PullRequestsService } from './pull-requests.service';
@@ -43,6 +51,7 @@ const diffTargetQuery = z.object({
   repo_id: z.string().optional(),
   base: z.string().trim().min(1).max(255).optional(),
 });
+const repoParams = z.object({ repo: z.string().min(1) });
 const pullParams = z.object({ repo: z.string().min(1), number: z.coerce.number().int().min(1) });
 const commentParams = pullParams.extend({ comment_id: z.string().min(1) });
 
@@ -54,6 +63,7 @@ export class WorkspaceSessionsController {
     @Inject(WorkspaceSessionsService) private readonly workspace: WorkspaceSessionsService,
     @Inject(PullRequestOpeningService) private readonly opening: PullRequestOpeningService,
     @Inject(SessionDiffs) private readonly diffs: SessionDiffs,
+    @Inject(GitActionsService) private readonly actions: GitActionsService,
   ) {}
 
   @Post(':id/checkout')
@@ -67,20 +77,52 @@ export class WorkspaceSessionsController {
     return { data: await this.workspace.checkout(id, input.branch, input.create) };
   }
 
-  /** Commits every change in the Session's worktree. */
+  /** Commits every change in the Session's checkout, running the Repo's commit hooks: Commit as a Git action. */
   @Post(':id/commit')
   async commit(@Param() params: unknown, @Body() body: unknown): Promise<{ data: CommittedSession }> {
     const { id } = parseInput(sessionParams, params, 'params');
     const input = parseInput(commitSessionSchema, body ?? {}, 'body');
-    return { data: await this.workspace.commit(id, input) };
+    const done = await this.actions.run(id, {
+      action: GitAction.Commit,
+      new_branch: input.new_branch,
+      ...(input.message ? { message: input.message } : {}),
+    });
+    if (done.commit === null) throw new ApiError(409, ErrorCode.InvalidState, 'Nothing to commit');
+    return { data: { ...done.commit, branch: done.branch } };
   }
 
-  /** Pushes the Session's branch to origin, never forced. */
+  /** Pushes the Session's branch to origin, never forced: Push as a Git action. */
   @Post(':id/push')
   @HttpCode(200)
   async push(@Param() params: unknown): Promise<{ data: { branch: string } }> {
     const { id } = parseInput(sessionParams, params, 'params');
-    return { data: await this.opening.pushBranch(id) };
+    const done = await this.actions.run(id, { action: GitAction.Push, new_branch: false });
+    return { data: { branch: done.branch } };
+  }
+
+  /** Runs a Git action in the Session's checkout or an Opened Repo's; its steps stream as `git_action.progressed`. */
+  @Post(':id/git-actions')
+  @HttpCode(200)
+  async gitAction(@Param() params: unknown, @Body() body: unknown): Promise<{ data: GitActionResult }> {
+    const { id } = parseInput(sessionParams, params, 'params');
+    return { data: await this.actions.run(id, parseInput(gitActionRequestSchema, body, 'body')) };
+  }
+
+  /** The `pre-push` hook a push from the checkout would run; null for none. */
+  @Get(':id/push-hooks')
+  async pushHooks(@Param() params: unknown, @Query() query: unknown): Promise<{ data: PushHooks | null }> {
+    const { id } = parseInput(sessionParams, params, 'params');
+    const { repo_id } = parseInput(diffTargetQuery, query ?? {}, 'query');
+    return { data: await this.actions.pushHooks(id, repo_id) };
+  }
+
+  /** Moves the Session between its Session worktree and the Repo folder. */
+  @Post(':id/workspace')
+  @HttpCode(200)
+  async moveWorkspace(@Param() params: unknown, @Body() body: unknown): Promise<{ data: Session }> {
+    const { id } = parseInput(sessionParams, params, 'params');
+    const { mode } = parseInput(moveWorkspaceSchema, body, 'body');
+    return { data: await this.workspace.moveWorkspace(id, mode) };
   }
 
   /**
@@ -119,11 +161,15 @@ export class WorkspaceSessionsController {
     return { data: await this.diffs.refs(id, repo_id) };
   }
 
-  /** The open pull request of the Session's branch, or whether one can be opened. */
+  /**
+   * The open pull request of the Session's branch, or whether one can be opened, and the checkout's counts; with
+   * `repo_id`, an Opened Repo's.
+   */
   @Get(':id/pull-request')
-  async pullRequest(@Param() params: unknown): Promise<{ data: SessionPullRequest }> {
+  async pullRequest(@Param() params: unknown, @Query() query: unknown): Promise<{ data: SessionPullRequest }> {
     const { id } = parseInput(sessionParams, params, 'params');
-    return { data: await this.opening.status(id) };
+    const { repo_id } = parseInput(diffTargetQuery, query ?? {}, 'query');
+    return { data: await this.opening.status(id, repo_id) };
   }
 
   /** The agent's title and description for the pull request; the operator edits them before it opens. */
@@ -157,6 +203,7 @@ export class PullRequestsController {
     @Inject(PullRequestsService) private readonly pulls: PullRequestsService,
     @Inject(AgentReviewsService) private readonly reviews: AgentReviewsService,
     @Inject(PrActionsService) private readonly actions: PrActionsService,
+    @Inject(GitActionsService) private readonly gitActions: GitActionsService,
   ) {}
 
   @Get('pull-requests')
@@ -220,6 +267,15 @@ export class PullRequestsController {
   async merge(@Param() params: unknown): Promise<{ data: PullRequest }> {
     const { repo, number } = parseInput(pullParams, params, 'params');
     return { data: await this.pulls.merge(repo, number) };
+  }
+
+  /** Keeps the operator's approval of the Repo's `pre-push` hook as its text was when they read it. */
+  @Post('repos/:repo/push-hook-approvals')
+  @HttpCode(204)
+  approvePushHooks(@Param() params: unknown, @Body() body: unknown): void {
+    const { repo } = parseInput(repoParams, params, 'params');
+    const { digest } = parseInput(pushHookApprovalSchema, body, 'body');
+    this.gitActions.approvePushHooks(repo, digest);
   }
 
   /** Address comments, Check replies and Review with agent: each opens a PR action Session. */
