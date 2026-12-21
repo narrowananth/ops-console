@@ -3,6 +3,7 @@ export * from './api';
 export * from './browser';
 export * from './connections';
 export * from './connectors';
+export * from './desktop-links';
 export * from './errors';
 export * from './health-watch';
 export * from './keybindings';

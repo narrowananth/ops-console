@@ -19,7 +19,7 @@ import { freshServers, serverAddress, sessionPort } from '../browser/servers';
 import { Button } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { Empty } from '../components/ui/empty';
-import { BellIcon, BookIcon, PanelIcon } from '../components/ui/icons';
+import { BellIcon, BookIcon, DockWindowIcon, PanelIcon } from '../components/ui/icons';
 import { type PathwayState, StatusPill } from '../components/ui/pathway';
 import { ResizeHandle, usePanelWidth } from '../components/ui/resize-handle';
 import { useCommand, useKeybindingContext } from '../keybindings/commands';
@@ -72,7 +72,11 @@ const NO_MESSAGES: Message[] = [];
 /** The newest messages that always draw in full; older ones are drawn when they near the screen. */
 const KEEP_DRAWN = 8;
 
-export function SessionView({ id, onGone }: { id: string; onGone: () => void }) {
+/**
+ * One Session: its conversation, composer and panels. `onPopOut`, where given, moves it into a window of its own; a
+ * Session's own window passes none.
+ */
+export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () => void; onPopOut?: () => void }) {
   const sessions = useRepoSessions();
   const repos = useRepos();
   const messages = useMessages(id);
@@ -157,7 +161,17 @@ export function SessionView({ id, onGone }: { id: string; onGone: () => void }) 
     for (const server of fresh) opened.add(server.port);
     if (fresh[0]) openInBrowser(serverAddress(fresh[0].port));
   }, [serverList]);
-  const gone = sessions.isSuccess && session === undefined;
+  // A Session missing from the list may be newer than the list, as one a desktop link or another window opens: the list
+  // is read once more before the Session counts as deleted.
+  const missing = sessions.isSuccess && session === undefined;
+  const [readAgain, setReadAgain] = useState(false);
+  const refetchSessions = sessions.refetch;
+  useEffect(() => {
+    if (!missing || readAgain) return;
+    setReadAgain(true);
+    void refetchSessions();
+  }, [missing, readAgain, refetchSessions]);
+  const gone = missing && readAgain && !sessions.isFetching;
   const stop = useStopSession(id);
   const pullsRepoId = session?.kind === SessionKind.Repo ? session.repo_id : null;
   const pulls = useRepoPullRequests(pullsRepoId);
@@ -314,6 +328,17 @@ export function SessionView({ id, onGone }: { id: string; onGone: () => void }) 
             <StatusPill state={SESSION_STATE[session.state]}>{session.state.replace('_', ' ')}</StatusPill>
           </span>
           <span className="ml-auto flex flex-none items-center gap-1">
+            {onPopOut && (
+              <Button
+                variant="plain"
+                aria-label="Open in a window"
+                title="Open this Session in a window of its own. Closing the window brings it back here."
+                className="px-2.5 py-1 text-xs"
+                onClick={onPopOut}
+              >
+                <DockWindowIcon />
+              </Button>
+            )}
             <Button
               variant="plain"
               aria-pressed={rightPanel === 'session'}

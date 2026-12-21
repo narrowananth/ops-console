@@ -1,0 +1,25 @@
+{
+  "name": "@ops-console/desktop",
+  "version": "2.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Ops Console Desktop: an Electron shell around the daemon's web UI",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "node scripts/start.mjs",
+    "package": "node scripts/package.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@ops-console/cli": "workspace:*",
+    "@ops-console/shared": "workspace:*",
+    "@types/node": "^24.19.2",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "electron-updater": "6.8.11",
+    "vitest": "^5.0.5",
+    "zod": "^4.6.7"
+  }
+}

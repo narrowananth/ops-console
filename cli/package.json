@@ -3,6 +3,10 @@
   "version": "2.2.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./daemon": "./src/daemon.ts",
+    "./paths": "./src/paths.ts"
+  },
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "tsc -p tsconfig.json",

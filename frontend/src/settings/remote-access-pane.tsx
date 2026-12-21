@@ -1,4 +1,5 @@
 import {
+  desktopPairingLink,
   type PairedDevice,
   PairedDeviceState,
   type PairingCode,
@@ -321,6 +322,10 @@ function PairSection({ machine }: { machine: string }) {
             <div className="flex items-center gap-3">
               <code className="min-w-0 flex-1 truncate text-xs">{made.link}</code>
               <CopyButton text={made.link} label="Copy link" />
+            </div>
+            <div className="flex items-center gap-3 text-xs text-neutral-700">
+              <span className="min-w-0 flex-1">On a machine with the Ops Console desktop app, this link pairs it.</span>
+              <CopyButton text={desktopPairingLink(made.link)} label="Copy desktop link" />
             </div>
             <div className="flex items-center gap-3">
               <code className="font-mono text-[17px] tracking-[0.12em]">{made.code}</code>
