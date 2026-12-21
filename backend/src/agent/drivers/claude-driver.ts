@@ -60,6 +60,7 @@ import { TriggersService } from '../../triggers/triggers.service';
 import { AGENT_CONFIG, type AgentConfig } from '../agent-config';
 import { AgentRuntimeSettings } from '../agent-runtime-settings';
 import { Attachments } from '../attachments';
+import { CompactedCopies } from '../compacted-copies';
 import { ConnectionLookup } from '../connection-lookup';
 import { goalOf, goalRow, isGoalAcknowledgement, nextClaudeGoal } from '../goals';
 import { HandoffSettings } from '../handoff-settings';
@@ -249,6 +250,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     @Inject(HandoffSettings) private readonly handoff: HandoffSettings,
     @Inject(McpApps) private readonly mcpApps: McpApps,
     @Inject(ClaudeModels) private readonly claudeModels: ClaudeModels,
+    @Inject(CompactedCopies) private readonly copies: CompactedCopies,
     @Inject(AgentRuntimeSettings) private readonly runtimeSettings: AgentRuntimeSettings,
     @Optional() @Inject(SIGN_IN_CHECKS) private readonly signInChecks?: SignInChecks,
   ) {}
@@ -642,7 +644,9 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     const kind = this.kinds.get(session.kind);
     // Through the Console relay every run works in the one shared home, which already holds the transcript.
     const configDir = this.relay.runDir(account.id);
-    let resume = session.sdkSessionId;
+    // Background compaction prepared a compacted copy: the run starts on it once the conversation needs it.
+    let resume =
+      session.sdkSessionId === null ? null : ((await this.copies.take(session, configDir)) ?? session.sdkSessionId);
     if (resume !== null) {
       // The conversation carries over (Behavior 23): its newest copy, in the Claude Code home, this account's folder or
       // the folder of the account the Session last ran on, moves to the folder this run works in.

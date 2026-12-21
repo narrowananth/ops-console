@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { AGENT_RUNTIME_DEFAULTS } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { AccountsService } from '../src/accounts/accounts.service';
@@ -160,18 +161,30 @@ describe('Resume at reset', () => {
     expect((await runOf(daemon, late)).resume).toBeNull();
   });
 
-  it('does not resume with Auto-switch and Smart usage both off', async () => {
+  it('does not resume with Auto-resume off', async () => {
     const daemon = await start();
     const personal = await addSignedIn(daemon, 'personal');
     const resetsAt = hoursFromNow(1);
     await usedUntil(daemon, personal.configDir, resetsAt);
     const id = await limitedRun(daemon);
-    const off = { active_account_id: personal.id, auto_switch: false, threshold: 95, smart_usage: false };
-    expect((await api(daemon).patch('/settings', { agent_accounts: off })).status).toBe(200);
+    const off = { ...AGENT_RUNTIME_DEFAULTS, auto_resume_limited: false };
+    expect((await api(daemon).patch('/settings', { agent_runtime: off })).status).toBe(200);
 
     expect((await runOf(daemon, id)).resume).toBeNull();
     await daemon.app.get(ResumeAtReset).tick(past(resetsAt, 61_000));
     expect(daemon.sdk.calls).toHaveLength(1);
+  });
+
+  it('snoozes the Session until a minute past the reset with Snooze until the reset on', async () => {
+    const daemon = await start();
+    await api(daemon).patch('/settings', { agent_runtime: { ...AGENT_RUNTIME_DEFAULTS, snooze_limited: true } });
+    const personal = await addSignedIn(daemon, 'personal');
+    const resetsAt = hoursFromNow(1);
+    await usedUntil(daemon, personal.configDir, resetsAt);
+    const id = await limitedRun(daemon);
+    const session = (await api(daemon).get(`/sessions/${id}`)).body.data;
+    expect(session.snoozed_until).toBe(new Date(Date.parse(resetsAt) + 60_000).toISOString());
+    expect((await runOf(daemon, id)).resume).not.toBeNull();
   });
 
   it("does not resume once the operator chose Don't resume", async () => {
@@ -187,7 +200,7 @@ describe('Resume at reset', () => {
     expect(daemon.sdk.calls).toHaveLength(1);
   });
 
-  it('drops the switch of its own it once had, and resumes while Auto-switch or Smart usage is on', async () => {
+  it('drops the switch of its own it once had, and resumes with Auto-resume on', async () => {
     const first = await start();
     first.app.get<Store>(STORE).write((tx) => {
       tx.insert(settings).values({ key: 'resume_at_reset', value: 'false' }).run();

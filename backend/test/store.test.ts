@@ -214,6 +214,9 @@ describe('migration that drops the connector CHECK', () => {
         group_order: null,
         side_chat_of: null,
         goal: null,
+        model_options: null,
+        prepared_from: null,
+        prepared_copy: null,
       }),
     );
     // The Trigger skills migration drops a Report's Playbook id and branches and adds `skill`. The Playbook leftovers
@@ -314,6 +317,9 @@ describe('migration that moves the opened pull request into a list', () => {
         group_order: null,
         side_chat_of: null,
         goal: null,
+        model_options: null,
+        prepared_from: null,
+        prepared_copy: null,
       })),
     );
     expect(db.pragma('foreign_key_check')).toEqual([]);
@@ -720,7 +726,8 @@ describe('migration that makes every Connection reachable everywhere', () => {
     expect(dump(db, 'connections')).toEqual((kept.connections as Row[]).map(({ env, ...rest }) => rest));
     expect(dump(db, 'action_log')).toEqual((kept.action_log as Row[]).map(({ is_prod, ...rest }) => rest));
     // The rebuilt Action Log keeps the Approval that points at its row.
-    expect(dump(db, 'approvals')).toEqual(kept.approvals);
+    // The agent runtime migration adds `remember`, null for an Approval decided before it.
+    expect(dump(db, 'approvals')).toEqual((kept.approvals as Row[]).map((row) => ({ ...row, remember: null })));
     expect(db.prepare("SELECT key FROM settings WHERE key = 'prod_kube_contexts'").all()).toEqual([]);
     expect(db.pragma('foreign_key_check')).toEqual([]);
     // A deleted Action Log row still takes its Approval with it.

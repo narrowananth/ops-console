@@ -1228,6 +1228,13 @@ export class AgentRuntime implements OnModuleDestroy {
   }
 
   /** The console's slash commands (`/goal`, `/compact`, `/clear`); set once by `SessionCommands`. */
+  /** Called once each run has ended and its Session row is written: compaction and prompt suggestions follow it. */
+  private readonly ended: ((session: SessionRow, done: boolean, run: Run) => void)[] = [];
+
+  afterRuns(listener: (session: SessionRow, done: boolean, run: Run) => void): void {
+    this.ended.push(listener);
+  }
+
   private commands: SessionCommandHandler | null = null;
 
   useCommands(handler: SessionCommandHandler): void {
@@ -1988,6 +1995,7 @@ export class AgentRuntime implements OnModuleDestroy {
         )
         .catch(() => {});
     }
+    if (session) for (const listener of this.ended) listener(session, result === 'done', run);
     const after = session ? this.kinds.get(session.kind)?.afterRun : undefined;
     if (session && after) void after(session, { startedAt: run.createdAt, workingDir: run.workingDir }).catch(() => {});
     run.onFinish?.({

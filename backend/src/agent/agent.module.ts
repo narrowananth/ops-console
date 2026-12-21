@@ -24,6 +24,8 @@ import { AgentPagesController } from './agent-pages.controller';
 import { AgentRuntimeSettings } from './agent-runtime-settings';
 import { Attachments } from './attachments';
 import { CommandReceipts } from './command-receipts';
+import { CompactedCopies } from './compacted-copies';
+import { Compaction } from './compaction';
 import { ConnectionLookup } from './connection-lookup';
 import { ConsoleToolsBridgeController, ConsoleToolsBridges } from './console-tools-bridges';
 import { AgentDrivers } from './drivers/agent-drivers';
@@ -110,6 +112,8 @@ export class AgentModule {
         RunRegistry,
         CommandReceipts,
         AgentRuntimeSettings,
+        CompactedCopies,
+        Compaction,
         ClaudeModels,
         SessionKinds,
         MessageInterceptors,

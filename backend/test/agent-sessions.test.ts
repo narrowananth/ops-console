@@ -349,9 +349,11 @@ describe('runs', () => {
     await converse(daemon, id, 'second');
     expect(daemon.sdk.calls[1]?.options).toMatchObject({
       model: 'claude-haiku-5-5',
-      effort: 'max',
       permissionMode: 'bypassPermissions',
     });
+    // Haiku 5.5 takes Ultrathink as a keyword in the prompt, with no effort beside it.
+    expect(daemon.sdk.calls[1]?.options).not.toHaveProperty('effort');
+    expect(daemon.sdk.calls[1]?.prompt).toBe('Ultrathink:\nsecond');
   });
 
   it('lists Sessions newest first, by kind and title', async () => {

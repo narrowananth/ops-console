@@ -5,6 +5,7 @@ import { BranchIcon, TrashIcon } from '../components/ui/icons';
 import { useRemoveRepo } from '../lib/queries';
 import { RepoIssueTracker } from './issue-tracker';
 import { ProjectFileLine, RepoAvatar } from './project-file-panel';
+import { RepoDefaultModel } from './repo-default-model';
 import { tidyPath } from './tidy-path';
 
 const sessionsOf = (count: number) => (count === 0 ? 'No Sessions' : count === 1 ? '1 Session' : `${count} Sessions`);
@@ -96,6 +97,7 @@ export function RepoCard({ repo }: { repo: Repo }) {
           </div>
         )}
         {!confirming && <RepoIssueTracker repo={repo} />}
+        {!confirming && !repo.missing && <RepoDefaultModel repo={repo} />}
         {!repo.missing && !confirming && <ProjectFileLine repo={repo} />}
         {repo.missing && !confirming && (
           <div className="text-xs text-accent-700">This folder is gone from the machine.</div>

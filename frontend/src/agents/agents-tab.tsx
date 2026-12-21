@@ -52,6 +52,7 @@ import {
   useBeginSignIn,
 } from './agent-sign-in';
 import { CliProxyHub } from './cliproxy-hub';
+import { ModelPreferencesSection } from './model-preferences-section';
 import { ACCESS_MODES, AGENTS, EFFORTS, MODELS, NO_WINDOWS, useModelOptions } from './options';
 import { SignInLinkDialog } from './sign-in-link-dialog';
 import { ago, FIVE_HOUR_HOT, UsageBar, WEEKLY_HOT } from './usage-bar';
@@ -994,6 +995,7 @@ export function AccountsPane() {
             />
           </Paused>
           <DefaultsSection defaults={settings.data.data.session_defaults} accounts={list} pick={meta.smart_pick} />
+          <ModelPreferencesSection />
         </>
       )}
     </div>

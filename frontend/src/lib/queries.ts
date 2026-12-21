@@ -5,6 +5,7 @@ import {
   type Agent,
   type AgentAccountsSetting,
   type AgentCliId,
+  type AgentRuntimeSetting,
   type ApprovalRemember,
   ApprovalStatus,
   type AwsSsoProfile,
@@ -17,6 +18,7 @@ import {
   agentClisSchema,
   agentModelSchema,
   agentRunSchema,
+  agentRuntimeSettingSchema,
   alertDetailSchema,
   alertEventSchema,
   alertListItemSchema,
@@ -85,9 +87,11 @@ import {
   localToolListSchema,
   logGroupListSchema,
   type Message,
+  type ModelPreferences,
   mcpServerListSchema,
   mcpServerSchema,
   messageSchema,
+  modelPreferencesSchema,
   type OpenPullRequest,
   openedPullRequestSchema,
   outputFileSchema,
@@ -113,11 +117,13 @@ import {
   type ReleaseChannel,
   RemovedRepoSessions,
   type Repo,
+  type RepoSessionDefaults,
   type ReposSetting,
   type ReviewAlert,
   repoListSchema,
   reportSchema,
   repoSchema,
+  repoSessionDefaultsSchema,
   reposSettingSchema,
   reviewSchema,
   rewoundMessageSchema,
@@ -184,6 +190,7 @@ export const queryKeys = {
   approvals: ['approvals'] as const,
   approvalGrants: ['approvals', 'grants'] as const,
   accessCeiling: ['access-ceiling'] as const,
+  repoSessionDefaults: (repoId: string) => ['repos', repoId, 'session-defaults'] as const,
   mcpServers: ['mcp-servers'] as const,
   connectors: ['connectors'] as const,
   connections: ['connections'] as const,
@@ -356,6 +363,8 @@ const agentSettingsSchema = z.object({
       health_checks: healthChecksSettingSchema.optional(),
       /** Handoff size, in tokens; optional so a daemon that does not send it yet still parses. */
       handoff_tokens: z.number().optional(),
+      agent_runtime: agentRuntimeSettingSchema.optional(),
+      model_preferences: modelPreferencesSchema.optional(),
     })
     .loose(),
 });
@@ -384,6 +393,8 @@ export function usePatchSettings() {
       repos?: ReposSetting;
       privacy?: PrivacySetting;
       handoff_tokens?: number;
+      agent_runtime?: AgentRuntimeSetting;
+      model_preferences?: ModelPreferences;
     }) => apiSend('PATCH', '/settings', patch, agentSettingsSchema),
     onMutate: async (patch) => {
       await client.cancelQueries({ queryKey: queryKeys.settings });
@@ -750,7 +761,11 @@ export function useUpdateSession(id: string) {
       apiSend('PATCH', `/sessions/${id}`, patch, z.object({ data: sessionSchema })).then((body) => body.data),
     onMutate: async (patch) => {
       await client.cancelQueries({ queryKey: queryKeys.sessions });
-      apply((session) => ({ ...session, ...patch, model_options: { ...session.model_options, ...patch.model_options } }));
+      apply((session) => ({
+        ...session,
+        ...patch,
+        model_options: { ...session.model_options, ...patch.model_options },
+      }));
     },
     onSuccess: (saved) => apply(() => saved),
     onError: () => void client.invalidateQueries({ queryKey: queryKeys.sessions }),
@@ -799,6 +814,28 @@ export function useRemoveApprovalGrant() {
   return useMutation({
     mutationFn: (id: string) => apiSend('DELETE', `/approvals/grants/${id}`, undefined, z.undefined()),
     onSettled: () => void client.invalidateQueries({ queryKey: queryKeys.approvalGrants }),
+  });
+}
+
+/** A Repo's own model and effort for new Sessions; both null inherit the Session defaults. */
+export function useRepoSessionDefaults(repoId: string) {
+  return useQuery({
+    queryKey: queryKeys.repoSessionDefaults(repoId),
+    queryFn: () =>
+      apiGet(`/repos/${repoId}/session-defaults`, z.object({ data: repoSessionDefaultsSchema })).then(
+        (body) => body.data,
+      ),
+  });
+}
+
+export function useSetRepoSessionDefaults(repoId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (defaults: RepoSessionDefaults) =>
+      apiSend('PUT', `/repos/${repoId}/session-defaults`, defaults, z.object({ data: repoSessionDefaultsSchema })).then(
+        (body) => body.data,
+      ),
+    onSuccess: (saved) => client.setQueryData(queryKeys.repoSessionDefaults(repoId), saved),
   });
 }
 

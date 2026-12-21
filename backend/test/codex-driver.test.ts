@@ -448,6 +448,7 @@ describe("Codex models come from the account's catalog", () => {
         efforts: ['low', 'medium', 'high', 'xhigh'],
         custom: false,
         account_ids: null,
+        capabilities: { fast: true, thinking: false, context_1m: false, ultracode: false },
       },
       {
         id: 'gpt-6-luna',
@@ -456,6 +457,7 @@ describe("Codex models come from the account's catalog", () => {
         efforts: ['low', 'medium'],
         custom: false,
         account_ids: null,
+        capabilities: { fast: true, thinking: false, context_1m: false, ultracode: false },
       },
     ]);
     expect(models.some((one) => one.agent === 'claude')).toBe(true);

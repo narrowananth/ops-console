@@ -305,6 +305,28 @@ export class Transcripts {
     return writeCopy(folder, kept);
   }
 
+  /** The uuid of the transcript's newest entry; null when it is not there or holds none. */
+  async lastEntry(sdkSessionId: string, configDir: string): Promise<string | null> {
+    const key = await this.find(sdkSessionId, configDir);
+    if (key === null) return null;
+    const text = await readFile(path.join(configDir, 'projects', key, `${sdkSessionId}.jsonl`), 'utf8').catch(() => '');
+    const lines = text.split('\n').filter(Boolean);
+    for (let at = lines.length - 1; at >= 0; at--) {
+      const uuid = entryOf(lines[at] ?? '')?.uuid;
+      if (typeof uuid === 'string') return uuid;
+    }
+    return null;
+  }
+
+  /** Writes the whole transcript again under a new SDK session id next to the source; null when it is not there. */
+  async duplicate(sdkSessionId: string, workingDir: string, configDir: string): Promise<string | null> {
+    const projectKey = await this.find(sdkSessionId, configDir, workingDir);
+    if (projectKey === null) return null;
+    const folder = path.join(configDir, 'projects', projectKey);
+    const lines = (await readFile(path.join(folder, `${sdkSessionId}.jsonl`), 'utf8')).split('\n').filter(Boolean);
+    return writeCopy(folder, lines);
+  }
+
   /** Copies the transcript, and its folder of subagent files when there is one, into another config dir. */
   async copy(sdkSessionId: string, fromConfigDir: string, toConfigDir: string): Promise<void> {
     const projectKey = await this.find(sdkSessionId, fromConfigDir);

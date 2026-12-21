@@ -2,12 +2,17 @@ import {
   AccessMode,
   AGENT_NAME,
   type Agent,
+  aboveCeiling,
   agentOf,
+  arrangeModels,
   Effort,
   type Harness,
   InteractionMode,
   MODEL_PICKER_JUMP_COMMANDS,
   type Model,
+  type ModelCapabilities,
+  type ModelOptions,
+  NO_MODEL_PREFERENCES,
   PLAN_MODE_UNAVAILABLE,
   type Session,
   SessionState,
@@ -20,7 +25,7 @@ import { LockIcon, PencilIcon, ShieldOffIcon, SparkleIcon } from '../components/
 import { item } from '../components/ui/item';
 import { MODEL_PICKER_ATTR, useCommand, useShortcutLabel } from '../keybindings/commands';
 import { modelFullName, modelShortName } from '../lib/model-names';
-import { useAgentSettings, useUpdateSession } from '../lib/queries';
+import { useAccessCeiling, useAgentSettings, usePatchSettings, useUpdateSession } from '../lib/queries';
 import { toggleModel } from './model-selection';
 
 /** Several picked models on the pill: two by name, the rest counted (t3code). */
@@ -50,10 +55,15 @@ function AgentMark({ agent }: { agent: Agent }) {
 }
 
 /** Arrow keys move the focus between a group's buttons; the first one's Up goes to `before`. */
-function walk(event: KeyboardEvent<HTMLElement>, group: HTMLElement | null, before?: HTMLElement | null) {
+function walk(
+  event: KeyboardEvent<HTMLElement>,
+  group: HTMLElement | null,
+  before?: HTMLElement | null,
+  selector = 'button:not(:disabled)',
+) {
   const keys = ['ArrowDown', 'ArrowRight', 'ArrowUp', 'ArrowLeft', 'Home', 'End'];
   if (!keys.includes(event.key) || !group) return;
-  const buttons = [...group.querySelectorAll<HTMLElement>('button:not(:disabled)')];
+  const buttons = [...group.querySelectorAll<HTMLElement>(selector)];
   const at = buttons.indexOf(document.activeElement as HTMLElement);
   if (at < 0) return;
   event.preventDefault();
@@ -66,6 +76,52 @@ function walk(event: KeyboardEvent<HTMLElement>, group: HTMLElement | null, befo
         ? buttons.length - 1
         : (at + (forward ? 1 : -1) + buttons.length) % buttons.length;
   buttons[to]?.focus();
+}
+
+/** The Model options the composer offers, in the order its switches show, each with what it does. */
+const MODEL_OPTION_SWITCHES: { key: keyof ModelOptions; label: string; tip: string }[] = [
+  { key: 'fast', label: 'Fast', tip: 'Fast mode: quicker answers at a higher price per token.' },
+  { key: 'thinking', label: 'Thinking', tip: 'Extended thinking before answering. Off answers at once.' },
+  { key: 'context_1m', label: '1M context', tip: 'The 1M-token context window, for a large conversation.' },
+  { key: 'ultracode', label: 'Ultracode', tip: 'Ultracode: Claude Code orchestrates dynamic workflows for the task.' },
+];
+
+/** Switches for the Model options the Session's model takes; none shows for a model that takes none. */
+function ModelOptionSwitches({
+  options,
+  capabilities,
+  onChange,
+}: {
+  options: ModelOptions;
+  capabilities: ModelCapabilities;
+  onChange: (patch: Partial<ModelOptions>) => void;
+}) {
+  const offered = MODEL_OPTION_SWITCHES.filter((one) => capabilities[one.key]);
+  if (offered.length === 0) return null;
+  return (
+    <fieldset aria-label="Model options" className="m-0 flex flex-wrap items-center gap-1 border-0 p-0 px-1">
+      {offered.map((one) => {
+        const on = options[one.key];
+        return (
+          <button
+            key={one.key}
+            type="button"
+            role="switch"
+            aria-checked={on}
+            title={`${one.tip} Applies from the Session's next run.`}
+            onClick={() => onChange({ [one.key]: !on })}
+            className={`cursor-pointer rounded-lg border-0 px-2.5 py-1 text-xs transition-colors ${
+              on
+                ? 'bg-accent-100 font-semibold text-accent-700 hover:bg-accent-200'
+                : 'bg-neutral-200 text-text hover:bg-neutral-300'
+            }`}
+          >
+            {one.label}
+          </button>
+        );
+      })}
+    </fieldset>
+  );
 }
 
 const DefaultTag = () => (
@@ -146,7 +202,18 @@ export function ComposerSettings({
   several?: { selected: string[] | null; onChange: (next: string[] | null) => void };
 }) {
   const update = useUpdateSession(session.id);
-  const defaults = useAgentSettings().data?.data.session_defaults;
+  const settings = useAgentSettings().data?.data;
+  const defaults = settings?.session_defaults;
+  const preferences = settings?.model_preferences ?? NO_MODEL_PREFERENCES;
+  const patchSettings = usePatchSettings();
+  const ceiling = useAccessCeiling().data;
+  // Star: a favourite lists first in every picker (t3code's model favourites).
+  const toggleFavorite = (id: string) => {
+    const favorites = preferences.favorites.includes(id)
+      ? preferences.favorites.filter((one) => one !== id)
+      : [...preferences.favorites, id];
+    patchSettings.mutate({ model_preferences: { ...preferences, favorites } });
+  };
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [accessOpen, setAccessOpen] = useState(false);
@@ -170,7 +237,11 @@ export function ComposerSettings({
   const effort = EFFORTS.find((one) => one.value === session.effort);
   const mode = ACCESS_MODES.find((one) => one.value === session.access_mode);
   const needle = query.trim().toLowerCase();
-  const mine = offered.filter((one) => one.agent === shown && !one.disabled);
+  const mine = arrangeModels(
+    offered.filter((one) => one.agent === shown && !one.disabled),
+    preferences,
+    session.model,
+  );
   const matching = needle ? mine.filter((one) => one.label.toLowerCase().includes(needle)) : mine;
   const ModeIcon = MODE_ICON[session.access_mode];
   const planning = session.interaction_mode === InteractionMode.Plan;
@@ -365,7 +436,7 @@ export function ComposerSettings({
                 aria-multiselectable={several ? true : undefined}
                 tabIndex={-1}
                 onKeyDown={(event) => {
-                  walk(event, models.current, search.current);
+                  walk(event, models.current, search.current, '[role="option"]');
                   typeToSearch(event);
                 }}
                 className="flex flex-col gap-0.5"
@@ -375,35 +446,52 @@ export function ComposerSettings({
                   const selected = several?.selected
                     ? several.selected.includes(one.value)
                     : one.value === session.model;
+                  const favorite = preferences.favorites.includes(one.value);
                   return (
-                    <button
-                      key={one.value}
-                      type="button"
-                      role="option"
-                      aria-selected={selected}
-                      title={one.description}
-                      onClick={(event) => {
-                        if (!several || !event.shiftKey) return pickModel(one);
-                        const { selection, single } = toggleModel(several.selected, session.model, one.value);
-                        several.onChange(selection);
-                        const kept = single === null ? undefined : offered.find((other) => other.value === single);
-                        if (kept && kept.value !== session.model) pickModel(kept);
-                      }}
-                      className={`flex w-full items-center gap-2 px-2.5 py-1.5 text-[13px] outline-none focus-visible:bg-neutral-200 ${item(selected)} ${selected ? 'focus-visible:bg-accent-200' : ''}`}
-                    >
-                      <span className={`min-w-0 flex-1 truncate ${selected ? 'font-semibold' : ''}`}>
-                        {modelShortName(one.value, named)}
-                      </span>
-                      {one.tag && (
-                        <span className="rounded-full bg-neutral-200 px-1.5 text-xs whitespace-nowrap text-neutral-700">
-                          {one.tag}
+                    <div key={one.value} className="group flex items-center gap-0.5">
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        title={one.description}
+                        onClick={(event) => {
+                          if (!several || !event.shiftKey) return pickModel(one);
+                          const { selection, single } = toggleModel(several.selected, session.model, one.value);
+                          several.onChange(selection);
+                          const kept = single === null ? undefined : offered.find((other) => other.value === single);
+                          if (kept && kept.value !== session.model) pickModel(kept);
+                        }}
+                        className={`flex w-full items-center gap-2 px-2.5 py-1.5 text-[13px] outline-none focus-visible:bg-neutral-200 ${item(selected)} ${selected ? 'focus-visible:bg-accent-200' : ''}`}
+                      >
+                        <span className={`min-w-0 flex-1 truncate ${selected ? 'font-semibold' : ''}`}>
+                          {modelShortName(one.value, named)}
                         </span>
-                      )}
-                      {one.value === defaults?.model && <DefaultTag />}
-                      <span aria-hidden className={`w-3 flex-none text-xs ${selected ? 'text-accent' : 'invisible'}`}>
-                        ✓
-                      </span>
-                    </button>
+                        {one.tag && (
+                          <span className="rounded-full bg-neutral-200 px-1.5 text-xs whitespace-nowrap text-neutral-700">
+                            {one.tag}
+                          </span>
+                        )}
+                        {one.value === defaults?.model && <DefaultTag />}
+                        <span aria-hidden className={`w-3 flex-none text-xs ${selected ? 'text-accent' : 'invisible'}`}>
+                          ✓
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        aria-pressed={favorite}
+                        aria-label={`${favorite ? 'Unstar' : 'Star'} ${one.label}`}
+                        title={favorite ? 'Starred: lists first. Click to unstar.' : 'Star: list this model first'}
+                        onClick={() => toggleFavorite(one.value)}
+                        className={`flex-none cursor-pointer rounded-md border-0 bg-transparent px-1.5 py-1 text-xs hover:bg-neutral-200 ${
+                          favorite
+                            ? 'text-accent'
+                            : 'text-neutral-500 opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
+                        }`}
+                      >
+                        {favorite ? '★' : '☆'}
+                      </button>
+                    </div>
                   );
                 })}
               </div>
@@ -444,6 +532,13 @@ export function ComposerSettings({
           </div>
           <div className="flex flex-none flex-col gap-2 border-t border-line p-2">
             <RunsOn session={session} onPick={(harness) => update.mutate({ harness })} />
+            {model && (
+              <ModelOptionSwitches
+                options={session.model_options}
+                capabilities={model.capabilities}
+                onChange={(patch) => update.mutate({ model_options: patch })}
+              />
+            )}
             {accessOpen && (
               <div id={`access-${session.id}`} className="flex flex-col gap-1.5 px-1 pt-0.5 pb-1">
                 <div className="text-xs font-semibold text-neutral-700">Access</div>
@@ -457,6 +552,9 @@ export function ComposerSettings({
                   {ACCESS_MODES.map((one) => {
                     const Icon = MODE_ICON[one.value];
                     const selected = one.value === session.access_mode;
+                    // Above the Managed policy's Access ceiling: shown, not pickable.
+                    const capped =
+                      !selected && ceiling?.max_access_mode != null && aboveCeiling(one.value, ceiling.max_access_mode);
                     return (
                       // biome-ignore lint/a11y/useSemanticElements: the radio is a styled button, as the segmented rows are
                       <button
@@ -465,11 +563,12 @@ export function ComposerSettings({
                         role="radio"
                         aria-checked={selected}
                         aria-label={one.label}
-                        title={one.label}
+                        title={capped ? `${one.label}: ${ceiling?.message ?? ''}` : one.label}
+                        disabled={capped}
                         onClick={() => {
                           if (!selected) update.mutate({ access_mode: one.value });
                         }}
-                        className={`flex cursor-pointer items-center justify-center rounded-md border-0 py-1.5 outline-none transition-colors focus-visible:outline-2 focus-visible:outline-accent ${
+                        className={`flex cursor-pointer items-center justify-center rounded-md border-0 py-1.5 outline-none transition-colors focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-40 ${
                           selected ? 'bg-card text-text shadow-sm' : 'bg-transparent text-neutral-700 hover:text-text'
                         }`}
                       >
@@ -480,6 +579,7 @@ export function ComposerSettings({
                 </div>
                 <div className="text-[13px] font-semibold text-text">{mode?.label}</div>
                 <p className="m-0 text-xs text-neutral-700">{mode?.description}</p>
+                {ceiling?.message && <p className="m-0 text-xs text-neutral-700">{ceiling.message}</p>}
               </div>
             )}
             <div className="flex items-center justify-between gap-2">
