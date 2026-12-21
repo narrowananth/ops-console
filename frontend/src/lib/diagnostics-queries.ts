@@ -1,0 +1,121 @@
+import {
+  childProcessesSchema,
+  KEPT_LOG_LINES,
+  type LogLevel,
+  type LogLine,
+  logsPageSchema,
+  type OtlpCheckBody,
+  type OtlpExportSetting,
+  otlpCheckResultSchema,
+  otlpExportSchema,
+  resourceHistorySchema,
+  type SignalProcess,
+  traceSummarySchema,
+} from '@ops-console/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { z } from 'zod';
+import { apiGet, apiSend } from './api';
+
+const keys = {
+  logs: (level: LogLevel) => ['diagnostics', 'logs', level] as const,
+  traces: ['diagnostics', 'traces'] as const,
+  resources: (windowMs: number) => ['diagnostics', 'resources', windowMs] as const,
+  processes: ['diagnostics', 'processes'] as const,
+  otlp: ['diagnostics', 'otlp'] as const,
+};
+
+type Tail = { lines: LogLine[]; cursor: string | null; startedAt: string | null };
+
+/**
+ * The daemon log at `level` and above, tailed every 2 seconds: each read asks only for lines after the last one held
+ * and appends them. Paused, it stops asking.
+ */
+export function useDaemonLog(level: LogLevel, paused: boolean) {
+  const client = useQueryClient();
+  return useQuery({
+    queryKey: keys.logs(level),
+    queryFn: async (): Promise<Tail> => {
+      const held = client.getQueryData<Tail>(keys.logs(level));
+      const query = new URLSearchParams({
+        level,
+        limit: String(KEPT_LOG_LINES),
+        ...(held?.cursor ? { after: held.cursor } : {}),
+      });
+      const page = await apiGet(`/diagnostics/logs?${query}`, logsPageSchema);
+      // A restarted daemon numbers its lines from 1 again: what this tab holds is from the one before.
+      if (held && held.startedAt !== page.meta.started_at) {
+        const fresh = await apiGet(`/diagnostics/logs?level=${level}&limit=${KEPT_LOG_LINES}`, logsPageSchema);
+        return { lines: fresh.data, cursor: fresh.meta.next_cursor, startedAt: fresh.meta.started_at };
+      }
+      return {
+        lines: [...(held?.lines ?? []), ...page.data].slice(-KEPT_LOG_LINES),
+        cursor: page.meta.next_cursor,
+        startedAt: page.meta.started_at,
+      };
+    },
+    refetchInterval: paused ? false : 2000,
+  });
+}
+
+export function useTraceSummary() {
+  return useQuery({
+    queryKey: keys.traces,
+    queryFn: () => apiGet('/diagnostics/traces', z.object({ data: traceSummarySchema })).then((body) => body.data),
+    refetchInterval: 5000,
+  });
+}
+
+export function useResourceHistory(windowMs: number) {
+  return useQuery({
+    queryKey: keys.resources(windowMs),
+    queryFn: () =>
+      apiGet(`/diagnostics/resources?window_ms=${windowMs}`, z.object({ data: resourceHistorySchema })).then(
+        (body) => body.data,
+      ),
+    refetchInterval: 10_000,
+  });
+}
+
+export function useChildProcesses() {
+  return useQuery({
+    queryKey: keys.processes,
+    queryFn: () => apiGet('/diagnostics/processes', z.object({ data: childProcessesSchema })).then((body) => body.data),
+    refetchInterval: 5000,
+  });
+}
+
+/** Interrupts or stops one Child process, named by pid and start time. */
+export function useSignalProcess() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ pid, ...body }: SignalProcess & { pid: number }) =>
+      apiSend('POST', `/diagnostics/processes/${pid}/signals`, body, z.unknown()),
+    onSettled: () => void client.invalidateQueries({ queryKey: keys.processes }),
+  });
+}
+
+export function useOtlpExport() {
+  return useQuery({
+    queryKey: keys.otlp,
+    queryFn: () => apiGet('/diagnostics/otlp', z.object({ data: otlpExportSchema })).then((body) => body.data),
+    refetchInterval: 10_000,
+  });
+}
+
+export function useSaveOtlp() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (setting: OtlpExportSetting) =>
+      apiSend('PUT', '/diagnostics/otlp', setting, z.object({ data: otlpExportSchema })).then((body) => body.data),
+    onSuccess: (state) => client.setQueryData(keys.otlp, state),
+  });
+}
+
+export function useCheckOtlp() {
+  return useMutation({
+    mutationFn: (body: OtlpCheckBody) =>
+      apiSend('POST', '/diagnostics/otlp/checks', body, z.object({ data: otlpCheckResultSchema })).then(
+        (result) => result.data,
+      ),
+  });
+}

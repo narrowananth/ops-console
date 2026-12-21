@@ -15,6 +15,7 @@ import { PrivacyPane } from '../privacy/privacy-pane';
 import { ListPage } from '../workspace/list-page';
 import { ListGroup, useFolded } from '../workspace/list-parts';
 import { ArchivePane } from './archive-pane';
+import { DiagnosticsPane } from './diagnostics-pane';
 import { GENERAL_SECTIONS, GeneralPane } from './general-pane';
 import { KeybindingsPane } from './keybindings-pane';
 import { RemoteAccessPane } from './remote-access-pane';
@@ -173,6 +174,7 @@ export function SettingsPage() {
             {tab === 'keybindings' && <KeybindingsPane />}
           </div>
           {tab === 'remote' && <RemoteAccessPane />}
+          {tab === 'diagnostics' && <DiagnosticsPane />}
           {tab === 'runs' && <RunsView />}
           {tab === 'insights' && <InsightsView />}
           {tab === 'failures' && (

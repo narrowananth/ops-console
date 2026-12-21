@@ -51,6 +51,8 @@ export enum ErrorCode {
   ReservedVariable = 'reserved_variable',
   /** A Custom model id that is already one of the agent's models. */
   ModelExists = 'model_exists',
+  /** A signal to the daemon itself, or to a process the daemon did not start. */
+  NotConsoleProcess = 'not_console_process',
 }
 
 export const errorBodySchema = z.object({

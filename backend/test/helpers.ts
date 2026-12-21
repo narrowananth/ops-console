@@ -83,6 +83,8 @@ export async function startTestDaemon(
     keychainHandover?: KeychainHandoverTracker;
     /** Stands in for the `tailscale` CLI: a tailnet that is up, by default. */
     tailscale?: Tailscale;
+    /** The OTLP variables the daemon reads; none by default, whatever the test runner's environment holds. */
+    otlpEnv?: NodeJS.ProcessEnv;
   } = {},
 ): Promise<TestDaemon> {
   const log = options.log ?? [];
@@ -97,6 +99,7 @@ export async function startTestDaemon(
     claudeBin: options.claudeBin ?? FAKE_CLAUDE,
     keychain: options.keychain ?? new FakeKeychain(),
     tailscale: options.tailscale ?? new FakeTailscale(),
+    otlpEnv: options.otlpEnv ?? {},
     ...(options.keychainWait ? { keychainWait: options.keychainWait } : {}),
     ...(options.keychainHandover ? { keychainHandover: options.keychainHandover } : {}),
   });

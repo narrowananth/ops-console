@@ -12,7 +12,8 @@ export type SettingsTab =
   | 'sessions'
   | 'archive'
   | 'keybindings'
-  | 'remote';
+  | 'remote'
+  | 'diagnostics';
 
 const icon = (path: ReactNode) => (
   <svg
@@ -148,6 +149,18 @@ export const TABS: { id: SettingsTab; group: string; label: string; sub: string;
         <rect x="2" y="4" width="13" height="9" rx="1.5" />
         <rect x="16" y="9" width="6" height="11" rx="1.5" />
         <path d="M5 17h8M9 13v4" />
+      </>,
+    ),
+  },
+  {
+    id: 'diagnostics',
+    group: 'Console',
+    label: 'Diagnostics',
+    sub: 'daemon log, traces, CPU and memory, OTLP export',
+    icon: icon(
+      <>
+        <rect x="3" y="4" width="18" height="16" rx="2" />
+        <path d="M7 12h2l2-4 2 8 2-4h2" />
       </>,
     ),
   },
