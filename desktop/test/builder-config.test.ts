@@ -24,3 +24,21 @@ describe('the installers', () => {
     });
   });
 });
+
+describe('what the installers register', () => {
+  it('name each installer without its version, and on macOS register as a browser for web links and HTML files', () => {
+    const mac = builderConfig({}, 'darwin', '2.3.0');
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: electron-builder's macros
+    expect(mac.mac?.artifactName).toBe('ops-console-desktop-${os}-${arch}.${ext}');
+    expect(mac.protocols).toEqual([
+      { name: 'Ops Console', schemes: ['ops-console'] },
+      { name: 'Web site URL', schemes: ['http', 'https'], role: 'Viewer' },
+    ]);
+    expect(mac.mac?.extendInfo).toMatchObject({
+      CFBundleDocumentTypes: [expect.objectContaining({ LSItemContentTypes: ['public.html', 'public.xhtml'] })],
+    });
+    expect(builderConfig({}, 'linux', '2.3.0').linux?.protocols).toEqual([
+      { name: 'Ops Console', schemes: ['ops-console'] },
+    ]);
+  });
+});

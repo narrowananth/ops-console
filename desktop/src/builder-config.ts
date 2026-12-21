@@ -20,9 +20,10 @@ export function signing(env: Env, platform: NodeJS.Platform): { signed: boolean;
   return { signed: false, notarize: false };
 }
 
-// electron-builder's own macros, filled per installer.
+// electron-builder's own macros, filled per installer. No version in the name: `releases/latest/download/<name>` then
+// always finds the newest, which install.sh and install.ps1 read, and an AppImage is replaced in place.
 // biome-ignore lint/suspicious/noTemplateCurlyInString: electron-builder expands these, not JavaScript
-const artifact = 'ops-console-desktop-${version}-${os}-${arch}.${ext}';
+const artifact = 'ops-console-desktop-${os}-${arch}.${ext}';
 
 /** electron-builder's configuration for this OS's installers: a dmg and zip on macOS, NSIS on Windows, an AppImage on Linux. */
 export function builderConfig(env: Env, platform: NodeJS.Platform, version: string): Configuration {
@@ -37,11 +38,25 @@ export function builderConfig(env: Env, platform: NodeJS.Platform, version: stri
     asar: true,
     // The app updates only when macOS can check its signature; it reads this to say so instead of failing.
     extraMetadata: { version, main: 'dist/main.cjs', opsConsoleSigned: signed },
-    protocols: [{ name: 'Ops Console', schemes: ['ops-console'] }],
+    // http and https make the app a browser macOS can set as the default one; with the HTML document type below.
+    protocols: [
+      { name: 'Ops Console', schemes: ['ops-console'] },
+      { name: 'Web site URL', schemes: ['http', 'https'], role: 'Viewer' },
+    ],
     // electron-updater reads its feed from here: the latest release of this repository.
     publish: [{ provider: 'github', owner: 'narrowananth', repo: 'ops-console', releaseType: 'release' }],
     mac: {
       category: 'public.app-category.developer-tools',
+      extendInfo: {
+        CFBundleDocumentTypes: [
+          {
+            CFBundleTypeName: 'Web page',
+            CFBundleTypeRole: 'Viewer',
+            LSHandlerRank: 'Alternate',
+            LSItemContentTypes: ['public.html', 'public.xhtml'],
+          },
+        ],
+      },
       icon: 'resources/icon.icns',
       target: [
         { target: 'dmg', arch: ['arm64', 'x64'] },
@@ -63,6 +78,8 @@ export function builderConfig(env: Env, platform: NodeJS.Platform, version: stri
     linux: {
       icon: 'resources/icon.png',
       category: 'Development',
+      // Only the Desktop link scheme: Linux picks its default browser elsewhere.
+      protocols: [{ name: 'Ops Console', schemes: ['ops-console'] }],
       target: [{ target: 'AppImage', arch: ['x64', 'arm64'] }],
       artifactName: artifact,
     },

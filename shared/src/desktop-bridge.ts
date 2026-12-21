@@ -13,7 +13,7 @@ export type DesktopUpdateStatus =
   /** A newer build of the track is out; the background download starts by itself. */
   | 'available'
   | 'downloading'
-  /** Downloaded and ready: installs on Restart, or when the app quits. */
+  /** Downloaded and ready: installs on Restart. */
   | 'downloaded'
   | 'error';
 
@@ -24,34 +24,47 @@ export type DesktopUpdateState = {
   status: DesktopUpdateStatus;
   /** The newer version found, downloading or downloaded. */
   available_version: string | null;
-  /** Download progress, 0 to 100, while downloading. */
+  /** Download progress, 0 to 100 in steps of 10, while downloading. */
   progress: number | null;
   /** Why this copy cannot update itself; null when it can. */
   blocker: string | null;
-  /** The last check's or download's error. */
+  /** The last check's, download's or install's error. */
   error: string | null;
+  /** Which step `error` comes from. */
+  error_context: 'check' | 'download' | 'install' | null;
   /** The Managed policy's line, when it restricts updates. */
   managed: string | null;
   /** False when the Managed policy keeps this machine on Stable. */
   allow_nightly: boolean;
+  /** An install that did not take: the app is still on the version it left, five minutes after it restarted. */
+  not_applied_version: string | null;
+  /** The release notes of `available_version`, Markdown, when the feed carries them. */
+  release_notes: string | null;
 };
 
-/** The `ops-console` command on PATH, as Settings › About › Add to PATH shows it. */
+/** The `ops-console` command on PATH, as Settings › About › ops-console command shows it. */
 export type DesktopCliState = {
   /** Where the installed console's command lives; null with no console installed. */
   command: string | null;
-  /** The link the Desktop app made in a folder on PATH; null when it made none. */
+  /** The link the Desktop app made in a folder of the user's own (`~/.local/bin`); null when it made none. */
   link: string | null;
-  /** Whether a terminal opened now finds `ops-console`. */
+  /** Whether a terminal opened now finds this `ops-console` first. */
   on_path: boolean;
-  /** Why Add to PATH cannot run, or what it did not finish. */
+  /** Another `ops-console` a terminal finds first; the app leaves it in place. */
+  shadowed_by: string | null;
+  /** The shell profile Add to PATH writes to, and whether its line is in already; null where it cannot. */
+  path_setup: { file: string; added: boolean } | null;
+  /** Why the last action could not finish; null when it did. */
   problem: string | null;
 };
 
-/** The frontend the Desktop app's main window shows: the daemon's own, or a Custom frontend this device trusted. */
+/** Where a Custom frontend comes from: a development server this device trusted, or a build folder. */
+export type DesktopFrontendSource = { kind: 'server'; url: string } | { kind: 'folder'; path: string };
+
+/** The frontend the Desktop app's main window shows: the daemon's own, or a Custom frontend. */
 export type DesktopFrontendState = {
   /** In use now. */
-  active: { kind: 'bundled' } | { kind: 'server'; url: string } | { kind: 'folder'; path: string };
+  active: { kind: 'bundled' } | DesktopFrontendSource;
   /** Saved on this device, which may differ from `active` while the saved source is missing. */
-  saved: { kind: 'server'; url: string } | { kind: 'folder'; path: string } | null;
+  saved: DesktopFrontendSource | null;
 };
