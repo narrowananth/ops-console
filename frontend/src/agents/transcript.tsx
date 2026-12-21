@@ -59,6 +59,7 @@ const PartView = memo(function PartView({ part, sessionId }: { part: Part; sessi
   if (part.kind === 'diff') return <FileChange file={part.file} lines={part.lines} />;
   if (part.kind === 'divider') {
     return (
+      // biome-ignore lint/a11y/useSemanticElements: the line holds its label between two rules; <hr> cannot hold text
       <div role="separator" aria-label={part.text} className="flex items-center gap-3 py-1 text-xs text-neutral-600">
         <span className="h-px flex-1 bg-line" />
         <span className="font-semibold tracking-wide uppercase">{part.text}</span>

@@ -439,7 +439,10 @@ async function playTurn(threadId, turnId, steps, input, model) {
   if (goal?.status === 'active' && (script.continueGoal ?? 0) > 0 && script.turns.length > 0) {
     script.continueGoal -= 1;
     writeFileSync(file('script.json'), JSON.stringify(script));
-    setTimeout(() => startTurn(threadId, [{ type: 'text', text: 'Continue toward the goal.', text_elements: [] }], model), 10);
+    setTimeout(
+      () => startTurn(threadId, [{ type: 'text', text: 'Continue toward the goal.', text_elements: [] }], model),
+      10,
+    );
   }
 }
 
