@@ -249,12 +249,16 @@ describe('Antigravity through the Claude Code harness', () => {
         agent: Agent.Antigravity,
         name: 'Gemini 3 Flash',
         efforts: ['low', 'medium', 'high'],
+        custom: false,
+        account_ids: null,
       },
       {
         id: 'antigravity-claude-opus-5-5-high',
         agent: Agent.Antigravity,
         name: 'Claude Opus 5.5 (High)',
         efforts: ['low', 'medium', 'high'],
+        custom: false,
+        account_ids: null,
       },
     ]);
     expect(google.calls('fetchAvailableModels').map((one) => one.body)).toEqual([{ project: 'project-ag-one' }]);

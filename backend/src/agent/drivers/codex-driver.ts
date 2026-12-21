@@ -408,11 +408,16 @@ export class CodexDriver implements AgentDriver {
       turnId = started.turn.id;
       const steered = { threadId, expectedTurnId: turnId };
       // A Steer joins the running turn; any error means the turn did not take it (it ended, or cannot be steered).
-      run.steerInto = (text) =>
+      const steerTurn = (text: string) =>
         server.request('turn/steer', { ...steered, input: [{ type: 'text', text, text_elements: [] }] }).then(
           () => true,
           () => false,
         );
+      run.steerInto = steerTurn;
+      // Steers sent while the run started join the turn now; one it refuses goes back to the queue.
+      const early = run.startSteers ?? [];
+      run.startSteers = null;
+      for (const text of early) if (!(await steerTurn(text))) run.unreadSteers.push(text);
       if (run.abort.signal.aborted) stop();
       const end = await Promise.race([
         ended,

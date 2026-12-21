@@ -94,6 +94,11 @@ export type Run = {
   steerInto: ((text: string) => Promise<boolean>) | null;
   /** Steers the agent had not read when its attempt ended, oldest first: they go back to the front of the queue. */
   unreadSteers: string[];
+  /**
+   * Steers sent before the run's first attempt opened its turn (while its Turn checkpoint or a free place is awaited),
+   * oldest first: a `native` driver puts them in as its turn opens, and sets this null.
+   */
+  startSteers: string[] | null;
   /** The subagents the run started, by task id. */
   subagents: Map<string, Subagent>;
   /**
