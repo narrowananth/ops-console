@@ -319,6 +319,33 @@ describe('runs', () => {
   });
 });
 
+describe('searching messages', () => {
+  it("finds the Sessions whose messages hold a query, the operator's own message first, archived ones left out", async () => {
+    const daemon = await start();
+    const asked = daemon.createSession();
+    daemon.sdk.script({ text: 'The Webhook Retry loop backs off twice.' });
+    await converse(daemon, asked, 'Why does the webhook retry loop spin?');
+    const answered = daemon.createSession();
+    daemon.sdk.script({ text: 'I traced it to the webhook retry budget.' });
+    await converse(daemon, answered, 'Look at the payment logs');
+    const archived = daemon.createSession();
+    daemon.sdk.script({ text: 'Done.' });
+    await converse(daemon, archived, 'webhook retry once more');
+    await api(daemon).post(`/sessions/${archived}/archive`, {});
+
+    const found = await api(daemon).get('/message-search?q=WEBHOOK%20retry');
+    expect(found.status).toBe(200);
+    const matches = found.body.data.matches as { session_id: string; source: string; snippet: string }[];
+    expect(matches.map((match) => match.session_id).sort()).toEqual([asked, answered].sort());
+    expect(matches.find((match) => match.session_id === asked)).toMatchObject({
+      source: 'user',
+      snippet: 'Why does the webhook retry loop spin?',
+    });
+    expect(matches.find((match) => match.session_id === answered)?.source).toBe('agent');
+    expect((await api(daemon).get('/message-search?q=zz')).body.error.code).toBe('validation_failed');
+  });
+});
+
 describe('attachments', () => {
   it('saves a file in the data folder, and the message naming it lets the agent read that folder', async () => {
     const daemon = await start();

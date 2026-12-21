@@ -84,6 +84,9 @@ export const KEYBINDING_COMMANDS = [
   ...SESSION_JUMP_COMMANDS,
   'pullRequest.copyNumber',
   'editor.openFavorite',
+  'commandPalette.toggle',
+  'filePicker.toggle',
+  'projectSearch.toggle',
 ] as const;
 export type KeybindingCommand = (typeof KEYBINDING_COMMANDS)[number];
 
@@ -148,6 +151,9 @@ export const KEYBINDING_COMMAND_LABELS: Record<KeybindingCommand, string> = {
   ...jumpLabels(SESSION_JUMP_COMMANDS, 'Go to Session'),
   'pullRequest.copyNumber': 'Copy the pull request number',
   'editor.openFavorite': 'Open the Session in your editor',
+  'commandPalette.toggle': 'Open or close the command palette',
+  'filePicker.toggle': 'Go to a file',
+  'projectSearch.toggle': "Search the Repo's files",
 };
 
 /** The conditions a `when` clause can name. Any other name is false. */
@@ -239,6 +245,9 @@ export const DEFAULT_KEYBINDINGS: readonly KeybindingRule[] = [
   { key: 'mod+shift+j', command: 'browser.toggle' },
   { key: 'mod+r', command: 'browser.refresh', when: 'previewFocus' },
   { key: 'mod+l', command: 'browser.focusUrl', when: 'previewFocus' },
+  { key: 'mod+k', command: 'commandPalette.toggle', when: '!terminalFocus' },
+  { key: 'mod+p', command: 'filePicker.toggle', when: '!terminalFocus' },
+  { key: 'mod+shift+f', command: 'projectSearch.toggle', when: '!terminalFocus' },
   { key: 'mod+u', command: 'usage.open', when: '!terminalFocus' },
   { key: 'mod+alt+shift+a', command: 'appearance.cycle', when: '!terminalFocus' },
   { key: 'mod+s', command: 'composer.stash', when: '!terminalFocus' },

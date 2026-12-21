@@ -12,6 +12,7 @@ import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { ReposModule } from '../src/repos/repos.module';
 import { ReposService } from '../src/repos/repos.service';
 import { WorkspaceModule } from '../src/workspace/workspace.module';
+import { WorkspaceSessionsService } from '../src/workspace/workspace-sessions.service';
 import { type AgentDaemon, api, gate, listen, startAgentDaemon, until } from './agent-fixtures';
 import { FakeConnectorTools } from './fakes/connector-tools';
 import { FakeGitHost, hostPr } from './fakes/git-host';
@@ -204,6 +205,71 @@ describe('Sessions in a Repo', () => {
     expect(all.map((item) => item.repo).sort()).toEqual(['billing', 'orders-api']);
     expect(all.every((item) => path.isAbsolute(item.path))).toBe(true);
     expect((await ctx.http.get('/file-menu?session_id=nope')).status).toBe(404);
+  });
+
+  it("searches the text of a Repo Session's files, any case, ignored and binary files left out", async () => {
+    const ctx = await start();
+    await mkdir(path.join(ctx.dir, 'src'), { recursive: true });
+    await writeFile(path.join(ctx.dir, 'src', 'retry.ts'), 'const a = 1;\nexport function retryWebhook() {}\n');
+    await writeFile(path.join(ctx.dir, '.gitignore'), 'build/\n');
+    await mkdir(path.join(ctx.dir, 'build'), { recursive: true });
+    await writeFile(path.join(ctx.dir, 'build', 'out.js'), 'retryWebhook();\n');
+    await writeFile(path.join(ctx.dir, 'blob.bin'), Buffer.from([0, 1, 2, ...Buffer.from('retrywebhook')]));
+    git(ctx.dir, 'add', '.');
+    git(ctx.dir, 'commit', '-q', '-m', 'more');
+    const session = await newSession(ctx);
+    // Untracked files the ignore rules let through are searched too, in the folder the Session works in.
+    const folder = (await ctx.daemon.app.get(WorkspaceSessionsService).existingWorktree(session)) ?? ctx.dir;
+    await writeFile(path.join(folder, 'notes.md'), 'Ask about RETRYWEBHOOK\n');
+
+    const found = await ctx.http.get(`/project-search?session_id=${session}&q=retrywebhook`);
+    expect(found.status).toBe(200);
+    const matches = found.body.data.matches as { path: string; line: number; column: number; text: string }[];
+    expect(matches.map((match) => match.path).sort()).toEqual(['notes.md', 'src/retry.ts']);
+    expect(matches.find((match) => match.path === 'src/retry.ts')).toEqual({
+      path: 'src/retry.ts',
+      line: 2,
+      column: 17,
+      text: 'export function retryWebhook() {}',
+    });
+    expect(found.body.data.truncated).toBe(false);
+    expect((await ctx.http.get(`/project-search?session_id=${session}&q=nothing-like-this`)).body.data.matches).toEqual(
+      [],
+    );
+    expect((await ctx.http.get(`/project-search?session_id=${session}&q=r`)).body.error.code).toBe('validation_failed');
+    const anonymous = (await ctx.http.post('/sessions', { kind: 'anonymous' })).body.data.id;
+    expect((await ctx.http.get(`/project-search?session_id=${anonymous}&q=retry`)).body.error.code).toBe(
+      'invalid_state',
+    );
+  });
+
+  it("opens a Repo's issues where its Issue tracker address points, else on the host its origin names", async () => {
+    const ctx = await start();
+    const tracker = async (id: string) => (await ctx.http.get(`/repos/${id}/issue-tracker`)).body.data;
+    expect(await tracker(ctx.repoId)).toEqual({
+      url: 'https://github.com/acme/orders-api/issues',
+      kind: 'github',
+      from: 'origin',
+    });
+    const set = await ctx.http.patch(`/repos/${ctx.repoId}`, { issue_tracker_url: 'https://acme.atlassian.net/jira/software/projects/OPS' });
+    expect(set.body.data.issue_tracker_url).toBe('https://acme.atlassian.net/jira/software/projects/OPS');
+    expect(await tracker(ctx.repoId)).toEqual({
+      url: 'https://acme.atlassian.net/jira/software/projects/OPS',
+      kind: 'jira',
+      from: 'setting',
+    });
+    expect((await ctx.http.patch(`/repos/${ctx.repoId}`, { issue_tracker_url: 'http://example.com' })).status).toBe(400);
+    await ctx.http.patch(`/repos/${ctx.repoId}`, { issue_tracker_url: null });
+
+    const azure = await makeRepo('boards', 'https://dev.azure.com/acme/Payments/_git/boards');
+    const azureId = (await ctx.http.post('/repos', { path: azure })).body.data.id;
+    expect((await tracker(azureId)).url).toBe('https://dev.azure.com/acme/Payments/_workitems');
+    const forgejo = await makeRepo('forge', 'git@codeberg.org:acme/forge.git');
+    const forgejoId = (await ctx.http.post('/repos', { path: forgejo })).body.data.id;
+    expect(await tracker(forgejoId)).toMatchObject({ url: 'https://codeberg.org/acme/forge/issues', kind: 'forgejo' });
+    const local = await makeRepo('plain', 'git@git.example.com:acme/plain.git');
+    const localId = (await ctx.http.post('/repos', { path: local })).body.data.id;
+    expect(await tracker(localId)).toBeNull();
   });
 
   it("runs the agent in the Session's own worktree, in two Repos side by side, and refuses a second message mid-run", async () => {

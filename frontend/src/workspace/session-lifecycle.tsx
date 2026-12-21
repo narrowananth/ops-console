@@ -171,7 +171,7 @@ export function settleBlocker(session: Session): string | null {
 }
 
 /** Why a Session cannot snooze now; null when it can. */
-function snoozeBlocker(session: Session): string | null {
+export function snoozeBlocker(session: Session): string | null {
   if (session.state === SessionState.WaitingApproval) return 'Waiting on an Approval. Answer it before snoozing.';
   if (session.queued_messages.length > 0) return 'Has a queued message. Send it or take it back before snoozing.';
   return null;

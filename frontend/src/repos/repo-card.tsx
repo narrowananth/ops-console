@@ -4,6 +4,7 @@ import { RepoIcon } from '../components/ui/brand-icon';
 import { Button } from '../components/ui/button';
 import { BranchIcon, TrashIcon } from '../components/ui/icons';
 import { useRemoveRepo } from '../lib/queries';
+import { RepoIssueTracker } from './issue-tracker';
 import { tidyPath } from './tidy-path';
 
 const sessionsOf = (count: number) => (count === 0 ? 'No Sessions' : count === 1 ? '1 Session' : `${count} Sessions`);
@@ -94,6 +95,7 @@ export function RepoCard({ repo }: { repo: Repo }) {
             <span className="ml-auto flex-none text-neutral-700">{sessionsOf(repo.session_count)}</span>
           </div>
         )}
+        {!confirming && <RepoIssueTracker repo={repo} />}
         {repo.missing && !confirming && (
           <div className="text-xs text-accent-700">This folder is gone from the machine.</div>
         )}

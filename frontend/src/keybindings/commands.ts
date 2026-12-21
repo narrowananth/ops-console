@@ -1,4 +1,4 @@
-import { DEFAULT_KEYBINDINGS, type KeybindingCommand } from '@ops-console/shared';
+import { DEFAULT_KEYBINDINGS, type KeybindingCommand, SESSION_JUMP_COMMANDS } from '@ops-console/shared';
 import { useEffect, useMemo, useRef } from 'react';
 import { useKeybindings } from '../lib/queries';
 import { compileRules, formatShortcut, isMacPlatform, matchingCommands } from './match';
@@ -47,6 +47,18 @@ export function runCommand(command: KeybindingCommand): boolean {
   for (let index = list.length - 1; index >= 0; index--) if (list[index]?.(event) !== false) return true;
   return false;
 }
+
+/** Whether something on the page runs `command` now: the command palette lists only these. */
+export const hasHandler = (command: KeybindingCommand): boolean => (handlers.get(command)?.length ?? 0) > 0;
+
+/** The element of the command palette: while focus is in it, only the commands it answers take a key. */
+export const COMMAND_PALETTE_ATTR = 'data-command-palette';
+const PALETTE_COMMANDS = new Set<KeybindingCommand>([
+  'commandPalette.toggle',
+  'filePicker.toggle',
+  'projectSearch.toggle',
+  ...SESSION_JUMP_COMMANDS,
+]);
 
 /** Tells `when` clauses what this view shows, while it is mounted. */
 export function useKeybindingContext(context: ViewContext): void {
@@ -116,7 +128,10 @@ export function useKeybindingDispatch(): void {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       // The capture field of Settings › Keybindings records the press instead.
       if (event.target instanceof Element && event.target.closest('[data-keybinding-capture]')) return;
-      const handled = (command: KeybindingCommand) => (handlers.get(command)?.length ?? 0) > 0;
+      // In the command palette, the rest of the page is out of reach (t3code makes it inert).
+      const inPalette = event.target instanceof Element && event.target.closest(`[${COMMAND_PALETTE_ATTR}]`) !== null;
+      const handled = (command: KeybindingCommand) =>
+        hasHandler(command) && (!inPalette || PALETTE_COMMANDS.has(command));
       for (const command of matchingCommands(event, compiled, readContext, handled)) {
         if (inConfirmation(event.target)) return;
         const list = [...(handlers.get(command) ?? [])];

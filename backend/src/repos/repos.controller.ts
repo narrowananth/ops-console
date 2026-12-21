@@ -15,6 +15,7 @@ import {
 import {
   type Branch,
   cloneRepoSchema,
+  type IssueTracker,
   importRepoSchema,
   pickFolderSchema,
   type Repo,
@@ -84,6 +85,12 @@ export class ReposController {
   remove(@Param() params: unknown, @Query() query: unknown): void {
     const { id } = parseInput(idParams, params, 'params');
     this.repos.remove(id, parseInput(removeRepoQuerySchema, query, 'query').sessions);
+  }
+
+  /** Where Open issues goes for the Repo; null hides it. */
+  @Get(':id/issue-tracker')
+  async issueTracker(@Param() params: unknown): Promise<{ data: IssueTracker | null }> {
+    return { data: await this.repos.issueTracker(parseInput(idParams, params, 'params').id) };
   }
 
   @Get(':id/branches')

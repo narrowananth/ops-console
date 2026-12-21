@@ -369,6 +369,39 @@ export class Git {
   }
 
   /**
+   * The lines of `dir`'s files that hold `literal`, any case: tracked files and untracked ones no ignore rule hides,
+   * binary files left out. At most `perFile` lines a file. Empty when nothing matches or git refuses.
+   */
+  async grep(
+    dir: string,
+    literal: string,
+    perFile: number,
+  ): Promise<{ path: string; line: number; column: number; text: string }[]> {
+    const out = await this.try(dir, [
+      '-c',
+      'core.quotePath=false',
+      'grep',
+      '-z',
+      '-n',
+      '--column',
+      '-I',
+      '-F',
+      '-i',
+      '--untracked',
+      '--no-color',
+      '-m',
+      String(perFile),
+      '-e',
+      literal,
+    ]);
+    return (out ?? '').split('\n').flatMap((row) => {
+      const [path, line, column, ...text] = row.split('\0');
+      if (!path || !line || !column) return [];
+      return [{ path, line: Number(line), column: Number(column), text: text.join('\0') }];
+    });
+  }
+
+  /**
    * The tracked files of `dir` that hold `literal` as written, with tests, specs, docs and lockfiles left out: where
    * a Route's path is served, not where it is called or described. Empty when nothing matches or git refuses.
    */

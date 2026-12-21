@@ -33,10 +33,13 @@ import {
   useRepos,
   useStopSession,
 } from '../lib/queries';
-import { useStored, useStoredValue } from '../lib/remember';
+import { useSetSessionModel } from '../lib/palette-queries';
+import { setStored, useStored, useStoredValue } from '../lib/remember';
 import { type LifecycleCall, useSessionLifecycleSetting } from '../lib/session-lifecycle-queries';
 import { ascending } from '../lib/sort';
 import { ago } from '../monitor/scan-scope';
+import { showPaletteNotice } from '../palette/palette-notice';
+import { takePendingPrompt } from '../palette/prompt-links';
 import { sessionDraftKey } from './links';
 import { FilterTabs, ListGroup, SearchField, useFolded } from './list-parts';
 import {
@@ -556,6 +559,7 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
   const [starting, setStarting] = useState(false);
   const [all, setAll] = useStored('workspace.sessions-all-settled', z.boolean(), false);
   const [isFolded, toggleFold] = useFolded('session');
+  const setModel = useSetSessionModel();
   const [dragged, setDragged] = useState<{ session: Session; from: SessionSection } | null>(null);
   // `session.new` from any page opens the form here.
   const newRequested = useSessionNavigation((nav) => nav.newRequested);
@@ -748,6 +752,19 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
             repoFilter={repoPicked}
             onCreated={(id) => {
               setStarting(false);
+              // A prompt link that opened the form hands its prompt and model to the Session it made.
+              const linked = takePendingPrompt();
+              if (linked) {
+                setStored(sessionDraftKey(id), z.string(), '', linked.prompt);
+                if (linked.model)
+                  setModel.mutate(
+                    { id, model: linked.model },
+                    {
+                      onError: () =>
+                        showPaletteNotice(`The link's model ${linked.model} is not available. The default model runs.`),
+                    },
+                  );
+              }
               onSelect(id);
             }}
           />

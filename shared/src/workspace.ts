@@ -531,3 +531,46 @@ export type FileMenuItem = z.infer<typeof fileMenuItemSchema>;
 export const fileMenuSchema = z.object({ items: z.array(fileMenuItemSchema) });
 
 export type FileMenu = z.infer<typeof fileMenuSchema>;
+
+/** `GET /project-search`: the lines of a Repo Session's files that hold `q`, any case. */
+export const projectSearchQuerySchema = z.object({
+  session_id: z.string().min(1),
+  q: z.string().trim().min(2).max(200),
+});
+
+const projectSearchMatchSchema = z.object({
+  /** Relative to the Session's folder. */
+  path: z.string(),
+  line: z.number().int(),
+  column: z.number().int(),
+  /** The line, cut to 300 characters. */
+  text: z.string(),
+});
+
+export type ProjectSearchMatch = z.infer<typeof projectSearchMatchSchema>;
+
+export const projectSearchSchema = z.object({
+  matches: z.array(projectSearchMatchSchema),
+  /** More lines matched than the search returns. */
+  truncated: z.boolean(),
+});
+
+export type ProjectSearch = z.infer<typeof projectSearchSchema>;
+
+/** `GET /message-search`: Sessions whose messages hold `q`, any case. */
+export const messageSearchQuerySchema = z.object({ q: z.string().trim().min(3).max(200) });
+
+const messageMatchSchema = z.object({
+  session_id: z.string(),
+  message_id: z.string(),
+  /** Who wrote the message that matched. */
+  source: z.enum(['user', 'agent']),
+  /** The text around the match, on one line. */
+  snippet: z.string(),
+});
+
+export type MessageMatch = z.infer<typeof messageMatchSchema>;
+
+export const messageSearchSchema = z.object({ matches: z.array(messageMatchSchema) });
+
+export type MessageSearch = z.infer<typeof messageSearchSchema>;

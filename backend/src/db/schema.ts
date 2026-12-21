@@ -683,6 +683,8 @@ export const repos = sqliteTable('repos', {
   removedAt: text('removed_at'),
   /** JSON `RepoWorktreeCleanup`: null inherits the global Worktree cleanup rules. */
   worktreeCleanup: text('worktree_cleanup'),
+  /** The operator's Issue tracker address for the Repo; null works it out from the folder's `origin` remote. */
+  issueTrackerUrl: text('issue_tracker_url'),
 });
 
 /** The agent's submitted review of a pull request, tied to the commit it read. Written once `submit_review` succeeds. */

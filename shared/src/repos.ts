@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { issueTrackerUrlSchema } from './issue-trackers';
 import { repoWorktreeCleanupPatchSchema, repoWorktreeCleanupSchema } from './storage-cleanup';
 
 export enum GitHost {
@@ -47,6 +48,8 @@ export const repoSchema = z.object({
   session_count: z.number().int(),
   /** The Repo's own Worktree cleanup: null inherits Settings › Worktrees. */
   worktree_cleanup: repoWorktreeCleanupSchema.default(null),
+  /** The Repo's Issue tracker address; null works it out from the folder's `origin` remote. */
+  issue_tracker_url: z.string().nullable().default(null),
 });
 
 export type Repo = z.infer<typeof repoSchema>;
@@ -162,10 +165,17 @@ export function parseCloneAddress(input: string): CloneAddress {
   return { ok: true, url, protocol, hostname, host: gitHostOf(hostname), name };
 }
 
-/** `PATCH /repos/:id`: a new name, the Repo's Worktree cleanup, or both. */
+/** `PATCH /repos/:id`: a new name, the Repo's Worktree cleanup, its Issue tracker address, or several. */
 export const renameRepoSchema = z
-  .object({ name: z.string().trim().min(1).optional(), worktree_cleanup: repoWorktreeCleanupPatchSchema.optional() })
-  .refine((body) => body.name !== undefined || body.worktree_cleanup !== undefined, 'name or worktree_cleanup');
+  .object({
+    name: z.string().trim().min(1).optional(),
+    worktree_cleanup: repoWorktreeCleanupPatchSchema.optional(),
+    issue_tracker_url: issueTrackerUrlSchema.optional(),
+  })
+  .refine(
+    (body) => body.name !== undefined || body.worktree_cleanup !== undefined || body.issue_tracker_url !== undefined,
+    'name, worktree_cleanup or issue_tracker_url',
+  );
 
 export const branchSchema = z.object({
   name: z.string(),

@@ -1,3 +1,4 @@
+import { MessageSearchController, MessageSearchService } from './message-search';
 import { type DynamicModule, Module } from '@nestjs/common';
 import { AccountSettingsStore } from '../accounts/account-settings';
 import { AccountsController } from '../accounts/accounts.controller';
@@ -82,6 +83,7 @@ export class AgentModule {
         ConsoleToolsBridgeController,
         TextGenerationController,
         SessionGroupsController,
+        MessageSearchController,
       ],
       providers: [
         { provide: AGENT_CONFIG, useValue: config },
@@ -98,6 +100,7 @@ export class AgentModule {
         ReachableConnections,
         LocalToolsNote,
         Transcripts,
+        MessageSearchService,
         TurnCheckpoints,
         SessionForks,
         Attachments,

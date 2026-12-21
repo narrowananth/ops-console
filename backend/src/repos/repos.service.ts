@@ -5,6 +5,9 @@ import { Inject, Injectable, type OnApplicationBootstrap, Optional } from '@nest
 import {
   applyRepoWorktreeCleanup,
   ErrorCode,
+  type IssueTracker,
+  issueTrackerFromRemote,
+  issueTrackerKindOf,
   isCloneFolderName,
   parseCloneAddress,
   REPOS_SETTING,
@@ -200,7 +203,10 @@ export class ReposService implements OnApplicationBootstrap {
   }
 
   /** Changes the display name, the Repo's own Worktree cleanup, or both. */
-  async update(id: string, patch: { name?: string; worktree_cleanup?: RepoWorktreeCleanupPatch }): Promise<Repo> {
+  async update(
+    id: string,
+    patch: { name?: string; worktree_cleanup?: RepoWorktreeCleanupPatch; issue_tracker_url?: string | null },
+  ): Promise<Repo> {
     const row = this.row(id);
     const cleanup =
       patch.worktree_cleanup === undefined
@@ -211,6 +217,7 @@ export class ReposService implements OnApplicationBootstrap {
         .set({
           ...(patch.name === undefined ? {} : { name: patch.name }),
           ...(cleanup === undefined ? {} : { worktreeCleanup: cleanup === null ? null : JSON.stringify(cleanup) }),
+          ...(patch.issue_tracker_url === undefined ? {} : { issueTrackerUrl: patch.issue_tracker_url || null }),
         })
         .where(eq(repos.id, id))
         .run();
@@ -327,7 +334,20 @@ export class ReposService implements OnApplicationBootstrap {
       session_count:
         this.store.db.select({ n: count() }).from(sessions).where(eq(sessions.repoId, row.id)).get()?.n ?? 0,
       worktree_cleanup: cleanupOf(row),
+      issue_tracker_url: row.issueTrackerUrl,
     };
+  }
+
+  /**
+   * Where the Repo's issues are: its Issue tracker address when the operator set one, else the issue list of the host
+   * its `origin` remote names. Null when neither says.
+   */
+  async issueTracker(id: string): Promise<IssueTracker | null> {
+    const row = this.row(id);
+    if (row.issueTrackerUrl !== null)
+      return { url: row.issueTrackerUrl, kind: issueTrackerKindOf(row.issueTrackerUrl), from: 'setting' };
+    const remote = await this.git.originUrl(row.path);
+    return remote === null ? null : issueTrackerFromRemote(remote);
   }
 
   private row(id: string): Row {
