@@ -13,6 +13,7 @@ import { sessionProcessSchema } from './browser';
 import { connectionTypeStateSchema, keychainWaitSchema } from './connections';
 import { HealthArea } from './health-watch';
 import { localToolSchema } from './local-tools';
+import { maintenanceSchema } from './maintenance';
 import { CheckTarget, HealthStatus } from './mcp';
 import { FixStage, FixStatus, ReviewDecision, ScanStatus, Severity } from './monitor';
 import { PairedDeviceState, remoteAccessSchema } from './remote-access';
@@ -37,6 +38,8 @@ export const wsEventSchema = z.discriminatedUnion('event', [
   event('keybindings.changed', z.object({})),
   /** A program's row on On this Mac changed while Homebrew installs it: a new line, the end, the failure. */
   event('local_tool.changed', z.object({ tool: localToolSchema })),
+  /** A resource level, the Keep awake hold or a reclaim changed. */
+  event('maintenance.changed', maintenanceSchema),
   event('update.changed', z.object({ status: z.enum(UpdateStatus) })),
   event('keychain.wait_changed', keychainWaitSchema),
   event('secret.requested', z.object({ session_id: z.string(), request_id: z.string(), label: z.string() })),

@@ -1,0 +1,100 @@
+import { formatBytes, type Maintenance } from '@ops-console/shared';
+import type { ReactNode } from 'react';
+import { Section } from '../app/page';
+import { Button, Spinner } from '../components/ui/button';
+import { Toggle } from '../components/ui/toggle';
+import { useMaintenance, useReclaim, useSetKeepAwake } from '../lib/maintenance-queries';
+
+function Row({ title, text, children }: { title: string; text: ReactNode; children?: ReactNode }) {
+  return (
+    <div className="flex items-center gap-4 px-5 py-4">
+      <div className="min-w-0 flex-1">
+        <div className="font-semibold">{title}</div>
+        <div className="text-xs text-neutral-700">{text}</div>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function keepAwakeText(keepAwake: Maintenance['keep_awake'] | undefined): string {
+  const what = 'Holds off sleep while an agent works, and for a minute after, so a long run is not cut short.';
+  if (!keepAwake) return `${what} –`;
+  if (!keepAwake.supported) return `${what} This OS has no way to hold sleep off.`;
+  return `${what} ${keepAwake.holding ? 'Keeping this machine awake now.' : 'Not holding the machine awake.'}`;
+}
+
+function lastReclaim(last: Maintenance['database']['last']): string | null {
+  if (last === null) return null;
+  const when = new Date(last.finished_at).toLocaleString();
+  return last.error === null
+    ? `Last reclaim ${when}: ${formatBytes(last.before_bytes)} -> ${formatBytes(last.after_bytes)}.`
+    : `Last reclaim ${when} failed: ${last.error}`;
+}
+
+/**
+ * Settings › General › Maintenance: Keep awake while agents work, and Reclaim database space once 1 GiB is free inside
+ * the file. Reclaim pauses the runs going and plays them again after.
+ */
+export function MaintenanceSection() {
+  const maintenance = useMaintenance();
+  const setKeepAwake = useSetKeepAwake();
+  const reclaim = useReclaim();
+  const data = maintenance.data;
+  const database = data?.database;
+  const reclaiming = database?.reclaiming === true || reclaim.isPending;
+  const last = database ? lastReclaim(database.last) : null;
+  return (
+    <div id="maintenance" className="mb-8 scroll-mt-6">
+      <Section title="Maintenance" sub="Keeping the machine awake, and the console's database file.">
+        {maintenance.isError && (
+          <p role="alert" className="m-0 px-5 py-2 text-xs text-warn">
+            Could not read maintenance: {maintenance.error.message}
+          </p>
+        )}
+        <div className="divide-y divide-line">
+          <Row title="Keep awake while agents work" text={keepAwakeText(data?.keep_awake)}>
+            <Toggle
+              label="Keep awake while agents work"
+              checked={data?.keep_awake.on ?? true}
+              disabled={!data}
+              onChange={(on) => setKeepAwake.mutate(on)}
+            />
+          </Row>
+          <Row
+            title="Database"
+            text={
+              <>
+                {database
+                  ? `${formatBytes(database.bytes)}, ${formatBytes(database.reclaimable_bytes)} reclaimable. ${
+                      database.offered
+                        ? 'Reclaim gives it back to the disk. Runs pause while it works and play again after.'
+                        : 'Nothing needs reclaiming.'
+                    }`
+                  : '–'}
+                {last && <span className="mt-1 block">{last}</span>}
+                {reclaim.isError && (
+                  <span role="alert" className="mt-1 block text-warn">
+                    {reclaim.error.message}
+                  </span>
+                )}
+              </>
+            }
+          >
+            {(database?.offered || reclaiming) && (
+              <Button
+                className="px-3 py-1.25 text-xs"
+                disabled={reclaiming}
+                title="Rebuild the database file without its free pages"
+                onClick={() => reclaim.mutate()}
+              >
+                {reclaiming && <Spinner />}
+                {reclaiming ? 'Reclaiming…' : 'Reclaim'}
+              </Button>
+            )}
+          </Row>
+        </div>
+      </Section>
+    </div>
+  );
+}

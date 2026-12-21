@@ -8,6 +8,7 @@ export * from './health-watch';
 export * from './keybindings';
 export * from './local-databases';
 export * from './local-tools';
+export * from './maintenance';
 export * from './mcp';
 export * from './monitor';
 export * from './plan';

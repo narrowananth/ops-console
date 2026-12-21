@@ -803,6 +803,23 @@ The OS secret store the console keeps its secrets in: the login Keychain on macO
 KWallet) on Linux and Credential Manager on Windows.
 _Avoid_: vault, secret file
 
+**Resource notice**:
+The Sidebar card that says the daemon's machine is in trouble: Low on memory, Almost out of disk space, Machine
+overloaded or Disk I/O waits. It shows `severe` levels only. Each browser can hide it until it clears, for an hour, or
+until tomorrow.
+
+**Keep awake**:
+The daemon holding the machine's sleep off while an agent works, and for 60 seconds after: `caffeinate` on macOS,
+`systemd-inhibit` on Linux, `SetThreadExecutionState` on Windows. A run waiting on the operator does not count.
+
+**Reclaim**:
+Rebuilding `state.db` with `VACUUM` so its free pages go back to the disk. Settings offers it once 1 GiB is
+reclaimable, and holds and pauses runs while it rebuilds. `ops-console doctor` stops the daemon for it instead.
+
+**Doctor**:
+`ops-console doctor`, which checks the Service manager, the data folder, the database, the free disk and the daemon's
+port, and offers repairs.
+
 **Start-up queue**:
 The background work the daemon holds back while it boots, such as the first MCP Probe, the usage poll and the Scans a stopped
 daemon missed. It opens once the port listens and runs two tasks at a time.

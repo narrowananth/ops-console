@@ -26,6 +26,7 @@ import { remoteOrigin } from '../lib/session';
 import { accountsToSignIn } from '../mcp/sign-in-section';
 import { settingsTabPath, TABS } from '../settings/tabs';
 import { lastAddress } from './last-address';
+import { ResourceNotice } from './resource-notice';
 import { RunningTasks } from './running-tasks';
 import { SidebarUsage } from './sidebar-usage';
 import { useNarrow, useUi } from './ui-store';
@@ -410,6 +411,7 @@ export function Sidebar() {
         ))}
       </nav>
       <div className="flex flex-none flex-col gap-3 p-3.5">
+        <ResourceNotice collapsed={collapsed} />
         <RunningTasks collapsed={collapsed} />
         {!collapsed && <UpdateCard />}
         <SidebarUsage collapsed={collapsed} />

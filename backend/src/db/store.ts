@@ -29,10 +29,16 @@ export class Store {
    * Empties the write-ahead log and rebuilds the file without its free pages, so what was deleted stops taking disk. The
    * driver is synchronous, so the daemon waits for it: about a second for 200 MB. Never call it inside a transaction.
    * `VACUUM` writes the new file through the log, which grows to its size until the second checkpoint empties it.
+   * `tempOnDisk` builds VACUUM's copy in a temporary file instead of memory, for a database too large to copy in memory.
    */
-  compact(): void {
+  compact({ tempOnDisk = false }: { tempOnDisk?: boolean } = {}): void {
     this.sqlite.pragma('wal_checkpoint(TRUNCATE)');
-    this.sqlite.exec('VACUUM');
+    if (tempOnDisk) this.sqlite.pragma('temp_store = FILE');
+    try {
+      this.sqlite.exec('VACUUM');
+    } finally {
+      if (tempOnDisk) this.sqlite.pragma('temp_store = MEMORY');
+    }
     this.sqlite.pragma('wal_checkpoint(TRUNCATE)');
   }
 

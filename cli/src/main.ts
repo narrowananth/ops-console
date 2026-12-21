@@ -3,10 +3,12 @@ import { existsSync, readFileSync } from 'node:fs';
 import { lstat, readdir, readFile, rm } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import path from 'node:path';
-import type { Runtime } from '@ops-console/shared';
+import { createInterface } from 'node:readline/promises';
+import { maintenanceSchema, type Runtime } from '@ops-console/shared';
 import { z } from 'zod';
 import { adminCall, hasTerminal, mechanismName, readPassword, readStdin, STATE_LINES, stateOf } from './admin';
 import { runningDaemon } from './daemon';
+import { runDoctor } from './doctor';
 import { followLog } from './follow-log';
 import { launchd } from './launchd';
 import { BIN_LINK, DATA_DIR, INSTALL_DIR, LOG_DIR, LOG_FILE, PLATFORM, VERSION_ROOT } from './paths';
@@ -17,6 +19,9 @@ import { systemd } from './systemd';
 import { taskScheduler } from './task-scheduler';
 
 const manager: ServiceManager = { darwin: launchd, linux: systemd, win32: taskScheduler }[PLATFORM];
+
+/** The daemon's port, as `ops-console start` passes it on. */
+const PORT = z.coerce.number().int().min(0).max(65535).default(4545).parse(process.env.OPS_CONSOLE_PORT);
 
 const START_TIMEOUT_MS = z.coerce
   .number()
@@ -32,7 +37,11 @@ const USAGE = `Usage: ops-console <command>
 
   start       Start the daemon and keep it running
   stop        Stop the daemon until the next start
-  status      Show whether the daemon runs
+  status [--json]
+              Show whether the daemon runs; --json prints it as one JSON object for scripts
+  doctor [--dry-run] [--fix]
+              Check the service, the data folder, the database, the disk and the port, and offer repairs.
+              --dry-run changes nothing; --fix runs the recommended repairs without asking
   open [app]  Open the console in the browser, or in the browser app named
   logs        Follow the daemon log
   update      Install the latest version
@@ -163,6 +172,23 @@ async function stop(): Promise<number> {
 
 async function status(): Promise<number> {
   const running = await runningDaemon(BUSY_MS);
+  if (process.argv.includes('--json')) {
+    const service = await manager.diagnose();
+    console.log(
+      JSON.stringify({
+        running: running !== null,
+        pid: running?.pid ?? null,
+        version: running?.version ?? null,
+        port: running?.port ?? null,
+        health: running ? 'ok' : null,
+        data_dir: DATA_DIR,
+        log_file: LOG_FILE,
+        service: { manager: service.manager, state: service.state },
+        resources: running ? await resourcesOf(running) : null,
+      }),
+    );
+    return running ? 0 : 3;
+  }
   if (!running) {
     console.log('stopped');
     return 3;
@@ -173,6 +199,53 @@ version  ${running.version}
 port     ${running.port}
 health   ok`);
   return 0;
+}
+
+/** The running daemon's resource levels; null from a daemon without them. */
+async function resourcesOf(running: Runtime): Promise<unknown> {
+  try {
+    const response = await fetch(`http://127.0.0.1:${running.port}/api/maintenance`, {
+      headers: { Authorization: `Bearer ${running.token}` },
+      signal: AbortSignal.timeout(2000),
+    });
+    const body = (await response.json()) as { data?: unknown };
+    const parsed = maintenanceSchema.safeParse(body.data);
+    return parsed.success ? parsed.data.resources : null;
+  } catch {
+    return null;
+  }
+}
+
+const DOCTOR_FLAGS = new Set(['--dry-run', '--fix']);
+
+async function doctor(): Promise<number> {
+  const flags = process.argv.slice(3);
+  if (flags.some((flag) => !DOCTOR_FLAGS.has(flag))) {
+    console.error(USAGE);
+    return 2;
+  }
+  const terminal = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+  return runDoctor(
+    {
+      dataDir: DATA_DIR,
+      port: PORT,
+      service: manager,
+      runningDaemon: () => runningDaemon(BUSY_MS),
+      out: (line) => console.log(line),
+      ask: terminal
+        ? async (question, yes) => {
+            const prompt = createInterface({ input: process.stdin, output: process.stdout });
+            try {
+              const answer = (await prompt.question(`${question} ${yes ? '[Y/n]' : '[y/N]'} `)).trim().toLowerCase();
+              return answer === '' ? yes : answer.startsWith('y');
+            } finally {
+              prompt.close();
+            }
+          }
+        : null,
+    },
+    { dryRun: flags.includes('--dry-run'), fix: flags.includes('--fix') },
+  );
 }
 
 async function open(): Promise<number> {
@@ -426,6 +499,7 @@ const commands: Record<string, () => Promise<number> | number> = {
   start,
   stop,
   status,
+  doctor,
   open,
   logs,
   update,

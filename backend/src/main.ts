@@ -27,6 +27,7 @@ import { LoginKeychain } from './keychain/keychain';
 import { KeychainWaitTracker } from './keychain/keychain-wait';
 import { pathWithUsualFolders } from './machine/local-tools';
 import { MachineModule } from './machine/machine.module';
+import { MaintenanceModule } from './maintenance/maintenance.module';
 import { defaultLauncher } from './mcp/launcher';
 import { McpServersModule } from './mcp/mcp-servers.module';
 import { SdkProbe } from './mcp/probe';
@@ -180,6 +181,7 @@ const daemon = await startDaemon({
     ConnectorsModule.forRoot({ tools: new CliConnectorTools(), google: new LoopbackGoogleAuth(googleClient) }),
     UpdatesModule.forRoot({ releases: new GithubReleases(), installer: new ScriptInstaller(path.join(appDir, '..')) }),
     HealthWatchModule.forRoot(),
+    MaintenanceModule.forRoot(),
     McpServersModule.forRoot({
       probe: new SdkProbe(),
       launcher: defaultLauncher(),

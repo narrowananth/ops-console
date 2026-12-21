@@ -46,6 +46,16 @@ The installer added the folder to your PATH, but open terminals still have the o
 | `No systemd user manager runs here` (Linux) | It runs until logout; see [Start at login](/docs/platforms/#start-at-login) |
 | An update fails | Run `ops-console update` in a terminal to see the whole message |
 
+Run `ops-console doctor` first: it names what is wrong and offers the fix. What its Service line can say:
+
+| Service line | Fix |
+| ------------ | --- |
+| `not-installed`, `service-stopped`, `service-disabled` | Run `ops-console start`, or let the doctor start it again |
+| `restart-pending` | The registration is from another version. `ops-console doctor --fix` starts it again |
+| `user-manager-unavailable` (Linux) | Run `systemctl --user status` in a login session to check systemd user support |
+| `linger-disabled` (Linux) | Run `sudo loginctl enable-linger "$(id -un)"` as your normal user, so the console keeps running after logout |
+| `linger-unavailable` (Linux) | Check `loginctl show-user "$(id -un)" --property=Linger` and that `systemd-logind` runs |
+
 ## Secrets can't be saved or read
 
 | Message | Fix |
@@ -82,4 +92,4 @@ Full Disk Access is off. In Settings › General under On this machine, press Op
 
 ## When it is not here
 
-Open an issue on the [issue tracker](https://github.com/narrowananth/ops-console/issues) with the output of `ops-console status`, `ops-console --version` and the last lines of `ops-console logs`. The log folder for each OS is on [CLI and files](/docs/cli/#files-and-folders). Remove secrets and customer data first: the repository is public.
+Open an issue on the [issue tracker](https://github.com/narrowananth/ops-console/issues) with the output of `ops-console doctor --dry-run`, `ops-console status`, `ops-console --version` and the last lines of `ops-console logs`. The log folder for each OS is on [CLI and files](/docs/cli/#files-and-folders). Remove secrets and customer data first: the repository is public.
