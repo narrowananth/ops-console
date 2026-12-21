@@ -17,7 +17,7 @@ import {
   isPrivateHost,
   privateAddressesIn,
 } from '@ops-console/shared';
-import { and, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import { type Browser, chromium } from 'playwright-core';
 import { findChrome } from '../browser/browser-options';
 import { DATA_DIR } from '../common/data-dir';
@@ -541,6 +541,17 @@ export class HtmlRenders {
       throw error;
     }
     return this.get(sessionId, callId);
+  }
+
+  /** The Session's published pages, oldest first. */
+  list(sessionId: string): HtmlRender[] {
+    return this.store.db
+      .select()
+      .from(htmlRenders)
+      .where(eq(htmlRenders.sessionId, sessionId))
+      .orderBy(asc(htmlRenders.createdAt))
+      .all()
+      .map(rowToRender);
   }
 
   get(sessionId: string, callId: string): HtmlRender {

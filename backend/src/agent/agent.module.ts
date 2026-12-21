@@ -19,6 +19,7 @@ import { TextGenerationService } from '../text-generation/text-generation.servic
 import { TriggersService } from '../triggers/triggers.service';
 import { AccountUsage } from './account-usage';
 import { AGENT_CONFIG, type AgentConfig } from './agent-config';
+import { AgentPagesController } from './agent-pages.controller';
 import { Attachments } from './attachments';
 import { ConnectionLookup } from './connection-lookup';
 import { ConsoleToolsBridgeController, ConsoleToolsBridges } from './console-tools-bridges';
@@ -86,6 +87,7 @@ export class AgentModule {
         ConsoleToolsBridgeController,
         TextGenerationController,
         SessionGroupsController,
+        AgentPagesController,
       ],
       providers: [
         { provide: AGENT_CONFIG, useValue: config },

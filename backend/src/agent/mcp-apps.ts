@@ -16,6 +16,7 @@ import {
   type McpAppToolInfo,
   type McpCallToolResult,
   type Message,
+  mcpAppNote,
   mcpAppToolCallableByApp,
   mcpAppToolResourceUri,
   mcpCallToolResultSchema,
@@ -90,9 +91,8 @@ export function readMcpAppDocument(
   return undefined;
 }
 
-/** A tool annotated read-only, as MCP (`readOnlyHint`) or Claude Code's status (`readOnly`) says it. */
-const readOnly = (tool: McpAppHostTool) =>
-  isObject(tool.annotations) && (tool.annotations.readOnlyHint === true || tool.annotations.readOnly === true);
+/** A tool annotated `readOnlyHint`; a Claude Code run's host sets it only where no ask or deny rule may cover it. */
+const readOnly = (tool: McpAppHostTool) => isObject(tool.annotations) && tool.annotations.readOnlyHint === true;
 
 const toolTitle = (tool: McpAppHostTool) =>
   typeof tool.title === 'string'
@@ -203,19 +203,18 @@ export class McpApps implements OnModuleDestroy {
   }
 
   /**
-   * Captures the app of the call `callId`, when `tools` (the server's, as the agent lists them) say its tool names a
-   * `ui://` page: the page is read through the agent and kept with its policy. Answers the part to show, or null.
+   * Captures the app of the call `callId`, whose tool names the `ui://` page `resourceUri` (from its definition's
+   * `_meta.ui`, or as Codex reports it on the call): the page is read through the Session's running agent and kept with
+   * its policy. Answers the part to show, or null when there is no app or it could not be read.
    */
   async capture(
     sessionId: string,
     call: { callId: string; server: string; tool: string; input: Record<string, unknown>; result: unknown },
-    tools: McpAppHostTool[],
+    resourceUri: string | undefined,
   ): Promise<Extract<Part, { kind: 'mcp_app' }> | null> {
     if (call.server === CONSOLE_TOOLS_SERVER) return null;
-    const definition = tools.find((one) => one.name === call.tool);
-    const resourceUri = mcpAppToolResourceUri(definition?._meta);
     const host = this.live.get(sessionId);
-    if (resourceUri === undefined || host === undefined) return null;
+    if (resourceUri === undefined || !resourceUri.startsWith(MCP_APP_RESOURCE_SCHEME) || host === undefined) return null;
     try {
       const { contents } = await host.readResource(call.server, resourceUri);
       const document = readMcpAppDocument(contents, resourceUri);
@@ -377,30 +376,40 @@ export class McpApps implements OnModuleDestroy {
   }
 
   /**
-   * The prompt with each app's note the agent has not had yet, as quoted outside input before it: the notes are
-   * app-written, so they never read as the operator's words. Each note goes once.
+   * The app notes the agent has not had yet, as quoted outside input to go before the next prompt or Steer: the notes
+   * are app-written, so they never read as the operator's words. `delivered` marks them sent, once the agent took them.
+   * Null when there are none.
    */
-  withNotes(sessionId: string, prompt: string): string {
+  pendingNotes(sessionId: string): { text: string; delivered: () => void } | null {
     const rows = this.store.db
       .select()
       .from(mcpApps)
       .where(eq(mcpApps.sessionId, sessionId))
-      .orderBy(asc(mcpApps.modelContextAt))
+      .orderBy(asc(mcpApps.modelContextAt), asc(mcpApps.callId))
       .all()
       .filter((row) => row.modelContext !== null && row.modelContext !== row.deliveredContext);
-    if (rows.length === 0) return prompt;
-    const notes = rows.map((row) => {
-      const key = `mcp_app_${row.callId.replace(/[^\w.-]/g, '_')}`;
-      return `<external_${key} updated_at="${row.modelContextAt ?? ''}">${row.modelContext}</external_${key}>`;
-    });
-    for (const row of rows) {
-      this.store.db
-        .update(mcpApps)
-        .set({ deliveredContext: row.modelContext })
-        .where(eq(mcpApps.callId, row.callId))
-        .run();
-    }
-    return `${notes.join('\n')}\n\n${prompt}`;
+    if (rows.length === 0) return null;
+    return {
+      text: rows.map((row) => mcpAppNote(row.callId, row.modelContext ?? '', row.modelContextAt)).join('\n'),
+      delivered: () => {
+        for (const row of rows) {
+          this.store.db
+            .update(mcpApps)
+            .set({ deliveredContext: row.modelContext })
+            .where(eq(mcpApps.callId, row.callId))
+            .run();
+        }
+      },
+    };
+  }
+
+  /** `prompt` with the pending notes before it, marked sent; a slash command goes as it is and its notes wait. */
+  withNotes(sessionId: string, prompt: string): string {
+    if (/^\s*[/$][A-Za-z0-9:-]+/.test(prompt)) return prompt;
+    const notes = this.pendingNotes(sessionId);
+    if (notes === null) return prompt;
+    notes.delivered();
+    return `${notes.text}\n\n${prompt}`;
   }
 
   /** The console's own clients, opened per server on first use and closed after a quiet spell. */

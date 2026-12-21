@@ -143,10 +143,32 @@ export function mcpAppToolCallableByApp(meta: unknown): boolean {
 /** Claude Code names a server's tools `mcp__<server>__<tool>`, other characters turned to `_`. */
 const toolNamePart = (name: string) => name.replace(/[^a-zA-Z0-9_-]/g, '_');
 
-export function claudeMcpToolName(server: string, tool: string): string {
+/** The `mcp__<server>__` prefix Claude Code gives a server's tools. */
+export function claudeMcpToolPrefix(server: string): string {
   const part = toolNamePart(server);
-  const prefix = server.startsWith('claude.ai ') ? part.replace(/_+/g, '_').replace(/^_|_$/g, '') : part;
-  return `mcp__${prefix}__${toolNamePart(tool)}`;
+  return `mcp__${server.startsWith('claude.ai ') ? part.replace(/_+/g, '_').replace(/^_|_$/g, '') : part}__`;
+}
+
+export function claudeMcpToolName(server: string, tool: string): string {
+  return `${claudeMcpToolPrefix(server)}${toolNamePart(tool)}`;
+}
+
+/** The name an app's page saves under: its tool's. */
+export function mcpAppFileName(app: Pick<McpApp, 'tool'>): string {
+  return `${app.tool.replace(/[^\w.-]+/g, '-').slice(0, 80) || 'app'}.html`;
+}
+
+/** An app's note to the agent as it goes before a prompt: quoted outside input, tagged by the app's call. */
+export function mcpAppNote(callId: string, text: string, updatedAt: string | null): string {
+  const key = `mcp_app_${callId.replace(/[^\w.-]/g, '_')}`;
+  return `<external_${key}${updatedAt ? ` updated_at="${updatedAt}"` : ''}>${text}</external_${key}>`;
+}
+
+const LEADING_NOTES = /^(?:\s*<external_(mcp_app_[\w.-]+)(?: updated_at="[^"]*")?>[\s\S]*?<\/external_\1>)+\s*/;
+
+/** A prompt without the app notes the console put before it, as the operator wrote it. */
+export function withoutMcpAppNotes(text: string): string {
+  return text.replace(LEADING_NOTES, '');
 }
 
 /** The app's policy: nothing but what its resource declares. `'self'` is never in it: that is the console's API. */

@@ -1,4 +1,4 @@
-import type { Cell, Message, Part } from '@ops-console/shared';
+import { type Cell, type Message, type Part, withoutMcpAppNotes } from '@ops-console/shared';
 import { z } from 'zod';
 import { mcpTool } from '../action-log/classify';
 import { redact } from '../action-log/redact';
@@ -221,7 +221,8 @@ function operatorText(entry: z.infer<typeof entrySchema>): string | null {
   if (entry.is_meta || entry.isCompactSummary) return null;
   const text = entryText(entry);
   if (!text.trim() || /^\s*<(command-|local-command-)/.test(text) || NOTIFICATION.test(text)) return null;
-  return text;
+  // The notes MCP Apps left for the agent went before the operator's words; the page shows the words.
+  return withoutMcpAppNotes(text);
 }
 
 /**
