@@ -1233,22 +1233,29 @@ export function useRemoveRepo() {
 }
 
 /** The Sessions in a Repo, the anonymous ones and the earlier Dev tools ones, most recently active first. */
+async function readRepoSessions(): Promise<Session[]> {
+  const read = (kind: string) =>
+    apiGet(`/sessions?kind=${kind}&limit=100`, z.object({ data: z.array(sessionSchema) })).then((b) => b.data);
+  const kinds = await Promise.all([read('repo'), read('anonymous'), read('devtools')]);
+  return kinds.flat().sort((a, b) => b.last_active_at.localeCompare(a.last_active_at));
+}
+
+/** Every Session the workspace shows, side chats included. */
 export function useRepoSessions() {
-  return useQuery({
-    queryKey: queryKeys.sessions,
-    queryFn: async () => {
-      const read = (kind: string) =>
-        apiGet(`/sessions?kind=${kind}&limit=100`, z.object({ data: z.array(sessionSchema) })).then((b) => b.data);
-      const kinds = await Promise.all([read('repo'), read('anonymous'), read('devtools')]);
-      return kinds.flat().sort((a, b) => b.last_active_at.localeCompare(a.last_active_at));
-    },
-  });
+  return useQuery({ queryKey: queryKeys.sessions, queryFn: readRepoSessions });
+}
+
+/** The Sessions the inbox lists: every one but side chats, which list under their Session (docs/specs/side-chats.md). */
+const inbox = (all: Session[]) => all.filter((session) => session.side_chat_of === null);
+
+export function useInboxSessions() {
+  return useQuery({ queryKey: queryKeys.sessions, queryFn: readRepoSessions, select: inbox });
 }
 
 /** How many Sessions wait on the operator: an answer or an Approval. */
 export function useNeedsYouCount(): number {
   const needing = [SessionState.WaitingInput, SessionState.WaitingApproval];
-  return (useRepoSessions().data ?? []).filter((session) => needing.includes(session.state)).length;
+  return (useInboxSessions().data ?? []).filter((session) => needing.includes(session.state)).length;
 }
 
 const RUNS_IDLE_MS = 30_000;
@@ -1486,6 +1493,21 @@ export function useForkSession() {
         'POST',
         `/sessions/${sessionId}/messages/${messageId}/fork`,
         undefined,
+        z.object({ data: sessionSchema }),
+      ).then((body) => body.data),
+    onSuccess: (session) => addSession(client, session),
+  });
+}
+
+/** A side chat of the Session, sending `text` when given (docs/specs/side-chats.md). */
+export function useStartSideChat(parentId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (text?: string) =>
+      apiSend(
+        'POST',
+        `/sessions/${parentId}/side-chats`,
+        text === undefined ? {} : { text },
         z.object({ data: sessionSchema }),
       ).then((body) => body.data),
     onSuccess: (session) => addSession(client, session),

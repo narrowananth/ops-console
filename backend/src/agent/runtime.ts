@@ -76,7 +76,7 @@ import {
   withoutHandoff,
 } from './handoff';
 import { HandoffSettings } from './handoff-settings';
-import { MessageInterceptors } from './message-interceptors';
+import { type Intercepted, MessageInterceptors } from './message-interceptors';
 import type { NewRelicQuery } from './new-relic-tool';
 import { toMessages } from './parts';
 import {
@@ -106,6 +106,7 @@ import {
   subagentsOf,
 } from './sessions.service';
 import type { SetupTools } from './setup-tools';
+import { SIDE_CHAT_TITLE, sideChatNote } from './side-chat-note';
 import { type ResolvedSkill, SkillMenuService } from './skill-menu.service';
 import { type CutSubagent, carryOnText, MOVED_TEXT, REFUSED_TEXT, SWITCHED_TEXT } from './subagents';
 import { Transcripts } from './transcripts';
@@ -270,6 +271,10 @@ function outcomeOf(result: RunResult, paused: boolean): RunOutcome {
 
 const asRecord = (value: unknown): Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+
+/** Two sets of a run's lines as one, either of which may be absent. */
+const joinLines = (one: string | null, two: string | null): string | null =>
+  [one, two].filter((lines): lines is string => lines !== null && lines.trim() !== '').join('\n\n') || null;
 
 const firstLine = (text: string, max: number) => (text.trim().split('\n')[0] ?? '').slice(0, max);
 
@@ -593,7 +598,7 @@ export class AgentRuntime implements OnModuleDestroy {
    * Starts a run. The reply streams as `session.output` under the returned message id. A run waiting on an Agent
    * question is still going: the question is answered in its panel, not by a message.
    */
-  send(sessionId: string, text: string, picked?: SkillRef, extra: RunOptions = {}): { message_id: string } {
+  send(sessionId: string, text: string, picked?: SkillRef, extra: RunOptions = {}): Intercepted {
     const session = this.sessions.get(sessionId);
     const kind = this.kinds.get(session.kind);
     if (!kind?.acceptsMessages) {
@@ -608,7 +613,8 @@ export class AgentRuntime implements OnModuleDestroy {
         `This message is larger than ${modelName(session.model)} can take. Shorten it or pick a model with a larger window.`,
       );
     }
-    if (this.interceptors.handle(session, text)) return { message_id: crypto.randomUUID() };
+    const intercepted = this.interceptors.handle(session, text);
+    if (intercepted !== null) return intercepted;
     // A Repo it tags with &name is opened to the Session like a tick in the Repos menu, in the same Sessions.
     const repoIds =
       extra.spawned ||
@@ -626,18 +632,30 @@ export class AgentRuntime implements OnModuleDestroy {
    */
   private beginMessage(session: SessionRow, text: string, picked?: SkillRef, extra: RunOptions = {}): Run {
     const named = this.skillMenu.resolve(session, text, picked);
+    const sideChat = this.sideChatLines(session);
     if (!named) {
       const { lines, skills } = this.triggers.forSession(session);
-      return this.begin(session.id, text, null, null, { lines, skills, ...extra });
+      return this.begin(session.id, text, null, null, { lines: joinLines(lines, sideChat), skills, ...extra });
     }
     const run = this.begin(session.id, text, null, null, {
-      lines: null,
+      lines: sideChat,
       skills: named.copies,
       prompt: named.prompt,
       ...extra,
     });
     this.rememberSkill(session.id, text, named, run.createdAt);
     return run;
+  }
+
+  /** A side chat's note on the Session it asks beside; null for any other Session (docs/specs/side-chats.md). */
+  private sideChatLines(session: SessionRow): string | null {
+    if (session.sideChatOf === null) return null;
+    try {
+      const parent = this.sessions.get(session.sideChatOf);
+      return sideChatNote({ id: parent.id, title: parent.title });
+    } catch {
+      return null;
+    }
   }
 
   /** Keeps which skill a message was sent with: the transcript holds only the prompt the agent got. */
@@ -838,11 +856,13 @@ export class AgentRuntime implements OnModuleDestroy {
       // Cursor's turns are the console's own rows, read whatever its session: a new conversation drops them too.
       this.store.write((tx) => tx.delete(cursorTurns).where(eq(cursorTurns.sessionId, sessionId)).run());
     }
+    // A side chat's first message names it as a new Session's does, though it may hold its Session's conversation.
     const isFirst =
-      session.title === NEW_SESSION_TITLE &&
-      session.sdkSessionId === null &&
-      session.codexThreadId === null &&
-      session.cursorSessionId === null;
+      (session.title === NEW_SESSION_TITLE &&
+        session.sdkSessionId === null &&
+        session.codexThreadId === null &&
+        session.cursorSessionId === null) ||
+      (session.sideChatOf !== null && session.runStartedAt === null && session.title === SIDE_CHAT_TITLE);
     const agent = this.agentOfSession(session);
     const harness = this.harnessOfSession(session);
     const lastHarness =
@@ -1795,7 +1815,10 @@ export class AgentRuntime implements OnModuleDestroy {
       const onClaude = this.harnessOfSession(session) === Agent.Claude;
       // The text generator's title wins; Claude Code's name only when it gave none.
       void (run.titling ?? Promise.resolve(false))
-        .then((named) => (named || !onClaude ? undefined : this.nameForTask(run.sessionId, autoTitle)))
+        // A side chat's transcript may carry its Session's name: only the generator or its first sentence names it.
+        .then((named) =>
+          named || !onClaude || session.sideChatOf !== null ? undefined : this.nameForTask(run.sessionId, autoTitle),
+        )
         .catch(() => {});
     }
     const after = session ? this.kinds.get(session.kind)?.afterRun : undefined;

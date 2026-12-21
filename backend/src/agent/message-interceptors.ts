@@ -1,9 +1,15 @@
 import type { SessionRow } from './sessions.service';
 
-/** Returns true when it handled the message itself; the message then starts no run. */
-export type MessageInterceptor = (session: SessionRow, text: string) => boolean;
+/** What a message the console handled itself answers with: the message's id, and the side chat `/side` started. */
+export type Intercepted = { message_id: string; side_chat_id?: string };
 
-/** Lets a kind's spec act on an operator message before it reaches the agent. */
+/** Returns what it did when it handled the message itself; the message then starts no run in its Session. */
+export type MessageInterceptor = (session: SessionRow, text: string) => Intercepted | null;
+
+/**
+ * Lets a kind's spec, and the console's own slash commands (`/side`, `/goal`, `/compact`, `/clear`), act on an operator
+ * message before it reaches the agent.
+ */
 export class MessageInterceptors {
   private readonly all: MessageInterceptor[] = [];
 
@@ -11,7 +17,11 @@ export class MessageInterceptors {
     this.all.push(interceptor);
   }
 
-  handle(session: SessionRow, text: string): boolean {
-    return this.all.some((interceptor) => interceptor(session, text));
+  handle(session: SessionRow, text: string): Intercepted | null {
+    for (const interceptor of this.all) {
+      const done = interceptor(session, text);
+      if (done !== null) return done;
+    }
+    return null;
   }
 }

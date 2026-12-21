@@ -591,6 +591,16 @@ restores only in the Session whose folder holds them.
 ArrowUp in an empty composer brings back the Session's earlier prompts, newest first; ArrowDown goes forward, and past
 the newest empties the box. Words, skills and mentions come back; files do not.
 
+**Side chat**:
+A Session that asks a quick question beside another, with its conversation, folder, model and Access mode, while that
+Session keeps working. `/side` or `/btw` starts one, as do New side chat and Ask in side chat. It opens as a tab of the
+right panel, is listed under the Session's Side chats and nowhere in the inbox, and is deleted or archived with the
+Session. Add to chat, or an `@` mention of its title, brings it into the Session's next message.
+_Avoid_: thread, sub-session
+
+**Context from**:
+The link from a side chat to the Session it asks beside.
+
 **Recent-Session switcher**:
 The list of Sessions the operator visited, newest first, shown while the modifier of `session.recent.next` or
 `.previous` is held. Tab moves, letting go opens the picked one, Escape cancels.

@@ -313,9 +313,15 @@ export const sessions = sqliteTable(
     groupId: text('group_id').references(() => sessionGroups.id, { onDelete: 'set null' }),
     /** Its place in the group, lowest first: a Session that joins goes last. */
     groupOrder: real('group_order'),
+    /**
+     * The Session a side chat asks beside (docs/specs/side-chats.md): it works in that Session's folder and is deleted
+     * or archived with it; null for any other Session.
+     */
+    sideChatOf: text('side_chat_of').references((): AnySQLiteColumn => sessions.id, { onDelete: 'cascade' }),
   },
   (table) => [
     index('sessions_archived_idx').on(table.archivedAt),
+    index('sessions_side_chat_idx').on(table.sideChatOf),
     index('sessions_group_idx').on(table.groupId),
     check('sessions_settled_by', sql`${table.settledBy} IN ('operator', 'inactive', 'pull_request')`),
     index('sessions_spawned_by_idx').on(table.spawnedBySessionId),

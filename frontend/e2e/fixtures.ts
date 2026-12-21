@@ -73,6 +73,8 @@ export function fakeSession(change: SessionChange = {}): FakeSession {
     auto_settle: true,
     group_id: null,
     group_order: null,
+    side_chat_of: null,
+    side_chats: [],
     ...change,
   };
 }

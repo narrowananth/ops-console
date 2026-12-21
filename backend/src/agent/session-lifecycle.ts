@@ -138,18 +138,32 @@ export class SessionLifecycle {
     return this.sessions.write(id, { snoozedAt: null, snoozedUntil: null });
   }
 
-  /** Out of the inbox and the search. A run going stops, and a queued message goes. */
+  /**
+   * Out of the inbox and the search. A run going stops, and a queued message goes. Its side chats are archived with it
+   * (docs/specs/side-chats.md).
+   */
   archive(id: string): SessionRow {
     const row = this.sessions.get(id);
     if (row.archivedAt !== null) throw invalid('the Session is already archived');
+    const at = new Date().toISOString();
+    for (const chat of this.sessions.sideChatsOf(id)) {
+      if (chat.archivedAt !== null) continue;
+      if (this.runs.get(chat.id)) this.runtime.stop(chat.id);
+      this.sessions.clearQueue(chat.id);
+      this.sessions.write(chat.id, { archivedAt: at });
+    }
     if (this.runs.get(id)) this.runtime.stop(id);
     this.sessions.clearQueue(id);
-    return this.sessions.write(id, { archivedAt: new Date().toISOString() });
+    return this.sessions.write(id, { archivedAt: at });
   }
 
+  /** Back in the inbox, with the side chats archived with it. */
   unarchive(id: string): SessionRow {
     const row = this.sessions.get(id);
     if (row.archivedAt === null) throw invalid('the Session is not archived');
+    for (const chat of this.sessions.sideChatsOf(id)) {
+      if (chat.archivedAt === row.archivedAt) this.sessions.write(chat.id, { archivedAt: null });
+    }
     return this.sessions.write(id, { archivedAt: null });
   }
 

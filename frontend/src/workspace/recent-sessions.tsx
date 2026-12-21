@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useCommand } from '../keybindings/commands';
-import { useRepoSessions } from '../lib/queries';
+import { useInboxSessions } from '../lib/queries';
 import { sessionPath } from './links';
 import { useSessionNavigation } from './session-navigation';
 
@@ -15,7 +15,7 @@ type Open = { index: number; modifier: 'Control' | 'Meta' | 'Alt' };
  */
 export function RecentSessionSwitcher() {
   const recent = useSessionNavigation((state) => state.recent);
-  const sessions = useRepoSessions();
+  const sessions = useInboxSessions();
   const navigate = useNavigate();
   const [open, setOpen] = useState<Open | null>(null);
   const known = recent.filter((id) => sessions.data?.some((session) => session.id === id));
