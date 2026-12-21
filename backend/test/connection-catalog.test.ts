@@ -14,6 +14,7 @@ import { SETUP_INSTRUCTIONS } from '../src/agent/setup-tools';
 import { ConnectionsModule } from '../src/connections/connections.module';
 import { launchFor, pingFor, secretProblem } from '../src/connections/launch';
 import type { ServerInstaller } from '../src/connections/server-installer';
+import { joinCommand } from '../src/mcp/command-line';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { type AgentDaemon, api, listen, startAgentDaemon, until } from './agent-fixtures';
 import { FakeConnectionTester } from './fakes/connection-tester';
@@ -192,7 +193,9 @@ describe('SQL wire databases', () => {
   ] as const)('starts %s on dbhub, read-only through its TOML unless the Access Level is write', (type, dsn) => {
     const read = launchAt(type, AccessLevel.Read);
     expect(read?.env).toEqual({ DSN: dsn });
-    expect(read?.target).toBe(`npx -y @bytebase/dbhub@latest --transport stdio --config ${READ_ONLY_TOML}`);
+    expect(read?.target).toBe(
+      `npx -y @bytebase/dbhub@latest --transport stdio ${joinCommand(['--config', READ_ONLY_TOML])}`,
+    );
     expect(launchAt(type, AccessLevel.Write)?.target).toBe('npx -y @bytebase/dbhub@latest --transport stdio');
     expect(pingFor(type)).toEqual({ tool: 'execute_sql', args: { sql: 'select 1' } });
   });
@@ -594,7 +597,7 @@ describe('cloud warehouse and enterprise databases', () => {
       DSN: 'oracle://system:p%40ss@ora.example.com:1521/FREEPDB1',
     });
     expect(launchAt('oracle', AccessLevel.Read)?.target).toBe(
-      `npx -y @bytebase/dbhub@latest --transport stdio --config ${READ_ONLY_TOML}`,
+      `npx -y @bytebase/dbhub@latest --transport stdio ${joinCommand(['--config', READ_ONLY_TOML])}`,
     );
     expect(pingFor('oracle')).toEqual({ tool: 'execute_sql', args: { sql: 'select 1 from dual' } });
     expect(launchAt('kingbase', AccessLevel.Read)?.env).toEqual({
