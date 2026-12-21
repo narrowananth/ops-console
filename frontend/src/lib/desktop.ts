@@ -1,9 +1,51 @@
-/** What the desktop app adds to a console page: `window.opsConsoleDesktop`. A browser tab has none. */
+import type {
+  DesktopCliState,
+  DesktopFrontendState,
+  DesktopUpdateState,
+  ReleaseChannel,
+} from '@ops-console/shared';
+
+/**
+ * What the desktop app adds to a console page: `window.opsConsoleDesktop`. A browser tab has none. Parts after `signIn`
+ * came with later Desktop app versions: a page checks each before it uses it, since an older app lacks them.
+ */
 export type DesktopBridge = {
   /** Calls `listener` with each console page the app asks this window to show; returns the way to stop. */
   onOpen: (listener: (path: string) => void) => () => void;
   /** The page lost its session token: the app loads it again with the daemon's current one. */
   signIn: () => void;
+  /**
+   * Calls `listener` with each web page (`http:`, `https:`, `file:`) the OS handed the app as the default browser;
+   * returns the way to stop. Main window only.
+   */
+  onWebLink?: (listener: (url: string) => void) => () => void;
+  /** The Desktop app's own updates. */
+  updates?: {
+    state: () => Promise<DesktopUpdateState>;
+    onState: (listener: (state: DesktopUpdateState) => void) => () => void;
+    check: () => Promise<DesktopUpdateState>;
+    /** Downloads the available update; resolves once downloaded or failed. */
+    download: () => Promise<DesktopUpdateState>;
+    /** Quits and installs the downloaded update; the app opens again on it. */
+    install: () => void;
+    /** Moves the Desktop app to `channel`; `allowDowngrade` lets Stable take an older build than a nightly. */
+    setChannel: (channel: ReleaseChannel, allowDowngrade?: boolean) => Promise<DesktopUpdateState>;
+  };
+  /** Settings › About › Add to PATH. */
+  cli?: {
+    state: () => Promise<DesktopCliState>;
+    addToPath: () => Promise<DesktopCliState>;
+    removeFromPath: () => Promise<DesktopCliState>;
+  };
+  /** The Custom frontend this window shows, and the way back to the daemon's own. */
+  frontend?: {
+    state: () => Promise<DesktopFrontendState>;
+    useBundled: () => void;
+  };
+  /** Brings the app window this page opened under `name` (a Session window) to the front. */
+  revealWindow?: (name: string) => void;
+  /** Stops and starts the daemon through the installed command, as Restart the Daemon in the app's menu. */
+  restartDaemon?: () => Promise<void>;
 };
 
 /** The desktop app's bridge, or `null` in a browser. */

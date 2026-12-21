@@ -20,6 +20,7 @@ import { GENERAL_SECTIONS, GeneralPane } from './general-pane';
 import { KeybindingsPane } from './keybindings-pane';
 import { RemoteAccessPane } from './remote-access-pane';
 import { SessionsSettingsPane } from './sessions-settings-pane';
+import { AboutPane } from './about-pane';
 import { type SettingsTab, TABS } from './tabs';
 import { TextGenerationPane } from './text-generation-pane';
 
@@ -175,6 +176,7 @@ export function SettingsPage() {
           </div>
           {tab === 'remote' && <RemoteAccessPane />}
           {tab === 'diagnostics' && <DiagnosticsPane />}
+          {tab === 'about' && <AboutPane />}
           {tab === 'runs' && <RunsView />}
           {tab === 'insights' && <InsightsView />}
           {tab === 'failures' && (

@@ -13,7 +13,8 @@ export type SettingsTab =
   | 'archive'
   | 'keybindings'
   | 'remote'
-  | 'diagnostics';
+  | 'diagnostics'
+  | 'about';
 
 const icon = (path: ReactNode) => (
   <svg
@@ -161,6 +162,18 @@ export const TABS: { id: SettingsTab; group: string; label: string; sub: string;
       <>
         <rect x="3" y="4" width="18" height="16" rx="2" />
         <path d="M7 12h2l2-4 2 8 2-4h2" />
+      </>,
+    ),
+  },
+  {
+    id: 'about',
+    group: 'Console',
+    label: 'About',
+    sub: 'version, Update track, Update everything',
+    icon: icon(
+      <>
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 11v5M12 8h.01" />
       </>,
     ),
   },
