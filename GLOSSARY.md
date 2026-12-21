@@ -484,9 +484,39 @@ conversation, the files the agent edited since are put back, and the next messag
 it. No run starts.
 
 **Queued message**:
-A message the operator sent while the Session's run was going. It waits as a card on the composer's top edge, Queued,
-and goes out when the run ends; after a Stop it is On hold until Send now. Its icons are Send now, which stops the run
-and sends it, Take back, which puts it back in the box with its files, and Delete. A Session holds one at a time.
+A message the operator queued while the Session's run was going. The queue holds any number, in order, on the
+composer's top edge; over three it folds to two and "Show all N queued". The oldest goes out when a run ends done. After
+a Stop, a pause, a failure or a restart that did not carry on, the whole queue is On hold until Resume, Enter in the
+empty box, or a new message. Each has Send now (steered into the running turn, or started when none goes), Edit (in the
+composer, with the Session's draft kept aside) and Remove (at once, never sent).
+
+**Steer**:
+A message the operator sends into the turn the agent is running, which reads it at its next step. Claude Code and Codex
+take it in the turn, and Cursor's run restarts with it. A command, an Approval waiting, or a turn that is ending sends
+it to the queue instead, with a note under the box saying why.
+
+**Follow-up behaviour**:
+What Enter does while the agent works: Steer (the default) or Queue. `mod+Enter` does the other. Set in Settings ›
+General › Chat and kept per browser.
+
+**Keybinding**:
+A rule that runs a command on a key press: a `key` such as `mod+shift+k`, a `command` such as `session.stop`, and an
+optional `when` clause over conditions such as `composerFocus` or `terminalFocus`. The console's defaults hold until
+the operator's `keybindings.json` in the data folder gives a command rules of its own; the last rule that matches wins.
+Settings › Keybindings lists every command.
+
+**Prompt stash**:
+Prompts the operator set aside with `mod+s`, with their files and picked elements, up to 100 per browser and never
+deleted on their own. `mod+s` in an empty box restores the only one, or opens the stash menu. An entry with files
+restores only in the Session whose folder holds them.
+
+**Prompt recall**:
+ArrowUp in an empty composer brings back the Session's earlier prompts, newest first; ArrowDown goes forward, and past
+the newest empties the box. Words, skills and mentions come back; files do not.
+
+**Recent-Session switcher**:
+The list of Sessions the operator visited, newest first, shown while the modifier of `session.recent.next` or
+`.previous` is held. Tab moves, letting go opens the picked one, Escape cancels.
 
 **Session**:
 One conversation between the operator and the agent, named for its first task. It runs in one Repo on one branch, in a

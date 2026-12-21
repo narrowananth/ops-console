@@ -22,7 +22,7 @@ Sessions and runs
 5a. `session.finished` says who started the run: `operator` for a run the operator's message started, `console` for one a job started, such as a Monitor Verify step or an Agent Review. The page plays a soft two-note chime when a run the operator started ends: rising when it finished, falling when it failed. A job's runs stay quiet, so a job of eight steps does not chime eight times. The sound is made in the browser with Web Audio, with no audio file, and only after the operator first clicked or typed on the page. Notifications on Accounts & Privacy turns it off for this browser (`ops-console:notify.sound`, on by default), sets how loud it is (`ops-console:notify.volume`, 0 to 100, 100 by default), and Play sounds it even with the sound off. Desktop alerts for runs and for health checks are in `agent-runs-page` and `automatic-health-checks`.
 6. A Session whose transcript is gone (deleted outside the console) lists no messages. Its next message starts a new SDK session and replaces `sdk_session_id`.
 7. A message to a Session whose run is still going, including one waiting on an Agent question (Behavior 8), is refused with `session_busy`. Runs of different Sessions go on side by side.
-7a. The composer queues a message sent while a run goes (`PUT /sessions/:id/queue`). The Session keeps one Queued message, which goes out when the run ends, unless the operator stopped the run. With no run going, queuing sends the message. Take back puts it back in the box and Delete drops it, both through `DELETE /sessions/:id/queue`; Send now stops the run going and sends it (`agent-runs-page`, `running-tray-controls`, `07-workspace`).
+7a. The composer queues a message sent while a run goes; the queue, Steer and the shortcuts are in `steer-follow-ups`.
 8. When the agent asks the operator a question, the Session is `waiting_input` and the question shows as a `question` part. The operator answers each question of the Agent question in the Question panel, or dismisses it, and the Session goes back to `working` ([agent-question-panel](agent-question-panel.md)).
 8a. The operator can edit the Session's last message, and only that one, while no run is going. Every run keeps a
     file checkpoint at each message. Editing first puts back the files the agent changed with its edit tools since
@@ -241,7 +241,7 @@ Envelopes, auth and shared error codes come from `01-base-daemon-setup`. This sp
 | `POST /sessions/:id/stop` | | 204; `invalid_state` with no run going (Behavior 11a) |
 | `POST /sessions/:id/pause` | | 204; ends the run like stop and keeps it in the Running tray for Play; `invalid_state` with no run going |
 | `PUT /sessions/:id/queue` | `{ text }` | `{ queued }`: `true` when the message waits behind the run, `false` when no run went and it was sent (Behavior 7a) |
-| `DELETE /sessions/:id/queue` | | 204; clears the Queued message, for Take back and Delete |
+| `DELETE /sessions/:id/queue/:messageId` | | 204; removes one Queued message (`steer-follow-ups`) |
 | `POST /sessions/:id/queue/send` | | 204; sends the queued message now, stopping a run that goes; `invalid_state` with none queued |
 | `POST /sessions/:id/resume` | | 202 `{ message_id }`; starts a paused, stopped or failed run again; `session_busy` while one goes |
 | `GET /agent-runs` | | `AgentRun[]`: runs going, then runs that ended unfinished and were not dismissed, newest first; the other `/agent-runs` routes are in `agent-runs-page` |

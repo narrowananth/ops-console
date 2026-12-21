@@ -1,4 +1,10 @@
-import type { StartAtLogin } from '@ops-console/shared';
+import {
+  DEFAULT_QUIT_SHORTCUT_MODE,
+  FollowUpBehavior,
+  QuitShortcutMode,
+  quitShortcutModeSchema,
+  type StartAtLogin,
+} from '@ops-console/shared';
 import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
@@ -16,12 +22,20 @@ import { Button } from '../components/ui/button';
 import { Segmented } from '../components/ui/segmented';
 import { Toggle } from '../components/ui/toggle';
 import { CHIME_KEY, chimeSchema, DEFAULT_VOLUME, playChime, unlockChime, VOLUME_KEY, volumeSchema } from '../lib/chime';
+import { useFollowUpBehavior } from '../lib/follow-up';
 import { useStartAtLogin } from '../lib/queries';
 import { useStored } from '../lib/remember';
 import { MaintenanceSection } from './maintenance-section';
 
 /** The sections a link may name after `#`: the page scrolls to it once drawn. */
-export const GENERAL_SECTIONS = ['#display', '#notifications', '#on-this-machine', '#maintenance'];
+export const GENERAL_SECTIONS = [
+  '#display',
+  '#chat',
+  '#confirmations',
+  '#notifications',
+  '#on-this-machine',
+  '#maintenance',
+];
 
 /** Settings › General: how this browser draws the console, what it does when the agent is done, this machine and its upkeep. */
 export function GeneralPane() {
@@ -34,6 +48,8 @@ export function GeneralPane() {
   return (
     <div>
       <DisplaySection />
+      <ChatSection />
+      <ConfirmationsSection />
       <NotificationsSection />
       <MachineSection />
       <MaintenanceSection />
@@ -102,6 +118,100 @@ function DisplaySection() {
           text="Small is 80%, Medium 90% and Large 100%, as the browser's own zoom. Text, buttons and panels all scale."
         >
           <Segmented label="Display size" hideLabel value={size} onChange={setSize} options={DISPLAY_SIZES} />
+        </NotifyRow>
+      </Section>
+    </div>
+  );
+}
+
+const FOLLOW_UPS: { value: FollowUpBehavior; label: string; title: string }[] = [
+  {
+    value: FollowUpBehavior.Steer,
+    label: 'Steer',
+    title: 'Enter puts the message into the turn the agent is running; it reads it at its next step.',
+  },
+  {
+    value: FollowUpBehavior.Queue,
+    label: 'Queue',
+    title: 'Enter queues the message; it goes out when the turn ends.',
+  },
+];
+
+/** What Enter does in the composer while the agent works. This browser keeps the choice; Steer until one is made. */
+function ChatSection() {
+  const [followUp, setFollowUp] = useFollowUpBehavior();
+  return (
+    <div id="chat" className="mb-8 scroll-mt-6">
+      <Section title="Chat" sub="How the composer sends while the agent works.">
+        <NotifyRow
+          title="Follow-up behaviour"
+          text="Steer puts a message into the running turn. Queue holds it for when the turn ends. mod+Enter does the other one."
+        >
+          <Segmented
+            label="Follow-up behaviour"
+            hideLabel
+            value={followUp}
+            onChange={setFollowUp}
+            options={FOLLOW_UPS}
+          />
+        </NotifyRow>
+      </Section>
+    </div>
+  );
+}
+
+/** The Quit shortcut setting the desktop app keeps; null in a browser, or a desktop app too old to have it. */
+function quitShortcutBridge(): {
+  getQuitShortcut: () => Promise<unknown>;
+  setQuitShortcut: (mode: QuitShortcutMode) => Promise<unknown>;
+} | null {
+  const bridge: unknown = (window as { opsConsoleDesktop?: unknown }).opsConsoleDesktop;
+  if (typeof bridge !== 'object' || bridge === null) return null;
+  const { getQuitShortcut, setQuitShortcut } = bridge as Record<string, unknown>;
+  if (typeof getQuitShortcut !== 'function' || typeof setQuitShortcut !== 'function') return null;
+  return bridge as ReturnType<typeof quitShortcutBridge>;
+}
+
+const QUIT_SHORTCUTS: { value: QuitShortcutMode; label: string; title: string }[] = [
+  { value: QuitShortcutMode.Hold, label: 'Hold', title: 'Quit once the keys are held for 1.2 seconds' },
+  { value: QuitShortcutMode.DoublePress, label: 'Double press', title: 'Quit on a second press within half a second' },
+  { value: QuitShortcutMode.Direct, label: 'Direct', title: 'Quit at the first press' },
+];
+
+/**
+ * What the quit keys do in the desktop app, which keeps the choice. Only the desktop app shows it: a browser tab's
+ * quit keys belong to the browser.
+ */
+function ConfirmationsSection() {
+  const [bridge] = useState(quitShortcutBridge);
+  const [mode, setMode] = useState<QuitShortcutMode | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!bridge) return;
+    bridge.getQuitShortcut().then(
+      (read) => setMode(quitShortcutModeSchema.safeParse(read).data ?? DEFAULT_QUIT_SHORTCUT_MODE),
+      () => setMode(DEFAULT_QUIT_SHORTCUT_MODE),
+    );
+  }, [bridge]);
+  if (!bridge || mode === null) return null;
+  const quitKeys = /mac/i.test(navigator.platform) ? 'Cmd+Q' : 'Ctrl+Q';
+  const choose = (next: QuitShortcutMode) => {
+    const before = mode;
+    setMode(next);
+    setError(null);
+    bridge.setQuitShortcut(next).catch(() => {
+      setMode(before);
+      setError('The desktop app could not save the choice.');
+    });
+  };
+  return (
+    <div id="confirmations" className="mb-8 scroll-mt-6">
+      <Section title="Confirmations" sub="What the desktop app asks before it acts.">
+        <NotifyRow
+          title="Quit shortcut"
+          text={`What ${quitKeys} does. Hold quits once the keys are held for 1.2 seconds, Double press on a second press within half a second, Direct at once. Quit in the app's menu always quits at once.${error ? ` ${error}` : ''}`}
+        >
+          <Segmented label="Quit shortcut" hideLabel value={mode} onChange={choose} options={QUIT_SHORTCUTS} />
         </NotifyRow>
       </Section>
     </div>

@@ -7,6 +7,7 @@ import { queryKeys, useNeedsYouCount } from '../lib/queries';
 import { useAddress } from '../lib/remember';
 import { sessionWindowPath } from './links';
 import { ListPage, SessionsIcon } from './list-page';
+import { useVisitSession } from './session-navigation';
 import { SessionView } from './session-view';
 import { SessionsPane } from './sessions-pane';
 
@@ -14,6 +15,7 @@ import { SessionsPane } from './sessions-pane';
 export function SessionsPage() {
   const [address, setAddress] = useAddress('session', 'message');
   const sessionId = address.session;
+  useVisitSession(sessionId);
   const waiting = useNeedsYouCount();
   // Sessions shown in a window of their own: one window per Session, and this page steps aside until it closes.
   const windows = usePopOuts('ops-console-session-');

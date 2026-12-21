@@ -70,23 +70,28 @@ export function compileRules(rules: readonly KeybindingRule[]): ResolvedKeybindi
 }
 
 /**
- * The command a press runs: the last rule whose shortcut it is and whose `when` holds. The context is read only once
- * some shortcut matches, since most presses match none.
+ * The commands a press may run, the last rule first: each rule whose shortcut it is, whose command `handled` says the
+ * page has a handler for, and whose `when` holds. A rule for a command nothing on the page runs does not hide an older
+ * rule on the same keys. The context is read only once some shortcut matches, since most presses match none.
  */
-export function resolveCommand(
+export function* matchingCommands(
   event: KeyEventLike,
   rules: readonly ResolvedKeybindingRule[],
   readContext: () => Readonly<Record<string, boolean>>,
+  handled: (command: KeybindingCommand) => boolean = () => true,
   mac = isMacPlatform(),
-): KeybindingCommand | null {
+): Generator<KeybindingCommand> {
   let context: Readonly<Record<string, boolean>> | null = null;
+  const seen = new Set<KeybindingCommand>();
   for (let index = rules.length - 1; index >= 0; index--) {
     const rule = rules[index];
-    if (!rule || !matchesShortcut(event, rule.shortcut, mac)) continue;
+    if (!rule || seen.has(rule.command) || !handled(rule.command) || !matchesShortcut(event, rule.shortcut, mac))
+      continue;
     context ??= readContext();
-    if (evaluateWhen(rule.whenAst, context)) return rule.command;
+    if (!evaluateWhen(rule.whenAst, context)) continue;
+    seen.add(rule.command);
+    yield rule.command;
   }
-  return null;
 }
 
 function keyLabel(key: string): string {

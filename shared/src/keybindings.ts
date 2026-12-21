@@ -42,6 +42,7 @@ export const KEYBINDING_COMMANDS = [
   'rightPanel.toggle',
   'rightPanel.new',
   'rightPanel.close',
+  'rightPanel.toggleMaximized',
   'sessionPanel.toggle',
   'view.reopenClosed',
   'diff.toggle',
@@ -49,10 +50,6 @@ export const KEYBINDING_COMMANDS = [
   'browser.refresh',
   'browser.focusUrl',
   'usage.open',
-  'usage.period.day',
-  'usage.period.week',
-  'usage.period.month',
-  'usage.period.quarter',
   'appearance.cycle',
   'composer.stash',
   'composer.sendAlternate',
@@ -62,7 +59,6 @@ export const KEYBINDING_COMMANDS = [
   'composer.increaseEffort',
   'composer.decreaseEffort',
   'composer.mode',
-  'composer.planMode',
   'composer.branch',
   'modelPicker.toggle',
   'modelPicker.previousProvider',
@@ -110,6 +106,7 @@ export const KEYBINDING_COMMAND_LABELS: Record<KeybindingCommand, string> = {
   'rightPanel.toggle': 'Toggle right panel',
   'rightPanel.new': 'New browser tab',
   'rightPanel.close': 'Close the browser tab or right panel',
+  'rightPanel.toggleMaximized': 'Widen the right panel over the conversation, or back',
   'sessionPanel.toggle': 'Toggle Session panel',
   'view.reopenClosed': 'Reopen the last closed tab or panel',
   'diff.toggle': 'Toggle diff',
@@ -117,10 +114,6 @@ export const KEYBINDING_COMMAND_LABELS: Record<KeybindingCommand, string> = {
   'browser.refresh': 'Reload the browser tab',
   'browser.focusUrl': 'Focus the address bar',
   'usage.open': 'Open Usage',
-  'usage.period.day': 'Usage: today',
-  'usage.period.week': 'Usage: 7 days',
-  'usage.period.month': 'Usage: 30 days',
-  'usage.period.quarter': 'Usage: 90 days',
   'appearance.cycle': 'Switch light and dark',
   'composer.stash': 'Stash or restore the draft',
   'composer.sendAlternate': 'Send the other way: Steer or Queue',
@@ -130,7 +123,6 @@ export const KEYBINDING_COMMAND_LABELS: Record<KeybindingCommand, string> = {
   'composer.increaseEffort': 'Raise effort',
   'composer.decreaseEffort': 'Lower effort',
   'composer.mode': 'Pick access mode',
-  'composer.planMode': 'Turn plan mode on or off',
   'composer.branch': 'Pick branch',
   'modelPicker.toggle': 'Pick model',
   'modelPicker.previousProvider': 'Model picker: previous agent',
@@ -168,7 +160,6 @@ export const KEYBINDING_WHEN_VARIABLES = [
   'modelPickerOpen',
   'usagePageOpen',
   'composerFocus',
-  'draftSessionRoute',
   'turnRunning',
   'composerEmpty',
   'editableFocus',
@@ -218,7 +209,7 @@ export type ResolvedKeybindingRule = {
 
 /**
  * t3code's default rules (`packages/shared/src/keybindings.ts`) for every command Ops Console has, in its order. A
- * command with no rule here (recent Sessions, previous and next prompt, plan mode, open in a window) is unassigned
+ * command with no rule here (recent Sessions, previous and next prompt, open in a window) is unassigned
  * until the operator gives it a shortcut.
  */
 export const DEFAULT_KEYBINDINGS: readonly KeybindingRule[] = [
@@ -233,6 +224,7 @@ export const DEFAULT_KEYBINDINGS: readonly KeybindingRule[] = [
   { key: 'mod+]', command: 'navigation.forward', when: '!terminalFocus' },
   { key: 'mod+j', command: 'terminal.toggle' },
   { key: 'mod+alt+b', command: 'rightPanel.toggle' },
+  { key: 'mod+alt+e', command: 'rightPanel.toggleMaximized' },
   { key: 'mod+shift+b', command: 'sessionPanel.toggle', when: '!terminalFocus' },
   { key: 'mod+t', command: 'rightPanel.new', when: 'rightPanelOpen && !terminalFocus' },
   { key: 'mod+d', command: 'terminal.split', when: 'terminalFocus' },
@@ -258,11 +250,11 @@ export const DEFAULT_KEYBINDINGS: readonly KeybindingRule[] = [
   { key: 'mod+shift+enter', command: 'session.steerQueuedMessage', when: '!terminalFocus' },
   { key: 'alt+arrowup', command: 'session.editQueuedMessage', when: 'composerFocus' },
   { key: 'mod+enter', command: 'composer.sendAlternate', when: 'composerFocus && turnRunning' },
-  { key: 'mod+alt+enter', command: 'composer.sendAndNewSession', when: 'composerFocus && !draftSessionRoute' },
+  { key: 'mod+alt+enter', command: 'composer.sendAndNewSession', when: 'composerFocus' },
   {
     key: 'mod+enter',
     command: 'composer.sendAndNextSession',
-    when: 'composerFocus && !draftSessionRoute && !turnRunning',
+    when: 'composerFocus && !turnRunning',
   },
   {
     key: 'ctrl+enter',
@@ -314,13 +306,6 @@ export const DEFAULT_KEYBINDINGS: readonly KeybindingRule[] = [
     command,
     when: 'modelPickerOpen && isDesktop',
   })),
-  { key: 'mod+shift+1', command: 'usage.period.day', when: 'usagePageOpen' },
-  { key: 'mod+shift+2', command: 'usage.period.week', when: 'usagePageOpen' },
-  // macOS keeps Cmd+Shift+3 and Cmd+Shift+4 for screenshots, so the page never sees them there.
-  { key: 'mod+shift+3', command: 'usage.period.month', when: 'usagePageOpen && !isMac' },
-  { key: 'mod+shift+4', command: 'usage.period.quarter', when: 'usagePageOpen && !isMac' },
-  { key: 'mod+alt+3', command: 'usage.period.month', when: 'usagePageOpen && isMac' },
-  { key: 'mod+alt+4', command: 'usage.period.quarter', when: 'usagePageOpen && isMac' },
 ];
 
 function normalizeKeyToken(token: string): string {

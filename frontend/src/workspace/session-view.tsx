@@ -15,6 +15,7 @@ import { SubagentRow } from '../agents/subagent-row';
 import { MessageView, outputsByMessage } from '../agents/transcript';
 import { BrowserLinksProvider } from '../browser/browser-links';
 import { BROWSER_PANEL, BrowserPanel, type OpenRequest } from '../browser/browser-panel';
+import { MenuButton, MenuItem } from '../browser/menu-button';
 import { freshServers, serverAddress, sessionPort } from '../browser/servers';
 import { Button } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
@@ -22,7 +23,8 @@ import { Empty } from '../components/ui/empty';
 import { BellIcon, BookIcon, DockWindowIcon, PanelIcon } from '../components/ui/icons';
 import { type PathwayState, StatusPill } from '../components/ui/pathway';
 import { ResizeHandle, usePanelWidth } from '../components/ui/resize-handle';
-import { useCommand, useKeybindingContext } from '../keybindings/commands';
+import { useCommand, useKeybindingContext, useShortcutLabel } from '../keybindings/commands';
+import { copyLabel, useCopy } from '../lib/clipboard';
 import {
   useAlert,
   useBrowserTabCount,
@@ -53,10 +55,12 @@ import { CommitDialog } from './commit-dialog';
 import type { ComposerCommand } from './composer-menus';
 import { ConversationMap, ScrollToEnd, useFollowLatest } from './conversation';
 import { closeEdit, EditPrompt, openEdit, useEditOpen } from './edit-prompt';
+import { FindBar } from './find-bar';
 import { alertPath, pullRequestPath, sessionPath } from './links';
 import { OpenPullRequestForm } from './open-pull-request';
 import { type Reverted, SessionComposer } from './session-composer';
 import { DIFF_PANEL, DiffPanel } from './session-diff';
+import { settleBlocker, useLifecycleAct } from './session-lifecycle';
 import { type PullRequestRow, SessionPanel, SubagentWait, type Surface, workingSubagents } from './session-panel';
 import { SESSION_STATE_TIP } from './sessions-pane';
 import { SubagentApprovals, SyncingMessages } from './subagent-approval';
@@ -68,6 +72,11 @@ const TerminalsDock = lazy(async () => ({ default: (await import('../browser/ter
 const SESSION_PANEL = { key: 'workspace.session-card-width', initial: 380, narrowest: 300, keep: 480 };
 
 const NO_FILES: OutputFile[] = [];
+
+/** What `view.reopenClosed` brings back, newest last: a right-panel surface, or a browser tab by its address. */
+type Closed = { kind: 'surface'; surface: 'browser' | 'diff' | 'session' } | { kind: 'tab'; url: string };
+/** The closed surfaces and tabs a Session keeps to reopen, as t3code keeps its closed panel tabs. */
+const MAX_CLOSED = 20;
 const NO_MESSAGES: Message[] = [];
 /** The newest messages that always draw in full; older ones are drawn when they near the screen. */
 const KEEP_DRAWN = 8;
@@ -232,23 +241,54 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   // The Diff and the Browser share the right column: opening one folds the other, and the Browser wins if both were left open.
   const rightPanel =
     hasBrowser && browserOpen ? 'browser' : showDiff && diffOpen ? 'diff' : sessionOpen ? 'session' : null;
+  // The right panel over the conversation's width, kept per browser (t3code rightPanel.toggleMaximized).
+  const [maximized, setMaximized] = useStored('workspace.right-panel-maximized', z.boolean(), false);
+  const wide = maximized && rightPanel !== null;
+  const reopenable = useRef<Closed[]>([]);
+  const remember = (entry: Closed) => {
+    reopenable.current = [...reopenable.current, entry].slice(-MAX_CLOSED);
+  };
+  /** Closes the right panel, keeping what it showed for `view.reopenClosed`. */
+  const closePanel = () => {
+    if (rightPanel !== null) remember({ kind: 'surface', surface: rightPanel });
+    setBrowserOpen(false);
+    setDiffOpen(false);
+    setSessionOpen(false);
+  };
   const toggleDiff = () => {
-    setDiffOpen(rightPanel !== 'diff');
-    if (rightPanel !== 'diff') {
-      setBrowserOpen(false);
-      setSessionOpen(false);
-    }
+    if (rightPanel === 'diff') return closePanel();
+    setDiffOpen(true);
+    setBrowserOpen(false);
+    setSessionOpen(false);
   };
   const toggleSession = () => {
-    setSessionOpen(rightPanel !== 'session');
-    if (rightPanel !== 'session') {
-      setBrowserOpen(false);
-      setDiffOpen(false);
-    }
+    if (rightPanel === 'session') return closePanel();
+    setSessionOpen(true);
+    setBrowserOpen(false);
+    setDiffOpen(false);
   };
-  const openInBrowser = (url: string) => {
+  const openBrowserPanel = () => {
+    setBrowserOpen(true);
+    setDiffOpen(false);
+    setSessionOpen(false);
+  };
+  const toggleBrowser = () => {
+    if (rightPanel === 'browser') closePanel();
+    else openBrowserPanel();
+  };
+  // A blank tab asked for while the Browser panel was closed: the panel makes it once it opens.
+  const [newTab, setNewTab] = useState<number | null>(null);
+  // The branch list of the Session panel, opened by `composer.branch`.
+  const [branchRequest, setBranchRequest] = useState<number | null>(null);
+  const clearBranchRequest = useCallback(() => setBranchRequest(null), []);
+  // Find in the Session, and a count that moves the focus back to its field on each `mod+f`.
+  const [finding, setFinding] = useState(false);
+  const [findRequest, setFindRequest] = useState(0);
+  const [copied, copy] = useCopy();
+  const act = useLifecycleAct();
+  const openInBrowser = (url: string, fresh = false) => {
     requests.current += 1;
-    setOpenRequest({ id: requests.current, url });
+    setOpenRequest({ id: requests.current, url, fresh });
     setBrowserOpen(true);
     setDiffOpen(false);
     setSessionOpen(false);
@@ -274,21 +314,82 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
       : []),
   ];
   useKeybindingContext({
-    turnRunning: working,
+    // A question waiting holds the run too: mod+Enter sends the other way then, as the composer does.
+    turnRunning: working || sessionState === SessionState.WaitingInput,
     rightPanelOpen: rightPanel !== null,
     terminalOpen: hasBrowser && terminalsOpen,
+    previewOpen: rightPanel === 'browser',
   });
   useCommand('rightPanel.toggle', () => {
-    if (rightPanel === null) {
-      setSessionOpen(true);
-      return;
-    }
-    setBrowserOpen(false);
-    setDiffOpen(false);
-    setSessionOpen(false);
+    if (rightPanel === null) setSessionOpen(true);
+    else closePanel();
+  });
+  useCommand('rightPanel.toggleMaximized', rightPanel !== null ? () => setMaximized(!maximized) : null);
+  // The Browser panel makes the tab itself while it is open; from any other surface it opens with a blank tab.
+  useCommand(
+    'rightPanel.new',
+    hasBrowser
+      ? () => {
+          openBrowserPanel();
+          setNewTab((now) => (now ?? 0) + 1);
+        }
+      : null,
+  );
+  // The Browser panel closes its active tab first; with no tab, or another surface, the panel closes.
+  // A Browser panel with a tab closes the tab itself, whichever handler runs first; with none, the panel closes.
+  useCommand('rightPanel.close', () => {
+    if (rightPanel === null || (rightPanel === 'browser' && !noTab)) return false;
+    closePanel();
+  });
+  useCommand('sessionPanel.toggle', toggleSession);
+  useCommand('browser.toggle', hasBrowser ? toggleBrowser : null);
+  useCommand('view.reopenClosed', () => {
+    const last = reopenable.current.at(-1);
+    if (!last) return false;
+    reopenable.current = reopenable.current.slice(0, -1);
+    if (last.kind === 'tab') return void (hasBrowser && openInBrowser(last.url, true));
+    if (last.surface === 'browser' && hasBrowser) openBrowserPanel();
+    else if (last.surface === 'diff' && showDiff) toggleDiff();
+    else if (last.surface === 'session') toggleSession();
   });
   useCommand('terminal.toggle', hasBrowser ? () => setTerminalsOpen((now) => !now) : null);
   useCommand('diff.toggle', showDiff ? toggleDiff : null);
+  useCommand('session.find', () => {
+    setFinding(true);
+    setFindRequest((now) => now + 1);
+  });
+  // The pull request's address when the Session has one open, else the Session's own link (t3code thread.copyReference).
+  const sessionLink = `${window.location.origin}${sessionPath(id)}`;
+  useCommand('session.copyReference', () => copy(externalPull?.url ?? sessionLink));
+  useCommand('pullRequest.copyNumber', externalPull ? () => copy(`#${externalPull.number}`) : null);
+  useCommand('session.popOut', onPopOut ?? null);
+  useCommand('editor.openFavorite', hasDiff ? () => openFolder.mutate(FolderTarget.Editor) : null);
+  useCommand(
+    'composer.branch',
+    session?.kind === SessionKind.Repo
+      ? () => {
+          setSessionOpen(true);
+          setBrowserOpen(false);
+          setDiffOpen(false);
+          setBranchRequest((now) => (now ?? 0) + 1);
+        }
+      : null,
+  );
+  // Settle and Pin turn back on a second press, as the row menu's Settle and Reopen, Pin and Unpin do.
+  useCommand(
+    'session.settle',
+    session
+      ? () => {
+          if (session.settled_at) void act(session, { action: 'unsettle' });
+          else if (settleBlocker(session) === null) void act(session, { action: 'settle' });
+        }
+      : null,
+  );
+  useCommand('session.pin', session ? () => void act(session, { action: session.pinned_at ? 'unpin' : 'pin' }) : null);
+  const panelKey = useShortcutLabel('sessionPanel.toggle');
+  const popOutKey = useShortcutLabel('session.popOut');
+  const copyKey = useShortcutLabel('session.copyReference');
+  const numberKey = useShortcutLabel('pullRequest.copyNumber');
   // Escape stops the run unless a dialog or menu is open to take it.
   useCommand(
     'session.stop',
@@ -328,11 +429,63 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
             <StatusPill state={SESSION_STATE[session.state]}>{session.state.replace('_', ' ')}</StatusPill>
           </span>
           <span className="ml-auto flex flex-none items-center gap-1">
+            <MenuButton
+              label="Copy"
+              title={
+                copied === 'idle' ? 'Copy the Session link, its ID, or its pull request' : copyLabel(copied, 'Copy')
+              }
+              width="w-64"
+              menuChildren={(close) => (
+                <>
+                  <MenuItem
+                    hint={copyKey && !externalPull ? copyKey : undefined}
+                    onClick={() => {
+                      close();
+                      copy(sessionLink);
+                    }}
+                  >
+                    Copy link
+                  </MenuItem>
+                  <MenuItem
+                    onClick={() => {
+                      close();
+                      copy(id);
+                    }}
+                  >
+                    Copy ID
+                  </MenuItem>
+                  {externalPull && (
+                    <>
+                      <MenuItem
+                        hint={copyKey ?? undefined}
+                        onClick={() => {
+                          close();
+                          copy(externalPull.url);
+                        }}
+                      >
+                        Copy pull request link
+                      </MenuItem>
+                      <MenuItem
+                        hint={numberKey ?? undefined}
+                        onClick={() => {
+                          close();
+                          copy(`#${externalPull.number}`);
+                        }}
+                      >
+                        Copy #{externalPull.number}
+                      </MenuItem>
+                    </>
+                  )}
+                </>
+              )}
+            >
+              {copyLabel(copied, 'Copy')}
+            </MenuButton>
             {onPopOut && (
               <Button
                 variant="plain"
                 aria-label="Open in a window"
-                title="Open this Session in a window of its own. Closing the window brings it back here."
+                title={`Open this Session in a window of its own${popOutKey ? ` (${popOutKey})` : ''}. Closing the window brings it back here.`}
                 className="px-2.5 py-1 text-xs"
                 onClick={onPopOut}
               >
@@ -343,7 +496,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
               variant="plain"
               aria-pressed={rightPanel === 'session'}
               aria-label="Session"
-              title="Session: surfaces, branch, servers and lineage"
+              title={`Session: surfaces, branch, servers and lineage${panelKey ? ` (${panelKey})` : ''}`}
               className={`px-2.5 py-1 text-xs ${rightPanel === 'session' ? 'bg-neutral-200' : ''}`}
               onClick={toggleSession}
             >
@@ -409,8 +562,18 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
         )}
         <div className="flex min-h-0 flex-1 flex-col">
           <div ref={setBody} className="flex min-h-0 flex-1 overflow-hidden">
-            <div className="flex min-w-0 flex-1 flex-col">
+            <div className={`min-w-0 flex-1 flex-col ${wide ? 'hidden' : 'flex'}`}>
               <div className="relative flex min-h-0 flex-1 flex-col">
+                {finding && (
+                  <FindBar
+                    messages={messages.data ?? NO_MESSAGES}
+                    scroller={latest.scroller}
+                    content={latest.content}
+                    focusRequest={findRequest}
+                    onJump={latest.release}
+                    onClose={() => setFinding(false)}
+                  />
+                )}
                 <section
                   data-focus-area="conversation"
                   ref={latest.setScroller}
@@ -491,23 +654,37 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
             </div>
             {rightPanel !== null && (
               <>
-                <ResizeHandle
-                  label={
-                    rightPanel === 'browser'
-                      ? 'Resize the browser'
-                      : rightPanel === 'diff'
-                        ? 'Resize the diff panel'
-                        : 'Resize the Session panel'
-                  }
-                  width={widths.width}
-                  initial={size.initial}
-                  narrowest={size.narrowest}
-                  widest={widths.widest}
-                  onWidth={widths.setWidth}
-                />
-                <div data-focus-area="panel" style={{ width: widths.width }} className="flex min-h-0 flex-none">
+                {!wide && (
+                  <ResizeHandle
+                    label={
+                      rightPanel === 'browser'
+                        ? 'Resize the browser'
+                        : rightPanel === 'diff'
+                          ? 'Resize the diff panel'
+                          : 'Resize the Session panel'
+                    }
+                    width={widths.width}
+                    initial={size.initial}
+                    narrowest={size.narrowest}
+                    widest={widths.widest}
+                    onWidth={widths.setWidth}
+                  />
+                )}
+                <div
+                  data-focus-area="panel"
+                  style={wide ? undefined : { width: widths.width }}
+                  className={`flex min-h-0 ${wide ? 'min-w-0 flex-1' : 'flex-none'}`}
+                >
                   {rightPanel === 'browser' ? (
-                    <BrowserPanel key={id} sessionId={id} request={openRequest} onClose={() => setBrowserOpen(false)} />
+                    <BrowserPanel
+                      key={id}
+                      sessionId={id}
+                      request={openRequest}
+                      newTab={newTab}
+                      onHandled={(what) => (what === 'request' ? setOpenRequest(null) : setNewTab(null))}
+                      onClose={closePanel}
+                      onTabClosed={(url) => remember({ kind: 'tab', url })}
+                    />
                   ) : rightPanel === 'session' ? (
                     <SessionPanel
                       session={session}
@@ -533,7 +710,14 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                       }
                       branchControl={
                         repo ? (
-                          <BranchSwitcher session={session} all={sessions.data ?? []} repo={repo} opens="down" />
+                          <BranchSwitcher
+                            session={session}
+                            all={sessions.data ?? []}
+                            repo={repo}
+                            opens="down"
+                            openRequest={branchRequest}
+                            onOpened={clearBranchRequest}
+                          />
                         ) : (
                           <span className="px-2 font-mono text-sm">{branch}</span>
                         )
@@ -581,7 +765,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                       terminalsOpen={terminalsOpen}
                       onOpen={openSurface}
                       onOpenServer={(port) => openInBrowser(serverAddress(port))}
-                      onClose={() => setSessionOpen(false)}
+                      onClose={closePanel}
                     />
                   ) : (
                     <DiffPanel
@@ -590,7 +774,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                       loading={diff.isPending}
                       fetching={diff.isFetching}
                       onRefresh={() => void diff.refetch()}
-                      onClose={() => setDiffOpen(false)}
+                      onClose={closePanel}
                     />
                   )}
                 </div>
