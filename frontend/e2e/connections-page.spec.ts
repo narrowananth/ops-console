@@ -38,6 +38,10 @@ const TYPES = [
   state('clickhouse', 'installed'),
   state('firebase', 'installed'),
   state('kafka', 'none'),
+  ...['mysql', 'mariadb', 'sqlserver', 'sqlite', 'cockroachdb', 'tidb', 'oceanbase', 'pglite'].map((id) =>
+    state(id, 'installed'),
+  ),
+  ...['starrocks', 'redshift', 'databend'].map((id) => state(id, 'missing')),
 ];
 
 const event = (data: unknown) => JSON.stringify({ event: 'connection_type.install', at: NOW, data });
@@ -104,15 +108,15 @@ test('New Connection picks by Category and search, installs a missing server, an
   await page.getByRole('button', { name: 'New Connection' }).click();
   const dialog = page.getByRole('dialog', { name: 'New Connection' });
   const types = dialog.getByRole('list', { name: 'Connection types' });
-  await expect(types.getByRole('listitem')).toHaveCount(6);
+  await expect(types.getByRole('listitem')).toHaveCount(17);
 
   await dialog.getByRole('button', { name: /^Key-Value and Document/ }).click();
   await expect(types.getByRole('listitem')).toHaveText([/MongoDB.*Install/, /Redis.*Installed/]);
   await dialog.getByRole('button', { name: /^Files/ }).click();
-  await expect(dialog.getByText('No Files types yet.')).toBeVisible();
+  await expect(types.getByRole('listitem')).toHaveText([/SQLite.*Installed/]);
   await dialog.getByRole('button', { name: /^All/ }).click();
   await dialog.getByRole('searchbox', { name: 'Search types' }).fill('analytics');
-  await expect(types.getByRole('listitem')).toHaveText([/ClickHouse/]);
+  await expect(types.getByRole('listitem')).toHaveText([/ClickHouse/, /StarRocks/, /Redshift/, /Databend/]);
   await dialog.getByRole('searchbox', { name: 'Search types' }).fill('');
 
   // A missing server installs when its type is picked; Save waits for it, and a failure offers Install again.
@@ -139,9 +143,16 @@ test('New Connection picks by Category and search, installs a missing server, an
 
   // Import from URL fills the form, password included, and Save sends it.
   await dialog.getByRole('button', { name: '← Back' }).click();
-  await dialog.getByLabel('Import from URL').fill('mysql://root@localhost/app');
+  await dialog.getByLabel('Import from URL').fill('oracle://system@localhost/XE');
   await dialog.getByRole('button', { name: 'Import' }).click();
-  await expect(dialog.getByRole('alert')).toHaveText('No Connection type reads mysql:// yet.');
+  await expect(dialog.getByRole('alert')).toHaveText('No Connection type reads oracle:// yet.');
+  // A SQLite file takes no secret, so the form has no secret field.
+  await dialog.getByLabel('Import from URL').fill('sqlite:///Users/me/app.db');
+  await dialog.getByRole('button', { name: 'Import' }).click();
+  await expect(dialog.getByRole('heading', { name: 'New SQLite Connection' })).toBeVisible();
+  await expect(dialog.getByLabel('File')).toHaveValue('/Users/me/app.db');
+  await expect(dialog.locator('#connection-secret')).toHaveCount(0);
+  await dialog.getByRole('button', { name: '← Back' }).click();
   await dialog.getByLabel('Import from URL').fill('postgres://reader:p%40ss@db.example.com/orders');
   await dialog.getByRole('button', { name: 'Import' }).click();
   await expect(dialog.getByRole('heading', { name: 'New Postgres Connection' })).toBeVisible();

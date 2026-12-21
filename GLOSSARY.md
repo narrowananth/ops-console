@@ -724,17 +724,20 @@ How a Connection type's MCP Server starts, kept in the daemon beside the catalog
 Access Level, and the one read that checks it. A catalog id with no Recipe does not compile.
 
 **Secret kind**:
-What a Connection type's secret holds (a password, a whole connection string or a key file) and whether a Connection of
-the type needs one.
+What a Connection type's secret holds (a password, a whole connection string, a key file, or nothing for a type that
+signs in another way, such as a SQLite file or Redshift through an AWS profile) and whether a Connection of the type
+needs one.
 
 **Server install state**:
 Whether a Connection type's server package is on this machine: installed, missing, installing or failed, or none for a
-type with no server. The daemon looks once and keeps it in memory; picking a type whose server is missing installs it.
+type with no server. Types that start the same package, such as every engine on dbhub, share it. The daemon looks once
+and keeps it in memory; picking a type whose server is missing installs it.
 
 **Access Level**:
 What the agent may do on a Connection: none, read, or read and write. The operator sets it on the Connections page or
 by asking the agent in a Session, and the Connection's server launches with it. A type allows read only when its server
-enforces read-only at launch; the catalog says why a level is missing. None keeps the Connection out of every run; nothing asks before a write it allows. A Connection has no
+enforces read-only at launch, by refusing statements that write, by the database's own read-only mode, or both; the
+catalog says why a level is missing. None keeps the Connection out of every run; nothing asks before a write it allows. A Connection has no
 Environment or PROD label: what it reaches is up to its Access Level alone.
 
 **MCP Server**:

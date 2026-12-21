@@ -34,9 +34,9 @@ export const CATEGORY_LABELS: Record<ConnectionCategory, string> = {
 /** One field of a type's config on the form: `list` is comma separated text that saves as an array. */
 export type ConfigField = { key: string; label: string; kind: 'text' | 'number' | 'list'; placeholder?: string };
 
-/** What a type's secret holds, and whether a Connection of the type needs one. */
+/** What a type's secret holds, and whether a Connection of the type needs one; `none` when it takes no secret. */
 export type SecretKind = {
-  holds: 'password' | 'connection_string' | 'key_file';
+  holds: 'password' | 'connection_string' | 'key_file' | 'none';
   label: string;
   required: boolean;
   /** Pasted as several lines, as a key file is. */
@@ -103,6 +103,64 @@ const firstHost = (url: ParsedUrl, usual: number) => ({
 
 const withSecret = (config: Record<string, unknown>, secret: string): UrlFill =>
   secret === '' ? { config } : { config, secret };
+
+/** How a network database's driver is told to use TLS; the names follow libpq's `sslmode`. */
+export const TLS_MODES = ['disable', 'require', 'verify-full'] as const;
+export type TlsMode = (typeof TLS_MODES)[number];
+
+const NO_SECRET: SecretKind = { holds: 'none', label: 'No secret', required: false };
+const PASSWORD: SecretKind = { holds: 'password', label: 'Password', required: false };
+
+/**
+ * The fields of a SQL database reached over the network: host, port, database, user and TLS. `database` and `user` are
+ * the engine's usual ones, shown as placeholders.
+ */
+function networkFields(usual: { port: number; database: string; user: string }): ConfigField[] {
+  return [
+    { key: 'host', label: 'Host', kind: 'text', placeholder: 'db.example.com' },
+    { key: 'port', label: 'Port', kind: 'number', placeholder: String(usual.port) },
+    { key: 'database', label: 'Database', kind: 'text', placeholder: usual.database },
+    { key: 'user', label: 'User', kind: 'text', placeholder: usual.user },
+    { key: 'tls', label: 'TLS (optional)', kind: 'text', placeholder: TLS_MODES.join(', ') },
+  ];
+}
+
+const networkConfig = z.strictObject({
+  host: z.string().min(1),
+  port,
+  database: z.string().min(1),
+  user: z.string().min(1),
+  tls: z.enum(TLS_MODES).optional(),
+});
+
+/** A network database's URL as its config: the engine's usual port, database and user fill what the URL leaves out. */
+function readNetworkUrl(url: ParsedUrl, usual: { port: number; database: string; user: string }): UrlFill {
+  const tls = TLS_MODES.find((mode) => mode === (url.params.sslmode ?? url.params['ssl-mode'])?.toLowerCase());
+  return withSecret(
+    {
+      ...firstHost(url, usual.port),
+      database: url.path || usual.database,
+      user: url.user || usual.user,
+      ...(tls ? { tls } : {}),
+    },
+    url.password,
+  );
+}
+
+/** A file path the daemon can open from any folder: absolute, from the home folder (`~/`), or a Windows drive. */
+const filePath = z
+  .string()
+  .regex(/^(\/|~[\\/]|[A-Za-z]:[\\/])/, 'an absolute path, such as /Users/me/app.db or ~/app.db');
+
+/** The part of a `sqlite:` URL after the scheme: `sqlite:///abs.db`, `sqlite:/abs.db` and `sqlite://~/app.db` alike. */
+function sqlitePath(raw: string): string {
+  const body = raw.replace(/^[a-z0-9]+:/i, '').replace(/[?#].*$/, '');
+  const path = body.startsWith('//') ? body.slice(2) : body;
+  return decode(/^\/(~|[A-Za-z]:)[\\/]/.test(path) ? path.slice(1) : path);
+}
+
+/** The region of an AWS host name, such as `us-east-1` in `wg.123.us-east-1.redshift-serverless.amazonaws.com`. */
+const awsRegion = (host: string): string => /\.([a-z]{2}(?:-[a-z]+)+-\d)\.redshift/.exec(host)?.[1] ?? '';
 
 /** The Firebase products a Firebase Connection reaches. */
 export enum FirebaseService {
@@ -316,6 +374,230 @@ export const CONNECTION_CATALOG = [
     // A Kafka broker is a `java` process, so on its own port that name counts.
     local: { image: /kafka|redpanda/, ports: [9092], program: /kafka|redpanda|^java$/ },
   }),
+  entry({
+    id: 'mysql',
+    category: ConnectionCategory.Relational,
+    name: 'MySQL',
+    description: 'Relational SQL database',
+    icon: 'mysql',
+    fields: networkFields({ port: 3306, database: 'app', user: 'root' }),
+    config: networkConfig,
+    secret: PASSWORD,
+    server: { runner: 'npx', package: '@bytebase/dbhub' },
+    access: ALL_LEVELS,
+    accessNote: null,
+    url: { schemes: ['mysql'], read: (url) => readNetworkUrl(url, { port: 3306, database: '', user: 'root' }) },
+    local: { image: /mysql|percona/, ports: [3306], program: /^mysqld/ },
+    agentNote:
+      "TLS is require unless set: MySQL 8's usual sign-in needs it. Set disable only for a server without TLS.",
+  }),
+  entry({
+    id: 'mariadb',
+    category: ConnectionCategory.Relational,
+    name: 'MariaDB',
+    description: 'Relational SQL database, MySQL compatible',
+    icon: 'mariadb',
+    fields: networkFields({ port: 3306, database: 'app', user: 'root' }),
+    config: networkConfig,
+    secret: PASSWORD,
+    server: { runner: 'npx', package: '@bytebase/dbhub' },
+    access: ALL_LEVELS,
+    accessNote: null,
+    url: { schemes: ['mariadb'], read: (url) => readNetworkUrl(url, { port: 3306, database: '', user: 'root' }) },
+    local: { image: /mariadb/, ports: [3306], program: /^mariadbd/ },
+  }),
+  entry({
+    id: 'sqlserver',
+    category: ConnectionCategory.Relational,
+    name: 'SQL Server',
+    description: 'Microsoft SQL Server and Azure SQL',
+    icon: 'microsoft',
+    fields: networkFields({ port: 1433, database: 'master', user: 'sa' }),
+    config: networkConfig,
+    secret: { holds: 'password', label: 'Password', required: true },
+    server: { runner: 'npx', package: '@bytebase/dbhub' },
+    access: ALL_LEVELS,
+    accessNote: null,
+    url: {
+      schemes: ['sqlserver', 'mssql'],
+      read: (url) => readNetworkUrl(url, { port: 1433, database: 'master', user: 'sa' }),
+    },
+    local: { image: /mssql|sql-?server|azure-sql-edge/, ports: [1433], program: /^sqlservr/ },
+    agentNote: 'Azure SQL needs tls require.',
+  }),
+  entry({
+    id: 'sqlite',
+    category: ConnectionCategory.Files,
+    name: 'SQLite',
+    description: 'A database in one file',
+    icon: 'sqlite',
+    fields: [{ key: 'path', label: 'File', kind: 'text', placeholder: '/Users/me/app.db' }],
+    config: z.strictObject({ path: filePath }),
+    secret: NO_SECRET,
+    server: { runner: 'npx', package: '@bytebase/dbhub' },
+    access: ALL_LEVELS,
+    accessNote: null,
+    url: { schemes: ['sqlite', 'sqlite3'], read: (url) => ({ config: { path: sqlitePath(url.raw) } }) },
+    agentNote: 'The config is the file path, absolute or from ~/.',
+  }),
+  entry({
+    id: 'cockroachdb',
+    category: ConnectionCategory.Relational,
+    name: 'CockroachDB',
+    description: 'Distributed SQL, Postgres wire compatible',
+    icon: 'cockroachlabs',
+    fields: networkFields({ port: 26257, database: 'defaultdb', user: 'root' }),
+    config: networkConfig,
+    secret: PASSWORD,
+    server: { runner: 'npx', package: '@bytebase/dbhub' },
+    access: ALL_LEVELS,
+    accessNote: null,
+    url: {
+      schemes: ['cockroachdb', 'cockroach'],
+      read: (url) => readNetworkUrl(url, { port: 26257, database: 'defaultdb', user: 'root' }),
+    },
+    local: { image: /cockroach/, ports: [26257], program: /^cockroach/ },
+    agentNote: 'CockroachDB Cloud needs tls verify-full.',
+  }),
+  entry({
+    id: 'tidb',
+    category: ConnectionCategory.Relational,
+    name: 'TiDB',
+    description: 'Distributed SQL, MySQL wire compatible',
+    icon: 'tidb',
+    fields: networkFields({ port: 4000, database: 'test', user: 'root' }),
+    config: networkConfig,
+    secret: PASSWORD,
+    server: { runner: 'npx', package: '@bytebase/dbhub' },
+    access: ALL_LEVELS,
+    accessNote: null,
+    url: { schemes: ['tidb'], read: (url) => readNetworkUrl(url, { port: 4000, database: 'test', user: 'root' }) },
+    local: { image: /tidb|pingcap/, ports: [4000], program: /^tidb-serv/ },
+    agentNote:
+      'At read, each statement runs in a transaction that is rolled back, and statements that change data or schema are refused before they run; TiDB commits DDL at once, so that refusal is what keeps it out. TiDB Cloud needs tls require.',
+  }),
+  entry({
+    id: 'oceanbase',
+    category: ConnectionCategory.Relational,
+    name: 'OceanBase',
+    description: 'Distributed SQL, MySQL mode',
+    icon: 'oceanbase',
+    fields: networkFields({ port: 2881, database: 'test', user: 'root@test' }),
+    config: networkConfig,
+    secret: PASSWORD,
+    server: { runner: 'npx', package: '@bytebase/dbhub' },
+    access: ALL_LEVELS,
+    accessNote: null,
+    url: {
+      schemes: ['oceanbase'],
+      read: (url) => readNetworkUrl(url, { port: 2881, database: 'test', user: 'root@test' }),
+    },
+    local: { image: /oceanbase/, ports: [2881], program: /^observer/ },
+    agentNote: 'The user carries the tenant, such as root@test. MySQL mode only.',
+  }),
+  entry({
+    id: 'starrocks',
+    category: ConnectionCategory.Analytics,
+    name: 'StarRocks',
+    description: 'Analytics database, MySQL wire compatible',
+    icon: 'starrocks',
+    fields: [
+      { key: 'host', label: 'Host', kind: 'text', placeholder: 'fe.example.com' },
+      { key: 'port', label: 'Query port', kind: 'number', placeholder: '9030' },
+      { key: 'database', label: 'Database (optional)', kind: 'text' },
+      { key: 'user', label: 'User', kind: 'text', placeholder: 'root' },
+    ],
+    config: z.strictObject({ host: z.string().min(1), port, database: z.string().optional(), user: z.string().min(1) }),
+    secret: PASSWORD,
+    server: { runner: 'uvx', package: 'mcp-server-starrocks' },
+    access: NO_READ_ONLY,
+    accessNote:
+      'mcp-server-starrocks has no read-only mode and StarRocks has no read-only transaction, so the agent gets read and write or nothing.',
+    url: {
+      schemes: ['starrocks'],
+      read: (url) =>
+        withSecret(
+          { ...firstHost(url, 9030), ...(url.path ? { database: url.path } : {}), user: url.user || 'root' },
+          url.password,
+        ),
+    },
+    // The frontend is a `java` process; on the query port that name counts.
+    local: { image: /starrocks/, ports: [9030], program: /starrocks|^java$/ },
+    agentNote: 'The port is the frontend query port.',
+  }),
+  entry({
+    id: 'redshift',
+    category: ConnectionCategory.Analytics,
+    name: 'Redshift',
+    description: 'Amazon Redshift clusters and Serverless workgroups',
+    icon: 'aws',
+    fields: [
+      { key: 'region', label: 'Region', kind: 'text', placeholder: 'us-east-1' },
+      { key: 'cluster', label: 'Cluster or workgroup', kind: 'text', placeholder: 'analytics' },
+      { key: 'database', label: 'Database', kind: 'text', placeholder: 'dev' },
+      { key: 'profile', label: 'AWS profile (optional)', kind: 'text', placeholder: 'default' },
+    ],
+    config: z.strictObject({
+      region: z.string().min(1),
+      cluster: z.string().min(1),
+      database: z.string().min(1),
+      profile: z.string().optional(),
+    }),
+    secret: NO_SECRET,
+    server: { runner: 'uvx', package: 'awslabs.redshift-mcp-server' },
+    access: ALL_LEVELS,
+    accessNote: null,
+    url: {
+      schemes: ['redshift'],
+      // `my-cluster.abc123.us-east-1.redshift.amazonaws.com` or `wg.123456789012.us-east-1.redshift-serverless...`.
+      read: (url) => {
+        const host = url.hosts[0]?.host ?? '';
+        return { config: { region: awsRegion(host), cluster: host.split('.')[0] ?? '', database: url.path || 'dev' } };
+      },
+    },
+    agentNote:
+      'It signs in with the AWS profile (or the default AWS credentials) and the Redshift Data API, so there is no secret; its tools take the cluster and database on each call. At write, each statement that could change data asks the operator to confirm it first.',
+  }),
+  entry({
+    id: 'pglite',
+    category: ConnectionCategory.Relational,
+    name: 'PGlite',
+    description: 'Postgres in WASM, served over pglite-socket',
+    icon: 'postgresql',
+    fields: networkFields({ port: 5432, database: 'postgres', user: 'postgres' }),
+    config: networkConfig,
+    secret: PASSWORD,
+    server: { runner: 'npx', package: '@bytebase/dbhub' },
+    access: ALL_LEVELS,
+    accessNote: null,
+    url: {
+      schemes: ['pglite'],
+      read: (url) => readNetworkUrl(url, { port: 5432, database: 'postgres', user: 'postgres' }),
+    },
+    local: { image: /pglite/, ports: [5432], program: /pglite/ },
+    agentNote:
+      'PGlite runs inside an app; the agent reaches one that serves it with pglite-socket (npx @electric-sql/pglite-socket --db=<folder>), which takes one connection at a time.',
+  }),
+  entry({
+    id: 'databend',
+    category: ConnectionCategory.Analytics,
+    name: 'Databend',
+    description: 'Cloud data warehouse',
+    icon: 'databend',
+    fields: networkFields({ port: 8000, database: 'default', user: 'root' }),
+    config: networkConfig,
+    secret: PASSWORD,
+    server: { runner: 'uvx', package: 'mcp-databend' },
+    access: NO_READ_ONLY,
+    accessNote:
+      "mcp-databend's safe mode still lets the agent create its own sandbox tables, users and warehouses, so it is not read-only; the agent gets read and write or nothing.",
+    url: {
+      schemes: ['databend'],
+      read: (url) => readNetworkUrl(url, { port: 8000, database: 'default', user: 'root' }),
+    },
+    local: { image: /databend/, ports: [8000], program: /^databend-q/ },
+    agentNote: 'The port is the HTTP handler (8000); Databend Cloud needs tls require.',
+  }),
 ] as const;
 
 /** A Connection type: the id of one catalog entry. */
@@ -411,7 +693,8 @@ export type UrlImport = ({ type: ConnectionType } & UrlFill) | { error: string }
 
 /** Reads a pasted connection URL with the catalog entry whose schemes take it. */
 export function importConnectionUrl(text: string): UrlImport {
-  const url = splitConnectionUrl(text);
+  // `sqlite:/path/app.db` has no `//`, which every other connection URL has.
+  const url = splitConnectionUrl(text.trim().replace(/^(sqlite3?):(?!\/\/)/i, '$1://'));
   if (!url) return { error: 'That is not a connection URL, such as postgres://user@host:5432/db.' };
   const reader = CONNECTION_CATALOG.find((one) => one.url?.schemes.includes(url.scheme));
   if (!reader?.url) return { error: `No Connection type reads ${url.scheme}:// yet.` };

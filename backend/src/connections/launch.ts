@@ -31,6 +31,45 @@ type Recipe = {
 
 const str = (config: Record<string, unknown>, key: string): string => String(config[key] ?? '');
 
+/** `user:password`, each encoded for a URL. */
+const login = (config: Record<string, unknown>, secret: string | null): string =>
+  `${encodeURIComponent(str(config, 'user'))}:${encodeURIComponent(secret ?? '')}`;
+
+/**
+ * A dbhub DSN for a database on the network. dbhub reads `sslmode` for every scheme; `fallback` is the mode a
+ * Connection with no TLS set gets, and without one the driver's own default holds.
+ */
+function networkDsn(
+  scheme: 'postgres' | 'mysql' | 'mariadb' | 'sqlserver',
+  config: Record<string, unknown>,
+  secret: string | null,
+  fallback?: string,
+): string {
+  const tls = str(config, 'tls') || fallback;
+  return `${scheme}://${login(config, secret)}@${str(config, 'host')}:${str(config, 'port')}/${encodeURIComponent(str(config, 'database'))}${tls ? `?sslmode=${tls}` : ''}`;
+}
+
+/**
+ * A Recipe that starts dbhub on the DSN. dbhub dropped its `--readonly` flag; read-only lives in a TOML file, which
+ * fills its DSN from the env: dbhub then refuses any statement that is not a read and, where the database has one, runs
+ * the rest in its read-only mode.
+ */
+function dbhub(dsn: (config: Record<string, unknown>, secret: string | null) => string): Recipe {
+  return {
+    ping: { tool: 'execute_sql', args: { sql: 'select 1' } },
+    build({ config, secret, access, launchDir }) {
+      const readOnly =
+        access === AccessLevel.Write
+          ? ''
+          : ` ${joinCommand(['--config', path.join(launchDir, 'dbhub-readonly.toml')])}`;
+      return {
+        target: `npx -y @bytebase/dbhub@latest --transport stdio${readOnly}`,
+        env: { DSN: dsn(config, secret) },
+      };
+    },
+  };
+}
+
 /**
  * A Firebase Connection's secret: a service-account key, as its JSON or that JSON in base64 (as an `.env` keeps it).
  * Null when it is neither, or lacks the project, client email or private key.
@@ -123,16 +162,62 @@ export const FIREBASE_READS: ReadonlySet<string> = new Set(Object.values(FIREBAS
  * Access Levels. Kafka has no server yet: null, so it can be saved with Access Level `none` and cannot be registered.
  */
 const RECIPES: Record<ConnectionType, Recipe | null> = {
-  postgres: {
-    ping: { tool: 'execute_sql', args: { sql: 'select 1' } },
-    // dbhub dropped its `--readonly` flag; read-only now lives in a TOML file, which fills its DSN from the env.
-    build({ config, secret, access, launchDir }) {
-      const dsn = `postgres://${encodeURIComponent(str(config, 'user'))}:${encodeURIComponent(secret ?? '')}@${str(config, 'host')}:${str(config, 'port')}/${encodeURIComponent(str(config, 'database'))}?sslmode=disable`;
-      const readOnly =
-        access === AccessLevel.Write
-          ? ''
-          : ` ${joinCommand(['--config', path.join(launchDir, 'dbhub-readonly.toml')])}`;
-      return { target: `npx -y @bytebase/dbhub@latest --transport stdio${readOnly}`, env: { DSN: dsn } };
+  postgres: dbhub((config, secret) => networkDsn('postgres', config, secret, 'disable')),
+  // MySQL 8 signs in with caching_sha2_password, which over plain TCP needs a key dbhub will not fetch; TLS avoids it.
+  mysql: dbhub((config, secret) => networkDsn('mysql', config, secret, 'require')),
+  mariadb: dbhub((config, secret) => networkDsn('mariadb', config, secret)),
+  sqlserver: dbhub((config, secret) => networkDsn('sqlserver', config, secret)),
+  // dbhub opens the file read-only and sets `PRAGMA query_only` at read.
+  sqlite: dbhub((config) => `sqlite://${str(config, 'path').replace(/%/g, '%25').replace(/\?/g, '%3F')}`),
+  cockroachdb: dbhub((config, secret) => networkDsn('postgres', config, secret, 'disable')),
+  // dbhub finds TiDB by its version and rolls back each read-only statement, as TiDB refuses a read-only transaction.
+  tidb: dbhub((config, secret) => networkDsn('mysql', config, secret)),
+  oceanbase: dbhub((config, secret) => networkDsn('mysql', config, secret)),
+  pglite: dbhub((config, secret) => networkDsn('postgres', config, secret, 'disable')),
+  starrocks: {
+    ping: { tool: 'read_query', args: { query: 'select 1' } },
+    // It asks for fastmcp>=2.14 but imports a module fastmcp 3 removed, so the 2.x line is pinned.
+    build({ config, secret }) {
+      return {
+        target: 'uvx --from mcp-server-starrocks@latest --with fastmcp~=2.14 mcp-server-starrocks',
+        env: {
+          STARROCKS_HOST: str(config, 'host'),
+          STARROCKS_PORT: str(config, 'port'),
+          STARROCKS_USER: str(config, 'user'),
+          ...(config.database ? { STARROCKS_DB: str(config, 'database') } : {}),
+          ...(secret ? { STARROCKS_PASSWORD: secret } : {}),
+        },
+      };
+    },
+  },
+  redshift: {
+    ping: { tool: 'list_clusters', args: {} },
+    // Read-only is the server's default: it screens each statement and runs it in `BEGIN READ ONLY` then `ROLLBACK`.
+    build({ config, access }) {
+      return {
+        target: 'uvx --from awslabs.redshift-mcp-server@latest awslabs.redshift-mcp-server',
+        env: {
+          AWS_REGION: str(config, 'region'),
+          ...(config.profile ? { AWS_PROFILE: str(config, 'profile') } : {}),
+          ACCESS_MODE: access === AccessLevel.Write ? 'read-write' : 'read-only',
+          FASTMCP_LOG_LEVEL: 'ERROR',
+        },
+      };
+    },
+  },
+  databend: {
+    ping: { tool: 'show_databases', args: {} },
+    // Safe mode still writes to the agent's own sandbox objects, so the type allows write alone, and that turns it off.
+    build({ config, secret }) {
+      const tls = str(config, 'tls');
+      const query = tls === '' || tls === 'disable' ? '?sslmode=disable' : '';
+      return {
+        target: 'uvx --from mcp-databend@latest mcp-databend',
+        env: {
+          DATABEND_DSN: `databend://${login(config, secret)}@${str(config, 'host')}:${str(config, 'port')}/${encodeURIComponent(str(config, 'database'))}${query}`,
+          DATABEND_MCP_SAFE_MODE: 'false',
+        },
+      };
     },
   },
   mongodb: {

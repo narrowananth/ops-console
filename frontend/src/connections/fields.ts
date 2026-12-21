@@ -37,7 +37,14 @@ export function toDrafts(config: Record<string, unknown>): Record<string, string
 
 /** Where a Connection points, as far as its config says. */
 export function addressOf(config: Record<string, unknown>): string {
-  const host = config.host ?? config.project_id ?? config.bootstrap_servers ?? config.database ?? '';
+  const host =
+    config.host ??
+    config.path ??
+    config.cluster ??
+    config.project_id ??
+    config.bootstrap_servers ??
+    config.database ??
+    '';
   const port = config.port ?? config.http_port;
   return String(host) + (port ? `:${String(port)}` : '');
 }

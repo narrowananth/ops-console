@@ -35,8 +35,8 @@ URL.
    (kafka) allows `none` only. A save or edit with an Access Level the type does not allow is refused with the type's
    own reason, such as "redis-mcp-server has no read-only mode".
 4. The Categories are Relational, Files, Cloud, Analytics, Key-Value and Document, and Other. Postgres is Relational,
-   ClickHouse Analytics, Firebase Cloud, MongoDB and Redis Key-Value and Document, Kafka Other. Files is empty until a
-   later pull request adds SQLite or DuckDB.
+   ClickHouse Analytics, Firebase Cloud, MongoDB and Redis Key-Value and Document, Kafka Other.
+   [sql-wire-databases](sql-wire-databases.md) adds the SQL engines, with SQLite in Files.
 
 ### Setup tools read the catalog
 
@@ -54,7 +54,8 @@ URL.
    memory.
 9. `POST /connection-types/:id/install` installs the type's server package and answers at once with `installing`. An
    npm package installs into the console's own package folder, where the Connection check and every run start it from.
-   A uv package is fetched into uv's cache. A second install of the same type while one runs joins it.
+   A uv package is fetched into uv's cache. A second install of the same package while one runs joins it, from this type or another that
+   starts the package.
 10. While it installs, `connection_type.install` events carry the state and the last lines the installer printed. It
     ends `installed`, or `failed` with the reason; a failed one can be installed again.
 11. A missing `npm` or `uv` fails the install with what to install, such as "uv is not installed: brew install uv".
@@ -66,8 +67,7 @@ URL.
     password; `mongodb://` and `mongodb+srv://` keep the whole URL as the secret and the path as the database; `redis://`
     and `rediss://` give host, port, the database index and the password; `clickhouse://` gives host, HTTP port,
     database, user and password; `kafka://` gives the bootstrap servers. A missing port takes the type's usual one.
-14. A scheme no catalog entry reads, such as `mysql://` before a later pull request adds MySQL, says so and fills
-    nothing. Text that is not a URL says that.
+14. A scheme no catalog entry reads, such as `oracle://`, says so and fills nothing. Text that is not a URL says that.
 
 ### The Connections page
 
@@ -95,7 +95,8 @@ URL.
   hand reads `installed` until the next start.
 - **No progress percentage**: npm and uv print no reliable progress, so the progress is the installer's last lines and
   the elapsed time.
-- **One install per type at a time**: a second request joins the running one.
+- **One install per package at a time**: a second request, for the same type or another that starts the same package,
+  joins the running one, and every type on the package shows its state.
 - **The page and the agent both manage Connections**: the Setup tools stay in every Session but a PR Session.
 
 ## Not required
