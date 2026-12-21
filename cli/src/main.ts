@@ -15,8 +15,8 @@ import {
   maintenanceSchema,
   managedNightlyDeniedMessage,
   ReleaseChannel,
-  type Runtime,
   RemoteAccessMode,
+  type Runtime,
   remoteAccessSchema,
   rolledBackMessage,
   schemaRefused,
@@ -320,11 +320,6 @@ async function askYesNo(question: string, yes: boolean): Promise<boolean> {
   } finally {
     prompt.close();
   }
-}
-
-function installedVersion(): string {
-  const file = path.join(VERSION_ROOT, 'VERSION');
-  return existsSync(file) ? readFileSync(file, 'utf8').trim() : 'dev';
 }
 
 const SERVICE_USAGE = 'Usage: ops-console service install|status|restart|uninstall|protect [--undo] [--yes]';

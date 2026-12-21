@@ -138,7 +138,7 @@ function IdentityPart({ account, settings }: { account: ClaudeAccount; settings:
           onChange={(event) => setName(event.target.value)}
         />
       </div>
-      <div role="group" aria-label="Accent colour" className="flex flex-wrap items-center gap-1.5">
+      <fieldset aria-label="Accent colour" className="m-0 flex flex-wrap items-center gap-1.5 border-0 p-0">
         {ACCENT_SWATCHES.map((swatch) => (
           <button
             key={swatch}
@@ -159,7 +159,7 @@ function IdentityPart({ account, settings }: { account: ClaudeAccount; settings:
           value={color}
           onChange={(event) => setColor(event.target.value)}
         />
-      </div>
+      </fieldset>
       <div className="flex gap-2">
         <Button
           variant="primary"

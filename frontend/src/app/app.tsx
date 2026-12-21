@@ -11,8 +11,8 @@ import { useRemoteAccess } from '../lib/remote-queries';
 import { forgetToken, machineName, remoteOrigin, sessionToken } from '../lib/session';
 import { WaitingForApproval } from '../remote/device-approval';
 import { PairPage } from '../remote/pair-page';
-import { CrashBoundary } from './crash-screen';
 import { useDiffColors } from '../workspace/diff-settings';
+import { CrashBoundary } from './crash-screen';
 import { Shell } from './shell';
 import { type Theme, useUi } from './ui-store';
 

@@ -181,7 +181,12 @@ function toolbox(spec: {
       const write = access === AccessLevel.Write;
       const allowlist: Record<string, string> = write
         ? {}
-        : { [`${FILE_PREFIX}allowlist.yaml`]: `tools:\n${spec.readTools(config).map((tool) => `  - ${tool}\n`).join('')}` };
+        : {
+            [`${FILE_PREFIX}allowlist.yaml`]: `tools:\n${spec
+              .readTools(config)
+              .map((tool) => `  - ${tool}\n`)
+              .join('')}`,
+          };
       return {
         target: `${TOOLBOX} --prebuilt ${spec.prebuilt(config)}${write ? '' : ` --allowlist-file ${FILES_DIR}/allowlist.yaml`}`,
         env: { ...spec.env(config, write), ...googleKey(secret), ...allowlist },

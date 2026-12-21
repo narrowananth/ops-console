@@ -29,7 +29,7 @@ import { ComposerSettings } from './composer-settings';
 import { type ComposerNote, StashBadge, StashMenu, useComposerStash } from './composer-stash';
 import { sessionDraftKey } from './links';
 import { CHIP_CLASS, describeMention } from './mentions';
-import { MessageBox, type MessageDraft, outgoing } from './message-box';
+import { listedAsSaved, MessageBox, type MessageDraft, outgoing } from './message-box';
 import type { MessageEditorHandle } from './message-editor';
 import { draftPicksKey, useElementPicks } from './picked-elements';
 import { type RecallPosition, recallEntries, stepRecall } from './prompt-recall';

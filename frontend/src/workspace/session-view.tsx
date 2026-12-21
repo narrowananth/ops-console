@@ -57,8 +57,8 @@ import { BranchSwitcher } from './branch-switcher';
 import { CommitDialog } from './commit-dialog';
 import type { ComposerCommand } from './composer-menus';
 import { ConversationMap, ScrollToEnd, useFollowLatest } from './conversation';
-import { PROACTIVE_FILES, PROACTIVE_LINES, proactiveDiffs } from './diff-settings';
 import { DeleteSessionDialog } from './delete-session-dialog';
+import { PROACTIVE_FILES, PROACTIVE_LINES, proactiveDiffs } from './diff-settings';
 import { closeEdit, EditPrompt, openEdit, useEditOpen } from './edit-prompt';
 import { FindBar } from './find-bar';
 import { alertPath, pullRequestPath, sessionPath } from './links';
@@ -877,12 +877,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                       onClose={closePanel}
                     />
                   ) : (
-                    <DiffPanel
-                      key={id}
-                      session={session}
-                      repos={repos.data?.data ?? []}
-                      onClose={closePanel}
-                    />
+                    <DiffPanel key={id} session={session} repos={repos.data?.data ?? []} onClose={closePanel} />
                   )}
                 </div>
               </>

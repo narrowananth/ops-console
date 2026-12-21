@@ -106,9 +106,9 @@ export class RemoteAccess {
     if (row) this.stored = storedSchema.parse(JSON.parse(row.value));
     // `service.env` decides between this machine only and the network at each start; Tailscale is neither.
     if (this.lan === true && this.stored.mode !== RemoteAccessMode.Lan) {
-      this.save({ mode: RemoteAccessMode.Lan, port: this.stored.port });
+      this.save({ ...this.stored, mode: RemoteAccessMode.Lan });
     } else if (this.lan === false && this.stored.mode === RemoteAccessMode.Lan) {
-      this.save({ mode: RemoteAccessMode.Off, port: this.stored.port });
+      this.save({ ...this.stored, mode: RemoteAccessMode.Off });
     }
     if (this.stored.mode === RemoteAccessMode.Off) return;
     try {
@@ -221,17 +221,6 @@ export class RemoteAccess {
     this.actions.finish(id, ActionOutcome.Ok);
     this.announce();
     return this.view(null);
-  }
-
-  private save(next: Stored): void {
-    this.stored = next;
-    this.store.write((tx) =>
-      tx
-        .insert(settings)
-        .values({ key: SETTING_KEY, value: JSON.stringify(next) })
-        .onConflictDoUpdate({ target: settings.key, set: { value: JSON.stringify(next), updatedAt: nowIso } })
-        .run(),
-    );
   }
 
   /**
