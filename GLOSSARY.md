@@ -644,7 +644,7 @@ The git worktree a Session in a Repo works in, under the data folder, made from 
 branch fetched from origin. Sessions on different branches work at once, and the operator's own folder is never checked
 out. A Session on the default branch, or on a branch the operator's own folder holds, starts on a detached HEAD and keeps
 the branch's name. The console fetches the default branch before each run and pushes the branch for a Pull request
-opening.
+opening. Storage cleanup may remove it while the Session stays; the next run, process, Commit or Push makes it again.
 _Avoid_: checkout, working copy
 
 **Session diff**:
@@ -829,6 +829,42 @@ reclaimable, and holds and pauses runs while it rebuilds. `ops-console doctor` s
 **Doctor**:
 `ops-console doctor`, which checks the Service manager, the data folder, the database, the free disk and the daemon's
 port, and offers repairs.
+
+**Service environment**:
+`service.env` in the data folder: `KEY=VALUE` lines the daemon adds to its environment at each start. It cannot set
+`PATH` or the console's own variables, and it survives updates and `uninstall`.
+_Avoid_: env file, dotenv
+
+**Memory protection**:
+The systemd drop-ins `ops-console service protect` writes on Linux so the OOM killer ends agents, MCP servers and
+terminals before the daemon. The daemon raises what it starts to `oom_score_adj` 300.
+
+**Background activity**:
+The profile (Balanced, Performance, Battery saver, or Custom after Advanced changes) that sets how often the daemon
+fetches Repos open in a browser and checks agent providers, and whether it pauses them while the machine is locked, in
+Low Power Mode or on battery.
+_Avoid_: power mode, energy profile
+
+**Visibility lease**:
+A browser tab's claim, renewed every 75 seconds while it is visible, that it shows some Repos. The background Git fetch
+fetches only Repos under a live lease.
+
+**Trace file**:
+`traces/daemon.trace.ndjson` in the data folder and its rotated copies: every Trace span, one per line, which
+`ops-console trace summary` reads.
+
+**Storage cleanup**:
+The daemon's sweep, at start, hourly, on a settings change and on Delete now, that removes Session worktrees and folders
+of Sessions without a Repo by the Worktree cleanup rules, and rotated logs by Logs retention. It never deletes a branch.
+_Avoid_: garbage collection, prune
+
+**Worktree cleanup rules**:
+Inactive, Settled, Merged, Unchanged and Delete worktrees with deleted Sessions, with the Keep worktrees with local
+changes mode. Set in Settings › Worktrees; each Repo inherits them, turns them off or sets its own.
+
+**Orphan worktree**:
+A folder among the data folder's Session worktrees, or Sessions without a Repo, that no Session names. Delete now lists
+it and never removes it.
 
 **Start-up queue**:
 The background work the daemon holds back while it boots, such as the first MCP Probe, the usage poll and the Scans a stopped

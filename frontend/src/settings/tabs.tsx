@@ -11,6 +11,7 @@ export type SettingsTab =
   | 'general'
   | 'sessions'
   | 'archive'
+  | 'worktrees'
   | 'keybindings'
   | 'remote'
   | 'diagnostics';
@@ -124,6 +125,20 @@ export const TABS: { id: SettingsTab; group: string; label: string; sub: string;
       <>
         <rect x="3" y="4" width="18" height="5" rx="1" />
         <path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4" />
+      </>,
+    ),
+  },
+  {
+    id: 'worktrees',
+    group: 'Console',
+    label: 'Worktrees',
+    sub: 'cleanup of Session worktrees',
+    icon: icon(
+      <>
+        <circle cx="6" cy="5" r="2" />
+        <circle cx="6" cy="19" r="2" />
+        <circle cx="18" cy="9" r="2" />
+        <path d="M6 7v10M18 11c0 4-6 3-12 6" />
       </>,
     ),
   },

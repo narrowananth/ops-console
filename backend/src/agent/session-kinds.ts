@@ -1,6 +1,9 @@
 import type { Session, SessionKind } from '@ops-console/shared';
 import type { SessionRow } from './sessions.service';
 
+/** What `DELETE /sessions/:id?worktree=` asked for. */
+export type RemoveOptions = { worktree?: 'remove' | 'keep' };
+
 export type SessionKindHandler = {
   /** Where the agent runs for this Session. */
   workingDir: (session: SessionRow) => string;
@@ -12,8 +15,11 @@ export type SessionKindHandler = {
    * Never rejects.
    */
   refresh?: (session: SessionRow) => Promise<void>;
-  /** Runs after the Session is deleted, to take away what it kept. Its errors are ignored. */
-  removed?: (session: SessionRow) => Promise<void>;
+  /**
+   * Runs after the Session is deleted, to take away what it kept. `worktree` is the operator's answer to whether the
+   * worktree goes too; undefined when nobody asked. Its errors are ignored.
+   */
+  removed?: (session: SessionRow, options: RemoveOptions) => Promise<void>;
   /** `pr_review` Sessions take no messages from the operator. */
   acceptsMessages: boolean;
   /** `POST /sessions` for this kind. A kind without it is made by the backend only. */

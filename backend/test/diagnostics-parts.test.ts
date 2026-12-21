@@ -1,3 +1,5 @@
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { OtlpSignal, ProcessKind } from '@ops-console/shared';
 import { describe, expect, it } from 'vitest';
 import { otlpEnvironment, parseHeaders, redactUrl, resolveEndpoint } from '../src/diagnostics/otlp-config';
@@ -8,9 +10,10 @@ import {
   procStatCpuMs,
   psDuration,
 } from '../src/diagnostics/process-readings';
-import { formatElapsed, kindOf, ResourceMonitor } from '../src/diagnostics/resource-monitor';
+import { formatElapsed, kindOf, procOomRaise, ResourceMonitor } from '../src/diagnostics/resource-monitor';
 import { type Span, SpanKind, summarize } from '../src/diagnostics/trace-spans';
 import { SessionProcessPids } from '../src/processes/session-process-pids';
+import { tempDir } from './helpers';
 
 describe('process readings', () => {
   it('reads ps durations as macOS and Linux print them', () => {
@@ -107,6 +110,77 @@ describe('process kinds', () => {
   });
 });
 
+describe('OOM score of agents', () => {
+  it('raises each process under the daemon to 300 once, never the daemon and never one already higher', async () => {
+    const proc = await tempDir();
+    const score = async (pid: number, value?: string) => {
+      const file = path.join(proc, String(pid), 'oom_score_adj');
+      if (value === undefined) return (await readFile(file, 'utf8')).trim();
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, value);
+      return value;
+    };
+    await score(10, '-900');
+    await score(20, '0');
+    await score(30, '500');
+    const table = [
+      {
+        pid: 10,
+        ppid: 1,
+        startTimeMs: 1000,
+        name: 'node',
+        status: 'S',
+        cpuTimeMs: 0,
+        rssBytes: 1,
+        cpuPercent: 0,
+        command: 'node',
+      },
+      {
+        pid: 20,
+        ppid: 10,
+        startTimeMs: 2000,
+        name: 'claude',
+        status: 'S',
+        cpuTimeMs: 0,
+        rssBytes: 1,
+        cpuPercent: 0,
+        command: 'claude',
+      },
+      {
+        pid: 30,
+        ppid: 10,
+        startTimeMs: 2000,
+        name: 'zsh',
+        status: 'S',
+        cpuTimeMs: 0,
+        rssBytes: 1,
+        cpuPercent: 0,
+        command: 'zsh',
+      },
+    ];
+    const raise = procOomRaise(proc);
+    const raised: number[] = [];
+    const monitor = new ResourceMonitor(
+      new SessionProcessPids(),
+      { read: async () => table, commandLines: async () => [] },
+      10,
+      5000,
+      async (pid) => {
+        raised.push(pid);
+        await raise(pid);
+      },
+    );
+    await monitor.sample(10_000);
+    await monitor.sample(15_000);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(raised.sort()).toEqual([20, 30]);
+    expect(await score(10)).toBe('-900');
+    expect(await score(20)).toBe('300');
+    expect(await score(30)).toBe('500');
+  });
+});
+
 describe('resource monitor', () => {
   const reading = (over: Partial<ProcessReading>): ProcessReading => ({
     pid: 1,
@@ -140,6 +214,7 @@ describe('resource monitor', () => {
       },
       10,
       5000,
+      null,
     );
     table = [
       reading({ pid: 10, ppid: 1, cpuTimeMs: 0, startTimeMs: 10_000 }),

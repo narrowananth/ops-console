@@ -29,6 +29,8 @@ export type DoctorHost = {
   out(line: string): void;
   /** Asks yes or no in a terminal; null when there is none. */
   ask: ((question: string, yes: boolean) => Promise<boolean>) | null;
+  /** Names in `service.env` the daemon leaves out: ones the console sets itself, or not variable names. */
+  serviceEnvIgnored?: string[];
   /** How long a stopped daemon gets to let go of `daemon.lock`. */
   lockWaitMs?: number;
 };
@@ -119,6 +121,14 @@ async function portCheck(host: DoctorHost, running: Runtime | null): Promise<Che
   };
 }
 
+function envCheck(ignored: string[]): Check {
+  return {
+    name: 'Env',
+    state: 'warn',
+    text: `service.env ignores ${ignored.join(', ')}: the console sets these itself, or they are not variable names`,
+  };
+}
+
 /** The live pid in `daemon.lock`, or null once no daemon holds the data folder. */
 async function lockHolder(dataDir: string): Promise<number | null> {
   const pid = Number.parseInt(await readFile(path.join(dataDir, 'daemon.lock'), 'utf8').catch(() => ''), 10);
@@ -193,6 +203,7 @@ export async function runDoctor(host: DoctorHost, flags: { dryRun: boolean; fix:
     databaseCheck(report, file),
     disk.check,
     await portCheck(host, running),
+    ...(host.serviceEnvIgnored?.length ? [envCheck(host.serviceEnvIgnored)] : []),
   ];
   for (const check of checks) host.out(`${check.name.padEnd(10)} ${check.state.padEnd(5)}  ${check.text}`);
 

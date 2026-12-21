@@ -4,6 +4,8 @@ import { Section } from '../app/page';
 import { Button, Spinner } from '../components/ui/button';
 import { Toggle } from '../components/ui/toggle';
 import { useMaintenance, useReclaim, useSetKeepAwake } from '../lib/maintenance-queries';
+import { BackgroundActivityRows } from './background-activity';
+import { StorageCleanupRows } from './storage-cleanup';
 
 function Row({ title, text, children }: { title: string; text: ReactNode; children?: ReactNode }) {
   return (
@@ -33,8 +35,8 @@ function lastReclaim(last: Maintenance['database']['last']): string | null {
 }
 
 /**
- * Settings › General › Maintenance: Keep awake while agents work, and Reclaim database space once 1 GiB is free inside
- * the file. Reclaim pauses the runs going and plays them again after.
+ * Settings › General › Maintenance: Background activity, Keep awake while agents work, Reclaim database space once 1 GiB
+ * is free inside the file (it pauses the runs going and plays them again after), log retention and Delete now.
  */
 export function MaintenanceSection() {
   const maintenance = useMaintenance();
@@ -46,13 +48,17 @@ export function MaintenanceSection() {
   const last = database ? lastReclaim(database.last) : null;
   return (
     <div id="maintenance" className="mb-8 scroll-mt-6">
-      <Section title="Maintenance" sub="Keeping the machine awake, and the console's database file.">
+      <Section
+        title="Maintenance"
+        sub="Background activity, keeping the machine awake, the console's database file, and cleaning up worktrees and logs."
+      >
         {maintenance.isError && (
           <p role="alert" className="m-0 px-5 py-2 text-xs text-warn">
             Could not read maintenance: {maintenance.error.message}
           </p>
         )}
         <div className="divide-y divide-line">
+          <BackgroundActivityRows />
           <Row title="Keep awake while agents work" text={keepAwakeText(data?.keep_awake)}>
             <Toggle
               label="Keep awake while agents work"
@@ -93,6 +99,7 @@ export function MaintenanceSection() {
               </Button>
             )}
           </Row>
+          <StorageCleanupRows />
         </div>
       </Section>
     </div>

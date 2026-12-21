@@ -205,7 +205,24 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
 
   onApplicationBootstrap(): void {
     this.startup.add('first usage read', () => this.pollUsage(true));
-    this.usageTimer = setInterval(() => void this.pollUsage(true), USAGE_POLL_MS);
+    this.armUsagePolls();
+  }
+
+  /** How often the scheduled usage and sign-in reads run, and whether one is skipped: Background activity's to set. */
+  private usagePolling: { everyMs: number; paused: () => boolean } = { everyMs: USAGE_POLL_MS, paused: () => false };
+
+  /** Sets the provider check interval and the pause; the next scheduled read waits the new interval. */
+  setUsagePolling(everyMs: number, paused: () => boolean): void {
+    const changed = everyMs !== this.usagePolling.everyMs;
+    this.usagePolling = { everyMs, paused };
+    if (changed && this.usageTimer !== undefined) this.armUsagePolls();
+  }
+
+  private armUsagePolls(): void {
+    clearInterval(this.usageTimer);
+    this.usageTimer = setInterval(() => {
+      if (!this.usagePolling.paused()) void this.pollUsage(true);
+    }, this.usagePolling.everyMs);
     this.usageTimer.unref();
   }
 

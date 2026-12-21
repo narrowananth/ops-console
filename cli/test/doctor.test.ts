@@ -189,4 +189,11 @@ describe('ops-console doctor', () => {
     expect(out).toMatch(/^Data +warn +.*does not exist yet; ops-console start makes it$/m);
     expect(out).toMatch(/^Database +warn +/m);
   });
+
+  it('warns about names service.env cannot set', async () => {
+    const dir = await dataFolder();
+    const { code, out } = await doctor(dir, {}, { serviceEnvIgnored: ['PATH'] });
+    expect(code).toBe(0);
+    expect(out).toMatch(/^Env +warn +service\.env ignores PATH: /m);
+  });
 });

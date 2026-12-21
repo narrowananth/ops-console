@@ -76,7 +76,7 @@ export class ReposController {
   @Patch(':id')
   async rename(@Param() params: unknown, @Body() body: unknown): Promise<{ data: Repo }> {
     const { id } = parseInput(idParams, params, 'params');
-    return { data: await this.repos.rename(id, parseInput(renameRepoSchema, body, 'body').name) };
+    return { data: await this.repos.update(id, parseInput(renameRepoSchema, body, 'body')) };
   }
 
   @Delete(':id')

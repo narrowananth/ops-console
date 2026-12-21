@@ -93,6 +93,10 @@ export function useLiveEvents(): void {
       }
       if (event.event === 'keybindings.changed') refetch(queryKeys.keybindings);
       if (event.event === 'maintenance.changed') client.setQueryData(queryKeys.maintenance, event.data);
+      if (event.event === 'background_activity.changed') {
+        client.setQueryData(queryKeys.backgroundActivity, event.data);
+      }
+      if (event.event === 'storage_cleanup.finished') refetch(queryKeys.storageCleanup);
       if (event.event === 'remote_access.changed') refetch(queryKeys.remoteAccess);
       if (event.event === 'paired_device.changed') {
         refetch(queryKeys.remoteAccess);

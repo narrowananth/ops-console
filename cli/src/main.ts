@@ -4,24 +4,48 @@ import { lstat, readdir, readFile, rm } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
-import { maintenanceSchema, type Runtime } from '@ops-console/shared';
+import { LAN_ENV, maintenanceSchema, RemoteAccessMode, type Runtime, remoteAccessSchema } from '@ops-console/shared';
 import { z } from 'zod';
 import { adminCall, hasTerminal, mechanismName, readPassword, readStdin, STATE_LINES, stateOf } from './admin';
 import { runningDaemon } from './daemon';
 import { runDoctor } from './doctor';
 import { followLog } from './follow-log';
 import { launchd } from './launchd';
-import { BIN_LINK, DATA_DIR, INSTALL_DIR, LOG_DIR, LOG_FILE, PLATFORM, VERSION_ROOT } from './paths';
+import {
+  BIN_LINK,
+  DATA_DIR,
+  INSTALL_DIR,
+  LOG_DIR,
+  LOG_FILE,
+  PLATFORM,
+  SERVICE_FILE,
+  SERVICE_NAME,
+  VERSION_ROOT,
+} from './paths';
 import { powershellEnv } from './powershell';
-import { devices, pair, remote } from './remote';
+import { machineProtectHost, protect, protectedService, unprotect } from './protect';
+import { call, devices, pair, printRemote, remote } from './remote';
 import type { ServiceManager } from './service';
+import { readServiceEnv, restoreServiceEnv, serviceEnvFile, setServiceEnv } from './service-env';
+import { serviceStatusLines } from './service-status';
 import { systemd } from './systemd';
 import { taskScheduler } from './task-scheduler';
+import { traceSummary } from './trace';
 
 const manager: ServiceManager = { darwin: launchd, linux: systemd, win32: taskScheduler }[PLATFORM];
 
-/** The daemon's port, as `ops-console start` passes it on. */
-const PORT = z.coerce.number().int().min(0).max(65535).default(4545).parse(process.env.OPS_CONSOLE_PORT);
+const serviceEnv = readServiceEnv(DATA_DIR);
+
+const portSchema = z.coerce.number().int().min(1).max(65535);
+
+/**
+ * The daemon's port: `service.env` wins, as the daemon reads it at start, then the shell's, then 4545. A value that is
+ * not a port is passed over, so a bad line cannot stop `doctor` or `uninstall` from running.
+ */
+const PORT =
+  [serviceEnv.values.OPS_CONSOLE_PORT, process.env.OPS_CONSOLE_PORT]
+    .map((value) => (value?.trim() ? portSchema.safeParse(value) : null))
+    .find((parsed) => parsed?.success)?.data ?? 4545;
 
 const START_TIMEOUT_MS = z.coerce
   .number()
@@ -42,6 +66,18 @@ const USAGE = `Usage: ops-console <command>
   doctor [--dry-run] [--fix]
               Check the service, the data folder, the database, the disk and the port, and offer repairs.
               --dry-run changes nothing; --fix runs the recommended repairs without asking
+  service install|status|restart|uninstall
+              Install and start the background service (or repair it), show its state, log and health
+              checks, restart it, or stop it and remove it from startup
+  service protect [--undo] [--yes]
+              Linux: systemd drop-ins so the OOM killer ends agents before the console (asks for sudo;
+              optionally protects tailscaled and ssh). --undo removes them. Restart the service after.
+  up [--lan|--no-lan]
+              Start the service if it is not running, and show how other devices reach it. --lan sets
+              OPS_CONSOLE_LAN=true in service.env and listens on this network; --no-lan turns that off.
+  trace summary [--since <duration>] [--limit <n>] [--base-dir <dir>]
+              The busiest spans in the daemon's trace files: count, rate, p50, p90, longest, interrupted,
+              failed. --since 30m keeps spans that ended in the last 30 minutes; --limit defaults to 25.
   open [app]  Open the console in the browser, or in the browser app named
   logs        Follow the daemon log
   update      Install the latest version
@@ -60,7 +96,10 @@ const USAGE = `Usage: ops-console <command>
               minutes, once. read is always on; add sessions, connections, terminal or settings.
   devices [revoke <id>]
               List Paired devices, or revoke one at once.
-  --version   Print the installed version`;
+  --version   Print the installed version
+
+service.env in the data folder holds KEY=VALUE lines the daemon reads at each start (not PATH or the
+console's own variables). It survives updates and uninstall; run ops-console service restart after editing.`;
 
 async function start(): Promise<number> {
   const running = await runningDaemon(BUSY_MS);
@@ -232,20 +271,183 @@ async function doctor(): Promise<number> {
       service: manager,
       runningDaemon: () => runningDaemon(BUSY_MS),
       out: (line) => console.log(line),
-      ask: terminal
-        ? async (question, yes) => {
-            const prompt = createInterface({ input: process.stdin, output: process.stdout });
-            try {
-              const answer = (await prompt.question(`${question} ${yes ? '[Y/n]' : '[y/N]'} `)).trim().toLowerCase();
-              return answer === '' ? yes : answer.startsWith('y');
-            } finally {
-              prompt.close();
-            }
-          }
-        : null,
+      ask: terminal ? askYesNo : null,
+      serviceEnvIgnored: serviceEnv.ignored,
     },
     { dryRun: flags.includes('--dry-run'), fix: flags.includes('--fix') },
   );
+}
+
+/** Asks yes or no on the terminal; Enter takes the default. */
+async function askYesNo(question: string, yes: boolean): Promise<boolean> {
+  const prompt = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer = (await prompt.question(`${question} ${yes ? '[Y/n]' : '[y/N]'} `)).trim().toLowerCase();
+    return answer === '' ? yes : answer.startsWith('y');
+  } finally {
+    prompt.close();
+  }
+}
+
+function installedVersion(): string {
+  const file = path.join(VERSION_ROOT, 'VERSION');
+  return existsSync(file) ? readFileSync(file, 'utf8').trim() : 'dev';
+}
+
+const SERVICE_USAGE = 'Usage: ops-console service install|status|restart|uninstall|protect [--undo] [--yes]';
+
+/** `service <action>`: t3code's background service commands, on launchd, systemd or Task Scheduler. */
+async function service(): Promise<number> {
+  const action = process.argv[3];
+  const version = installedVersion();
+  switch (action) {
+    case 'install': {
+      const [diagnosis, running] = await Promise.all([manager.diagnose(), runningDaemon(BUSY_MS)]);
+      if (diagnosis.state === 'ok' && running) {
+        console.log(`Ops Console service is already installed with ops-console@${version} (${SERVICE_FILE})`);
+        return 0;
+      }
+      const code = await launch(running?.pid);
+      if (code !== 0) return code;
+      console.log(`Service installed · ops-console@${version}\nLog: ${LOG_FILE}`);
+      console.log('Run ops-console up --lan to reach it from other devices on this network.');
+      await completeAdmin();
+      return 0;
+    }
+    case 'status':
+      return serviceStatus(version);
+    case 'restart': {
+      if ((await manager.diagnose()).state === 'not-installed') {
+        console.error('The Ops Console service is not installed. Run ops-console service install.');
+        return 1;
+      }
+      const before = await runningDaemon();
+      const code = await launch(before?.pid ?? -1);
+      if (code !== 0) return code;
+      console.log(`Restarted the Ops Console service on ops-console@${version}.`);
+      return 0;
+    }
+    case 'uninstall':
+      await manager.remove();
+      console.log('Removed the Ops Console service.');
+      return 0;
+    case 'protect':
+      return serviceProtect(process.argv.slice(4));
+    default:
+      console.error(SERVICE_USAGE);
+      return 2;
+  }
+}
+
+const protectPlace = () => ({
+  uid: process.getuid?.() ?? 0,
+  systemDir: '/etc/systemd/system',
+  userUnitDir: path.dirname(SERVICE_FILE),
+  service: `${SERVICE_NAME}.service`,
+});
+
+/** The daemon's OOM score as the kernel holds it; null when systemd names no running process. */
+function oomScore(): number | null {
+  const shown = spawnSync('systemctl', ['--user', 'show', '--property=MainPID', '--value', `${SERVICE_NAME}.service`], {
+    encoding: 'utf8',
+  });
+  const pid = Number.parseInt((shown.stdout ?? '').trim(), 10);
+  if (!(pid > 0)) return null;
+  try {
+    return Number.parseInt(readFileSync(`/proc/${pid}/oom_score_adj`, 'utf8').trim(), 10);
+  } catch {
+    return null;
+  }
+}
+
+async function serviceStatus(version: string): Promise<number> {
+  const diagnosis = await manager.diagnose();
+  const lines = serviceStatusLines({
+    diagnosis,
+    version,
+    unit: SERVICE_FILE,
+    logs: LOG_FILE,
+    ...(PLATFORM === 'linux'
+      ? { linux: { protectedService: protectedService(protectPlace()), oomScore: oomScore() } }
+      : {}),
+  });
+  console.log(lines.join('\n'));
+  return diagnosis.state === 'ok' ? 0 : 1;
+}
+
+async function serviceProtect(args: string[]): Promise<number> {
+  if (args.some((arg) => arg !== '--undo' && arg !== '--yes')) {
+    console.error(SERVICE_USAGE);
+    return 2;
+  }
+  if (PLATFORM !== 'linux') {
+    console.error('ops-console service protect is for Linux, where systemd and the OOM killer decide what ends first.');
+    return 1;
+  }
+  if (process.getuid?.() === 0) {
+    console.error('Run ops-console service protect as your normal user, without sudo. It asks for sudo.');
+    return 1;
+  }
+  const yes = args.includes('--yes');
+  if (!yes && !hasTerminal()) {
+    console.error('Run in a terminal to confirm the changes, or pass --yes.');
+    return 1;
+  }
+  const host = machineProtectHost(protectPlace(), (line) => console.log(line), askYesNo);
+  return args.includes('--undo') ? unprotect(host, yes) : protect(host, yes);
+}
+
+/** `up [--lan|--no-lan]`: the service running, and how other devices reach it. */
+async function up(): Promise<number> {
+  const args = process.argv.slice(3);
+  if (
+    args.some((arg) => arg !== '--lan' && arg !== '--no-lan') ||
+    (args.includes('--lan') && args.includes('--no-lan'))
+  ) {
+    console.error('Usage: ops-console up [--lan|--no-lan]');
+    return 2;
+  }
+  const lan = args.includes('--lan') ? true : args.includes('--no-lan') ? false : null;
+  const before = lan === null ? undefined : await setServiceEnv(DATA_DIR, LAN_ENV, String(lan));
+  const undo = async () => {
+    if (before !== undefined) await restoreServiceEnv(DATA_DIR, before);
+  };
+  let running = await runningDaemon(BUSY_MS);
+  if (!running) {
+    const code = await launch();
+    running = code === 0 ? await runningDaemon() : null;
+    if (!running) {
+      await undo();
+      return code || 1;
+    }
+  }
+  const current = await call(running, 'GET', '/remote-access', remoteAccessSchema);
+  if (!current.ok) {
+    await undo();
+    console.error(`Could not read Remote access: ${current.message}`);
+    return 1;
+  }
+  // The daemon applies service.env at its start; one already running takes the change now.
+  const target =
+    lan === true
+      ? RemoteAccessMode.Lan
+      : lan === false && current.data.mode === RemoteAccessMode.Lan
+        ? RemoteAccessMode.Off
+        : null;
+  let view = current.data;
+  if (target !== null && target !== current.data.mode) {
+    const changed = await call(running, 'PUT', '/remote-access', remoteAccessSchema, { mode: target });
+    if (!changed.ok) {
+      await undo();
+      console.error(`Remote access did not change: ${changed.message}`);
+      return 1;
+    }
+    view = changed.data;
+  }
+  if (lan !== null) console.log(`${LAN_ENV}=${lan} in ${serviceEnvFile(DATA_DIR)}`);
+  printRemote(view);
+  console.log('Run ops-console pair to connect another device.');
+  return 0;
 }
 
 async function open(): Promise<number> {
@@ -317,7 +519,7 @@ async function uninstall(): Promise<number> {
   if (PLATFORM === 'win32') removeFromUserPath(path.dirname(BIN_LINK));
   if (left.length > 0) removeLater(left);
   console.log(`ops-console removed. Left in place:
-  data  ${DATA_DIR}
+  data  ${DATA_DIR} (service.env included)
   logs  ${LOG_DIR}`);
   return 0;
 }
@@ -490,8 +692,7 @@ function withDaemon(run: (runtime: Runtime, args: string[]) => Promise<number>):
 }
 
 function version(): number {
-  const file = path.join(VERSION_ROOT, 'VERSION');
-  console.log(existsSync(file) ? readFileSync(file, 'utf8').trim() : 'dev');
+  console.log(installedVersion());
   return 0;
 }
 
@@ -505,6 +706,17 @@ const commands: Record<string, () => Promise<number> | number> = {
   update,
   uninstall,
   admin,
+  service,
+  up,
+  trace: () =>
+    traceSummary(
+      process.argv.slice(3),
+      // The daemon reads its trace variables from `service.env` too.
+      { ...process.env, ...serviceEnv.values },
+      DATA_DIR,
+      (text) => console.log(text),
+      (text) => console.error(text),
+    ),
   remote: withDaemon(remote),
   pair: withDaemon(pair),
   devices: withDaemon(devices),

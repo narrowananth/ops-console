@@ -1,6 +1,8 @@
 import { type ChildProcess, spawn } from 'node:child_process';
+import { readdir, readFile } from 'node:fs/promises';
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import path from 'node:path';
 import { Controller, Get, Logger, Module } from '@nestjs/common';
 import {
   childProcessesSchema,
@@ -10,6 +12,8 @@ import {
   resourceHistorySchema,
   Scope,
   SessionState,
+  summarizeTraceLines,
+  traceFilesOldestFirst,
   traceSummarySchema,
 } from '@ops-console/shared';
 import request from 'supertest';
@@ -17,8 +21,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { WsHub } from '../src/common/ws-hub';
 import { OtlpExporter } from '../src/diagnostics/otlp-exporter';
 import { ResourceMonitor } from '../src/diagnostics/resource-monitor';
+import { TraceFile } from '../src/diagnostics/trace-file';
+import { SpanKind } from '../src/diagnostics/trace-spans';
 import { RequiresScope } from '../src/remote/route-scope';
-import { startTestDaemon, type TestDaemon } from './helpers';
+import { startTestDaemon, type TestDaemon, tempDir } from './helpers';
 
 @RequiresScope(Scope.Read)
 @Controller('broken')
@@ -158,6 +164,60 @@ describe('trace spans', () => {
     const failure = summary.latest_failures.find((span) => span.name === 'run');
     expect(failure?.cause).toBe('usage_limit');
     expect(failure?.duration_ms).toBeGreaterThanOrEqual(25);
+  });
+});
+
+describe('trace files', () => {
+  it('writes each span to the trace file, which the trace summary reads', async () => {
+    const dataDir = await tempDir();
+    const daemon = await startTestDaemon({ dataDir, modules: [{ module: BrokenModule }] });
+    await get(daemon, '/settings').expect(200);
+    await get(daemon, '/broken').expect(500);
+    await daemon.stop();
+
+    const text = await readFile(path.join(dataDir, 'traces', 'daemon.trace.ndjson'), 'utf8');
+    const summary = summarizeTraceLines(text.split('\n'), { now: Date.now(), sinceMs: 60_000, limit: 25 });
+    expect(summary.skipped).toBe(0);
+    expect(summary.rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: 'GET /api/settings', count: 1, failed: 0 }),
+        expect.objectContaining({ name: 'GET /api/broken', count: 1, failed: 1 }),
+      ]),
+    );
+  });
+
+  it('rotates at its size: the file moves to .1, older ones up, and the oldest drops off', async () => {
+    const dir = await tempDir();
+    const file = path.join(dir, 'daemon.trace.ndjson');
+    const traces = new TraceFile({ file, maxBytes: 50, maxFiles: 2 });
+    const span = (name: string, failure: string | null = null) => ({
+      name,
+      kind: SpanKind.Http,
+      traceId: 't',
+      spanId: 's',
+      startMs: Date.now() - 5,
+      endMs: Date.now(),
+      attributes: {},
+      failure,
+    });
+    for (const name of ['a', 'b', 'c', 'd']) {
+      traces.add(span(name));
+      await traces.flush();
+    }
+    traces.add(span('e', 'aborted'));
+    await traces.flush();
+
+    expect((await readdir(dir)).sort()).toEqual([
+      'daemon.trace.ndjson',
+      'daemon.trace.ndjson.1',
+      'daemon.trace.ndjson.2',
+    ]);
+    const lines: string[] = [];
+    for (const one of traceFilesOldestFirst(file, 2)) lines.push(...(await readFile(one, 'utf8')).split('\n'));
+    const summary = summarizeTraceLines(lines, { now: Date.now(), sinceMs: null, limit: 25 });
+    // Each line is past the limit, so each write rotates: the active file and two older ones are left.
+    expect(summary.rows.map((row) => row.name).sort()).toEqual(['c', 'd', 'e']);
+    expect(summary.rows.find((row) => row.name === 'e')).toMatchObject({ interrupted: 1, failed: 0 });
   });
 });
 

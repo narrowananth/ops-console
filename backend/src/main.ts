@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
+import { lanFromEnv, parseServiceEnv, SERVICE_ENV_FILE } from '@ops-console/shared';
 import { z } from 'zod';
 import { SdkUsageSource } from './accounts/usage-source';
 import { AgentModule } from './agent/agent.module';
@@ -49,6 +50,26 @@ process.env.UV_THREADPOOL_SIZE ??= '16';
 const toolPath = pathWithUsualFolders(process.platform, process.env);
 if (toolPath !== undefined) process.env.PATH = toolPath;
 
+// The data folder comes from the inherited environment, since `service.env` cannot move it.
+const dataDir = path.resolve(machinePaths().data);
+
+/**
+ * `service.env` in the data folder: its values override what the service manager passed, at each start. Names it may
+ * not set are dropped and named in the log once the logger runs.
+ */
+function loadServiceEnv(): string[] {
+  let text: string;
+  try {
+    text = readFileSync(path.join(dataDir, SERVICE_ENV_FILE), 'utf8');
+  } catch {
+    return [];
+  }
+  const { values, ignored } = parseServiceEnv(text);
+  Object.assign(process.env, values);
+  return ignored;
+}
+const ignoredServiceEnv = loadServiceEnv();
+
 const env = z
   .object({
     OPS_CONSOLE_APP_DIR: z.string().optional(),
@@ -64,8 +85,6 @@ const versionFile = path.join(appDir, '..', 'VERSION');
 const uiDir = path.join(appDir, 'public');
 const googleClient = readGoogleClient(env, path.join(appDir, 'google-client.json'));
 const version = existsSync(versionFile) ? readFileSync(versionFile, 'utf8').trim() : 'dev';
-const dataDir = path.resolve(machinePaths().data);
-
 /**
  * An installed daemon with no list of its keys yet asks its own app for them, once, in the background: later handovers
  * then read those keys directly instead of scanning the login keychain. Nothing waits for it.
@@ -161,6 +180,8 @@ const daemon = await startDaemon({
   // The page's first requests come before the probes, polls and catch-up scans of a start.
   startup: { delayMs: 3000, gapMs: 1000 },
   writeLog: (line) => process.stdout.write(`${line}\n`),
+  lan: lanFromEnv(process.env.OPS_CONSOLE_LAN),
+  ignoredServiceEnv,
   modules: [
     AgentModule.forRoot({
       sdk: new ClaudeAgentSdk(),

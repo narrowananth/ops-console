@@ -30,7 +30,7 @@ import { SettingsService } from '../settings/settings.service';
 import { SUPPORTS } from './drivers/agent-driver';
 import { mentionedRepoNames } from './repo-mentions';
 import { RunRegistry } from './runs';
-import { SessionKinds } from './session-kinds';
+import { type RemoveOptions, SessionKinds } from './session-kinds';
 
 const SESSION_DEFAULTS_KEY = 'session_defaults';
 export const NEW_SESSION_TITLE = 'New session';
@@ -554,13 +554,13 @@ export class SessionsService {
   }
 
   /** Action Log rows and Approvals lose their `session_id`; the transcript is deleted by a listener. */
-  remove(id: string): void {
+  remove(id: string, options: RemoveOptions = {}): void {
     const row = this.get(id);
     if (this.runs.get(id)) throw new ApiError(409, ErrorCode.SessionBusy, "the session's run is still going");
     this.store.write((tx) => tx.delete(sessions).where(eq(sessions.id, id)).run());
     void this.kinds
       .get(row.kind)
-      ?.removed?.(row)
+      ?.removed?.(row, options)
       .catch(() => {});
     for (const listener of this.removedListeners) void Promise.resolve(listener(id, row)).catch(() => {});
   }

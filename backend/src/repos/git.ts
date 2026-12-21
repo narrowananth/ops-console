@@ -18,7 +18,7 @@ const run = (
  * Repository settings that make `git` run a program: a hook or `core.fsmonitor`. The daemon runs `git` in folders an
  * agent run wrote in, so it turns both off on every call; `-c` outranks the repository's own config.
  */
-const NO_PROGRAMS = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
+export const NO_PROGRAMS = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
 
 /** Lines a file's diff keeps; a lockfile's thousands are cut, with the file marked truncated. */
 const DIFF_LINES = 3000;
@@ -438,6 +438,19 @@ export class Git {
     const common = (await this.try(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir']))?.trim();
     await rm(dir, { recursive: true, force: true });
     if (common) await this.try(common, ['worktree', 'prune']);
+  }
+
+  /** Whether `origin` has `branch`: null when origin could not be asked (offline, refused, timed out). */
+  async originHasBranch(dir: string, branch: string): Promise<boolean | null> {
+    try {
+      await run(this.bin, [...NO_PROGRAMS, '-C', dir, 'ls-remote', '--exit-code', '--heads', 'origin', branch], {
+        timeout: FETCH_TIMEOUT_MS,
+      });
+      return true;
+    } catch (error) {
+      // `--exit-code` exits 2 when origin answered and has no such ref.
+      return (error as { code?: unknown }).code === 2 ? false : null;
+    }
   }
 
   /** Fetches `branch` from `origin` and makes it a local branch tracking it. Throws with git's first line. */

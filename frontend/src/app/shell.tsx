@@ -4,6 +4,7 @@ import { useHealthAlerts, useRunAlerts } from '../agent-runs/alerts';
 import { Empty } from '../components/ui/empty';
 import { useCommand, useKeybindingDispatch } from '../keybindings/commands';
 import { cycleFocusArea, useRememberAreaFocus } from '../keybindings/focus-areas';
+import { useBackgroundLease } from '../lib/background-lease';
 import { useLiveEvents } from '../lib/live';
 import { usePrefetchPullRequests } from '../lib/queries';
 import { OldAccountsAddress, OldAgentRunsAddress } from '../settings/old-addresses';
@@ -50,6 +51,7 @@ function OldWorkspaceAddress() {
 
 export function Shell() {
   useLiveEvents();
+  useBackgroundLease();
   usePrefetchPullRequests();
   useKeepAddress();
   useRunAlerts();

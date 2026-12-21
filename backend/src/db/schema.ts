@@ -639,6 +639,8 @@ export const repos = sqliteTable('repos', {
   createdAt: text('created_at').notNull().default(nowIso),
   /** Set when the operator removed it and kept its Sessions; importing the folder again clears it. */
   removedAt: text('removed_at'),
+  /** JSON `RepoWorktreeCleanup`: null inherits the global Worktree cleanup rules. */
+  worktreeCleanup: text('worktree_cleanup'),
 });
 
 /** The agent's submitted review of a pull request, tied to the commit it read. Written once `submit_review` succeeds. */
@@ -965,8 +967,42 @@ export const sessionPullRequests = sqliteTable(
     branch: text().notNull(),
     /** When the console recorded it. */
     createdAt: text('created_at').notNull(),
+    /** The head commit and `PrState` as the host last reported them, for Worktree cleanup's merged rule. */
+    headSha: text('head_sha'),
+    state: text(),
   },
   (table) => [primaryKey({ columns: [table.sessionId, table.number] })],
+);
+
+/**
+ * The worktree of a deleted Session, left for Worktree cleanup to remove once it is safe ("Delete worktrees with
+ * deleted Sessions"). The row goes when the folder does.
+ */
+export const deletedSessionWorktrees = sqliteTable('deleted_session_worktrees', {
+  path: text().primaryKey().notNull(),
+  /** No key: the Session row is gone. */
+  sessionId: text('session_id').notNull(),
+  repoId: text('repo_id').notNull(),
+  branch: text(),
+  title: text().notNull(),
+  deletedAt: text('deleted_at').notNull(),
+  /** The Session's last activity before it was deleted. */
+  lastActivityAt: text('last_activity_at').notNull(),
+});
+
+/** The last Storage cleanup report of each trigger. */
+export const storageCleanupRuns = sqliteTable(
+  'storage_cleanup_runs',
+  {
+    trigger: text().primaryKey().notNull(),
+    finishedAt: text('finished_at').notNull(),
+    /** JSON `CleanupReport`. */
+    report: text().notNull(),
+  },
+  (table) => [
+    check('storage_cleanup_runs_trigger', sql`${table.trigger} IN ('automatic', 'manual')`),
+    check('storage_cleanup_runs_report_json', sql`json_valid(${table.report})`),
+  ],
 );
 
 /** A Queued message: one the operator queued behind the Session's run, in the Session's queue order. */

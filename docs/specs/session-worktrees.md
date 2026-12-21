@@ -30,7 +30,8 @@ fetched. Commits merged to production never reached a review, a fix or a reply.
    the Session's current branch shows too ([session-pull-requests](session-pull-requests.md)).
 8. Opening a pull request, from the button or the agent's `open_pull_request`, and a Fix's PR stage, record the pull
    request on the Session.
-9. Deleting a Session removes its worktree and keeps its branch and commits in the Repo.
+9. Deleting a Session removes its worktree, or leaves it as the operator answers or the Worktree cleanup rules say
+   ([worktree-cleanup](worktree-cleanup.md)), and keeps its branch and commits in the Repo.
 10. Every run is told to work from the newest production branch and to branch from `origin/<production branch>`, never
     the local branch of that name: the console fetches origin before the run and pushes for it. The Trigger skills and the
     Ops Console skills say so too. A PR Session fetches the pull request's branch from origin before each Round, and the
