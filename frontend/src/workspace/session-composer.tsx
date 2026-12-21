@@ -5,8 +5,10 @@ import {
   type Message,
   type QueuedMessage,
   type Session,
+  SessionKind,
   SessionState,
   type SkillRef,
+  sideChatCommand,
 } from '@ops-console/shared';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { z } from 'zod';
@@ -21,7 +23,7 @@ import { PaperClip } from '../components/ui/attachment-viewer';
 import { ClockIcon, PauseCircleIcon, PencilIcon, SendIcon } from '../components/ui/icons';
 import { runCommand, useCommand, useShortcutLabel } from '../keybindings/commands';
 import { useFollowUpBehavior } from '../lib/follow-up';
-import { useQuestions, useRunQueue, useSendMessage, warmSession } from '../lib/queries';
+import { useQuestions, useRunQueue, useSendMessage, useStartSideChat, warmSession } from '../lib/queries';
 import { useStored } from '../lib/remember';
 import { useAttachments } from './attachments';
 import type { ComposerCommand } from './composer-menus';
@@ -75,6 +77,8 @@ export function SessionComposer({
   reverted,
   restored = null,
   takesPicks,
+  secondary = false,
+  onSideChat,
   onSent,
   onRevertedClose,
 }: {
@@ -89,11 +93,21 @@ export function SessionComposer({
   restored?: { at: number; message: Message } | null;
   /** False while a message is being edited, whose box takes the elements picked. */
   takesPicks: boolean;
+  /**
+   * A composer beside the page's own, as a side chat's: its shortcuts act only while the focus is in it, and the main
+   * composer's only while the focus is in no other.
+   */
+  secondary?: boolean;
+  /** A side chat `/side` or `/btw` started: the page shows it. */
+  onSideChat?: (chat: Session) => void;
   onSent: () => void;
   onRevertedClose: () => void;
 }) {
   const id = session.id;
   const send = useSendMessage(id);
+  const startSideChat = useStartSideChat(id);
+  const sideChats =
+    (session.kind === SessionKind.Repo || session.kind === SessionKind.Anonymous) && session.pr_action === null;
   // The daemon keeps the queue: it sends the oldest when a run ends done, and holds the whole queue after a Stop, a
   // pause or a failure until Resume or a new message.
   const queue = useRunQueue(id);
@@ -221,6 +235,21 @@ export function SessionComposer({
       return true;
     }
     if (empty || uploading) return false;
+    // `/side <question>` and `/btw <question>` ask in a side chat, also while the agent works (t3code).
+    const sideQuestion = sideChats ? sideChatCommand(text) : null;
+    if (sideQuestion !== null && attachments.items.length === 0 && elements.picks.length === 0) {
+      const typedCommand = text;
+      setText('');
+      setNote(null);
+      startSideChat.mutate(sideQuestion === '' ? undefined : sideQuestion, {
+        onSuccess: (chat) => onSideChat?.(chat),
+        onError: (failure) => {
+          putBack(typedCommand);
+          setNote({ text: `Could not start a side chat: ${failure.message}`, tone: 'warning' });
+        },
+      });
+      return true;
+    }
     onSent();
     setNote(null);
     const typed = text;
@@ -301,39 +330,47 @@ export function SessionComposer({
       : null,
   });
 
+  // With two composers on the page, each takes the keys while the focus is in it; the page's own takes them otherwise.
+  const ownsKeys = () => {
+    const focused = document.activeElement;
+    const composer = focused instanceof Element ? focused.closest('[data-composer]') : null;
+    return composer !== null ? composer === frame.current : !secondary;
+  };
   // The browser's own Save never opens over the composer: mod+S is always the stash's (t3code).
   useCommand('composer.stash', () => {
+    if (!ownsKeys()) return false;
     const focused = document.activeElement;
     // Typing in another field: the key is claimed and nothing is stashed.
     if (inField(focused) && !frame.current?.contains(focused)) return;
     void stash.stash();
   });
   useCommand('composer.sendAlternate', () => {
-    if (!running) return false;
+    if (!running || !ownsKeys()) return false;
     submit(true);
   });
   useCommand('composer.sendAndNextSession', () => {
-    if (running || edit || !submit()) return false;
+    if (secondary || running || edit || !ownsKeys() || !submit()) return false;
     runCommand('session.next');
   });
   useCommand('composer.sendAndNewSession', () => {
-    if (edit || !submit()) return false;
+    if (secondary || edit || !ownsKeys() || !submit()) return false;
     runCommand('session.new');
   });
   // Send now on the oldest: steered into the running turn, or started when none goes.
   useCommand('session.steerQueuedMessage', () => {
     const oldest = queued[0];
-    if (!oldest || edit?.message_id === oldest.id) return false;
+    if (!oldest || edit?.message_id === oldest.id || !ownsKeys()) return false;
     sendNow(oldest.id);
   });
   // Alt+Up at the very start of the box edits the newest queued message.
   useCommand('session.editQueuedMessage', () => {
     const newest = queued.at(-1);
-    if (!newest || edit || question || !editor.current?.caretAtStart()) return false;
+    if (!newest || edit || question || !ownsKeys() || !editor.current?.caretAtStart()) return false;
     startEdit(newest);
   });
 
-  const busy = send.isPending || queue.queue.isPending || queue.steer.isPending || queue.edit.isPending;
+  const busy =
+    send.isPending || startSideChat.isPending || queue.queue.isPending || queue.steer.isPending || queue.edit.isPending;
   const resumable = empty && held && !edit;
   const sendLabel = edit
     ? 'Update queued message'
@@ -443,7 +480,9 @@ export function SessionComposer({
                     : 'The agent is working. Enter queues this for when the turn ends.'
                   : held
                     ? 'The queue is on hold. Enter in the empty box resumes it; a new message joins it and resumes it.'
-                    : 'Ask anything. @ files, $ skills, / commands, & repos'
+                    : secondary
+                      ? 'Ask a side question. The Session keeps working.'
+                      : 'Ask anything. @ files, $ skills, / commands, & repos'
           }
           // The first key is the operator's turn to speak: the agent can start up meanwhile.
           onFirstKey={session.supports.warm ? () => warmSession(id) : undefined}

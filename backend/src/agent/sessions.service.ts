@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
   type AccessMode,
+  AGENT_NAME,
   agentOf,
   type Effort,
   ErrorCode,
@@ -69,6 +70,8 @@ export type NewSession = {
   prAction?: { action: PrAction; headSha: string; threads: string | null };
   /** The Session whose agent started this one, and the `spawn_sessions` call that did. */
   spawnedBy?: { sessionId: string; callId: string };
+  /** A side chat: the Session it asks beside. */
+  sideChatOf?: string;
 };
 
 /**
@@ -118,6 +121,8 @@ export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[], qu
     auto_settle: row.autoSettle,
     group_id: row.groupId,
     group_order: row.groupOrder,
+    side_chat_of: null,
+    side_chats: [],
   };
 }
 
@@ -202,6 +207,7 @@ export class SessionsService {
     @Inject(SettingsRegistry) registry: SettingsRegistry,
   ) {
     registry.register({ key: SESSION_DEFAULTS_KEY, schema: sessionDefaultsSchema, default: SESSION_DEFAULTS });
+    kinds.useOwners((id) => this.store.db.select().from(sessions).where(eq(sessions.id, id)).get() ?? null);
   }
 
   /** The model the Session defaults name. */
@@ -239,6 +245,7 @@ export class SessionsService {
           prActionThreads: input.prAction?.threads ?? null,
           spawnedBySessionId: input.spawnedBy?.sessionId ?? null,
           spawnCallId: input.spawnedBy?.callId ?? null,
+          sideChatOf: input.sideChatOf ?? null,
         })
         .returning()
         .get(),
@@ -356,6 +363,7 @@ export class SessionsService {
       ...toSession(row, pullRequests, queued),
       last_error: this.failures.get(row.id) ?? null,
       ...this.spawnLinks(row),
+      ...this.sideChatLinks(row),
     };
   }
 
@@ -497,6 +505,38 @@ export class SessionsService {
   }
 
   /** The Session that started this one and the Sessions this one started, with where each stands. */
+  /** A side chat's Session, and a Session's side chats, oldest first (docs/specs/side-chats.md). */
+  private sideChatLinks(row: SessionRow): Pick<Session, 'side_chat_of' | 'side_chats'> {
+    const parent =
+      row.sideChatOf === null
+        ? null
+        : (this.store.db
+            .select({ id: sessions.id, title: sessions.title })
+            .from(sessions)
+            .where(eq(sessions.id, row.sideChatOf))
+            .get() ?? null);
+    const children = this.store.db
+      .select({ id: sessions.id, title: sessions.title, state: sessions.state, runStartedAt: sessions.runStartedAt })
+      .from(sessions)
+      .where(eq(sessions.sideChatOf, row.id))
+      .orderBy(sessions.createdAt)
+      .all();
+    return {
+      side_chat_of: parent,
+      side_chats: children.map((child) => ({
+        id: child.id,
+        title: child.title,
+        state: child.state,
+        used: child.runStartedAt !== null,
+      })),
+    };
+  }
+
+  /** The Side chats of a Session, oldest first. */
+  sideChatsOf(id: string): SessionRow[] {
+    return this.store.db.select().from(sessions).where(eq(sessions.sideChatOf, id)).orderBy(sessions.createdAt).all();
+  }
+
   private spawnLinks(row: SessionRow): Pick<Session, 'spawned_by' | 'spawned'> {
     const parent =
       row.spawnedBySessionId === null
@@ -550,7 +590,11 @@ export class SessionsService {
         );
       }
       if (!harnessesFor(nextAgent).includes(patch.harness)) {
-        throw new ApiError(422, ErrorCode.ValidationFailed, `${patch.harness} cannot run this Session's agent`);
+        throw new ApiError(
+          422,
+          ErrorCode.ValidationFailed,
+          `${AGENT_NAME[patch.harness]} cannot run ${AGENT_NAME[nextAgent]}'s models`,
+        );
       }
     }
     const values = {
@@ -631,6 +675,12 @@ export class SessionsService {
   remove(id: string, options: RemoveOptions = {}): void {
     const row = this.get(id);
     if (this.runs.get(id)) throw new ApiError(409, ErrorCode.SessionBusy, "the session's run is still going");
+    // Its side chats go with it, each as its own delete does (docs/specs/side-chats.md).
+    const sideChats = this.sideChatsOf(id);
+    if (sideChats.some((chat) => this.runs.get(chat.id))) {
+      throw new ApiError(409, ErrorCode.SessionBusy, "a side chat's run is still going");
+    }
+    for (const chat of sideChats) this.remove(chat.id);
     this.store.write((tx) => tx.delete(sessions).where(eq(sessions.id, id)).run());
     void this.kinds
       .get(row.kind)

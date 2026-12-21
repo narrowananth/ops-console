@@ -1,6 +1,6 @@
 # One sign-in serves every agent through the Console relay
 
-**Status:** ready
+**Status:** shipped
 **Design:** the composer's settings popover in `design/ops-console-sidebar.html` gains a Runs on row under the agent
 rail. No new screen.
 
@@ -58,18 +58,24 @@ the program's API and the provider's.
    `Moved from Codex to Claude Code (on Codex)`. Only a move the harness cannot carry changes the harness and hands
    over.
 8. Claude Code and Codex carry every agent but Cursor. Cursor carries Cursor only. With CLIProxy on, both carry the
-   agents CLIProxy serves (DeepSeek is refused, as today). With the relay not listening, a harness carries only its own
-   agent.
-9. The composer's settings popover shows Runs on with the harnesses that can carry the Session's agent now. Picking
-   another applies from the next run, refused with 409 `session_busy` while a run goes; a harness that cannot carry
-   the agent is refused with 422 `validation_failed`. Changing harness on a Session that has run changes store, so the
+   agents CLIProxy serves (DeepSeek is refused, as before). With the relay not listening, a harness carries only its own
+   agent, and Codex carries a Claude account only while the relay has Anthropic's upstream or the account has a Custom
+   endpoint. A run starts on the agent's own harness whenever the kept one cannot carry it now.
+8a. An account with a Custom endpoint (`agent-instances`) is that account's destination at either door: its Codex runs'
+   requests go to the endpoint's Responses API, its Claude Code runs' to the endpoint's Messages API, and a Codex run of
+   a Claude account on an endpoint to its Messages API, translated; each with the endpoint's key from the Keychain in
+   the header the account names. Such an account serves only the runs started on it, and the relay moves none of its
+   requests to another account. Its key is refused once the endpoint is removed.
+9. The composer's settings popover shows Runs on with the harnesses that can carry the Session's agent (Claude Code and
+   Codex, or Cursor alone for Cursor). Picking another applies from the next run, refused with 409 `session_busy`
+   while a run goes; a harness that cannot carry the agent is refused with 422 `validation_failed`. Changing harness on a Session that has run changes store, so the
    next run opens with a handoff.
 10. What a Session offers follows its harness: edit, delete and Edit from here on Claude Code and Codex; the warm start
     for Claude Code with a Claude model; Plan on Codex for every agent, on Claude Code for Claude only; a Steer joins
     the turn on Claude Code and Codex and restarts it on Cursor.
 11. A move between accounts in the middle of a turn, on either program, happens inside the relay: the request goes on
     the next account and the turn is not cut, so nothing is sent twice. A move the relay cannot make inside a turn
-    (every account of the agent used up) carries on as today, on the same conversation when the harness carries the
+    (every account of the agent used up) carries on as before, on the same conversation when the harness carries the
     next agent.
 12. Usage is counted once. The program reports the run's tokens to the console, which counts them for the account that
     served most of the run's requests. The relay counts no tokens; it records which account served each request and
@@ -108,6 +114,13 @@ the program's API and the provider's.
 - **Network or refusal**: an error thrown before the provider answers (a refused connection, a reset, a timeout) is the
   network; an answer the provider gave (401, 403, a refused refresh token) is a refusal.
 - **Same port**: the relay's port stays the one it took at start until the daemon stops.
+- **One Codex path**: every Codex run reaches the relay at `/v1/responses`. The separate `/openai/v1` path the Custom
+  endpoints first had is gone; the endpoint is that account's destination at the same door.
+- **Reads that are not model requests**: the model picker's Codex list and a ChatGPT account's usage bars are still read
+  by a short-lived app-server signed in with the account's token in memory. Neither sends a model request.
+- **Model and effort on another program**: a Codex run on another agent's model sends the Session's model as it is,
+  its effort as Codex's nearest reasoning effort, which the relay turns into a thinking budget; the Codex plan's catalog
+  is read only for a Codex model on a ChatGPT account.
 - **Guards**: those this feature already has and t3code's provider layer also keeps: the relay key per run, refused
   once the run ends; constant-time key compare; loopback only; 64 MB per request; one refresh per account at a time.
   No new guard.
@@ -123,13 +136,14 @@ the program's API and the provider's.
 - **Carrying on runs after a daemon restart for every Session**: the relay restarts with the daemon. Runs the restart
   cut carry on as `resume-after-restart` says.
 - **Usage bars for an agent on another program**: a Claude account's bars update the same way on either program; a
-  provider that names no window shows none, as today.
+  provider that names no window shows none, as before.
 - **A move of the harness mid-turn**: a harness changes between runs only.
 
 ## Safety
 
-No change to what the agent may do. Account tokens stay in the Keychain and the daemon's memory: no program receives
-one, Codex included, where before the app-server held a ChatGPT token in memory. The relay key reaches the run's
+No change to what the agent may do. Account tokens stay in the Keychain and the daemon's memory: no run's program
+receives one, Codex included, where before the app-server held a ChatGPT token in memory. The short-lived app-server
+that reads a ChatGPT account's model list and usage still holds its token in memory for that read. The relay key reaches the run's
 environment as before; it reaches only the relay on loopback and is refused once the run ends.
 
 ## Database
@@ -137,17 +151,20 @@ environment as before; it reaches only the relay on loopback and is refused once
 ```sql
 -- The agent program a Session's runs go through: 'claude', 'codex' or 'cursor'; null before its first run.
 ALTER TABLE `sessions` ADD `harness` text;
+-- The program of the Session's last run, so a run on another program hands over what its store has not seen.
+ALTER TABLE `sessions` ADD `last_run_harness` text;
 ```
 
-Existing Sessions that have run get the harness their agent runs on: `codex` for Codex, `cursor` for Cursor, `claude`
-for the rest.
+Existing Sessions that have run get the harness their agent runs on, and their last run's: `codex` for Codex, `cursor`
+for Cursor, `claude` for the rest.
 
 ## API
 
 ### `GET /sessions/:id`
 
-Gains `harness` (the harness of the next run: the stored one, else the agent's own) and `harnesses` (the harnesses that
-can carry the Session's agent now, in the order Claude Code, Codex, Cursor). `supports` follows the harness.
+Gains `harness` (the harness of the next run: the stored one while it can carry the agent, else the agent's own) and
+`harnesses` (the harnesses that can carry the Session's agent: Claude Code and Codex, or Cursor for Cursor).
+`supports` follows the harness.
 
 ### `PATCH /sessions/:id`
 
@@ -184,9 +201,9 @@ Unchanged shape. `fallbacks` lists refused accounts of every agent.
 
 ## Rejected
 
-- **Each agent on its own program only (today)**: every move between Claude Code and Codex re-reads a summary, and a
+- **Each agent on its own program only (the earlier design)**: every move between Claude Code and Codex re-reads a summary, and a
   sign-in serves one program.
-- **Handing the app-server a ChatGPT token, refreshed on request (today)**: the relay cannot move a limited request to
+- **Handing the app-server a ChatGPT token, refreshed on request (the earlier design)**: the relay cannot move a limited request to
   another account inside the turn, and the token reaches a process the console does not own.
 - **Writing one program's conversation into the other's store**: no shared format; each program owns its own.
 - **A per-agent setting for the program**: the Session is where the work and its store live; one choice there covers
@@ -213,8 +230,8 @@ Unchanged shape. `fallbacks` lists refused accounts of every agent.
 
 - **Unit, translators** (Responses request to Messages, Messages events to Responses events, Messages to the ChatGPT
   route and back): 5.
-- **Relay over HTTP** (fake ChatGPT backend, fake Anthropic, fake Grok, the fake Keychain; requests sent as Claude Code
-  and Codex send them): 1 to 5, 11, 13, 14.
+- **Relay over HTTP** (fake ChatGPT backend, fake Anthropic, a stub Custom endpoint, the fake Keychain; requests sent
+  as Claude Code and Codex send them): 1 to 5, 8a, 11, 13, 14.
 - **Daemon + SQLite** (fake SDK, fake app-server that calls the relay, a Session moved across agents and harnesses,
   CLIProxy and the relay restarted): 6 to 12, 13, 15.
 - **Browser** (Playwright): the Runs on row.

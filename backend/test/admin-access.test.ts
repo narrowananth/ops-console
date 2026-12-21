@@ -186,39 +186,56 @@ describe.runIf(POSIX)('Administrator access with sudo', () => {
     expect(await (await watch(daemon, direct.id)).wait('system-sudo-ran')).toContain('system-sudo-ran');
   });
 
-  it('installs a program the distribution carries with apt-get through sudo, when Homebrew is missing', async () => {
-    expect(installRoute('nginx', 'linux', false, 'x64', 'apt-get')).toEqual({
+  it('installs a program the distribution carries through sudo, when Homebrew is missing', async () => {
+    const sudo = (manager: 'apt-get' | 'dnf' | 'pacman') => ({ manager, sudo: true });
+    expect(installRoute('nginx', 'linux', false, 'x64', sudo('apt-get'))).toEqual({
       kind: 'system',
       manager: 'apt-get',
-      pkg: 'nginx',
+      pkgs: ['nginx'],
     });
-    expect(installRoute('docker', 'linux', false, 'x64', 'dnf')).toEqual({
+    expect(installRoute('docker', 'linux', false, 'x64', sudo('dnf'))).toEqual({
       kind: 'system',
       manager: 'dnf',
-      pkg: 'moby-engine',
+      pkgs: ['moby-engine'],
     });
-    expect(installRoute('kubectl', 'linux', false, 'x64', 'apt-get').kind).toBe('manual');
-    expect(installRoute('gh', 'linux', true, 'x64', 'apt-get').kind).toBe('brew');
-    const said: string[] = [];
+    expect(installRoute('kubectl', 'linux', false, 'arm64', sudo('pacman'))).toEqual({
+      kind: 'system',
+      manager: 'pacman',
+      pkgs: ['kubectl'],
+    });
+    // Without Administrator access nginx has no route: the row says so beside the apt command.
+    expect(installRoute('nginx', 'linux', false, 'x64', { manager: 'apt-get', sudo: false })).toEqual({
+      kind: 'manual',
+      hint: 'Turn Administrator access on to install it with apt-get',
+    });
+    expect(installRoute('gh', 'linux', true, 'x64', sudo('apt-get')).kind).toBe('brew');
     await writeFile(path.join(fakes, 'sudo'), `#!/bin/sh\necho "sudo $*" >> "${fakes}/ran"\n`, { mode: 0o755 });
-    await new MachineHost('linux').install(
-      { kind: 'system', manager: 'apt-get', pkg: 'nginx' },
-      { ...process.env, PATH: fakes },
-      (text) => said.push(text),
-    );
+    const host = new MachineHost('linux');
+    const env = { ...process.env, PATH: fakes };
+    await host.install({ kind: 'system', manager: 'apt-get', pkgs: ['nginx'] }, env, () => {});
+    await host.install({ kind: 'system', manager: 'pacman', pkgs: ['nodejs', 'npm'] }, env, () => {});
     const { readFile } = await import('node:fs/promises');
     expect(await readFile(path.join(fakes, 'ran'), 'utf8')).toBe(
-      'sudo apt-get update\nsudo apt-get install -y nginx\n',
+      'sudo apt-get update\nsudo apt-get install -y nginx\nsudo pacman -S --needed --noconfirm nodejs npm\n',
     );
   });
 
-  it("finds apt-get for the console's sudo only while Administrator access is on", async () => {
-    const { systemManager } = await import('../src/machine/local-tools');
+  it("names the distribution's package manager, and sudo for it only while Administrator access is on", async () => {
+    const { linuxSystem } = await import('../src/machine/local-tools');
+    const ubuntu = 'NAME="Ubuntu"\nID=ubuntu\nID_LIKE=debian\nVERSION_ID="26.04"\n';
     await writeFile(path.join(fakes, 'apt-get'), '#!/bin/sh\n', { mode: 0o755 });
-    expect(await systemManager('linux', fakes)).toBeNull();
+    await writeFile(path.join(fakes, 'pacman'), '#!/bin/sh\n', { mode: 0o755 });
+    expect(await linuxSystem('linux', fakes, ubuntu)).toEqual({ manager: 'apt-get', sudo: false });
     setAdminBin(await tempDir('admin-bin-'));
-    expect(await systemManager('linux', fakes)).toBe('apt-get');
-    expect(await systemManager('darwin', fakes)).toBeNull();
+    expect(await linuxSystem('linux', fakes, ubuntu)).toEqual({ manager: 'apt-get', sudo: true });
+    expect(await linuxSystem('linux', fakes, 'ID=manjaro\nID_LIKE=arch\n')).toEqual({ manager: 'pacman', sudo: true });
+    // Fedora's dnf is not on this PATH: the commands still say dnf, and nothing runs with sudo.
+    expect(await linuxSystem('linux', fakes, 'ID="rocky"\nID_LIKE="rhel centos fedora"\n')).toEqual({
+      manager: 'dnf',
+      sudo: false,
+    });
+    expect(await linuxSystem('linux', fakes, '')).toEqual({ manager: 'apt-get', sudo: true });
+    expect(await linuxSystem('darwin', fakes, ubuntu)).toEqual({ manager: null, sudo: false });
   });
 });
 

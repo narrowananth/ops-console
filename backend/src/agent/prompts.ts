@@ -38,6 +38,9 @@ const INTEGRATIONS_RULE = `Integrations. The pup, gh, glab, bkt and slashdocs CL
  * Work that splits into independent parts goes to subagents at once, and comes back as one answer; long reads and long
  * command output go to the console's own subagents (`subagents.ts`).
  */
+/** What the console's context chips read as in a message (docs/specs/context-chips.md, docs/specs/side-chats.md). */
+const CONTEXT_RULE = `Context in messages. The operator's messages may carry context the console wrote as links. [@title](session:<id>) is another Session, such as a side chat: read its conversation with the read_session tool and that session_id when the request needs it. [#12 title](https://…) is a pull request: read it with gh, glab or bkt. @model:<id> names a model the operator wants work handed to, without changing this Session's model: run that part as a subagent on that model when you can, or start a Session on it with the spawn_sessions tool and its model. A path ending in / is a folder you may read; it does not change your working folder. Lines starting with > are a passage the operator cites from an earlier reply, followed by their comment on it.`;
+
 const SUBAGENTS_RULE =
   'Subagents. Hand long work to a subagent with the Agent tool so your own context holds the answer and not the output. Use explorer for a search that spans more than a few files, test-runner for tests, a type check, a linter or a build, and reviewer to check your change before you report it done. When a task splits into independent parts, start one subagent per part, all in the same turn so they run at once. Give each a brief that stands alone and its own files or folders, so two never edit the same file. Wait for all of them, then give the operator one merged answer: what each part found or changed, and where they disagree. Do not start a subagent for work you can finish in a few steps yourself.';
 
@@ -88,6 +91,7 @@ export function systemAppend(
     PR_DESCRIPTION_RULE,
     OPEN_PR_RULE,
     INTEGRATIONS_RULE,
+    CONTEXT_RULE,
     COMMIT_HOOKS_RULE,
     SUBAGENTS_RULE,
     localTools,

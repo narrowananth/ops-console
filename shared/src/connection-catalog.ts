@@ -111,6 +111,45 @@ export type TlsMode = (typeof TLS_MODES)[number];
 /** The SQL a Spanner database speaks, fixed when it was made. */
 export const SPANNER_DIALECTS = ['googlesql', 'postgresql'] as const;
 
+/** The InfluxDB 3 products a database token reaches. */
+export const INFLUX_PRODUCTS = ['core', 'enterprise', 'cloud-serverless'] as const;
+
+const LIBSQL_NO_READ =
+  "@database-mcp/libsql's read check lets a WITH … INSERT through, which a libSQL server runs, so the agent gets read and write or nothing.";
+
+/** A Trino or Presto coordinator: host, port, user, catalog and schema, and https by `tls`. */
+const TRINO_FIELDS: ConfigField[] = [
+  { key: 'host', label: 'Host', kind: 'text', placeholder: 'trino.example.com' },
+  { key: 'port', label: 'Port', kind: 'number', placeholder: '8080' },
+  { key: 'user', label: 'User', kind: 'text', placeholder: 'analyst' },
+  { key: 'catalog', label: 'Catalog (optional)', kind: 'text', placeholder: 'hive' },
+  { key: 'schema', label: 'Schema (optional)', kind: 'text', placeholder: 'default' },
+  { key: 'tls', label: 'TLS (optional)', kind: 'text', placeholder: TLS_MODES.join(', ') },
+];
+
+const trinoConfig = z.strictObject({
+  host: z.string().min(1),
+  port,
+  user: z.string().min(1),
+  catalog: z.string().optional(),
+  schema: z.string().optional(),
+  tls: z.enum(TLS_MODES).optional(),
+});
+
+/** `trino://user@host:8080/catalog/schema`, the form the Trino and Presto clients take. */
+function readTrinoUrl(url: ParsedUrl): UrlFill {
+  const [catalog, schema] = url.path.split('/');
+  return withSecret(
+    {
+      ...firstHost(url, 8080),
+      user: url.user || 'trino',
+      ...(catalog ? { catalog } : {}),
+      ...(schema ? { schema } : {}),
+    },
+    url.password,
+  );
+}
+
 const NO_SECRET: SecretKind = { holds: 'none', label: 'No secret', required: false };
 const PASSWORD: SecretKind = { holds: 'password', label: 'Password', required: false };
 /** A Google Cloud service-account key; without one the server signs in as `gcloud auth application-default login` did. */
@@ -357,19 +396,22 @@ export const CONNECTION_CATALOG = [
     fields: [
       { key: 'bootstrap_servers', label: 'Bootstrap servers', kind: 'text' },
       { key: 'sasl_mechanism', label: 'SASL mechanism', kind: 'text' },
+      { key: 'sasl_user', label: 'SASL user or API key (optional)', kind: 'text' },
       { key: 'schema_registry_url', label: 'Schema registry URL', kind: 'text' },
       { key: 'kafbat_url', label: 'Kafbat URL', kind: 'text' },
     ],
     config: z.strictObject({
       bootstrap_servers: z.string().min(1),
       sasl_mechanism: z.string(),
+      /** Who signs in with SASL; the secret is its password or API secret. Older Connections have none. */
+      sasl_user: z.string().optional(),
       schema_registry_url: z.string(),
       kafbat_url: z.string(),
     }),
-    secret: { holds: 'password', label: 'SASL password', required: false },
-    server: null,
-    access: [AccessLevel.None],
-    accessNote: 'No MCP Server is picked for Kafka yet, so it saves with Access Level none.',
+    secret: { holds: 'password', label: 'SASL password or API secret', required: false },
+    server: { runner: 'npx', package: '@confluentinc/mcp-confluent' },
+    access: ALL_LEVELS,
+    accessNote: null,
     url: {
       schemes: ['kafka'],
       read: (url) =>
@@ -377,6 +419,7 @@ export const CONNECTION_CATALOG = [
           {
             bootstrap_servers: url.hosts.map(({ host, port: at }) => `${host}:${at ?? 9092}`).join(','),
             sasl_mechanism: url.params.sasl_mechanism ?? '',
+            ...(url.user ? { sasl_user: url.user } : {}),
             schema_registry_url: '',
             kafbat_url: '',
           },
@@ -385,6 +428,8 @@ export const CONNECTION_CATALOG = [
     },
     // A Kafka broker is a `java` process, so on its own port that name counts.
     local: { image: /kafka|redpanda/, ports: [9092], program: /kafka|redpanda|^java$/ },
+    agentNote:
+      'With a SASL user and secret it signs in with SASL over TLS (PLAIN unless sasl_mechanism names another). At read only the tools that read load; reading messages uses a new consumer group each time and commits no offsets.',
   }),
   entry({
     id: 'mysql',
@@ -671,6 +716,382 @@ export const CONNECTION_CATALOG = [
     },
     agentNote: `${GOOGLE_SIGN_IN} The dialect is googlesql unless the database was made with postgresql. At read, only the read-only SQL tool and the schema listings are loaded, and each runs in a read-only transaction.`,
   }),
+  entry({
+    id: 'snowflake',
+    category: ConnectionCategory.Analytics,
+    name: 'Snowflake',
+    description: 'Cloud data warehouse',
+    icon: 'snowflake',
+    fields: [
+      { key: 'account', label: 'Account', kind: 'text', placeholder: 'myorg-myaccount' },
+      { key: 'user', label: 'User', kind: 'text', placeholder: 'ANALYST' },
+      { key: 'warehouse', label: 'Warehouse (optional)', kind: 'text', placeholder: 'COMPUTE_WH' },
+      { key: 'role', label: 'Role (optional)', kind: 'text', placeholder: 'ANALYST' },
+    ],
+    config: z.strictObject({
+      account: z.string().min(1),
+      user: z.string().min(1),
+      warehouse: z.string().optional(),
+      role: z.string().optional(),
+    }),
+    secret: { holds: 'password', label: 'Password or programmatic access token', required: true },
+    server: { runner: 'uvx', package: 'snowflake-labs-mcp' },
+    access: ALL_LEVELS,
+    accessNote: null,
+    url: {
+      // `snowflake://user:password@account/database/schema?warehouse=W&role=R`; the server takes no database, so the
+      // agent names it in its SQL.
+      schemes: ['snowflake'],
+      read: (url) =>
+        withSecret(
+          {
+            account: url.hosts[0]?.host ?? '',
+            user: url.user,
+            ...(url.params.warehouse ? { warehouse: url.params.warehouse } : {}),
+            ...(url.params.role ? { role: url.params.role } : {}),
+          },
+          url.password,
+        ),
+    },
+    agentNote:
+      'It has no default database: name database.schema.table in the SQL, or run USE first. At read, each statement is parsed and only SELECT, SHOW, DESCRIBE and USE run, one statement per call, and the object tools that create and drop are not loaded.',
+  }),
+  entry({
+    id: 'duckdb',
+    category: ConnectionCategory.Files,
+    name: 'DuckDB',
+    description: 'An analytics database in one file',
+    icon: 'duckdb',
+    fields: [{ key: 'path', label: 'File', kind: 'text', placeholder: '/Users/me/analytics.duckdb' }],
+    config: z.strictObject({ path: filePath }),
+    secret: NO_SECRET,
+    server: { runner: 'uvx', package: 'mcp-server-motherduck' },
+    access: ALL_LEVELS,
+    accessNote: null,
+    url: { schemes: ['duckdb'], read: (url) => ({ config: { path: sqlitePath(url.raw) } }) },
+    agentNote:
+      'The config is the file path, absolute or from ~/. At read the file opens read-only with file and network access off (no COPY TO, read_csv, ATTACH or INSTALL) and that setting locked; at write the server holds the file, so another program cannot open it while the agent works.',
+  }),
+  entry({
+    id: 'motherduck',
+    category: ConnectionCategory.Cloud,
+    name: 'MotherDuck',
+    description: 'DuckDB in the cloud',
+    icon: 'duckdb',
+    fields: [{ key: 'database', label: 'Database', kind: 'text', placeholder: 'my_db' }],
+    config: z.strictObject({ database: z.string().min(1) }),
+    secret: { holds: 'password', label: 'Token (a read scaling token for read)', required: true },
+    server: { runner: 'uvx', package: 'mcp-server-motherduck' },
+    access: ALL_LEVELS,
+    accessNote: null,
+    url: {
+      // `md:my_db?motherduck_token=…`; `importConnectionUrl` adds the `//` these URLs lack.
+      schemes: ['md', 'motherduck'],
+      read: (url) =>
+        withSecret({ database: url.hosts[0]?.host || url.path }, url.params.motherduck_token ?? url.params.token ?? ''),
+    },
+    agentNote:
+      'At read the token must be a read scaling token, which MotherDuck serves from read-only replicas; with a read/write token the server refuses to start at read.',
+  }),
+  entry({
+    id: 'influxdb',
+    category: ConnectionCategory.Analytics,
+    name: 'InfluxDB 3',
+    description: 'Time series database',
+    icon: 'influxdb',
+    fields: [
+      { key: 'url', label: 'URL', kind: 'text', placeholder: 'http://localhost:8181' },
+      { key: 'product', label: 'Product (optional)', kind: 'text', placeholder: INFLUX_PRODUCTS.join(', ') },
+    ],
+    config: z.strictObject({ url: z.url(), product: z.enum(INFLUX_PRODUCTS).optional() }),
+    secret: { holds: 'password', label: 'Token', required: true },
+    server: { runner: 'npx', package: '@influxdata/influxdb3-mcp-server' },
+    access: ALL_LEVELS,
+    accessNote: null,
+    url: {
+      // `influxdb://host:8181`; `?tls=true` or `influxdbs://` reaches it over https.
+      schemes: ['influxdb', 'influxdb3', 'influxdbs'],
+      read: (url) => {
+        const { host, port: at } = firstHost(url, 8181);
+        const https = url.scheme === 'influxdbs' || url.params.tls === 'true';
+        return withSecret(
+          { url: `${https ? 'https' : 'http'}://${host.includes(':') ? `[${host}]` : host}:${at}` },
+          url.password || (url.params.token ?? ''),
+        );
+      },
+    },
+    local: { image: /influxdb/, ports: [8181], program: /^influxdb3/ },
+    agentNote:
+      'The product is core unless set. A server started with --without-auth takes any token. At read only the query, list and describe tools load, and a query must be one SELECT, SHOW, EXPLAIN or WITH; at write the agent can also write line protocol.',
+  }),
+  entry({
+    id: 'turso',
+    category: ConnectionCategory.Cloud,
+    name: 'Turso',
+    description: 'Hosted libSQL databases',
+    icon: 'turso',
+    fields: [{ key: 'url', label: 'Database URL', kind: 'text', placeholder: 'libsql://my-db-my-org.turso.io' }],
+    config: z.strictObject({ url: z.string().regex(/^libsql:\/\/\S+$/, 'a libsql:// URL') }),
+    secret: { holds: 'password', label: 'Auth token', required: true },
+    server: { runner: 'npx', package: '@database-mcp/libsql' },
+    access: NO_READ_ONLY,
+    accessNote: LIBSQL_NO_READ,
+    url: {
+      schemes: ['libsql'],
+      read: (url) => ({
+        config: { url: `libsql://${url.hosts[0]?.host ?? ''}` },
+        ...(url.params.authToken ? { secret: url.params.authToken } : {}),
+      }),
+    },
+  }),
+  entry({
+    id: 'libsql',
+    category: ConnectionCategory.Relational,
+    name: 'libSQL',
+    description: 'Self-hosted libSQL server (sqld)',
+    icon: 'turso',
+    fields: [{ key: 'url', label: 'Server URL', kind: 'text', placeholder: 'http://localhost:8080' }],
+    config: z.strictObject({ url: z.string().regex(/^(https?|wss?):\/\/\S+$/, 'an http:// or https:// URL') }),
+    secret: { holds: 'password', label: 'Auth token (optional)', required: false },
+    server: { runner: 'npx', package: '@database-mcp/libsql' },
+    access: NO_READ_ONLY,
+    accessNote: LIBSQL_NO_READ,
+    local: { image: /libsql|sqld/, ports: [8080], program: /^sqld/ },
+    agentNote: 'The URL is the HTTP address sqld listens on (8080 by default).',
+  }),
+  entry({
+    id: 'dynamodb',
+    category: ConnectionCategory.KeyValueDocument,
+    name: 'DynamoDB',
+    description: 'Amazon key-value and document tables',
+    icon: 'aws',
+    fields: [
+      { key: 'region', label: 'Region', kind: 'text', placeholder: 'us-east-1' },
+      { key: 'profile', label: 'AWS profile (optional)', kind: 'text', placeholder: 'default' },
+      {
+        key: 'endpoint',
+        label: 'Endpoint (optional, for DynamoDB Local)',
+        kind: 'text',
+        placeholder: 'http://localhost:8000',
+      },
+    ],
+    config: z.strictObject({
+      region: z.string().min(1),
+      profile: z.string().optional(),
+      endpoint: z.url().optional(),
+    }),
+    secret: NO_SECRET,
+    server: { runner: 'npx', package: 'aws-dynamodb-mcp-server' },
+    access: ALL_LEVELS,
+    accessNote: null,
+    // DynamoDB Local runs on the JVM; its image is the sign.
+    local: { image: /dynamodb-local|dynamodb/, ports: [8000], program: /dynamodblocal/ },
+    agentNote:
+      'It signs in with the AWS profile (or the default AWS credentials), so there is no secret. For DynamoDB Local set endpoint to its address. At read only the tools that get, query and scan load; at write the agent can also put, update and delete items and create, change and delete tables.',
+  }),
+  entry({
+    id: 'd1',
+    category: ConnectionCategory.Cloud,
+    name: 'Cloudflare D1',
+    description: 'SQLite databases on Cloudflare',
+    icon: 'cloudflare',
+    fields: [
+      { key: 'account_id', label: 'Account id', kind: 'text', placeholder: '0123456789abcdef0123456789abcdef' },
+      { key: 'database_id', label: 'Database id (optional)', kind: 'text' },
+    ],
+    config: z.strictObject({ account_id: z.string().min(1), database_id: z.string().optional() }),
+    secret: { holds: 'password', label: 'API token', required: true },
+    server: { runner: 'npx', package: '@cloudflare/mcp-server-cloudflare' },
+    access: NO_READ_ONLY,
+    accessNote:
+      '@cloudflare/mcp-server-cloudflare has no read-only mode: d1_query runs any SQL, and the server also loads tools that change Workers, KV and R2, so the agent gets read and write or nothing.',
+    agentNote:
+      'Its tools take the database id on each call; d1_list_databases lists them. The API token reaches what its permissions allow in the account.',
+  }),
+  entry({
+    id: 'r2sql',
+    category: ConnectionCategory.Analytics,
+    name: 'Cloudflare R2 SQL',
+    description: 'SQL over Iceberg tables in R2',
+    icon: 'cloudflare',
+    fields: [
+      { key: 'account_id', label: 'Account id', kind: 'text', placeholder: '0123456789abcdef0123456789abcdef' },
+      { key: 'bucket', label: 'Bucket', kind: 'text', placeholder: 'analytics' },
+    ],
+    config: z.strictObject({ account_id: z.string().min(1), bucket: z.string().min(1) }),
+    secret: { holds: 'password', label: 'API token (optional)', required: false },
+    server: null,
+    access: [AccessLevel.None],
+    accessNote: 'No published MCP Server runs R2 SQL queries, so it saves with Access Level none.',
+  }),
+  entry({
+    id: 'trino',
+    category: ConnectionCategory.Analytics,
+    name: 'Trino',
+    description: 'Distributed SQL query engine',
+    icon: 'trino',
+    fields: TRINO_FIELDS,
+    config: trinoConfig,
+    secret: PASSWORD,
+    server: { runner: 'uvx', package: 'trino-mcp' },
+    access: NO_READ_ONLY,
+    accessNote:
+      "trino-mcp's read tool checks the SQL's shape only and lets EXECUTE IMMEDIATE '<write>' and COMMENT ON through, which Trino runs, so the agent gets read and write or nothing.",
+    url: { schemes: ['trino'], read: readTrinoUrl },
+    local: { image: /trino/, ports: [8080], program: /trino-server/ },
+    agentNote:
+      'With no password it signs in without one, as a Trino without authentication takes; tls require uses https.',
+  }),
+  entry({
+    id: 'presto',
+    category: ConnectionCategory.Analytics,
+    name: 'Presto',
+    description: 'Distributed SQL query engine',
+    icon: 'presto',
+    fields: TRINO_FIELDS,
+    config: trinoConfig,
+    secret: PASSWORD,
+    server: null,
+    access: [AccessLevel.None],
+    accessNote:
+      'No published MCP Server speaks Presto: the Trino servers send X-Trino headers, which Presto refuses ("User must be set"), so it saves with Access Level none.',
+    url: { schemes: ['presto'], read: readTrinoUrl },
+    local: { image: /presto/, ports: [8080], program: /presto-server/ },
+  }),
+  entry({
+    id: 'oracle',
+    category: ConnectionCategory.Relational,
+    name: 'Oracle',
+    description: 'Oracle Database',
+    icon: 'oracle',
+    fields: networkFields({ port: 1521, database: 'FREEPDB1', user: 'system' }),
+    config: networkConfig,
+    secret: { holds: 'password', label: 'Password', required: true },
+    server: { runner: 'npx', package: '@bytebase/dbhub' },
+    access: ALL_LEVELS,
+    accessNote: null,
+    url: {
+      schemes: ['oracle'],
+      read: (url) => readNetworkUrl(url, { port: 1521, database: 'FREEPDB1', user: 'system' }),
+    },
+    local: { image: /oracle/, ports: [1521], program: /^(tnslsnr|oracle)/ },
+    agentNote:
+      'The database is the service name, such as FREEPDB1 or ORCLPDB1. At read, only SELECT, WITH and EXPLAIN run, each in a read-only transaction that is rolled back.',
+  }),
+  entry({
+    id: 'hana',
+    category: ConnectionCategory.Relational,
+    name: 'SAP HANA',
+    description: 'SAP HANA and HANA Cloud',
+    icon: 'sap',
+    fields: [
+      { key: 'host', label: 'Host', kind: 'text', placeholder: 'abc123.hana.prod-eu10.hanacloud.ondemand.com' },
+      { key: 'port', label: 'Port', kind: 'number', placeholder: '443' },
+      { key: 'user', label: 'User', kind: 'text', placeholder: 'DBADMIN' },
+      { key: 'schema', label: 'Schema (optional)', kind: 'text' },
+      { key: 'tls', label: 'TLS (optional)', kind: 'text', placeholder: TLS_MODES.join(', ') },
+    ],
+    config: z.strictObject({
+      host: z.string().min(1),
+      port,
+      user: z.string().min(1),
+      schema: z.string().optional(),
+      tls: z.enum(TLS_MODES).optional(),
+    }),
+    secret: { holds: 'password', label: 'Password', required: true },
+    server: { runner: 'npx', package: 'hana-mcp-server' },
+    access: NO_READ_ONLY,
+    accessNote:
+      'hana-mcp-server refuses only statements that start with INSERT, UPDATE, DELETE or TRUNCATE; CREATE, DROP, ALTER, MERGE and CALL still run, so the agent gets read and write or nothing.',
+    url: {
+      schemes: ['hana', 'saphana'],
+      read: (url) =>
+        withSecret(
+          { ...firstHost(url, 443), user: url.user || 'SYSTEM', ...(url.path ? { schema: url.path } : {}) },
+          url.password,
+        ),
+    },
+    local: { image: /hana/, ports: [39041, 39017, 39015], program: /^hdb(indexserver|nameserver)/ },
+    agentNote:
+      'HANA Cloud listens on 443; an on-premise tenant on 3<instance>15 or 3<instance>41. TLS is verify-full unless set.',
+  }),
+  entry({
+    id: 'teradata',
+    category: ConnectionCategory.Analytics,
+    name: 'Teradata',
+    description: 'Teradata Vantage',
+    icon: 'teradata',
+    fields: [
+      { key: 'host', label: 'Host', kind: 'text', placeholder: 'td.example.com' },
+      { key: 'port', label: 'Port', kind: 'number', placeholder: '1025' },
+      { key: 'database', label: 'Database (optional)', kind: 'text' },
+      { key: 'user', label: 'User', kind: 'text', placeholder: 'dbc' },
+    ],
+    config: z.strictObject({ host: z.string().min(1), port, database: z.string().optional(), user: z.string().min(1) }),
+    secret: { holds: 'password', label: 'Password', required: true },
+    server: { runner: 'uvx', package: 'teradata-mcp-server' },
+    access: NO_READ_ONLY,
+    accessNote:
+      "teradata-mcp-server's query tool runs any SQL it is given; its read-only label is a hint to the agent, not a check, so the agent gets read and write or nothing.",
+    url: {
+      schemes: ['teradata', 'teradatasql'],
+      read: (url) =>
+        withSecret(
+          { ...firstHost(url, 1025), ...(url.path ? { database: url.path } : {}), user: url.user || 'dbc' },
+          url.password,
+        ),
+    },
+    agentNote: 'The first start downloads the Teradata driver (about 120 MB).',
+  }),
+  entry({
+    id: 'dameng',
+    category: ConnectionCategory.Relational,
+    name: 'Dameng DM8',
+    description: 'Dameng database',
+    icon: 'dameng',
+    fields: [
+      { key: 'host', label: 'Host', kind: 'text', placeholder: 'dm.example.com' },
+      { key: 'port', label: 'Port', kind: 'number', placeholder: '5236' },
+      { key: 'user', label: 'User', kind: 'text', placeholder: 'SYSDBA' },
+      { key: 'schema', label: 'Schema (optional)', kind: 'text' },
+    ],
+    config: z.strictObject({ host: z.string().min(1), port, user: z.string().min(1), schema: z.string().optional() }),
+    secret: { holds: 'password', label: 'Password', required: true },
+    server: { runner: 'npx', package: 'mcp-server-dmdb' },
+    access: ALL_LEVELS,
+    accessNote: null,
+    url: {
+      schemes: ['dm', 'dameng'],
+      read: (url) =>
+        withSecret(
+          { ...firstHost(url, 5236), user: url.user || 'SYSDBA', ...(url.path ? { schema: url.path } : {}) },
+          url.password,
+        ),
+    },
+    local: { image: /dameng|dm8/, ports: [5236], program: /^dmserver/ },
+    agentNote:
+      'At read the tools that change data and schema are not loaded, and each query must be one statement that the server itself types as SELECT.',
+  }),
+  entry({
+    id: 'kingbase',
+    category: ConnectionCategory.Relational,
+    name: 'KingbaseES',
+    description: 'Kingbase database, Postgres wire compatible',
+    icon: 'kingbase',
+    fields: networkFields({ port: 54321, database: 'test', user: 'system' }),
+    config: networkConfig,
+    secret: { holds: 'password', label: 'Password', required: true },
+    server: { runner: 'npx', package: '@bytebase/dbhub' },
+    access: ALL_LEVELS,
+    accessNote: null,
+    url: {
+      schemes: ['kingbase', 'kingbasees'],
+      read: (url) => readNetworkUrl(url, { port: 54321, database: 'test', user: 'system' }),
+    },
+    local: { image: /kingbase/, ports: [54321], program: /^kingbase/ },
+    agentNote:
+      'dbhub reaches it as Postgres: at read each statement runs in BEGIN READ ONLY and writes are refused first.',
+  }),
 ] as const;
 
 /** A Connection type: the id of one catalog entry. */
@@ -766,8 +1187,8 @@ export type UrlImport = ({ type: ConnectionType } & UrlFill) | { error: string }
 
 /** Reads a pasted connection URL with the catalog entry whose schemes take it. */
 export function importConnectionUrl(text: string): UrlImport {
-  // `sqlite:/path/app.db` has no `//`, which every other connection URL has.
-  const url = splitConnectionUrl(text.trim().replace(/^(sqlite3?):(?!\/\/)/i, '$1://'));
+  // `sqlite:/path/app.db` and `md:my_db` have no `//`, which every other connection URL has.
+  const url = splitConnectionUrl(text.trim().replace(/^(sqlite3?|duckdb|md|motherduck):(?!\/\/)/i, '$1://'));
   if (!url) return { error: 'That is not a connection URL, such as postgres://user@host:5432/db.' };
   const reader = CONNECTION_CATALOG.find((one) => one.url?.schemes.includes(url.scheme));
   if (!reader?.url) return { error: `No Connection type reads ${url.scheme}:// yet.` };

@@ -224,21 +224,21 @@ describe('Access Level', () => {
     expect(refused.body.error.message).toContain('redis-mcp-server has no read-only mode');
     const prod = await api(ctx.daemon).post('/connections', { name: 'r', type: 'redis', config: redis });
     expect(prod.body.data.access).toBe('none');
-    const kafka = { bootstrap_servers: 'k:9092', sasl_mechanism: '', schema_registry_url: '', kafbat_url: '' };
-    const kafkaWrite = await api(ctx.daemon).post('/connections', {
-      name: 'k',
-      type: 'kafka',
-      config: kafka,
+    const presto = { host: 'presto.example.com', port: 8080, user: 'analyst' };
+    const prestoWrite = await api(ctx.daemon).post('/connections', {
+      name: 'p',
+      type: 'presto',
+      config: presto,
       access: 'write',
     });
-    expect(kafkaWrite.status).toBe(400);
-    expect(kafkaWrite.body.error.message).toContain('No MCP Server is picked for Kafka yet');
+    expect(prestoWrite.status).toBe(400);
+    expect(prestoWrite.body.error.message).toContain('No published MCP Server speaks Presto');
     expect(
       (
         await api(ctx.daemon).post('/connections', {
-          name: 'k',
-          type: 'kafka',
-          config: kafka,
+          name: 'p',
+          type: 'presto',
+          config: presto,
           access: 'none',
         })
       ).status,

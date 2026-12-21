@@ -238,8 +238,25 @@ export function MessageBox({
   };
   // An element picked in the Browser panel or a tab's window lands here with its crop attached.
   useIncomingPicks(id, elements.add, takesPicks);
+  // Side chats ask beside a Session that works in a folder of its own (docs/specs/side-chats.md).
+  const sideChats =
+    (session.kind === SessionKind.Repo || session.kind === SessionKind.Anonymous) && session.pr_action === null;
   const commands: ComposerCommand[] = [
     ...sessionCommands,
+    ...(sideChats
+      ? [
+          {
+            name: 'side',
+            description: 'Ask a side question in a side chat; this Session keeps working',
+            run: () => editor.current?.insertText('/side '),
+          },
+          {
+            name: 'btw',
+            description: 'By the way: a side question in a side chat',
+            run: () => editor.current?.insertText('/btw '),
+          },
+        ]
+      : []),
     { name: 'skills', description: 'Pick a skill to run', run: () => editor.current?.insertText('$') },
     { name: 'files', description: 'Search files to mention', run: () => editor.current?.insertText('@') },
   ];

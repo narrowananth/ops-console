@@ -2,13 +2,15 @@ import { createHash } from 'node:crypto';
 import { chmod, copyFile, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type { LocalToolId } from '@ops-console/shared';
+import type { LocalToolCommand, LocalToolId } from '@ops-console/shared';
 import { z } from 'zod';
 import { execProgram } from '../common/platform';
+import { awsCpu, awsZipUrl } from './aws-cli';
+import { unzip } from './unzip';
 
 /**
  * How the console installs one program on this OS. Every route is fixed per program, so no text from a request reaches a
- * command. `manual` has no Install button: its hint says how to install it by hand.
+ * command. `manual` has no Install button: its hint says how to install it by hand, beside the program's commands.
  */
 export type InstallRoute =
   | { kind: 'brew'; args: string[] }
@@ -16,19 +18,36 @@ export type InstallRoute =
   | { kind: 'release'; release: Release }
   | { kind: 'npm'; pkg: string }
   /** The distribution's own package manager through the console's `sudo`, while Administrator access is on. */
-  | { kind: 'system'; manager: SystemManager; pkg: string }
+  | { kind: 'system'; manager: SystemManager; pkgs: string[] }
+  /** AWS CLI v2 from AWS's signed zip, for the user. */
+  | { kind: 'aws-cli' }
   | { kind: 'manual'; hint: string };
 
-/** A program's own GitHub release: the archive for this OS and CPU, checked against the release's checksum file. */
+/** Where a release's files are: its version, and the address of each file by name. */
+export type Published = { version: string; url: (file: string) => string };
+
+/** Fetches a URL's body; rejects on a status that is not 2xx. Tests pass a fake publisher. */
+export type Download = (url: string) => Promise<Buffer>;
+
+/**
+ * A program's own build, from its publisher: the file for this OS and CPU, checked against the SHA-256 the publisher
+ * lists beside it. A `.tar.gz` or `.zip` is unpacked; any other file is the program itself.
+ */
 export type Release = {
-  repo: string;
-  /** The archive's name for a version, OS and CPU; null where the release has no build. */
+  /** Who publishes it: a GitHub repo, or the vendor's download site. */
+  from: string;
+  /** The latest version and where its files are. */
+  latest: (download: Download, platform: string, arch: string) => Promise<Published>;
+  /** The file's name for a version, OS and CPU; null where the publisher has no build. */
   asset: (version: string, platform: string, arch: string) => string | null;
-  /** The checksum file's name: `sha256  <asset>` lines. */
-  checksums: (version: string) => string;
-  /** The programs the archive holds, which go into the user's bin folder. */
+  /** The file listing the asset's SHA-256: `sha256  <asset>` lines, or the bare hash. */
+  checksums: (version: string, asset: string) => string;
+  /** The programs it holds, which go into the user's bin folder. */
   bins: string[];
 };
+
+/** The Linux package managers that install through `sudo`, each named for the distributions that use it. */
+export type SystemManager = 'apt-get' | 'dnf' | 'pacman';
 
 /** Homebrew's formulae and casks on macOS: the routes the console has always used. Terraform comes from its own tap. */
 const MAC_BREW: Partial<Record<LocalToolId, string[]>> = {
@@ -48,7 +67,7 @@ const MAC_BREW: Partial<Record<LocalToolId, string[]>> = {
   'cursor-agent': ['install', '--cask', 'cursor-cli'],
 };
 
-/** Homebrew on Linux takes the same formulae and taps, and no cask: Docker, gcloud and Cursor's CLI go another way. */
+/** Homebrew on Linux, where the operator has it, takes the same formulae and taps, and no cask. */
 const LINUX_BREW: Partial<Record<LocalToolId, string[]>> = Object.fromEntries(
   Object.entries(MAC_BREW).filter(([id, args]) => id !== 'docker' && !args.includes('--cask')),
 );
@@ -68,24 +87,70 @@ const WINGET: Partial<Record<LocalToolId, string>> = {
   npx: 'OpenJS.NodeJS.LTS',
 };
 
+/** Docker Desktop on Windows: shown to run, not installed by the console, since it needs WSL and a restart. */
+const WINGET_BY_HAND: Partial<Record<LocalToolId, string>> = { docker: 'Docker.DockerDesktop' };
+
 /** GoReleaser's names: `Linux`/`Windows` and `x86_64`/`arm64`, or lower case with `amd64`. */
 const goArch = (arch: string, amd64 = 'x86_64') => (arch === 'x64' ? amd64 : arch === 'arm64' ? 'arm64' : null);
 const goOs = (platform: string) => (platform === 'win32' ? 'Windows' : platform === 'linux' ? 'Linux' : null);
 const archive = (platform: string) => (platform === 'win32' ? 'zip' : 'tar.gz');
+/** A Linux build named with `amd64`/`arm64`, as Kubernetes, Helm, HashiCorp, OpenTofu and GitLab name theirs. */
+const linuxArch = (platform: string, arch: string) => (platform === 'linux' ? goArch(arch, 'amd64') : null);
 
-/** Releases checked against their assets on GitHub (github-mcp-server v2.4, pup v3.2, bkt v0.43, gh v2.108, uv 0.14). */
+/** A version a publisher names, before it goes into an address. */
+const versionSchema = z.string().regex(/^v?\d+\.\d+\.\d+$/);
+
+const githubLatestSchema = z.object({
+  tag_name: versionSchema,
+  assets: z.array(z.object({ name: z.string(), browser_download_url: z.string() })),
+});
+
+const json = async (download: Download, url: string): Promise<unknown> =>
+  JSON.parse((await download(url)).toString('utf8'));
+
+/** The latest release of a GitHub repo, its files by their asset names. */
+async function githubLatest(repo: string, download: Download): Promise<Published & { tag: string }> {
+  const latest = githubLatestSchema.parse(await json(download, `https://api.github.com/repos/${repo}/releases/latest`));
+  return {
+    version: latest.tag_name.replace(/^v/, ''),
+    tag: latest.tag_name,
+    url: (file) => {
+      const found = latest.assets.find((asset) => asset.name === file);
+      if (!found) throw new Error(`${repo} ${latest.tag_name} has no ${file}`);
+      return found.browser_download_url;
+    },
+  };
+}
+
+const github = (repo: string, release: Omit<Release, 'from' | 'latest'>): Release => ({
+  ...release,
+  from: repo,
+  latest: (download) => githubLatest(repo, download),
+});
+
+const gitlabLatestSchema = z.object({
+  tag_name: versionSchema,
+  assets: z.object({ links: z.array(z.object({ name: z.string(), direct_asset_url: z.string() })) }),
+});
+
+const hashicorpLatestSchema = z.object({ version: versionSchema, is_prerelease: z.boolean() });
+
+/**
+ * Builds checked against what each publisher serves (December 2026): github-mcp-server v2.4, pup v3.2, bkt v0.43, gh
+ * v2.108, uv 0.14 and OpenTofu v1.13 on GitHub; kubectl v1.38 on dl.k8s.io (`kubectl.sha256` holds the bare hash);
+ * Helm v4.3 on get.helm.sh (`.sha256sum` beside each archive); Terraform 1.17 on releases.hashicorp.com (`SHA256SUMS`);
+ * glab v1.140 on gitlab.com (`checksums.txt`).
+ */
 const RELEASES: Partial<Record<LocalToolId, Release>> = {
-  'github-mcp-server': {
-    repo: 'github/github-mcp-server',
+  'github-mcp-server': github('github/github-mcp-server', {
     asset: (_v, platform, arch) => {
       const [o, a] = [goOs(platform), goArch(arch)];
       return o && a ? `github-mcp-server_${o}_${a}.${archive(platform)}` : null;
     },
     checksums: (v) => `github-mcp-server_${v}_checksums.txt`,
     bins: ['github-mcp-server'],
-  },
-  pup: {
-    repo: 'datadog-labs/pup',
+  }),
+  pup: github('datadog-labs/pup', {
     asset: (v, platform, arch) => {
       const [o, a] = [goOs(platform), goArch(arch)];
       // Windows has an x86_64 build only.
@@ -94,9 +159,8 @@ const RELEASES: Partial<Record<LocalToolId, Release>> = {
     },
     checksums: (v) => `pup_${v}_checksums.txt`,
     bins: ['pup'],
-  },
-  bkt: {
-    repo: 'avivsinai/bitbucket-cli',
+  }),
+  bkt: github('avivsinai/bitbucket-cli', {
     asset: (v, platform, arch) => {
       const [o, a] = [goOs(platform)?.toLowerCase(), goArch(arch)];
       if (!o || !a || (platform === 'win32' && a !== 'x86_64')) return null;
@@ -104,24 +168,96 @@ const RELEASES: Partial<Record<LocalToolId, Release>> = {
     },
     checksums: () => 'checksums.txt',
     bins: ['bkt'],
-  },
-  gh: {
-    repo: 'cli/cli',
+  }),
+  gh: github('cli/cli', {
     asset: (v, platform, arch) => {
-      const a = goArch(arch, 'amd64');
-      return platform === 'linux' && a ? `gh_${v}_linux_${a}.tar.gz` : null;
+      const a = linuxArch(platform, arch);
+      return a ? `gh_${v}_linux_${a}.tar.gz` : null;
     },
     checksums: (v) => `gh_${v}_checksums.txt`,
     bins: ['gh'],
-  },
-  uvx: {
-    repo: 'astral-sh/uv',
+  }),
+  uvx: github('astral-sh/uv', {
     asset: (_v, platform, arch) => {
       const cpu = arch === 'x64' ? 'x86_64' : arch === 'arm64' ? 'aarch64' : null;
       return platform === 'linux' && cpu ? `uv-${cpu}-unknown-linux-gnu.tar.gz` : null;
     },
     checksums: () => 'sha256.sum',
     bins: ['uv', 'uvx'],
+  }),
+  tofu: github('opentofu/opentofu', {
+    asset: (v, platform, arch) => {
+      const a = linuxArch(platform, arch);
+      return a ? `tofu_${v}_linux_${a}.tar.gz` : null;
+    },
+    checksums: (v) => `tofu_${v}_SHA256SUMS`,
+    bins: ['tofu'],
+  }),
+  kubectl: {
+    from: 'dl.k8s.io',
+    latest: async (download, platform, arch) => {
+      const tag = versionSchema.parse((await download('https://dl.k8s.io/release/stable.txt')).toString('utf8').trim());
+      const cpu = linuxArch(platform, arch);
+      return {
+        version: tag.replace(/^v/, ''),
+        url: (file) => `https://dl.k8s.io/release/${tag}/bin/linux/${cpu}/${file}`,
+      };
+    },
+    asset: (_v, platform, arch) => (linuxArch(platform, arch) ? 'kubectl' : null),
+    checksums: (_v, asset) => `${asset}.sha256`,
+    bins: ['kubectl'],
+  },
+  helm: {
+    from: 'get.helm.sh',
+    latest: async (download) => {
+      const { version } = await githubLatest('helm/helm', download);
+      return { version, url: (file) => `https://get.helm.sh/${file}` };
+    },
+    asset: (v, platform, arch) => {
+      const a = linuxArch(platform, arch);
+      return a ? `helm-v${v}-linux-${a}.tar.gz` : null;
+    },
+    checksums: (_v, asset) => `${asset}.sha256sum`,
+    bins: ['helm'],
+  },
+  terraform: {
+    from: 'releases.hashicorp.com',
+    latest: async (download) => {
+      const latest = hashicorpLatestSchema.parse(
+        await json(download, 'https://api.releases.hashicorp.com/v1/releases/terraform/latest'),
+      );
+      if (latest.is_prerelease) throw new Error('HashiCorp names a prerelease as the latest Terraform');
+      const version = latest.version.replace(/^v/, '');
+      return { version, url: (file) => `https://releases.hashicorp.com/terraform/${version}/${file}` };
+    },
+    asset: (v, platform, arch) => {
+      const a = linuxArch(platform, arch);
+      return a ? `terraform_${v}_linux_${a}.zip` : null;
+    },
+    checksums: (v) => `terraform_${v}_SHA256SUMS`,
+    bins: ['terraform'],
+  },
+  glab: {
+    from: 'gitlab.com/gitlab-org/cli',
+    latest: async (download) => {
+      const latest = gitlabLatestSchema.parse(
+        await json(download, 'https://gitlab.com/api/v4/projects/gitlab-org%2Fcli/releases/permalink/latest'),
+      );
+      return {
+        version: latest.tag_name.replace(/^v/, ''),
+        url: (file) => {
+          const found = latest.assets.links.find((link) => link.name === file);
+          if (!found) throw new Error(`glab ${latest.tag_name} has no ${file}`);
+          return found.direct_asset_url;
+        },
+      };
+    },
+    asset: (v, platform, arch) => {
+      const a = linuxArch(platform, arch);
+      return a ? `glab_${v}_linux_${a}.tar.gz` : null;
+    },
+    checksums: () => 'checksums.txt',
+    bins: ['glab'],
   },
 };
 
@@ -131,24 +267,30 @@ const RELEASES: Partial<Record<LocalToolId, Release>> = {
  */
 const NPM: Partial<Record<LocalToolId, string>> = {};
 
-/** The Linux package managers that install through `sudo`. */
-export type SystemManager = 'apt-get' | 'dnf';
-
 /**
- * What Debian and Ubuntu's apt and Fedora's dnf carry under the program's own name, chosen conservatively: kubectl,
- * Helm, glab and uv are not in the base repositories, and Fedora packages the AWS CLI apart from `awscli`.
+ * The distributions' own packages where they keep up with the program, by package manager. Checked against Arch's
+ * [extra] and Fedora 44 (December 2026); Debian and Ubuntu carry only nginx, Docker and Node.js current enough. Fedora's
+ * `nodejs` and `npm` are not checked: Fedora ships Node by major version, and these are the names its docs give.
  */
-const SYSTEM: Partial<Record<LocalToolId, Partial<Record<SystemManager, string>>>> = {
-  nginx: { 'apt-get': 'nginx', dnf: 'nginx' },
-  docker: { 'apt-get': 'docker.io', dnf: 'moby-engine' },
-  aws: { 'apt-get': 'awscli' },
-  gh: { 'apt-get': 'gh', dnf: 'gh' },
+const SYSTEM: Partial<Record<LocalToolId, Partial<Record<SystemManager, string[]>>>> = {
+  nginx: { 'apt-get': ['nginx'], dnf: ['nginx'], pacman: ['nginx'] },
+  docker: { 'apt-get': ['docker.io'], dnf: ['moby-engine'], pacman: ['docker'] },
+  kubectl: { pacman: ['kubectl'] },
+  helm: { dnf: ['helm'], pacman: ['helm'] },
+  terraform: { pacman: ['terraform'] },
+  tofu: { pacman: ['opentofu'] },
+  az: { dnf: ['azure-cli'], pacman: ['azure-cli'] },
+  gh: { dnf: ['gh'], pacman: ['github-cli'] },
+  glab: { pacman: ['glab'] },
+  uvx: { dnf: ['uv'], pacman: ['uv'] },
+  npx: { 'apt-get': ['nodejs', 'npm'], dnf: ['nodejs', 'npm'], pacman: ['nodejs', 'npm'] },
 };
 
 /** How to get each program by hand where the console has no route on this OS. */
 const BY_HAND: Partial<Record<LocalToolId, string>> = {
   docker: 'Install Docker Desktop or Docker Engine from docs.docker.com/get-docker',
   gcloud: 'Install the Google Cloud CLI from cloud.google.com/sdk/docs/install',
+  az: 'Install the Azure CLI from learn.microsoft.com/cli/azure/install-azure-cli',
   nginx: 'Install nginx from nginx.org/en/download.html',
   slashdocs: 'Install the slashdocs CLI',
   npx: 'It comes with Node.js: install it from nodejs.org',
@@ -157,28 +299,30 @@ const BY_HAND: Partial<Record<LocalToolId, string>> = {
   bkt: 'Get it from github.com/avivsinai/bitbucket-cli',
 };
 
-const NEEDS_LINUX_BREW = 'Install Homebrew on Linux from brew.sh first';
+/** What a Linux distribution with this package manager has, and whether the console's `sudo` can run it. */
+export type LinuxSystem = { manager: SystemManager | null; sudo: boolean };
+
+const NO_LINUX: LinuxSystem = { manager: null, sudo: false };
 
 /**
- * The route for `id` on this OS. macOS: Homebrew, as always. Linux: Homebrew on Linux when it is installed, else the
- * distribution's apt-get or dnf through the console's `sudo` while Administrator access is on, else the program's own
- * release, else the step to install Homebrew; without Administrator access nothing runs with sudo. Windows: winget, else the program's
- * own release. A program with none of these shows how to install it by hand.
+ * The route for `id` on this OS. macOS: Homebrew, as always. Windows: winget, else the program's own release. Linux:
+ * Homebrew on Linux only where the operator has it; else the distribution's package through the console's `sudo` while
+ * Administrator access is on; else AWS's or the program's own build into the user's folders. A program with none of
+ * these shows how to install it by hand.
  */
 export function installRoute(
   id: LocalToolId,
   platform: string,
   hasBrew: boolean,
   arch: string = process.arch,
-  /** The Linux package manager `sudo` can run, while Administrator access is on; null otherwise. */
-  system: SystemManager | null = null,
+  linux: LinuxSystem = NO_LINUX,
 ): InstallRoute {
   const byHand = (fallback?: string): InstallRoute => ({
     kind: 'manual',
     hint: BY_HAND[id] ?? fallback ?? 'Install it by hand',
   });
   const release = RELEASES[id];
-  const ownRelease = release !== undefined && release.asset('0', platform, arch) !== null;
+  const ownRelease = release !== undefined && release.asset('0.0.0', platform, arch) !== null;
   if (platform === 'darwin') {
     const args = MAC_BREW[id];
     if (args) return { kind: 'brew', args };
@@ -194,13 +338,203 @@ export function installRoute(
   }
   const args = LINUX_BREW[id];
   if (args && hasBrew) return { kind: 'brew', args };
-  const distro = system === null ? undefined : SYSTEM[id]?.[system];
-  if (system !== null && distro !== undefined) return { kind: 'system', manager: system, pkg: distro };
+  const pkgs = linux.manager === null ? undefined : SYSTEM[id]?.[linux.manager];
+  if (linux.manager !== null && pkgs !== undefined && linux.sudo)
+    return { kind: 'system', manager: linux.manager, pkgs };
+  if (id === 'aws' && awsCpu(arch) !== null) return { kind: 'aws-cli' };
   if (release && ownRelease) return { kind: 'release', release };
   const pkg = NPM[id];
   if (pkg) return { kind: 'npm', pkg };
-  if (id === 'brew') return byHand('Install Homebrew on Linux from brew.sh');
-  return args ? { kind: 'manual', hint: NEEDS_LINUX_BREW } : byHand();
+  if (id === 'brew') return byHand('Optional on Linux: the console installs every program without it');
+  if (pkgs !== undefined)
+    return { kind: 'manual', hint: `Turn Administrator access on to install it with ${linux.manager}` };
+  return byHand();
+}
+
+const BREW_SCRIPT = '/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"';
+
+/** The line that installs `pkgs` with a distribution's package manager. */
+function systemCommand(manager: SystemManager, pkgs: string[]): LocalToolCommand {
+  const names = pkgs.join(' ');
+  if (manager === 'apt-get') {
+    return { label: 'apt', command: `sudo apt-get update && sudo apt-get install -y ${names}` };
+  }
+  if (manager === 'dnf') return { label: 'dnf', command: `sudo dnf install -y ${names}` };
+  return { label: 'pacman', command: `sudo pacman -S --needed --noconfirm ${names}` };
+}
+
+/**
+ * Each vendor's own Linux steps, copied from its install guide (December 2026): kubernetes.io, helm.sh, opentofu.org,
+ * developer.hashicorp.com, docs.aws.amazon.com, learn.microsoft.com, cloud.google.com, docs.docker.com, the GitHub CLI's
+ * install_linux.md, docs.astral.sh and brew.sh. Cursor's is the script cursor.com/install serves; its guide did not load.
+ */
+function vendorLinux(id: LocalToolId, arch: string, manager: SystemManager | null): LocalToolCommand[] {
+  const k8s = goArch(arch, 'amd64');
+  const aws = awsCpu(arch);
+  switch (id) {
+    case 'kubectl':
+      return k8s
+        ? [
+            {
+              label: 'Kubernetes',
+              command: [
+                `curl -LO "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/${k8s}/kubectl"`,
+                'chmod +x kubectl',
+                'mkdir -p ~/.local/bin',
+                'mv ./kubectl ~/.local/bin/kubectl',
+              ].join('\n'),
+            },
+          ]
+        : [];
+    case 'helm':
+      return [
+        {
+          label: 'Helm',
+          command: [
+            'curl -fsSL -o get_helm.sh https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-4',
+            'chmod 700 get_helm.sh',
+            './get_helm.sh',
+          ].join('\n'),
+        },
+      ];
+    case 'tofu':
+      return [
+        {
+          label: 'OpenTofu',
+          command: [
+            "curl --proto '=https' --tlsv1.2 -fsSL https://get.opentofu.org/install-opentofu.sh -o install-opentofu.sh",
+            'chmod +x install-opentofu.sh',
+            './install-opentofu.sh --install-method standalone',
+            'rm -f install-opentofu.sh',
+          ].join('\n'),
+        },
+      ];
+    case 'terraform':
+      if (manager === 'apt-get') {
+        return [
+          {
+            label: 'HashiCorp',
+            command: [
+              'wget -O - https://apt.releases.hashicorp.com/gpg | sudo gpg --dearmor -o /usr/share/keyrings/hashicorp-archive-keyring.gpg',
+              `echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com $(grep -oP '(?<=UBUNTU_CODENAME=).*' /etc/os-release || lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/hashicorp.list`,
+              'sudo apt update && sudo apt install terraform',
+            ].join('\n'),
+          },
+        ];
+      }
+      if (manager === 'dnf') {
+        return [
+          {
+            label: 'HashiCorp',
+            command: [
+              'wget -O- https://rpm.releases.hashicorp.com/fedora/hashicorp.repo | sudo tee /etc/yum.repos.d/hashicorp.repo',
+              'sudo dnf -y install terraform',
+            ].join('\n'),
+          },
+        ];
+      }
+      return [];
+    case 'aws':
+      return aws
+        ? [
+            {
+              label: 'AWS',
+              command: [
+                `curl "${awsZipUrl(aws)}" -o "awscliv2.zip"`,
+                'unzip awscliv2.zip',
+                './aws/install -i ~/.local/aws-cli -b ~/.local/bin',
+              ].join('\n'),
+            },
+          ]
+        : [];
+    case 'az':
+      if (manager === 'apt-get') {
+        return [
+          {
+            label: 'Microsoft',
+            command: "curl -fsSL 'https://azurecliprod.blob.core.windows.net/$root/deb_install.sh' | sudo bash",
+          },
+        ];
+      }
+      return manager === 'dnf' || manager === 'pacman'
+        ? []
+        : [{ label: 'Microsoft', command: 'curl -L https://aka.ms/InstallAzureCli | bash' }];
+    case 'gcloud':
+      return [{ label: 'Google', command: 'curl https://sdk.cloud.google.com | bash' }];
+    case 'docker':
+      return [
+        { label: 'Docker', command: 'curl -fsSL https://get.docker.com -o get-docker.sh\nsudo sh get-docker.sh' },
+      ];
+    case 'gh':
+      return manager === 'apt-get'
+        ? [
+            {
+              label: 'GitHub',
+              command: [
+                '(type -p wget >/dev/null || (sudo apt update && sudo apt install wget -y)) \\',
+                '\t&& sudo mkdir -p -m 755 /etc/apt/keyrings \\',
+                '\t&& out=$(mktemp) && wget -nv -O$out https://cli.github.com/packages/githubcli-archive-keyring.gpg \\',
+                '\t&& cat $out | sudo tee /etc/apt/keyrings/githubcli-archive-keyring.gpg > /dev/null \\',
+                '\t&& sudo chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg \\',
+                '\t&& sudo mkdir -p -m 755 /etc/apt/sources.list.d \\',
+                '\t&& echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" | sudo tee /etc/apt/sources.list.d/github-cli.list > /dev/null \\',
+                '\t&& sudo apt update \\',
+                '\t&& sudo apt install gh -y',
+              ].join('\n'),
+            },
+          ]
+        : [];
+    case 'uvx':
+      return [{ label: 'Astral', command: 'curl -LsSf https://astral.sh/uv/install.sh | sh' }];
+    case 'cursor-agent':
+      return [{ label: 'Cursor', command: 'curl https://cursor.com/install -fsS | bash' }];
+    case 'brew':
+      return [{ label: 'Homebrew', command: BREW_SCRIPT }];
+    default:
+      return [];
+  }
+}
+
+/**
+ * The commands that install `id` on this OS, CPU and distribution, from each vendor's own guide, for the operator to
+ * run in a terminal. They are shown, never run: the console installs only by the fixed routes above.
+ */
+export function installCommands(
+  id: LocalToolId,
+  platform: string,
+  arch: string = process.arch,
+  manager: SystemManager | null = null,
+): LocalToolCommand[] {
+  if (platform === 'darwin') {
+    if (id === 'brew') return [{ label: 'Homebrew', command: BREW_SCRIPT }];
+    const args = MAC_BREW[id];
+    if (args) return [{ label: 'Homebrew', command: `brew ${args.join(' ')}` }];
+    return id === 'npx' ? [{ label: 'Homebrew', command: 'brew install node' }] : [];
+  }
+  if (platform === 'win32') {
+    const wingetId = WINGET[id] ?? WINGET_BY_HAND[id];
+    return wingetId ? [{ label: 'winget', command: `winget install --id ${wingetId} --exact` }] : [];
+  }
+  const pkgs = manager === null ? undefined : SYSTEM[id]?.[manager];
+  const distro = manager !== null && pkgs !== undefined ? [systemCommand(manager, pkgs)] : [];
+  return [...distro, ...vendorLinux(id, arch, manager)];
+}
+
+/** The package manager a Linux distribution uses, from `/etc/os-release`'s ID and ID_LIKE; null when none is known. */
+export function linuxManager(osRelease: string): SystemManager | null {
+  const field = (key: string) =>
+    new RegExp(`^${key}=(.*)$`, 'm')
+      .exec(osRelease)?.[1]
+      ?.trim()
+      .replace(/^["']|["']$/g, '')
+      .toLowerCase() ?? '';
+  const ids = [field('ID'), ...field('ID_LIKE').split(/\s+/)].filter(Boolean);
+  for (const id of ids) {
+    if (id === 'debian' || id === 'ubuntu') return 'apt-get';
+    if (id === 'fedora' || id === 'rhel' || id === 'centos') return 'dnf';
+    if (id === 'arch') return 'pacman';
+  }
+  return null;
 }
 
 /** Runs a program and hands on what it prints as it prints it; rejects when it fails, is missing or runs too long. */
@@ -227,14 +561,6 @@ export async function wingetInstall(id: string, stream: Stream, onOutput: (text:
     await stream('winget', ['install', '--id', id, ...WINGET_BASE], onOutput);
   }
 }
-
-const latestSchema = z.object({
-  tag_name: z.string(),
-  assets: z.array(z.object({ name: z.string(), browser_download_url: z.string() })),
-});
-
-/** Fetches a URL's body; rejects on a status that is not 2xx. Tests pass a fake GitHub. */
-export type Download = (url: string) => Promise<Buffer>;
 
 /** A download that has not finished by then has stalled: the install fails, and the queue moves on. */
 const DOWNLOAD_MS = 10 * 60_000;
@@ -278,46 +604,48 @@ async function filesUnder(dir: string): Promise<string[]> {
   return entries.filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name));
 }
 
+/** The SHA-256 a checksum file gives `name`: its `sha256  <name>` line, or the file's one bare hash. */
+function checksumOf(sums: string, name: string): string | undefined {
+  const lines = sums.split('\n').map((line) => line.trim());
+  const listed = lines.map((line) => /^([0-9a-f]{64})\s+\*?(\S+)$/i.exec(line)).find((match) => match?.[2] === name);
+  if (listed) return listed[1];
+  const bare = lines.filter(Boolean);
+  return bare.length === 1 && /^[0-9a-f]{64}$/i.test(bare[0] ?? '') ? bare[0] : undefined;
+}
+
 /**
- * Installs a program from its latest GitHub release: the archive for this OS and CPU, checked against the release's
- * SHA-256 checksum, unpacked with `tar` (which reads a zip on Windows too), and its programs copied into `binDir`.
+ * Installs a program from its publisher's latest build for this OS and CPU, checked against the SHA-256 the publisher
+ * lists, and copies its programs into `binDir`. A `.tar.gz` unpacks with `tar`, as does a zip on Windows; a zip
+ * elsewhere unpacks in the daemon, since Linux may lack `unzip`. Any other file is the program itself.
  */
 export async function installRelease(
   release: Release,
   options: { platform: string; arch: string; binDir: string; download: Download; onOutput: (text: string) => void },
 ): Promise<void> {
   const { platform, arch, binDir, onOutput } = options;
-  const api = `https://api.github.com/repos/${release.repo}/releases/latest`;
-  const latest = latestSchema.parse(JSON.parse((await options.download(api)).toString('utf8')));
-  const version = latest.tag_name.replace(/^v/, '');
-  const name = release.asset(version, platform, arch);
-  if (name === null) throw new Error(`${release.repo} has no build for this machine`);
-  const url = (file: string) => {
-    const found = latest.assets.find((asset) => asset.name === file);
-    if (!found) throw new Error(`${release.repo} ${latest.tag_name} has no ${file}`);
-    return found.browser_download_url;
-  };
-  onOutput(`Downloading ${name} from ${release.repo} ${latest.tag_name}\n`);
-  const [archiveBytes, sums] = await Promise.all([
-    options.download(url(name)),
-    options.download(url(release.checksums(version))),
+  const published = await release.latest(options.download, platform, arch);
+  const name = release.asset(published.version, platform, arch);
+  if (name === null) throw new Error(`${release.from} has no build for this machine`);
+  onOutput(`Downloading ${name} from ${release.from}, version ${published.version}\n`);
+  const [bytes, sums] = await Promise.all([
+    options.download(published.url(name)),
+    options.download(published.url(release.checksums(published.version, name))),
   ]);
-  const expected = sums
-    .toString('utf8')
-    .split('\n')
-    .map((line) => /^([0-9a-f]{64})\s+\*?(\S+)$/i.exec(line.trim()))
-    .find((match) => match?.[2] === name)?.[1];
+  const expected = checksumOf(sums.toString('utf8'), name);
   if (expected === undefined) throw new Error(`the checksum file names no ${name}`);
-  const actual = createHash('sha256').update(archiveBytes).digest('hex');
+  const actual = createHash('sha256').update(bytes).digest('hex');
   if (actual.toLowerCase() !== expected.toLowerCase()) throw new Error(`${name} does not match its checksum`);
   onOutput('Checksum matches\n');
   const work = await mkdtemp(path.join(os.tmpdir(), 'ops-console-install-'));
   try {
-    const file = path.join(work, name);
-    await writeFile(file, archiveBytes);
     const unpacked = path.join(work, 'unpacked');
     await mkdir(unpacked);
-    await execProgram('tar', ['-xf', file, '-C', unpacked], { timeout: 120_000 });
+    if (name.endsWith('.zip') && platform !== 'win32') await unzip(bytes, unpacked);
+    else if (name.endsWith('.zip') || name.endsWith('.tar.gz')) {
+      const file = path.join(work, name);
+      await writeFile(file, bytes);
+      await execProgram('tar', ['-xf', file, '-C', unpacked], { timeout: 120_000 });
+    } else await writeFile(path.join(unpacked, name), bytes);
     const files = await filesUnder(unpacked);
     await mkdir(binDir, { recursive: true });
     for (const bin of release.bins) {

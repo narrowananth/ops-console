@@ -638,6 +638,13 @@
       "when": 1797834600000,
       "tag": "0090_session_groups",
       "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "6",
+      "when": 1797921000000,
+      "tag": "0091_side_chats",
+      "breakpoints": true
     }
   ]
 }

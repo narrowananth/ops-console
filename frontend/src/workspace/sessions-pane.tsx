@@ -30,7 +30,7 @@ import {
   useBranches,
   useCreateAnonymousSession,
   useCreateRepoSession,
-  useRepoSessions,
+  useInboxSessions,
   useRepos,
   useStopSession,
 } from '../lib/queries';
@@ -648,7 +648,7 @@ function crossCall(from: SessionSection, to: SessionSection): LifecycleCall | nu
 
 export function SessionsPane({ selected, onSelect }: { selected: string | null; onSelect: (id: string) => void }) {
   const repos = useRepos();
-  const sessions = useRepoSessions();
+  const sessions = useInboxSessions();
   const runs = useAgentRuns();
   const lifecycle = useSessionLifecycleSetting();
   const act = useLifecycleAct();

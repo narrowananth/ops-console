@@ -701,22 +701,17 @@ describe('the agent creates, changes and deletes Connections', () => {
     expect(tests()).toBe(before);
   });
 
-  it('stores a kafka Connection unchecked, as no server can check it yet, and refuses a name with a space', async () => {
+  it('stores a presto Connection unchecked, as no server can check it, and refuses a name with a space', async () => {
     const ctx = await start();
     const id = await ctx.session(AccessMode.Full);
-    const kafka = {
+    const presto = {
       name: 'events',
-      type: 'kafka',
-      config: {
-        bootstrap_servers: 'kafka.example.com:9092',
-        sasl_mechanism: '',
-        schema_registry_url: '',
-        kafbat_url: '',
-      },
+      type: 'presto',
+      config: { host: 'presto.example.com', port: 8080, user: 'analyst' },
     };
-    expect(json(await (await ctx.call(id, 'save_connection', kafka)).run())).toMatchObject({
+    expect(json(await (await ctx.call(id, 'save_connection', presto)).run())).toMatchObject({
       saved: true,
-      connection: { name: 'events', type: 'kafka', access: 'none' },
+      connection: { name: 'events', type: 'presto', access: 'none' },
     });
     const spaced = await (await ctx.call(id, 'save_connection', { ...SAVE, name: 'orders db', secret: 'pw-1' })).run();
     expect(spaced.isError).toBe(true);
