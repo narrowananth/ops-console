@@ -15,6 +15,14 @@
       transform: translateY(6px);
     }
   }
+  /* The right panel opening beside the conversation, or over it in a narrow window. */
+  --animate-panel-in: panel-in 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
+  @keyframes panel-in {
+    from {
+      opacity: 0;
+      transform: translateX(12px);
+    }
+  }
   --color-*: initial;
   --color-bg: #f3f2f2;
   --color-surface: #ebe9e8;
@@ -333,4 +341,12 @@
 
 .window-bar :is(button, a, input, select, textarea) {
   -webkit-app-region: no-drag;
+}
+
+/* A token of highlighted code on the page's own fill (diffs, the File tab): its colour follows the page's theme. */
+.syntax-token {
+  color: var(--token-light, inherit);
+}
+[data-theme="dark"] .syntax-token {
+  color: var(--token-dark, inherit);
 }

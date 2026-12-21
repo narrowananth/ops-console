@@ -49,6 +49,7 @@ import {
   diffCommitsSchema,
   diffRefsSchema,
   diskAccessSchema,
+  type EditorId,
   type Effort,
   ErrorCode,
   editedMessageSchema,
@@ -160,7 +161,9 @@ import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClie
 import { useEffect } from 'react';
 import { z } from 'zod';
 import { ApiError, apiGet, apiGetTrustedList, apiSend, apiUpload } from './api';
+import { PREFERRED_EDITOR } from './editors';
 import { randomId } from './random-id';
+import { readStored } from './remember';
 import { sessionToken } from './session';
 import { forgetSessions } from './session-storage';
 
@@ -1982,16 +1985,27 @@ export function useRewindMessage(sessionId: string) {
   });
 }
 
-/** Opens a file of the Session's folder, or of an Opened Repo, in the editor of the machine the daemon runs on. */
+/**
+ * Opens a file of the Session's folder, or of an Opened Repo, in the editor of the machine the daemon runs on: the one
+ * picked in the Open in menu, at `line` when given.
+ */
 export function useOpenFile(sessionId: string) {
   return useMutation({
-    mutationFn: ({ path, repoId }: { path: string; repoId: string | null }) =>
-      apiSend(
+    mutationFn: ({ path, repoId, line }: { path: string; repoId: string | null; line?: number }) => {
+      const editor = readStored(PREFERRED_EDITOR.key, PREFERRED_EDITOR.schema, PREFERRED_EDITOR.fallback);
+      return apiSend(
         'POST',
         `/sessions/${sessionId}/open-folder`,
-        { target: FolderTarget.Editor, path, ...(repoId ? { repo_id: repoId } : {}) },
+        {
+          target: FolderTarget.Editor,
+          path,
+          ...(repoId ? { repo_id: repoId } : {}),
+          ...(editor ? { editor } : {}),
+          ...(line ? { line } : {}),
+        },
         z.undefined(),
-      ),
+      );
+    },
   });
 }
 
@@ -2065,10 +2079,22 @@ export function usePushSession(sessionId: string) {
 }
 
 /** Opens the Session's worktree in the editor or the file manager of the machine the daemon runs on. */
+/** Opens the Session's folder in the file manager, or in the picked editor (`editor` names another for this once). */
 export function useOpenFolder(sessionId: string) {
   return useMutation({
-    mutationFn: (target: FolderTarget) =>
-      apiSend('POST', `/sessions/${sessionId}/open-folder`, { target }, z.undefined()),
+    mutationFn: (input: FolderTarget | { target: FolderTarget; editor: EditorId }) => {
+      const target = typeof input === 'string' ? input : input.target;
+      const editor =
+        typeof input === 'string'
+          ? readStored(PREFERRED_EDITOR.key, PREFERRED_EDITOR.schema, PREFERRED_EDITOR.fallback)
+          : input.editor;
+      return apiSend(
+        'POST',
+        `/sessions/${sessionId}/open-folder`,
+        { target, ...(target === FolderTarget.Editor && editor ? { editor } : {}) },
+        z.undefined(),
+      );
+    },
   });
 }
 

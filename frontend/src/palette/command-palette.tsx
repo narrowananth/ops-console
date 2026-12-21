@@ -769,7 +769,10 @@ function ContentView() {
   const open = (match: ProjectSearchMatch | undefined) => {
     if (!match || search.isFetching) return;
     closePalette();
-    openFile.mutate({ path: match.path, repoId: null }, { onError: (error) => showPaletteNotice(error.message, true) });
+    openFile.mutate(
+      { path: match.path, repoId: null, line: match.line },
+      { onError: (error) => showPaletteNotice(error.message, true) },
+    );
   };
   useEffect(() => {
     list.current?.querySelector(`[data-index="${selected}"]`)?.scrollIntoView({ block: 'nearest' });

@@ -9,23 +9,18 @@ import {
 } from '@ops-console/shared';
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { z } from 'zod';
+import { contextMenuHandlers } from '../components/ui/context-menu';
 import { DiffStat } from '../components/ui/diff';
 import { Dropdown, type DropdownOption } from '../components/ui/dropdown';
 import { CopyIcon } from '../components/ui/icons';
 import { useCopy } from '../lib/clipboard';
-import {
-  type DiffRequest,
-  useCheckpoints,
-  useDiffCommits,
-  useDiffRefs,
-  useOpenFile,
-  useSessionDiff,
-} from '../lib/queries';
+import { type FileOpener, type FileTarget, fileMenuEntries, useFileOpener, useSessionFile } from '../lib/editors';
+import { type DiffRequest, useCheckpoints, useDiffCommits, useDiffRefs, useSessionDiff } from '../lib/queries';
 import { randomId } from '../lib/random-id';
 import { setStored, useStored } from '../lib/remember';
 import { ago, when } from '../monitor/scan-scope';
 import { DiffFileTree } from './diff-file-tree';
-import { DiffFileView } from './diff-file-view';
+import { DiffFileView, type FileContext } from './diff-file-view';
 import { DIFF_SETTINGS, useDiffSetting, useIgnoreWhitespace } from './diff-settings';
 import { addReviewComment, removeReviewComment, useReviewComments } from './review-comments';
 import { isTestFile } from './test-files';
@@ -83,7 +78,18 @@ const STATUS: Record<SessionDiffStatus, { letter: string; tone: string; word: st
  * whitespace, hide test files, the file tree and Find (mod+f). Picking lines in a file leaves a comment for the agent in
  * the composer.
  */
-export function DiffPanel({ session, repos, onClose }: { session: Session; repos: Repo[]; onClose: () => void }) {
+export function DiffPanel({
+  session,
+  repos,
+  onClose,
+  onPreview,
+}: {
+  session: Session;
+  repos: Repo[];
+  onClose: () => void;
+  /** Shows a file in the right panel's File tab. */
+  onPreview?: (target: FileTarget) => void;
+}) {
   const id = session.id;
   const [defaultSource, setDefaultSource] = useStored(DEFAULT_SOURCE.key, DEFAULT_SOURCE.schema, 'branch');
   const [selection, setSelection] = useStored(selectionKey(id), selectionSchema, defaultSelection(defaultSource));
@@ -293,7 +299,7 @@ export function DiffPanel({ session, repos, onClose }: { session: Session; repos
   ];
   if (base && !baseOptions.some((one) => one.value === base)) baseOptions.push({ value: base, label: base });
 
-  const openFile = useOpenFile(id);
+  const opener = useFileOpener(id, session.folder, Object.fromEntries(opened.map((one) => [one.id, one.path])));
   const notGit = diff.error?.message.includes('not a git repository') ?? false;
   const waiting = diff.isPending && diff.fetchStatus !== 'idle';
 
@@ -551,22 +557,42 @@ export function DiffPanel({ session, repos, onClose }: { session: Session; repos
                   comments={comments.filter((one) => one.section === section && one.file === file.name)}
                   find={{ query: query.trim(), current: current?.file === file.name ? current.index : null }}
                   onToggle={() => setFold([file.name], !isCollapsed(file))}
-                  onOpen={() => openFile.mutate({ path: file.name, repoId: isTurn ? null : repoId })}
+                  sessionId={id}
+                  request={request}
+                  opener={opener}
+                  folder={isTurn || repoId === null ? session.folder : (pickedRepo?.path ?? null)}
+                  repoId={isTurn ? null : repoId}
+                  onPreview={onPreview}
                   onComment={(comment) => addReviewComment(id, { ...comment, id: randomId(), section, sectionTitle })}
                   onRemoveComment={(comment) => removeReviewComment(id, comment)}
                 />
               ))}
             </ul>
           )}
-          {openFile.isError && (
+          {opener.error && (
             <p role="alert" className="m-0 mt-2 px-1 text-xs text-accent-700">
-              {openFile.error.message}
+              {opener.error}
             </p>
           )}
         </div>
         {treeOpen && shown.length > 0 && (
           <div className="flex w-[40%] max-w-72 min-w-40 flex-none flex-col">
-            <DiffFileTree files={shown} selected={revealed} label={`${sectionTitle} files`} onSelect={reveal} />
+            <DiffFileTree
+              files={shown}
+              selected={revealed}
+              label={`${sectionTitle} files`}
+              onSelect={reveal}
+              menu={(name) =>
+                fileMenuEntries(
+                  opener,
+                  { path: name, repoId: isTurn ? null : repoId },
+                  {
+                    absolute: session.folder ? `${session.folder}/${name}` : null,
+                    preview: onPreview ? () => onPreview({ path: name, repoId: isTurn ? null : repoId }) : undefined,
+                  },
+                )
+              }
+            />
           </div>
         )}
       </div>
@@ -613,8 +639,13 @@ function FileItem({
   wrap,
   comments,
   find,
+  sessionId,
+  request,
+  opener,
+  folder,
+  repoId,
   onToggle,
-  onOpen,
+  onPreview,
   onComment,
   onRemoveComment,
 }: {
@@ -624,20 +655,69 @@ function FileItem({
   wrap: boolean;
   comments: Parameters<typeof DiffFileView>[0]['comments'];
   find: { query: string; current: number | null };
+  sessionId: string;
+  /** The diff shown, whose new side the hidden lines come from. */
+  request: DiffRequest;
+  opener: FileOpener;
+  /** The folder the file is in, on the console's machine. */
+  folder: string | null;
+  repoId: string | null;
   onToggle: () => void;
-  onOpen: () => void;
+  onPreview?: (target: FileTarget) => void;
   onComment: Parameters<typeof DiffFileView>[0]['onComment'];
   onRemoveComment: (id: string) => void;
 }) {
+  const [wantText, setWantText] = useState(false);
+  const fileText = useSessionFile(
+    sessionId,
+    {
+      path: file.name,
+      repoId,
+      source: request.source,
+      commit: request.source === DiffSource.Commit ? request.commit : null,
+      turn: request.source === DiffSource.Turn ? request.turn : null,
+    },
+    wantText && file.status !== SessionDiffStatus.Deleted,
+  );
+  const context: FileContext | undefined =
+    file.status === SessionDiffStatus.Deleted || file.binary
+      ? undefined
+      : {
+          lines: fileText.data?.text == null ? null : fileText.data.text.split('\n'),
+          pending: fileText.isFetching,
+          error: fileText.isError
+            ? fileText.error.message
+            : fileText.data && fileText.data.text === null
+              ? 'the file is not there at this version'
+              : null,
+          load: () => setWantText(true),
+        };
+  const target: FileTarget = { path: file.name, repoId };
+  const menu = contextMenuHandlers(`File ${file.name}`, () =>
+    fileMenuEntries(opener, target, {
+      absolute: folder ? `${folder}/${file.name}` : null,
+      preview: onPreview && file.status !== SessionDiffStatus.Deleted ? () => onPreview(target) : undefined,
+    }),
+  );
+  const onOpen = () => {
+    const first = file.lines.find((line) => /^@@ /.test(line.text));
+    const line = first ? Number(/\+(\d+)/.exec(first.text)?.[1] ?? '') || undefined : undefined;
+    opener.openIn({ ...target, ...(line ? { line } : {}) });
+  };
   const status = STATUS[file.status];
   const slash = file.name.lastIndexOf('/');
-  const folder = slash === -1 ? '' : file.name.slice(0, slash + 1);
+  const dirName = slash === -1 ? '' : file.name.slice(0, slash + 1);
   const baseName = file.name.slice(slash + 1);
   const changed = file.lines.some((line) => line.sign !== ' ');
   const [copied, copy] = useCopy();
   return (
     <li data-diff-file={file.name} className="overflow-hidden rounded-md border border-line bg-card">
-      <div className="sticky top-0 z-10 flex w-full items-center gap-2 bg-card px-2.5 py-1.5">
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: the header's buttons take the keys; this adds their right-click menu */}
+      <div
+        className="sticky top-0 z-10 flex w-full items-center gap-2 bg-card px-2.5 py-1.5"
+        onContextMenu={menu.onContextMenu}
+        onKeyDown={menu.onKeyDown}
+      >
         <button
           type="button"
           aria-expanded={!collapsed}
@@ -668,7 +748,7 @@ function FileItem({
           onClick={onOpen}
           className="flex min-w-16 flex-1 cursor-pointer truncate border-0 bg-transparent p-0 text-left font-mono text-xs hover:underline"
         >
-          <span className="truncate text-neutral-700">{folder}</span>
+          <span className="truncate text-neutral-700">{dirName}</span>
           <span className="flex-none text-text">{baseName}</span>
         </button>
         <button
@@ -701,6 +781,7 @@ function FileItem({
               wrap={wrap}
               comments={comments}
               find={find}
+              context={context}
               onComment={onComment}
               onRemoveComment={onRemoveComment}
             />
