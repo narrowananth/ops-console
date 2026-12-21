@@ -257,6 +257,29 @@ export function MessageBox({
           },
         ]
       : []),
+    ...(session.supports.goals !== 'none'
+      ? [
+          {
+            name: 'goal',
+            description: 'Set a goal the agent works toward across turns; /goal shows it, /goal clear removes it',
+            run: () => editor.current?.insertText('/goal '),
+          },
+        ]
+      : []),
+    ...(session.supports.compact
+      ? [
+          {
+            name: 'compact',
+            description: 'Shorten the conversation to free up context',
+            run: () => editor.current?.insertText('/compact'),
+          },
+        ]
+      : []),
+    {
+      name: 'clear',
+      description: 'Start a fresh agent session here; the conversation so far stays above a line',
+      run: () => editor.current?.insertText('/clear'),
+    },
     { name: 'skills', description: 'Pick a skill to run', run: () => editor.current?.insertText('$') },
     { name: 'files', description: 'Search files to mention', run: () => editor.current?.insertText('@') },
   ];

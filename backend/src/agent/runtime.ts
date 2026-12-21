@@ -10,15 +10,18 @@ import {
   ErrorCode,
   FailureClass,
   type FollowUp,
+  GoalStatus,
   HARNESS_AGENTS,
   type Harness,
   harnessesFor,
   harnessOf,
   InteractionMode,
   type Message,
+  messageSchema,
   ownHarness,
   type Part,
   PlannedRestartReason,
+  parseGoalCommand,
   type QuestionAnswers,
   type QuestionRequest,
   type QueuedMessage,
@@ -36,6 +39,7 @@ import {
   splitAttachments,
 } from '@ops-console/shared';
 import { and, asc, eq, inArray } from 'drizzle-orm';
+import { z } from 'zod';
 import { type AccountRow, AccountsService } from '../accounts/accounts.service';
 import { CliProxyService } from '../accounts/cliproxy.service';
 import { ConsoleRelay } from '../accounts/console-relay';
@@ -43,7 +47,7 @@ import { ApprovalsService } from '../action-log/approvals.service';
 import { ApiError } from '../common/errors';
 import { StartupRecovery } from '../common/recovery';
 import { StartupQueue } from '../common/startup-queue';
-import { cursorTurns, messageSkills, nowIso, repos, sessions } from '../db/schema';
+import { clearedConversations, cursorTurns, messageSkills, nowIso, repos, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { KeychainTimeout } from '../keychain/keychain';
 import { maskSecrets } from '../secrets/secret-values';
@@ -62,6 +66,7 @@ import {
 import { AgentDrivers } from './drivers/agent-drivers';
 import { ConsoleTools } from './drivers/console-tools';
 import { RunHost } from './drivers/run-host';
+import { goalOf } from './goals';
 import {
   buildHandoff,
   handoffBudget,
@@ -93,7 +98,7 @@ import { classOf } from './run-failure';
 import { activityOf } from './run-insight';
 import { DEFAULT_JOB_RUN_LIMIT, RunSlots } from './run-slots';
 import { RESTARTED, RunStepsLog } from './run-steps';
-import { type OpenQuestion, type Run, RunRegistry, type RunSummary } from './runs';
+import { type NativeCommand, type OpenQuestion, type Run, RunRegistry, type RunSummary } from './runs';
 import { type SessionKindHandler, SessionKinds } from './session-kinds';
 import { sessionTitle, shortTitle } from './session-title';
 import type { BrowserTools, ProcessTools } from './session-tools';
@@ -157,6 +162,8 @@ export type RunOptions = {
   resumeTurn?: boolean;
   /** A line the run's message opens with, such as why the console started it on its own. */
   notice?: string;
+  /** A command the agent's own API runs in place of the prompt (Codex `/goal`, `/compact`). */
+  nativeCommand?: NativeCommand;
 };
 
 type RunResult =
@@ -249,6 +256,17 @@ const STEERED: FollowUp = { steered: true, queued: false, id: null, note: null }
 
 /** Why a Steer went to the queue instead (Behavior 4 of `steer-follow-ups`). */
 const COMMAND_NOTE = 'Commands wait for the turn to end, so this one is queued.';
+/** The line `/clear` leaves between a closed conversation and the next. */
+const NEW_SESSION_DIVIDER = 'New session';
+const GOAL_NOTE = 'The goal stops the current turn and starts next.';
+
+/** The console's slash commands, as `SessionCommands` runs them. */
+export type SessionCommandHandler = {
+  /** Runs the command, or answers null for a message that is none of the console's. Throws to refuse it. */
+  run: (session: SessionRow, text: string) => Promise<Intercepted | null>;
+  /** Refuses, before it waits in the queue, a command the Session's agent cannot take. */
+  check: (session: SessionRow, text: string) => void;
+};
 const WAITING_NOTE = 'The agent waits on you for an Approval or an answer, so this is queued.';
 const BETWEEN_NOTE = 'The run is between attempts and has no turn to take it, so this is queued.';
 const REFUSED_NOTE = 'The turn did not take it (it was ending, or cannot be steered), so this is queued.';
@@ -331,14 +349,17 @@ export class AgentRuntime implements OnModuleDestroy {
     });
     // The conversation goes with its Session, from the Console relay's home and every account folder it was copied to,
     // and so does a resume at the reset waiting for its run.
-    sessions.onRemoved(async (id, row) => {
+    sessions.onRemoved(async (id, row, cleared) => {
       for (const driver of this.drivers.all()) driver.dropWarm?.(id);
       this.resumes.cancel(id);
-      if (row.sdkSessionId === null) return;
-      await this.transcripts.remove(row.sdkSessionId, [
-        this.relay.home,
-        ...this.accounts.all().map((account) => account.configDir),
-      ]);
+      // The transcripts of the conversations `/clear` closed go too.
+      for (const sdkSessionId of [row.sdkSessionId, ...cleared]) {
+        if (sdkSessionId === null) continue;
+        await this.transcripts.remove(sdkSessionId, [
+          this.relay.home,
+          ...this.accounts.all().map((account) => account.configDir),
+        ]);
+      }
     });
     this.slots = new RunSlots(config.jobRunLimit ?? DEFAULT_JOB_RUN_LIMIT);
   }
@@ -981,6 +1002,8 @@ export class AgentRuntime implements OnModuleDestroy {
       titling: null,
       fetching: null,
       warm: null,
+      nativeCommand: options.nativeCommand ?? null,
+      goalControl: null,
     };
   }
 
@@ -993,6 +1016,10 @@ export class AgentRuntime implements OnModuleDestroy {
     this.sessions.get(sessionId);
     const run = this.runs.get(sessionId);
     if (!run) throw new ApiError(409, ErrorCode.InvalidState, 'the session has no run going');
+    // Stopping pauses a Codex goal; Claude Code keeps its goal for the next message (t3code).
+    if (run.goalControl !== null && goalOf(this.sessions.get(sessionId).goal)?.status === GoalStatus.Active) {
+      void run.goalControl('pause').catch(() => undefined);
+    }
     run.stopped = true;
     run.paused = paused;
     run.abort.abort();
@@ -1043,7 +1070,8 @@ export class AgentRuntime implements OnModuleDestroy {
    * releases it: the oldest starts now, which is this one when the queue was empty.
    */
   queue(sessionId: string, text: string): FollowUp {
-    this.takingMessages(this.sessions.get(sessionId));
+    const session = this.takingMessages(this.sessions.get(sessionId));
+    this.commands?.check(session, text);
     const message = this.sessions.enqueue(sessionId, text);
     if (!this.runs.get(sessionId)) this.releaseQueued(sessionId);
     const waits = this.sessions.queuedFor(sessionId).some((one) => one.id === message.id);
@@ -1058,6 +1086,27 @@ export class AgentRuntime implements OnModuleDestroy {
     const session = this.takingMessages(this.sessions.get(sessionId));
     const run = this.runs.get(sessionId);
     if (!run) return this.queue(sessionId, text);
+    this.commands?.check(session, text);
+    // A goal command is the one command that does not wait for the turn (t3code `composer.md` "Goals").
+    const goal = parseGoalCommand(text);
+    const current = goalOf(session.goal);
+    if (goal !== null) {
+      const working = current?.status === GoalStatus.Active;
+      const interrupts =
+        goal.type === 'set' ||
+        goal.type === 'resume' ||
+        ((goal.type === 'clear' || goal.type === 'pause') && working && run.goalControl === null);
+      if (run.goalControl !== null && (goal.type === 'clear' || goal.type === 'pause' || goal.type === 'show')) {
+        await run.goalControl(goal.type);
+        return { steered: false, queued: false, id: null, note: null };
+      }
+      if (interrupts) {
+        const queued = this.sessions.enqueue(sessionId, text, 'front');
+        run.sendQueuedAfter = true;
+        this.stop(sessionId);
+        return { steered: false, queued: true, id: queued.id, note: GOAL_NOTE };
+      }
+    }
     const note = await this.steerRun(session, run, text);
     if (note === null) return STEERED;
     return { steered: false, queued: true, id: this.sessions.enqueue(sessionId, text).id, note };
@@ -1093,7 +1142,7 @@ export class AgentRuntime implements OnModuleDestroy {
     const run = this.runs.get(sessionId);
     if (!run) {
       try {
-        this.send(sessionId, message.text);
+        await this.sendOperator(sessionId, message.text);
       } catch (error) {
         this.sessions.enqueue(sessionId, message.text, 'front');
         throw error;
@@ -1147,14 +1196,43 @@ export class AgentRuntime implements OnModuleDestroy {
     const oldest = this.sessions.queuedFor(sessionId)[0];
     if (!oldest) return;
     this.sessions.dequeue(sessionId, oldest.id);
-    try {
-      this.send(sessionId, oldest.text);
-    } catch (error) {
+    void this.sendOperator(sessionId, oldest.text).catch((error: unknown) => {
       this.logger.error(
         `queued message of session ${sessionId} did not start: ${error instanceof Error ? error.message : String(error)}`,
       );
-      this.sessions.enqueue(sessionId, oldest.text, 'front');
-    }
+      // A command the Session's agent refuses does not go back to wait again: its reason is the Session's failure.
+      if (error instanceof ApiError && error.status < 500 && error.code !== ErrorCode.SessionBusy) {
+        this.sessions.setFailure(sessionId, error.message);
+        try {
+          this.sessions.write(sessionId, { state: SessionState.Failed });
+        } catch {
+          // Deleted meanwhile.
+        }
+        return;
+      }
+      try {
+        this.sessions.enqueue(sessionId, oldest.text, 'front');
+      } catch {
+        // Deleted meanwhile.
+      }
+    });
+  }
+
+  /** The console's slash commands (`/goal`, `/compact`, `/clear`); set once by `SessionCommands`. */
+  private commands: SessionCommandHandler | null = null;
+
+  useCommands(handler: SessionCommandHandler): void {
+    this.commands = handler;
+  }
+
+  /**
+   * An operator's message: the console's own slash command when it is one, else a run (`send`). Refusals of a command
+   * the Session's agent cannot take are thrown before anything changes.
+   */
+  async sendOperator(sessionId: string, text: string, picked?: SkillRef): Promise<Intercepted> {
+    const session = this.sessions.get(sessionId);
+    const handled = this.commands === null ? null : await this.commands.run(session, text);
+    return handled ?? this.send(sessionId, text, picked);
   }
 
   /**
@@ -1244,6 +1322,81 @@ export class AgentRuntime implements OnModuleDestroy {
 
   /** The transcript, oldest first, with the in-flight message last while a run streams. */
   async messages(sessionId: string): Promise<Message[]> {
+    return [...this.clearedMessages(sessionId), ...(await this.currentMessages(sessionId))];
+  }
+
+  /** The conversations `/clear` closed, oldest first, each followed by its New session line. */
+  private clearedMessages(sessionId: string): Message[] {
+    const rows = this.store.db
+      .select()
+      .from(clearedConversations)
+      .where(eq(clearedConversations.sessionId, sessionId))
+      .orderBy(asc(clearedConversations.clearedAt))
+      .all();
+    return rows.flatMap((row): Message[] => {
+      const kept = z.array(messageSchema).safeParse(JSON.parse(row.messages));
+      return [
+        ...(kept.success ? kept.data : []),
+        {
+          id: `cleared-${row.id}`,
+          role: 'agent',
+          status: 'done',
+          parts: [{ kind: 'divider', text: NEW_SESSION_DIVIDER }],
+          created_at: row.clearedAt,
+        },
+      ];
+    });
+  }
+
+  /**
+   * `/clear`: the next message starts a fresh agent conversation in the same Session. What was said stays on the page
+   * above a New session line; the goal goes, and no handoff carries the old conversation over.
+   */
+  async clear(sessionId: string): Promise<void> {
+    const session = this.takingMessages(this.sessions.get(sessionId));
+    refuseArchived(session, 'messages');
+    if (this.runs.get(sessionId)) throw new ApiError(409, ErrorCode.SessionBusy, "the session's run is still going");
+    const said = await this.currentMessages(sessionId);
+    if (said.length === 0) return;
+    for (const driver of this.drivers.all()) driver.dropWarm?.(sessionId);
+    this.store.write((tx) => {
+      tx.insert(clearedConversations)
+        .values({
+          id: crypto.randomUUID(),
+          sessionId,
+          messages: JSON.stringify(said),
+          sdkSessionId: session.sdkSessionId,
+          codexThreadId: session.codexThreadId,
+          clearedAt: new Date().toISOString(),
+        })
+        .run();
+      tx.delete(cursorTurns).where(eq(cursorTurns.sessionId, sessionId)).run();
+    });
+    this.sessions.write(sessionId, {
+      sdkSessionId: null,
+      codexThreadId: null,
+      cursorSessionId: null,
+      goal: null,
+      contextTokens: null,
+      lastRunAgent: null,
+      lastRunHarness: null,
+      runOutcome: null,
+      runSubagents: null,
+    });
+  }
+
+  /**
+   * Restart agent session: the Session's next message starts a new agent process, so it picks up skills, plugins and
+   * MCP servers changed since. The conversation goes on.
+   */
+  restartAgent(sessionId: string): void {
+    this.takingMessages(this.sessions.get(sessionId));
+    if (this.runs.get(sessionId)) throw new ApiError(409, ErrorCode.SessionBusy, "the session's run is still going");
+    for (const driver of this.drivers.all()) driver.dropWarm?.(sessionId);
+  }
+
+  /** The Session's conversation since its last `/clear`, with the streaming reply last. */
+  private async currentMessages(sessionId: string): Promise<Message[]> {
     const session = this.sessions.get(sessionId);
     const run = this.runs.get(sessionId);
     // A Session that moved between Codex and the other agents has turns in both stores, shown in time order.

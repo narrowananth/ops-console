@@ -318,6 +318,8 @@ export const sessions = sqliteTable(
      * or archived with it; null for any other Session.
      */
     sideChatOf: text('side_chat_of').references((): AnySQLiteColumn => sessions.id, { onDelete: 'cascade' }),
+    /** JSON `SessionGoal`: the goal the agent works toward across turns; null with none (docs/specs/goals-and-compact.md). */
+    goal: text(),
   },
   (table) => [
     index('sessions_archived_idx').on(table.archivedAt),
@@ -1110,6 +1112,26 @@ export const cursorTurns = sqliteTable(
     index('cursor_turns_session_idx').on(table.sessionId, table.createdAt),
     check('cursor_turns_role', sql`${table.role} IN ('user', 'agent')`),
   ],
+);
+
+/**
+ * A conversation `/clear` closed: the Session's messages up to it, kept to show above the New session line, and the
+ * agent's own stores it used, so they go with the Session (docs/specs/goals-and-compact.md).
+ */
+export const clearedConversations = sqliteTable(
+  'cleared_conversations',
+  {
+    id: text().primaryKey().notNull(),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'cascade' }),
+    /** JSON array of the `Message`s as the Session page showed them. */
+    messages: text().notNull(),
+    sdkSessionId: text('sdk_session_id'),
+    codexThreadId: text('codex_thread_id'),
+    clearedAt: text('cleared_at').notNull(),
+  },
+  (table) => [index('cleared_conversations_session_idx').on(table.sessionId, table.clearedAt)],
 );
 
 /**

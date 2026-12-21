@@ -26,11 +26,12 @@ import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, max, min, or, type 
 import { z } from 'zod';
 import { ApiError, validationFailed } from '../common/errors';
 import { afterCursor, toPage } from '../common/pagination';
-import { queuedMessages, repos, sessionPullRequests, sessions } from '../db/schema';
+import { clearedConversations, queuedMessages, repos, sessionPullRequests, sessions } from '../db/schema';
 import { type Emit, STORE, type Store } from '../db/store';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 import { supportsOf } from './drivers/agent-driver';
+import { goalOf } from './goals';
 import { mentionedRepoNames } from './repo-mentions';
 import { RunRegistry } from './runs';
 import { type RemoveOptions, SessionKinds } from './session-kinds';
@@ -122,6 +123,7 @@ export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[], qu
     group_order: row.groupOrder,
     side_chat_of: null,
     side_chats: [],
+    goal: goalOf(row.goal),
   };
 }
 
@@ -194,7 +196,7 @@ export function emitSessionUpdated(emit: Emit, row: SessionRow): void {
 export class SessionsService {
   /** Why each Session's last run failed; a restart or the next run clears it. */
   private readonly failures = new Map<string, string>();
-  private readonly removedListeners: ((id: string, row: SessionRow) => Promise<void> | void)[] = [];
+  private readonly removedListeners: ((id: string, row: SessionRow, cleared: string[]) => Promise<void> | void)[] = [];
   /** The model a Session that names none starts on, from the Session defaults' model; Accounts sets it. */
   private defaultModel: (model: ModelId) => ModelId = (model) => model;
 
@@ -662,7 +664,7 @@ export class SessionsService {
   }
 
   /** Runs after a Session is deleted, for what lives outside the database: browser tabs, processes, the transcript. */
-  onRemoved(listener: (id: string, row: SessionRow) => Promise<void> | void): void {
+  onRemoved(listener: (id: string, row: SessionRow, cleared: string[]) => Promise<void> | void): void {
     this.removedListeners.push(listener);
   }
 
@@ -676,12 +678,19 @@ export class SessionsService {
       throw new ApiError(409, ErrorCode.SessionBusy, "a side chat's run is still going");
     }
     for (const chat of sideChats) this.remove(chat.id);
+    // The transcripts of conversations `/clear` closed, which go with the Session.
+    const cleared = this.store.db
+      .select({ sdkSessionId: clearedConversations.sdkSessionId })
+      .from(clearedConversations)
+      .where(eq(clearedConversations.sessionId, id))
+      .all()
+      .flatMap((one) => (one.sdkSessionId === null ? [] : [one.sdkSessionId]));
     this.store.write((tx) => tx.delete(sessions).where(eq(sessions.id, id)).run());
     void this.kinds
       .get(row.kind)
       ?.removed?.(row, options)
       .catch(() => {});
-    for (const listener of this.removedListeners) void Promise.resolve(listener(id, row)).catch(() => {});
+    for (const listener of this.removedListeners) void Promise.resolve(listener(id, row, cleared)).catch(() => {});
   }
 }
 

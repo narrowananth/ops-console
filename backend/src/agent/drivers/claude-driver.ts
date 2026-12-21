@@ -55,6 +55,7 @@ import { TriggersService } from '../../triggers/triggers.service';
 import { AGENT_CONFIG, type AgentConfig } from '../agent-config';
 import { Attachments } from '../attachments';
 import { ConnectionLookup } from '../connection-lookup';
+import { goalOf, goalRow, isGoalAcknowledgement, nextClaudeGoal } from '../goals';
 import { HandoffSettings } from '../handoff-settings';
 import { LocalToolsNote } from '../local-tools-note';
 import { mcpScope } from '../mcp-scope';
@@ -175,6 +176,16 @@ const asRecord = (value: unknown): Record<string, unknown> =>
  * The Claude driver: runs each attempt on the Claude Agent SDK, which starts Claude Code with the run's options, and
  * turns its messages into the run's parts, steps, Approvals, subagents and usage.
  */
+/** A message that may say what became of the Session's goal: a synthetic reply, a Stop hook's feedback, a notice. */
+function mayTouchGoal(message: SDKMessage): boolean {
+  const record = message as { type: string; subtype?: string; isSynthetic?: boolean; message?: { model?: string } };
+  return (
+    (record.type === 'assistant' && record.message?.model === '<synthetic>') ||
+    (record.type === 'user' && record.isSynthetic === true) ||
+    (record.type === 'system' && record.subtype === 'informational')
+  );
+}
+
 @Injectable()
 export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
   readonly agent = Agent.Claude;
@@ -832,6 +843,19 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
 
   /** Turns SDK messages into parts. Text grows from stream deltas, then is replaced by its finished block. */
   private stream(run: Run, message: SDKMessage): void {
+    // Claude Code keeps `/goal` itself and says what became of it only in its replies (docs/specs/goals-and-compact.md).
+    if (mayTouchGoal(message)) {
+      const current = goalOf(this.sessions.get(run.sessionId).goal);
+      const next = nextClaudeGoal(current, message);
+      if (next !== undefined) this.sessions.write(run.sessionId, { goal: goalRow(next) });
+      // The goal row above the composer shows the change; the reply that only acknowledges it does not.
+      if (isGoalAcknowledgement(message)) return;
+    }
+    if ((message as { type: string; subtype?: string }).subtype === 'compact_boundary') {
+      run.parts.push({ kind: 'step', text: 'Compacted the conversation' });
+      this.host.output(run, run.parts.length - 1);
+      return;
+    }
     if (message.type === 'system' && message.subtype === 'init') {
       const session = this.sessions.get(run.sessionId);
       if (session.sdkSessionId !== message.session_id) {

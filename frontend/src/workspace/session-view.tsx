@@ -43,6 +43,7 @@ import {
   useRepoPullRequests,
   useRepoSessions,
   useRepos,
+  useRestartAgent,
   useRewindMessage,
   useRunningProcessCount,
   useSessionDiff,
@@ -216,6 +217,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   const gone = missing && readAgain && !sessions.isFetching;
   const stop = useStopSession(id);
   const startSideChat = useStartSideChat(id);
+  const restartAgent = useRestartAgent(id);
   // Side chats ask beside a Session that works in a folder of its own; a side chat may have its own.
   const sideChatsAllowed =
     (session?.kind === SessionKind.Repo || session?.kind === SessionKind.Anonymous) && session.pr_action === null;
@@ -442,6 +444,15 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   // The `/` menu's actions for this view; the composer adds `skills` and `files`.
   const commands: ComposerCommand[] = [
     ...(working ? [{ name: 'stop', description: 'Stop the agent where it is', run: () => stop.mutate() }] : []),
+    ...(hasBrowser && !working
+      ? [
+          {
+            name: 'restart',
+            description: 'Restart agent session: the next message picks up changed skills, plugins and MCP servers',
+            run: () => restartAgent.mutate(),
+          },
+        ]
+      : []),
     ...(showDiff ? [{ name: 'diff', description: 'Show or hide the changed files', run: toggleDiff }] : []),
     ...(openable.data?.can_open && !externalPull && !working
       ? [{ name: 'pr', description: 'Open a pull request for this branch', run: () => setFormOpen(true) }]
@@ -520,6 +531,8 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
       : null,
   );
   useCommand('session.pin', session ? () => void act(session, { action: session.pinned_at ? 'unpin' : 'pin' }) : null);
+  useCommand('session.restartAgent', hasBrowser && !working ? () => restartAgent.mutate() : null);
+  const restartKey = useShortcutLabel('session.restartAgent');
   const panelKey = useShortcutLabel('sessionPanel.toggle');
   const popOutKey = useShortcutLabel('session.popOut');
   const copyKey = useShortcutLabel('session.copyReference');
@@ -640,6 +653,33 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
             >
               {copyLabel(copied, 'Copy')}
             </MenuButton>
+            {hasBrowser && (
+              <MenuButton
+                label="Session actions"
+                title={
+                  restartAgent.isError
+                    ? `Could not restart the agent session: ${restartAgent.error.message}`
+                    : restartAgent.isSuccess
+                      ? 'The next message starts a new agent session'
+                      : 'Session actions'
+                }
+                width="w-72"
+                menuChildren={(close) => (
+                  <MenuItem
+                    hint={restartKey ?? undefined}
+                    disabled={working}
+                    onClick={() => {
+                      close();
+                      restartAgent.mutate();
+                    }}
+                  >
+                    Restart agent session
+                  </MenuItem>
+                )}
+              >
+                {restartAgent.isSuccess ? 'Restarted' : '⋯'}
+              </MenuButton>
+            )}
             {onPopOut && (
               <Button
                 variant="plain"

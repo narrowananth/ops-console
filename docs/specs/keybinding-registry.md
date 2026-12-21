@@ -91,6 +91,7 @@ mouse: moving between Sessions, opening the model picker, sending the queue's ol
    - `session.stop` (Escape) stops the run unless a dialog, menu or picker is open to take the key.
    - `sidebar.toggle` leaves Ctrl+B to a focused terminal, so tmux keeps its prefix; Cmd+B still works on macOS.
    - `session.undo` undoes the lifecycle action whose toast shows (unpin, settle, snooze, archive) within its 5 seconds.
+   - `session.restartAgent`, unbound by default, is Restart agent session; see `goals-and-compact`.
    - `composer.stash` always claims `mod+s`, so the browser's Save never opens; see `prompt-stash-and-recall`.
    - `composer.sendAlternate`, `session.steerQueuedMessage` and `session.editQueuedMessage`: see `steer-follow-ups`.
    - `composer.sendAndNextSession` sends and moves to the next Session in the inbox; `composer.sendAndNewSession`

@@ -65,6 +65,8 @@ import {
   healthOverviewSchema,
   healthSchema,
   type InstallUpdate,
+  isClearCommand,
+  isCompactCommand,
   type KeybindingRule,
   type KeybindingSave,
   keybindingsStateSchema,
@@ -91,6 +93,7 @@ import {
   ProcessState,
   type PrReviewEvent,
   PrState,
+  parseGoalCommand,
   pickableListSchema,
   pickFolderSchema,
   prCommentSchema,
@@ -1710,7 +1713,10 @@ export function useSendMessage(sessionId: string) {
       const asked = client
         .getQueryData<Session[]>(queryKeys.sessions)
         ?.some((session) => session.id === sessionId && session.state === SessionState.WaitingInput);
-      if (list === undefined || asked) return undefined;
+      // A conversation command shows what it did (a goal, a New session line), not the command itself.
+      const said = typeof message === 'string' ? message : message.text;
+      const command = isClearCommand(said) || isCompactCommand(said) || parseGoalCommand(said) !== null;
+      if (list === undefined || asked || command) return undefined;
       const sent: PendingSend = {
         users: list.filter((one) => one.role === 'user').length,
         at: Date.now(),
@@ -1735,7 +1741,17 @@ export function useSendMessage(sessionId: string) {
       );
       client.setQueryData<Message[]>(key, (list) => list?.filter((message) => message.id !== sent.message.id));
     },
-    onSuccess: () => void client.invalidateQueries({ queryKey: key }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: key });
+      void client.invalidateQueries({ queryKey: queryKeys.sessions });
+    },
+  });
+}
+
+/** Restart agent session: the next message starts a new agent process (docs/specs/goals-and-compact.md). */
+export function useRestartAgent(sessionId: string) {
+  return useMutation({
+    mutationFn: () => apiSend('POST', `/sessions/${sessionId}/agent/restart`, undefined, z.undefined()),
   });
 }
 
