@@ -75,6 +75,15 @@ const PartView = memo(function PartView({ part, sessionId }: { part: Part; sessi
       </div>
     );
   }
+  // The page and app frames are not drawn here yet: the transcript names them.
+  if (part.kind === 'html_render') return <p className="m-0 text-xs text-neutral-600">Page: {part.title}</p>;
+  if (part.kind === 'mcp_app') {
+    return (
+      <p className="m-0 text-xs text-neutral-600">
+        App: {part.server} · {part.tool}
+      </p>
+    );
+  }
   return (
     <div className="flex flex-col gap-1 rounded-lg bg-accent-100 px-3.5 py-2.5 text-[13px] text-accent-900">
       {part.header && <span className="text-xs font-semibold tracking-wide uppercase">{part.header}</span>}

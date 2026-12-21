@@ -265,7 +265,8 @@ export function HtmlRenderDocument({
   const ownFrame = useRef<HTMLIFrameElement>(null);
   const frame = frameRef ?? ownFrame;
   const [address] = useState(
-    () => `${src.split('#', 1)[0]}${htmlRenderThemeFragment(theme)}${containScroll ? `&${CONTAIN_SCROLL_FRAGMENT_KEY}` : ''}`,
+    () =>
+      `${src.split('#', 1)[0]}${htmlRenderThemeFragment(theme)}${containScroll ? `&${CONTAIN_SCROLL_FRAGMENT_KEY}` : ''}`,
   );
   const [loaded, setLoaded] = useState(false);
   const [gallery, setGallery] = useState<{ images: HtmlRenderImage[]; index: number } | null>(null);
@@ -325,7 +326,7 @@ export function HtmlRenderDocument({
   return (
     <>
       <iframe
-        ref={frame}
+        ref={frame as RefObject<HTMLIFrameElement>}
         src={address}
         title={title}
         sandbox="allow-scripts allow-forms"
@@ -346,7 +347,9 @@ export function HtmlRenderDocument({
         className={`border-0 ${className}`}
         style={loaded ? { colorScheme: theme.appearance } : { colorScheme: 'light' }}
       />
-      {gallery !== null && <ImageGallery images={gallery.images} index={gallery.index} onClose={() => setGallery(null)} />}
+      {gallery !== null && (
+        <ImageGallery images={gallery.images} index={gallery.index} onClose={() => setGallery(null)} />
+      )}
     </>
   );
 }
