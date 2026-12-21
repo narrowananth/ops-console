@@ -39,12 +39,15 @@ import {
   connectorSchema,
   consoleRelaySchema,
   type DeleteSessions,
+  DiffSource,
   deletedPromptSchema,
   deletedSessionsSchema,
+  diffCommitsSchema,
+  diffRefsSchema,
   diskAccessSchema,
   type Effort,
   editedMessageSchema,
-  type FolderTarget,
+  FolderTarget,
   fileMenuSchema,
   findCodeResultSchema,
   fixSchema,
@@ -103,6 +106,7 @@ import {
   repoSchema,
   reposSettingSchema,
   reviewSchema,
+  rewoundMessageSchema,
   runDetailSchema,
   runFailureSchema,
   runInsightsSchema,
@@ -119,6 +123,7 @@ import {
   scriptsSchema,
   secretRequestSchema,
   serviceSchema,
+  sessionCheckpointsSchema,
   sessionDefaultsSchema,
   sessionDiffSchema,
   sessionProcessSchema,
@@ -1664,16 +1669,17 @@ export function useEditMessage(sessionId: string) {
 export function useDeletePrompt(sessionId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (messageId: string) =>
+    mutationFn: ({ messageId, restoreFiles }: { messageId: string; restoreFiles?: boolean }) =>
       apiSend(
         'DELETE',
-        `/sessions/${sessionId}/messages/${messageId}`,
+        `/sessions/${sessionId}/messages/${messageId}${restoreFiles === undefined ? '' : `?restore_files=${restoreFiles}`}`,
         undefined,
         z.object({ data: deletedPromptSchema }),
       ).then((body) => body.data),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: queryKeys.messages(sessionId) });
       void client.invalidateQueries({ queryKey: queryKeys.sessions });
+      void client.invalidateQueries({ queryKey: queryKeys.sessionDiff(sessionId) });
     },
   });
 }
@@ -1696,11 +1702,110 @@ export function warmSession(sessionId: string): void {
  * What a repo Session's branch changes, read from the Repo folder. `session.updated` (at most every 1.5 s) and the end
  * of a run read it again, so edits show as the agent makes them.
  */
-export function useSessionDiff(sessionId: string, enabled: boolean) {
+export function useSessionDiff(sessionId: string, enabled: boolean, query: DiffRequest = {}) {
+  const params = diffParams(query);
   return useQuery({
-    queryKey: queryKeys.sessionDiff(sessionId),
-    queryFn: () => apiGet(`/sessions/${sessionId}/diff`, z.object({ data: sessionDiffSchema })).then((d) => d.data),
+    queryKey: params === '' ? queryKeys.sessionDiff(sessionId) : [...queryKeys.sessionDiff(sessionId), params],
+    queryFn: () =>
+      apiGet(
+        `/sessions/${sessionId}/diff${params === '' ? '' : `?${params}`}`,
+        z.object({ data: sessionDiffSchema }),
+      ).then((d) => d.data),
     enabled,
+    // The panel keeps the last diff on screen while the next source or option reads.
+    placeholderData: (previous) => previous,
+  });
+}
+
+/** Which changes the Diff panel asks for (T3 Code's diff sources); left out, Changes against the automatic base. */
+export type DiffRequest = {
+  source?: DiffSource;
+  repo_id?: string | null;
+  base?: string | null;
+  commit?: string | null;
+  turn?: number | null;
+  ignore_whitespace?: boolean;
+};
+
+function diffParams(query: DiffRequest): string {
+  const params = new URLSearchParams();
+  if (query.source && query.source !== DiffSource.Branch) params.set('source', query.source);
+  if (query.repo_id) params.set('repo_id', query.repo_id);
+  if (query.base) params.set('base', query.base);
+  if (query.commit) params.set('commit', query.commit);
+  if (query.turn !== undefined && query.turn !== null) params.set('turn', String(query.turn));
+  if (query.ignore_whitespace) params.set('ignore_whitespace', 'true');
+  return params.toString();
+}
+
+/** The branch's own commits since it forked from `base`, newest first, at most 100: the Commits source's list. */
+export function useDiffCommits(sessionId: string, repoId: string | null, base: string | null, enabled: boolean) {
+  const params = new URLSearchParams({ ...(repoId ? { repo_id: repoId } : {}), ...(base ? { base } : {}) }).toString();
+  return useQuery({
+    queryKey: [...queryKeys.sessionDiff(sessionId), 'commits', params],
+    queryFn: () =>
+      apiGet(`/sessions/${sessionId}/diff/commits?${params}`, z.object({ data: diffCommitsSchema })).then(
+        (d) => d.data,
+      ),
+    enabled,
+  });
+}
+
+/** The branches Changes can compare with, and the one it picks itself. */
+export function useDiffRefs(sessionId: string, repoId: string | null, enabled: boolean) {
+  const params = repoId ? `?repo_id=${encodeURIComponent(repoId)}` : '';
+  return useQuery({
+    queryKey: [...queryKeys.sessionDiff(sessionId), 'refs', repoId],
+    queryFn: () =>
+      apiGet(`/sessions/${sessionId}/diff/refs${params}`, z.object({ data: diffRefsSchema })).then((d) => d.data),
+    enabled,
+  });
+}
+
+/**
+ * The Session's Turn checkpoints, oldest first, and why Revert files too is refused in it. Under the diff's key: what
+ * reads the diff again after a turn reads these too.
+ */
+export function useCheckpoints(sessionId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: [...queryKeys.sessionDiff(sessionId), 'checkpoints'],
+    queryFn: () => apiGet(`/sessions/${sessionId}/checkpoints`, sessionCheckpointsSchema),
+    enabled,
+  });
+}
+
+/**
+ * Edit from here: rewinds the conversation to just before `messageId`, with the files too on `restoreFiles`. The
+ * prompt goes back to the composer; no run starts.
+ */
+export function useRewindMessage(sessionId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ messageId, restoreFiles }: { messageId: string; restoreFiles: boolean }) =>
+      apiSend(
+        'POST',
+        `/sessions/${sessionId}/messages/${messageId}/rewind`,
+        { restore_files: restoreFiles },
+        z.object({ data: rewoundMessageSchema }),
+      ).then((body) => body.data),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: queryKeys.messages(sessionId) });
+      void client.invalidateQueries({ queryKey: queryKeys.sessions });
+      void client.invalidateQueries({ queryKey: queryKeys.sessionDiff(sessionId) });
+    },
+  });
+}
+
+/** Opens a file of the Session's folder, or of an Opened Repo, in the editor of the machine the daemon runs on. */
+export function useOpenFile(sessionId: string) {
+  return useMutation({
+    mutationFn: ({ path, repoId }: { path: string; repoId: string | null }) =>
+      apiSend(
+        'POST',
+        `/sessions/${sessionId}/open-folder`,
+        { target: FolderTarget.Editor, path, ...(repoId ? { repo_id: repoId } : {}) },
+        z.undefined(),
+      ),
   });
 }
 

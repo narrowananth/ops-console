@@ -30,13 +30,25 @@ import { listedAsSaved, MessageBox, type MessageDraft, outgoing } from './messag
 import type { MessageEditorHandle } from './message-editor';
 import { draftPicksKey, useElementPicks } from './picked-elements';
 import { type UnpackedMessage, unpackMessage } from './queued-message';
+import {
+  addReviewComment,
+  clearReviewComments,
+  type ReviewComment,
+  removeReviewComment,
+  reviewCommentLabel,
+  useReviewComments,
+  withReviewComments,
+} from './review-comments';
 
 /** Whether the focus is in a place the operator types into. */
 const inField = (element: Element | null) =>
   element instanceof HTMLElement && (element.isContentEditable || element.matches('input, textarea, select'));
 
-/** What the last edit or delete did to the files, until the operator closes it or sends again. */
-export type Reverted = { result: Pick<EditedMessage, 'reverted' | 'unrestored'>; deleted: boolean };
+/**
+ * What the last edit, delete or Edit from here (`rewound`) did to the files, until the operator closes it or sends
+ * again.
+ */
+export type Reverted = { result: Pick<EditedMessage, 'reverted' | 'unrestored'>; deleted: boolean; rewound?: boolean };
 
 /**
  * Everything below the conversation: the Approval prompts, the masked fields, the Connections that stopped answering,
@@ -49,6 +61,7 @@ export function SessionComposer({
   messages,
   commands,
   reverted,
+  restored = null,
   takesPicks,
   onSent,
   onRevertedClose,
@@ -60,6 +73,8 @@ export function SessionComposer({
   /** What the `/` menu lists besides `skills` and `files`: the actions of the Session's view. */
   commands: ComposerCommand[];
   reverted: Reverted | null;
+  /** The prompt an Edit from here rewound to: its words, files, skill and elements come back into the box. */
+  restored?: { at: number; message: Message } | null;
   /** False while a message is being edited, whose box takes the elements picked. */
   takesPicks: boolean;
   onSent: () => void;
@@ -77,6 +92,17 @@ export function SessionComposer({
   const elements = useElementPicks(draftPicksKey(id), attachments);
   const draft: MessageDraft = { text, setText, skills, setSkills, carried, setCarried, attachments, elements };
   const editor = useRef<MessageEditorHandle>(null);
+  const [comments] = useReviewComments(id);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each Edit from here puts its prompt back once
+  useEffect(() => {
+    if (restored === null) return;
+    const back = unpackMessage(restored.message.parts.map((part) => ('text' in part ? part.text : '')).join('\n'));
+    attachments.restore(listedAsSaved(back.files));
+    setCarried(back.picks);
+    setSkills(restored.message.skill ? [{ kind: restored.message.skill.kind, name: restored.message.skill.name }] : []);
+    setText(back.text);
+    requestAnimationFrame(() => editor.current?.focusEnd());
+  }, [restored?.at]);
   // The view is made anew for each Session, so this runs when one opens: the cursor goes to the end of its draft,
   // unless the operator is typing in another field.
   useEffect(() => {
@@ -90,7 +116,9 @@ export function SessionComposer({
   const queued = session.queued_messages;
   const [followUp] = useStored('ops-console:follow-up', z.enum(FollowUpBehavior), FollowUpBehavior.Steer);
   const message = outgoing(draft);
-  const { empty, uploading } = message;
+  const { uploading } = message;
+  // Review comments from the Diff panel go with the message, after the operator's words (T3 Code's comment chips).
+  const empty = message.empty && comments.length === 0;
   const [question] = useQuestions(id).data ?? [];
   // The box empties at the click; a message the daemon refused comes back, in front of anything typed since.
   const putBack = (typed: string) => setText((now) => (now.trim() === '' ? typed : `${typed}\n\n${now}`));
@@ -102,6 +130,9 @@ export function SessionComposer({
     const sentCarried = carried;
     const sentFiles = attachments.saved(message.attached);
     const kept = skills;
+    const sentComments = comments;
+    const outgoingText = withReviewComments(message.text, sentComments);
+    clearReviewComments(id);
     // The files leave the Draft at the click. A promise, not the mutation's own callbacks, settles it: it runs after
     // the operator moved to another Session, so a sent file never stays to go out again.
     attachments.remove(message.attached);
@@ -114,14 +145,15 @@ export function SessionComposer({
       putBack(typed);
       setSkills(kept);
       setCarried(sentCarried);
+      for (const comment of sentComments) addReviewComment(id, comment);
     };
     if (running) {
       // Enter does the browser's Follow-up behaviour, mod+Enter the other (t3code's composer).
       const steer = (followUp === FollowUpBehavior.Steer) !== opposite;
-      (steer ? queue.steer : queue.queue).mutateAsync(message.text).then(sent, refused);
+      (steer ? queue.steer : queue.queue).mutateAsync(outgoingText).then(sent, refused);
       return;
     }
-    send.mutateAsync({ text: message.text, ...(message.skill ? { skill: message.skill } : {}) }).then(sent, refused);
+    send.mutateAsync({ text: outgoingText, ...(message.skill ? { skill: message.skill } : {}) }).then(sent, refused);
   };
 
   return (
@@ -161,6 +193,7 @@ export function SessionComposer({
             }}
           />
         ))}
+        {comments.length > 0 && <ReviewCommentChips sessionId={id} comments={comments} />}
         <MessageBox
           session={session}
           repos={repos}
@@ -384,7 +417,13 @@ const REVERT_NOTE_MS = 3000;
  * What editing or deleting the last prompt did to the files: the ones put back, or why none were. It hides on its own
  * after a few seconds; its × closes it at once.
  */
-function RevertNote({ reverted: { result, deleted }, onClose }: { reverted: Reverted; onClose: () => void }) {
+function RevertNote({
+  reverted: { result, deleted, rewound = false },
+  onClose,
+}: {
+  reverted: Reverted;
+  onClose: () => void;
+}) {
   const { reverted } = result;
   const close = useRef(onClose);
   close.current = onClose;
@@ -404,13 +443,17 @@ function RevertNote({ reverted: { result, deleted }, onClose }: { reverted: Reve
     >
       <span className="min-w-0 flex-1">
         {reverted === null
-          ? deleted
-            ? 'Prompt deleted. The files stay as they are.'
-            : 'The edited message runs on the files as they are.'
+          ? rewound
+            ? 'Rewound to before the message, which is back in the box. The files stay as they are.'
+            : deleted
+              ? 'Prompt deleted. The files stay as they are.'
+              : 'The edited message runs on the files as they are.'
           : reverted.files.length === 0
-            ? deleted
-              ? 'Prompt deleted. No files to put back.'
-              : 'No files to put back. The edited message runs again.'
+            ? rewound
+              ? 'Rewound to before the message, which is back in the box. No files to put back.'
+              : deleted
+                ? 'Prompt deleted. No files to put back.'
+                : 'No files to put back. The edited message runs again.'
             : `Put back ${reverted.files.length} ${reverted.files.length === 1 ? 'file' : 'files'} (+${reverted.insertions} −${reverted.deletions}): ${reverted.files.join(', ')}`}
         {result.unrestored.length > 0 && ` Not put back, no checkpoint holds them: ${result.unrestored.join(', ')}.`}
       </span>
@@ -423,5 +466,36 @@ function RevertNote({ reverted: { result, deleted }, onClose }: { reverted: Reve
         ×
       </button>
     </div>
+  );
+}
+
+/**
+ * The Diff panel's review comments waiting to go, as chips above the box: each names its file and lines, shows its words
+ * on hover, and × drops it. They go with the next message, Steer or Queue included.
+ */
+function ReviewCommentChips({ sessionId, comments }: { sessionId: string; comments: ReviewComment[] }) {
+  return (
+    <ul aria-label="Review comments" className="m-0 mb-1.5 flex list-none flex-wrap gap-1.5 p-0">
+      {comments.map((comment) => (
+        <li
+          key={comment.id}
+          title={`${comment.sectionTitle} · ${comment.file} ${comment.rangeLabel}${comment.text.trim() ? `\n${comment.text.trim()}` : ''}`}
+          className={`${CHIP_CLASS.file} align-middle`}
+        >
+          <span className="min-w-0 truncate">
+            {reviewCommentLabel(comment)}
+            {comment.text.trim() ? '' : ' (quote)'}
+          </span>
+          <button
+            type="button"
+            aria-label={`Remove the comment on ${reviewCommentLabel(comment)}`}
+            onClick={() => removeReviewComment(sessionId, comment.id)}
+            className="ml-1 cursor-pointer border-0 bg-transparent p-0 text-neutral-600 hover:text-text"
+          >
+            ×
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }

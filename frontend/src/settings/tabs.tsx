@@ -10,6 +10,7 @@ export type SettingsTab =
   | 'text'
   | 'general'
   | 'sessions'
+  | 'diffs'
   | 'archive'
   | 'keybindings'
   | 'remote'
@@ -112,6 +113,19 @@ export const TABS: { id: SettingsTab; group: string; label: string; sub: string;
       <>
         <path d="M4 6h16M4 12h16M4 18h10" />
         <path d="M18 16l2 2 3-4" />
+      </>,
+    ),
+  },
+  {
+    id: 'diffs',
+    group: 'Console',
+    label: 'Diffs',
+    sub: 'layout, whitespace, file state, colors',
+    icon: icon(
+      <>
+        <path d="M6 3v12M3 6h6" />
+        <path d="M15 18h6" />
+        <rect x="13" y="3" width="8" height="8" rx="1" />
       </>,
     ),
   },
