@@ -1004,7 +1004,11 @@ describe('the Running tray', () => {
     await api(daemon).post(`/sessions/${paused}/messages`, { text: 'work' });
     await stateOf(daemon, paused, 'working');
     // Paused once the agent took the scripted wait, so the next run gets its own script.
-    await until(async () => daemon.sdk.calls.length, (calls) => calls > 0, 'the agent to get the prompt');
+    await until(
+      async () => daemon.sdk.calls.length,
+      (calls) => calls > 0,
+      'the agent to get the prompt',
+    );
     expect((await api(daemon).post(`/sessions/${paused}/pause`, {})).status).toBe(204);
     await stateOf(daemon, paused, 'idle');
 

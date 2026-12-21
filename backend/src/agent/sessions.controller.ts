@@ -241,7 +241,11 @@ export class SessionsController {
     const { id, message_id } = parseInput(editParams, params, 'params');
     const { restore_files } = parseInput(deletePromptQuery, query, 'query');
     return {
-      data: await this.runtime.deletePrompt(id, message_id, restore_files === undefined ? undefined : restore_files === 'true'),
+      data: await this.runtime.deletePrompt(
+        id,
+        message_id,
+        restore_files === undefined ? undefined : restore_files === 'true',
+      ),
     };
   }
 

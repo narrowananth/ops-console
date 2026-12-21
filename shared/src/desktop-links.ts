@@ -1,3 +1,22 @@
+/** The WHATWG `URL` and `URLSearchParams` both Node and the browser have; this package compiles with neither's types. */
+interface LinkSearchParams {
+  get(name: string): string | null;
+  set(name: string, value: string): void;
+  toString(): string;
+}
+interface LinkUrl {
+  href: string;
+  protocol: string;
+  username: string;
+  password: string;
+  host: string;
+  pathname: string;
+  searchParams: LinkSearchParams;
+}
+declare const URL: new (input: string) => LinkUrl;
+declare const URLSearchParams: new (init?: Record<string, string>) => LinkSearchParams;
+type URL = LinkUrl;
+
 /** The scheme the desktop app registers with the OS: `ops-console://…` opens a page in it. */
 export const DESKTOP_SCHEME = 'ops-console';
 

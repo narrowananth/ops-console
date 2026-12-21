@@ -652,8 +652,7 @@ export class AgentRuntime implements OnModuleDestroy {
       throw new ApiError(409, ErrorCode.InvalidState, `only the last message can be ${verb}`);
     }
     const restoreFiles =
-      asked ??
-      (this.checkpoints.before(session.id, messageId) !== null && (await this.checkpoints.isolated(session)));
+      asked ?? (this.checkpoints.before(session.id, messageId) !== null && (await this.checkpoints.isolated(session)));
     const target = restoreFiles ? this.checkpoints.before(session.id, messageId) : null;
     if (restoreFiles && target === null) {
       throw new ApiError(
