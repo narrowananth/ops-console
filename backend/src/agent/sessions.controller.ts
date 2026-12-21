@@ -75,8 +75,8 @@ const editParams = idParams.extend({ message_id: z.string().min(1) });
 const fileParams = idParams.extend({ file: z.string().min(1) });
 const questionParams = idParams.extend({ request_id: z.string().min(1) });
 const checkpointParams = idParams.extend({ ordinal: z.coerce.number().int().min(0) });
-/** `restore_files` on a delete: the files go back unless it is `false`. */
-const deletePromptQuery = z.object({ restore_files: z.enum(['true', 'false']).default('true') });
+/** `restore_files` on a delete; left out, the files go back when they can. */
+const deletePromptQuery = z.object({ restore_files: z.enum(['true', 'false']).optional() });
 const attachQuery = z.object({ name: z.string().trim().min(1).max(255) });
 
 /** What the console recorded for each Claude account: totals, per day, per kind, per subagent type and top runs. */
@@ -220,7 +220,7 @@ export class SessionsController {
 
   /**
    * Edits the last message and runs it again (Behavior 8a), with its files and skill as a send takes them. The files go
-   * back from the Turn checkpoint before it unless `restore_files` is false.
+   * back from the Turn checkpoint before it on `restore_files`; left out, when they can.
    */
   @Post(':id/messages/:message_id/edit')
   @HttpCode(202)
@@ -231,8 +231,8 @@ export class SessionsController {
   }
 
   /**
-   * Deletes the last prompt and the agent's reply after it, with the files back from the Turn checkpoint before it
-   * unless `?restore_files=false`; starts no run. 409 `session_busy` while a run goes, 409 `invalid_state` for an
+   * Deletes the last prompt and the agent's reply after it, with the files back from the Turn checkpoint before it on
+   * `?restore_files=true` and, left out, when they can; starts no run. 409 `session_busy` while a run goes, 409 `invalid_state` for an
    * older prompt, 404 for an unknown one.
    */
   @Delete(':id/messages/:message_id')
@@ -240,7 +240,9 @@ export class SessionsController {
   async deletePrompt(@Param() params: unknown, @Query() query: unknown): Promise<{ data: DeletedPrompt }> {
     const { id, message_id } = parseInput(editParams, params, 'params');
     const { restore_files } = parseInput(deletePromptQuery, query, 'query');
-    return { data: await this.runtime.deletePrompt(id, message_id, restore_files === 'true') };
+    return {
+      data: await this.runtime.deletePrompt(id, message_id, restore_files === undefined ? undefined : restore_files === 'true'),
+    };
   }
 
   /** Edit from here: rewinds the conversation to just before any prompt, with the files too on `restore_files`. */

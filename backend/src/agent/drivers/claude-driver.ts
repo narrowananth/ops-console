@@ -377,6 +377,9 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       if (uuid !== null) run.sdkUuids.add(uuid);
       return uuid !== null;
     };
+    // Steers sent while the run started go in after its prompt.
+    for (const steer of run.startSteers ?? []) void run.steerInto(steer);
+    run.startSteers = null;
     try {
       return await this.attemptWith(run, input, account, harness);
     } finally {
@@ -982,6 +985,8 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
   private afterTool(run: Run): HookCallback {
     return async (input): Promise<HookJSONOutput> => {
       if (input.hook_event_name !== 'PostToolUse' && input.hook_event_name !== 'PostToolUseFailure') return {};
+      // The call's end is word from Claude Code: the silence watchdog counts from it, not from the call's start.
+      run.lastMessageAt = Date.now();
       if (input.hook_event_name === 'PostToolUse') this.steps.finish(input.tool_use_id, { ok: true });
       else this.steps.finish(input.tool_use_id, { ok: false, error: input.error });
       // A failed call to a Connection's server checks it again, so a bad credential shows in the Sessions that use it.

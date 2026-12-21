@@ -1003,6 +1003,8 @@ describe('the Running tray', () => {
     daemon.sdk.script({ wait: gate().promise });
     await api(daemon).post(`/sessions/${paused}/messages`, { text: 'work' });
     await stateOf(daemon, paused, 'working');
+    // Paused once the agent took the scripted wait, so the next run gets its own script.
+    await until(async () => daemon.sdk.calls.length, (calls) => calls > 0, 'the agent to get the prompt');
     expect((await api(daemon).post(`/sessions/${paused}/pause`, {})).status).toBe(204);
     await stateOf(daemon, paused, 'idle');
 
@@ -1232,11 +1234,20 @@ describe('the Agent runs page', () => {
         (session) => session.state === 'idle' && session.queued_messages.length === 0,
         'the queue to run out',
       );
-    /** Starts a run on `first` that waits on `hold`, then plays `after`. */
+    /**
+     * Starts a run on `first` that waits on `hold`, then plays `after`. It returns once the agent has the prompt: the
+     * run is `working` from before its Turn checkpoint, and a stop then would end it before the agent got `first`.
+     */
     const runningWith = async (daemon: AgentDaemon, id: string, hold: Promise<void>, ...after: Step[]) => {
       daemon.sdk.script({ wait: hold }, ...after);
+      const before = daemon.sdk.calls.length;
       await api(daemon).post(`/sessions/${id}/messages`, { text: 'first' });
       await stateOf(daemon, id, 'working');
+      await until(
+        async () => daemon.sdk.calls.length,
+        (calls) => calls > before,
+        'the agent to get the prompt',
+      );
     };
 
     it('queues any number of messages in order, and the oldest goes out each time a run ends done', async () => {
@@ -1355,6 +1366,22 @@ describe('the Agent runs page', () => {
         { kind: 'text', text: 'Noted.' },
         { kind: 'text', text: 'Skipped it.' },
       ]);
+    });
+
+    it('takes a steer sent while the run starts into its turn once the turn opens', async () => {
+      const daemon = await start();
+      const id = daemon.createSession();
+      const hold = gate();
+      daemon.sdk.script({ wait: hold.promise });
+      await api(daemon).post(`/sessions/${id}/messages`, { text: 'first' });
+      const steer = await api(daemon).post(`/sessions/${id}/steer`, { text: 'early' });
+      expect(steer.body.data).toEqual({ steered: true, queued: false, id: null, note: null });
+
+      hold.open();
+      await stateOf(daemon, id, 'idle');
+      expect(daemon.sdk.steers).toEqual(['early']);
+      expect(prompts(daemon)).toEqual(['first']);
+      expect(await queued(daemon, id)).toEqual([]);
     });
 
     it('Send now steers a queued message into the running turn', async () => {

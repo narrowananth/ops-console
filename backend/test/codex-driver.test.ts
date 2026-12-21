@@ -432,8 +432,22 @@ describe("Codex models come from the account's catalog", () => {
       efforts: string[];
     }[];
     expect(models.filter((one) => one.agent === 'codex')).toEqual([
-      { id: 'gpt-6.3-astra', agent: 'codex', name: 'GPT 6.3 Astra', efforts: ['low', 'medium', 'high', 'xhigh'] },
-      { id: 'gpt-6-luna', agent: 'codex', name: 'GPT 6.0 Luna', efforts: ['low', 'medium'] },
+      {
+        id: 'gpt-6.3-astra',
+        agent: 'codex',
+        name: 'GPT 6.3 Astra',
+        efforts: ['low', 'medium', 'high', 'xhigh'],
+        custom: false,
+        account_ids: null,
+      },
+      {
+        id: 'gpt-6-luna',
+        agent: 'codex',
+        name: 'GPT 6.0 Luna',
+        efforts: ['low', 'medium'],
+        custom: false,
+        account_ids: null,
+      },
     ]);
     expect(models.some((one) => one.agent === 'claude')).toBe(true);
   });

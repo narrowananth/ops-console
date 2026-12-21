@@ -1018,8 +1018,11 @@ export type RewoundMessage = z.infer<typeof rewoundMessageSchema>;
 /** `POST /sessions/:id/messages/:message_id/rewind`: with `restore_files`, the files go back too. */
 export const rewindMessageSchema = z.object({ restore_files: z.boolean() });
 
-/** `POST /sessions/:id/messages/:message_id/edit`: the new text, and whether the files go back first. */
-export const editMessageSchema = sendMessageSchema.extend({ restore_files: z.boolean().default(true) });
+/**
+ * `POST /sessions/:id/messages/:message_id/edit`: the new text, and whether the files go back first. Left out, they go
+ * back when they can: a checkpoint before the prompt holds them and no other Session works in the folder.
+ */
+export const editMessageSchema = sendMessageSchema.extend({ restore_files: z.boolean().optional() });
 
 /** What editing the last message did to the files before it ran again. */
 export const editedMessageSchema = rewoundMessageSchema.extend({ message_id: z.string() });

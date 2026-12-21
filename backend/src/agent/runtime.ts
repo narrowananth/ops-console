@@ -556,16 +556,16 @@ export class AgentRuntime implements OnModuleDestroy {
 
   /**
    * Edits the Session's last prompt and runs it again (Behavior 8a): the conversation rewinds to just before it, the
-   * files go back from the Turn checkpoint before it unless `restoreFiles` is false, and the new text runs. Only the
-   * last prompt, and only while no run is going. A skill picked in the edit box runs as a sent one does; with none, a
-   * leading `/name` names it again (Behavior 21).
+   * files go back from the Turn checkpoint before it on `restoreFiles` (left out, when they can), and the new text
+   * runs. Only the last prompt, and only while no run is going. A skill picked in the edit box runs as a sent one does;
+   * with none, a leading `/name` names it again (Behavior 21).
    */
   async edit(
     sessionId: string,
     messageId: string,
     text: string,
     picked?: SkillRef,
-    restoreFiles = true,
+    restoreFiles?: boolean,
   ): Promise<EditedMessage> {
     const session = this.sessions.get(sessionId);
     // A picked skill that is gone, or a `/ship` with no console skill to take it, is refused before anything rewinds.
@@ -579,7 +579,7 @@ export class AgentRuntime implements OnModuleDestroy {
    * Deletes the Session's last prompt and the agent's reply after it, while no run is going: the conversation rewinds
    * to just before it and the files go back as an edit puts them. No run starts.
    */
-  async deletePrompt(sessionId: string, messageId: string, restoreFiles = true): Promise<DeletedPrompt> {
+  async deletePrompt(sessionId: string, messageId: string, restoreFiles?: boolean): Promise<DeletedPrompt> {
     const session = this.sessions.get(sessionId);
     const rewound = await this.rewindTo(session, messageId, restoreFiles, 'deleted');
     this.dropLastRun(session);
@@ -617,12 +617,13 @@ export class AgentRuntime implements OnModuleDestroy {
   /**
    * Rewinds the Session to just before the prompt `messageId` (T3 Code's `thread.checkpoint.revert`): refusals first,
    * in the spec's order, then the agent's conversation, then the files from the Turn checkpoint before the prompt.
-   * Edit and delete take only the last prompt; Edit from here any of them.
+   * Edit and delete take only the last prompt; Edit from here any of them. With `restoreFiles` left out the files go
+   * back only when they can, as T3 Code offers Revert files too only there: the conversation rewinds either way.
    */
   private async rewindTo(
     session: SessionRow,
     messageId: string,
-    restoreFiles: boolean,
+    asked: boolean | undefined,
     verb: 'edited' | 'deleted' | 'rewound',
   ): Promise<RewoundMessage> {
     const kind = this.kinds.get(session.kind);
@@ -648,6 +649,9 @@ export class AgentRuntime implements OnModuleDestroy {
     if (verb !== 'rewound' && at !== prompts.length - 1) {
       throw new ApiError(409, ErrorCode.InvalidState, `only the last message can be ${verb}`);
     }
+    const restoreFiles =
+      asked ??
+      (this.checkpoints.before(session.id, messageId) !== null && (await this.checkpoints.isolated(session)));
     const target = restoreFiles ? this.checkpoints.before(session.id, messageId) : null;
     if (restoreFiles && target === null) {
       throw new ApiError(
@@ -811,6 +815,7 @@ export class AgentRuntime implements OnModuleDestroy {
       sendQueuedAfter: false,
       steerInto: null,
       unreadSteers: [],
+      startSteers: [],
       joinedRepo: false,
       spawnCallIds: [],
       subagents: new Map((options.carry ?? []).map((one) => [one.id, one])),
@@ -976,8 +981,11 @@ export class AgentRuntime implements OnModuleDestroy {
       this.stop(session.id);
       return null;
     }
-    if (run.steerInto === null) return BETWEEN_NOTE;
-    if (!(await run.steerInto(text))) return REFUSED_NOTE;
+    if (run.steerInto === null) {
+      // A run still starting has a turn to come: the steer waits for it.
+      if (run.startSteers === null) return BETWEEN_NOTE;
+      run.startSteers.push(text);
+    } else if (!(await run.steerInto(text))) return REFUSED_NOTE;
     run.parts.push({ kind: 'steer', text });
     this.output(run, run.parts.length - 1);
     return null;
@@ -1530,7 +1538,7 @@ export class AgentRuntime implements OnModuleDestroy {
     // The run's relay key is refused from now on.
     this.relay.end(run.sessionId);
     // Steers the agent never read go back in front of the queue, in order, even when the daemon is stopping.
-    for (const text of [...run.unreadSteers].reverse()) {
+    for (const text of [...(run.startSteers ?? []), ...run.unreadSteers].reverse()) {
       try {
         this.sessions.enqueue(run.sessionId, text, 'front');
       } catch {
