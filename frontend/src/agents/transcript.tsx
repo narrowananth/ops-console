@@ -57,6 +57,16 @@ const PartView = memo(function PartView({ part, sessionId }: { part: Part; sessi
     );
   }
   if (part.kind === 'diff') return <FileChange file={part.file} lines={part.lines} />;
+  if (part.kind === 'divider') {
+    return (
+      // biome-ignore lint/a11y/useSemanticElements: the line holds its label between two rules; <hr> cannot hold text
+      <div role="separator" aria-label={part.text} className="flex items-center gap-3 py-1 text-xs text-neutral-600">
+        <span className="h-px flex-1 bg-line" />
+        <span className="font-semibold tracking-wide uppercase">{part.text}</span>
+        <span className="h-px flex-1 bg-line" />
+      </div>
+    );
+  }
   if (part.kind === 'steer') {
     return (
       <div className="rounded-lg border border-neutral-200 px-3.5 py-2 text-[13px] text-neutral-700">
@@ -161,6 +171,7 @@ function MessageItem({
 }) {
   const agent = message.role === 'agent';
   const text = message.parts.map((part) => ('text' in part ? part.text : '')).join('\n');
+  const divider = message.parts.length === 1 && message.parts[0]?.kind === 'divider' ? message.parts[0] : null;
   const [copied, copy] = useCopy();
   const [linkCopied, copyLink] = useCopy();
   // The operator's message as they wrote it: their words with each file where it sat, and what goes with it (the files,
@@ -189,6 +200,13 @@ function MessageItem({
       .finally(() => setForking(false));
   };
 
+  // Where `/clear` started a new agent session: a line across the conversation, no message around it.
+  if (divider !== null)
+    return (
+      <li data-message-id={message.id} className="mx-5 my-3">
+        <PartView part={divider} sessionId={sessionId} />
+      </li>
+    );
   return (
     <li
       aria-label={agent ? undefined : 'Your message'}

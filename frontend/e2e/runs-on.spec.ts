@@ -29,7 +29,7 @@ const session = (fields: SessionChange) =>
     agent: 'codex',
     harness: 'codex',
     harnesses: ['claude', 'codex'],
-    supports: { edit: true, warm: false, steer: 'native', plan: true },
+    supports: { edit: true, warm: false, steer: 'native', plan: true, goals: 'controls', compact: true },
     ...fields,
   });
 

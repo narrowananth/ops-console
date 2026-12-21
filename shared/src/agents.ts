@@ -410,6 +410,8 @@ export const partSchema = z.discriminatedUnion('kind', [
     multi_select: z.boolean().default(false),
     options: z.array(z.object({ label: z.string(), description: z.string().default('') })),
   }),
+  /** Where `/clear` started a new agent session: the conversation before it stays above the line. */
+  z.object({ kind: z.literal('divider'), text: z.string() }),
   /** The plan the agent proposed in plan mode, as Markdown: the Session page draws it as a plan card. */
   z.object({ kind: z.literal('plan'), text: z.string() }),
   /** The agent's `spawn_sessions` call: the Repos and tasks it asked to start, and the call's id the children carry. */
@@ -525,6 +527,66 @@ export enum FollowUpBehavior {
   Queue = 'queue',
 }
 
+/** Where a goal stands, as t3code names each state. */
+export enum GoalStatus {
+  Active = 'active',
+  Paused = 'paused',
+  Blocked = 'blocked',
+  UsageLimited = 'usage_limited',
+  BudgetLimited = 'budget_limited',
+  Complete = 'complete',
+}
+
+/** The goal a Session's agent works toward across turns (`/goal <criteria>`). */
+export const sessionGoalSchema = z.object({
+  objective: z.string().min(1),
+  status: z.enum(GoalStatus),
+  tokens_used: z.number().int().nonnegative().nullable().default(null),
+  token_budget: z.number().int().nonnegative().nullable().default(null),
+  time_used_seconds: z.number().int().nonnegative().nullable().default(null),
+  /** How many times Claude Code checked the goal at a turn's end. */
+  checks: z.number().int().nonnegative().nullable().default(null),
+  /** What the last check said was still missing. */
+  last_check: z.string().nullable().default(null),
+});
+
+export type SessionGoal = z.infer<typeof sessionGoalSchema>;
+
+/** A `/goal` control message (t3code `parseGoalCommand`). */
+export type GoalCommand =
+  | { type: 'show' }
+  | { type: 'clear' }
+  | { type: 'pause' }
+  | { type: 'resume' }
+  | { type: 'set'; objective: string };
+
+/** Reads a `/goal` message: `/goal` or `/goal edit` shows, `clear`, `pause`, `resume`, or anything else sets it. */
+export function parseGoalCommand(text: string): GoalCommand | null {
+  const match = /^\/goal(?:\s+([\s\S]*))?$/.exec(text.trim());
+  if (match === null) return null;
+  const argument = (match[1] ?? '').trim();
+  switch (argument.toLowerCase()) {
+    case '':
+    case 'edit':
+      return { type: 'show' };
+    case 'clear':
+      return { type: 'clear' };
+    case 'pause':
+      return { type: 'pause' };
+    case 'resume':
+      return { type: 'resume' };
+    default:
+      return { type: 'set', objective: argument };
+  }
+}
+
+/** `/compact`, `/clear`: the console's own conversation commands. */
+export const isCompactCommand = (text: string) => /^\/compact\s*$/.test(text.trim());
+export const isClearCommand = (text: string) => /^\/clear\s*$/.test(text.trim());
+
+/** The longest goal Codex takes (its `MAX_THREAD_GOAL_OBJECTIVE_CHARS`). */
+export const MAX_GOAL_OBJECTIVE = 4000;
+
 /** A side chat as its Session lists it under Side chats. */
 export const sideChatSchema = z.object({
   id: z.string(),
@@ -570,7 +632,19 @@ export const sessionSchema = z.object({
     warm: z.boolean(),
     steer: z.enum(['native', 'restart']),
     plan: z.boolean().default(false),
+    /**
+     * `/goal`: `controls` sets, shows, clears, pauses and resumes a goal; `native` sets, shows and clears one the agent
+     * keeps itself (Claude Code); `none` has no goals (docs/specs/goals-and-compact.md).
+     */
+    goals: z.enum(['none', 'native', 'controls']).default('none'),
+    /** `/compact`: the agent shortens its conversation when asked. */
+    compact: z.boolean().default(false),
   }),
+  /** The goal the agent works toward across turns; null with none. */
+  goal: z
+    .lazy(() => sessionGoalSchema)
+    .nullable()
+    .default(null),
   /** `repo` and `pr_review` Sessions run in a Repo. */
   repo_id: z.string().nullable(),
   /** `repo` Sessions: the checked-out branch; `anonymous` Sessions: the branch of the clone, if any. */

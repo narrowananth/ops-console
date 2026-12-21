@@ -54,6 +54,7 @@ import {
   RETRY_CHANNEL,
   REVEAL_CHANNEL,
   SIGN_IN_CHANNEL,
+  SYSTEM_LOCALES_CHANNEL,
   UPDATES_CHANNEL,
   UPDATES_STATE_CHANNEL,
   WEB_LINK_CHANNEL,
@@ -168,6 +169,10 @@ function start(): void {
   app.setAboutPanelOptions({ applicationName: 'Ops Console', applicationVersion: app.getVersion() });
   paired = new PairedConsoles(userFile('paired-consoles.json'));
   settings = new DesktopSettings(userFile('settings.json'), app.getVersion());
+  // Electron pins `navigator.languages` to the app's own locale; the page's System default language reads the OS's.
+  ipcMain.on(SYSTEM_LOCALES_CHANNEL, (event) => {
+    event.returnValue = { languages: app.getPreferredSystemLanguages(), locale: app.getSystemLocale() };
+  });
   ipcMain.handle(QUIT_MODE_GET_CHANNEL, () => settings?.quitShortcut());
   ipcMain.handle(QUIT_MODE_SET_CHANNEL, (_event, mode: unknown) => {
     const parsed = quitShortcutModeSchema.safeParse(mode);

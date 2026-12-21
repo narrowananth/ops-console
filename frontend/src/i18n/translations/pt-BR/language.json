@@ -1,0 +1,19 @@
+{
+  "_meta": {
+    "machineTranslated": true,
+    "needsReview": true
+  },
+  "section": "Idioma e hora",
+  "language": "Idioma",
+  "languageHint": "Padrão do sistema segue o idioma do seu navegador ou sistema operacional.",
+  "systemDefault": "Padrão do sistema",
+  "resetLanguage": "Restaurar o idioma padrão",
+  "timeFormat": "Formato de hora",
+  "timeFormatHint": "Padrão do sistema segue a preferência de relógio do seu navegador ou sistema operacional.",
+  "twelveHour": "12 horas",
+  "twentyFourHour": "24 horas",
+  "resetTimeFormat": "Restaurar o formato de hora padrão",
+  "reset": "Restaurar",
+  "preview": "Agora: {time}",
+  "machineTranslated": "Este idioma foi traduzido automaticamente e aguarda revisão. Alguns textos podem soar estranhos."
+}

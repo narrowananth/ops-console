@@ -2,11 +2,13 @@ import type { SessionProcess } from '@ops-console/shared';
 import { Fragment, type PointerEvent, type ReactNode, useRef, useState } from 'react';
 import { z } from 'zod';
 import { consolePx, consoleWindow } from '../app/ui-store';
+import { ActionIcon } from '../components/ui/action-icon';
 import { Button } from '../components/ui/button';
 import { useNow } from '../components/ui/elapsed';
 import {
   ChevronIcon,
   CloseIcon,
+  GlobeIcon,
   MaximizeIcon,
   PlusIcon,
   RestartIcon,
@@ -20,6 +22,7 @@ import { useCommand, useShortcutLabel } from '../keybindings/commands';
 import { useProcessAction, useProcesses, useScripts, useStartProcess } from '../lib/queries';
 import { useStored } from '../lib/remember';
 import { ascending } from '../lib/sort';
+import { useBrowserPanel } from './browser-links';
 import { MenuButton, MenuHeading, MenuItem } from './menu-button';
 import { bySource, isRunning, stateLabel, stateSentence, stateTone } from './processes';
 
@@ -181,6 +184,8 @@ export function TerminalsDock({
     folder === null ? "This Session's folder" : (folders.find((one) => one.path === folder)?.name ?? folder);
   const running = current !== undefined && isRunning(current);
   const now = useNow(running);
+  // An Action with a previewUrl opens it in the Session's Browser panel.
+  const previewer = useBrowserPanel();
 
   return (
     <section
@@ -257,30 +262,47 @@ export function TerminalsDock({
                     Could not read the scripts: {scripts.error.message}
                   </p>
                 ) : (
-                  bySource(scripts.data?.scripts ?? []).map(([source, group]) => (
-                    <Fragment key={source}>
-                      <MenuHeading>{source}</MenuHeading>
-                      {group.map((script) => (
-                        <MenuItem
-                          key={script.id}
-                          title={script.command || script.run}
-                          hint={script.run}
-                          onClick={() => {
-                            close();
-                            run({ name: script.name, script: script.id });
-                          }}
-                        >
-                          {script.name}
-                        </MenuItem>
-                      ))}
-                    </Fragment>
-                  ))
+                  <>
+                    {scripts.data?.action_error && (
+                      <p role="alert" className="m-0 px-2.5 py-1.5 text-xs text-warn">
+                        ops-console.json is invalid: {scripts.data.action_error}
+                      </p>
+                    )}
+                    {bySource(scripts.data?.scripts ?? []).map(([source, group]) => (
+                      <Fragment key={source}>
+                        <MenuHeading>{source}</MenuHeading>
+                        {group.map((script) => (
+                          <MenuItem
+                            key={script.id}
+                            title={script.command || script.run}
+                            hint={script.run}
+                            onClick={() => {
+                              close();
+                              run({ name: script.name, script: script.id });
+                            }}
+                          >
+                            {script.icon !== undefined && <ActionIcon icon={script.icon} />}
+                            {script.name}
+                          </MenuItem>
+                        ))}
+                      </Fragment>
+                    ))}
+                  </>
                 )}
               </>
             )}
           >
             <ChevronIcon />
           </MenuButton>
+        )}
+        {current?.preview_url && previewer && (
+          <IconButton
+            label="Open preview"
+            title={`Open ${current.preview_url} in the Browser panel`}
+            onClick={() => previewer.open(current.preview_url as string)}
+          >
+            <GlobeIcon />
+          </IconButton>
         )}
         {current !== undefined && (
           <>

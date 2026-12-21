@@ -50,11 +50,13 @@ import {
   diffRefsSchema,
   diskAccessSchema,
   type Effort,
+  ErrorCode,
   editedMessageSchema,
   FolderTarget,
   fileMenuSchema,
   findCodeResultSchema,
   fixSchema,
+  folderImportSchema,
   followUpSchema,
   foundDatabaseListSchema,
   HEALTH_CHECKS_DEFAULT,
@@ -65,6 +67,8 @@ import {
   healthOverviewSchema,
   healthSchema,
   type InstallUpdate,
+  isClearCommand,
+  isCompactCommand,
   type KeybindingRule,
   type KeybindingSave,
   keybindingsStateSchema,
@@ -91,6 +95,7 @@ import {
   ProcessState,
   type PrReviewEvent,
   PrState,
+  parseGoalCommand,
   pickableListSchema,
   pickFolderSchema,
   prCommentSchema,
@@ -154,7 +159,8 @@ import {
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { z } from 'zod';
-import { apiGet, apiGetTrustedList, apiSend, apiUpload } from './api';
+import { ApiError, apiGet, apiGetTrustedList, apiSend, apiUpload } from './api';
+import { randomId } from './random-id';
 import { sessionToken } from './session';
 import { forgetSessions } from './session-storage';
 
@@ -1156,18 +1162,40 @@ export function useRepos() {
 }
 
 /** What importing several folders did: the Repos made, and each folder the console refused with its reason. */
-export type ImportedRepos = { imported: Repo[]; failed: { path: string; message: string }[] };
+export type ImportedRepos = {
+  imported: Repo[];
+  failed: { path: string; message: string }[];
+  /** Repositories a picked folder's `ops-console.json` leaves out, relative to it. */
+  ignored: string[];
+};
 
 /** Imports the folders one after another; one refused folder does not stop the rest. */
 export function useImportRepo() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: async (paths: string[]): Promise<ImportedRepos> => {
-      const out: ImportedRepos = { imported: [], failed: [] };
+      const out: ImportedRepos = { imported: [], failed: [], ignored: [] };
       for (const path of paths) {
         try {
           out.imported.push((await apiSend('POST', '/repos', { path }, z.object({ data: repoSchema }))).data);
         } catch (error) {
+          // A folder that is no repository brings in the repositories inside it.
+          if (error instanceof ApiError && error.code === ErrorCode.NotARepo) {
+            try {
+              const found = await apiSend(
+                'POST',
+                '/repos/folder-imports',
+                { path },
+                z.object({ data: folderImportSchema }),
+              );
+              out.imported.push(...found.data.imported);
+              out.ignored.push(...found.data.ignored);
+              continue;
+            } catch (inner) {
+              out.failed.push({ path, message: inner instanceof Error ? inner.message : 'import failed' });
+              continue;
+            }
+          }
           out.failed.push({ path, message: error instanceof Error ? error.message : 'import failed' });
         }
       }
@@ -1715,12 +1743,15 @@ export function useSendMessage(sessionId: string) {
       const asked = client
         .getQueryData<Session[]>(queryKeys.sessions)
         ?.some((session) => session.id === sessionId && session.state === SessionState.WaitingInput);
-      if (list === undefined || asked) return undefined;
+      // A conversation command shows what it did (a goal, a New session line), not the command itself.
+      const said = typeof message === 'string' ? message : message.text;
+      const command = isClearCommand(said) || isCompactCommand(said) || parseGoalCommand(said) !== null;
+      if (list === undefined || asked || command) return undefined;
       const sent: PendingSend = {
         users: list.filter((one) => one.role === 'user').length,
         at: Date.now(),
         message: {
-          id: `sending-${crypto.randomUUID()}`,
+          id: `sending-${randomId()}`,
           role: 'user',
           status: 'done',
           parts: [{ kind: 'text', text: typeof message === 'string' ? message : message.text }],
@@ -1740,7 +1771,17 @@ export function useSendMessage(sessionId: string) {
       );
       client.setQueryData<Message[]>(key, (list) => list?.filter((message) => message.id !== sent.message.id));
     },
-    onSuccess: () => void client.invalidateQueries({ queryKey: key }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: key });
+      void client.invalidateQueries({ queryKey: queryKeys.sessions });
+    },
+  });
+}
+
+/** Restart agent session: the next message starts a new agent process (docs/specs/goals-and-compact.md). */
+export function useRestartAgent(sessionId: string) {
+  return useMutation({
+    mutationFn: () => apiSend('POST', `/sessions/${sessionId}/agent/restart`, undefined, z.undefined()),
   });
 }
 
