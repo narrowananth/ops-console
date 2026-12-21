@@ -39,6 +39,7 @@ import {
 } from '../lib/queries';
 import { ascending } from '../lib/sort';
 import { ICON_BUTTON, Icon, RefreshAll, RefreshIcon, UseIcon } from './account-actions';
+import { AccountSettingsPanel } from './account-settings-panel';
 import { AccountSwitch, AllDisabledBanner, allDisabled, successorOf } from './account-switch';
 import {
   AddAccountGrid,
@@ -139,6 +140,7 @@ function AccountRow({
   const readUsage = useReadUsage();
   const check = useCheckAccount();
   const [removing, setRemoving] = useState(false);
+  const [configuring, setConfiguring] = useState(false);
   const claude = account.agent === Agent.Claude;
   const runnable = RUNNABLE_AGENTS.includes(account.agent);
   const name = AGENT_NAME[account.agent];
@@ -354,6 +356,18 @@ function AccountRow({
                 {refresh.isPending ? <Spinner /> : <RefreshIcon />}
               </Button>
             )}
+            <Button
+              icon
+              className={ICON_BUTTON}
+              aria-label={`Settings for ${account.label}`}
+              title="This account's Program, Check timeout, Custom models and Environment"
+              onClick={() => setConfiguring(true)}
+            >
+              <Icon>
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
+              </Icon>
+            </Button>
             <AccountSwitch account={account} current={current} successor={successor} proxied={proxied} />
             <Button
               icon
@@ -370,6 +384,7 @@ function AccountRow({
           </div>
         )}
       </div>
+      {configuring && <AccountSettingsPanel account={account} onClose={() => setConfiguring(false)} />}
       {removing && (
         <ConfirmDialog
           title={`Remove ${account.label}?`}

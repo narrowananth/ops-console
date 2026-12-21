@@ -253,6 +253,11 @@ export function ComposerSettings({ session }: { session: Session }) {
                       <span className={`min-w-0 flex-1 truncate ${selected ? 'font-semibold' : ''}`}>
                         {modelShortName(one.value, named)}
                       </span>
+                      {one.tag && (
+                        <span className="rounded-full bg-neutral-200 px-1.5 text-xs whitespace-nowrap text-neutral-700">
+                          {one.tag}
+                        </span>
+                      )}
                       {one.value === defaults?.model && <DefaultTag />}
                       <span aria-hidden className={`w-3 flex-none text-xs ${selected ? 'text-accent' : 'invisible'}`}>
                         ✓

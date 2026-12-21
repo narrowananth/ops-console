@@ -1,0 +1,456 @@
+import {
+  ACCOUNT_VARIABLE_NAME,
+  AGENT_NAME,
+  CHECK_TIMEOUT_MAX_S,
+  CHECK_TIMEOUT_MIN_S,
+  type ClaudeAccount,
+  type Effort,
+  MODEL_PREFIX,
+  PROGRAM_AGENTS,
+} from '@ops-console/shared';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { AgentBadge } from '../components/ui/agent-badge';
+import { Button, Spinner } from '../components/ui/button';
+import { CloseIcon } from '../components/ui/icons';
+import { Toggle } from '../components/ui/toggle';
+import { useAccountSettings } from '../lib/queries';
+import { EFFORTS, FALLBACK_EFFORTS } from './options';
+
+const SMALL = 'px-3 py-1.25 text-xs';
+const FIELD =
+  'min-w-0 rounded-md border border-divider bg-card px-2.5 py-1.5 text-[13px] text-text outline-none focus:border-accent-400';
+const NONE = "None. The account uses the agent's defaults.";
+/** What a secret's value shows: never the value itself (ADR 0004). */
+const MASKED = '••••••';
+
+type Settings = ReturnType<typeof useAccountSettings>;
+
+/** A section of the panel: its title, what it does, its body, and its own save error beside it. */
+function Part({
+  title,
+  sub,
+  error,
+  children,
+}: {
+  title: string;
+  sub: string;
+  error: Error | null;
+  children: ReactNode;
+}) {
+  return (
+    <section aria-label={title} className="flex flex-col gap-2 border-b border-line px-5 py-4">
+      <h3 className="m-0 text-[13px] font-semibold">{title}</h3>
+      <p className="m-0 text-xs text-neutral-700">{sub}</p>
+      {children}
+      {error && (
+        <p role="alert" className="m-0 text-xs text-accent-700">
+          {error.message}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** Program: an absolute path to the agent's CLI; empty runs the one on the login PATH. */
+function ProgramPart({ account, settings }: { account: ClaudeAccount; settings: Settings }) {
+  const saved = account.settings.program;
+  const [program, setProgram] = useState(saved ?? '');
+  const save = settings.program;
+  const typed = program.trim();
+  return (
+    <Part
+      title="Program"
+      sub={`The ${AGENT_NAME[account.agent]} CLI this account runs, by its absolute path. Empty runs cursor-agent from your login PATH.`}
+      error={save.error}
+    >
+      <div className="flex gap-2">
+        <input
+          aria-label="Program"
+          className={`${FIELD} flex-1 font-mono`}
+          spellCheck={false}
+          placeholder="/usr/local/bin/cursor-agent"
+          value={program}
+          onChange={(event) => setProgram(event.target.value)}
+        />
+        <Button
+          variant="primary"
+          className={SMALL}
+          disabled={save.isPending || typed === (saved ?? '')}
+          onClick={() => save.mutate(typed === '' ? null : typed)}
+        >
+          {save.isPending && <Spinner />}
+          Save
+        </Button>
+        {saved !== null && (
+          <Button
+            className={SMALL}
+            disabled={save.isPending}
+            onClick={() => save.mutate(null, { onSuccess: () => setProgram('') })}
+          >
+            Clear
+          </Button>
+        )}
+      </div>
+    </Part>
+  );
+}
+
+/** Check timeout: whole seconds from 5 to 300; empty keeps each check's own wait. */
+function TimeoutPart({ account, settings }: { account: ClaudeAccount; settings: Settings }) {
+  const saved = account.settings.check_timeout_s;
+  const [seconds, setSeconds] = useState(saved === null ? '' : String(saved));
+  const save = settings.timeout;
+  const typed = seconds.trim() === '' ? null : Number(seconds);
+  const valid =
+    typed === null || (Number.isInteger(typed) && typed >= CHECK_TIMEOUT_MIN_S && typed <= CHECK_TIMEOUT_MAX_S);
+  return (
+    <Part
+      title="Check timeout"
+      sub="How long the console waits on this account's usage read, sign-in check and model list. Empty keeps each check's own wait."
+      error={save.error}
+    >
+      <div className="flex items-center gap-2">
+        <input
+          aria-label="Check timeout"
+          type="number"
+          min={CHECK_TIMEOUT_MIN_S}
+          max={CHECK_TIMEOUT_MAX_S}
+          className={`${FIELD} w-24`}
+          value={seconds}
+          onChange={(event) => setSeconds(event.target.value)}
+        />
+        <span className="text-xs text-neutral-700">seconds</span>
+        <Button
+          variant="primary"
+          className={SMALL}
+          disabled={save.isPending || !valid || typed === saved}
+          onClick={() => save.mutate(typed)}
+        >
+          {save.isPending && <Spinner />}
+          Save
+        </Button>
+      </div>
+      {!valid && (
+        <p className="m-0 text-xs text-accent-700">
+          A whole number from {CHECK_TIMEOUT_MIN_S} to {CHECK_TIMEOUT_MAX_S}, or empty.
+        </p>
+      )}
+    </Part>
+  );
+}
+
+type CustomModel = ClaudeAccount['settings']['models'][number];
+
+/**
+ * Custom models: ids the agent takes that the console does not list. Each row's efforts toggle; every change saves the
+ * whole list. An id is typed as the agent takes it, without the console's prefix.
+ */
+function ModelsPart({ account, settings }: { account: ClaudeAccount; settings: Settings }) {
+  const models = account.settings.models;
+  const save = settings.models;
+  const [id, setId] = useState('');
+  const [name, setName] = useState('');
+  const offered = FALLBACK_EFFORTS[account.agent];
+  const prefix = MODEL_PREFIX[account.agent] ?? '';
+  const body = (list: CustomModel[]) =>
+    list.map((one) => ({
+      id: one.id,
+      name: one.name,
+      efforts: one.efforts.length === offered.length ? null : one.efforts,
+    }));
+  const toggle = (model: CustomModel, effort: Effort) => {
+    const has = model.efforts.includes(effort);
+    const efforts = has ? model.efforts.filter((one) => one !== effort) : [...model.efforts, effort];
+    if (efforts.length === 0) return;
+    save.mutate(body(models.map((one) => (one.id === model.id ? { ...one, efforts } : one))));
+  };
+  return (
+    <Part
+      title="Custom models"
+      sub={`Model ids ${AGENT_NAME[account.agent]} takes that the console does not list. They show in the model picker, tagged Custom, and a Session on one runs only on accounts that list it.`}
+      error={save.error}
+    >
+      {models.length === 0 ? (
+        <p className="m-0 text-xs text-neutral-700">{NONE}</p>
+      ) : (
+        <ul className="m-0 flex list-none flex-col gap-2 p-0">
+          {models.map((model) => (
+            <li key={model.id} aria-label={model.id} className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-[13px]">{model.id.slice(prefix.length)}</span>
+              {model.name && <span className="text-xs text-neutral-700">{model.name}</span>}
+              {offered.length > 1 && (
+                <span className="flex gap-1">
+                  {EFFORTS.filter((one) => offered.includes(one.value)).map((one) => {
+                    const on = model.efforts.includes(one.value);
+                    return (
+                      <button
+                        key={one.value}
+                        type="button"
+                        aria-pressed={on}
+                        title={`${on ? 'Offered' : 'Not offered'}: ${one.description}`}
+                        disabled={save.isPending}
+                        onClick={() => toggle(model, one.value)}
+                        className={`cursor-pointer rounded-full border px-2 text-xs ${on ? 'border-accent-400 bg-accent-100 text-accent-700' : 'border-divider bg-transparent text-neutral-700'}`}
+                      >
+                        {one.label}
+                      </button>
+                    );
+                  })}
+                </span>
+              )}
+              <Button
+                className={`${SMALL} ml-auto`}
+                disabled={save.isPending}
+                onClick={() => save.mutate(body(models.filter((one) => one.id !== model.id)))}
+              >
+                Delete
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <input
+          aria-label="Model id"
+          className={`${FIELD} flex-1 font-mono`}
+          spellCheck={false}
+          placeholder="Model id"
+          value={id}
+          onChange={(event) => setId(event.target.value)}
+        />
+        <input
+          aria-label="Model name"
+          className={`${FIELD} flex-1`}
+          placeholder="Name (optional)"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
+        <Button
+          className={SMALL}
+          disabled={save.isPending || id.trim() === ''}
+          onClick={() =>
+            save.mutate(
+              [...body(models), { id: id.trim(), name: name.trim() === '' ? null : name.trim(), efforts: null }],
+              {
+                onSuccess: () => {
+                  setId('');
+                  setName('');
+                },
+              },
+            )
+          }
+        >
+          Add model
+        </Button>
+      </div>
+    </Part>
+  );
+}
+
+type Variable = ClaudeAccount['settings']['variables'][number];
+
+/**
+ * One Environment variable. A plain value shows as typed and saves in place. A secret's never comes back: it shows
+ * masked, with Replace. Turning a secret plain asks for a new value, since the old one stays in the Keychain.
+ */
+function VariableRow({ variable, settings }: { variable: Variable; settings: Settings }) {
+  const [value, setValue] = useState(variable.value ?? '');
+  // Replacing: the value is typed again, to keep secret (`true`) or to make plain (`false`).
+  const [replacing, setReplacing] = useState<boolean | null>(null);
+  const put = settings.variable;
+  const remove = settings.deleteVariable;
+  const busy = put.isPending || remove.isPending;
+  const send = (secret: boolean) =>
+    put.mutate({ name: variable.name, value, secret }, { onSuccess: () => setReplacing(null) });
+  useEffect(() => {
+    if (replacing === null) setValue(variable.value ?? '');
+  }, [variable.value, replacing]);
+  return (
+    <li aria-label={variable.name} className="flex flex-col gap-1">
+      <div className="flex items-center gap-2">
+        <span className="w-40 flex-none truncate font-mono text-[13px]" title={variable.name}>
+          {variable.name}
+        </span>
+        {variable.secret && replacing === null ? (
+          <span title="Kept in the Keychain; it never shows" className="flex-1 font-mono text-[13px] text-neutral-700">
+            {MASKED}
+          </span>
+        ) : (
+          <input
+            aria-label={`${variable.name} value`}
+            type={variable.secret || replacing === true ? 'password' : 'text'}
+            autoComplete="off"
+            spellCheck={false}
+            className={`${FIELD} flex-1 font-mono`}
+            placeholder={replacing === null ? '' : 'New value'}
+            value={value}
+            onChange={(event) => setValue(event.target.value)}
+          />
+        )}
+        <Toggle
+          label={`${variable.name} secret`}
+          title={variable.secret ? 'Secret: kept in the Keychain and shown masked' : 'Plain: kept and shown as typed'}
+          checked={replacing === null ? variable.secret : replacing}
+          disabled={busy}
+          onChange={(secret) => {
+            if (variable.secret && !secret) {
+              setValue('');
+              setReplacing(false);
+            } else if (!variable.secret && secret) put.mutate({ name: variable.name, value, secret: true });
+            else setReplacing(null);
+          }}
+        />
+        {variable.secret && replacing === null ? (
+          <Button
+            className={SMALL}
+            disabled={busy}
+            onClick={() => {
+              setValue('');
+              setReplacing(true);
+            }}
+          >
+            Replace
+          </Button>
+        ) : (
+          <Button
+            variant="primary"
+            className={SMALL}
+            disabled={busy || value === '' || (replacing === null && value === variable.value)}
+            onClick={() => send(replacing ?? false)}
+          >
+            Save
+          </Button>
+        )}
+        <Button className={SMALL} disabled={busy} onClick={() => remove.mutate(variable.name)}>
+          Delete
+        </Button>
+      </div>
+    </li>
+  );
+}
+
+/** Environment: variables every process of this account gets, after the daemon's own. */
+function EnvironmentPart({ account, settings }: { account: ClaudeAccount; settings: Settings }) {
+  const variables = account.settings.variables;
+  const put = settings.variable;
+  const [name, setName] = useState('');
+  const [value, setValue] = useState('');
+  const [secret, setSecret] = useState(true);
+  const typed = name.trim();
+  const shaped = typed === '' || ACCOUNT_VARIABLE_NAME.test(typed);
+  const taken = variables.some((one) => one.name === typed);
+  return (
+    <Part
+      title="Environment"
+      sub="Variables every process of this account gets: its runs, sign-in, sign-out and checks. A secret goes to the Keychain and is masked wherever it would show."
+      error={put.error ?? settings.deleteVariable.error}
+    >
+      {variables.length === 0 ? (
+        <p className="m-0 text-xs text-neutral-700">{NONE}</p>
+      ) : (
+        <ul className="m-0 flex list-none flex-col gap-2 p-0">
+          {variables.map((variable) => (
+            <VariableRow key={variable.name} variable={variable} settings={settings} />
+          ))}
+        </ul>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          aria-label="Variable name"
+          className={`${FIELD} w-40 font-mono`}
+          spellCheck={false}
+          placeholder="NAME"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
+        <input
+          aria-label="Variable value"
+          type={secret ? 'password' : 'text'}
+          autoComplete="off"
+          spellCheck={false}
+          className={`${FIELD} flex-1 font-mono`}
+          placeholder="Value"
+          value={value}
+          onChange={(event) => setValue(event.target.value)}
+        />
+        <Toggle
+          label="New variable secret"
+          title="Keep the value in the Keychain"
+          checked={secret}
+          onChange={setSecret}
+        />
+        <Button
+          className={SMALL}
+          disabled={put.isPending || typed === '' || value === '' || !shaped || taken}
+          onClick={() =>
+            put.mutate(
+              { name: typed, value, secret },
+              {
+                onSuccess: () => {
+                  setName('');
+                  setValue('');
+                },
+              },
+            )
+          }
+        >
+          Add variable
+        </Button>
+      </div>
+      {!shaped && <p className="m-0 text-xs text-accent-700">Letters, digits and _, not starting with a digit.</p>}
+      {taken && <p className="m-0 text-xs text-accent-700">{typed} is set already: change it in its row.</p>}
+    </Part>
+  );
+}
+
+/**
+ * An Agent account's Account settings, in a sheet over Settings › Accounts: Program (for agents that take one), Check
+ * timeout, Custom models and Environment. Each section saves on its own. Escape, Close and the dimmed page close it.
+ */
+export function AccountSettingsPanel({ account, onClose }: { account: ClaudeAccount; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const settings = useAccountSettings(account.id);
+  useEffect(() => {
+    const box = dialog.current;
+    if (!box || box.open) return;
+    box.showModal();
+    return () => box.close();
+  }, []);
+  return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: Escape closes a modal dialog natively; the click is the backdrop
+    <dialog
+      ref={dialog}
+      aria-labelledby="account-settings-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+      className="ms-auto me-0 my-0 h-full max-h-none w-[min(560px,100vw)] overflow-y-auto border-l border-line bg-card p-0 text-text shadow-2xl backdrop:bg-scrim/35"
+    >
+      <header className="flex items-center gap-2 border-b border-line px-5 py-4">
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <h2 id="account-settings-title" className="m-0 font-heading text-base">
+            Account settings
+          </h2>
+          <div className="flex items-center gap-2">
+            <span className="truncate font-mono text-xs">{account.label}</span>
+            <AgentBadge agent={account.agent} />
+          </div>
+        </div>
+        <Button icon aria-label="Close" title="Close" className="size-7" onClick={onClose}>
+          <CloseIcon />
+        </Button>
+      </header>
+      {PROGRAM_AGENTS.includes(account.agent) && <ProgramPart account={account} settings={settings} />}
+      <TimeoutPart account={account} settings={settings} />
+      <ModelsPart account={account} settings={settings} />
+      <EnvironmentPart account={account} settings={settings} />
+      <p className="m-0 px-5 py-4 text-xs text-neutral-700">
+        A change applies from the account's next run, sign-in or check: one going now keeps what it started with.
+      </p>
+    </dialog>
+  );
+}

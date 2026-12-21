@@ -16,6 +16,7 @@ import {
 } from '@ops-console/shared';
 import { asc, eq } from 'drizzle-orm';
 import { z } from 'zod';
+import { runnable } from '../../accounts/account-settings';
 import { type AccountRow, AccountsService } from '../../accounts/accounts.service';
 import { ConsoleRelay } from '../../accounts/console-relay';
 import { ActionLogService } from '../../action-log/action-log.service';
@@ -39,7 +40,6 @@ import { type SessionRow, SessionsService } from '../sessions.service';
 import { SETUP_INSTRUCTIONS } from '../setup-tools';
 import { type AgentDriver, type AttemptResult, modelsOf, SUPPORTS } from './agent-driver';
 import { ConsoleTools } from './console-tools';
-import { runnable } from '../../accounts/account-settings';
 import { cursorEnv, findCursorAgent } from './cursor-cli';
 import { OperatorWaits } from './operator-waits';
 import { RunHost } from './run-host';
@@ -336,6 +336,8 @@ export class CursorDriver implements AgentDriver {
     } catch (error) {
       if (!(error instanceof RpcError)) throw error;
       if (this.accounts.isCustomModel(model)) {
+        // Cursor's own words, in the run's output and its Run outcome (docs/specs/agent-instances.md, Behavior 10).
+        this.addPart(run, { kind: 'step', text: `Cursor refused the Custom model ${modelId}: ${error.message}` });
         run.error = { message: error.message, code: 'model_not_found' };
         return false;
       }
