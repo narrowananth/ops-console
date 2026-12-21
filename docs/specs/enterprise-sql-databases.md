@@ -83,7 +83,7 @@ database feature, so the target is that list, with each engine's Access Levels s
 
 ## Not required
 
-- **KingbaseES, DM8, SAP HANA and Teradata against a live server**: Docker stopped before the Kingbase check ran; DM8
+- **KingbaseES, DM8, SAP HANA and Teradata against a live server**: the `wephoon/kingbase` image initialises its data but its server exits at start on this machine; DM8
   has no arm64 image; HANA Express is amd64 only and large; Teradata has no public image. Their launches are covered by
   tests.
 - **Oracle wallets and SIDs**: the DSN takes a service name and TLS mode only.
