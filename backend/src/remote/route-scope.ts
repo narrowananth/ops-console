@@ -16,8 +16,11 @@ export type RouteScope = Scope | typeof LOOPBACK_ONLY;
  */
 export const RequiresScope = (scope: RouteScope) => SetMetadata(ROUTE_SCOPE, scope);
 
-/** A route that takes a Masked field's value: a Paired device sends it only over HTTPS. */
-export const TakesSecret = () => SetMetadata(TAKES_SECRET, true);
+/**
+ * A route that takes a Masked field's value: a Paired device sends it only over HTTPS. With `fields`, only a body that
+ * fills one of them holds a secret (an object field counts when it has any entry); without, every body does.
+ */
+export const TakesSecret = (fields: readonly string[] = []) => SetMetadata(TAKES_SECRET, fields);
 
 type Handler = object;
 type ControllerClass = object;
@@ -31,6 +34,17 @@ export function scopeOf(controller: ControllerClass, handler: Handler, isGet: bo
   return isGet && write !== LOOPBACK_ONLY ? Scope.Read : write;
 }
 
-export function takesSecret(handler: Handler): boolean {
-  return Reflect.getMetadata(TAKES_SECRET, handler) === true;
+/** Whether a request body to `handler` carries a Masked field's value. */
+export function takesSecret(handler: Handler, body: unknown): boolean {
+  const fields = Reflect.getMetadata(TAKES_SECRET, handler) as readonly string[] | undefined;
+  if (fields === undefined) return false;
+  if (fields.length === 0) return true;
+  if (typeof body !== 'object' || body === null) return false;
+  return fields.some((field) => filled((body as Record<string, unknown>)[field]));
+}
+
+function filled(value: unknown): boolean {
+  if (value === undefined || value === null || value === '' || value === false) return false;
+  if (typeof value === 'object') return Object.keys(value).length > 0;
+  return true;
 }

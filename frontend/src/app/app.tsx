@@ -1,11 +1,13 @@
 import { ErrorCode, UpdateStatus } from '@ops-console/shared';
 import { lazy, Suspense, useEffect, useRef } from 'react';
 import { useMatch } from 'react-router-dom';
+import { Button } from '../components/ui/button';
 import { Empty } from '../components/ui/empty';
 import { TipLayer } from '../components/ui/tip';
 import { ApiError } from '../lib/api';
 import { useHealth, useUpdates } from '../lib/queries';
-import { forgetToken, sessionToken } from '../lib/session';
+import { forgetToken, machineName, remoteOrigin, sessionToken } from '../lib/session';
+import { PairPage } from '../remote/pair-page';
 import { Shell } from './shell';
 import { type Theme, useUi } from './ui-store';
 
@@ -28,15 +30,31 @@ function Gate() {
   const updates = useUpdates().data?.data;
   const restarting = updates?.status === UpdateStatus.Updating;
   const health = useHealth(restarting);
+  const pairing = useMatch('/pair');
   useReloadOnNewVersion(health.data?.data.version);
+  // A page from the Remote port without a Device token pairs; it never signs in with the session token (ADR 0003).
+  if (remoteOrigin() && (pairing || sessionToken() === null)) return <PairPage />;
   if (sessionToken() === null) {
     return <SignIn />;
   }
   if (health.isPending) return <Empty>Connecting to the daemon…</Empty>;
   if (health.error instanceof ApiError && health.error.code === ErrorCode.Unauthorized) {
-    // A reinstall made a new token; the kept one will not work again.
+    // A reinstall made a new token, or this device's access was revoked or expired; the kept one will not work again.
     forgetToken();
-    return <SignIn />;
+    return remoteOrigin() ? <PairPage /> : <SignIn />;
+  }
+  if (health.isError && remoteOrigin()) {
+    // Never 127.0.0.1: on this device that names the device itself.
+    return (
+      <Panel>
+        <div className="flex items-center gap-4">
+          <span>Can't reach {machineName()}.</span>
+          <Button className="px-3 py-1.25 text-xs" onClick={() => void health.refetch()}>
+            Retry
+          </Button>
+        </div>
+      </Panel>
+    );
   }
   if (health.isError && restarting) {
     return <Panel>Ops Console is restarting on v{updates?.latest?.version}. This page reloads by itself.</Panel>;

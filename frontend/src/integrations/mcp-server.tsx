@@ -15,6 +15,7 @@ import {
   useRemoveMcpServer,
   useUpdateMcpServer,
 } from '../lib/queries';
+import { useScopes } from '../lib/remote-queries';
 import { ascending } from '../lib/sort';
 import { accountsToSignIn, SignInOthersButton, SignInSection } from '../mcp/sign-in-section';
 import { checkedFor, checkedLook, type StatusLook } from '../mcp/status';
@@ -26,14 +27,19 @@ const mono = 'font-mono';
 export function RowAction({ server, onManage }: { server: McpServer; onManage: () => void }) {
   const authenticate = useAuthenticateMcpServer();
   const reconnect = useReconnectMcpServer();
+  // The Daemon sign-in returns to a loopback address: it finishes only in a browser on the console's machine.
+  const { remote, machine } = useScopes();
   const signIn = (
     <button
       type="button"
       className={rowActionAttention}
-      disabled={authenticate.isPending}
+      disabled={authenticate.isPending || remote}
+      title={
+        remote ? 'This sign-in returns to the console’s own machine: open the console there to finish it' : undefined
+      }
       onClick={() => authenticate.mutate(server.name)}
     >
-      Sign in
+      {remote ? `Sign in on ${machine ?? 'its machine'}` : 'Sign in'}
     </button>
   );
   if (server.registered ? server.status === HealthStatus.Auth : server.transport !== McpTransport.Stdio) return signIn;

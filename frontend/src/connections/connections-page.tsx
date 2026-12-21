@@ -1,10 +1,18 @@
-import { AccessLevel, type Connection, type ConnectionType, catalogEntry, HealthStatus } from '@ops-console/shared';
+import {
+  AccessLevel,
+  type Connection,
+  type ConnectionType,
+  catalogEntry,
+  HealthStatus,
+  Scope,
+} from '@ops-console/shared';
 import { useEffect, useRef, useState } from 'react';
 import { BrandIcon, connectionBrand } from '../components/ui/brand-icon';
 import { Button, Spinner } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { Empty } from '../components/ui/empty';
 import { useConnections } from '../lib/queries';
+import { useScopes } from '../lib/remote-queries';
 import { ConnectionForm, type Prefill } from './connection-form';
 import { addressOf } from './fields';
 import { useCheckConnection, useDeleteConnection } from './queries';
@@ -22,6 +30,7 @@ type Step = { kind: 'pick' } | { kind: 'form'; type: ConnectionType; prefill?: P
 /** The Connections page: every Connection with its status, and New Connection. */
 export function ConnectionsPage() {
   const connections = useConnections();
+  const manages = useScopes().holds(Scope.Connections);
   const [step, setStep] = useState<Step | null>(null);
   const list = connections.data?.data ?? [];
   return (
@@ -30,9 +39,11 @@ export function ConnectionsPage() {
         <p className="m-0 flex-1 text-[13px] text-neutral-700">
           The agent in any Session can also set up, change and delete Connections when you ask it.
         </p>
-        <Button variant="primary" onClick={() => setStep({ kind: 'pick' })}>
-          New Connection
-        </Button>
+        {manages && (
+          <Button variant="primary" onClick={() => setStep({ kind: 'pick' })}>
+            New Connection
+          </Button>
+        )}
       </div>
       {connections.isPending ? (
         <Empty>Loading the Connections…</Empty>
@@ -48,6 +59,7 @@ export function ConnectionsPage() {
             <ConnectionRow
               key={connection.id}
               connection={connection}
+              manages={manages}
               onEdit={() => setStep({ kind: 'form', type: connection.type, connection })}
             />
           ))}
@@ -65,7 +77,16 @@ export function ConnectionsPage() {
   );
 }
 
-function ConnectionRow({ connection, onEdit }: { connection: Connection; onEdit: () => void }) {
+function ConnectionRow({
+  connection,
+  manages,
+  onEdit,
+}: {
+  connection: Connection;
+  /** False on a Paired device without the `connections` Scope: the row only shows. */
+  manages: boolean;
+  onEdit: () => void;
+}) {
   const check = useCheckConnection();
   const remove = useDeleteConnection();
   const [confirming, setConfirming] = useState(false);
@@ -93,16 +114,24 @@ function ConnectionRow({ connection, onEdit }: { connection: Connection; onEdit:
         {connection.status}
         {connection.latency_ms !== null && !failing && ` · ${connection.latency_ms} ms`}
       </span>
-      <Button className="px-2.5 py-1 text-xs" disabled={check.isPending} onClick={() => check.mutate(connection.id)}>
-        {check.isPending && <Spinner />}
-        Check
-      </Button>
-      <Button className="px-2.5 py-1 text-xs" onClick={onEdit}>
-        Edit
-      </Button>
-      <Button className="px-2.5 py-1 text-xs" onClick={() => setConfirming(true)}>
-        Delete…
-      </Button>
+      {manages && (
+        <>
+          <Button
+            className="px-2.5 py-1 text-xs"
+            disabled={check.isPending}
+            onClick={() => check.mutate(connection.id)}
+          >
+            {check.isPending && <Spinner />}
+            Check
+          </Button>
+          <Button className="px-2.5 py-1 text-xs" onClick={onEdit}>
+            Edit
+          </Button>
+          <Button className="px-2.5 py-1 text-xs" onClick={() => setConfirming(true)}>
+            Delete…
+          </Button>
+        </>
+      )}
       {confirming && (
         <ConfirmDialog
           title={`Delete ${connection.name}?`}

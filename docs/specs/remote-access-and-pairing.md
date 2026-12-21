@@ -1,6 +1,6 @@
 # Remote access and pairing
 
-**Status:** draft
+**Status:** ready
 **Design:** none. A new Remote access tab on Settings, laid out like the other tabs, and a Pair page served to other machines. The design has neither.
 
 ## Problem
@@ -15,7 +15,7 @@ The operator approved rewriting ADR 0003 (2026-12-21). Loopback stays the defaul
 
 Turning it on
 
-1. Remote access is `off` on every install and after this update. The daemon then listens only on `127.0.0.1` at its port, as today. No new port opens, and nothing reads or writes the tailnet. The one exception is an SSH host ([ssh-remote-hosts](ssh-remote-hosts.md)): while a Paired device of route `ssh` is active, the Remote port listens on `127.0.0.1` alone.
+1. Remote access is `off` on every install and after this update. The daemon then listens only on `127.0.0.1` at its port, as today. No new port opens, and nothing reads or writes the tailnet. SSH hosts ([ssh-remote-hosts](ssh-remote-hosts.md)) build on this and add their own exception.
 2. A Loopback client, and nothing else, sets Remote access, on the Remote access tab or with `ops-console remote off|lan|tailscale`. The setting survives restarts and updates.
 3. `lan` opens a second listener, the Remote port (by default the daemon's port plus one, so 4546), on every interface. Plain HTTP. The Remote access tab and the CLI show each address it answers on: LAN addresses and the Tailscale `100.x` address when Tailscale runs. Pairing codes and Device tokens cross the network unencrypted, and the tab says so in one line beside the choice.
 4. `tailscale` opens the Remote port on `127.0.0.1` only and runs `tailscale serve --bg --https=443 http://127.0.0.1:<remote port>`. The tab and the CLI show the HTTPS address, `https://<machine>.<tailnet>.ts.net`. Only devices on the operator's tailnet reach it, and the certificate is Tailscale's.
@@ -32,9 +32,9 @@ The Remote port is never loopback-trusted
 
 Pairing
 
-12. A Loopback client makes a Pairing code on the tab (Pair a device) or with `ops-console pair [--scope <scope>]… [--name <label>]`. The operator picks Scopes: `read` is always on, and the others start off. The code is valid for 10 minutes and works once. The tab shows it as a QR code, a pairing link `<remote address>/pair#code=<secret>` with Copy, and a 10-character code to type. The CLI prints the same three, the QR as terminal blocks. Making a code with Remote access `off` is refused: "Turn on Remote access first". The one exception is `ops-console pair --ssh`, which an SSH host's setup runs over SSH ([ssh-remote-hosts](ssh-remote-hosts.md)).
+12. A Loopback client makes a Pairing code on the tab (Pair a device) or with `ops-console pair [--scope <scope>]… [--name <label>]`. The operator picks Scopes: `read` is always on, and the others start off. The code is valid for 10 minutes and works once. The tab shows it as a QR code, a pairing link `<remote address>/pair#code=<secret>` with Copy, and a 10-character code to type. The CLI prints the same three, the QR as terminal blocks. Making a code with Remote access `off` is refused: "Turn on Remote access first". SSH hosts ([ssh-remote-hosts](ssh-remote-hosts.md)) add `ops-console pair --ssh` on top of this.
 13. The pairing link carries a 32-byte secret in the URL fragment, so it never reaches a server log or a proxy. The typed code is 10 characters from a 32-letter alphabet without look-alikes. Either one pairs.
-14. Opening the pairing link, or the Remote port's address with no Device token, shows the Pair page: the machine's name, a code field (filled from the link), a device name (filled from the browser and OS, editable) and Pair. Pair swaps the code for a Device token, stores it in that browser, removes the fragment from the address bar and opens the console.
+14. Opening the pairing link, or the Remote port's address with no Device token, shows the Pair page: the machine's name (from the address the browser reached: `devbox` for `devbox.example-tailnet.ts.net`, the IP address on `lan`, so the page needs no call to name it), a code field (filled from the link), a device name (filled from the browser and OS, editable) and Pair. Pair swaps the code for a Device token, stores it in that browser, removes the fragment from the address bar and opens the console.
 15. A wrong, used or expired code gets 401 `pairing_code_invalid`, with nothing about which of the three. After 10 wrong codes in a minute on the Remote port, every pairing attempt gets 429 `rate_limited` for the rest of that minute. Codes still waiting are not used up by wrong guesses.
 16. Pairing writes a Paired device: its name, Scopes, the route it paired through (`lan` or `tailscale`), when, its address and browser. Every Loopback client gets a Desktop alert "<name> paired with Remote access" (under the existing run alert switch), and the tab's list gains the row at once.
 17. Pairing codes live in daemon memory. A restart voids every code not yet used. A code made on the tab is shown once and never listed again.
@@ -52,7 +52,7 @@ Paired devices
 
 What a Paired device sees and does
 
-26. Masking holds for every client. Each `/api` response and WebSocket event a Paired device gets passes through the same masking as a Loopback client's. A Masked field typed on a Paired device sends the value to the daemon. Over `lan`, which is plain HTTP, a Masked field refuses on a Paired device and reads "Type this secret on <machine>, or reach the console through Tailscale". The agent's request stays open for a Loopback client.
+26. Masking holds for every client. Each `/api` response and WebSocket event a Paired device gets passes through the same masking as a Loopback client's. A Masked field typed on a Paired device sends the value to the daemon. Over `lan`, which is plain HTTP, a Masked field refuses on a Paired device with 403 `secret_needs_https` and reads "Type this secret on <machine>, or reach the console through Tailscale". A route marks the body fields that hold a Masked field's value, so a body without one (renaming a Connection) goes through. The agent's request stays open for a Loopback client.
 27. Sign-ins that return to a loopback address (Codex, Gemini, Grok and Antigravity accounts, the Google Connectors, a hosted MCP server's Daemon sign-in) finish only in a browser on the console's machine. On a Paired device the button reads "Sign in on <machine>". Sign-in by link and device-code sign-ins (Claude accounts, Outlook, Teams) work from any device.
 28. Actions that open something on the machine (the Finder folder dialog on Repos, Open folder, Open in browser app, an Output file's Reveal) run on the console's machine and say so in their Tip when clicked from a Paired device. A Paired device imports a Repo by path or Git address.
 29. A Paired device's Desktop alerts and the chime work as in a local browser, set per browser.
@@ -68,15 +68,17 @@ What must not regress
 
 - **Remote port**: a second listener, never the daemon's own port. Trust follows the listener, so the proxy of `tailscale serve` (which connects from `127.0.0.1`) can't pass as a Loopback client. Default port: the daemon's plus one. Setting `remote_access.port` changes it.
 - **Scopes**: `read`, always held: everything the UI shows, masked. `sessions`: start, message, stop, retry and delete Sessions, answer Approvals and questions, git, PR actions, Monitor actions (Verify, Review, Fix, Scan). `connections`: Connections, Connectors and MCP Servers, add, edit, check, sign in, disconnect, delete; a Session's Setup tools work from any device with `sessions`, since the agent runs them. `terminal`: the Terminals dock, Session processes, Browser panel input and the Inspector. `settings`: Settings, Agent accounts, Usage, Privacy deletes, updates, Remote access excluded.
-- **Loopback only**: setting Remote access, making Pairing codes, listing, renaming and revoking other devices. Only someone at the machine hands out access (proposed).
+- **Loopback only**: setting Remote access, making Pairing codes, listing, renaming and revoking other devices, and `POST /daemon/stop`, which only the CLI calls. Only someone at the machine hands out access.
+- **Administrator access** (`/machine/admin`, [ADR 0015](../adr/0015-administrator-access-by-default.md)) needs `settings`, and its password is a Masked field.
+- **Machine name**: a Paired device names the console's machine by the address it reached (the Host it sent), not the machine's hostname. A Loopback client sees the hostname.
 - **Device token**: 32 random bytes, base64url, shown once to the browser that paired. The daemon keeps only its SHA-256.
 - **Socket ticket**: 32 random bytes, held in memory, 30 seconds, one socket.
 - **Pairing code**: 10 minutes, one use, in memory. A link secret and a typed code, both made for each pairing.
-- **Idle expiry**: 30 days since last use. No hard lifetime (proposed).
-- **Rate limit**: 10 wrong codes a minute for the whole Remote port. A per-address limit would let `tailscale serve`, where every request comes from loopback, through (proposed).
+- **Idle expiry**: 30 days since last use. No hard lifetime.
+- **Rate limit**: 10 wrong codes a minute for the whole Remote port. A per-address limit would let `tailscale serve`, where every request comes from loopback, through.
 - **Device names**: from the browser's user agent, edited on the Pair page and by Rename. Not part of authorization.
-- **Masked field over `lan`**: refused on a Paired device (proposed).
-- **Tailscale port**: 443 (proposed). `--https-port` for a tailnet where 443 is taken is Out of scope.
+- **Masked field over `lan`**: refused on a Paired device with 403 `secret_needs_https`.
+- **Tailscale port**: 443. `--https-port` for a tailnet where 443 is taken is Out of scope.
 - **Migration**: one new table and one settings key. No existing row changes.
 
 ## Not required
@@ -112,7 +114,7 @@ CREATE TABLE paired_devices (
   name text NOT NULL,
   token_hash text NOT NULL UNIQUE,   -- SHA-256 of the Device token, hex; the token itself is never stored
   scopes text NOT NULL,              -- JSON array of Scope names; always holds "read"
-  route text NOT NULL,               -- 'lan', 'tailscale' or 'ssh': how it reached the Remote port when it paired
+  route text NOT NULL,               -- 'lan' or 'tailscale': how it reached the Remote port when it paired
   user_agent text,
   last_address text,                 -- the address its last request came from; loopback for tailscale
   created_at text NOT NULL,
@@ -154,7 +156,9 @@ A route marked Loopback only refuses a Paired device with 403 `loopback_only`.
   "port": 4546,
   "addresses": ["https://devbox.example-tailnet.ts.net"],
   "error": null,                // why the last change or start check failed, else null
-  "active_devices": 2
+  "active_devices": 2,          // null for a Paired device
+  "machine": "devbox",          // the console's machine: its hostname for a Loopback client, from the Host it reached for a Paired device
+  "device": null                // the Paired device asking (PairedDevice, current true), null for a Loopback client
 }
 ```
 
@@ -163,7 +167,8 @@ A route marked Loopback only refuses a Paired device with 403 `loopback_only`.
 | 401 | `unauthorized` | No credential, wrong one, revoked or expired Device token, used or old Socket ticket |
 | 401 | `pairing_code_invalid` | Wrong, used or expired Pairing code |
 | 403 | `scope_missing` | The Paired device lacks the route's Scope; `message` names it |
-| 403 | `loopback_only` | A Paired device called a Loopback-only route |
+| 403 | `loopback_only` | A Paired device called a Loopback-only route, or a route that names no Scope |
+| 403 | `secret_needs_https` | A Paired device sent a Masked field's value over `lan` |
 | 409 | `remote_access_off` | Pairing code asked for while Remote access is `off` |
 | 409 | `port_in_use` | The Remote port is taken |
 | 424 | `tailscale_unavailable` | No CLI, Tailscale stopped, or HTTPS off on the tailnet; `message` says which |
@@ -171,7 +176,7 @@ A route marked Loopback only refuses a Paired device with 403 `loopback_only`.
 
 ### `GET /remote-access`
 
-Any client with `read`. `{ data: RemoteAccess }`. A Paired device gets `addresses` and `mode` only, `active_devices` null.
+Any client with `read`. `{ data: RemoteAccess }`. A Paired device gets `active_devices` null and its own row in `device`.
 
 ### `PUT /remote-access` (Loopback only)
 
@@ -191,7 +196,7 @@ On the Remote port only, no credential. Body `{ "code": "…", "name": "MacBook 
 
 ### `POST /socket-tickets`
 
-A Paired device, any Scope. Answers 201 `{ data: { "ticket": "…", "expires_at": "…" } }`. The socket it opens checks its route's Scope at the upgrade.
+A Paired device, any Scope. A Loopback client gets 409 `invalid_state`: it opens sockets with its session token. Answers 201 `{ data: { "ticket": "…", "expires_at": "…" } }`. The socket it opens checks its route's Scope at the upgrade.
 
 ### `GET /paired-devices` (Loopback only)
 
@@ -247,56 +252,10 @@ Server to client, to Loopback clients only: `{ "id", "state", "name" }` when a d
 
 ## ADR
 
-- **Loopback by default, remote access by pairing** (rewrites [ADR 0003](../adr/0003-local-only-server.md) in place, keeping its file). New text:
-
-  > # Loopback by default, remote access by pairing
-  >
-  > The daemon listens on `127.0.0.1`, and every API request and socket there carries the session token issued at
-  > startup. The terminal is a real shell on the operator's machine, and the agent holds connections to production data,
-  > so reaching the server is the same as reaching the machine.
-  >
-  > Other machines reach it only when the operator turns Remote access on from this machine. The daemon then opens a
-  > second listener, the Remote port: on every interface for `lan`, or on loopback behind `tailscale serve` for
-  > `tailscale`. The Remote port never accepts the session token. Trust follows the listener a request reached, never its
-  > address or a header, since Tailscale Serve's proxy connects from loopback. Each other machine pairs once with a
-  > one-time code a Loopback client made. The code is valid 10 minutes and turns into a Device token, kept by the daemon
-  > as a hash, limited to the Scopes picked, expiring after 30 days unused, revoked at once. Sockets open with 30-second
-  > one-use tickets, so the Device token never rides in a handshake. Only a Loopback client changes Remote access, makes
-  > codes and revokes other devices. A client never falls back to loopback.
-  >
-  > Sharing the console with a team still means a separate deployment with real sign-in. Remote access serves one
-  > operator's own devices.
-  >
-  > The Claude account hub's CLIProxy address must be a loopback address, since every prompt and file the agent reads
-  > goes there. The Console relay listens on `127.0.0.1` on a port of its own and answers only a key made for a run that
-  > is still going ([ADR 0005](0005-claude-code-is-the-integration-layer.md)). Neither is reachable through the Remote port.
-  >
-  > ## Consequences
-  >
-  > With Remote access `off`: no second listener, no tunnel, no CORS beyond the frontend's own origin. A review flags any
-  > change that widens what the Remote port accepts, or that lets the daemon's own port listen beyond loopback.
-  >
-  > Scopes narrow the routes a Paired device calls, not the agent: a device that may start Sessions can have the agent
-  > run any command as the operator. On `lan` the Device token crosses the network unencrypted; Tailscale is the
-  > recommended route.
-  >
-  > The token sits in `runtime.json`, mode 600, which the operator's own processes read. An agent run's commands run as
-  > the operator and can read it too, then call the console's API as the operator, turning Remote access on or making a
-  > Pairing code included; nothing asks first ([ADR 0006](0006-agent-runs-are-not-sandboxed.md)). Each such change writes
-  > an Action Log row and alerts every local browser. A run's relay key reaches its environment, so its commands can read
-  > it; the key reaches only the relay and dies with the run.
-  >
-  > ## Considered Options
-  >
-  > - **Local only, no remote access**: the previous design. The backend listened on `127.0.0.1` only, with no tunnel and
-  >   no `0.0.0.0`, and sharing meant a separate deployment. It lost because the operator runs the daemon on one machine
-  >   and wants to follow and answer runs from another of their own devices. Pairing, Scopes and opt-in kept the default
-  >   as safe as before.
-  > - **One listener on every interface**: Tailscale Serve's proxy connects from loopback, so trust by address breaks.
-  > - **A relay of the console's own**: an account service and a hosted tunnel to run. Tailscale gives an HTTPS route
-  >   without one.
-  > - **Self-signed HTTPS on the LAN**: every browser warns until a certificate authority is installed.
-  > - **Pairing from any device with a management Scope**: only someone at the machine hands out access.
+- **Loopback by default, remote access by pairing** rewrites [ADR 0003](../adr/0003-local-only-server.md) in place,
+  keeping its file name so links to it hold. Local only moves to Considered Options, with why it lost. The CLI and
+  `POST /daemon/stop` paragraph that [ADR 0015](../adr/0015-administrator-access-by-default.md) relies on stays, and
+  names the route Loopback only.
 
 ## Seams
 

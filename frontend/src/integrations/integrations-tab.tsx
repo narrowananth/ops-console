@@ -8,12 +8,15 @@ import {
   HealthStatus,
   isFailing,
   type McpServer,
+  Scope,
 } from '@ops-console/shared';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
+import { Button } from '../components/ui/button';
 import { Empty } from '../components/ui/empty';
 import { HealthBar, useAreaHealth } from '../health/health-parts';
 import { useConnectors, useLocalTools, useMcpServers, useSignedInChecks } from '../lib/queries';
 import { useAddress } from '../lib/remember';
+import { useScopes } from '../lib/remote-queries';
 import { ascending } from '../lib/sort';
 import { accountsToSignIn } from '../mcp/sign-in-section';
 import { ConnectorAction, ConnectorDrawer, ConnectorRow } from './connector';
@@ -93,6 +96,8 @@ export function IntegrationsTab() {
       open: next === null ? null : next.kind === 'connector' ? `connector:${next.id}` : `mcp:${next.name}`,
     });
   const back = () => setOpen(null);
+  // A Paired device without `connections` reads an Integration but changes nothing.
+  const manages = useScopes().holds(Scope.Connections);
   // The Connector whose row's Delete… opened the pane: its confirm shows at once.
   const [deleting, setDeleting] = useState<ConnectorId | null>(null);
   const deleteShown = useCallback(() => setDeleting(null), []);
@@ -181,7 +186,7 @@ export function IntegrationsTab() {
               item.target === CheckTarget.Connector
                 ? connectorList.find((one) => one.id === item.id)
                 : serverList.find((one) => one.name === item.name);
-            if (!own) return null;
+            if (!own || !manages) return null;
             return 'via' in own ? (
               <ConnectorAction connector={own} onOpen={() => setOpen({ kind: 'connector', id: own.id })} />
             ) : (
@@ -271,16 +276,26 @@ export function IntegrationsTab() {
       </div>
       {(connector || server) && (
         <aside aria-label="Integration" className="w-105 flex-none overflow-auto border-l border-line bg-card">
-          {connector && (
-            <ConnectorDrawer
-              key={connector.id}
-              connector={connector}
-              onBack={back}
-              startDeleting={deleting === connector.id}
-              onDeleteShown={deleteShown}
-            />
+          {!manages && (
+            <div className="flex items-center gap-3 border-b border-line px-4 py-2.5 text-xs text-neutral-700">
+              <span className="min-w-0 flex-1">This device can read Integrations but not change them.</span>
+              <Button className="px-3 py-1.25 text-xs" onClick={back}>
+                Close
+              </Button>
+            </div>
           )}
-          {server && <McpDetail key={server.name} server={server} onBack={back} />}
+          <div ref={(node) => node?.toggleAttribute('inert', !manages)}>
+            {connector && (
+              <ConnectorDrawer
+                key={connector.id}
+                connector={connector}
+                onBack={back}
+                startDeleting={deleting === connector.id}
+                onDeleteShown={deleteShown}
+              />
+            )}
+            {server && <McpDetail key={server.name} server={server} onBack={back} />}
+          </div>
         </aside>
       )}
     </>

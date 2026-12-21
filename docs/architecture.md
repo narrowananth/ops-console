@@ -30,7 +30,7 @@ browser (127.0.0.1:4545)        operator's machine
                                         launchd · systemd --user · Task Scheduler
 ```
 
-One port serves everything. In development Vite serves the UI on 4555 and proxies `/api`, `/ws`, `/terminals`,
+One port serves everything. With Remote access on, a second listener, the Remote port, serves the same app to Paired devices (ADR 0003). In development Vite serves the UI on 4555 and proxies `/api`, `/ws`, `/terminals`,
 `/browser` and `/processes` to the backend on 4556. The dev backend keeps its data in `backend/.data` and its Keychain items under
 the service `ops-console-dev`, so it runs beside the installed app and leaves its data alone.
 
@@ -220,7 +220,8 @@ agent Session.
 |---|---|
 | `common` | Config, logger, error envelope, paging, session token, daemon address, `/health`, the data folder lock and runtime file, start-up recovery, the start-up queue, the `/ws` hub (the streams `/browser` and `/processes` take their upgrade through it), the git and host CLI process pools, bounded waits, event-loop stall warnings (a window in which the machine slept is no stall: the wall clock against the monotonic clock on every OS, and `kern.sleeptime` on macOS), shutdown timing; the OS helpers (`platform.ts`: opener, folder dialog, program lookup and `.cmd` escaping on Windows), the listening sockets of this machine (`listeners.ts`), the folder of the console's `sudo` wrapper put first on PATH with `SUDO_ASKPASS` while Administrator access is on (`admin-path.ts`), and `POST /daemon/stop`, which writes `stop-requested` and stops the daemon (`daemon-stop.ts`) |
 | `db` | SQLite file, migrations, `Store.write` (transaction, then WebSocket events) |
-| `auth` | Session token check on every `/api` route |
+| `auth` | Credential check on every `/api` route (the session token on the daemon's own port, a Device token on the Remote port) and the Scope guard, which holds a Paired device to the Scope each route names |
+| `remote` | Remote access (ADR 0003): the Remote port, a second listener on the same app, bound on every interface (`lan`) or on loopback behind `tailscale serve` (`tailscale`); Pairing codes and Socket tickets in memory, Paired devices in `paired_devices`, the `tailscale` CLI adapter; `GET`/`PUT /remote-access`, `POST /pairing-codes`, `POST /pairings`, `POST /socket-tickets`, `/paired-devices` |
 | `settings` | Registered keys with schema and default (`session_defaults`, `agent_accounts`, `agent_account_hold`, `account_hub`, `cliproxy`, `pending_resumes`, `restart_continuations`, `updates`, `health_checks`, `hosted_sign_ins`, `repos`, `privacy`, `local_databases_ignored`, `text_generation`); `GET` and `PATCH /api/settings` |
 | `scheduler` | Jobs with slots (`monitor-scan` for Datadog and `monitor-scan-<connector>` for each other log source, `monitor-pr-watch`, `monitor-retention`, `privacy-cleanup`); a missed slot runs once at start, in the start-up queue |
 | `keychain` | `set`, `get`, `delete` in the OS secret store (the login Keychain on macOS, the Secret Service on Linux, Credential Manager on Windows, where a long value is split across items; `keychain_unavailable` on Linux with no Secret Service), each bounded at 60 seconds and failing `keychain_timeout`, two native calls at a time, values kept in memory and each one read or written passed to `secrets` (`watchValues`), the keys this app holds listed for it (`manifest`); on macOS, the handover of items from the previous version's app, per key, which a read waits for (at most 90 seconds) and which refuses an app that fails its check (`codesign`, real path, bundle identifier); the Keychain wait shown after 10, and a call made while it shows fails at once; `GET /terminals/keychain-wait` and `GET /terminals/keychain-handover`, the state Accounts & Privacy reads |
@@ -420,7 +421,7 @@ cost and outcome of a run (`run_steps`, `run_agents`, `run_usage`, `run_outcomes
 (`health_checks`; 90 days), MCP Servers the operator removed or disabled, Connectors (config
 and last check), Connections (no secrets), Repos, Agent Reviews, what each PR Session Round posted, the ids of comments the agent
 posted, Services, Routes, Scans and their Route results, Alerts and their events, Reports, Reviews
-and Fixes, each job's copy of its Trigger skill, Custom Skills, the installed Skill packs, the skill each message was sent with, and the Session processes (name, command, folder, who started them). Pull requests stay on the Git host. Session messages stay in the agents' own stores: the Claude Code transcript (in
+and Fixes, each job's copy of its Trigger skill, Custom Skills, the installed Skill packs, the skill each message was sent with, and the Session processes (name, command, folder, who started them). Paired devices (`paired_devices`: name, Scopes, route, the SHA-256 of each Device token, never the token). Pull requests stay on the Git host. Session messages stay in the agents' own stores: the Claude Code transcript (in
 the Claude Code home through the Console relay, or else in the config dir of the Session's Claude account), the Codex
 thread in the Codex home, and Cursor's session in the Cursor account's folder, with the console's copy in `cursor_turns`.
 

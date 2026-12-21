@@ -14,7 +14,7 @@ import {
 } from '@ops-console/shared';
 import { z } from 'zod';
 import { parseInput } from '../common/errors';
-import { RequiresScope } from '../remote/route-scope';
+import { RequiresScope, TakesSecret } from '../remote/route-scope';
 import { ConnectorsService } from './connectors.service';
 
 const idParams = z.object({ id: z.enum(ConnectorId) });
@@ -77,6 +77,7 @@ export class ConnectorsController {
   }
 
   @Post(':id/connect')
+  @TakesSecret(['api_key', 'pat', 'token'])
   @HttpCode(202)
   async connect(@Param() params: unknown, @Body() body: unknown): Promise<void> {
     await this.connectors.connect(

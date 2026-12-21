@@ -1,4 +1,11 @@
-import { CONNECTOR_SERVERS, HealthArea, HealthStatus, isFailing, RunHealth } from '@ops-console/shared';
+import {
+  CONNECTOR_SERVERS,
+  HealthArea,
+  HealthStatus,
+  isFailing,
+  RemoteAccessMode,
+  RunHealth,
+} from '@ops-console/shared';
 import { type ReactNode, useRef, useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { item } from '../components/ui/item';
@@ -14,6 +21,8 @@ import {
   useNeedsYouCount,
   useRepos,
 } from '../lib/queries';
+import { useRemoteAccess } from '../lib/remote-queries';
+import { remoteOrigin } from '../lib/session';
 import { accountsToSignIn } from '../mcp/sign-in-section';
 import { settingsTabPath, TABS } from '../settings/tabs';
 import { lastAddress } from './last-address';
@@ -404,6 +413,7 @@ export function Sidebar() {
         <RunningTasks collapsed={collapsed} />
         {!collapsed && <UpdateCard />}
         <SidebarUsage collapsed={collapsed} />
+        <RemoteChip collapsed={collapsed} />
         <div className="-mx-0.5 border-t border-line pt-1.5">
           <SettingsItem badge={badges[SETTINGS.path]} collapsed={collapsed} onTip={setTip} />
         </div>
@@ -454,6 +464,36 @@ export function Sidebar() {
       </div>
       <SideTip tip={tip} />
     </aside>
+  );
+}
+
+/**
+ * Remote access at a glance, opening its Settings tab: on this machine while it is on, "Remote access on · 2 devices";
+ * on a Paired device, the machine it reaches with a Remote chip.
+ */
+function RemoteChip({ collapsed }: { collapsed: boolean }) {
+  const access = useRemoteAccess().data;
+  const remote = remoteOrigin();
+  if (!access || (!remote && access.mode === RemoteAccessMode.Off)) return null;
+  const devices = access.active_devices ?? 0;
+  const text = remote ? access.machine : `Remote access on · ${devices} ${devices === 1 ? 'device' : 'devices'}`;
+  return (
+    <NavLink
+      to={settingsTabPath('remote')}
+      title={remote ? `This device reaches ${access.machine} remotely` : text}
+      aria-label={remote ? `${access.machine}, remote` : text}
+      className={`flex min-w-0 items-center gap-2 rounded-md border border-line bg-card px-2.5 py-1.5 text-xs text-text hover:bg-neutral-200 ${
+        collapsed ? 'justify-center' : ''
+      }`}
+    >
+      <span aria-hidden className="size-2 flex-none rounded-full bg-accent" />
+      {!collapsed && <span className="min-w-0 flex-1 truncate">{text}</span>}
+      {!collapsed && remote && (
+        <span className="flex-none rounded-full bg-accent/15 px-1.5 text-[10.5px] font-semibold text-accent-700">
+          Remote
+        </span>
+      )}
+    </NavLink>
   );
 }
 

@@ -5,7 +5,7 @@ import { patchConnectionType } from '../connections/queries';
 import { playChime, unlockChime } from './chime';
 import { type Listener, listeners } from './live-bus';
 import { patchLocalTool, patchTranscript, queryKeys } from './queries';
-import { sessionToken } from './session';
+import { sessionToken, socketCredential } from './session';
 
 /** Runs `listener` for every event the console's one socket brings, for as long as the caller is mounted. */
 export function useLiveEvent(listener: Listener): void {
@@ -45,8 +45,7 @@ const RECONNECT_MAX_MS = 10_000;
 export function useLiveEvents(): void {
   const client = useQueryClient();
   useEffect(() => {
-    const token = sessionToken();
-    if (token === null) return;
+    if (sessionToken() === null) return;
     const due = new Map<string, QueryKey>();
     let timer: ReturnType<typeof setTimeout> | null = null;
     let closed = false;
@@ -93,6 +92,11 @@ export function useLiveEvents(): void {
         refetch(queryKeys.cliProxy);
       }
       if (event.event === 'keybindings.changed') refetch(queryKeys.keybindings);
+      if (event.event === 'remote_access.changed') refetch(queryKeys.remoteAccess);
+      if (event.event === 'paired_device.changed') {
+        refetch(queryKeys.remoteAccess);
+        refetch(queryKeys.pairedDevices);
+      }
       if (event.event === 'keychain.wait_changed') refetch(queryKeys.keychainWait);
       if (event.event === 'keychain.handover_refused') refetch(queryKeys.keychainHandover);
       if (event.event === 'secret.requested' || event.event === 'secret.settled') {
@@ -179,9 +183,16 @@ export function useLiveEvents(): void {
         refetch(queryKeys.skillPacks);
       }
     };
-    const connect = () => {
-      const current = sessionToken();
-      if (closed || current === null) return;
+    const connect = async () => {
+      // A Paired device asks for a new Socket ticket each time; a ticket opens one socket.
+      const current = await socketCredential();
+      if (closed) return;
+      if (current === null) {
+        if (sessionToken() === null) return;
+        reopen = setTimeout(() => void connect(), wait);
+        wait = Math.min(wait * 2, RECONNECT_MAX_MS);
+        return;
+      }
       const next = new WebSocket(url, [WS_PROTOCOL, current]);
       socket = next;
       next.addEventListener('open', () => {
@@ -194,11 +205,11 @@ export function useLiveEvents(): void {
       next.addEventListener('close', () => {
         if (closed || socket !== next) return;
         dropped = true;
-        reopen = setTimeout(connect, wait);
+        reopen = setTimeout(() => void connect(), wait);
         wait = Math.min(wait * 2, RECONNECT_MAX_MS);
       });
     };
-    connect();
+    void connect();
     return () => {
       closed = true;
       if (timer) clearTimeout(timer);

@@ -1,4 +1,4 @@
-import { RunHealth } from '@ops-console/shared';
+import { RunHealth, Scope } from '@ops-console/shared';
 import { type KeyboardEvent, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
 import { AgentRunsActions, RunsView } from '../agent-runs/agent-runs-view';
@@ -10,6 +10,7 @@ import { AccountsPane } from '../agents/agents-tab';
 import { item } from '../components/ui/item';
 import { useAgentAccounts, useAgentRuns } from '../lib/queries';
 import { useAddress } from '../lib/remember';
+import { useScopes } from '../lib/remote-queries';
 import { PrivacyPane } from '../privacy/privacy-pane';
 import { ListPage } from '../workspace/list-page';
 import { ListGroup, useFolded } from '../workspace/list-parts';
@@ -17,8 +18,12 @@ import { ArchivePane } from './archive-pane';
 import { GENERAL_SECTIONS, GeneralPane } from './general-pane';
 import { KeybindingsPane } from './keybindings-pane';
 import { SessionsSettingsPane } from './sessions-settings-pane';
+import { RemoteAccessPane } from './remote-access-pane';
 import { type SettingsTab, TABS } from './tabs';
 import { TextGenerationPane } from './text-generation-pane';
+
+/** Tabs whose changes need the `settings` Scope on a Paired device. General stays open: its display, alerts and chime are this browser's own. */
+const SETTINGS_SCOPED: SettingsTab[] = ['accounts', 'privacy', 'text', 'keybindings'];
 
 /** The address parts a tab can carry; moving to another tab drops all of them. */
 const PARTS = ['run', 'view', 'class', 'account', 'type', 'source', 'range', ...FILTER_KEYS] as const;
@@ -42,6 +47,8 @@ export function SettingsPage() {
   const { hash } = useLocation();
   const tab = tabOf(address.tab, address.view, hash);
   const [isFolded, toggleFold] = useFolded('settings');
+  // A Paired device without `settings` reads these tabs but changes nothing on them.
+  const readOnly = !useScopes().holds(Scope.Settings) && SETTINGS_SCOPED.includes(tab);
   const buttons = useRef<Partial<Record<SettingsTab, HTMLButtonElement | null>>>({});
   const accounts = useAgentAccounts(true).data?.data.length;
   const waiting = (useAgentRuns().data ?? []).filter((run) => run.health === RunHealth.NeedsYou).length;
@@ -142,22 +149,30 @@ export function SettingsPage() {
               <AgentRunsActions />
             </div>
           )}
-          {tab === 'accounts' && <AccountsPane />}
-          {tab === 'usage' && (
-            <AccountUsageView
-              account={address.account}
-              agent={address.agent}
-              range={address.range}
-              onChange={(next) => setAddress(next, { replace: true })}
-              onOpenAccounts={() => pick('accounts')}
-            />
+          {readOnly && (
+            <p className="m-0 mb-4 text-xs text-neutral-700">
+              This device can read this tab but not change it. Pair it with the settings scope to change it.
+            </p>
           )}
-          {tab === 'privacy' && <PrivacyPane />}
-          {tab === 'general' && <GeneralPane />}
-          {tab === 'text' && <TextGenerationPane />}
-          {tab === 'sessions' && <SessionsSettingsPane />}
-          {tab === 'archive' && <ArchivePane />}
-          {tab === 'keybindings' && <KeybindingsPane />}
+          <div ref={(node) => node?.toggleAttribute('inert', readOnly)} className="contents">
+            {tab === 'accounts' && <AccountsPane />}
+            {tab === 'usage' && (
+              <AccountUsageView
+                account={address.account}
+                agent={address.agent}
+                range={address.range}
+                onChange={(next) => setAddress(next, { replace: true })}
+                onOpenAccounts={() => pick('accounts')}
+              />
+            )}
+            {tab === 'privacy' && <PrivacyPane />}
+            {tab === 'general' && <GeneralPane />}
+            {tab === 'text' && <TextGenerationPane />}
+            {tab === 'sessions' && <SessionsSettingsPane />}
+            {tab === 'archive' && <ArchivePane />}
+            {tab === 'keybindings' && <KeybindingsPane />}
+          </div>
+          {tab === 'remote' && <RemoteAccessPane />}
           {tab === 'runs' && <RunsView />}
           {tab === 'insights' && <InsightsView />}
           {tab === 'failures' && (

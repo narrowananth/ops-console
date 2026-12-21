@@ -11,7 +11,8 @@ export type SettingsTab =
   | 'general'
   | 'sessions'
   | 'archive'
-  | 'keybindings';
+  | 'keybindings'
+  | 'remote';
 
 const icon = (path: ReactNode) => (
   <svg
@@ -134,6 +135,19 @@ export const TABS: { id: SettingsTab; group: string; label: string; sub: string;
       <>
         <rect x="2" y="6" width="20" height="12" rx="2" />
         <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10" />
+      </>,
+    ),
+  },
+  {
+    id: 'remote',
+    group: 'Console',
+    label: 'Remote access',
+    sub: 'other devices, pairing',
+    icon: icon(
+      <>
+        <rect x="2" y="4" width="13" height="9" rx="1.5" />
+        <rect x="16" y="9" width="6" height="11" rx="1.5" />
+        <path d="M5 17h8M9 13v4" />
       </>,
     ),
   },

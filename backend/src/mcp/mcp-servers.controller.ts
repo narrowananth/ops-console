@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post } f
 import { createMcpServerSchema, type McpServer, Scope, updateMcpServerSchema } from '@ops-console/shared';
 import { z } from 'zod';
 import { parseInput } from '../common/errors';
-import { LOOPBACK_ONLY, RequiresScope } from '../remote/route-scope';
+import { LOOPBACK_ONLY, RequiresScope, TakesSecret } from '../remote/route-scope';
 import { McpServersService } from './mcp-servers.service';
 
 const nameParams = z.object({ name: z.string().min(1) });
@@ -19,11 +19,13 @@ export class McpServersController {
   }
 
   @Post()
+  @TakesSecret(['env', 'headers'])
   async create(@Body() body: unknown): Promise<{ data: McpServer }> {
     return { data: await this.servers.create(parseInput(createMcpServerSchema, body, 'body')) };
   }
 
   @Patch(':name')
+  @TakesSecret(['env', 'headers'])
   async update(@Param() params: unknown, @Body() body: unknown): Promise<{ data: McpServer }> {
     const { name } = parseInput(nameParams, params, 'params');
     return { data: await this.servers.update(name, parseInput(updateMcpServerSchema, body, 'body')) };

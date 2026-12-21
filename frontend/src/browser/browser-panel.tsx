@@ -1,4 +1,4 @@
-import { ChromeState, type Tab, TabAction, type Viewport } from '@ops-console/shared';
+import { ChromeState, Scope, type Tab, TabAction, type Viewport } from '@ops-console/shared';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Button } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
@@ -15,6 +15,7 @@ import {
   useStopServer,
   useStoreTab,
 } from '../lib/queries';
+import { useScopes } from '../lib/remote-queries';
 import { deliverPick, usePickEnds } from './element-picks';
 import { InspectorLayout, useDockedTabs } from './inspector-dock';
 import { openInspector } from './inspector-window';
@@ -45,6 +46,8 @@ export function BrowserPanel({
   onClose: () => void;
 }) {
   const state = useBrowserState(sessionId, true);
+  // Without `terminal` a Paired device watches the page and sends it nothing.
+  const drives = useScopes().holds(Scope.Terminal);
   const servers = useLocalServers(sessionId, true, true);
   const stopServer = useStopServer(sessionId);
   const processes = useProcesses(sessionId, true);
@@ -194,24 +197,26 @@ export function BrowserPanel({
           </button>
         </div>
       </div>
-      <Toolbar
-        tab={active}
-        chromeMissing={missing}
-        error={refused}
-        onAction={(action) => act({ action })}
-        onAddress={open}
-        onViewport={(viewport) => act({ viewport })}
-        onWindow={openWindow}
-        picking={picking}
-        onPick={() => {
-          setRefused(null);
-          setPickTab(picking || active === undefined ? null : active.id);
-        }}
-        inspecting={inspecting !== null}
-        onInspect={inspect}
-        onExternal={() => active && external.mutate(active.id)}
-        onClear={() => setClearing(true)}
-      />
+      {drives && (
+        <Toolbar
+          tab={active}
+          chromeMissing={missing}
+          error={refused}
+          onAction={(action) => act({ action })}
+          onAddress={open}
+          onViewport={(viewport) => act({ viewport })}
+          onWindow={openWindow}
+          picking={picking}
+          onPick={() => {
+            setRefused(null);
+            setPickTab(picking || active === undefined ? null : active.id);
+          }}
+          inspecting={inspecting !== null}
+          onInspect={inspect}
+          onExternal={() => active && external.mutate(active.id)}
+          onClear={() => setClearing(true)}
+        />
+      )}
       {external.isError && (
         <p role="alert" className="m-0 px-3.5 py-1.5 text-xs text-accent-700">
           {external.error.message}
@@ -222,7 +227,9 @@ export function BrowserPanel({
         onClose={() => active && dock.close(active.id)}
         onWindow={inspectInWindow}
       >
-        {body}
+        <div ref={(node) => node?.toggleAttribute('inert', !drives)} className="contents">
+          {body}
+        </div>
       </InspectorLayout>
       {clearing && (
         <ConfirmDialog

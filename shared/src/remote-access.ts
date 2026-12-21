@@ -97,3 +97,20 @@ export const socketTicketSchema = z.object({ ticket: z.string(), expires_at: z.s
 export type SocketTicket = z.infer<typeof socketTicketSchema>;
 
 export const renamePairedDeviceSchema = z.object({ name: z.string().trim().min(1).max(100) });
+export type RenamePairedDevice = z.infer<typeof renamePairedDeviceSchema>;
+
+/** Whether a browser's hostname names the machine it runs on. */
+export function isLoopbackHost(hostname: string): boolean {
+  const bare = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  return bare === 'localhost' || bare === '::1' || /^127\.\d+\.\d+\.\d+$/.test(bare);
+}
+
+/**
+ * The console's machine as a browser on another device names it: from the address it reached, so nothing reveals the
+ * machine's own hostname. `devbox.example-tailnet.ts.net` gives `devbox`; an IP address stays as it is.
+ */
+export function machineFromHost(host: string): string {
+  const bare = host.startsWith('[') ? host.slice(1, host.indexOf(']')) : host.replace(/:\d+$/, '');
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(bare) || bare.includes(':')) return bare;
+  return bare.split('.')[0] || bare;
+}

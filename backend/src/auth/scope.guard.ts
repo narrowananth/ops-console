@@ -1,5 +1,5 @@
 import { type CanActivate, type ExecutionContext, Inject, Injectable } from '@nestjs/common';
-import { ErrorCode, RemoteAccessMode } from '@ops-console/shared';
+import { ErrorCode, machineFromHost, RemoteAccessMode } from '@ops-console/shared';
 import type { Request } from 'express';
 import { ApiError } from '../common/errors';
 import { holds, principalOf } from '../remote/principal';
@@ -30,11 +30,11 @@ export class ScopeGuard implements CanActivate {
     if (!holds(principal, scope)) {
       throw new ApiError(403, ErrorCode.ScopeMissing, `This device needs the ${scope} scope for that.`);
     }
-    if (takesSecret(handler) && this.remote.mode() === RemoteAccessMode.Lan) {
+    if (takesSecret(handler, request.body) && this.remote.mode() === RemoteAccessMode.Lan) {
       throw new ApiError(
         403,
         ErrorCode.SecretNeedsHttps,
-        `Type this secret on ${this.remote.machine()}, or reach the console through Tailscale.`,
+        `Type this secret on ${machineFromHost(request.headers.host ?? '')}, or reach the console through Tailscale.`,
       );
     }
     return true;

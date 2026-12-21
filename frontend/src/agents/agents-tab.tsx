@@ -37,6 +37,7 @@ import {
   useRemoveAccount,
   useStartLogin,
 } from '../lib/queries';
+import { useScopes } from '../lib/remote-queries';
 import { ascending } from '../lib/sort';
 import { ICON_BUTTON, Icon, RefreshAll, RefreshIcon, UseIcon } from './account-actions';
 import { AccountSettingsPanel } from './account-settings-panel';
@@ -142,6 +143,8 @@ function AccountRow({
   const [removing, setRemoving] = useState(false);
   const [configuring, setConfiguring] = useState(false);
   const claude = account.agent === Agent.Claude;
+  // Other agents' sign-ins return to a loopback address, so they finish only in a browser on the console's machine.
+  const { remote, machine } = useScopes();
   const runnable = RUNNABLE_AGENTS.includes(account.agent);
   const name = AGENT_NAME[account.agent];
   // Claude Code's Refresh reads its usage; another agent's checks its sign-in.
@@ -300,6 +303,14 @@ function AccountRow({
                   onClick={startLogin}
                 >
                   {account.signed_in ? 'Sign in again' : 'Sign in'}
+                </Button>
+              ) : remote ? (
+                <Button
+                  className={ROW_BUTTON}
+                  disabled
+                  title="This sign-in returns to the console’s own machine: open the console there to finish it"
+                >
+                  Sign in on {machine ?? 'its machine'}
                 </Button>
               ) : (
                 <SignInMenu
