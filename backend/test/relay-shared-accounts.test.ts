@@ -98,7 +98,8 @@ const usedBy = (daemon: AgentDaemon, sessionId: string) =>
     .all()
     .map((one) => one.accountId);
 
-const tokenOf = (headers: { authorization?: string | undefined }) => String(headers.authorization).replace('Bearer ', '');
+const tokenOf = (headers: { authorization?: string | undefined }) =>
+  String(headers.authorization).replace('Bearer ', '');
 
 const steps = (events: WsEvent[], id: string) =>
   events.flatMap((event: WsEvent) =>
@@ -120,7 +121,12 @@ describe('Codex through the Console relay', () => {
     const [sent] = chatgpt.responses();
     expect(tokenOf(sent?.headers ?? {})).toBe('at-one');
     expect(sent?.headers).toMatchObject({ 'chatgpt-account-id': 'acct-1', originator: 'codex_cli_rs' });
-    expect(sent?.body).toMatchObject({ model: Model.GptAstra, store: false, stream: true, instructions: 'You are Codex.' });
+    expect(sent?.body).toMatchObject({
+      model: Model.GptAstra,
+      store: false,
+      stream: true,
+      instructions: 'You are Codex.',
+    });
     // The backend refuses fields it does not know; the relay strips them as CLIProxy does.
     expect(sent?.body).not.toHaveProperty('max_output_tokens');
     expect(await codex.sent('account/login/start')).toHaveLength(0);
@@ -225,8 +231,8 @@ describe('one sign-in serves every agent program', () => {
     expect(daemon.sdk.ran).toEqual([{ tool: 'Bash', input: { command: 'ls' } }]);
     const [call, answer] = chatgpt.responses();
     expect(tokenOf(call?.headers ?? {})).toBe('at-one');
-    expect((call?.body.tools as { name: string }[])[0]?.name).toBe('Bash');
-    expect((answer?.body.input as { type: string }[]).at(-1)?.type).toBe('function_call_output');
+    expect((call?.body.tools as { name: string }[] | undefined)?.[0]?.name).toBe('Bash');
+    expect((answer?.body.input as { type: string }[] | undefined)?.at(-1)?.type).toBe('function_call_output');
     expect(usedBy(daemon, id)).toEqual([accountId]);
   });
 
@@ -260,9 +266,12 @@ describe('one sign-in serves every agent program', () => {
     const ended = await converse(daemon, id, 'now fix it');
     expect(ended).toMatchObject({ state: 'idle', agent: Agent.Claude, harness: Agent.Codex });
     expect(ended.last_message_preview).toBe('From Claude.');
-    expect(steps(socket.events, id)).toContainEqual({ kind: 'step', text: 'Moved from Codex to Claude Code (on Codex)' });
+    expect(steps(socket.events, id)).toContainEqual({
+      kind: 'step',
+      text: 'Moved from Codex to Claude Code (on Codex)',
+    });
     const turns = await codex.sent('turn/start');
-    const opening = (turns.at(-1)?.params?.input as { text: string }[])[0]?.text ?? '';
+    const opening = (turns.at(-1)?.params?.input as { text: string }[] | undefined)?.[0]?.text ?? '';
     expect(opening).not.toContain('This Session moved');
     expect(opening).toMatch(/^The agent before you ran out of tokens/);
     expect(turns.at(-1)?.params).toMatchObject({ threadId: 'thread-1' });
@@ -298,13 +307,13 @@ describe('the relay reconnects', () => {
     const { daemon } = await start();
     const relay = daemon.app.get(ConsoleRelay);
     const before = relay.listener();
-    const port = (before?.address() as AddressInfo).port;
+    const port = (before?.address() as AddressInfo | undefined)?.port;
     before?.close();
     const after = await until(
       () => relay.listener(),
       (server) => server !== null && server !== before && server.listening,
     );
-    expect((after?.address() as AddressInfo).port).toBe(port);
+    expect((after?.address() as AddressInfo | undefined)?.port).toBe(port);
     const refused = await fetch(`http://127.0.0.1:${port}/v1/models`, { headers: { authorization: 'Bearer nope' } });
     expect(refused.status).toBe(401);
   });
@@ -393,7 +402,7 @@ describe('the Session page after a move', () => {
     await converse(daemon, id, 'carry on');
     expect(steps(socket.events, id)).toContainEqual({ kind: 'step', text: 'Moved from Claude Code to Codex' });
     const [opening] = await codex.sent('turn/start');
-    expect((opening?.params?.input as { text: string }[])[0]?.text).toMatch(
+    expect((opening?.params?.input as { text: string }[] | undefined)?.[0]?.text).toMatch(
       /^This Session moved from Claude Code to Codex/,
     );
     const messages = (await api(daemon).get(`/sessions/${id}/messages`)).body.data as {
@@ -404,6 +413,9 @@ describe('the Session page after a move', () => {
       'read it',
       'carry on',
     ]);
-    expect(daemon.app.get(SessionsService).get(id)).toMatchObject({ harness: Agent.Codex, lastRunHarness: Agent.Codex });
+    expect(daemon.app.get(SessionsService).get(id)).toMatchObject({
+      harness: Agent.Codex,
+      lastRunHarness: Agent.Codex,
+    });
   });
 });

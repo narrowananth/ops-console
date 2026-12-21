@@ -16,6 +16,7 @@ import {
   harnessOf,
   InteractionMode,
   type Message,
+  ownHarness,
   type Part,
   PlannedRestartReason,
   type QuestionAnswers,
@@ -25,7 +26,6 @@ import {
   type RewoundMessage,
   RunOutcome,
   RunPurpose,
-  ownHarness,
   runsOnClaudeCode,
   SessionKind,
   SessionState,
@@ -46,6 +46,7 @@ import { StartupQueue } from '../common/startup-queue';
 import { cursorTurns, messageSkills, nowIso, repos, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { KeychainTimeout } from '../keychain/keychain';
+import { maskSecrets } from '../secrets/secret-values';
 import { RestartContinuation } from '../settings/restart-continuation';
 import type { TitleMessage } from '../text-generation/prompts';
 import { TextGenerationService, type TitleRepo } from '../text-generation/text-generation.service';
@@ -75,7 +76,6 @@ import {
   withoutHandoff,
 } from './handoff';
 import { HandoffSettings } from './handoff-settings';
-import { maskSecrets } from '../secrets/secret-values';
 import { MessageInterceptors } from './message-interceptors';
 import type { NewRelicQuery } from './new-relic-tool';
 import { toMessages } from './parts';

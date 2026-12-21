@@ -73,7 +73,8 @@ function windowOf(headers: Headers, which: 'primary' | 'secondary'): UsageReadin
   if (used === null || !Number.isFinite(Number(used))) return null;
   const at = Number(headers.get(`x-codex-${which}-reset-at`));
   const after = Number(headers.get(`x-codex-${which}-reset-after-seconds`));
-  const resetsAt = Number.isFinite(at) && at > 0 ? at * 1000 : Number.isFinite(after) && after > 0 ? Date.now() + after * 1000 : null;
+  const resetsAt =
+    Number.isFinite(at) && at > 0 ? at * 1000 : Number.isFinite(after) && after > 0 ? Date.now() + after * 1000 : null;
   return { pct: Number(used), resetsAt: resetsAt === null ? null : new Date(resetsAt).toISOString() };
 }
 

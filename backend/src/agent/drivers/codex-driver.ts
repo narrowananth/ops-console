@@ -4,10 +4,10 @@ import {
   AccessMode,
   ActionOutcome,
   Agent,
-  agentOf,
   type AgentModel,
   ApprovalKind,
   ApprovalStatus,
+  agentOf,
   type LogSource,
   type Message,
   type Part,
@@ -30,8 +30,8 @@ import { defaultLauncher, helperArgv } from '../../mcp/launcher';
 import { AGENT_CONFIG, type AgentConfig } from '../agent-config';
 import { ConnectionLookup } from '../connection-lookup';
 import { CONSOLE_BRIDGE_COMMAND, CONSOLE_BRIDGE_ENV, CONSOLE_TOOLS_SERVER } from '../console-tools-bridge';
-import { HandoffSettings } from '../handoff-settings';
 import { ConsoleToolsBridges } from '../console-tools-bridges';
+import { HandoffSettings } from '../handoff-settings';
 import { LocalToolsNote } from '../local-tools-note';
 import { OutputFiles } from '../output-files';
 import { mergeLines, type UsageLine } from '../pricing';
@@ -477,7 +477,14 @@ export class CodexDriver implements AgentDriver {
       await bridge?.close();
       if (state.context !== null) this.sessions.noteContext(run.sessionId, Agent.Codex, state.context);
       // Counted once, for the account that served most of the run's requests through the relay.
-      this.steps.addUsage(run, 0, this.takeUsage(run), 0, this.relay.servedMost(run.sessionId) ?? account.id, run.purpose);
+      this.steps.addUsage(
+        run,
+        0,
+        this.takeUsage(run),
+        0,
+        this.relay.servedMost(run.sessionId) ?? account.id,
+        run.purpose,
+      );
       for (const row of run.toolRows.values()) {
         this.actionLog.finish(row, ActionOutcome.Failed, run.stopped ? 'stopped' : 'no result');
       }

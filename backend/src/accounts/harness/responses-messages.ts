@@ -70,7 +70,10 @@ export function responsesToMessages(request: Json, model: string): { request: Js
     if (tool.type === 'custom') shapes.set(str(tool.name), 'custom');
     if (tool.type === 'local_shell') shapes.set('local_shell', 'local_shell');
   }
-  const input = typeof request.input === 'string' ? [{ type: 'message', role: 'user', content: request.input }] : arr(request.input);
+  const input =
+    typeof request.input === 'string'
+      ? [{ type: 'message', role: 'user', content: request.input }]
+      : arr(request.input);
   for (const raw of input) {
     const item = rec(raw);
     const type = str(item.type) || (item.role !== undefined ? 'message' : '');
@@ -85,11 +88,18 @@ export function responsesToMessages(request: Json, model: string): { request: Js
       }
       case 'function_call':
         add('assistant', [
-          { type: 'tool_use', id: str(item.call_id), name: str(item.name), input: rec(parseJson(str(item.arguments) || '{}')) },
+          {
+            type: 'tool_use',
+            id: str(item.call_id),
+            name: str(item.name),
+            input: rec(parseJson(str(item.arguments) || '{}')),
+          },
         ]);
         break;
       case 'custom_tool_call':
-        add('assistant', [{ type: 'tool_use', id: str(item.call_id), name: str(item.name), input: { input: str(item.input) } }]);
+        add('assistant', [
+          { type: 'tool_use', id: str(item.call_id), name: str(item.name), input: { input: str(item.input) } },
+        ]);
         break;
       case 'local_shell_call':
         add('assistant', [
@@ -112,7 +122,8 @@ export function responsesToMessages(request: Json, model: string): { request: Js
     }
   }
   // Anthropic opens a conversation with the user.
-  if (messages[0]?.role === 'assistant') messages.unshift({ role: 'user', content: [{ type: 'text', text: '(continued)' }] });
+  if (messages[0]?.role === 'assistant')
+    messages.unshift({ role: 'user', content: [{ type: 'text', text: '(continued)' }] });
 
   const tools = arr(request.tools).flatMap((raw): Json[] => {
     const tool = rec(raw);
@@ -137,7 +148,8 @@ export function responsesToMessages(request: Json, model: string): { request: Js
             properties: {
               input: {
                 type: 'string',
-                description: grammar === '' ? 'The tool input, as free text.' : `The tool input, in this grammar:\n${grammar}`,
+                description:
+                  grammar === '' ? 'The tool input, as free text.' : `The tool input, in this grammar:\n${grammar}`,
               },
             },
             required: ['input'],
@@ -290,7 +302,9 @@ export class MessagesToResponses {
           const id = `fc_${randomBytes(8).toString('hex')}`;
           const call: Open = { kind: 'call', index: at, id, callId: str(block.id), name: str(block.name), args: '' };
           this.open.set(index, call);
-          out.push(this.event('response.output_item.added', { output_index: at, item: this.callItem(call, 'in_progress') }));
+          out.push(
+            this.event('response.output_item.added', { output_index: at, item: this.callItem(call, 'in_progress') }),
+          );
         }
         break;
       }
@@ -362,7 +376,14 @@ export class MessagesToResponses {
     const shape = this.shapes.get(call.name);
     const input = rec(parseJson(call.args || '{}'));
     if (shape === 'custom') {
-      return { id: call.id, type: 'custom_tool_call', status, call_id: call.callId, name: call.name, input: str(input.input) };
+      return {
+        id: call.id,
+        type: 'custom_tool_call',
+        status,
+        call_id: call.callId,
+        name: call.name,
+        input: str(input.input),
+      };
     }
     if (shape === 'local_shell') {
       return {
@@ -390,7 +411,12 @@ export class MessagesToResponses {
           content_index: 0,
           text: open.text,
         }),
-        this.event('response.content_part.done', { item_id: open.id, output_index: open.index, content_index: 0, part }),
+        this.event('response.content_part.done', {
+          item_id: open.id,
+          output_index: open.index,
+          content_index: 0,
+          part,
+        }),
       );
       item = { id: open.id, type: 'message', role: 'assistant', status: 'completed', content: [part] };
     } else if (open.kind === 'reasoning') {

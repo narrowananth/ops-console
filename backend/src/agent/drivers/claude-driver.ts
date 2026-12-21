@@ -55,6 +55,7 @@ import { TriggersService } from '../../triggers/triggers.service';
 import { AGENT_CONFIG, type AgentConfig } from '../agent-config';
 import { Attachments } from '../attachments';
 import { ConnectionLookup } from '../connection-lookup';
+import { HandoffSettings } from '../handoff-settings';
 import { LocalToolsNote } from '../local-tools-note';
 import { mcpScope } from '../mcp-scope';
 import { OutputFiles } from '../output-files';
@@ -86,7 +87,6 @@ import { Transcripts } from '../transcripts';
 import { type AgentDriver, type AttemptResult, modelsOf, SUPPORTS } from './agent-driver';
 import { ConsoleTools } from './console-tools';
 import { OperatorWaits } from './operator-waits';
-import { HandoffSettings } from '../handoff-settings';
 import { RunHost } from './run-host';
 import { SteerInput } from './steer-input';
 

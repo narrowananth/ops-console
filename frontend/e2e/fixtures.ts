@@ -71,6 +71,8 @@ export function fakeSession(change: SessionChange = {}): FakeSession {
     snoozed_until: null,
     archived_at: null,
     auto_settle: true,
+    group_id: null,
+    group_order: null,
     ...change,
   };
 }

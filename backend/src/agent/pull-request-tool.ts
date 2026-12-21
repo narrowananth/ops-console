@@ -5,9 +5,9 @@ import { ApiError } from '../common/errors';
 import { type IntegrationRunner, integrationInputSchema } from './integration-cli';
 import { type NewRelicQuery, newRelicQueryInputSchema, runNewRelicQuery } from './new-relic-tool';
 import { type FileSaver, runSaveFile, saveFileInputSchema } from './output-files';
+import { readSessionTool, type SessionReader } from './read-session-tool';
 import { type SessionGroupToolsDeps, sessionGroupTools } from './session-group-tools';
 import { type BrowserTools, CONSOLE_TOOLS_SERVER, type ProcessTools, sessionTools } from './session-tools';
-import { readSessionTool, type SessionReader } from './read-session-tool';
 import { type SetupTools, setupSessionTools } from './setup-tools';
 
 export { CONSOLE_TOOLS_SERVER };

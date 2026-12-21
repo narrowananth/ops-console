@@ -366,7 +366,11 @@ async function playTurn(threadId, turnId, steps, input, model) {
             : result.status === 401 || result.status === 403
               ? 'unauthorized'
               : 'responseStreamDisconnected';
-        error = { message: result.body ?? result.failed?.message ?? 'failed', codexErrorInfo: info, additionalDetails: null };
+        error = {
+          message: result.body ?? result.failed?.message ?? 'failed',
+          codexErrorInfo: info,
+          additionalDetails: null,
+        };
         notify('error', { error, willRetry: false, threadId, turnId });
         break;
       }

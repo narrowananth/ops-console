@@ -53,7 +53,9 @@ export function itemsOf(
       if (text === '') return [];
       const bare = splitAttachments(text).text.trim();
       const instruction = !carryOn(bare) && bare !== '/compact';
-      return [{ ...base, id: `${message.id}.0`, role: 'operator' as const, kind: 'message' as const, text, instruction }];
+      return [
+        { ...base, id: `${message.id}.0`, role: 'operator' as const, kind: 'message' as const, text, instruction },
+      ];
     }
     return message.parts.flatMap((part, index): SessionItem[] => {
       const one = (kind: ItemKind, text: string): SessionItem[] =>
@@ -98,8 +100,7 @@ const reserveOf = (window: number, used: number | null): number =>
  */
 export function handoffBudget(input: { cap: number; window: number; used: number | null; message: string }): number {
   const { cap, window, used, message } = input;
-  const room =
-    window - (used ?? 0) - Buffer.byteLength(message) - attachmentTokens(message) - reserveOf(window, used);
+  const room = window - (used ?? 0) - Buffer.byteLength(message) - attachmentTokens(message) - reserveOf(window, used);
   return Math.max(0, Math.min(cap, room));
 }
 
@@ -170,17 +171,23 @@ export function buildHandoff(from: Agent, to: Agent, unseen: SessionItem[], budg
     picked.add(index);
     remaining -= cost;
   };
-  const conversation = (item: SessionItem) => item.kind === 'message' || item.kind === 'text' || item.kind === 'question';
+  const conversation = (item: SessionItem) =>
+    item.kind === 'message' || item.kind === 'text' || item.kind === 'question';
   tryAdd(unseen.findLastIndex((item) => item.instruction));
   tryAdd(unseen.findLastIndex((item) => item.kind === 'text'));
   tryAdd(unseen.findIndex((item) => item.instruction));
   tryAdd(unseen.findLastIndex((item) => item.kind === 'step'));
   tryAdd(unseen.findLastIndex((item) => item.kind === 'file_change'));
-  for (let index = unseen.length - 1; index >= 0; index--) if (conversation(unseen[index] as SessionItem)) tryAdd(index);
+  for (let index = unseen.length - 1; index >= 0; index--)
+    if (conversation(unseen[index] as SessionItem)) tryAdd(index);
   for (let index = unseen.length - 1; index >= 0; index--) tryAdd(index);
   const kept = unseen.filter((_, index) => picked.has(index));
   const omitted = unseen.filter((_, index) => !picked.has(index)).map((item) => item.id);
-  return { text: wrap(leadOf(from, to, kept.length, omitted), render(kept)), handed: kept.length, left: omitted.length };
+  return {
+    text: wrap(leadOf(from, to, kept.length, omitted), render(kept)),
+    handed: kept.length,
+    left: omitted.length,
+  };
 }
 
 /**
@@ -194,7 +201,14 @@ export function handoffText(
   budget = HANDOFF_TOKENS_DEFAULT,
   carryOn: (text: string) => boolean = () => false,
 ): string | null {
-  return buildHandoff(from, to, itemsOf(unseen, () => AGENT_NAME[from], carryOn), budget)?.text ?? null;
+  return (
+    buildHandoff(
+      from,
+      to,
+      itemsOf(unseen, () => AGENT_NAME[from], carryOn),
+      budget,
+    )?.text ?? null
+  );
 }
 
 /**

@@ -3,7 +3,12 @@ import type { AnthropicEvent } from '../src/accounts/harness/anthropic';
 import { backendWindows, classifyBackend, forBackend } from '../src/accounts/harness/chatgpt-route';
 import { MessagesToResponses, responsesToMessages } from '../src/accounts/harness/responses-messages';
 
-const APPLY_PATCH = { type: 'custom', name: 'apply_patch', description: 'Edits files', format: { type: 'grammar', definition: 'start: patch' } };
+const APPLY_PATCH = {
+  type: 'custom',
+  name: 'apply_patch',
+  description: 'Edits files',
+  format: { type: 'grammar', definition: 'start: patch' },
+};
 const SHELL = {
   type: 'function',
   name: 'shell',
@@ -70,18 +75,56 @@ describe("a Codex request on another provider's account", () => {
   it("comes back as Responses events: text, thinking as a summary, a custom tool's call in its own shape, then the usage", () => {
     const translator = new MessagesToResponses('claude-opus-5-5', new Map([['apply_patch', 'custom']]));
     const events: AnthropicEvent[] = [
-      { event: 'message_start', data: { type: 'message_start', message: { model: 'claude-opus-5-5', usage: { input_tokens: 10, cache_read_input_tokens: 90 } } } },
-      { event: 'content_block_start', data: { type: 'content_block_start', index: 0, content_block: { type: 'thinking' } } },
-      { event: 'content_block_delta', data: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'Plan.' } } },
+      {
+        event: 'message_start',
+        data: {
+          type: 'message_start',
+          message: { model: 'claude-opus-5-5', usage: { input_tokens: 10, cache_read_input_tokens: 90 } },
+        },
+      },
+      {
+        event: 'content_block_start',
+        data: { type: 'content_block_start', index: 0, content_block: { type: 'thinking' } },
+      },
+      {
+        event: 'content_block_delta',
+        data: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'Plan.' } },
+      },
       { event: 'content_block_stop', data: { type: 'content_block_stop', index: 0 } },
-      { event: 'content_block_start', data: { type: 'content_block_start', index: 1, content_block: { type: 'text' } } },
-      { event: 'content_block_delta', data: { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'Fixing.' } } },
+      {
+        event: 'content_block_start',
+        data: { type: 'content_block_start', index: 1, content_block: { type: 'text' } },
+      },
+      {
+        event: 'content_block_delta',
+        data: { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'Fixing.' } },
+      },
       { event: 'content_block_stop', data: { type: 'content_block_stop', index: 1 } },
-      { event: 'content_block_start', data: { type: 'content_block_start', index: 2, content_block: { type: 'tool_use', id: 'tu1', name: 'apply_patch' } } },
-      { event: 'content_block_delta', data: { type: 'content_block_delta', index: 2, delta: { type: 'input_json_delta', partial_json: '{"input":"*** Begin' } } },
-      { event: 'content_block_delta', data: { type: 'content_block_delta', index: 2, delta: { type: 'input_json_delta', partial_json: ' Patch"}' } } },
+      {
+        event: 'content_block_start',
+        data: {
+          type: 'content_block_start',
+          index: 2,
+          content_block: { type: 'tool_use', id: 'tu1', name: 'apply_patch' },
+        },
+      },
+      {
+        event: 'content_block_delta',
+        data: {
+          type: 'content_block_delta',
+          index: 2,
+          delta: { type: 'input_json_delta', partial_json: '{"input":"*** Begin' },
+        },
+      },
+      {
+        event: 'content_block_delta',
+        data: { type: 'content_block_delta', index: 2, delta: { type: 'input_json_delta', partial_json: ' Patch"}' } },
+      },
       { event: 'content_block_stop', data: { type: 'content_block_stop', index: 2 } },
-      { event: 'message_delta', data: { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 7 } } },
+      {
+        event: 'message_delta',
+        data: { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 7 } },
+      },
       { event: 'message_stop', data: { type: 'message_stop' } },
     ];
     const out = events.flatMap((event) => translator.push(event));
@@ -91,9 +134,18 @@ describe("a Codex request on another provider's account", () => {
     expect(out.find((one) => one.type === 'response.reasoning_summary_text.delta')).toMatchObject({ delta: 'Plan.' });
     expect(out.find((one) => one.type === 'response.output_text.delta')).toMatchObject({ delta: 'Fixing.' });
     const done = out.filter((one) => one.type === 'response.output_item.done').map((one) => one.item);
-    expect(done.at(-1)).toMatchObject({ type: 'custom_tool_call', call_id: 'tu1', name: 'apply_patch', input: '*** Begin Patch' });
+    expect(done.at(-1)).toMatchObject({
+      type: 'custom_tool_call',
+      call_id: 'tu1',
+      name: 'apply_patch',
+      input: '*** Begin Patch',
+    });
     const completed = out.at(-1)?.response as { usage: Record<string, unknown>; output: unknown[] };
-    expect(completed.usage).toMatchObject({ input_tokens: 100, input_tokens_details: { cached_tokens: 90 }, output_tokens: 7 });
+    expect(completed.usage).toMatchObject({
+      input_tokens: 100,
+      input_tokens_details: { cached_tokens: 90 },
+      output_tokens: 7,
+    });
     expect(completed.output).toHaveLength(3);
     expect(translator.end()).toEqual([]);
   });
@@ -108,8 +160,22 @@ describe("a Codex request on another provider's account", () => {
 describe("ChatGPT's Codex backend", () => {
   it('takes only the fields it knows, streamed, unstored, with encrypted reasoning', () => {
     expect(
-      forBackend({ model: 'gpt-6.3-astra', input: [], max_output_tokens: 10, previous_response_id: 'r', store: true, include: ['x'] }),
-    ).toEqual({ model: 'gpt-6.3-astra', input: [], instructions: '', stream: true, store: false, include: ['x', 'reasoning.encrypted_content'] });
+      forBackend({
+        model: 'gpt-6.3-astra',
+        input: [],
+        max_output_tokens: 10,
+        previous_response_id: 'r',
+        store: true,
+        include: ['x'],
+      }),
+    ).toEqual({
+      model: 'gpt-6.3-astra',
+      input: [],
+      instructions: '',
+      stream: true,
+      store: false,
+      include: ['x', 'reasoning.encrypted_content'],
+    });
   });
 
   it('reads the windows from its headers and a usage limit from its 429', () => {
@@ -123,7 +189,11 @@ describe("ChatGPT's Codex backend", () => {
       weekly: { pct: 5, resetsAt: null },
     });
     expect(backendWindows(new Headers())).toBeNull();
-    const limited = classifyBackend(429, new Headers(), JSON.stringify({ error: { type: 'usage_limit_reached', resets_at: 1_800_000_000 } }));
+    const limited = classifyBackend(
+      429,
+      new Headers(),
+      JSON.stringify({ error: { type: 'usage_limit_reached', resets_at: 1_800_000_000 } }),
+    );
     expect(limited).toMatchObject({ kind: 'limited', until: 1_800_000_000_000 });
     expect(classifyBackend(401, new Headers(), '')).toMatchObject({ kind: 'refused', stale: true });
     expect(classifyBackend(403, new Headers(), '')).toMatchObject({ kind: 'refused' });

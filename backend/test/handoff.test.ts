@@ -64,11 +64,23 @@ describe('a handoff between agents', () => {
       turn('user', 'FIRST request', at(0)),
       turn('agent', `old reply ${big}`, at(1)),
       turn('user', `middle ask ${big}`, at(2)),
-      { ...turn('agent', 'NEWEST reply', at(3)), parts: [{ kind: 'text', text: 'NEWEST reply' }, { kind: 'step', text: 'NEWEST step' }, { kind: 'diff', file: 'NEWEST.ts', lines: [] }] },
+      {
+        ...turn('agent', 'NEWEST reply', at(3)),
+        parts: [
+          { kind: 'text', text: 'NEWEST reply' },
+          { kind: 'step', text: 'NEWEST step' },
+          { kind: 'diff', file: 'NEWEST.ts', lines: [] },
+        ],
+      },
       turn('user', 'Carry on from where you stopped.', at(4)),
       turn('user', 'NEWEST request', at(5)),
     ];
-    const built = buildHandoff(Agent.Codex, Agent.Claude, items(messages, (text) => text.startsWith('Carry on')), 1_024);
+    const built = buildHandoff(
+      Agent.Codex,
+      Agent.Claude,
+      items(messages, (text) => text.startsWith('Carry on')),
+      1_024,
+    );
     expect(built).not.toBeNull();
     const text = built?.text ?? '';
     for (const kept of ['FIRST request', 'NEWEST reply', 'NEWEST step', 'NEWEST.ts', 'NEWEST request']) {
@@ -84,7 +96,11 @@ describe('a handoff between agents', () => {
   });
 
   it('skips an item too large to fit whole, and still fits smaller ones after it', () => {
-    const messages = [turn('user', 'small first', at(0)), turn('agent', 'y'.repeat(20_000), at(1)), turn('user', 'small last', at(2))];
+    const messages = [
+      turn('user', 'small first', at(0)),
+      turn('agent', 'y'.repeat(20_000), at(1)),
+      turn('user', 'small last', at(2)),
+    ];
     const built = buildHandoff(Agent.Codex, Agent.Claude, items(messages), 2_000);
     expect(built?.text).toContain('small first');
     expect(built?.text).toContain('small last');
@@ -106,13 +122,16 @@ describe('a handoff between agents', () => {
 
   it('fits the room the new agent has: window, what its store holds, the message, attachments and reserve', () => {
     // A store whose use is known keeps 16,000 for work.
-    expect(handoffBudget({ cap: 16_000, window: 128_000, used: 100_000, message: 'hi' })).toBe(128_000 - 100_000 - 2 - 16_000);
+    expect(handoffBudget({ cap: 16_000, window: 128_000, used: 100_000, message: 'hi' })).toBe(
+      128_000 - 100_000 - 2 - 16_000,
+    );
     // Unknown use keeps a quarter of the window, at least 16,000.
     expect(handoffBudget({ cap: 64_000, window: 128_000, used: null, message: '' })).toBe(64_000);
     expect(handoffBudget({ cap: 64_000, window: 40_000, used: null, message: '' })).toBe(40_000 - 16_000);
     // Never more than half a small window.
     expect(handoffBudget({ cap: 64_000, window: 20_000, used: null, message: '' })).toBe(10_000);
-    const attached = 'look\n\nAttached files (open each with the Read tool):\n- a.png: /tmp/a.png (image/png, 3 KB)\n- b.txt: /tmp/b.txt (text/plain, 1 KB)';
+    const attached =
+      'look\n\nAttached files (open each with the Read tool):\n- a.png: /tmp/a.png (image/png, 3 KB)\n- b.txt: /tmp/b.txt (text/plain, 1 KB)';
     const plain = handoffBudget({ cap: 64_000, window: 128_000, used: 0, message: attached });
     expect(plain).toBe(Math.min(64_000, 128_000 - Buffer.byteLength(attached) - 8_192 - 4_096 - 16_000));
     expect(handoffBudget({ cap: 16_000, window: 128_000, used: 127_000, message: '' })).toBe(0);

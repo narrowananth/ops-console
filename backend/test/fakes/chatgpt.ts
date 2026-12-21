@@ -117,7 +117,11 @@ export class FakeChatgpt {
       );
     } else {
       events.push(
-        { type: 'response.output_item.added', output_index: 0, item: { id: 'msg_1', type: 'message', role: 'assistant' } },
+        {
+          type: 'response.output_item.added',
+          output_index: 0,
+          item: { id: 'msg_1', type: 'message', role: 'assistant' },
+        },
         { type: 'response.content_part.added', item_id: 'msg_1', output_index: 0, part: { type: 'output_text' } },
         { type: 'response.output_text.delta', item_id: 'msg_1', output_index: 0, delta: 'From ' },
         { type: 'response.output_text.delta', item_id: 'msg_1', output_index: 0, delta: 'ChatGPT.' },
@@ -140,7 +144,9 @@ export class FakeChatgpt {
       'x-codex-secondary-used-percent': '10',
       'x-codex-secondary-reset-after-seconds': '86400',
     });
-    response.end(events.map((one) => `event: ${(one as { type: string }).type}\ndata: ${JSON.stringify(one)}\n\n`).join(''));
+    response.end(
+      events.map((one) => `event: ${(one as { type: string }).type}\ndata: ${JSON.stringify(one)}\n\n`).join(''),
+    );
   }
 
   async close(): Promise<void> {

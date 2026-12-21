@@ -6,7 +6,15 @@ import type { AccountRow, AccountsService } from '../accounts.service';
 import { isNetwork } from '../network-error';
 import type { AgentSignIns, ConsoleAgent } from '../sign-in/agent-sign-ins';
 import { ClientSecretMissingError, type ProviderTokens } from '../sign-in/provider-sign-in';
-import { type AnthropicEvent, collectMessage, frame, isRecord, type Json, markedThinking, parseJson } from './anthropic';
+import {
+  type AnthropicEvent,
+  collectMessage,
+  frame,
+  isRecord,
+  type Json,
+  markedThinking,
+  parseJson,
+} from './anthropic';
 import type { HarnessRoutes } from './harness-routes';
 
 /** An endpoint's key as the route reads a sign-in: an API key that does not end. */
@@ -123,7 +131,12 @@ export class HarnessRelay {
         // an empty balance or a retired client is no sign-in it could mend.
         const reason = refused ?? this.skippedReason(agent);
         if (reason !== null) {
-          return { ok: false, status: 400, type: 'invalid_request_error', message: `${name} refused the request: ${reason}` };
+          return {
+            ok: false,
+            status: 400,
+            type: 'invalid_request_error',
+            message: `${name} refused the request: ${reason}`,
+          };
         }
         return {
           ok: false,
@@ -136,7 +149,8 @@ export class HarnessRelay {
       // An account on a Custom endpoint sends to that address, with the endpoint's key, else with its own sign-in's.
       const endpoint = await this.settings.endpointFor(account);
       const accountRoute = endpoint === null ? route : (this.routes.atEndpoint(agent, endpoint.baseUrl) ?? route);
-      const tokens = endpoint?.key != null ? endpointTokens(endpoint.key, account) : await this.tokensOf(agent, account);
+      const tokens =
+        endpoint?.key != null ? endpointTokens(endpoint.key, account) : await this.tokensOf(agent, account);
       if (tokens === 'network') return networkDown(name);
       if (tokens === null) continue;
       let answer = await accountRoute.messages(request, tokens, signal);
@@ -245,7 +259,10 @@ function deny(response: ServerResponse, status: number, type: string, message: s
  * the run as a usage limit.
  */
 function refuse(response: ServerResponse, refusal: Refusal): void {
-  if (refusal.until === undefined) return deny(response, refusal.status, refusal.type, refusal.message);
+  if (refusal.until === undefined) {
+    deny(response, refusal.status, refusal.type, refusal.message);
+    return;
+  }
   const seconds = Math.max(1, Math.ceil((refusal.until - Date.now()) / 1000));
   response.writeHead(429, {
     'content-type': 'application/json',

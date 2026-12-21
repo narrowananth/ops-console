@@ -2,11 +2,11 @@ import { Inject, Injectable } from '@nestjs/common';
 import {
   type AccessMode,
   agentOf,
+  type Effort,
+  ErrorCode,
   type Harness,
   harnessesFor,
   harnessOf,
-  type Effort,
-  ErrorCode,
   type ModelId,
   type Page,
   type PrAction,
@@ -543,7 +543,11 @@ export class SessionsService {
     const nextAgent = patch.model === undefined ? (row.agent ?? agentOf(row.model)) : agentOf(patch.model);
     if (patch.harness !== undefined) {
       if (this.runs.get(id)) {
-        throw new ApiError(409, ErrorCode.SessionBusy, "the session's run is still going; change the program once it ends");
+        throw new ApiError(
+          409,
+          ErrorCode.SessionBusy,
+          "the session's run is still going; change the program once it ends",
+        );
       }
       if (!harnessesFor(nextAgent).includes(patch.harness)) {
         throw new ApiError(422, ErrorCode.ValidationFailed, `${patch.harness} cannot run this Session's agent`);

@@ -186,7 +186,9 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
       this.server = null;
       this.logger.warn(`the relay's listener closed; listening again on ${this.port}`);
       void this.listen(this.port).catch((error: unknown) => {
-        this.logger.error(`the relay could not listen again: ${error instanceof Error ? error.message : String(error)}`);
+        this.logger.error(
+          `the relay could not listen again: ${error instanceof Error ? error.message : String(error)}`,
+        );
       });
     });
   }
@@ -596,7 +598,12 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     let account = this.pick(tried);
     for (;;) {
       if (account === null) {
-        return { ok: false, status: 401, type: 'authentication_error', message: 'no Claude account is signed in and enabled' };
+        return {
+          ok: false,
+          status: 401,
+          type: 'authentication_error',
+          message: 'no Claude account is signed in and enabled',
+        };
       }
       tried.add(account.id);
       let answer: Answer | null = null;
@@ -664,10 +671,20 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
    * A Codex run's request for a Claude account on a Custom endpoint, as a Messages request to that endpoint with its key
    * in the header the account names. Nothing moves to another account: the run chose this one.
    */
-  private async endpointMessages(session: RelayKey, account: AccountRow, request: Json, signal: AbortSignal): Promise<Served> {
+  private async endpointMessages(
+    session: RelayKey,
+    account: AccountRow,
+    request: Json,
+    signal: AbortSignal,
+  ): Promise<Served> {
     const endpoint = await this.accountSettings.endpointFor(account);
     if (endpoint === null) {
-      return { ok: false, status: 401, type: 'authentication_error', message: 'the account of this run has no Custom endpoint now' };
+      return {
+        ok: false,
+        status: 401,
+        type: 'authentication_error',
+        message: 'the account of this run has no Custom endpoint now',
+      };
     }
     const headers: Record<string, string> = { 'anthropic-version': '2023-06-01', 'content-type': 'application/json' };
     if (endpoint.key !== null) {

@@ -942,8 +942,7 @@ describe('Custom endpoints through the Console relay', () => {
     expect(stub.seen[0]?.headers.authorization).toBe('Bearer sk-openai-secret');
     // Its key takes no Claude Code call.
     expect(
-      (await ask({ ANTHROPIC_BASE_URL: relayed?.baseUrl.replace(/\/v1$/, '') ?? '' }, undefined, relayed?.key))
-        .status,
+      (await ask({ ANTHROPIC_BASE_URL: relayed?.baseUrl.replace(/\/v1$/, '') ?? '' }, undefined, relayed?.key)).status,
     ).toBe(404);
     ctx.relay.end('session-codex');
     const ended = await fetch(`${relayed?.baseUrl}/responses`, {
