@@ -1,5 +1,18 @@
-import { type Repo, type Session, SessionKind, SessionState, SubagentStatus } from '@ops-console/shared';
-import { type ReactNode, useState } from 'react';
+import {
+  isIndefiniteSnooze,
+  PrState,
+  type Repo,
+  type Session,
+  SessionKind,
+  SessionSection,
+  SessionState,
+  SettledBy,
+  SubagentStatus,
+  sessionSection,
+  snoozeWakeLabel,
+  sortSection,
+} from '@ops-console/shared';
+import { useState } from 'react';
 import { z } from 'zod';
 import { modelName } from '../agent-runs/run-look';
 import { StopIcon } from '../agents/stop-run';
@@ -19,14 +32,25 @@ import {
   useStopSession,
 } from '../lib/queries';
 import { useStored, useStoredValue } from '../lib/remember';
+import { type LifecycleCall, useSessionLifecycleSetting } from '../lib/session-lifecycle-queries';
 import { ascending } from '../lib/sort';
 import { ago } from '../monitor/scan-scope';
 import { sessionDraftKey } from './links';
 import { FilterTabs, ListGroup, SearchField, useFolded } from './list-parts';
-import { HoverCard, PULL_COLOUR, PullLines, SessionCard, useSessionPulls } from './session-hover-card';
+import {
+  HoverCard,
+  PULL_COLOUR,
+  PullLines,
+  SessionCard,
+  type SessionPull,
+  useSessionPulls,
+} from './session-hover-card';
+import { LifecycleNotice, SessionMenu, useLifecycleAct } from './session-lifecycle';
 
-/** Idle Sessions listed before "Show N more". A search, or the open Session, lifts the limit. */
-const IDLE_SHOWN = 8;
+/** Settled Sessions listed before "Show N more". A search, or the open Session, lifts the limit. */
+const SETTLED_SHOWN = 10;
+/** The Working section switch, kept in this browser; Settings › Sessions sets it. */
+export const WORKING_SECTION_KEY = 'workspace.working-section';
 const ANY = 'any';
 const NO_REPO = 'none';
 
@@ -308,25 +332,64 @@ function DraftBadge({ sessionId }: { sessionId: string }) {
   );
 }
 
+/** A Settled row's tip: who settled it and why. */
+function settledTip(session: Session, pulls: SessionPull[], days: number | null): string | null {
+  if (session.settled_at === null) return null;
+  if (session.settled_by === SettledBy.Inactive) return `Settled automatically: inactive for ${days ?? 'several'} days`;
+  if (session.settled_by === SettledBy.PullRequest)
+    return `Settled automatically: its pull request ${pulls.some((pull) => pull.state === PrState.Merged) ? 'merged' : 'closed'}`;
+  return `Settled ${new Date(session.settled_at).toLocaleString()}`;
+}
+
+/** Where a dragged row is dropped: onto a row of a section, placed before it, or onto the section's end. */
+type DropTarget = { section: SessionSection; beforeId: string | null };
+
 /**
  * Three lines: the Repo's badge and name, with the state word and time; the title; then the branch, the pull requests
- * and the model.
+ * and the model. A snoozed row shows its wake time where the time since active was.
  */
 function SessionRow({
   session,
+  section,
   repo,
   runStart,
   selected,
+  now,
+  autoSettleDays,
   onSelect,
+  onDragStart,
+  onDrop,
 }: {
   session: Session;
+  section: SessionSection;
   repo: Repo | null;
   runStart: string | null;
   selected: boolean;
+  now: number;
+  autoSettleDays: number | null;
   onSelect: () => void;
+  onDragStart: () => void;
+  onDrop: (target: DropTarget) => void;
 }) {
+  const pulls = useSessionPulls(session, session.settled_by === SettledBy.PullRequest);
+  const tip = settledTip(session, pulls, autoSettleDays);
+  const wake = section === SessionSection.Snoozed ? session.snoozed_until : null;
   return (
-    <li className="group relative">
+    <li
+      className="group relative"
+      draggable
+      onDragStart={(event) => {
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', session.id);
+        onDragStart();
+      }}
+      onDragOver={(event) => event.preventDefault()}
+      onDrop={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onDrop({ section, beforeId: session.id });
+      }}
+    >
       <HoverCard
         card={() => (
           <SessionCard
@@ -340,6 +403,7 @@ function SessionRow({
         <button
           type="button"
           aria-current={selected}
+          title={tip ?? undefined}
           onClick={onSelect}
           className={`flex w-full flex-col gap-0.5 px-2.5 py-1.75 text-[13px] ${item(selected)}`}
         >
@@ -368,13 +432,24 @@ function SessionRow({
                   {STATE_WORD[session.state]}
                 </span>
               )}
-              {session.state !== SessionState.Working && (
+              {wake !== null ? (
                 <span
                   className="flex-none text-[11px] text-neutral-600 tabular-nums"
-                  title={`Started ${new Date(session.created_at).toLocaleString()}, last active ${new Date(session.last_active_at).toLocaleString()}`}
+                  title={
+                    isIndefiniteSnooze(wake) ? 'Snoozed until you wake it' : `Wakes ${new Date(wake).toLocaleString()}`
+                  }
                 >
-                  {ago(session.last_active_at).replace(/ ago$/, '')}
+                  {snoozeWakeLabel(wake, now)}
                 </span>
+              ) : (
+                session.state !== SessionState.Working && (
+                  <span
+                    className="flex-none text-[11px] text-neutral-600 tabular-nums"
+                    title={`Started ${new Date(session.created_at).toLocaleString()}, last active ${new Date(session.last_active_at).toLocaleString()}`}
+                  >
+                    {ago(session.last_active_at).replace(/ ago$/, '')}
+                  </span>
+                )
               )}
             </span>
           </span>
@@ -401,6 +476,7 @@ function SessionRow({
           </span>
         </button>
       </HoverCard>
+      <SessionMenu session={session} snoozed={wake !== null} />
       {isBusy(session) && <RowStop session={session} />}
     </li>
   );
@@ -414,16 +490,43 @@ const matcher =
     return needle === '' || texts.some((text) => text?.toLowerCase().includes(needle));
   };
 
+/** The inbox's sections, top to bottom, with each header's dot. */
+const SECTIONS: { section: SessionSection; label: string; dot: string }[] = [
+  { section: SessionSection.Pinned, label: 'Pinned', dot: 'bg-accent' },
+  { section: SessionSection.Active, label: 'Active', dot: 'bg-neutral-400' },
+  { section: SessionSection.Working, label: 'Working', dot: 'bg-ok' },
+  { section: SessionSection.Snoozed, label: 'Snoozed', dot: 'bg-info' },
+  { section: SessionSection.Settled, label: 'Settled', dot: 'bg-neutral-300' },
+];
+
+/** The call a drop from one section onto another makes; null when the drop does nothing. */
+function crossCall(from: SessionSection, to: SessionSection): LifecycleCall | null {
+  if (to === SessionSection.Pinned) return { action: 'pin' };
+  if (to === SessionSection.Settled) return { action: 'settle' };
+  if (to !== SessionSection.Active && to !== SessionSection.Working) return null;
+  if (from === SessionSection.Pinned) return { action: 'unpin' };
+  if (from === SessionSection.Settled) return { action: 'unsettle' };
+  if (from === SessionSection.Snoozed) return { action: 'wake' };
+  return null;
+}
+
 export function SessionsPane({ selected, onSelect }: { selected: string | null; onSelect: (id: string) => void }) {
   const repos = useRepos();
   const sessions = useRepoSessions();
   const runs = useAgentRuns();
+  const lifecycle = useSessionLifecycleSetting();
+  const act = useLifecycleAct();
   const [q, setQ] = useStored('workspace.session-search', z.string(), '');
   const [state, setState] = useStored('workspace.session-state', z.enum(['all', 'needs', 'running']), 'all');
   const [repoFilter, setRepoFilter] = useStored('workspace.session-repo', z.string(), ANY);
+  const [workingOn] = useStored(WORKING_SECTION_KEY, z.boolean(), true);
   const [starting, setStarting] = useState(false);
-  const [all, setAll] = useStored('workspace.sessions-all-idle', z.boolean(), false);
+  const [all, setAll] = useStored('workspace.sessions-all-settled', z.boolean(), false);
   const [isFolded, toggleFold] = useFolded('session');
+  const [dragged, setDragged] = useState<{ session: Session; from: SessionSection } | null>(null);
+  const anySnoozed = (sessions.data ?? []).some((session) => session.snoozed_until !== null);
+  // A wake time that passes moves its row back without a reload.
+  const now = useNow(anySnoozed, 30_000);
   if (repos.isPending || sessions.isPending) return <Empty>Reading Sessions…</Empty>;
   if (repos.isError || sessions.isError) return <Empty>Could not read Sessions.</Empty>;
 
@@ -466,31 +569,96 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
   const listed = found.filter(
     (session) => state === 'all' || (state === 'needs' ? needsYou(session) : working(session)),
   );
-  const needs = listed.filter(needsYou);
-  const running = listed.filter(working);
-  const idle = listed.filter((session) => !needsYou(session) && !working(session));
-  const idleShown =
-    all || searching ? idle : idle.filter((session, index) => index < IDLE_SHOWN || session.id === selected);
-  const idleHidden = idle.length - idleShown.length;
+  const sectionOf = (session: Session) => sessionSection(session, now, workingOn);
+  const rowsOf = (section: SessionSection) =>
+    sortSection(
+      section,
+      listed.filter((session) => sectionOf(session) === section),
+    );
 
-  const row = (session: Session) => (
+  /** Drops a dragged row: the section's action when it comes from another one, then its place. */
+  const drop = async (target: DropTarget) => {
+    const moving = dragged;
+    setDragged(null);
+    if (moving === null || moving.session.id === target.beforeId) return;
+    let session: Session | null = moving.session;
+    if (moving.from !== target.section) {
+      const call = crossCall(moving.from, target.section);
+      if (call === null) return;
+      session = await act(session, call);
+      if (session === null) return;
+    }
+    const placed = sectionOf(session);
+    if (placed !== target.section || (placed !== SessionSection.Pinned && placed !== SessionSection.Active)) return;
+    const movedId = session.id;
+    const others = rowsOf(placed).filter((one) => one.id !== movedId);
+    const at = target.beforeId === null ? others.length : others.findIndex((one) => one.id === target.beforeId);
+    if (at === -1) return;
+    await act(session, { action: 'order', after_id: at === 0 ? null : (others[at - 1]?.id ?? null) });
+  };
+
+  const row = (session: Session, section: SessionSection) => (
     <SessionRow
       key={session.id}
       session={session}
+      section={section}
       repo={repoOf(session)}
       runStart={runStartOf(session)}
       selected={selected === session.id}
+      now={now}
+      autoSettleDays={lifecycle.data?.auto_settle_after_days ?? null}
       onSelect={() => onSelect(session.id)}
+      onDragStart={() => setDragged({ session, from: section })}
+      onDrop={(target) => void drop(target)}
     />
   );
 
-  const group = (key: string, label: string, dot: string, rows: Session[], more?: ReactNode) =>
-    rows.length > 0 && (
-      <ListGroup label={label} count={rows.length} dot={dot} folded={isFolded(key)} onToggle={() => toggleFold(key)}>
-        {(key === 'idle' ? idleShown : rows).map(row)}
-        {more}
-      </ListGroup>
+  const group = ({ section, label, dot }: (typeof SECTIONS)[number]) => {
+    const rows = rowsOf(section);
+    // While a row is dragged, an empty Pinned, Active or Settled shows, to be dropped onto.
+    const target = dragged !== null && section !== SessionSection.Working && section !== SessionSection.Snoozed;
+    if (rows.length === 0 && !target) return null;
+    // Settled starts folded: its stored key records an unfold.
+    const settled = section === SessionSection.Settled;
+    const folded = settled ? !isFolded('settled:open') : isFolded(section);
+    const shown =
+      settled && !all && !searching
+        ? rows.filter((session, index) => index < SETTLED_SHOWN || session.id === selected)
+        : rows;
+    const hidden = rows.length - shown.length;
+    return (
+      // biome-ignore lint/a11y/noStaticElementInteractions: a drop target for a row dragged with the pointer; the row menu does the same by keyboard
+      <div
+        key={section}
+        onDragOver={(event) => event.preventDefault()}
+        onDrop={(event) => {
+          event.preventDefault();
+          void drop({ section, beforeId: null });
+        }}
+      >
+        <ListGroup
+          label={label}
+          count={rows.length}
+          dot={dot}
+          folded={folded}
+          onToggle={() => toggleFold(settled ? 'settled:open' : section)}
+        >
+          {shown.map((session) => row(session, section))}
+          {settled && !searching && rows.length > SETTLED_SHOWN && (
+            <li>
+              <button
+                type="button"
+                onClick={() => setAll(!all)}
+                className="cursor-pointer rounded-sm border-0 bg-transparent px-2.5 py-1 text-xs text-neutral-700 hover:text-text hover:underline"
+              >
+                {all ? 'Show fewer' : `Show ${hidden} more`}
+              </button>
+            </li>
+          )}
+        </ListGroup>
+      </div>
     );
+  };
 
   return (
     <div className="pb-3">
@@ -549,25 +717,7 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
           />
         </div>
       </div>
-      {group('needs', 'Needs you', 'bg-accent', needs)}
-      {group('running', 'Running', 'bg-ok', running)}
-      {group(
-        'idle',
-        'Idle',
-        'bg-neutral-400',
-        idle,
-        !searching && (idleHidden > 0 || all) && idle.length > IDLE_SHOWN && (
-          <li>
-            <button
-              type="button"
-              onClick={() => setAll(!all)}
-              className="cursor-pointer rounded-sm border-0 bg-transparent px-2.5 py-1 text-xs text-neutral-700 hover:text-text hover:underline"
-            >
-              {all ? 'Show fewer' : `Show ${idleHidden} more`}
-            </button>
-          </li>
-        ),
-      )}
+      {SECTIONS.filter((one) => workingOn || one.section !== SessionSection.Working).map(group)}
       {listed.length === 0 && (
         <Empty>
           {searching
@@ -580,6 +730,7 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
       {repos.data.data.length === 0 && (
         <p className="m-0 px-4 pt-2 pb-3 text-xs text-neutral-700">Import a Repo in Repos to work on its branches.</p>
       )}
+      <LifecycleNotice />
     </div>
   );
 }

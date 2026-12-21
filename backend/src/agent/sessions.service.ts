@@ -240,16 +240,19 @@ export class SessionsService {
       // Kept with a removed Repo: they come back when the operator imports it again.
       sql`(${sessions.repoId} is null or ${sessions.repoId} not in (select ${repos.id} from ${repos} where ${repos.removedAt} is not null))`,
     ];
+    // The archived list is newest archived first; the inbox, last active first.
+    const archived = query.archived === 'true';
+    const time = archived ? sessions.archivedAt : sessions.lastActiveAt;
     const after = afterCursor(query.cursor);
     if (after !== undefined) {
       const [at = '', id = ''] = after.split('|');
-      filters.push(or(lt(sessions.lastActiveAt, at), and(eq(sessions.lastActiveAt, at), lt(sessions.id, id))));
+      filters.push(or(lt(time, at), and(eq(time, at), lt(sessions.id, id))));
     }
     const rows = this.store.db
       .select()
       .from(sessions)
       .where(and(...filters))
-      .orderBy(desc(sessions.lastActiveAt), desc(sessions.id))
+      .orderBy(desc(time), desc(sessions.id))
       .limit(query.limit + 1)
       .all();
     const pulls = this.pullRequestsOf(rows.map((row) => row.id));
@@ -257,7 +260,7 @@ export class SessionsService {
     return toPage(
       rows.map((row) => this.view(row, pulls.get(row.id), queued.get(row.id) ?? [])),
       query.limit,
-      (row) => `${row.last_active_at}|${row.id}`,
+      (row) => `${archived ? row.archived_at : row.last_active_at}|${row.id}`,
     );
   }
 

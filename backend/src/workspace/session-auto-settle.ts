@@ -63,7 +63,13 @@ export class SessionAutoSettle {
           ? numbers.map(() => null)
           : await Promise.all(numbers.map((number) => this.pulls.finishState(row.repoId as string, number)));
       const done = this.lifecycle.autoSettle(row.id, (now) =>
-        autoSettleDue({ row: now, pulls: states, rules, now: Date.now(), queued: this.queuedCounts([now.id]).get(now.id) ?? 0 }),
+        autoSettleDue({
+          row: now,
+          pulls: states,
+          rules,
+          now: Date.now(),
+          queued: this.queuedCounts([now.id]).get(now.id) ?? 0,
+        }),
       );
       if (done) settled++;
     }

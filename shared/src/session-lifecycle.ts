@@ -193,7 +193,11 @@ function nextOccurrence(wake: Date, now: Date): Date {
 export function resolveSnoozePreset(preset: SnoozePreset, now: Date): SnoozeChoice | null {
   const id = snoozePresetId(preset);
   if (preset.kind === 'after') {
-    return { id, label: durationLabel(preset.minutes), until: new Date(now.getTime() + preset.minutes * 60_000).toISOString() };
+    return {
+      id,
+      label: durationLabel(preset.minutes),
+      until: new Date(now.getTime() + preset.minutes * 60_000).toISOString(),
+    };
   }
   const ahead = daysAhead(preset, now);
   const [hour = 0, minute = 0] = preset.time.split(':').map(Number);

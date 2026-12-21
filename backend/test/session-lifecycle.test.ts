@@ -13,8 +13,8 @@ import {
 } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ConnectorsModule } from '../src/connectors/connectors.module';
 import { SessionsService } from '../src/agent/sessions.service';
+import { ConnectorsModule } from '../src/connectors/connectors.module';
 import { repos, sessionPullRequests, sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
@@ -54,10 +54,7 @@ describe('pin and order', () => {
     expect(pinned.status).toBe(200);
     expect(sectionOf(pinned.body.data)).toBe(SessionSection.Pinned);
     const order = async () =>
-      sortSection(
-        SessionSection.Pinned,
-        await Promise.all([a, b].map((id) => read(daemon, id))),
-      ).map((one) => one.id);
+      sortSection(SessionSection.Pinned, await Promise.all([a, b].map((id) => read(daemon, id)))).map((one) => one.id);
     expect(await order()).toEqual([b, a]);
 
     expect((await api(daemon).post(`/sessions/${b}/order`, { after_id: a })).status).toBe(200);
@@ -78,7 +75,10 @@ describe('pin and order', () => {
         [b, 2],
         [c, 1],
       ] as const) {
-        tx.update(sessions).set({ lastActiveAt: ago(days) }).where(eq(sessions.id, id)).run();
+        tx.update(sessions)
+          .set({ lastActiveAt: ago(days) })
+          .where(eq(sessions.id, id))
+          .run();
       }
     });
     const active = async () =>
@@ -125,29 +125,54 @@ describe('settle', () => {
     const held = gate();
     daemon.sdk.script({ wait: held.promise }, { text: 'Done.' });
     await api(daemon).post(`/sessions/${id}/messages`, { text: 'work' });
-    await until(() => read(daemon, id), (session) => session.state === 'working', 'the run to start');
+    await until(
+      () => read(daemon, id),
+      (session) => session.state === 'working',
+      'the run to start',
+    );
     const busy = await api(daemon).post(`/sessions/${id}/settle`);
     expect(busy.status).toBe(409);
     expect(busy.body.error.message).toMatch(/still running\. Stop it before settling/);
-    expect((await api(daemon).put(`/sessions/${id}/queue`, { text: 'next' })).body.data.queued).toBe(true);
+    expect((await api(daemon).post(`/sessions/${id}/queue`, { text: 'next' })).body.data.queued).toBe(true);
     await api(daemon).post(`/sessions/${id}/stop`);
     held.open();
-    await until(() => read(daemon, id), (session) => session.state === 'idle', 'the run to stop');
+    await until(
+      () => read(daemon, id),
+      (session) => session.state === 'idle',
+      'the run to stop',
+    );
     const queued = await api(daemon).post(`/sessions/${id}/settle`);
     expect(queued.status).toBe(409);
     expect(queued.body.error.message).toMatch(/queued message/);
 
     const asking = daemon.createSession();
     daemon.sdk.script(
-      { tool: 'AskUserQuestion', input: { questions: [{ question: 'Which?', header: 'Pick', multiSelect: false, options: [{ label: 'a', description: 'a' }] }] } },
+      {
+        tool: 'AskUserQuestion',
+        input: {
+          questions: [
+            { question: 'Which?', header: 'Pick', multiSelect: false, options: [{ label: 'a', description: 'a' }] },
+          ],
+        },
+      },
       { text: 'On it.' },
     );
     await api(daemon).post(`/sessions/${asking}/messages`, { text: 'Fix it' });
-    await until(() => read(daemon, asking), (session) => session.state === 'waiting_input', 'the question');
+    await until(
+      () => read(daemon, asking),
+      (session) => session.state === 'waiting_input',
+      'the question',
+    );
     const waiting = await api(daemon).post(`/sessions/${asking}/settle`);
     expect(waiting.status).toBe(409);
     expect(waiting.body.error.message).toMatch(/waiting on an Approval or a question/);
-    await converse(daemon, asking, 'a');
+    const [open] = (await api(daemon).get(`/sessions/${asking}/questions`)).body.data;
+    await api(daemon).delete(`/sessions/${asking}/questions/${open.request_id}`);
+    await until(
+      () => read(daemon, asking),
+      (session) => session.state === 'idle',
+      'the run to end',
+    );
   });
 });
 
@@ -190,20 +215,47 @@ describe('snooze', () => {
     const daemon = await start();
     const id = daemon.createSession();
     const held = gate();
-    const question = { question: 'Which?', header: 'Pick', multiSelect: false, options: [{ label: 'a', description: 'a' }] };
-    daemon.sdk.script({ wait: held.promise }, { tool: 'AskUserQuestion', input: { questions: [question] } }, { text: 'On it.' });
+    const question = {
+      question: 'Which?',
+      header: 'Pick',
+      multiSelect: false,
+      options: [{ label: 'a', description: 'a' }],
+    };
+    daemon.sdk.script(
+      { wait: held.promise },
+      { tool: 'AskUserQuestion', input: { questions: [question] } },
+      { text: 'On it.' },
+    );
     await api(daemon).post(`/sessions/${id}/messages`, { text: 'work' });
-    await until(() => read(daemon, id), (session) => session.state === 'working', 'the run to start');
+    await until(
+      () => read(daemon, id),
+      (session) => session.state === 'working',
+      'the run to start',
+    );
     // A snoozed Session keeps working.
     expect((await api(daemon).post(`/sessions/${id}/snooze`, { until: inHours(5) })).status).toBe(200);
     held.open();
-    const asked = await until(() => read(daemon, id), (session) => session.state === 'waiting_input', 'the question');
+    const asked = await until(
+      () => read(daemon, id),
+      (session) => session.state === 'waiting_input',
+      'the question',
+    );
     expect(asked.snoozed_until).toBeNull();
 
     // Snoozing the question already waiting means later: it stays snoozed.
     const later = (await api(daemon).post(`/sessions/${id}/snooze`, { until: inHours(5) })).body.data;
     expect(sectionOf(later)).toBe(SessionSection.Snoozed);
-    const answered = await converse(daemon, id, 'a');
+    // Answering it in the question panel is the operator back on it: it wakes.
+    const [request] = (await api(daemon).get(`/sessions/${id}/questions`)).body.data;
+    const answer = await api(daemon).post(`/sessions/${id}/questions/${request.request_id}`, {
+      answers: { [request.questions[0].id]: ['a'] },
+    });
+    expect(answer.status).toBe(204);
+    const answered = await until(
+      () => read(daemon, id),
+      (session) => session.state === 'idle',
+      'the run to end',
+    );
     expect(answered.snoozed_until).toBeNull();
   });
 
@@ -213,10 +265,18 @@ describe('snooze', () => {
     const held = gate();
     daemon.sdk.script({ wait: held.promise }, { executionError: 'boom' });
     await api(daemon).post(`/sessions/${id}/messages`, { text: 'work' });
-    await until(() => read(daemon, id), (session) => session.state === 'working', 'the run to start');
+    await until(
+      () => read(daemon, id),
+      (session) => session.state === 'working',
+      'the run to start',
+    );
     await api(daemon).post(`/sessions/${id}/snooze`, { until: inHours(5) });
     held.open();
-    const failed = await until(() => read(daemon, id), (session) => session.state === 'failed', 'the failure');
+    const failed = await until(
+      () => read(daemon, id),
+      (session) => session.state === 'failed',
+      'the failure',
+    );
     expect(failed.snoozed_until).toBeNull();
   });
 });
@@ -259,12 +319,20 @@ describe('archive', () => {
     const held = gate();
     daemon.sdk.script({ wait: held.promise }, { text: 'Done.' });
     await api(daemon).post(`/sessions/${id}/messages`, { text: 'work' });
-    await until(() => read(daemon, id), (session) => session.state === 'working', 'the run to start');
-    await api(daemon).put(`/sessions/${id}/queue`, { text: 'next' });
+    await until(
+      () => read(daemon, id),
+      (session) => session.state === 'working',
+      'the run to start',
+    );
+    await api(daemon).post(`/sessions/${id}/queue`, { text: 'next' });
     expect((await api(daemon).post(`/sessions/${id}/archive`)).status).toBe(200);
     held.open();
-    const stopped = await until(() => read(daemon, id), (session) => session.state !== 'working', 'the stop');
-    expect(stopped).toMatchObject({ queued_message: null });
+    const stopped = await until(
+      () => read(daemon, id),
+      (session) => session.state !== 'working',
+      'the stop',
+    );
+    expect(stopped).toMatchObject({ queued_messages: [] });
     expect(stopped.archived_at).not.toBeNull();
     expect(daemon.sdk.calls).toHaveLength(1);
   });
@@ -287,7 +355,14 @@ async function startWorkspace() {
   const repoId = crypto.randomUUID();
   store.write((tx) => {
     tx.insert(repos)
-      .values({ id: repoId, name: 'orders-api', path: '/tmp/orders-api', host: GitHost.Github, remoteSlug: 'acme/orders-api', defaultBranch: 'main' })
+      .values({
+        id: repoId,
+        name: 'orders-api',
+        path: '/tmp/orders-api',
+        host: GitHost.Github,
+        remoteSlug: 'acme/orders-api',
+        defaultBranch: 'main',
+      })
       .run();
   });
   /** A `repo` Session last active `days` ago, with the pull requests the console opened for it. */
@@ -300,7 +375,13 @@ async function startWorkspace() {
         .run();
       for (const number of pulls) {
         tx.insert(sessionPullRequests)
-          .values({ sessionId: id, number, url: `https://github.com/acme/orders-api/pull/${number}`, branch: 'main', createdAt: ago(days) })
+          .values({
+            sessionId: id,
+            number,
+            url: `https://github.com/acme/orders-api/pull/${number}`,
+            branch: 'main',
+            createdAt: ago(days),
+          })
           .run();
       }
     });
@@ -329,7 +410,12 @@ describe('auto-settle', () => {
     for (const id of [fresh, never, pinned, reopened, queued]) expect((await read(daemon, id)).settled_at).toBeNull();
 
     await api(daemon).patch('/settings', {
-      session_lifecycle: { auto_settle_after_days: 2, auto_settle_on_merge: true, auto_settle_keep_pull_requests: false, snooze_presets: [] },
+      session_lifecycle: {
+        auto_settle_after_days: 2,
+        auto_settle_on_merge: true,
+        auto_settle_keep_pull_requests: false,
+        snooze_presets: [],
+      },
     });
     expect(await settle()).toBe(1);
     expect((await read(daemon, fresh)).settled_by).toBe('inactive');
@@ -363,7 +449,12 @@ describe('auto-settle', () => {
     host.closed = [hostPr(41, { state: PrState.Merged, merged_at: ago(0.5), closed_at: ago(0.5) })];
     host.prs = [hostPr(43)];
     await api(daemon).patch('/settings', {
-      session_lifecycle: { auto_settle_after_days: 7, auto_settle_on_merge: false, auto_settle_keep_pull_requests: true, snooze_presets: [] },
+      session_lifecycle: {
+        auto_settle_after_days: 7,
+        auto_settle_on_merge: false,
+        auto_settle_keep_pull_requests: true,
+        snooze_presets: [],
+      },
     });
     expect(await settle()).toBe(0);
     expect((await read(daemon, merged)).settled_at).toBeNull();
@@ -418,8 +509,18 @@ describe('sections, snooze menu and undo', () => {
   });
 
   it('sorts Snoozed soonest first and Settled newest first (2)', () => {
-    const one = { ...base, id: 'one', snoozed_until: '2026-12-05T00:00:00.000Z', settled_at: '2026-12-01T00:00:00.000Z' };
-    const two = { ...base, id: 'two', snoozed_until: '2026-12-04T00:00:00.000Z', settled_at: '2026-12-02T00:00:00.000Z' };
+    const one = {
+      ...base,
+      id: 'one',
+      snoozed_until: '2026-12-05T00:00:00.000Z',
+      settled_at: '2026-12-01T00:00:00.000Z',
+    };
+    const two = {
+      ...base,
+      id: 'two',
+      snoozed_until: '2026-12-04T00:00:00.000Z',
+      settled_at: '2026-12-02T00:00:00.000Z',
+    };
     expect(sortSection(SessionSection.Snoozed, [one, two]).map((s) => s.id)).toEqual(['two', 'one']);
     expect(sortSection(SessionSection.Settled, [one, two]).map((s) => s.id)).toEqual(['two', 'one']);
   });
@@ -435,11 +536,7 @@ describe('sections, snooze menu and undo', () => {
       ],
       evening,
     );
-    expect(choices.map((choice) => choice.label)).toEqual([
-      'In 1 hour',
-      'Tomorrow at 09:00',
-      'Indefinitely',
-    ]);
+    expect(choices.map((choice) => choice.label)).toEqual(['In 1 hour', 'Tomorrow at 09:00', 'Indefinitely']);
     expect(choices[0]?.until).toBe(new Date(2026, 11, 2, 20, 0).toISOString());
     expect(resolveCustomSnooze({ mode: 'duration', amount: '0', unit: 'hours' }, evening)).toBeNull();
     expect(resolveCustomSnooze({ mode: 'date', date: '2026-12-02', time: '18:00' }, evening)).toBeNull();

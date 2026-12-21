@@ -12,6 +12,7 @@ export const KEYBINDING_COMMANDS = [
   'diff.toggle',
   'session.stop',
   'appearance.cycle',
+  'sessions.undo',
 ] as const;
 export type KeybindingCommand = (typeof KEYBINDING_COMMANDS)[number];
 
@@ -27,6 +28,7 @@ export const KEYBINDING_COMMAND_LABELS: Record<KeybindingCommand, string> = {
   'diff.toggle': 'Toggle diff',
   'session.stop': 'Stop the agent',
   'appearance.cycle': 'Switch light and dark',
+  'sessions.undo': 'Undo the last Session action',
 };
 
 /** The conditions a `when` clause can name. Any other name is false. */
@@ -98,6 +100,8 @@ export const DEFAULT_KEYBINDINGS: readonly KeybindingRule[] = [
     when: 'turnRunning && !terminalFocus && (!editableFocus || (composerFocus && composerEmpty))',
   },
   { key: 'mod+alt+shift+a', command: 'appearance.cycle', when: '!terminalFocus' },
+  // Only while the undo toast shows; a text field keeps its own undo.
+  { key: 'mod+z', command: 'sessions.undo', when: '!editableFocus && !terminalFocus' },
 ];
 
 function normalizeKeyToken(token: string): string {

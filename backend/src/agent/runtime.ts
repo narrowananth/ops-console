@@ -13,9 +13,9 @@ import {
   InteractionMode,
   type Message,
   type Part,
-  type QueuedMessage,
   type QuestionAnswers,
   type QuestionRequest,
+  type QueuedMessage,
   RunOutcome,
   RunPurpose,
   runsOnClaudeCode,
@@ -843,6 +843,10 @@ export class AgentRuntime implements OnModuleDestroy {
       checked[question.id] = (checked[question.id] ?? []).map((value) => setup.keepSecret(sessionId, value));
     }
     open.settle(checked);
+    // The operator is back on it: an answer wakes a snoozed Session, as a new message does.
+    if (this.sessions.get(sessionId).snoozedUntil !== null) {
+      this.sessions.write(sessionId, { snoozedAt: null, snoozedUntil: null });
+    }
   }
 
   /** Ends one Agent question without an answer: the agent is told the operator dismissed it, and carries on. */

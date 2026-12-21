@@ -84,7 +84,8 @@ export class SessionLifecycle {
     } else {
       const others = this.sectionRows(section).filter((one) => one.id !== id);
       const at = to.afterId === null ? -1 : others.findIndex((one) => one.id === to.afterId);
-      if (to.afterId !== null && at === -1) throw new ApiError(404, ErrorCode.NotFound, 'no such Session in its section');
+      if (to.afterId !== null && at === -1)
+        throw new ApiError(404, ErrorCode.NotFound, 'no such Session in its section');
       const key = (one: SessionRow | undefined) =>
         one === undefined ? null : pinned ? (one.pinOrder ?? 0) : (one.activeOrder ?? Date.parse(one.lastActiveAt));
       place = orderBetween(key(others[at]), key(others[at + 1]), pinned ? 1 : -1);
