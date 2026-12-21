@@ -7,6 +7,7 @@ import {
   PauseReason,
 } from '@ops-console/shared';
 import { useState } from 'react';
+import { Dropdown } from '../components/ui/dropdown';
 import { FoldTitle } from '../components/ui/fold';
 import { Segmented } from '../components/ui/segmented';
 import { Toggle } from '../components/ui/toggle';
@@ -90,18 +91,14 @@ function Choice({
     ? options
     : [...options, { value, label: String(value) }];
   return (
-    <select
-      aria-label={label}
-      value={value}
-      onChange={(event) => onChange(Number(event.target.value))}
-      className="rounded-md border border-line bg-surface px-2 py-1 text-xs text-text"
-    >
-      {all.map((option) => (
-        <option key={option.value} value={option.value}>
-          {option.label}
-        </option>
-      ))}
-    </select>
+    <Dropdown
+      label={label}
+      compact
+      className="w-36"
+      value={String(value)}
+      onChange={(picked) => onChange(Number(picked))}
+      options={all.map((option) => ({ value: String(option.value), label: option.label }))}
+    />
   );
 }
 

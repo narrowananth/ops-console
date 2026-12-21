@@ -334,3 +334,57 @@
 .window-bar :is(button, a, input, select, textarea) {
   -webkit-app-region: no-drag;
 }
+
+/* The Slider: a thin track filled with the accent up to `--fill`, and a white knob like the Toggle's. */
+.slider {
+  appearance: none;
+  height: 16px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.slider:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+.slider:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: linear-gradient(to right, var(--color-accent) var(--fill, 0%), var(--color-neutral-300) var(--fill, 0%));
+}
+.slider::-moz-range-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--color-neutral-300);
+}
+.slider::-moz-range-progress {
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--color-accent);
+}
+.slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border: 0;
+  border-radius: 9999px;
+  background: var(--color-white);
+  box-shadow:
+    0 1px 3px rgb(0 0 0 / 0.3),
+    0 0 0 1px var(--color-divider);
+}
+.slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 0;
+  border-radius: 9999px;
+  background: var(--color-white);
+  box-shadow:
+    0 1px 3px rgb(0 0 0 / 0.3),
+    0 0 0 1px var(--color-divider);
+}

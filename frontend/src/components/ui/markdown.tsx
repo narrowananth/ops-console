@@ -1,6 +1,7 @@
 import DOMPurify from 'dompurify';
 import { createElement, Fragment, memo, type ReactNode, useMemo } from 'react';
 import { TextLink } from '../../agents/inline-text';
+import { Checkbox } from './checkbox';
 import { FencedBlock, StillStreaming } from './fenced-block';
 import { MarkdownDetails, MarkdownTable } from './markdown-blocks';
 import { type Block, type HostRefs, type Inline, parseMarkdown, safeHref, safeImageSrc } from './markdown-parse';
@@ -316,11 +317,11 @@ function draw(node: Node, key: number): ReactNode {
     if (task !== 'done' && task !== 'todo') return <li key={key}>{kids()}</li>;
     return (
       <li key={key} className="list-none">
-        <input
-          type="checkbox"
+        <Checkbox
           checked={task === 'done'}
           disabled
-          aria-label={task === 'done' ? 'Done' : 'Not done'}
+          onChange={() => {}}
+          label={task === 'done' ? 'Done' : 'Not done'}
           className="mr-1.5 -ml-5 align-middle"
         />
         {kids()}

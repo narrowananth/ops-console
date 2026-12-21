@@ -1130,6 +1130,11 @@ How large this browser draws the console, as the browser's own zoom would: Small
 (100%). Set in Settings › Appearance, and kept by the browser.
 _Avoid_: zoom, font size
 
+**Dropdown**:
+The console's pick-list: a button showing the current choice that opens a floating list of options, the current one
+tinted and ticked. Every choice from a list uses it; no page shows the OS's own select menu.
+_Avoid_: select, combo box
+
 **Diagnostics**:
 The Settings tab that shows the daemon's own health: its log, Trace spans, Recent failures, CPU and memory, Child
 processes and OTLP export, and Daemon errors: requests that failed, failed runs and failed Scans since the daemon

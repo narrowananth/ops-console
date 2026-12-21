@@ -20,6 +20,7 @@ import { BROWSER_PANEL, BrowserPanel, type OpenRequest } from '../browser/browse
 import { MenuButton, MenuItem } from '../browser/menu-button';
 import { freshServers, serverAddress, sessionPort } from '../browser/servers';
 import { Button } from '../components/ui/button';
+import { Checkbox } from '../components/ui/checkbox';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { Empty } from '../components/ui/empty';
 import { BellIcon, BookIcon, DockWindowIcon, PanelIcon } from '../components/ui/icons';
@@ -1138,13 +1139,7 @@ function DeleteFiles({
       className={`mt-2 flex items-start gap-2 ${restore.ok ? 'cursor-pointer' : 'cursor-not-allowed opacity-70'}`}
       title={restore.ok ? undefined : (restore.why ?? undefined)}
     >
-      <input
-        type="checkbox"
-        checked={restore.ok && checked}
-        disabled={!restore.ok}
-        onChange={(event) => onChange(event.target.checked)}
-        className="mt-0.5"
-      />
+      <Checkbox checked={restore.ok && checked} disabled={!restore.ok} onChange={onChange} className="mt-0.5" />
       <span>
         Revert files too: put back the files the agent edited since, as they were before this prompt.
         {!restore.ok && restore.why && <span className="block text-xs">{restore.why}</span>}

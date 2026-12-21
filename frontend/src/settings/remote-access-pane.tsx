@@ -11,6 +11,7 @@ import qrcode from 'qrcode-generator';
 import { type ReactNode, useEffect, useId, useState } from 'react';
 import { Section } from '../app/page';
 import { Button, Spinner } from '../components/ui/button';
+import { Checkbox } from '../components/ui/checkbox';
 import { Empty } from '../components/ui/empty';
 import { Segmented } from '../components/ui/segmented';
 import { Toggle } from '../components/ui/toggle';
@@ -281,8 +282,7 @@ function PairSection({ machine }: { machine: string }) {
             <legend className="mb-1 p-0 text-xs font-semibold">Scopes</legend>
             {SCOPES.map((one) => (
               <label key={one.scope} className="flex items-start gap-2 text-[13px]">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={one.scope === Scope.Read || scopes.includes(one.scope)}
                   disabled={one.scope === Scope.Read}
                   onChange={() => toggle(one.scope)}

@@ -318,22 +318,20 @@ export function AlertsTable({
         >
           Suspicious
         </button>
-        <label
-          className="flex flex-none cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-card px-2.5 py-1.5 text-xs text-neutral-700 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent"
+        <button
+          type="button"
+          role="switch"
+          aria-checked={showClosed}
+          onClick={() => setShowClosed(!showClosed)}
+          className="flex flex-none cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-card px-2.5 py-1.5 text-xs text-neutral-700 focus-visible:outline-2 focus-visible:outline-accent"
           title="Also show resolved and dismissed Alerts"
         >
-          <input
-            type="checkbox"
-            checked={showClosed}
-            onChange={() => setShowClosed(!showClosed)}
-            className="peer sr-only"
-          />
           <span
             aria-hidden
-            className="relative h-3.25 w-5.5 rounded-full bg-neutral-300 transition-colors peer-checked:bg-accent after:absolute after:top-0.5 after:left-0.5 after:size-2.25 after:rounded-full after:bg-white after:shadow-sm after:transition-transform peer-checked:after:translate-x-2.25"
+            className={`relative h-3.25 w-5.5 rounded-full transition-colors after:absolute after:top-0.5 after:left-0.5 after:size-2.25 after:rounded-full after:bg-white after:shadow-sm after:transition-transform ${showClosed ? 'bg-accent after:translate-x-2.25' : 'bg-neutral-300'}`}
           />
           Closed
-        </label>
+        </button>
         <span
           className="ml-auto font-mono text-xs text-neutral-700"
           title="The range and HTTP status codes the Monitor reads"

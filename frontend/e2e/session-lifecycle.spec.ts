@@ -50,6 +50,46 @@ test('Snooze hides a Session in Snoozed with its wake time; Wake brings it back;
   await expect(rowOf(page, 'Fix the cart')).toBeVisible();
 });
 
+test('Custom… snooze takes a day from the calendar and a time from the hour and minute lists; Escape closes only the list', async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date(2026, 11, 21, 10, 0));
+  const state = await routeInbox(page, [fakeSession({ id: 's1', title: 'Fix the cart' })]);
+  await open(page);
+  await menu(page, 'Fix the cart');
+  await page.getByRole('menuitem', { name: 'Custom…' }).click();
+  const dialog = page.getByRole('alertdialog');
+  const date = dialog.getByRole('button', { name: 'Wake date' });
+  await expect(date).toHaveText('Dec 22, 2026');
+
+  await date.click();
+  await expect(dialog.getByRole('button', { name: 'Sunday, December 20, 2026' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(dialog.getByRole('dialog', { name: 'Wake date' })).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+
+  // The calendar opens on the picked day; the arrow keys move it and Enter picks.
+  await date.click();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await expect(date).toHaveText('Dec 23, 2026');
+
+  await dialog.getByRole('button', { name: 'Pick Wake time' }).click();
+  await dialog.getByRole('listbox', { name: 'Wake time hour' }).getByRole('option', { name: '14' }).click();
+  await dialog.getByRole('listbox', { name: 'Wake time minute' }).getByRole('option', { name: '30' }).click();
+  const time = dialog.getByRole('textbox', { name: 'Wake time' });
+  await expect(time).toHaveValue('14:30');
+  // A typed time that is no time of day goes back.
+  await time.fill('25:00');
+  await time.blur();
+  await expect(time).toHaveValue('14:30');
+
+  await dialog.getByRole('button', { name: 'Snooze', exact: true }).click();
+  await expect
+    .poll(() => state.calls.find((call) => call.path === '/sessions/s1/snooze')?.body)
+    .toEqual({ until: new Date(2026, 11, 23, 14, 30).toISOString() });
+});
+
 test('Settings › Sessions holds the auto-settle rules, the snooze presets, the Working section and Session groups', async ({
   page,
 }) => {

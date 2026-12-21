@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useState } from 'react';
 import { Section } from '../app/page';
+import { Dropdown } from '../components/ui/dropdown';
 import {
   DEFAULT_LOCALE,
   isSupportedLocale,
@@ -17,8 +18,6 @@ import {
 } from '../i18n/settings';
 import { formatShortTimestamp } from '../i18n/time';
 import { useT } from '../i18n/use-t';
-
-const FIELD = 'w-44 rounded-md border border-line bg-surface px-2 py-1 text-xs text-text';
 
 /** Settings › General › Language and time: the interface language and the clock, kept by this browser. */
 export function LanguageSection() {
@@ -51,19 +50,17 @@ export function LanguageSection() {
             resetLabel={t('language.resetLanguage')}
             resetText={t('language.reset')}
           >
-            <select
-              aria-label={t('language.language')}
+            <Dropdown
+              label={t('language.language')}
+              compact
+              className="w-44"
               value={languageValue}
-              onChange={(event) => setLanguage(event.target.value)}
-              className={FIELD}
-            >
-              <option value={SYSTEM_LANGUAGE}>{t('language.systemDefault')}</option>
-              {SUPPORTED_LOCALES.map((locale) => (
-                <option key={locale} value={locale} lang={locale}>
-                  {nativeLanguageName(locale)}
-                </option>
-              ))}
-            </select>
+              onChange={setLanguage}
+              options={[
+                { value: SYSTEM_LANGUAGE, label: t('language.systemDefault') },
+                ...SUPPORTED_LOCALES.map((locale) => ({ value: locale, label: nativeLanguageName(locale) })),
+              ]}
+            />
           </Row>
           <Row
             title={t('language.timeFormat')}
@@ -73,18 +70,14 @@ export function LanguageSection() {
             resetText={t('language.reset')}
             note={t('language.preview', { time: formatShortTimestamp(now, format) })}
           >
-            <select
-              aria-label={t('language.timeFormat')}
+            <Dropdown
+              label={t('language.timeFormat')}
+              compact
+              className="w-44"
               value={format}
-              onChange={(event) => setFormat(timestampFormatSchema.parse(event.target.value))}
-              className={FIELD}
-            >
-              {timestampFormatSchema.options.map((option) => (
-                <option key={option} value={option}>
-                  {formatLabels[option]}
-                </option>
-              ))}
-            </select>
+              onChange={setFormat}
+              options={timestampFormatSchema.options.map((option) => ({ value: option, label: formatLabels[option] }))}
+            />
           </Row>
         </div>
       </Section>

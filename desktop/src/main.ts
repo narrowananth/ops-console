@@ -873,7 +873,7 @@ function buildMenu(): void {
     process.platform,
     {
       openPage: showPage,
-      checkForUpdates: () => void checkByOperator(),
+      checkForUpdates: checkByOperator,
       openExternal: (url) => void shell.openExternal(url),
       showDaemonLog: () => shell.showItemInFolder(LOG_FILE),
       restartDaemon: () => void restartDaemon(),
@@ -985,40 +985,15 @@ function startUpdates(): void {
   powerMonitor.on('resume', () => updates?.wake());
 }
 
-/** Check for Updates…: always checks, and says what it found. */
-async function checkByOperator(): Promise<void> {
+/** Where Check for Updates… shows the check: Settings › About, at the Desktop app's own version. */
+const UPDATES_PAGE = '/settings?tab=about#desktop-app';
+
+/**
+ * Check for Updates…: always checks, and shows what it found in the console's own Settings › About, which follows the
+ * check as it runs and offers Download or Restart.
+ */
+function checkByOperator(): void {
   if (!updates) return;
-  const ask = async (message: string, detail: string, buttons: string[]) => {
-    const options = { message, detail, buttons, defaultId: 0, cancelId: buttons.length - 1 };
-    return (main ? await dialog.showMessageBox(main, options) : await dialog.showMessageBox(options)).response;
-  };
-  const state = await updates.check(true);
-  if (state.blocker !== null) {
-    if ((await ask('Updates unavailable', state.blocker, ['Open Releases', 'OK'])) === 0) {
-      void shell.openExternal(RELEASES_URL);
-    }
-    return;
-  }
-  if (state.status === 'up_to_date') {
-    await ask(
-      "You're up to date!",
-      `Ops Console ${state.version} is the newest version on the ${state.channel} track.`,
-      ['OK'],
-    );
-  } else if (state.status === 'downloaded') {
-    const restart = await ask(
-      `Ops Console ${state.available_version} is ready`,
-      'Ops Console will restart to install it. Any running work in this window is interrupted; the daemon keeps running.',
-      ['Restart', 'Later'],
-    );
-    if (restart === 0) updates.install();
-  } else if (state.status === 'available' || state.status === 'downloading') {
-    await ask(
-      `Ops Console ${state.available_version} is downloading`,
-      'It downloads in the background. Restart from Settings › About or this menu once it is ready.',
-      ['OK'],
-    );
-  } else if (state.error) {
-    await ask('Update check failed', state.error, ['OK']);
-  }
+  showPage(UPDATES_PAGE);
+  void updates.check(true);
 }

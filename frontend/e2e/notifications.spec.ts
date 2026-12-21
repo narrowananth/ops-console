@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
+import { dropdown, pick } from './dropdown';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -82,20 +83,22 @@ test('Session notifications are one mode in Settings › General, and choosing n
   await agents(page);
   await page.goto(`${daemon.url}/settings?tab=notifications#token=${daemon.token}`);
 
-  const section = page.getByRole('region', { name: 'Notifications' });
-  const mode = section.getByLabel('Session notifications');
-  await expect(mode).toHaveValue('off');
-  await expect(mode.locator('option')).toHaveText([
-    'Off',
-    'Notifications only',
-    'Sound only',
-    'Notifications with sound',
+  const section = page.locator('#notifications');
+  const mode = dropdown(section, 'Session notifications');
+  await expect(mode).toHaveText('Off');
+  await mode.click();
+  await expect(section.getByRole('listbox').getByRole('option')).toHaveText([
+    /Off/,
+    /Notifications only/,
+    /Sound only/,
+    /Notifications with sound/,
   ]);
+  await mode.press('Escape');
   await expect(section.getByRole('switch', { name: 'In-app notifications' })).toHaveAttribute('aria-checked', 'false');
   await expect(section).toContainText(
     'A desktop alert when a Connection, Connector or MCP server stops working, and when it recovers.',
   );
-  await mode.selectOption('notifications-and-sound');
+  await pick(mode, 'Notifications with sound');
   await section.getByRole('switch', { name: 'In-app notifications' }).click();
   await section.getByRole('switch', { name: 'Alert when a connection or integration breaks' }).click();
   await expect.poll(() => stored(page, MODE)).toBe('"notifications-and-sound"');
@@ -103,7 +106,7 @@ test('Session notifications are one mode in Settings › General, and choosing n
   await expect.poll(() => stored(page, HEALTH)).toBe('true');
 
   const reader = page.getByRole('region', { name: 'Screen reader' });
-  await expect(reader.getByLabel('Screen reader announcements')).toHaveValue('status');
+  await expect(dropdown(reader, 'Screen reader announcements')).toHaveText('Status only');
   await expect(reader.getByRole('switch', { name: 'Screen reader window title' })).toHaveAttribute(
     'aria-checked',
     'false',
@@ -121,14 +124,14 @@ test('a refused browser says why, offers Sound only, and leaves the mode as it w
   });
   await agents(page);
   await page.goto(`${daemon.url}/settings?tab=notifications#token=${daemon.token}`);
-  const mode = page.getByLabel('Session notifications');
-  await mode.selectOption('notifications');
-  await expect(page.getByRole('region', { name: 'Notifications' })).toContainText(
+  const mode = dropdown(page, 'Session notifications');
+  await pick(mode, 'Notifications only');
+  await expect(page.locator('#notifications')).toContainText(
     'Allow notifications in your browser or system settings, then choose this option again. Sound only is still available.',
   );
-  await expect(mode).toHaveValue('off');
-  await mode.selectOption('sound');
-  await expect(mode).toHaveValue('sound');
+  await expect(mode).toHaveText('Off');
+  await pick(mode, 'Sound only');
+  await expect(mode).toHaveText('Sound only');
 });
 
 test('the Agent runs page has no Alerts card, and its pill reads the status and links to Notifications', async ({
@@ -151,7 +154,7 @@ test('the Agent runs page has no Alerts card, and its pill reads the status and 
 
   await page.getByRole('link', { name: 'Alerts on' }).click();
   await expect(page).toHaveURL(/\/settings\?tab=notifications$/);
-  await expect(page.getByRole('region', { name: 'Notifications' })).toBeInViewport();
+  await expect(page.locator('#notifications')).toBeInViewport();
 });
 
 test('the pill says blocked when the browser refused alerts', async ({ page }) => {
@@ -183,7 +186,7 @@ test('the tabs move with the arrow keys, and an old link to #notifications opens
   const notifications = tab('Notifications');
   await expect(notifications).toHaveAttribute('aria-current', 'page');
   await expect(page).toHaveURL(/tab=notifications#notifications$/);
-  await expect(page.getByRole('region', { name: 'Notifications' })).toBeInViewport();
+  await expect(page.locator('#notifications')).toBeInViewport();
   await notifications.focus();
   await notifications.press('ArrowUp');
   await expect(tab('Keybindings')).toHaveAttribute('aria-current', 'page');
@@ -194,7 +197,7 @@ test('the tabs move with the arrow keys, and an old link to #notifications opens
   await notifications.press('ArrowDown');
   const accounts = tab('Accounts');
   await expect(accounts).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByRole('region', { name: 'Notifications' })).toHaveCount(0);
+  await expect(page.locator('#notifications')).toHaveCount(0);
   await accounts.press('Home');
   await expect(tab('General')).toHaveAttribute('aria-current', 'page');
 });
@@ -256,7 +259,7 @@ test('Alert status says the browser allows alerts, and Send a test alert shows o
   await recordAlerts(page, 'granted');
   await agents(page);
   await page.goto(`${daemon.url}/settings?tab=notifications#token=${daemon.token}`);
-  const section = page.getByRole('region', { name: 'Notifications' });
+  const section = page.locator('#notifications');
   const row = section.getByText('Alert status').locator('..');
   await expect(row).toContainText('Allowed for');
   await expect(row).toContainText('none shows while you are on this page');
@@ -281,8 +284,8 @@ test('an alert left on while the browser blocks alerts says none will show, and 
   await agents(page);
   await page.addInitScript(([key]) => localStorage.setItem(key as string, '"notifications"'), [MODE]);
   await page.goto(`${daemon.url}/settings?tab=notifications#token=${daemon.token}`);
-  const section = page.getByRole('region', { name: 'Notifications' });
-  await expect(section.getByLabel('Session notifications')).toHaveValue('notifications');
+  const section = page.locator('#notifications');
+  await expect(dropdown(section, 'Session notifications')).toHaveText('Notifications only');
   await expect(section.getByText('Alert status').locator('..')).toContainText('Blocked in this browser for');
   await expect(section.getByRole('alert')).toContainText('Notifications are on, but this browser has not allowed them');
   await expect(section.getByRole('alert')).toContainText('Allow notifications for this site in the browser');
@@ -298,7 +301,7 @@ test('before the browser is asked, the status says so, and a test asks once and 
   await recordAlerts(page, 'default', 'granted');
   await agents(page);
   await page.goto(`${daemon.url}/settings?tab=notifications#token=${daemon.token}`);
-  const section = page.getByRole('region', { name: 'Notifications' });
+  const section = page.locator('#notifications');
   await expect(section.getByText('Alert status').locator('..')).toContainText('Not asked yet for');
   await expect(section.getByRole('alert')).toHaveCount(0);
 

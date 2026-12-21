@@ -9,6 +9,7 @@ import {
 import { useState } from 'react';
 import { z } from 'zod';
 import { Button, Spinner } from '../components/ui/button';
+import { Checkbox } from '../components/ui/checkbox';
 import { Dropdown } from '../components/ui/dropdown';
 import { useAwsProfiles, useLogGroups } from '../lib/queries';
 import { ascending } from '../lib/sort';
@@ -275,12 +276,7 @@ function LogGroupsStep({
                 {shown.map((name) => (
                   <li key={name}>
                     <label className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 font-mono text-xs hover:bg-neutral-200">
-                      <input
-                        type="checkbox"
-                        checked={picks.some((pick) => pick.name === name)}
-                        onChange={() => toggle(name)}
-                        className="accent-accent"
-                      />
+                      <Checkbox checked={picks.some((pick) => pick.name === name)} onChange={() => toggle(name)} />
                       {name}
                     </label>
                   </li>

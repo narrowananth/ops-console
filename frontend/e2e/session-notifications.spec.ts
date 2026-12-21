@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test, type WebSocketRoute } from '@playwright/test';
+import { dropdown, pick } from './dropdown';
 import { fakeSession } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
@@ -166,7 +167,7 @@ test('with the page behind, each Session event shows one system notification, an
   });
   await page.goto(`${daemon.url}/settings?tab=notifications#token=${daemon.token}`);
   const ws = await socket();
-  await expect(page.getByLabel('Session notifications')).toHaveValue('notifications');
+  await expect(dropdown(page, 'Session notifications')).toHaveText('Notifications only');
 
   send(ws, 'approval.requested', { approval_id: 'a1', session_id: 's1', kind: 'command', summary: 'rm -rf build' });
   // The same request again, as a reconnect could send it, stays quiet.
@@ -286,7 +287,7 @@ test('sound plays per event: a chime when a turn completes, a repeated note when
   await page.waitForTimeout(100);
   expect(await played(page)).toHaveLength(4);
 
-  await page.getByLabel('Session notifications').selectOption('off');
+  await pick(dropdown(page, 'Session notifications'), 'Off');
   send(ws, 'session.finished', finished('s2', 'm3', 'done'));
   await page.waitForTimeout(700);
   expect(await played(page)).toHaveLength(4);
@@ -352,7 +353,7 @@ test('screen readers hear other Sessions in the background, and the open Session
   await expect(detail).toHaveText('');
 
   await page.goto(`${daemon.url}/settings?tab=notifications`);
-  await page.getByLabel('Screen reader announcements').selectOption('everything');
+  await pick(dropdown(page, 'Screen reader announcements'), 'Everything');
   await page.goto(`${daemon.url}/sessions?session=s1`);
   const next = await socket(2);
   await expect(page.getByRole('main')).toContainText('Tidy the logs');
@@ -401,16 +402,16 @@ test('a browser that used the console keeps its chime and alerts in the mode; a 
       for (const [key, value] of Object.entries(entries)) localStorage.setItem(key, value);
     }, storage);
     await page.goto(`${daemon.url}/settings?tab=notifications#token=${daemon.token}`);
-    const value = await page.getByLabel('Session notifications').inputValue();
+    const value = await dropdown(page, 'Session notifications').textContent();
     await context.close();
     return value;
   };
   // The chime was on unless turned off.
-  expect(await mode({ 'ops-console:workspace.list.folded': '[]' })).toBe('sound');
+  expect(await mode({ 'ops-console:workspace.list.folded': '[]' })).toBe('Sound only');
   expect(await mode({ 'ops-console:notify.sound': 'false', 'ops-console:agent-runs.alert-ends': 'true' })).toBe(
-    'notifications',
+    'Notifications only',
   );
-  expect(await mode({ 'ops-console:agent-runs.alert-needs-you': 'true' })).toBe('notifications-and-sound');
-  expect(await mode({ 'ops-console:notify.sound': 'false' })).toBe('off');
-  expect(await mode({})).toBe('off');
+  expect(await mode({ 'ops-console:agent-runs.alert-needs-you': 'true' })).toBe('Notifications with sound');
+  expect(await mode({ 'ops-console:notify.sound': 'false' })).toBe('Off');
+  expect(await mode({})).toBe('Off');
 });

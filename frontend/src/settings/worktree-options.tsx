@@ -8,6 +8,7 @@ import {
 import { useState } from 'react';
 import { Section } from '../app/page';
 import { Button } from '../components/ui/button';
+import { Dropdown, type DropdownOption } from '../components/ui/dropdown';
 import {
   usePatchRepoSubmodules,
   usePatchWorktreeSubmodules,
@@ -33,7 +34,8 @@ const FROM: Record<SettingTier, string> = {
   [SettingTier.BuiltIn]: 'the default',
 };
 
-const select = 'rounded-md border border-line bg-surface px-2 py-1 text-xs text-text';
+/** Inherit, then each mode. */
+const CHOICES: DropdownOption<WorktreeSubmodules | 'inherit'>[] = [{ value: 'inherit', label: 'Inherit' }, ...MODES];
 
 /**
  * Settings › Worktrees: how new Session worktrees fill submodules, for this machine and for each Repo, with where each
@@ -53,22 +55,15 @@ export function WorktreeOptions() {
         sub={`How a new Session worktree checks out git submodules. A Repo's own choice wins, then this machine's, then the Repo's ${PROJECT_FILE_NAME}, then Recursive.`}
       >
         <RuleRow title="This machine" text={`Inherit leaves it to each Repo's ${PROJECT_FILE_NAME}.`}>
-          <select
-            aria-label="Submodules on this machine"
-            className={select}
+          <Dropdown
+            label="Submodules on this machine"
+            compact
+            className="w-36"
             value={machine.data ?? 'inherit'}
             disabled={machine.isPending || patch.isPending}
-            onChange={(event) =>
-              patch.mutate(event.target.value === 'inherit' ? null : (event.target.value as WorktreeSubmodules))
-            }
-          >
-            <option value="inherit">Inherit</option>
-            {MODES.map((mode) => (
-              <option key={mode.value} value={mode.value}>
-                {mode.label}
-              </option>
-            ))}
-          </select>
+            onChange={(picked) => patch.mutate(picked === 'inherit' ? null : picked)}
+            options={CHOICES}
+          />
         </RuleRow>
         {patch.isError && (
           <p role="alert" className="m-0 px-5 pb-3 text-xs text-warn">
@@ -105,22 +100,15 @@ function RepoSubmodules({ repo, machine }: { repo: Repo; machine: WorktreeSubmod
   return (
     <li aria-label={`Submodules for ${repo.name}`}>
       <RuleRow title={repo.name} text={`${labelOf(resolved.value)}, from ${FROM[resolved.from]}.`}>
-        <select
-          aria-label={`Submodules for ${repo.name}`}
-          className={select}
+        <Dropdown
+          label={`Submodules for ${repo.name}`}
+          compact
+          className="w-36"
           value={repo.worktree_submodules ?? 'inherit'}
           disabled={patch.isPending}
-          onChange={(event) =>
-            patch.mutate({ id: repo.id, value: event.target.value as WorktreeSubmodules | 'inherit' })
-          }
-        >
-          <option value="inherit">Inherit</option>
-          {MODES.map((mode) => (
-            <option key={mode.value} value={mode.value}>
-              {mode.label}
-            </option>
-          ))}
-        </select>
+          onChange={(picked) => patch.mutate({ id: repo.id, value: picked })}
+          options={CHOICES}
+        />
       </RuleRow>
       {patch.isError && (
         <p role="alert" className="m-0 px-5 pb-3 text-xs text-warn">

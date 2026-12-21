@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
+import { dropdown, pick } from './dropdown';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -72,6 +73,6 @@ test('Volume sets how loud the sounds are, is kept in the browser, and is off li
 
   await page.reload();
   await expect(page.getByRole('slider', { name: 'Volume' })).toHaveValue('50');
-  await page.getByLabel('Session notifications').selectOption('off');
+  await pick(dropdown(page, 'Session notifications'), 'Off');
   await expect(page.getByRole('slider', { name: 'Volume' })).toBeDisabled();
 });

@@ -15,7 +15,10 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { MenuButton, MenuItem } from '../browser/menu-button';
 import { Button } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
+import { DatePicker } from '../components/ui/date-picker';
+import { Dropdown, type DropdownOption } from '../components/ui/dropdown';
 import { Segmented } from '../components/ui/segmented';
+import { TimePicker } from '../components/ui/time-picker';
 import { useCommand, useShortcutLabel } from '../keybindings/commands';
 import { COPY_FAILED, copyText } from '../lib/clipboard';
 import { useAgentRuns, useRunControls } from '../lib/queries';
@@ -533,6 +536,14 @@ export function GroupDialog({ sessions, onClose }: { sessions: Session[]; onClos
 }
 
 const pad = (value: number) => String(value).padStart(2, '0');
+const dayOf = (date: Date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+
+/** The units a snooze counts in. */
+export const SNOOZE_UNITS: DropdownOption<'minutes' | 'hours' | 'days'>[] = [
+  { value: 'minutes', label: 'minutes' },
+  { value: 'hours', label: 'hours' },
+  { value: 'days', label: 'days' },
+];
 
 /** Custom…: a date and time, or an amount of minutes, hours or days; Snooze waits for a time in the future. */
 export function CustomSnoozeDialog({
@@ -547,10 +558,11 @@ export function CustomSnoozeDialog({
   const tomorrow = new Date(Date.now() + 86_400_000);
   const [input, setInput] = useState<CustomSnooze>({
     mode: 'date',
-    date: `${tomorrow.getFullYear()}-${pad(tomorrow.getMonth() + 1)}-${pad(tomorrow.getDate())}`,
+    date: dayOf(tomorrow),
     time: '09:00',
   });
-  const first = useRef<HTMLInputElement>(null);
+  const first = useRef<HTMLButtonElement | null>(null);
+  const today = dayOf(new Date());
   const until = resolveCustomSnooze(input, new Date());
   const field =
     'rounded-md border border-divider bg-card px-2 py-1 text-xs text-text outline-none focus:border-accent-400';
@@ -577,7 +589,7 @@ export function CustomSnoozeDialog({
               mode === 'date'
                 ? {
                     mode,
-                    date: `${tomorrow.getFullYear()}-${pad(tomorrow.getMonth() + 1)}-${pad(tomorrow.getDate())}`,
+                    date: dayOf(tomorrow),
                     time: '09:00',
                   }
                 : { mode, amount: '1', unit: 'hours' },
@@ -586,26 +598,24 @@ export function CustomSnoozeDialog({
         />
         {input.mode === 'date' ? (
           <div className="flex gap-2">
-            <input
-              ref={first}
-              type="date"
-              aria-label="Wake date"
+            <DatePicker
+              label="Wake date"
+              className="w-40"
+              buttonRef={first}
+              min={today}
               value={input.date}
-              onChange={(event) => setInput({ ...input, date: event.target.value })}
-              className={field}
+              onChange={(date) => setInput({ ...input, date })}
             />
-            <input
-              type="time"
-              aria-label="Wake time"
+            <TimePicker
+              label="Wake time"
+              className="w-24"
               value={input.time}
-              onChange={(event) => setInput({ ...input, time: event.target.value })}
-              className={field}
+              onChange={(time) => setInput({ ...input, time })}
             />
           </div>
         ) : (
           <div className="flex gap-2">
             <input
-              ref={first}
               type="number"
               min="1"
               aria-label="Amount"
@@ -613,16 +623,14 @@ export function CustomSnoozeDialog({
               onChange={(event) => setInput({ ...input, amount: event.target.value })}
               className={`${field} w-20`}
             />
-            <select
-              aria-label="Unit"
+            <Dropdown
+              label="Unit"
+              compact
+              className="w-28"
               value={input.unit}
-              onChange={(event) => setInput({ ...input, unit: event.target.value as 'minutes' | 'hours' | 'days' })}
-              className={field}
-            >
-              <option value="minutes">minutes</option>
-              <option value="hours">hours</option>
-              <option value="days">days</option>
-            </select>
+              onChange={(unit) => setInput({ ...input, unit })}
+              options={SNOOZE_UNITS}
+            />
           </div>
         )}
         <p className="m-0 text-xs text-neutral-700">
