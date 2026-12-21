@@ -364,25 +364,24 @@ describe('connecting', () => {
       (row) => row.status === 'ok',
       'the sign-in',
     );
-    expect(bare.programs.routes.map((route) => (route.kind === 'release' ? route.release.repo : route.kind))).toEqual([
+    expect(bare.programs.routes.map((route) => (route.kind === 'release' ? route.release.from : route.kind))).toEqual([
       'cli/cli',
       'github/github-mcp-server',
     ]);
   });
 
-  it('says to install Homebrew on Linux when glab needs it and it is missing, and installs nothing', async () => {
+  it("installs glab on Linux from GitLab's own release when Homebrew is missing", async () => {
     const ctx = await start({ os: { platform: 'linux', brew: false } });
     ctx.tools.missing = new Set(['glab']);
     await api(ctx.daemon).post('/connectors/gitlab/connect', {});
-    const row = await until(
-      () => one(ctx, 'gitlab'),
-      (row) => row.status === 'auth',
-      'the refusal',
+    await until(
+      () => ctx.programs.routes,
+      (routes) => routes.length === 1,
+      'the install',
     );
-    expect(row.status_detail).toBe(
-      'glab is not installed. Install Homebrew on Linux from brew.sh first, then Connect again',
-    );
-    expect(ctx.programs.routes).toEqual([]);
+    expect(ctx.programs.routes.map((route) => (route.kind === 'release' ? route.release.from : route.kind))).toEqual([
+      'gitlab.com/gitlab-org/cli',
+    ]);
   });
 
   it('says to install Homebrew when GitHub needs an install and brew is missing', async () => {

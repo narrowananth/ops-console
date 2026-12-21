@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
   type AccessMode,
+  AGENT_NAME,
   agentOf,
   type Effort,
   ErrorCode,
@@ -591,7 +592,11 @@ export class SessionsService {
         );
       }
       if (!harnessesFor(nextAgent).includes(patch.harness)) {
-        throw new ApiError(422, ErrorCode.ValidationFailed, `${patch.harness} cannot run this Session's agent`);
+        throw new ApiError(
+          422,
+          ErrorCode.ValidationFailed,
+          `${AGENT_NAME[patch.harness]} cannot run ${AGENT_NAME[nextAgent]}'s models`,
+        );
       }
     }
     const values = {

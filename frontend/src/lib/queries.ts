@@ -182,6 +182,7 @@ export const queryKeys = {
   connectionTypes: ['connection-types'] as const,
   repos: ['repos'] as const,
   sessions: ['sessions'] as const,
+  sessionGroups: ['session-groups'] as const,
   agentRuns: ['sessions', 'runs'] as const,
   privacyStorage: ['privacy', 'storage'] as const,
   branches: (repoId: string) => ['branches', repoId] as const,
@@ -1054,7 +1055,7 @@ export function useLocalTools() {
     queryKey: queryKeys.localTools,
     queryFn: () => apiGet('/machine/local-tools', localToolListSchema).then((r) => r.data),
     refetchInterval: (query) =>
-      query.state.data?.some((tool) => tool.installing) ? LOCAL_TOOLS_INSTALL_POLL_MS : false,
+      query.state.data?.some((tool) => tool.installing || tool.queued) ? LOCAL_TOOLS_INSTALL_POLL_MS : false,
   });
 }
 
@@ -1074,7 +1075,7 @@ export function patchLocalTool(client: ReturnType<typeof useQueryClient>, tool: 
   );
 }
 
-/** Install: Homebrew installs the tools one at a time in the background; the answer is the list with them marked installing. */
+/** Install: the console installs the tools one at a time in the background; the answer is the list with the first installing and the rest queued. */
 export function useInstallLocalTools() {
   const client = useQueryClient();
   return useMutation({
@@ -1520,7 +1521,7 @@ export function useStartSideChat(parentId: string) {
 export function useCreateAnonymousSession() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (input: { title?: string } = {}) =>
+    mutationFn: (input: { title?: string; group_id?: string } = {}) =>
       apiSend('POST', '/sessions', { kind: 'anonymous', ...input }, z.object({ data: sessionSchema })).then(
         (body) => body.data,
       ),
@@ -1531,8 +1532,13 @@ export function useCreateAnonymousSession() {
 export function useCreateRepoSession() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (input: { repo_id: string; branch: string; from_origin?: boolean; new_branch?: boolean }) =>
-      apiSend('POST', '/sessions', input, z.object({ data: sessionSchema })).then((body) => body.data),
+    mutationFn: (input: {
+      repo_id: string;
+      branch: string;
+      from_origin?: boolean;
+      new_branch?: boolean;
+      group_id?: string;
+    }) => apiSend('POST', '/sessions', input, z.object({ data: sessionSchema })).then((body) => body.data),
     onSuccess: (session) => addSession(client, session),
   });
 }

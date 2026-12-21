@@ -80,7 +80,8 @@ What must not regress
 
 - **Window size and position**: each launch opens the main window at its default size.
 - **Custom frontends**: t3code's View > Use Custom Frontend… is left out. The Desktop app shows the UI the daemon serves.
-- **Tray icon, dock badge and native notifications**: Desktop alerts stay the browser's own notifications, which Electron shows.
+- **Tray icon and native notifications**: Desktop alerts stay the browser's own notifications, which Electron shows. The
+  dock badge is [notifications-by-event](notifications-by-event.md)'s.
 - **Start at login**: the daemon already starts at login through the Service manager. The Desktop app does not.
 - **Paired consoles at launch**: a console paired through a desktop link opens again from the Window menu, not on its own at launch.
 - **Session windows across a reload**: after the Sessions page reloads, it no longer knows a Session window is open and shows the Session too, until the window is closed or opened again.

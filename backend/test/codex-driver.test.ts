@@ -20,7 +20,6 @@ import { runUsage } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { KEYCHAIN, type Keychain } from '../src/keychain/keychain';
 import { type AgentDaemon, api, converse, listen, startAgentDaemon, until } from './agent-fixtures';
-import { FakeClaudeCredentials } from './fakes/claude-credentials';
 import { tempDir } from './helpers';
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fakes', 'codex-app-server.mjs');

@@ -1,12 +1,16 @@
 import { type ComponentType, lazy, type ReactNode, Suspense } from 'react';
 import { Navigate, Route, Routes, useNavigate, useSearchParams } from 'react-router-dom';
-import { useHealthAlerts, useRunAlerts } from '../agent-runs/alerts';
+import { useHealthAlerts } from '../agent-runs/alerts';
 import { Empty } from '../components/ui/empty';
 import { useCommand, useKeybindingDispatch } from '../keybindings/commands';
 import { cycleFocusArea, useRememberAreaFocus } from '../keybindings/focus-areas';
 import { useBackgroundLease } from '../lib/background-lease';
 import { useLiveEvents } from '../lib/live';
 import { useCreateAnonymousSession, usePrefetchPullRequests } from '../lib/queries';
+import { BackgroundSessionAnnouncer } from '../notifications/background-announcer';
+import { useSessionNotifications } from '../notifications/coordinator';
+import { NotificationToasts } from '../notifications/toasts';
+import { useWindowTitle } from '../notifications/window-title';
 import { DeviceRequests, usePairingAlerts } from '../remote/device-approval';
 import { OldAccountsAddress, OldAgentRunsAddress } from '../settings/old-addresses';
 import { sessionPath } from '../workspace/links';
@@ -59,7 +63,8 @@ export function Shell() {
   useBackgroundLease();
   usePrefetchPullRequests();
   useKeepAddress();
-  useRunAlerts();
+  useSessionNotifications();
+  useWindowTitle();
   useHealthAlerts();
   usePairingAlerts();
   useKeybindingDispatch();
@@ -90,6 +95,8 @@ export function Shell() {
       <UpdateNotice />
       <RecentSessionSwitcher />
       <DeviceRequests />
+      <NotificationToasts />
+      <BackgroundSessionAnnouncer />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <KeychainWaitBanner />
         <AdminAccessBanner />

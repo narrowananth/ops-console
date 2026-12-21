@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
+import { fakeSession, type SessionChange } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -20,51 +21,20 @@ const REPO = {
   session_count: 1,
 };
 
-const session = (fields: object) => ({
-  id: 's1',
-  kind: 'repo',
-  title: 'Fix the checkout 500s',
-  model: 'gpt-6.3-astra',
-  effort: 'medium',
-  access_mode: 'full',
-  interaction_mode: 'default',
-  agent: 'codex',
-  harness: 'codex',
-  harnesses: ['claude', 'codex'],
-  supports: { edit: true, warm: false, steer: 'native', plan: true },
-  account_id: null,
-  repo_id: 'r1',
-  branch: 'main',
-  pr_number: null,
-  pr_action: null,
-  extra_repo_ids: [],
-  pull_request: null,
-  pull_requests: [],
-  alert_id: null,
-  state: 'idle',
-  last_message_preview: null,
-  last_error: null,
-  created_at: NOW,
-  last_active_at: NOW,
-  queued_messages: [],
-  pinned_at: null,
-  pin_order: null,
-  active_order: null,
-  settled_at: null,
-  settled_by: null,
-  reopened_at: null,
-  snoozed_at: null,
-  snoozed_until: null,
-  archived_at: null,
-  auto_settle: true,
-  spawned_by: null,
-  spawned: [],
-  subagents: [],
-  ...fields,
-});
+const session = (fields: SessionChange) =>
+  fakeSession({
+    title: 'Fix the checkout 500s',
+    model: 'gpt-6.3-astra',
+    access_mode: 'full',
+    agent: 'codex',
+    harness: 'codex',
+    harnesses: ['claude', 'codex'],
+    supports: { edit: true, warm: false, steer: 'native', plan: true, goals: 'controls', compact: true },
+    ...fields,
+  });
 
 /** The Session page with `fields` over a Codex Session; returns the PATCH bodies sent. */
-async function open(page: Page, fields: object = {}) {
+async function open(page: Page, fields: SessionChange = {}) {
   const patched: unknown[] = [];
   await page.route('**/api/repos', (route) => route.fulfill({ json: { data: [REPO], meta: { next_cursor: null } } }));
   await page.route(/\/api\/sessions(\?.*)?$/, (route) => route.fulfill({ json: { data: [session(fields)] } }));
@@ -98,11 +68,8 @@ test('Runs on waits for the run to end before the program changes', async ({ pag
 
 test('Handoff size saves a whole number of tokens from 1,024 to 64,000', async ({ page }) => {
   const patched: unknown[] = [];
-  await page.route(/\/api\/settings$/, async (route) => {
-    if (route.request().method() === 'PATCH') {
-      patched.push(route.request().postDataJSON());
-      return route.fulfill({ json: { data: { ...(await (await route.fetch()).json()).data, handoff_tokens: 8192 } } });
-    }
+  await page.route(/\/api\/settings$/, (route) => {
+    if (route.request().method() === 'PATCH') patched.push(route.request().postDataJSON());
     return route.continue();
   });
   await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
@@ -114,4 +81,9 @@ test('Handoff size saves a whole number of tokens from 1,024 to 64,000', async (
   await size.fill('8192');
   await size.blur();
   await expect.poll(() => patched).toEqual([{ handoff_tokens: 8192 }]);
+  // The daemon is shared by every spec: the size goes back to its default.
+  await page.request.patch(`${daemon.url}/api/settings`, {
+    headers: { authorization: `Bearer ${daemon.token}` },
+    data: { handoff_tokens: 16_000 },
+  });
 });
