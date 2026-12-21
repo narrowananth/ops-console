@@ -99,6 +99,13 @@ export class TurnCheckpoints {
     };
   }
 
+  /** The commit of the Session's checkpoint `ordinal`, with the folder it was taken in; 404 when it has none. */
+  commitOf(sessionId: string, ordinal: number): { dir: string; sha: string } {
+    const row = this.rows(sessionId).find((one) => one.ordinal === ordinal);
+    if (!row?.commitSha) throw new ApiError(404, ErrorCode.NotFound, 'no such checkpoint');
+    return { dir: this.folderOf(this.sessions.get(sessionId)), sha: row.commitSha };
+  }
+
   async diff(sessionId: string, ordinal: number): Promise<CheckpointDiff> {
     const session = this.sessions.get(sessionId);
     const rows = this.rows(sessionId);

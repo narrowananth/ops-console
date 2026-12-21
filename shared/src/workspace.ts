@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AccessMode, Effort, modelIdSchema, PrAction, SessionKind, sessionSchema } from './agents';
+import { editorIdSchema } from './editors';
 import { GitHost } from './repos';
 import { Trigger } from './triggers';
 
@@ -357,6 +358,11 @@ export const openFolderSchema = z.strictObject({
   target: z.enum(FolderTarget),
   path: z.string().trim().min(1).max(4096).optional(),
   repo_id: z.string().optional(),
+  /** The editor to open it in (`GET /editors`); left out, the first one found. Ignored for the file manager. */
+  editor: editorIdSchema.optional(),
+  /** Where the editor puts the cursor in `path`, 1-based. */
+  line: z.number().int().min(1).optional(),
+  column: z.number().int().min(1).optional(),
 });
 
 export const checkoutSchema = z.object({ branch: z.string().trim().min(1), create: z.boolean().default(false) });
@@ -587,3 +593,33 @@ export type MessageMatch = z.infer<typeof messageMatchSchema>;
 export const messageSearchSchema = z.object({ matches: z.array(messageMatchSchema) });
 
 export type MessageSearch = z.infer<typeof messageSearchSchema>;
+
+/**
+ * `GET /sessions/:id/file`: one file of the Session's folder, or of an Opened Repo's, for the File tab and the Diff
+ * panel's hidden lines. The diff source fields name the version: the working tree by default, a commit's, or a turn's.
+ */
+export const sessionFileQuerySchema = z.object({
+  path: z.string().trim().min(1).max(4096),
+  repo_id: z.string().optional(),
+  source: z.enum(DiffSource).default(DiffSource.Uncommitted),
+  commit: z
+    .string()
+    .regex(/^[0-9a-f]{7,64}$/i)
+    .optional(),
+  turn: z.coerce.number().int().min(1).optional(),
+});
+export type SessionFileQuery = z.infer<typeof sessionFileQuerySchema>;
+
+/** A file read past this many bytes is cut, and says so. */
+export const SESSION_FILE_LIMIT = 1024 * 1024;
+
+export const sessionFileSchema = z.object({
+  /** Relative to the folder. */
+  path: z.string(),
+  /** Null for a file that is not there at that version, or one that is binary. */
+  text: z.string().nullable(),
+  binary: z.boolean(),
+  /** Longer than `SESSION_FILE_LIMIT`: `text` holds its start. */
+  truncated: z.boolean(),
+});
+export type SessionFile = z.infer<typeof sessionFileSchema>;

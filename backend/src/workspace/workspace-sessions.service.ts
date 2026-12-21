@@ -35,7 +35,7 @@ import { GIT, Git, GitFailed } from '../repos/git';
 import { ProjectFileService } from '../repos/project-file.service';
 import { cleanupOf, ReposService } from '../repos/repos.service';
 import { TextGenerationService } from '../text-generation/text-generation.service';
-import { FOLDER_OPENER, type FolderOpener } from './folder-opener';
+import { FOLDER_OPENER, type FolderOpener, type OpenAt } from './folder-opener';
 
 type RepoRow = typeof repos.$inferSelect;
 
@@ -604,7 +604,7 @@ export class WorkspaceSessionsService {
   }
 
   /** Opens the Session's worktree in the operator's editor or file manager. */
-  async openFolder(sessionId: string, target: FolderTarget): Promise<void> {
+  async openFolder(sessionId: string, target: FolderTarget, at: OpenAt = {}): Promise<void> {
     const dir = this.worktreeDir(sessionId);
     const session = this.sessions.get(sessionId);
     const where = (await isWorktree(dir))
@@ -613,7 +613,7 @@ export class WorkspaceSessionsService {
         ? this.folder(session.repoId)
         : null;
     if (where === null) throw new ApiError(409, ErrorCode.InvalidState, 'The Session has no folder yet');
-    await this.opener(where, target).catch(() => {
+    await this.opener(where, target, undefined, at).catch(() => {
       throw new ApiError(502, ErrorCode.UpstreamFailed, 'Could not open the folder on this machine');
     });
   }

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ConnectorId, FolderTarget, HealthStatus } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
@@ -9,6 +9,7 @@ import { connectors } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { ReposModule } from '../src/repos/repos.module';
+import type { OpenAt } from '../src/workspace/folder-opener';
 import { WorkspaceModule } from '../src/workspace/workspace.module';
 import { type AgentDaemon, api, startAgentDaemon, until } from './agent-fixtures';
 import { FakeConnectorTools } from './fakes/connector-tools';
@@ -39,10 +40,18 @@ async function makeRepo(): Promise<string> {
   return dir;
 }
 
-type Ctx = { daemon: AgentDaemon; http: ReturnType<typeof api>; dir: string; repoId: string; opened: string[][] };
+type Ctx = {
+  daemon: AgentDaemon;
+  http: ReturnType<typeof api>;
+  dir: string;
+  repoId: string;
+  opened: string[][];
+  positions: OpenAt[];
+};
 
 async function start(): Promise<Ctx> {
   const opened: string[][] = [];
+  const positions: OpenAt[] = [];
   const daemon = await startAgentDaemon({
     fixtureKinds: false,
     modules: [
@@ -51,8 +60,9 @@ async function start(): Promise<Ctx> {
       ReposModule.forRoot(),
       WorkspaceModule.forRoot({
         hosts: new FakeGitHost(),
-        opener: async (dir, target, file) => {
+        opener: async (dir, target, file, at) => {
           opened.push([dir, target, ...(file ? [file] : [])]);
+          positions.push(at ?? {});
         },
       }),
     ],
@@ -67,7 +77,7 @@ async function start(): Promise<Ctx> {
   const http = api(daemon);
   const dir = await makeRepo();
   const repoId = (await http.post('/repos', { path: dir })).body.data.id;
-  return { daemon, http, dir, repoId, opened };
+  return { daemon, http, dir, repoId, opened, positions };
 }
 
 const worktree = (ctx: Ctx, id: string) => path.join(ctx.daemon.dataDir, 'session-worktrees', id);
@@ -283,5 +293,53 @@ describe('Diff panel sources', () => {
     expect(ctx.opened.at(-1)).toEqual([worktree(ctx, id), 'editor', path.join(worktree(ctx, id), 'src/a.ts')]);
     const out = await ctx.http.post(`/sessions/${id}/open-folder`, { target: FolderTarget.Editor, path: '../x' });
     expect(out.status).toBe(400);
+  });
+
+  it('opens a file in the picked editor at a line and column, and the folder in it', async () => {
+    const ctx = await start();
+    const id = (await ctx.http.post('/sessions', { repo_id: ctx.repoId, branch: 'main' })).body.data.id as string;
+    const open = (body: Record<string, unknown>) => ctx.http.post(`/sessions/${id}/open-folder`, body);
+    expect((await open({ target: 'editor', path: 'a.txt', editor: 'zed', line: 12, column: 3 })).status).toBe(204);
+    expect(ctx.opened.at(-1)).toEqual([worktree(ctx, id), 'editor', path.join(worktree(ctx, id), 'a.txt')]);
+    expect(ctx.positions.at(-1)).toEqual({ editor: 'zed', line: 12, column: 3 });
+    expect((await open({ target: 'editor', editor: 'cursor' })).status).toBe(204);
+    expect(ctx.positions.at(-1)).toMatchObject({ editor: 'cursor' });
+    expect((await open({ target: 'editor', editor: 'notepad' })).status).toBe(400);
+    expect((await open({ target: 'editor', path: 'a.txt', line: 0 })).status).toBe(400);
+  });
+
+  it('reads a file of the folder: the working tree, a turn, a commit; refuses a path outside it', async () => {
+    const ctx = await start();
+    const id = (await ctx.http.post('/sessions', { repo_id: ctx.repoId, branch: 'main' })).body.data.id as string;
+    await turn(ctx, id, 'first', { 'a.txt': 'one\nturn one\n' });
+    await turn(ctx, id, 'second', { 'a.txt': 'one\nturn two\n' });
+    await until(
+      () => checkpoints(ctx, id),
+      (body) => body.data.length === 3,
+      'three checkpoints',
+    );
+    const read = (query: string) => ctx.http.get(`/sessions/${id}/file?${query}`);
+
+    const now = await read('path=a.txt');
+    expect(now.status).toBe(200);
+    expect(now.body.data).toEqual({ path: 'a.txt', text: 'one\nturn two\n', binary: false, truncated: false });
+    expect((await read('path=a.txt&source=turn&turn=1')).body.data.text).toBe('one\nturn one\n');
+    expect((await read('path=a.txt&source=turn&turn=9')).status).toBe(404);
+
+    const head = git(worktree(ctx, id), 'rev-parse', 'HEAD').trim();
+    expect((await read(`path=a.txt&source=commit&commit=${head}`)).body.data.text).toBe('one\n');
+    expect((await read(`path=gone.txt&source=commit&commit=${head}`)).body.data.text).toBeNull();
+
+    expect((await read('path=gone.txt')).body.data).toEqual({
+      path: 'gone.txt',
+      text: null,
+      binary: false,
+      truncated: false,
+    });
+    await writeFile(path.join(worktree(ctx, id), 'bin.dat'), Buffer.from([1, 0, 2]));
+    expect((await read('path=bin.dat')).body.data).toMatchObject({ text: null, binary: true });
+    expect((await read('path=../x.txt')).status).toBe(400);
+    await symlink(ctx.dir, path.join(worktree(ctx, id), 'out'));
+    expect((await read('path=out/a.txt')).status).toBe(400);
   });
 });
