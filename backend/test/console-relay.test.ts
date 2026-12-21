@@ -2,6 +2,7 @@ import { chmod, mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promi
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
+import { Agent } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AccountsService } from '../src/accounts/accounts.service';
 import { ConsoleRelay } from '../src/accounts/console-relay';
@@ -852,5 +853,119 @@ describe('when the relay cannot use an account', () => {
       )(async () => null)
       .catch(() => null);
     expect(credentials.folders.at(-1)).toBe(relay.home);
+  });
+});
+
+/** A Custom endpoint: it keeps each request it gets and answers 200 with a short stream. */
+async function endpointStub(): Promise<{ url: string; seen: { path: string; headers: IncomingHttpHeaders }[] }> {
+  const seen: { path: string; headers: IncomingHttpHeaders }[] = [];
+  const server = createServer((request, response) => {
+    request.resume();
+    request.on('end', () => {
+      seen.push({ path: request.url ?? '', headers: request.headers });
+      response.writeHead(200, { 'content-type': 'text/event-stream' });
+      response.end('event: message_stop\ndata: {"type":"message_stop","from":"endpoint"}\n\n');
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  running.push({
+    stop: () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
+  });
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, seen };
+}
+
+describe('Custom endpoints through the Console relay', () => {
+  it("sends a Claude run on an endpoint account to that endpoint with its key, and no other run's request", async () => {
+    const ctx = await start();
+    const stub = await endpointStub();
+    const added = await api(ctx.daemon).post('/agent-accounts');
+    const id = added.body.data.account.id as string;
+    const put = await api(ctx.daemon).put(`/agent-accounts/${id}/endpoint`, {
+      base_url: `${stub.url}/`,
+      auth: 'x-api-key',
+      api_key: 'sk-gateway-secret',
+    });
+    expect(put.status).toBe(200);
+    expect(put.body.data).toMatchObject({
+      signed_in: true,
+      plan: 'Custom endpoint',
+      settings: { endpoint: { base_url: stub.url, auth: 'x-api-key', has_key: true } },
+    });
+    expect(JSON.stringify((await api(ctx.daemon).get('/agent-accounts')).body)).not.toContain('sk-gateway-secret');
+
+    const pinned = await ctx.relay.envFor('session-endpoint', { agent: Agent.Claude, accountId: id });
+    const answer = await ask(pinned);
+    expect(answer.status).toBe(200);
+    expect(await answer.text()).toContain('"from":"endpoint"');
+    expect(stub.seen).toHaveLength(1);
+    expect(stub.seen[0]?.path).toBe('/v1/messages?beta=true');
+    expect(stub.seen[0]?.headers['x-api-key']).toBe('sk-gateway-secret');
+    expect(stub.seen[0]?.headers.authorization).toBeUndefined();
+    // A key bound to the endpoint account takes no Codex call.
+    expect((await ask(pinned, '/openai/v1/responses')).status).toBe(404);
+
+    // A run on the other accounts never lands on the endpoint account.
+    await api(ctx.daemon).post(`/agent-accounts/${id}/activate`);
+    const other = await ctx.relay.envFor('session-other');
+    expect((await ask(other)).status).toBe(200);
+    expect(stub.seen).toHaveLength(1);
+    expect(ctx.upstream.seen.at(-1)?.headers.authorization).toMatch(/^Bearer tok-/);
+
+    const dropped = await api(ctx.daemon).delete(`/agent-accounts/${id}/endpoint`);
+    expect(dropped.body.data.settings.endpoint).toBeNull();
+    expect((await ask(pinned)).status).toBe(401);
+  });
+
+  it("sends a Codex run's Responses calls on an endpoint account to that endpoint, with its key as a bearer", async () => {
+    const ctx = await start();
+    const stub = await endpointStub();
+    const added = await api(ctx.daemon).post('/agent-accounts', { agent: 'codex' });
+    const id = added.body.data.account.id as string;
+    await api(ctx.daemon).put(`/agent-accounts/${id}/endpoint`, {
+      base_url: `${stub.url}/v1`,
+      auth: 'bearer',
+      api_key: 'sk-openai-secret',
+    });
+    const relayed = await ctx.relay.openAiFor('session-codex', id);
+    expect(relayed?.baseUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/openai\/v1$/);
+    const answer = await fetch(`${relayed?.baseUrl}/responses`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${relayed?.key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'gpt-5', input: 'hi', stream: true }),
+    });
+    expect(answer.status).toBe(200);
+    expect(stub.seen[0]?.path).toBe('/v1/responses');
+    expect(stub.seen[0]?.headers.authorization).toBe('Bearer sk-openai-secret');
+    // Its key takes no Claude Code call.
+    expect(
+      (await ask({ ANTHROPIC_BASE_URL: relayed?.baseUrl.replace('/openai/v1', '') ?? '' }, undefined, relayed?.key))
+        .status,
+    ).toBe(404);
+    ctx.relay.end('session-codex');
+    const ended = await fetch(`${relayed?.baseUrl}/responses`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${relayed?.key}` },
+      body: '{}',
+    });
+    expect(ended.status).toBe(401);
+  });
+
+  it('refuses an endpoint for an agent with no API to stand in for, and a key only goes to the base it was saved for', async () => {
+    const ctx = await start();
+    const gemini = (await api(ctx.daemon).post('/agent-accounts', { agent: 'gemini' })).body.data.account.id;
+    const refused = await api(ctx.daemon).put(`/agent-accounts/${gemini}/endpoint`, {
+      base_url: 'https://example.com',
+    });
+    expect([refused.status, refused.body.error.code]).toEqual([422, 'validation_failed']);
+
+    const stub = await endpointStub();
+    const id = (await api(ctx.daemon).post('/agent-accounts')).body.data.account.id;
+    await api(ctx.daemon).put(`/agent-accounts/${id}/endpoint`, { base_url: stub.url, api_key: 'sk-one' });
+    const moved = await api(ctx.daemon).put(`/agent-accounts/${id}/endpoint`, { base_url: `${stub.url}/other` });
+    expect(moved.body.data.settings.endpoint).toMatchObject({ base_url: `${stub.url}/other`, has_key: false });
   });
 });

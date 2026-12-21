@@ -1160,6 +1160,8 @@ export const accountEndpointPutSchema = z.object({
   api_key: z.string().trim().min(1).max(4096).optional(),
 });
 
+export type AccountEndpointPut = z.infer<typeof accountEndpointPutSchema>;
+
 /**
  * The prefix the console puts before an agent's model ids, which the agent itself does not take. A Custom model is
  * typed without it.

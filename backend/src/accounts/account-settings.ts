@@ -3,6 +3,7 @@ import { access, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  type AccountEndpointPut,
   type AccountSettings,
   AGENT_MODELS,
   AGENT_NAME,
@@ -10,11 +11,14 @@ import {
   agentOf,
   Effort,
   EMPTY_ACCOUNT_SETTINGS,
+  ENDPOINT_AGENTS,
+  EndpointAuth,
   ErrorCode,
   MODEL_PREFIX,
   modelIdSchema,
   PROGRAM_AGENTS,
   runsOnClaudeCode,
+  tokenizeCliArgs,
 } from '@ops-console/shared';
 import { and, asc, eq, max } from 'drizzle-orm';
 import { z } from 'zod';
@@ -27,6 +31,53 @@ import type { AccountRow } from './accounts.service';
 
 /** Where a secret variable's value is kept. */
 const secretKey = (accountId: string, name: string) => `account-variable:${accountId}:${name}`;
+/** Where an account's Custom endpoint key is kept (ADR 0004). */
+export const endpointKey = (accountId: string) => `account-endpoint:${accountId}`;
+
+/** A Custom endpoint as the relay sends to it: the base, how it takes its key, and the key read now. */
+export type ResolvedEndpoint = { baseUrl: string; auth: EndpointAuth; key: string | null };
+
+/**
+ * Launch arguments the console passes itself, by agent: one typed again would fight the run's own. Claude Code's
+ * permission, settings, model and session flags; Codex's config and sandbox flags; Cursor's model and output flags.
+ */
+const CONSOLE_FLAGS: Partial<Record<Agent, string[]>> = {
+  [Agent.Claude]: [
+    'model',
+    'permission-mode',
+    'dangerously-skip-permissions',
+    'allowedTools',
+    'allowed-tools',
+    'disallowedTools',
+    'disallowed-tools',
+    'mcp-config',
+    'strict-mcp-config',
+    'settings',
+    'setting-sources',
+    'resume',
+    'continue',
+    'session-id',
+    'output-format',
+    'input-format',
+    'print',
+    'system-prompt',
+    'append-system-prompt',
+    'add-dir',
+    'plugin-dir',
+  ],
+  [Agent.Codex]: ['config', 'c', 'cd', 'sandbox', 'ask-for-approval', 'model', 'm', 'profile', 'p'],
+  [Agent.Cursor]: ['model', 'output-format', 'print', 'p', 'resume', 'force', 'api-key'],
+};
+
+/** The first flag in `tokens` the console sets itself for `agent`'s runs, as typed; null with none. */
+export function launchArgsTaken(agent: Agent, tokens: readonly string[]): string | null {
+  const taken = CONSOLE_FLAGS[runsOnClaudeCode(agent) ? Agent.Claude : agent] ?? [];
+  for (const token of tokens) {
+    const name = token.replace(/^-+/, '').split('=')[0] ?? '';
+    if (token.startsWith('-') && taken.includes(name)) return token.split('=')[0] ?? token;
+  }
+  return null;
+}
 
 /** Names the console sets for every agent's processes. */
 const RESERVED_ALL = ['HOME', 'PATH'];
@@ -98,19 +149,27 @@ export class AccountSettingsStore {
       }
       return one;
     };
-    const rows = this.store.db
-      .select({
-        id: claudeAccounts.id,
-        agent: claudeAccounts.agent,
-        program: claudeAccounts.program,
-        timeout: claudeAccounts.checkTimeoutS,
-      })
-      .from(claudeAccounts)
-      .all();
+    const rows = this.store.db.select().from(claudeAccounts).all();
     const agents = new Map(rows.map((row) => [row.id, row.agent]));
     for (const row of rows) {
-      if (row.program === null && row.timeout === null) continue;
-      Object.assign(of(row.id), { program: row.program, check_timeout_s: row.timeout });
+      const endpoint =
+        row.endpointBaseUrl === null
+          ? null
+          : {
+              base_url: row.endpointBaseUrl,
+              auth: row.endpointAuth ?? EndpointAuth.ApiKey,
+              has_key: row.endpointHasKey,
+            };
+      const own = {
+        display_name: row.displayName,
+        accent_color: row.accentColor,
+        program: row.program,
+        launch_args: row.launchArgs,
+        endpoint,
+        check_timeout_s: row.checkTimeoutS,
+      };
+      if (Object.values(own).every((value) => value === null)) continue;
+      Object.assign(of(row.id), own);
     }
     for (const row of this.store.db.select().from(accountVariables).orderBy(asc(accountVariables.position)).all()) {
       of(row.accountId).variables.push({ name: row.name, secret: row.secret, value: row.secret ? null : row.value });
@@ -143,6 +202,86 @@ export class AccountSettingsStore {
     this.store.write((tx) => {
       tx.update(claudeAccounts).set({ program }).where(eq(claudeAccounts.id, account.id)).run();
     });
+  }
+
+  /** The account's Display name and Accent colour: how it shows, nothing it runs with. */
+  setIdentity(account: AccountRow, change: { displayName?: string | null; accentColor?: string | null }): void {
+    this.store.write((tx) => {
+      tx.update(claudeAccounts)
+        .set({
+          ...(change.displayName !== undefined ? { displayName: change.displayName } : {}),
+          ...(change.accentColor !== undefined ? { accentColor: change.accentColor?.toLowerCase() ?? null } : {}),
+        })
+        .where(eq(claudeAccounts.id, account.id))
+        .run();
+    });
+  }
+
+  /**
+   * The account's Launch arguments, as typed. Arguments the console passes itself for the agent are refused, since they
+   * would fight the run's own (t3code drops them for Claude; here the operator hears why at save).
+   */
+  setLaunchArgs(account: AccountRow, args: string | null): void {
+    if (args !== null) {
+      const taken = launchArgsTaken(account.agent, tokenizeCliArgs(args));
+      if (taken !== null) {
+        throw new ApiError(
+          422,
+          ErrorCode.ValidationFailed,
+          `${taken} is set by the console for ${AGENT_NAME[account.agent]}: leave it out of Launch arguments`,
+        );
+      }
+    }
+    this.store.write((tx) => {
+      tx.update(claudeAccounts).set({ launchArgs: args }).where(eq(claudeAccounts.id, account.id)).run();
+    });
+  }
+
+  /**
+   * Sets the account's Custom endpoint: the API its runs reach through the Console relay. A key typed now goes to the
+   * Keychain; with none typed, a key saved for the same base stays, and one saved for another base is deleted, as a
+   * key only goes to the endpoint it was saved for.
+   */
+  async putEndpoint(account: AccountRow, input: AccountEndpointPut): Promise<void> {
+    if (!ENDPOINT_AGENTS.includes(account.agent)) {
+      throw new ApiError(
+        422,
+        ErrorCode.ValidationFailed,
+        `${AGENT_NAME[account.agent]} takes no Custom endpoint: its provider has no API the relay can send it to`,
+      );
+    }
+    const base = input.base_url.replace(/\/+$/, '');
+    let hasKey = account.endpointHasKey && account.endpointBaseUrl === base;
+    if (input.api_key !== undefined) {
+      await this.keychain.set(endpointKey(account.id), input.api_key);
+      hasKey = true;
+    } else if (account.endpointHasKey && !hasKey) {
+      await this.keychain.delete(endpointKey(account.id)).catch(() => {});
+    }
+    this.store.write((tx) => {
+      tx.update(claudeAccounts)
+        .set({ endpointBaseUrl: base, endpointAuth: input.auth, endpointHasKey: hasKey })
+        .where(eq(claudeAccounts.id, account.id))
+        .run();
+    });
+  }
+
+  /** Clears the account's Custom endpoint and deletes its key. */
+  async dropEndpoint(account: AccountRow): Promise<void> {
+    if (account.endpointHasKey) await this.keychain.delete(endpointKey(account.id)).catch(() => {});
+    this.store.write((tx) => {
+      tx.update(claudeAccounts)
+        .set({ endpointBaseUrl: null, endpointAuth: null, endpointHasKey: false })
+        .where(eq(claudeAccounts.id, account.id))
+        .run();
+    });
+  }
+
+  /** The account's Custom endpoint with its key read from the Keychain now; null without one. */
+  async endpointFor(account: AccountRow): Promise<ResolvedEndpoint | null> {
+    if (account.endpointBaseUrl === null) return null;
+    const key = account.endpointHasKey ? await this.keychain.get(endpointKey(account.id)) : null;
+    return { baseUrl: account.endpointBaseUrl, auth: account.endpointAuth ?? EndpointAuth.ApiKey, key };
   }
 
   setCheckTimeout(account: AccountRow, seconds: number | null): void {
@@ -261,8 +400,9 @@ export class AccountSettingsStore {
     return account.checkTimeoutS === null ? fallbackMs : account.checkTimeoutS * 1000;
   }
 
-  /** The account's secret values leave the Keychain; its rows go with the account's own. */
+  /** The account's secret values and endpoint key leave the Keychain; its rows go with the account's own. */
   async drop(accountId: string): Promise<void> {
+    await this.keychain.delete(endpointKey(accountId)).catch(() => {});
     const secrets = this.store.db
       .select({ name: accountVariables.name })
       .from(accountVariables)

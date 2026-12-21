@@ -13,6 +13,7 @@ import {
   type Part,
   partSchema,
   RunPurpose,
+  tokenizeCliArgs,
 } from '@ops-console/shared';
 import { asc, eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -210,7 +211,7 @@ export class CursorDriver implements AgentDriver {
     const servers = await this.mcpServers(run, bridge?.key ?? null, logSource);
     const server = StdioRpc.spawn(
       cli.command,
-      [...cli.args, 'acp'],
+      [...cli.args, ...tokenizeCliArgs(account.launchArgs), 'acp'],
       cursorEnv(account.configDir, await this.accounts.envFor(account)),
       "Cursor's ACP server",
       true,

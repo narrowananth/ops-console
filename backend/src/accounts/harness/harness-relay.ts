@@ -1,11 +1,25 @@
 import { once } from 'node:events';
 import type { ServerResponse } from 'node:http';
 import { AGENT_MODELS, AGENT_NAME, type Agent } from '@ops-console/shared';
+import type { AccountSettingsStore } from '../account-settings';
 import type { AccountRow, AccountsService } from '../accounts.service';
 import type { AgentSignIns } from '../sign-in/agent-sign-ins';
 import { ClientSecretMissingError, type ProviderTokens } from '../sign-in/provider-sign-in';
 import { type AnthropicEvent, collectMessage, frame, isRecord, markedThinking, parseJson } from './anthropic';
 import type { HarnessRoutes } from './harness-routes';
+
+/** An endpoint's key as the route reads a sign-in: an API key that does not end. */
+function endpointTokens(key: string, account: AccountRow): ProviderTokens {
+  return {
+    access_token: key,
+    refresh_token: null,
+    expires_at: null,
+    email: account.email ?? account.label,
+    plan: null,
+    account_id: null,
+    extra: {},
+  };
+}
 
 /** A live relay key: its run's Session and agent, the account the run was started on, and what each account served. */
 export type RelayKey = { sessionId: string; agent: Agent; accountId: string | null; served: Map<string, number> };
@@ -30,6 +44,7 @@ export class HarnessRelay {
     private readonly accounts: AccountsService,
     private readonly signIns: AgentSignIns,
     private readonly routes: HarnessRoutes,
+    private readonly settings: AccountSettingsStore,
     private readonly hooks: RelayHooks,
   ) {}
 
@@ -70,21 +85,27 @@ export class HarnessRelay {
         return deny(response, 401, 'authentication_error', `no ${name} account is signed in and enabled`);
       }
       tried.add(account.id);
+      // An account on a Custom endpoint sends to that address, with the endpoint's key, else with its own sign-in's.
+      const endpoint = await this.settings.endpointFor(account);
+      const accountRoute = endpoint === null ? route : (this.routes.atEndpoint(agent, endpoint.baseUrl) ?? route);
       // A sign-in that cannot be renewed says why, such as a Google client secret this machine does not hold yet.
       let unread = `its ${name} sign-in could not be read from the Keychain`;
-      const tokens: ProviderTokens | null = await this.signIns.fresh(agent, account.id).catch((error: unknown) => {
-        if (error instanceof ClientSecretMissingError) unread = error.message;
-        return null;
-      });
+      const tokens: ProviderTokens | null =
+        endpoint?.key != null
+          ? endpointTokens(endpoint.key, account)
+          : await this.signIns.fresh(agent, account.id).catch((error: unknown) => {
+              if (error instanceof ClientSecretMissingError) unread = error.message;
+              return null;
+            });
       if (tokens === null) {
         this.hooks.skip(account, unread);
         continue;
       }
-      let answer = await route.messages(request, tokens, signal);
-      if (!answer.ok && answer.failure.kind === 'refused' && answer.failure.stale) {
+      let answer = await accountRoute.messages(request, tokens, signal);
+      if (!answer.ok && answer.failure.kind === 'refused' && answer.failure.stale && endpoint === null) {
         // A token Google no longer takes is refreshed once; refused again, the account is skipped.
         const renewed = await this.signIns.fresh(agent, account.id, true).catch(() => null);
-        if (renewed !== null) answer = await route.messages(request, renewed, signal);
+        if (renewed !== null) answer = await accountRoute.messages(request, renewed, signal);
       }
       if (!answer.ok) {
         const { failure } = answer;
