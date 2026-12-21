@@ -32,14 +32,48 @@ export type SessionKindHandler = {
   connectionsNote?: () => string | null;
 };
 
-/** Each kind's spec registers its handler; a kind with none cannot run. */
+/**
+ * Each kind's spec registers its handler; a kind with none cannot run. A side chat works in its Session's folder, so its
+ * folder, preparation, refresh and after-run read that Session's row, and deleting it takes nothing of the folder away
+ * (docs/specs/side-chats.md).
+ */
 export class SessionKinds {
   private readonly handlers = new Map<SessionKind, SessionKindHandler>();
   private readonly retries = new Map<SessionKind, (session: SessionRow) => Promise<void>>();
+  private rowOf: (id: string) => SessionRow | null = () => null;
+
+  /** How a side chat's Session is read; set once by the Sessions service. */
+  useOwners(rowOf: (id: string) => SessionRow | null): void {
+    this.rowOf = rowOf;
+  }
+
+  /** The Session whose folder `session` works in: itself, or for a side chat the Session it asks beside. */
+  owner(session: SessionRow): SessionRow {
+    let row = session;
+    for (let depth = 0; row.sideChatOf !== null && depth < 16; depth++) {
+      const parent = this.rowOf(row.sideChatOf);
+      if (parent === null) break;
+      row = parent;
+    }
+    return row;
+  }
 
   register(kind: SessionKind, handler: SessionKindHandler): void {
     if (this.handlers.has(kind)) throw new Error(`session kind ${kind} is registered twice`);
-    this.handlers.set(kind, handler);
+    const { workingDir, prepare, refresh, afterRun, removed } = handler;
+    this.handlers.set(kind, {
+      ...handler,
+      workingDir: (session) => workingDir(this.owner(session)),
+      ...(prepare ? { prepare: (session) => prepare(this.owner(session)) } : {}),
+      ...(refresh ? { refresh: (session) => refresh(this.owner(session)) } : {}),
+      ...(afterRun ? { afterRun: (session, run) => afterRun(this.owner(session), run) } : {}),
+      ...(removed
+        ? {
+            removed: (session, options) =>
+              session.sideChatOf === null ? removed(session, options) : Promise.resolve(),
+          }
+        : {}),
+    });
   }
 
   get(kind: SessionKind): SessionKindHandler | undefined {

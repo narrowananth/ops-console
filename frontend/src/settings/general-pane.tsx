@@ -25,6 +25,7 @@ import { CHIME_KEY, chimeSchema, DEFAULT_VOLUME, playChime, unlockChime, VOLUME_
 import { useFollowUpBehavior } from '../lib/follow-up';
 import { useAgentSettings, usePatchSettings, useStartAtLogin } from '../lib/queries';
 import { useStored } from '../lib/remember';
+import { SideChatOpenIn, useSideChatOpenIn } from '../workspace/side-chats';
 import { MaintenanceSection } from './maintenance-section';
 
 /** The sections a link may name after `#`: the page scrolls to it once drawn. */
@@ -139,9 +140,21 @@ const FOLLOW_UPS: { value: FollowUpBehavior; label: string; title: string }[] = 
   },
 ];
 
-/** What Enter does in the composer while the agent works. This browser keeps the choice; Steer until one is made. */
+const SIDE_CHAT_PLACES: { value: SideChatOpenIn; label: string; title: string }[] = [
+  {
+    value: SideChatOpenIn.Panel,
+    label: 'Right panel',
+    title: 'A side chat opens as a tab beside its Session, which stays in view. Cmd or Ctrl click opens the main view.',
+  },
+  { value: SideChatOpenIn.Main, label: 'Main view', title: 'A side chat opens in place of its Session.' },
+];
+
+/**
+ * What Enter does in the composer while the agent works, and where side chats open. This browser keeps both choices.
+ */
 function ChatSection() {
   const [followUp, setFollowUp] = useFollowUpBehavior();
+  const [sideChatsIn, setSideChatsIn] = useSideChatOpenIn();
   return (
     <div id="chat" className="mb-8 scroll-mt-6">
       <Section title="Chat" sub="How the composer sends while the agent works.">
@@ -155,6 +168,18 @@ function ChatSection() {
             value={followUp}
             onChange={setFollowUp}
             options={FOLLOW_UPS}
+          />
+        </NotifyRow>
+        <NotifyRow
+          title="Open side chats in"
+          text="Side chats ask a side question with the Session's context while it keeps working."
+        >
+          <Segmented
+            label="Open side chats in"
+            hideLabel
+            value={sideChatsIn}
+            onChange={setSideChatsIn}
+            options={SIDE_CHAT_PLACES}
           />
         </NotifyRow>
       </Section>

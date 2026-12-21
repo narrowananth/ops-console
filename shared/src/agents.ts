@@ -525,6 +525,26 @@ export enum FollowUpBehavior {
   Queue = 'queue',
 }
 
+/** A side chat as its Session lists it under Side chats. */
+export const sideChatSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  state: z.enum(SessionState),
+  /** It has had a message; an unused side chat is deleted when its tab closes. */
+  used: z.boolean(),
+});
+
+export type SideChat = z.infer<typeof sideChatSchema>;
+
+/** `POST /sessions/:id/side-chats`: a side chat, sending `text` when given. */
+export const createSideChatSchema = z.object({ text: z.string().trim().min(1).optional() }).strict();
+
+/** `/side <question>` or `/btw <question>`: the question, or null for any other message; `''` for a bare command. */
+export function sideChatCommand(text: string): string | null {
+  const match = /^\s*\/(?:side|btw)(?:\s+([\s\S]*))?$/.exec(text);
+  return match === null ? null : (match[1] ?? '').trim();
+}
+
 export const sessionSchema = z.object({
   id: z.string(),
   kind: z.enum(SessionKind),
@@ -601,6 +621,10 @@ export const sessionSchema = z.object({
   group_id: z.string().nullable().default(null),
   /** Its place in the group, lowest first. */
   group_order: z.number().nullable().default(null),
+  /** A side chat's Session, its Context from; null for any other Session (docs/specs/side-chats.md). */
+  side_chat_of: z.object({ id: z.string(), title: z.string() }).nullable().default(null),
+  /** The Session's side chats, oldest first. `used` once one has had a message. */
+  side_chats: z.array(sideChatSchema).default([]),
 });
 
 export type Session = z.infer<typeof sessionSchema>;
