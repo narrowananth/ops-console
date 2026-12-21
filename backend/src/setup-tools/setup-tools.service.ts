@@ -27,6 +27,43 @@ type Pending = { sessionId: string; label: string; resolve(placeholder: string):
 const where = (config: Record<string, unknown>) =>
   `${String(config.host ?? '')}${config.port ? `:${String(config.port)}` : ''}${config.database ? `/${String(config.database)}` : ''}`;
 
+/**
+ * The config keys that say which database a Connection reaches: host, port and database, and the fields that stand in
+ * for them in some types. The user, the schema and the options do not.
+ */
+const PLACE_KEYS = [
+  'host',
+  'port',
+  'http_port',
+  'database',
+  'db_index',
+  'path',
+  'url',
+  'database_url',
+  'database_id',
+  'project_id',
+  'account_id',
+  'account',
+  'instance',
+  'cluster',
+  'catalog',
+  'bucket',
+  'endpoint',
+  'bootstrap_servers',
+] as const;
+
+/** A database name, a port or an index alone does not place a database: MongoDB keeps its host in the secret. */
+const ANCHOR_KEYS = PLACE_KEYS.filter((key) => !['port', 'http_port', 'database', 'db_index'].includes(key));
+
+const placeOf = (config: Record<string, unknown>) => PLACE_KEYS.map((key) => String(config[key] ?? ''));
+
+/** The same database: the same type and the same place, where the new settings name a host or what stands for one. */
+function sameDatabase(saved: Connection, type: string, config: Record<string, unknown>): boolean {
+  if (saved.type !== type || ANCHOR_KEYS.every((key) => config[key] === undefined)) return false;
+  const [was, now] = [placeOf(saved.config), placeOf(config)];
+  return was.every((value, index) => value === now[index]);
+}
+
 /** How long `connect_connector` waits for a sign-in to print its code or page. */
 const PROMPT_WAIT_MS = 10_000;
 
@@ -175,27 +212,46 @@ export class SetupToolsService implements SetupTools {
         return this.connections.test(call.input.type, call.input.config, this.resolve(sessionId, call.input.secret));
       case 'save_connection': {
         const { check = true, ...input } = call.input;
-        if ((await this.connections.list()).data.some((connection) => connection.name === input.name)) {
+        const saved = (await this.connections.list()).data;
+        // The database is a Connection already: the save changes that one, as update_connection would.
+        const same = saved.find((connection) => sameDatabase(connection, input.type, input.config));
+        if (same) {
+          const secret = this.resolve(sessionId, input.secret);
+          const patch: UpdateConnection = {
+            config: input.config,
+            ...(input.access === undefined ? {} : { access: input.access }),
+            ...(secret === null ? {} : { secret }),
+          };
+          const changed = await this.change(same, patch, check);
+          return changed.stored
+            ? {
+                saved: true,
+                updated: same.name,
+                ...(changed.check ? { check: changed.check } : {}),
+                connection: brief(changed.result),
+              }
+            : { saved: false, check: changed.check, note: `Nothing was stored: ${same.name} keeps its old settings.` };
+        }
+        if (saved.some((connection) => connection.name === input.name)) {
           throw new ApiError(
             409,
             ErrorCode.Duplicate,
-            `${input.name} is already a Connection: change it with update_connection, or save under another name`,
+            `${input.name} is already a Connection to another database: change it with update_connection, or save under another name`,
           );
         }
         const body = { ...input, secret: this.resolve(sessionId, input.secret) ?? undefined };
         // A type with no MCP server yet (kafka) has nothing to check with: it is stored unchecked.
-        const saved = await checked(
+        const created = await checked(
           check && hasServer(body.type),
           () => this.connections.test(body.type, body.config, body.secret ?? null),
           () => this.connections.create(body),
         );
-        return saved.stored
-          ? { saved: true, ...(saved.check ? { check: saved.check } : {}), connection: brief(saved.result) }
-          : { saved: false, check: saved.check, note: 'Nothing was stored.' };
+        return created.stored
+          ? { saved: true, ...(created.check ? { check: created.check } : {}), connection: brief(created.result) }
+          : { saved: false, check: created.check, note: 'Nothing was stored.' };
       }
       case 'update_connection': {
         const { name, rename, config, access, check = true } = call.input;
-        const { id, type } = this.connections.named(name);
         const secret = this.resolve(sessionId, call.input.secret);
         const patch: UpdateConnection = {
           ...(rename === undefined ? {} : { name: rename }),
@@ -203,13 +259,7 @@ export class SetupToolsService implements SetupTools {
           ...(access === undefined ? {} : { access }),
           ...(secret === null ? {} : { secret }),
         };
-        // Only a new config or secret can stop it answering: a rename or an Access Level is stored at once.
-        const reaches = config !== undefined || secret !== null;
-        const changed = await checked(
-          check && reaches && hasServer(type),
-          () => this.connections.testChange(id, patch),
-          () => this.connections.update(id, patch),
-        );
+        const changed = await this.change(this.connections.named(name), patch, check);
         return changed.stored
           ? { updated: true, ...(changed.check ? { check: changed.check } : {}), connection: brief(changed.result) }
           : { updated: false, check: changed.check, note: `${name} keeps its old settings.` };
@@ -258,6 +308,17 @@ export class SetupToolsService implements SetupTools {
         return { added: body.name };
       }
     }
+  }
+
+  /** Changes a Connection, checking first when `check` is on and the change could stop it answering. */
+  private change(connection: Connection, patch: UpdateConnection, check: boolean) {
+    // Only a new config or secret can stop it answering: a rename or an Access Level is stored at once.
+    const reaches = patch.config !== undefined || patch.secret !== undefined;
+    return checked(
+      check && reaches && hasServer(connection.type),
+      () => this.connections.testChange(connection.id, patch),
+      () => this.connections.update(connection.id, patch),
+    );
   }
 
   /** The masked fields a Session's agent waits on. */

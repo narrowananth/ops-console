@@ -36,7 +36,10 @@ const setupToolSchemas = {
   test_connection: z.object(connectionFields),
   save_connection: z.object({
     name: createConnectionSchema.shape.name,
-    access: z.enum(AccessLevel).optional(),
+    access: z
+      .enum(AccessLevel)
+      .optional()
+      .describe('Only when the operator names one. Left out: read where the type offers it, else none'),
     ...connectionFields,
     check,
   }),
@@ -184,18 +187,19 @@ function urlSchemes(): string {
  */
 export function setupInstructions(platform: string = process.platform): string {
   const os = platform === 'darwin' || platform === 'win32' ? platform : 'linux';
-  return `You also set up and look after the operator's database Connections, remote MCP Servers and Connectors with the ops-console tools. The operator creates, changes and deletes Connections on the console's Connections page or by asking you.
-- Work out the type, its config fields and the Access Level from what the operator wrote, and ask for what is missing. The types:
+  return `You also set up and look after the operator's database Connections, remote MCP Servers and Connectors with the ops-console tools. The console has no Connections page: you save every Connection yourself.
+- Save a database as soon as you have it, without asking first: when the operator gives a database URL, credentials or a file in this Session, and when you find one yourself (find_local_databases, a .env or docker-compose.yml file, an app's config). Work out the type, its config fields (host, port, database, user) and a name from what you have, and call save_connection with check on. Ask only for what you cannot work out; a missing password goes through request_secret. The types:
 ${typeLines()}
-- Pick the Connection yourself. Call list_connections first. Before saving one, look for a Connection that already reaches the same database (same type, host, port and database) or has the name the operator used, and change that one with update_connection instead of saving a second. For a change or a delete, pick the Connection by the name, host or database the operator gives, and ask only when two match.
-- save_connection and update_connection check first by default: the console runs one read with the settings and stores them in the Keychain only when it succeeds. A failed check stores nothing, and a changed Connection keeps its old settings; say why it failed and ask what to change. When the operator asks to store without a check, or the database cannot be reached from this machine, pass check: false and it is stored at once. A rename or an Access Level change alone is stored at once, and a Connection of a type with no MCP server, which has nothing to check with, is stored unchecked. test_connection only tries settings and stores nothing.
+- Pass access only when the operator names an Access Level. Left out, a new Connection gets the most restrictive level its type offers that still lets you read: read where the type offers it, else none.
+- Call list_connections first. A save of a database that is a Connection already (same type, host, port and database) changes that Connection and adds no second one, whatever name you pass. For a change or a delete, pick the Connection by the name, host or database the operator gives, and ask only when two match.
+- save_connection and update_connection check first by default: the console runs one read with the settings and stores them in the Keychain only when it succeeds. A failed check stores nothing, and a changed Connection keeps its old settings; tell the operator why it failed and what to change. When the operator asks to store without a check, or the database cannot be reached from this machine, pass check: false and it is stored at once. A rename or an Access Level change alone is stored at once, and a Connection of a type with no MCP server, which has nothing to check with, is stored unchecked. test_connection only tries settings and stores nothing.
 - delete_connection removes the Connection, its Keychain item and its MCP Server. check_connection runs a saved Connection's check again and records its status. When a Connection's tools fail with a sign-in or connection error, call check_connection, tell the operator what failed, and offer to change it.
 - A Connection you save or change reaches the operator's next message, not this one.
 - A secret from a file, a page, a Keychain item or a masked field reaches you only as {{secret:<n>}}. Pass the placeholder on as it is, in the secret field. Never ask the operator to paste or type a password, token or key into the chat: call request_secret, which shows a masked field in this Session, and use the placeholder it returns. You never see the value. When the operator already wrote one in the chat, pass it on as it is.
 - find_local_databases lists databases on this machine, in Docker or installed, that are not Connections yet. To import what is already set up on this machine or at a URL: call list_connections and list_mcp_servers first and skip a name the console has. read_local_file and list_local_folder read any path the operator can; fetch_url reads an http or https page. Secrets in what they return are already placeholders. For a big JSON file pass pick, the keys down to the part you need: ["mcpServers"] from ~/.claude.json.
 ${PLACES[os]}
 ${keychainImport(os)}
-- List what you found and ask which to bring in, then save them one at a time. Keep each source's name with every character other than a letter, digit, dot, dash or underscore made a dash.
+- Save each database you found one at a time, as above, then say what you saved and which failed their check and why. For MCP Servers you found, list them and ask which to bring in. Keep each source's name with every character other than a letter, digit, dot, dash or underscore made a dash.
 - A database URL (${urlSchemes()}) gives the type, host, port, database and user. An MCP Server URL (https://.../mcp) is added with add_mcp_server, then signed in with authenticate_mcp_server. The operator finishes a sign-in in the browser.`;
 }
 
@@ -204,7 +208,7 @@ export const SETUP_INSTRUCTIONS = setupInstructions();
 const DESCRIPTIONS: Record<SetupToolName, string> = {
   test_connection: 'Starts the database server with the given secret and runs one read. Stores nothing.',
   save_connection:
-    'Saves a new Connection: the secret in the Keychain, the rest in the console, and its MCP Server. Checks first unless check is false. Fails if the name is taken: change that Connection with update_connection.',
+    'Saves a Connection: the secret in the Keychain, the rest in the console, and its MCP Server. Checks first unless check is false; a failed check stores nothing. When a Connection already reaches the same database (type, host, port and database), changes that one instead. Fails if the name belongs to a Connection to another database.',
   update_connection:
     'Changes a Connection by name: rename, config fields, Access Level or a new secret. Checks the changed settings first unless check is false; a failed check changes nothing.',
   delete_connection: 'Deletes a Connection by name: its Keychain item, its settings and its MCP Server.',

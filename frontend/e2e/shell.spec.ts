@@ -51,8 +51,9 @@ test('the sidebar holds every page, Connections among them, and Setup is no page
   await nav.getByRole('link', { name: 'Integrations' }).click();
   await expect(page.getByRole('heading', { name: 'Integrations', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: /Setup agent/ })).toHaveCount(0);
-  await nav.getByRole('link', { name: 'Connections' }).click();
-  await expect(page.getByRole('heading', { name: 'Connections', exact: true })).toBeVisible();
+  // No Connections page: the agent saves them in a Session, and the old address opens Sessions.
+  await page.goto(`${daemon.url}/connections`);
+  await expect(page).toHaveURL(/\/sessions$/);
   // An address no page has goes back to the last page.
   await page.goto(`${daemon.url}/setup`);
   await expect(page).toHaveURL(/\/sessions$/);

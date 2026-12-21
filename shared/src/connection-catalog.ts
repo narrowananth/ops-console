@@ -1,8 +1,8 @@
 import { z } from 'zod';
 
 /**
- * The Connection type catalog: every Connection type the console knows, one entry each. The Connections page, the Setup
- * tools, the local database scan and the daemon's launch all read it. A new engine is one entry here and one Recipe in
+ * The Connection type catalog: every Connection type the console knows, one entry each. The Setup tools, the REST
+ * routes, the local database scan and the daemon's launch all read it. A new engine is one entry here and one Recipe in
  * the daemon (`backend/src/connections/launch.ts`).
  */
 
@@ -12,7 +12,7 @@ export enum AccessLevel {
   Write = 'write',
 }
 
-/** The group a Connection type sits in on the New Connection picker. */
+/** The group a Connection type sits in, such as Relational or Analytics. */
 export enum ConnectionCategory {
   Relational = 'relational',
   Files = 'files',
@@ -31,7 +31,7 @@ export const CATEGORY_LABELS: Record<ConnectionCategory, string> = {
   [ConnectionCategory.Other]: 'Other',
 };
 
-/** One field of a type's config on the form: `list` is comma separated text that saves as an array. */
+/** One field of a type's config: `list` is comma separated text that saves as an array. */
 export type ConfigField = { key: string; label: string; kind: 'text' | 'number' | 'list'; placeholder?: string };
 
 /** What a type's secret holds, and whether a Connection of the type needs one; `none` when it takes no secret. */
@@ -73,7 +73,7 @@ export type CatalogEntry<Id extends string = string> = {
   description: string;
   /** The brand mark's slug in the browser's icon set. */
   icon: string;
-  /** The config fields, as the form shows them and in that order. */
+  /** The config fields, in the order the agent's instructions list them. */
   fields: ConfigField[];
   /** What a saved config must be. */
   config: z.ZodType<Record<string, unknown>>;

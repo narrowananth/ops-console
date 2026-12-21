@@ -1,8 +1,9 @@
 # Enterprise SQL databases
 
 **Status:** shipped
-**Design:** none in `design/`. The engines appear on the New Connection picker from
-[connection-type-catalog](connection-type-catalog.md), which follows TablePro's picker.
+**Design:** none in `design/`. The engines are entries in the
+[connection-type-catalog](connection-type-catalog.md); the agent saves them in a Session
+([sessions-set-up-connections](sessions-set-up-connections.md)).
 
 ## Problem
 
@@ -51,7 +52,7 @@ database feature, so the target is that list, with each engine's Access Levels s
 
 ### Import from URL
 
-8. These URLs fill the form, a missing port taking the usual one: `oracle://user:pw@host/SERVICE`,
+8. The catalog reads these URLs, a missing port taking the usual one: `oracle://user:pw@host/SERVICE`,
    `kingbase://` and `kingbasees://`, `dm://` and `dameng://` (the path is the schema), `hana://` and `saphana://` (the
    path is the schema), `teradata://` and `teradatasql://` (the path is the database).
 
@@ -61,7 +62,7 @@ database feature, so the target is that list, with each engine's Access Levels s
    (`kingbase` images, `kingbase`, 54321), DM8 (`dameng` or `dm8` images, `dmserver`, 5236) and SAP HANA (`hana`
    images, `hdbindexserver`, 39041, 39017 or 39015). Teradata has no public image or local server.
 
-### Connections page
+### Brand marks
 
 10. SAP HANA takes SAP's mark and Teradata its own from Simple Icons; Oracle, DM8 and KingbaseES have none there and
     show the MCP mark.
@@ -103,8 +104,7 @@ No new routes. `type` on the Connections routes and `id` on the connection-types
 
 ## UI
 
-- **New Connection picker**: Oracle, SAP HANA, DM8 and KingbaseES in Relational, Teradata in Analytics.
-- **Connection form**: SAP HANA and Teradata show read disabled with the reason.
+None. The agent saves these types in a Session.
 
 ## Rejected
 
@@ -125,4 +125,3 @@ No new routes. `type` on the Connections routes and `id` on the connection-types
 
 - **Catalog and Recipes** (unit, backend): 1 to 8.
 - **Scan** (backend, fake host): 9.
-- **Connections page and picker** (browser, routes mocked): 1, 8.

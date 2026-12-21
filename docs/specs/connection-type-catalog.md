@@ -1,9 +1,8 @@
 # Connection type catalog
 
 **Status:** shipped
-**Design:** none in `design/`. The Connections page and the New Connection picker follow TablePro's connection picker
-(a category list, a search box and a grid of database types, with drivers installed on demand).
-[sessions-set-up-connections](sessions-set-up-connections.md) covers the agent's side and points here for the page.
+**Design:** none in `design/`. The console has no Connections page: the agent saves Connections in a Session
+([sessions-set-up-connections](sessions-set-up-connections.md)).
 
 ## Problem
 
@@ -13,11 +12,6 @@ config schema, a launch recipe, the agent's instructions, the local database sca
 roadmap adds about fifty engines in later pull requests (MySQL, SQL Server, Snowflake, DynamoDB and the rest of
 TablePro's list). Each would touch every one of those places, and missing one breaks the type in a way no test sees.
 
-The operator also has no screen for Connections. The agent sets them up in a Session, which costs a turn for every
-small change and shows no list of what is there. TablePro, which the operator uses beside the console, opens a picker
-of every engine by category, installs a driver the first time it is picked, and fills the form from a pasted connection
-URL.
-
 ## Behavior
 
 ### The catalog
@@ -26,7 +20,7 @@ URL.
    icon, config fields with their schema, Secret kind, the server package it launches with (or none), the Access
    Levels it allows, the URL schemes it reads, and the signs that find it on this Mac. The backend's Recipe for the
    type (its MCP Server's command line, env vars and ping read) sits beside it. Adding an engine is one catalog entry and
-   one Recipe; no route, tool, page, scan or label changes.
+   one Recipe; no route, tool, scan or label changes.
 2. The six types behave as before: the same config fields and validation, the same MCP Server command lines and env
    vars at each Access Level, the same ping reads, the same secret rules (postgres, mongodb and firebase need one), the
    same Firebase key check, the same default Access Level (read where the type has a read-only server, else none).
@@ -65,25 +59,11 @@ URL.
 
 ### Import from URL
 
-13. A connection URL fills the form: `postgres://` and `postgresql://` give host, port, database, user and the
+13. The catalog reads a connection URL: `postgres://` and `postgresql://` give host, port, database, user and the
     password; `mongodb://` and `mongodb+srv://` keep the whole URL as the secret and the path as the database; `redis://`
     and `rediss://` give host, port, the database index and the password; `clickhouse://` gives host, HTTP port,
     database, user and password; `kafka://` gives the bootstrap servers. A missing port takes the type's usual one.
 14. A scheme no catalog entry reads, such as `oracle://`, says so and fills nothing. Text that is not a URL says that.
-
-### The Connections page
-
-15. The sidebar's Set up group has Connections. `/connections` lists every Connection with its icon, name, type,
-    address, Access Level and status, failing ones with the reason, and offers Check, Edit and Delete for each.
-16. New Connection opens the picker: a Category list with counts (All first), a search over name, description and
-    Category, and a grid of the types with each one's install state. An Import from URL field sits above the grid.
-17. Picking a type with a missing server starts its install, and the form shows the progress lines. Test and Save wait
-    for it. A failed install shows the reason and Install again.
-18. The form shows the type's fields, its secret field, and the Access Levels it allows; a level it does not allow is
-    disabled with the reason. Test runs one read and saves nothing; Save creates the Connection, as the REST routes do.
-19. The list follows `connection.checked` and `connection.removed`, so a Connection the agent saves, edits or deletes in
-    a Session shows here without a reload.
-20. With no Connections the page says so and offers New Connection, and that the agent in any Session can set them up.
 
 ## Settled
 
@@ -99,22 +79,19 @@ URL.
   the elapsed time.
 - **One install per package at a time**: a second request, for the same type or another that starts the same package,
   joins the running one, and every type on the package shows its state.
-- **The page and the agent both manage Connections**: the Setup tools stay in every Session but a PR Session.
+- **The agent manages Connections**: the Setup tools in every Session but a PR Session; no page.
 
 ## Not required
 
 - **Uninstalling a server package** from the console: `npm` and `uv` caches are cleared by hand.
-- **Found databases on the page**: the agent still finds them with `find_local_databases`.
+- **A Connections page, a type picker or a form**: the agent saves Connections in a Session.
 - **SSH tunnels, SSL options and other connection settings** beyond today's fields: later entries add fields as their
   engines need them.
-- **A UI screenshot in this pull request's evidence**: the Vite UI is fixed to port 4555, which another session uses.
 
 ## Safety
 
-No change to what the agent may do. The page's Save, Edit and Delete go through the same REST routes and checks as
-before. Install runs the fixed package of a catalog entry with `npm` or `uvx` as the operator; no text from a request
-reaches the command. A secret the operator types or pastes in a URL goes to the daemon only on Test or Save, is stored
-in the Keychain, and reads `[redacted]` wherever it would reach the operator
+No change to what the agent may do. Install runs the fixed package of a catalog entry with `npm` or `uvx` as the operator; no text from a request
+reaches the command. A secret the agent saves is stored in the Keychain, and reads `[redacted]` wherever it would reach the operator
 ([ADR 0004](../adr/0004-secrets-in-keychain.md)).
 
 ## API
@@ -136,7 +113,7 @@ in the Keychain, and reads `[redacted]` wherever it would reach the operator
 }
 ```
 
-The rest of each entry (name, Category, fields, Access Levels) the browser reads from the shared catalog.
+The rest of each entry (name, Category, fields, Access Levels) is in the shared catalog.
 
 ### `POST /connection-types/:id/install`
 
@@ -155,17 +132,6 @@ Server to client, `ConnectionTypeState`, on each line the installer prints and w
 
 Unchanged in shape. `type` is any catalog id. A refused Access Level names the type's reason.
 
-## UI
-
-- **Sidebar**: Set up holds Repos, Connections and Integrations. Connections shows a count, or the failing count in red.
-- **Connections page**: a list of Connections; loading, empty (New Connection and a line on asking the agent), a
-  failing Connection with its reason. Each row: Check, Edit, Delete (asks first).
-- **New Connection picker**: Categories on the left with counts, search on top, Import from URL above the grid, the
-  type grid with icon, name, description and an install badge (Installed, Install, Installing, Failed, No server).
-- **Connection form**: Back to the picker, name, the type's fields, its secret, Access Level with disabled levels and
-  their reason, the install bar while the server installs, Test and Save. Edit opens the same form with blanks that keep
-  the stored value.
-
 ## Rejected
 
 - **Keep the `ConnectionType` enum beside the catalog**: every engine would be two edits, and the enum and the catalog
@@ -174,25 +140,25 @@ Unchanged in shape. `type` is any catalog id. A refused Access Level names the t
   with Node APIs; the browser bundle has no use for them.
 - **Install before Save**: an npm server installs on its first start anyway; install on demand is for the operator to
   see it and its failure early, not a gate on the REST routes or the Setup tools.
-- **No page, the agent only** ([sessions-set-up-connections](sessions-set-up-connections.md)): a list and a form are
-  quicker for a small change and show what is there; TablePro keeps both.
+- **A Connections page with TablePro's picker and a form**: the operator does not want to keep Connections by hand; the
+  agent works the fields out and saves them ([sessions-set-up-connections](sessions-set-up-connections.md)).
 
 ## Glossary
 
-- **Connection type catalog**: the list of every Connection type the console knows, one entry each, which the page,
-  the Setup tools, the scan and the daemon's launch read.
-- **Category**: the group a Connection type sits in on the picker: Relational, Files, Cloud, Analytics, Key-Value and
-  Document, or Other.
+- **Connection type catalog**: the list of every Connection type the console knows, one entry each, which the Setup
+  tools, the REST routes, the scan and the daemon's launch read.
+- **Category**: the group a Connection type sits in: Relational, Files, Cloud, Analytics, Key-Value and Document, or
+  Other.
 - **Recipe**: how a Connection type's MCP Server starts: its command line, env vars and the one read that checks it.
 - **Server install state**: whether a Connection type's server package is on this Mac: installed, missing, installing,
   failed, or none for a type with no server.
 - **Secret kind**: what a type's secret holds and whether it is required: a password, a whole connection string or a
   key file.
-- **Connection**: the operator adds, edits and deletes one on the Connections page or by asking the agent.
+- **Connection**: the agent saves, edits and deletes one in a Session.
 
 ## ADR
 
-- None new. No ADR names the Connections page. [sessions-set-up-connections](sessions-set-up-connections.md) and
+- None new. No ADR names a Connections page. [sessions-set-up-connections](sessions-set-up-connections.md) and
   [05-settings-dev-tools](05-settings-dev-tools.md) are updated in place.
 
 ## Seams
@@ -202,7 +168,6 @@ Unchanged in shape. `type` is any catalog id. A refused Access Level names the t
 - **Setup tools** (backend, fake Keychain and tester): 5.
 - **Scan** (backend, fake host): 6.
 - **Connection types routes and install** (backend over HTTP and WebSocket, fake installer): 8, 9, 10, 11, 12.
-- **Connections page and picker** (browser, routes mocked): 15, 16, 17, 18, 19, 20.
 
 ## Out of scope
 

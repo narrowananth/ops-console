@@ -1,8 +1,7 @@
 # Connections
 
 **Status:** shipped
-**Design:** the Connections page and its New Connection picker follow
-[connection-type-catalog](connection-type-catalog.md); the agent in a Session also adds, changes and deletes Connections
+**Design:** no Connections page: the agent in a Session saves, changes and deletes Connections
 ([sessions-set-up-connections](sessions-set-up-connections.md)). Accounts & Privacy holds the On this machine section.
 
 ## Problem

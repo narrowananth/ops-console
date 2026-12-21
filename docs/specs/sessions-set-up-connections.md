@@ -1,26 +1,23 @@
 # Sessions set up Connections
 
 **Status:** shipped
-**Design:** `design/ops-console-sidebar.html`; the Connections page and its New Connection picker are in
-[connection-type-catalog](connection-type-catalog.md).
+**Design:** `design/ops-console-sidebar.html`. Departure: the console has no Connections page; the agent saves every
+Connection in a Session.
 
 ## Problem
 
-Only an Anonymous Session's agent could set up a Connection. A Session in a Repo reached every Connection but could
-not add one, so the operator left the conversation for a form when the agent needed a database, then came back to say
-it was there. The agent could
-add a Connection and never change one, so a new password or a moved host still meant the page. Masking also broke the
-page's list: when a stored password was a common word such as `postgres`, every Connection's type read `[redacted]` and
-the list did not load.
+The operator does not want to keep Connections by hand. A Connections page with a form meant leaving the conversation
+to type a host, a port and a password the agent could often read for itself, and the agent still listed what it found
+and waited for a yes before it saved anything. When the operator gives a database in a Session, or the agent finds one,
+it should end up a Connection with no form and no question, once a check shows it answers.
 
 ## Behavior
 
-### The Connections page and the agent
+### The agent keeps the Connections
 
-1. The operator manages Connections in two places that act alike: the Connections page under Set up
-   ([connection-type-catalog](connection-type-catalog.md)) and the agent in any Session but a PR Session. No page lists
-   the Found databases. Integrations' On this Mac says how many databases Docker holds and to ask the agent in any
-   Session to set them up.
+1. The console has no Connections page. The agent in any Session but a PR Session saves, edits and deletes
+   Connections. `/connections` opens Sessions. No page lists the Found databases. Integrations' On this Mac says how
+   many databases Docker holds and to ask the agent in any Session to set them up.
 
 ### The Setup tools in every Session
 
@@ -32,9 +29,13 @@ the list did not load.
    succeeds: the secret to the Keychain under `connection:<id>`, the rest to `state.db`, and the Connection's MCP
    Server registered at its Access Level. A failed check saves nothing and returns the reason. With `check` off it saves
    straight away, and the usual background check follows. A type with no server to check with (Presto, Cloudflare R2 SQL) saves unchecked.
-5. `save_connection` refuses a name another Connection has.
-6. Before it adds a Connection, the agent lists the Connections. When one already reaches the same database (same type,
-   host, port and database) or has the name the operator used, the agent edits that one and adds none.
+5. `save_connection` of a database that is a Connection already changes that Connection, as `update_connection` would,
+   and adds none: its name stays, its config takes the new fields, and the Access Level and secret change only when
+   given. With `check` on, a failed check keeps the old settings and returns the reason. The same database is the same
+   type and the same place: host, port and database, and the fields that stand in for them in some types (a file
+   path, a URL, a project, account or instance id, a cluster, a bucket, an index). A database name, a port or an index
+   alone places nothing, so a MongoDB Connection, whose host is in its secret, is matched by name only.
+6. Otherwise `save_connection` refuses a name another Connection has, saying it is a Connection to another database.
 7. `update_connection` names a Connection and changes any of its name, its config fields (host, port, database, user
    and the rest), its Access Level and its secret. The stored secret stays when no new one is given. With `check` on,
    the default, a change to the config or the secret is checked first, and a failed check keeps the old settings and
@@ -47,8 +48,8 @@ the list did not load.
     goes out and the check history keeps it.
 11. `list_connections` returns each Connection's name, type, Access Level, non-secret config, status and status detail,
     and never a secret.
-12. `find_local_databases` returns the Found databases. The agent sets one up only when the operator asks, and asks for
-    its login.
+12. `find_local_databases` returns the Found databases. The agent looks for them, and in `.env` files,
+    `docker-compose.yml` files and apps' saved connections, when the operator asks or a question needs a database.
 
 ### Secrets stay out of the model
 
@@ -101,15 +102,37 @@ the list did not load.
 
 ### What stays
 
-26. The REST routes for Connections serve the Connections page, tests and fixtures.
+26. The REST routes for Connections and Connection types stay, for tests, fixtures and the sidebar's count. No screen
+    adds or edits a Connection through them.
+
+### Saved without asking
+
+27. When the operator gives a database URL, credentials or a file in a Session, the agent works out the type, host,
+    port, database, user and a name itself and calls `save_connection` with `check` on, without asking first.
+28. A database the agent finds itself (`find_local_databases`, a `.env` or `docker-compose.yml` file, an app's saved
+    connections) is saved the same way, one at a time. Then the agent says what it saved, and which failed their check
+    and why.
+29. The agent asks only for what it cannot work out. A missing password goes through `request_secret`; it never asks
+    for one in the chat.
+30. A failed check stores nothing. The agent says why it failed and what to change, such as the password, the host or
+    the port.
+31. With no Access Level named by the operator, a new Connection gets the most restrictive level its type offers that
+    still lets the agent read: `read` where the type offers it, else `none`. The agent passes an Access Level only when
+    the operator names one.
+32. MCP Servers the agent finds in other apps' settings are still listed first, and added only when the operator picks
+    them.
 
 ## Settled
 
 - **Setup tools**: one name for the console tools that set things up. Every Session message but a PR Session's has
   them.
+- **Save without asking**: a database the operator gives or the agent finds is saved at once, with the check on. The
+  agent shows no list to pick from and waits for no yes.
 - **Check before save**: `check` is on by default for a save and an edit, and a failed check changes nothing.
-- **Same Connection**: the same type, host, port and database, or the same name. The agent edits it and adds no second
-  one.
+- **Default Access Level**: the most restrictive level the type offers that still lets the agent read: `read` where
+  offered, else `none`.
+- **Same Connection**: the same type and place (host, port and database, or what stands for them). `save_connection`
+  changes it and adds no second one, in the daemon, so the agent cannot add a duplicate by missing it.
 - **Picking a Connection**: by the name, host or database the operator gave; the agent asks only when two match.
 - **No Approval**: the Setup tools run at once, as every console tool does ([runs-never-blocked](runs-never-blocked.md)).
 - **Failing Connection**: a failed MCP call to it starts a check, and the Session notice follows the Connection's
@@ -119,15 +142,18 @@ the list did not load.
 
 ## Not required
 
-- **Ignoring a Found database on a screen**: the agent sets up only the ones the operator asks for.
+- **Ignoring a Found database on a screen**: no screen lists them; the agent saves the ones that pass their check.
+- **A screen to add or edit a Connection**: the agent does it in a Session; the REST routes stay for tests and fixtures.
+- **Asking before a save**: the check decides. A database that answers is saved, and one that does not is not.
 - **Finding a database on a port other than its usual one**, or one inside a VM the Docker CLI does not show.
 - **MySQL, SQLite and the other kinds the console cannot connect to.**
 
 ## Safety
 
-A Session message in any Session but a PR Session, a Repo Session's included, can add, edit and delete Connections, change a Connection's Access Level, register MCP Servers and Connectors, and read any file, folder, page or
+A Session message in any Session but a PR Session, a Repo Session's included, can add, edit and delete Connections, change a Connection's Access Level, save a database it found in a file or on this machine without asking, register MCP Servers and Connectors, and read any file, folder, page or
 Keychain item the operator can, each at once with no Approval, in every Access mode. A run steered by text it read in
-that Session could raise a Connection to read and write or delete one. The safety lines are the only guard, as for every
+that Session could raise a Connection to read and write or delete one. A Connection the agent saves on its own gets
+`read`, or `none` where the type has no read-only server, unless the operator named a level. The safety lines are the only guard, as for every
 other tool ([ADR 0006](../adr/0006-agent-runs-are-not-sandboxed.md)). Jobs, Rounds and Reply in thread, which read log
 lines and pull request text, do not get the tools.
 
@@ -163,7 +189,7 @@ Tools of the console's in-process MCP server `ops-console`. A secret goes in and
 | ---- | ----- | ------- |
 | `request_secret` | `label`: what the secret is | a Secret placeholder, once the operator types the value |
 | `test_connection` | `type`, `config`, `secret` | status, latency and detail; saves nothing |
-| `save_connection` | `name`, `type`, `config`, `secret`, `access`, `check` (on by default) | the saved Connection, or the failed check's reason |
+| `save_connection` | `name`, `type`, `config`, `secret`, `access`, `check` (on by default) | the saved Connection; for a database that is one already, the Connection it changed, named in `updated`; or the failed check's reason |
 | `update_connection` | `name` (the Connection's); any of `rename`, `config` fields, `access`, `secret`; `check` (on by default) | the Connection as saved, or the reason with the old settings kept |
 | `delete_connection` | the Connection's name | what it removed |
 | `check_connection` | the Connection's name | status and detail, recorded |
@@ -186,12 +212,12 @@ Connection, the Setup tools' checks included, and the check that follows an edit
 
 ### WebSocket `connection.removed`
 
-Server to client, `{ "id" }`, when a Connection is deleted; a page that lists the Connections reads them again.
+Server to client, `{ "id" }`, when a Connection is deleted; the browser reads the Connections again.
 
 ## UI
 
-- **Sidebar**: the Set up group holds Repos, Connections, Integrations and Skills.
-- **`/connections`**: the Connections page ([connection-type-catalog](connection-type-catalog.md)).
+- **Sidebar**: no Connections entry. The Set up group holds Repos, Integrations and Skills.
+- **`/connections`**: opens Sessions. There is no Connections page.
 - **Session**: the Masked field shows in any Session whose agent asks for a secret. A notice names each failing
   Connection the Session's runs used, with the reason, until it checks ok.
 - **Composer**: no `#` menu and no Connection chips. Every Session reaches every Connection, so there is nothing to name;
@@ -203,6 +229,12 @@ Server to client, `{ "id" }`, when a Connection is deleted; a page that lists th
 ## Rejected
 
 - **Remove the REST routes too**: tests and fixtures add and read Connections through them.
+- **A Connections page with a form and a type picker**: the operator does not want to keep Connections by hand; the
+  agent works the fields out from what it is given or finds.
+- **List what was found and ask which to save**: a question per database the operator would always answer yes to. The
+  check stops a database that does not answer.
+- **Default Access Level `write` for a type with no read-only server**: it would let a database the agent found on its
+  own be written to with no one choosing that. `none` keeps it saved and out of every run until the operator raises it.
 - **An Approval before a save, edit or delete**: runs are never blocked or asked on the console's account
   ([ADR 0006](../adr/0006-agent-runs-are-not-sandboxed.md)).
 
@@ -212,8 +244,9 @@ Server to client, `{ "id" }`, when a Connection is deleted; a page that lists th
   Connections, MCP Servers and Connectors.
 - **Masked field**, **Secret placeholder**: any Session's agent.
 - **Found database**: a database on this Mac, in Docker or installed, that is not a Connection yet; shown on no page,
-  the agent finds them.
-- **Connection**, **Access Level**: set on the Connections page or by asking the agent in any Session.
+  the agent finds and saves them.
+- **Connection**: saved, edited and deleted by the agent in any Session, on its own when it is given or finds a database.
+- **Access Level**: the operator names it to the agent; left out, `read` where the type offers it, else `none`.
 - **Masking**: a field that holds one of the console's fixed words keeps it.
 - **Desktop alert**: one about a Connection opens Sessions.
 
@@ -225,9 +258,9 @@ Server to client, `{ "id" }`, when a Connection is deleted; a page that lists th
 
 ## Seams
 
-- **Setup tools through the console's MCP server** (backend + SQLite, fake Keychain and database server): 3, 4, 5, 7,
-  8, 10, 11, 12, 13, 14, 19.
-- **Run options and instructions the fake Agent SDK receives** (backend): 2, 6, 9, 15.
+- **Setup tools through the console's MCP server** (backend + SQLite, fake Keychain and database server): 3, 4, 5, 6, 7,
+  8, 10, 11, 12, 13, 14, 19, 30, 31.
+- **Run options and instructions the fake Agent SDK receives** (backend): 2, 9, 15, 27, 28, 29, 32.
 - **Failed call and Session notice** (backend + SQLite over WebSocket; browser): 16, 17.
 - **Routes, sidebar, Integrations and Desktop alert** (browser): 1, 18.
 - **Scan** (backend, fake host): 20 to 25.

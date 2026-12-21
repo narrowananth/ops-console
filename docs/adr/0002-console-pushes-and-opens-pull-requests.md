@@ -55,11 +55,12 @@ Connections, registers MCP Servers and Connectors, reads files, folders, pages a
 for a secret. Each runs at once and writes an Action Log row. A secret reaches the agent only as a `{{secret:<n>}}`
 placeholder that the daemon swaps back in inside a call it runs ([ADR 0004](0004-secrets-in-keychain.md),
 [ADR 0005](0005-claude-code-is-the-integration-layer.md)), and the operator types one in a masked field of the Session,
-never in the chat. Jobs, PR Sessions and Reply in thread do not get these tools. The operator sets up Connections this way,
-with no page of their own.
+never in the chat. Jobs, PR Sessions and Reply in thread do not get these tools. Connections are set up this way, with
+no page of their own: the agent saves a database the operator gives it, or one it finds, without asking first, once a
+check reads ok, and with no Access Level named it takes `read` where the type offers it, else `none`.
 
 Every Session and every run reaches every Connection whose Access Level is not none. There is no scope per Session to
-tick, and no Environment or PROD label holds a Connection back: the Access Level the operator sets is the only limit. A
+tick, and no Environment or PROD label holds a Connection back: its Access Level is the only limit. A
 Connection with read launches a read-only server, one with read and write a writable one, and one with none stays out
 of every run.
 

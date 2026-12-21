@@ -1,8 +1,9 @@
 # SQL wire databases
 
 **Status:** ready
-**Design:** none in `design/`. The engines appear on the New Connection picker from
-[connection-type-catalog](connection-type-catalog.md), which follows TablePro's picker.
+**Design:** none in `design/`. The engines are entries in the
+[connection-type-catalog](connection-type-catalog.md); the agent saves them in a Session
+([sessions-set-up-connections](sessions-set-up-connections.md)).
 
 ## Problem
 
@@ -62,7 +63,7 @@ the agent cannot read the others, and pasting a `mysql://` URL into Import from 
 
 ### Import from URL
 
-8. These URLs fill the form, a missing port taking the engine's usual one and `sslmode` filling TLS: `mysql://`,
+8. The catalog reads these URLs, a missing port taking the engine's usual one and `sslmode` filling TLS: `mysql://`,
    `mariadb://`, `sqlserver://` and `mssql://`, `cockroachdb://` and `cockroach://`, `tidb://`, `oceanbase://`,
    `starrocks://`, `pglite://`, `databend://`. A MySQL URL with no path leaves the database blank. `sqlite:`,
    `sqlite://` and `sqlite3://` URLs give the file path, decoded, from `/`, `~/` or a Windows drive.
@@ -91,8 +92,7 @@ the agent cannot read the others, and pasting a `mysql://` URL into Import from 
 
 13. Postgres, MongoDB, Redis, ClickHouse, Firebase and Kafka keep their fields, command lines, env vars, checks and
     Access Levels.
-14. The picker hides the secret field for a type that takes no secret (SQLite, Redshift); the Setup tools tell the agent
-    `secret: none` for them.
+14. The Setup tools tell the agent `secret: none` for a type that takes no secret (SQLite, Redshift).
 
 ## Settled
 
@@ -111,7 +111,7 @@ the agent cannot read the others, and pasting a `mysql://` URL into Import from 
   on the Postgres wire protocol, one connection at a time by default, and dbhub reads it as Postgres.
 - **TLS as a field**: the catalog's "later entries add fields as their engines need them". The values follow libpq's
   `sslmode`, which dbhub reads for every scheme it opens.
-- **Secret kind `none`**: SQLite and Redshift sign in without a secret; the form and the Setup tools leave it out.
+- **Secret kind `none`**: SQLite and Redshift sign in without a secret; the Setup tools leave it out.
 - **Install state by package**: eight new types share dbhub with Postgres. Keyed by type, picking SQLite after MySQL
   would show `missing` and run npm again.
 - **Icons**: MariaDB, CockroachDB, TiDB and OceanBase marks come from Simple Icons; SQL Server takes Microsoft's,
@@ -152,10 +152,7 @@ Fires once for each type that starts the package being installed.
 
 ## UI
 
-- **New Connection picker**: seventeen types; Files holds SQLite.
-- **Connection form**: a TLS field on network engines; no secret field on SQLite and Redshift; StarRocks and Databend
-  show read disabled with the reason.
-- **Connections page**: a SQLite Connection's address is its path, a Redshift one's its cluster.
+None. The agent saves these types in a Session.
 
 ## Rejected
 
@@ -187,4 +184,3 @@ Fires once for each type that starts the package being installed.
 - **Connections routes** (backend + SQLite over HTTP): 6, 13.
 - **Scan** (backend, fake host): 10.
 - **Connection types routes and install** (backend over HTTP, fake installer): 11.
-- **Connections page and picker** (browser, routes mocked): 1, 8, 14.

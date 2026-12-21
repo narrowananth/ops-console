@@ -1,4 +1,4 @@
-import { Agent, type ConnectionType, ConnectorId, catalogEntry, GitHost } from '@ops-console/shared';
+import { Agent, ConnectorId, GitHost } from '@ops-console/shared';
 import { BRANDS, type Brand, type BrandSlug } from './brands';
 
 /** Each agent's mark, on its group in Settings › Accounts and beside its models. */
@@ -11,12 +11,6 @@ export const AGENT_BRAND: Record<Agent, BrandSlug> = {
   [Agent.Antigravity]: 'antigravity',
   [Agent.Cursor]: 'cursor',
 };
-
-/** A Connection type's mark, as its catalog entry names it; the MCP mark for a slug the icon set lacks. */
-export function connectionBrand(type: ConnectionType): BrandSlug {
-  const slug = catalogEntry(type).icon;
-  return slug in BRANDS ? (slug as BrandSlug) : 'modelcontextprotocol';
-}
 
 export const CONNECTOR_BRAND: Record<ConnectorId, BrandSlug> = {
   [ConnectorId.Datadog]: 'datadog',

@@ -1,8 +1,9 @@
 # Cloud warehouse databases
 
 **Status:** shipped
-**Design:** none in `design/`. The engines appear on the New Connection picker from
-[connection-type-catalog](connection-type-catalog.md), which follows TablePro's picker.
+**Design:** none in `design/`. The engines are entries in the
+[connection-type-catalog](connection-type-catalog.md); the agent saves them in a Session
+([sessions-set-up-connections](sessions-set-up-connections.md)).
 
 ## Problem
 
@@ -103,7 +104,7 @@ target is that list, with each engine's Access Levels set by what its MCP Server
 
 ### Import from URL
 
-16. These URLs fill the form: `bigquery://project/dataset?location=`, `spanner://projects/p/instances/i/databases/d`
+16. The catalog reads these URLs: `bigquery://project/dataset?location=`, `spanner://projects/p/instances/i/databases/d`
     and `spanner+spanner:///...`, `snowflake://user:pw@account/db/schema?warehouse=&role=`, `duckdb:///path` and
     `duckdb:~/path`, `md:db?motherduck_token=` and `motherduck:db`, `influxdb://host:8181`, `influxdbs://` (https),
     `libsql://db-org.turso.io?authToken=` (Turso), `trino://user@host:8080/catalog/schema`, `presto://...`, and
@@ -117,9 +118,10 @@ target is that list, with each engine's Access Levels set by what its MCP Server
     (InfluxDB, libSQL, DynamoDB's endpoint) is left out, as one reached by host and port is. The cloud engines and DuckDB
     files have no local signs.
 
-### Connections page
+### Config without a host
 
-18. The Connections page shows a Connection's URL, endpoint, account or region where it has no host.
+18. A Connection with no host keeps its URL, endpoint, account or region in its config, and `list_connections` gives it
+    to the agent there.
 19. Brand marks come from Simple Icons for BigQuery, Spanner, Snowflake, DuckDB, InfluxDB, Turso, Trino and Presto; D1
     and R2 SQL take Cloudflare's, DynamoDB AWS's, libSQL Turso's.
 
@@ -155,12 +157,12 @@ target is that list, with each engine's Access Levels set by what its MCP Server
   `bigqueryexecutesql.go`, which refuses any type but SELECT.
 - **Snowflake, MotherDuck, InfluxDB, Turso and D1 against a live service**: they need accounts; the launches are
   covered by tests.
-- **InfluxDB Cloud Dedicated and Clustered**: their tools need a management token and cluster ids the form does not
-  take.
+- **InfluxDB Cloud Dedicated and Clustered**: their tools need a management token and cluster ids the catalog's fields do
+  not take.
 - **Snowflake key-pair and SSO sign-in**: password or programmatic access token only.
 - **Spanner and BigQuery service-account impersonation**: a key or Application Default Credentials.
 - **Kafka over SASL without TLS**: `mcp-confluent` sets SASL over TLS when it has a key; plain SASL needs a properties
-  file the form does not write.
+  file the console does not write.
 
 ## Safety
 
@@ -179,10 +181,7 @@ No new routes. `type` on the Connections routes and `id` on the connection-types
 
 ## UI
 
-- **New Connection picker**: the new types in their Categories; Files holds DuckDB beside SQLite.
-- **Connection form**: Turso, libSQL, D1 and Trino show read disabled with the reason; Presto and R2 SQL show read and
-  write disabled.
-- **Connections page**: the address column shows the URL, endpoint, account or region.
+None. The agent saves these types in a Session.
 
 ## Rejected
 
@@ -205,6 +204,5 @@ No new routes. `type` on the Connections routes and `id` on the connection-types
 
 - **Catalog and Recipes** (unit, backend): 1 to 16.
 - **npm installs** (unit, fake npm): 14.
-- **Connections routes and Setup tools** (backend + SQLite over HTTP): 11, 12.
+- **Connections routes and Setup tools** (backend + SQLite over HTTP): 11, 12, 18.
 - **Scan** (backend, fake host): 17.
-- **Connections page and picker** (browser, routes mocked): 1, 16, 18.
