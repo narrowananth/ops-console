@@ -934,6 +934,12 @@ export class AgentRuntime implements OnModuleDestroy {
     return this.sessions.editQueued(sessionId, messageId, text);
   }
 
+  /** Moves a Queued message before another, or to the end. */
+  moveQueued(sessionId: string, messageId: string, beforeId: string | null): void {
+    this.sessions.get(sessionId);
+    this.sessions.moveQueued(sessionId, messageId, beforeId);
+  }
+
   /** Remove: the message leaves the queue and is not sent. One already gone is no error. */
   removeQueued(sessionId: string, messageId: string): void {
     this.sessions.get(sessionId);

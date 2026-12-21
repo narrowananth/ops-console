@@ -1321,6 +1321,27 @@ describe('the Agent runs page', () => {
       expect(prompts(daemon)).toEqual(['first', 'b', 'a']);
     });
 
+    it('moves a queued message before another or to the end, and the run takes them in the new order', async () => {
+      const daemon = await start();
+      const id = daemon.createSession();
+      const hold = gate();
+      await runningWith(daemon, id, hold.promise);
+      for (const text of ['a', 'b', 'c']) await api(daemon).post(`/sessions/${id}/queue`, { text });
+      const a = await idOf(daemon, id, 'a');
+      const c = await idOf(daemon, id, 'c');
+
+      expect((await api(daemon).post(`/sessions/${id}/queue/${c}/move`, { before_id: a })).status).toBe(204);
+      expect(await queued(daemon, id)).toEqual(['c', 'a', 'b']);
+      expect((await api(daemon).post(`/sessions/${id}/queue/${c}/move`, { before_id: null })).status).toBe(204);
+      expect(await queued(daemon, id)).toEqual(['a', 'b', 'c']);
+      expect((await api(daemon).post(`/sessions/${id}/queue/no-such/move`, { before_id: null })).status).toBe(404);
+      expect((await api(daemon).post(`/sessions/${id}/queue/${a}/move`, { before_id: 'no-such' })).status).toBe(404);
+
+      hold.open();
+      await drained(daemon, id);
+      expect(prompts(daemon)).toEqual(['first', 'a', 'b', 'c']);
+    });
+
     it('edits a message in its place, removes one without sending it, and answers 404 once one has left', async () => {
       const daemon = await start();
       const id = daemon.createSession();

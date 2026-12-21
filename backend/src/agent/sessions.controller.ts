@@ -34,6 +34,7 @@ import {
   planBodySchema,
   type QuestionRequest,
   type QueuedMessage,
+  queueMoveBodySchema,
   type RewoundMessage,
   type RunDetail,
   type RunFailure,
@@ -340,6 +341,15 @@ export class SessionsController {
   removeQueued(@Param() params: unknown): void {
     const { id, message_id } = parseInput(editParams, params, 'params');
     this.runtime.removeQueued(id, message_id);
+  }
+
+  /** Moves a Queued message before another, or to the end; 404 once either has left the queue. */
+  @Post(':id/queue/:message_id/move')
+  @HttpCode(204)
+  moveQueued(@Param() params: unknown, @Body() body: unknown): void {
+    const { id, message_id } = parseInput(editParams, params, 'params');
+    const { before_id } = parseInput(queueMoveBodySchema, body, 'body');
+    this.runtime.moveQueued(id, message_id, before_id);
   }
 
   /** Send now on one Queued message: steered into the running turn, or started when no run goes. */

@@ -401,6 +401,33 @@ export class SessionsService {
     });
   }
 
+  /**
+   * Moves a Queued message before another, or to the end when `beforeId` is null; the queue is numbered again in its
+   * new order. 404 when either has left the queue.
+   */
+  moveQueued(id: string, messageId: string, beforeId: string | null): void {
+    this.store.write((tx, emit) => {
+      const order = tx
+        .select({ id: queuedMessages.id })
+        .from(queuedMessages)
+        .where(eq(queuedMessages.sessionId, id))
+        .orderBy(asc(queuedMessages.position), asc(queuedMessages.createdAt))
+        .all()
+        .map((one) => one.id);
+      if (!order.includes(messageId) || (beforeId !== null && !order.includes(beforeId)))
+        throw new ApiError(404, ErrorCode.NotFound, 'that message is no longer queued');
+      // Before itself is where it is.
+      if (beforeId === messageId) return;
+      const rest = order.filter((one) => one !== messageId);
+      const at = beforeId === null ? rest.length : rest.indexOf(beforeId);
+      rest.splice(at, 0, messageId);
+      for (const [position, one] of rest.entries())
+        tx.update(queuedMessages).set({ position }).where(eq(queuedMessages.id, one)).run();
+      const row = tx.select().from(sessions).where(eq(sessions.id, id)).get();
+      if (row) emitSessionUpdated(emit, row);
+    });
+  }
+
   /** Takes a Queued message out of the queue; the one taken, or null when it was not there. */
   dequeue(id: string, messageId: string): QueuedMessage | null {
     return this.store.write((tx, emit) => {

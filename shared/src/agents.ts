@@ -481,6 +481,9 @@ export type QueuedMessage = z.infer<typeof queuedMessageSchema>;
 /** A follow-up's text, for Queue, Steer and the edit of a Queued message. */
 export const followUpBodySchema = z.object({ text: z.string().trim().min(1) });
 
+/** Moves a Queued message before another, or to the end with `before_id` null (t3code `reorderQueuedRun`). */
+export const queueMoveBodySchema = z.object({ before_id: z.string().min(1).nullable() });
+
 /** What became of a follow-up: steered into the running turn, or queued, with why a steer fell back. */
 export const followUpSchema = z.object({
   steered: z.boolean(),
