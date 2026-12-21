@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 import { z } from 'zod';
 import { create } from 'zustand';
 import { apiSend } from './api';
+import { randomId } from './random-id';
 import { sessionToken } from './session';
 
 /** A tab counts as in use this long after the operator last touched it. */
@@ -30,7 +31,7 @@ export function useShowsRepo(repoId: string | null | undefined): void {
 }
 
 /** One id per tab, so each tab's lease stands alone. */
-const CLIENT_ID = crypto.randomUUID();
+const CLIENT_ID = randomId();
 
 function send(repoIds: string[], foreground: boolean): void {
   if (sessionToken() === null) return;
