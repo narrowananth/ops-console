@@ -16,11 +16,21 @@ import { consoleRect, consoleWindow } from '../app/ui-store';
 import { useIncomingPicks } from '../browser/element-picks';
 import { AttachmentViewer, attachmentAddress, type Viewed } from '../components/ui/attachment-viewer';
 import { apiBlob } from '../lib/api';
+import { useRepoSessions } from '../lib/queries';
 import { AttachmentChips } from './attachment-chips';
 import { AttachButton, filesIn, type useAttachments } from './attachments';
 import { type ComposerCommand, useComposerMenus } from './composer-menus';
 import { type CopiedMessage, copiedFor, rememberCopy } from './copied-message';
-import { CHIP_CLASS, type KnownNames, type Token, taggable } from './mentions';
+import {
+  CHIP_CLASS,
+  dragsSession,
+  type KnownNames,
+  sessionDropped,
+  sessionIdOfLink,
+  sessionLink,
+  type Token,
+  taggable,
+} from './mentions';
 import { MessageEditor, type MessageEditorHandle } from './message-editor';
 import { type PastedText, PastedTextEditor } from './pasted-text-editor';
 import { PickedChips, type useElementPicks } from './picked-elements';
@@ -133,6 +143,7 @@ export function MessageBox({
 }) {
   const id = session.id;
   const { text, setText, attachments, elements } = draft;
+  const sessions = useRepoSessions();
   const own = useRef<MessageEditorHandle>(null);
   // The box the menus open against.
   const frame = useRef<HTMLDivElement>(null);
@@ -176,6 +187,20 @@ export function MessageBox({
   // Any other file the words name gets a file of its own: fetched from where the copied message had it, or copied from
   // this box's own, so two chips never share one file.
   const pasteMessage = (pasted: string): boolean => {
+    // A copied Session link comes in as the Session's chip, as an `@` pick of it would (t3code).
+    const linked = sessionIdOfLink(pasted);
+    const named = linked === null ? undefined : sessions.data?.find((one) => one.id === linked);
+    if (named) {
+      mentionSession(named);
+      return true;
+    }
+    return pasteCopied(pasted);
+  };
+  const mentionSession = (one: { id: string; title: string }) => {
+    if (one.id === id) return;
+    editor.current?.insertMessage(`${sessionLink(one.title, one.id)} `);
+  };
+  const pasteCopied = (pasted: string): boolean => {
     const copied = copiedFor(pasted);
     const named = namesInText(pasted);
     // The copy names this box's own file only when it lists the same saved file, as a copy from this box does.
@@ -314,8 +339,9 @@ export function MessageBox({
       <div
         ref={frame}
         onDragOver={(event) => {
-          if (!event.dataTransfer.types.includes('Files')) return;
+          if (!event.dataTransfer.types.includes('Files') && !dragsSession(event.dataTransfer)) return;
           event.preventDefault();
+          event.dataTransfer.dropEffect = 'copy';
           setDropping(true);
         }}
         onDragLeave={(event) => {
@@ -323,6 +349,13 @@ export function MessageBox({
         }}
         onDrop={(event) => {
           setDropping(false);
+          // A Session dragged from the Sessions list goes in as its chip.
+          const dropped = sessionDropped(event.dataTransfer);
+          if (dropped) {
+            event.preventDefault();
+            mentionSession(dropped);
+            return;
+          }
           const files = filesIn(event.dataTransfer);
           if (files.length === 0) return;
           event.preventDefault();

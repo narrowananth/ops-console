@@ -1,4 +1,5 @@
-import { AGENT_MODELS, FILE_TOKEN } from '@ops-console/shared';
+import { AGENT_MODELS, FILE_TOKEN, sessionPagePath } from '@ops-console/shared';
+import { z } from 'zod';
 
 /**
  * `$skill` and `@file` mentions and `[📎 name]` attached files: how they read in a message the agent gets, and how the
@@ -221,3 +222,45 @@ export const CHIP_CLASS = {
   badge:
     'flex-none rounded-sm bg-neutral-300/70 px-1 text-[10px] leading-4 font-semibold text-neutral-800 before:content-[attr(data-badge)]',
 } as const;
+
+/** What a Session row's drag carries besides its id: what a composer needs to draw it as a chip. */
+const SESSION_DRAG = 'application/x-ops-console-session';
+const draggedSchema = z.object({ id: z.string().min(1), title: z.string() });
+
+/** Puts a Session on a drag: a composer it is dropped on mentions it, anywhere else gets its address. */
+export function setSessionDrag(data: DataTransfer, session: { id: string; title: string }): void {
+  data.setData(SESSION_DRAG, JSON.stringify({ id: session.id, title: session.title }));
+  data.setData('text/uri-list', `${window.location.origin}${sessionPagePath(session.id)}`);
+}
+
+/** Whether a drag carries a Session from the Sessions list. */
+export const dragsSession = (data: DataTransfer) => data.types.includes(SESSION_DRAG);
+
+/** The Session a drop carries, or null. */
+export function sessionDropped(data: DataTransfer): { id: string; title: string } | null {
+  const raw = data.getData(SESSION_DRAG);
+  if (raw === '') return null;
+  try {
+    const parsed = draggedSchema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The Session a copied link names: the console's `/sessions?session=<id>` or `/session-window/<id>` address, from this
+ * console or the desktop app. Null for any other text.
+ */
+export function sessionIdOfLink(text: string): string | null {
+  const trimmed = text.trim();
+  if (/\s/.test(trimmed)) return null;
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (url.pathname === '/sessions') return url.searchParams.get('session');
+  return /^\/session-window\/([^/]+)$/.exec(url.pathname)?.[1] ?? null;
+}

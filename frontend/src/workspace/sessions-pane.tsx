@@ -42,8 +42,10 @@ import { type LifecycleCall, useSessionLifecycleSetting } from '../lib/session-l
 import { ascending } from '../lib/sort';
 import { ago } from '../monitor/scan-scope';
 import { LayoutApprovalDialog } from '../repos/layout-approval-dialog';
+import { attachToDraft, filesIn } from './attachments';
 import { sessionDraftKey } from './links';
 import { FilterTabs, ListGroup, SearchField, useFolded } from './list-parts';
+import { setSessionDrag } from './mentions';
 import { GroupBlock } from './session-group-block';
 import {
   HoverCard,
@@ -503,21 +505,38 @@ function SessionRow({
   const pulls = useSessionPulls(session, session.settled_by === SettledBy.PullRequest);
   const tip = settledTip(session, pulls, autoSettleDays);
   const wake = section === SessionSection.Snoozed ? session.snoozed_until : null;
+  // Files dragged from the computer are over the row: dropped, they open the Session in its composer (t3code).
+  const [filesOver, setFilesOver] = useState(false);
   return (
     <li
-      className={`group relative ${inRange ? 'rounded-md bg-accent-100 ring-1 ring-accent-300' : ''}`}
+      className={`group relative ${inRange || filesOver ? 'rounded-md bg-accent-100 ring-1 ring-accent-300' : ''}`}
       data-row-id={session.id}
       data-section={section}
       draggable
       onDragStart={(event) => {
-        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.effectAllowed = 'copyMove';
         event.dataTransfer.setData('text/plain', session.id);
+        // Dropped on a composer, the Session goes into the message as a chip.
+        setSessionDrag(event.dataTransfer, session);
         onDragStart();
       }}
-      onDragOver={(event) => event.preventDefault()}
+      onDragOver={(event) => {
+        event.preventDefault();
+        if (event.dataTransfer.types.includes('Files')) setFilesOver(true);
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFilesOver(false);
+      }}
       onDrop={(event) => {
         event.preventDefault();
         event.stopPropagation();
+        setFilesOver(false);
+        const files = filesIn(event.dataTransfer);
+        if (files.length > 0) {
+          attachToDraft(session.id, files);
+          onSelect();
+          return;
+        }
         onDrop({ section, beforeId: session.id, groupId: session.group_id });
       }}
     >

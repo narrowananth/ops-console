@@ -1,10 +1,11 @@
-import { type Attachment, attachmentSchema, PASTED_TEXT_NAME, tokenName } from '@ops-console/shared';
+import { type Attachment, attachmentSchema, fileToken, PASTED_TEXT_NAME, tokenName } from '@ops-console/shared';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { z } from 'zod';
 import { attachmentAddress, PaperClip } from '../components/ui/attachment-viewer';
 import { apiBlob, apiUpload } from '../lib/api';
 import { readStored, setStored, useStored, writeStored } from '../lib/remember';
 import { onSessionsForgotten, sessionOfKey } from '../lib/session-storage';
+import { sessionDraftKey } from './links';
 
 /** A file in the message being written: uploading, saved, or refused. Its name is unique in the message. */
 export type FileItem = {
@@ -77,6 +78,70 @@ function uniqueName(name: string, taken: Set<string>): string {
   let n = 2;
   while (taken.has(`${stem} (${n})${ext}`)) n++;
   return `${stem} (${n})${ext}`;
+}
+
+/** Changes the file `name` of `list` while `ticket` is still its latest upload. */
+const update = (list: string, name: string, ticket: number, change: Partial<FileItem>) =>
+  setLive(list, (now) =>
+    now.map((item) => (item.name === name && item.ticket === ticket ? { ...item, ...change } : item)),
+  );
+
+/** Starts the upload of `file` under `name`; the item in the live list follows it. */
+function upload(sessionId: string, list: string, name: string, file: File, preview: string | null): number {
+  const ticket = ++tickets;
+  setLive(list, (now) => [
+    ...now.filter((item) => item.name !== name),
+    { name, file, preview, snippet: null, saved: null, error: null, ticket },
+  ]);
+  // The daemon refuses an empty file too; saying so here spares the trip.
+  if (file.size === 0) {
+    update(list, name, ticket, { error: `${name} is empty: nothing to attach` });
+    return ticket;
+  }
+  apiUpload(`/sessions/${sessionId}/attachments?name=${encodeURIComponent(name)}`, file, savedBody).then(
+    (body) => {
+      // Removed, sent or replaced while it uploaded: the file is not the message's any more.
+      if (!(liveLists.get(list) ?? NONE).some((item) => item.name === name && item.ticket === ticket)) return;
+      const saved = { ...body.data, name };
+      update(list, name, ticket, { saved });
+      setStored(list, keptSchema, [], (now) => [...now.filter((item) => item.name !== name), saved]);
+    },
+    (failure: unknown) =>
+      update(list, name, ticket, { error: failure instanceof Error ? failure.message : String(failure) }),
+  );
+  return ticket;
+}
+
+/** Uploads the files into `list` and gives back the name each goes under in the message. */
+function addFiles(sessionId: string, list: string, files: File[]): string[] {
+  // Read now, not from a render: a paste that fetched its files first adds after other files came.
+  const taken = new Set([
+    ...(liveLists.get(list) ?? NONE).map((item) => item.name),
+    ...readStored(list, keptSchema, []).map((item) => item.name),
+  ]);
+  return files.map((file) => {
+    const name = uniqueName(tokenName(file.name || 'pasted'), taken);
+    taken.add(name);
+    const preview = file.type.startsWith('image/') ? URL.createObjectURL(file) : null;
+    const ticket = upload(sessionId, list, name, file, preview);
+    // A video shows its first frame once the browser has read it; one it cannot decode keeps its icon.
+    if (file.type.startsWith('video/'))
+      void videoPoster(file).then((poster) => poster && update(list, name, ticket, { preview: poster }));
+    return name;
+  });
+}
+
+/**
+ * Attaches files to a Session's Draft from outside its composer, as a drop on its row in the Sessions list does: each
+ * uploads, and each but pasted text goes at the end of the Draft's words as a chip.
+ */
+export function attachToDraft(sessionId: string, files: File[]): void {
+  const names = addFiles(sessionId, draftFilesKey(sessionId), files).filter((name) => !PASTED_TEXT_NAME.test(name));
+  if (names.length === 0) return;
+  const chips = names.map((name) => fileToken(name)).join(' ');
+  setStored(sessionDraftKey(sessionId), z.string(), '', (now) =>
+    now.trim() === '' ? `${chips} ` : `${now.trimEnd()} ${chips} `,
+  );
 }
 
 /**
@@ -152,61 +217,12 @@ export function useAttachments(sessionId: string, list = draftFilesKey(sessionId
     }
   }, [unreadKey]);
 
-  /** Changes the file `name` while `ticket` is still its latest upload. */
-  const update = (name: string, ticket: number, change: Partial<FileItem>) =>
-    setLive(list, (now) =>
-      now.map((item) => (item.name === name && item.ticket === ticket ? { ...item, ...change } : item)),
-    );
-
-  /** Starts the upload of `file` under `name`; the item in the live list follows it. */
-  const upload = (name: string, file: File, preview: string | null): number => {
-    const ticket = ++tickets;
-    setLive(list, (now) => [
-      ...now.filter((item) => item.name !== name),
-      { name, file, preview, snippet: null, saved: null, error: null, ticket },
-    ]);
-    // The daemon refuses an empty file too; saying so here spares the trip.
-    if (file.size === 0) {
-      update(name, ticket, { error: `${name} is empty: nothing to attach` });
-      return ticket;
-    }
-    apiUpload(`/sessions/${sessionId}/attachments?name=${encodeURIComponent(name)}`, file, savedBody).then(
-      (body) => {
-        // Removed, sent or replaced while it uploaded: the file is not the message's any more.
-        if (!(liveLists.get(list) ?? NONE).some((item) => item.name === name && item.ticket === ticket)) return;
-        const saved = { ...body.data, name };
-        update(name, ticket, { saved });
-        setStored(list, keptSchema, [], (now) => [...now.filter((item) => item.name !== name), saved]);
-      },
-      (failure: unknown) =>
-        update(name, ticket, { error: failure instanceof Error ? failure.message : String(failure) }),
-    );
-    return ticket;
-  };
-
-  /** Uploads the files and gives back the name each goes under in the message. */
-  const add = (files: File[]): string[] => {
-    // Read now, not from the render: a paste that fetched its files first adds after other files came.
-    const taken = new Set([
-      ...(liveLists.get(list) ?? NONE).map((item) => item.name),
-      ...readStored(list, keptSchema, []).map((item) => item.name),
-    ]);
-    return files.map((file) => {
-      const name = uniqueName(tokenName(file.name || 'pasted'), taken);
-      taken.add(name);
-      const preview = file.type.startsWith('image/') ? URL.createObjectURL(file) : null;
-      const ticket = upload(name, file, preview);
-      // A video shows its first frame once the browser has read it; one it cannot decode keeps its icon.
-      if (file.type.startsWith('video/'))
-        void videoPoster(file).then((poster) => poster && update(name, ticket, { preview: poster }));
-      return name;
-    });
-  };
+  const add = (files: File[]): string[] => addFiles(sessionId, list, files);
 
   /** Puts `text` in the pasted text file `name`: the same name in the message, the new text uploaded. */
   const rewrite = (name: string, text: string) => {
     setSnippets((now) => Object.fromEntries(Object.entries(now).filter(([key]) => key !== name)));
-    upload(name, new File([text], name, { type: 'text/plain' }), null);
+    upload(sessionId, list, name, new File([text], name, { type: 'text/plain' }), null);
   };
 
   /** Puts files the daemon already holds back among the message's files, as a message taken back had them. */

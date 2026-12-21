@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { randomId } from '../lib/random-id';
 import { setStored, useStored } from '../lib/remember';
 
 /**
@@ -24,7 +25,7 @@ export function useCites(sessionId: string): [Cite[], (next: Cite[]) => void] {
 }
 
 export function addCite(sessionId: string, cite: Omit<Cite, 'id' | 'comment'> & { comment?: string }): void {
-  setStored(keyOf(sessionId), listSchema, NONE, (now) => [...now, { id: crypto.randomUUID(), comment: '', ...cite }]);
+  setStored(keyOf(sessionId), listSchema, NONE, (now) => [...now, { id: randomId(), comment: '', ...cite }]);
 }
 
 export function addCites(sessionId: string, cites: Cite[]): void {

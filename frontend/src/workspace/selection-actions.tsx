@@ -1,11 +1,19 @@
+import type { KeybindingCommand } from '@ops-console/shared';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { consoleRect } from '../app/ui-store';
+import { useCommand } from '../keybindings/commands';
 
 /** What the operator selected in one agent reply, and where. */
 export type ReplySelection = { text: string; messageId: string };
 
-export type SelectionAction = { label: string; title: string; run: (selection: ReplySelection) => void };
+export type SelectionAction = {
+  label: string;
+  title: string;
+  run: (selection: ReplySelection) => void;
+  /** The shortcut that runs it while the toolbar shows. */
+  command?: KeybindingCommand;
+};
 
 /** The agent reply that holds both ends of the selection, or null. */
 function replyOf(selection: Selection, container: HTMLElement): HTMLElement | null {
@@ -48,6 +56,13 @@ export function SelectionActions({
       container.removeEventListener('scroll', read, true);
     };
   }, [container]);
+  const runAction = (action: SelectionAction, selection: ReplySelection) => {
+    action.run(selection);
+    document.getSelection()?.removeAllRanges();
+    setShown(null);
+  };
+  const cite = actions.find((action) => action.command === 'chat.citeSelection');
+  useCommand('chat.citeSelection', shown && cite ? () => runAction(cite, shown.selection) : null);
   if (shown === null || actions.length === 0) return null;
   return createPortal(
     <div
@@ -63,11 +78,7 @@ export function SelectionActions({
           title={action.title}
           // The selection stays while the button is pressed.
           onMouseDown={(event) => event.preventDefault()}
-          onClick={() => {
-            action.run(shown.selection);
-            document.getSelection()?.removeAllRanges();
-            setShown(null);
-          }}
+          onClick={() => runAction(action, shown.selection)}
           className="cursor-pointer rounded-md border-0 bg-transparent px-2 py-1 text-xs text-text hover:bg-neutral-200"
         >
           {action.label}

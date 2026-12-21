@@ -5,6 +5,7 @@ import { BookmarkIcon } from '../components/ui/icons';
 import { apiBlob } from '../lib/api';
 import { randomId } from '../lib/random-id';
 import { ago } from '../monitor/scan-scope';
+import type { Cite } from './cites';
 import type { MessageDraft } from './message-box';
 import type { MessageEditorHandle } from './message-editor';
 import {
@@ -27,12 +28,15 @@ export type ComposerNote = { text: string; tone: 'info' | 'warning' };
 export function useComposerStash({
   sessionId,
   draft,
+  cites,
   editor,
   onNote,
   moveQueued,
 }: {
   sessionId: string;
   draft: MessageDraft;
+  /** The Session's cited passages, which go into the stash with the draft; null while a queued message is edited. */
+  cites: { list: Cite[]; set: (next: Cite[]) => void; add: (more: Cite[]) => void } | null;
   editor: RefObject<MessageEditorHandle>;
   onNote: (note: ComposerNote | null) => void;
   /** While a queued message is edited: takes it out of the queue once its edit is in the stash; false when refused. */
@@ -48,8 +52,13 @@ export function useComposerStash({
     if (busy.current) return;
     const names = draft.attachments.items.map((item) => item.name);
     const text = draft.text.trimEnd();
+    const cited = cites?.list ?? [];
     const empty =
-      text.trim() === '' && names.length === 0 && draft.elements.picks.length === 0 && draft.carried.length === 0;
+      text.trim() === '' &&
+      names.length === 0 &&
+      draft.elements.picks.length === 0 &&
+      draft.carried.length === 0 &&
+      cited.length === 0;
     if (empty) {
       const only = entries.length === 1 ? entries[0] : undefined;
       if (only) await restore(only);
@@ -76,6 +85,7 @@ export function useComposerStash({
       carried: draft.carried,
       files,
       picks,
+      cites: cited,
     });
     // A full stash or a refused write kept nothing: the box stays as it is.
     if (result.full) {
@@ -111,6 +121,7 @@ export function useComposerStash({
       draft.setText('');
       draft.setSkills([]);
       draft.setCarried([]);
+      cites?.set([]);
     }
     onNote(
       result.durable
@@ -156,6 +167,7 @@ export function useComposerStash({
       ...now,
       ...taken.carried.filter((one) => !now.some((other) => other.block === one.block)),
     ]);
+    if (taken.cites.length > 0) cites?.add(taken.cites);
     draft.attachments.restore(kept);
     const keptNames = new Set(kept.map((file) => file.name));
     draft.elements.restore(taken.picks.filter((pick) => pick.crop === null || keptNames.has(pick.crop)));

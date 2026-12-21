@@ -241,6 +241,17 @@ folder, named from its title.
 A `$skill`, `@file` or `&repo` in a message. The text the agent reads is `$name`, `@path` or `&name`; the composer and the
 conversation draw it as a chip, the skill's name in words, the file's own name with its path in the tip, or the Repo's name.
 
+**Context chip**:
+A mention that points the agent at context without changing the Session: a Session as `[@title](session:<id>)`, which
+the agent reads on demand; a pull request as `[#12 title](url)`; a Repo's folder as `@path/`; a model as
+`@model:<id>`, for the agent to hand work to. `@` lists Sessions, folders, models and files; `#` lists pull requests. A
+pasted Session link, or a Session dragged from the Sessions list onto the composer, becomes its chip.
+
+**Cite**:
+A passage the operator selected in an agent reply and set in the composer with Cite, as a chip above the box with an
+optional comment. It goes with the next message, before the operator's words, as `> ` lines with the comment under
+them. The chip goes back to the reply; the stash keeps it with the draft.
+
 **Approval**:
 The operator's yes or no on one of Claude Code's own edit or command prompts, in an Access mode other than full, or in
 any Access mode while the Interaction mode is plan. The console raises none of its own. An Agent question, a Masked
@@ -592,7 +603,7 @@ the operator's `keybindings.json` in the data folder gives a command rules of it
 Settings › Keybindings lists every command.
 
 **Prompt stash**:
-Prompts the operator set aside with `mod+s`, with their files and picked elements, up to 100 per browser and never
+Prompts the operator set aside with `mod+s`, with their files, picked elements and Cites, up to 100 per browser and never
 deleted on their own. `mod+s` in an empty box restores the only one, or opens the stash menu. An entry with files
 restores only in the Session whose folder holds them.
 

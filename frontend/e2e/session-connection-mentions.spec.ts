@@ -59,7 +59,7 @@ async function mockSession(page: Page, sent: unknown[], overrides: Record<string
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
 }
 
-test("# opens no menu and a Connection's #name stays text: every Session reaches every Connection", async ({
+test("# opens the pull request menu, and a Connection's #name stays text: every Session reaches every Connection", async ({
   page,
 }) => {
   const sent: unknown[] = [];
@@ -69,7 +69,10 @@ test("# opens no menu and a Connection's #name stays text: every Session reaches
 
   await box.click();
   await page.keyboard.type('how many shops in #pg');
-  await expect(page.getByRole('listbox')).toHaveCount(0);
+  // `#` lists pull requests; a Session with no Repo has none to mention.
+  await expect(page.getByRole('listbox', { name: 'Pull requests' })).toContainText(
+    'This Session has no Repo, so it has no pull requests to mention.',
+  );
   await page.keyboard.type('-tenant and ## ');
   await expect(page.getByRole('listbox')).toHaveCount(0);
   await expect(box.locator('[data-mention]')).toHaveCount(0);

@@ -26,6 +26,8 @@ import { useFollowUpBehavior } from '../lib/follow-up';
 import { useQuestions, useRunQueue, useSendMessage, useStartSideChat, warmSession } from '../lib/queries';
 import { useStored } from '../lib/remember';
 import { useAttachments } from './attachments';
+import { CiteChips } from './cite-chips';
+import { addCites, clearCites, useCites, withCites } from './cites';
 import type { ComposerCommand } from './composer-menus';
 import { ComposerSettings } from './composer-settings';
 import { type ComposerNote, StashBadge, StashMenu, useComposerStash } from './composer-stash';
@@ -124,6 +126,7 @@ export function SessionComposer({
   const editor = useRef<MessageEditorHandle>(null);
   const frame = useRef<HTMLDivElement>(null);
   const [comments] = useReviewComments(id);
+  const [cites, setCites] = useCites(id);
   // biome-ignore lint/correctness/useExhaustiveDependencies: each Edit from here puts its prompt back once
   useEffect(() => {
     if (restored === null) return;
@@ -150,7 +153,8 @@ export function SessionComposer({
   const message = outgoing(active);
   const { uploading } = message;
   // Review comments from the Diff panel go with the message, after the operator's words (T3 Code's comment chips).
-  const empty = message.empty && comments.length === 0;
+  // Cited passages go too, before the operator's words (t3code's Cite).
+  const empty = message.empty && comments.length === 0 && (edit !== null || cites.length === 0);
   const [question] = useQuestions(id).data ?? [];
   // Why a steer went to the queue, what the stash did: under the box until the next send.
   const [note, setNote] = useState<ComposerNote | null>(null);
@@ -259,8 +263,10 @@ export function SessionComposer({
     const sentFiles = attachments.saved(message.attached);
     const kept = skills;
     const sentComments = comments;
-    const outgoingText = withReviewComments(message.text, sentComments);
+    const sentCites = cites;
+    const outgoingText = withReviewComments(withCites(message.text, sentCites), sentComments);
     clearReviewComments(id);
+    clearCites(id);
     // The files leave the Draft at the click. A promise, not the mutation's own callbacks, settles it: it runs after
     // the operator moved to another Session, so a sent file never stays to go out again.
     attachments.remove(message.attached);
@@ -275,6 +281,7 @@ export function SessionComposer({
       setSkills(kept);
       setCarried(sentCarried);
       for (const comment of sentComments) addReviewComment(id, comment);
+      addCites(id, sentCites);
     };
     if (running) {
       (steer ? queue.steer : queue.queue).mutateAsync(outgoingText).then(({ data }) => {
@@ -312,6 +319,7 @@ export function SessionComposer({
   const stash = useComposerStash({
     sessionId: id,
     draft: active,
+    cites: edit ? null : { list: cites, set: setCites, add: (more) => addCites(id, more) },
     editor,
     onNote: setNote,
     moveQueued: edit
@@ -456,6 +464,7 @@ export function SessionComposer({
             onCancelEdit={cancelEdit}
           />
         )}
+        {cites.length > 0 && !edit && <CiteChips sessionId={id} cites={cites} />}
         {comments.length > 0 && <ReviewCommentChips sessionId={id} comments={comments} />}
         <MessageBox
           session={session}

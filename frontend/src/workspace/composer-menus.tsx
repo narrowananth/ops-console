@@ -120,8 +120,7 @@ export function matchingPullRequests(
       : /^\d+$/.test(needle)
         ? String(pull.number).startsWith(needle)
         : includes(pull.title, needle) || includes(pull.branch, needle) || includes(pull.author, needle);
-  const seen = new Set<number>();
-  const unique = open.filter((pull) => (seen.has(pull.number) ? false : (seen.add(pull.number), true)));
+  const unique = [...new Map(open.map((pull) => [pull.number, pull])).values()];
   const mine = new Set(own.map((one) => one.number));
   const listed = unique.filter(fits);
   return [...listed.filter((pull) => mine.has(pull.number)), ...listed.filter((pull) => !mine.has(pull.number))];
