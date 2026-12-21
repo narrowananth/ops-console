@@ -243,6 +243,36 @@ describe('Access Level', () => {
         })
       ).status,
     ).toBe(201);
+    for (const [type, reason] of [
+      ['starrocks', 'mcp-server-starrocks has no read-only mode'],
+      ['databend', "mcp-databend's safe mode still lets the agent create"],
+    ]) {
+      const config = { host: 'olap.example.com', port: 9030, database: 'default', user: 'root' };
+      const read = await api(ctx.daemon).post('/connections', { name: type, type, config, access: 'read' });
+      expect(read.status, type).toBe(400);
+      expect(read.body.error.message, type).toContain(reason);
+      const saved = await api(ctx.daemon).post('/connections', { name: type, type, config });
+      expect(saved.body.data.access, type).toBe('none');
+    }
+  });
+
+  it('saves a SQLite file with no secret, read-only by default', async () => {
+    const ctx = await start();
+    const created = await api(ctx.daemon).post('/connections', {
+      name: 'app-db',
+      type: 'sqlite',
+      config: { path: '/Users/me/app.db' },
+    });
+    expect(created.status).toBe(201);
+    expect(created.body.data).toMatchObject({ access: 'read', secret_stored: false });
+    await settled(ctx);
+    expect(JSON.parse(ctx.keychain.values.get('mcp:app-db') ?? '{}')).toEqual({ DSN: 'sqlite:///Users/me/app.db' });
+    const relative = await api(ctx.daemon).post('/connections', {
+      name: 'rel',
+      type: 'sqlite',
+      config: { path: 'app.db' },
+    });
+    expect(relative.status).toBe(400);
   });
 });
 

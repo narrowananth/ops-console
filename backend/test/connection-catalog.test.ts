@@ -3,6 +3,7 @@ import {
   AccessLevel,
   CONNECTION_CATALOG,
   type ConnectionType,
+  catalogEntry,
   importConnectionUrl,
   type ServerPackage,
   type WsEvent,
@@ -28,6 +29,17 @@ const SAMPLES: Record<ConnectionType, Record<string, unknown>> = {
   clickhouse: { host: 'ch.example.com', http_port: 8123, database: 'default', user: 'default' },
   firebase: { project_id: 'demo', services: ['firestore'] },
   kafka: { bootstrap_servers: 'k:9092', sasl_mechanism: '', schema_registry_url: '', kafbat_url: '' },
+  mysql: { host: 'mysql.example.com', port: 3306, database: 'shop', user: 'reader' },
+  mariadb: { host: 'maria.example.com', port: 3306, database: 'shop', user: 'reader' },
+  sqlserver: { host: 'sql.example.com', port: 1433, database: 'shop', user: 'sa', tls: 'require' },
+  sqlite: { path: '/Users/me/app.db' },
+  cockroachdb: { host: 'crdb.example.com', port: 26257, database: 'defaultdb', user: 'root', tls: 'verify-full' },
+  tidb: { host: 'tidb.example.com', port: 4000, database: 'test', user: 'root' },
+  oceanbase: { host: 'ob.example.com', port: 2881, database: 'test', user: 'root@test' },
+  starrocks: { host: 'fe.example.com', port: 9030, user: 'root' },
+  redshift: { region: 'us-east-1', cluster: 'analytics', database: 'dev' },
+  pglite: { host: 'localhost', port: 5432, database: 'postgres', user: 'postgres' },
+  databend: { host: 'localhost', port: 8000, database: 'default', user: 'root' },
 };
 
 describe('the catalog', () => {
@@ -64,10 +76,24 @@ describe('the catalog', () => {
     const readOnly = CONNECTION_CATALOG.filter((entry) => entry.access.includes(AccessLevel.Read)).map(
       (entry) => entry.id,
     );
-    expect(readOnly).toEqual(['postgres', 'mongodb', 'clickhouse', 'firebase']);
+    expect(readOnly).toEqual([
+      'postgres',
+      'mongodb',
+      'clickhouse',
+      'firebase',
+      'mysql',
+      'mariadb',
+      'sqlserver',
+      'sqlite',
+      'cockroachdb',
+      'tidb',
+      'oceanbase',
+      'redshift',
+      'pglite',
+    ]);
   });
 
-  it('puts the six types in their Categories', () => {
+  it('puts the types in their Categories', () => {
     expect(Object.fromEntries(CONNECTION_CATALOG.map((entry) => [entry.id, entry.category]))).toEqual({
       postgres: 'relational',
       mongodb: 'key_value_document',
@@ -75,6 +101,17 @@ describe('the catalog', () => {
       clickhouse: 'analytics',
       firebase: 'cloud',
       kafka: 'other',
+      mysql: 'relational',
+      mariadb: 'relational',
+      sqlserver: 'relational',
+      sqlite: 'files',
+      cockroachdb: 'relational',
+      tidb: 'relational',
+      oceanbase: 'relational',
+      starrocks: 'analytics',
+      redshift: 'analytics',
+      pglite: 'relational',
+      databend: 'analytics',
     });
   });
 
@@ -82,6 +119,149 @@ describe('the catalog', () => {
     for (const entry of CONNECTION_CATALOG) expect(SETUP_INSTRUCTIONS).toContain(`- ${entry.id} (${entry.name})`);
     expect(SETUP_INSTRUCTIONS).toContain('redis-mcp-server has no read-only mode');
     expect(SETUP_INSTRUCTIONS).toContain('mongodb+srv://');
+    expect(SETUP_INSTRUCTIONS).toContain('- sqlite (SQLite): config path; secret: none;');
+    expect(SETUP_INSTRUCTIONS).toContain('mcp-server-starrocks has no read-only mode');
+  });
+});
+
+const READ_ONLY_TOML = path.join(LAUNCH_DIR, 'dbhub-readonly.toml');
+
+const launchAt = (type: ConnectionType, access: AccessLevel, secret: string | null = 'p@ss') =>
+  launchFor({ type, config: SAMPLES[type], secret, access, launchDir: LAUNCH_DIR });
+
+describe('SQL wire databases', () => {
+  it.each([
+    ['mysql', 'mysql://reader:p%40ss@mysql.example.com:3306/shop?sslmode=require'],
+    ['mariadb', 'mariadb://reader:p%40ss@maria.example.com:3306/shop'],
+    ['sqlserver', 'sqlserver://sa:p%40ss@sql.example.com:1433/shop?sslmode=require'],
+    ['sqlite', 'sqlite:///Users/me/app.db'],
+    ['cockroachdb', 'postgres://root:p%40ss@crdb.example.com:26257/defaultdb?sslmode=verify-full'],
+    ['tidb', 'mysql://root:p%40ss@tidb.example.com:4000/test'],
+    ['oceanbase', 'mysql://root%40test:p%40ss@ob.example.com:2881/test'],
+    ['pglite', 'postgres://postgres:p%40ss@localhost:5432/postgres?sslmode=disable'],
+  ] as const)('starts %s on dbhub, read-only through its TOML unless the Access Level is write', (type, dsn) => {
+    const read = launchAt(type, AccessLevel.Read);
+    expect(read?.env).toEqual({ DSN: dsn });
+    expect(read?.target).toBe(`npx -y @bytebase/dbhub@latest --transport stdio --config ${READ_ONLY_TOML}`);
+    expect(launchAt(type, AccessLevel.Write)?.target).toBe('npx -y @bytebase/dbhub@latest --transport stdio');
+    expect(pingFor(type)).toEqual({ tool: 'execute_sql', args: { sql: 'select 1' } });
+  });
+
+  it('escapes the characters dbhub reads in a SQLite path', () => {
+    const launch = launchFor({
+      type: 'sqlite',
+      config: { path: '/tmp/100% sure?.db' },
+      secret: null,
+      access: AccessLevel.Read,
+      launchDir: LAUNCH_DIR,
+    });
+    expect(launch?.env.DSN).toBe('sqlite:///tmp/100%25 sure%3F.db');
+  });
+
+  it('starts StarRocks and Databend with write on, the only level besides none they allow', () => {
+    expect(launchAt('starrocks', AccessLevel.Write)).toEqual({
+      target: 'uvx --from mcp-server-starrocks@latest --with fastmcp~=2.14 mcp-server-starrocks',
+      env: {
+        STARROCKS_HOST: 'fe.example.com',
+        STARROCKS_PORT: '9030',
+        STARROCKS_USER: 'root',
+        STARROCKS_PASSWORD: 'p@ss',
+      },
+    });
+    expect(pingFor('starrocks')).toEqual({ tool: 'read_query', args: { query: 'select 1' } });
+    expect(launchAt('databend', AccessLevel.Write)).toEqual({
+      target: 'uvx --from mcp-databend@latest mcp-databend',
+      env: {
+        DATABEND_DSN: 'databend://root:p%40ss@localhost:8000/default?sslmode=disable',
+        DATABEND_MCP_SAFE_MODE: 'false',
+      },
+    });
+    for (const type of ['starrocks', 'databend'] as const) {
+      expect(catalogEntry(type).access).toEqual([AccessLevel.None, AccessLevel.Write]);
+      expect(catalogEntry(type).accessNote).toMatch(/read and write or nothing/);
+    }
+  });
+
+  it('starts Redshift read-only unless the Access Level is write, signed in by the AWS profile', () => {
+    expect(launchAt('redshift', AccessLevel.Read, null)).toEqual({
+      target: 'uvx --from awslabs.redshift-mcp-server@latest awslabs.redshift-mcp-server',
+      env: { AWS_REGION: 'us-east-1', ACCESS_MODE: 'read-only', FASTMCP_LOG_LEVEL: 'ERROR' },
+    });
+    const write = launchFor({
+      type: 'redshift',
+      config: { ...SAMPLES.redshift, profile: 'analytics' },
+      secret: null,
+      access: AccessLevel.Write,
+      launchDir: LAUNCH_DIR,
+    });
+    expect(write?.env).toMatchObject({ AWS_PROFILE: 'analytics', ACCESS_MODE: 'read-write' });
+    expect(pingFor('redshift')).toEqual({ tool: 'list_clusters', args: {} });
+  });
+
+  it('refuses a SQLite path the daemon could not open from any folder', () => {
+    const sqlite = catalogEntry('sqlite').config;
+    expect(sqlite.safeParse({ path: 'app.db' }).success).toBe(false);
+    expect(sqlite.safeParse({ path: '~/app.db' }).success).toBe(true);
+    expect(sqlite.safeParse({ path: 'C:\\data\\app.db' }).success).toBe(true);
+    expect(catalogEntry('mysql').config.safeParse({ ...SAMPLES.mysql, tls: 'prefer' }).success).toBe(false);
+  });
+
+  it.each([
+    [
+      'mysql://app:pw@mysql.example.com/shop?sslmode=require',
+      'mysql',
+      { host: 'mysql.example.com', port: 3306, database: 'shop', user: 'app', tls: 'require' },
+      'pw',
+    ],
+    [
+      'mariadb://maria.example.com:3307/shop',
+      'mariadb',
+      { host: 'maria.example.com', port: 3307, database: 'shop', user: 'root' },
+    ],
+    [
+      'mssql://sa:pw@sql.example.com',
+      'sqlserver',
+      { host: 'sql.example.com', port: 1433, database: 'master', user: 'sa' },
+      'pw',
+    ],
+    [
+      'cockroachdb://max@crdb.example.com/bank?sslmode=verify-full',
+      'cockroachdb',
+      { host: 'crdb.example.com', port: 26257, database: 'bank', user: 'max', tls: 'verify-full' },
+    ],
+    ['tidb://tidb.example.com', 'tidb', { host: 'tidb.example.com', port: 4000, database: 'test', user: 'root' }],
+    [
+      'oceanbase://root%40sales:pw@ob.example.com/crm',
+      'oceanbase',
+      { host: 'ob.example.com', port: 2881, database: 'crm', user: 'root@sales' },
+      'pw',
+    ],
+    [
+      'starrocks://fe.example.com/sales',
+      'starrocks',
+      { host: 'fe.example.com', port: 9030, database: 'sales', user: 'root' },
+    ],
+    ['pglite://localhost', 'pglite', { host: 'localhost', port: 5432, database: 'postgres', user: 'postgres' }],
+    [
+      'databend://root:@localhost/default',
+      'databend',
+      { host: 'localhost', port: 8000, database: 'default', user: 'root' },
+    ],
+    [
+      'redshift://admin@analytics.abc123.us-east-1.redshift.amazonaws.com:5439/sales',
+      'redshift',
+      { region: 'us-east-1', cluster: 'analytics', database: 'sales' },
+    ],
+    [
+      'redshift://wg.123456789012.eu-west-2.redshift-serverless.amazonaws.com:5439',
+      'redshift',
+      { region: 'eu-west-2', cluster: 'wg', database: 'dev' },
+    ],
+    ['sqlite:///Users/me/app.db', 'sqlite', { path: '/Users/me/app.db' }],
+    ['sqlite:/Users/me/my%20app.db', 'sqlite', { path: '/Users/me/my app.db' }],
+    ['sqlite3://~/app.db', 'sqlite', { path: '~/app.db' }],
+  ])('imports %s', (url, type, config, secret?: string) => {
+    expect(importConnectionUrl(url)).toEqual({ type, config, ...(secret ? { secret } : {}) });
   });
 });
 
@@ -127,8 +307,8 @@ describe('Import from URL', () => {
   });
 
   it('says when no type reads the scheme, or the text is no URL', () => {
-    expect(importConnectionUrl('mysql://root@localhost:3306/app')).toEqual({
-      error: 'No Connection type reads mysql:// yet.',
+    expect(importConnectionUrl('oracle://system@localhost:1521/XE')).toEqual({
+      error: 'No Connection type reads oracle:// yet.',
     });
     expect(importConnectionUrl('db.example.com')).toHaveProperty('error');
     expect(importConnectionUrl('postgres://db.example.com:port/x')).toHaveProperty('error');
@@ -194,12 +374,16 @@ describe('install on demand', () => {
     const { daemon } = await start();
     const { body } = await api(daemon).get('/connection-types');
     const by = Object.fromEntries(body.data.map((one: { id: string; install: string }) => [one.id, one.install]));
-    expect(by).toEqual({
+    expect(by).toMatchObject({
       postgres: 'installed',
+      mysql: 'installed',
+      sqlite: 'installed',
       mongodb: 'missing',
       redis: 'missing',
       clickhouse: 'missing',
       firebase: 'missing',
+      starrocks: 'missing',
+      redshift: 'missing',
       kafka: 'none',
     });
     expect(body.data[0]).toMatchObject({ server: { runner: 'npx', package: '@bytebase/dbhub' }, detail: null });
@@ -255,11 +439,31 @@ describe('install on demand', () => {
     expect(installer.asked).toEqual(['redis-mcp-server', 'redis-mcp-server']);
   });
 
+  it('shares one install among the types that start the same package', async () => {
+    const { daemon, installer } = await start();
+    installer.there.delete('@bytebase/dbhub');
+    const states = async () =>
+      Object.fromEntries(
+        (await api(daemon).get('/connection-types')).body.data.map((one: { id: string; install: string }) => [
+          one.id,
+          one.install,
+        ]),
+      );
+    expect(await states()).toMatchObject({ postgres: 'missing', mysql: 'missing', sqlite: 'missing' });
+    await api(daemon).post('/connection-types/mysql/install');
+    expect((await api(daemon).post('/connection-types/sqlite/install')).body.data.install).toBe('installing');
+    expect(installer.asked).toEqual(['@bytebase/dbhub']);
+    expect(await states()).toMatchObject({ postgres: 'installing', tidb: 'installing', redis: 'missing' });
+    installer.end();
+    await until(states, (now) => now.pglite === 'installed', 'the shared install');
+    expect(await states()).toMatchObject({ postgres: 'installed', mysql: 'installed', sqlserver: 'installed' });
+  });
+
   it('refuses a type with no server and an unknown id', async () => {
     const { daemon } = await start();
     const kafka = await api(daemon).post('/connection-types/kafka/install');
     expect(kafka.status).toBe(400);
     expect(kafka.body.error.message).toContain('no MCP server');
-    expect((await api(daemon).post('/connection-types/mysql/install')).status).toBe(404);
+    expect((await api(daemon).post('/connection-types/oracle/install')).status).toBe(404);
   });
 });

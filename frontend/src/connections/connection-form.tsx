@@ -114,33 +114,35 @@ export function ConnectionForm({
             </label>
           );
         })}
-        <div className="flex flex-col gap-1 text-xs font-semibold">
-          <label htmlFor="connection-secret">
-            {entry.secret.label}
-            {entry.secret.required ? '' : ' (optional)'}
-          </label>
-          {entry.secret.multiline ? (
-            <textarea
-              id="connection-secret"
-              className={input}
-              rows={4}
-              value={secret}
-              spellCheck={false}
-              onChange={(event) => setSecret(event.target.value)}
-            />
-          ) : (
-            <input
-              id="connection-secret"
-              className={input}
-              type="password"
-              autoComplete="off"
-              value={secret}
-              placeholder={connection?.secret_stored ? 'stored in the Keychain' : ''}
-              onChange={(event) => setSecret(event.target.value)}
-            />
-          )}
-          <span className="font-normal text-neutral-700">Kept in the Keychain; never shown again.</span>
-        </div>
+        {entry.secret.holds !== 'none' && (
+          <div className="flex flex-col gap-1 text-xs font-semibold">
+            <label htmlFor="connection-secret">
+              {entry.secret.label}
+              {entry.secret.required ? '' : ' (optional)'}
+            </label>
+            {entry.secret.multiline ? (
+              <textarea
+                id="connection-secret"
+                className={input}
+                rows={4}
+                value={secret}
+                spellCheck={false}
+                onChange={(event) => setSecret(event.target.value)}
+              />
+            ) : (
+              <input
+                id="connection-secret"
+                className={input}
+                type="password"
+                autoComplete="off"
+                value={secret}
+                placeholder={connection?.secret_stored ? 'stored in the Keychain' : ''}
+                onChange={(event) => setSecret(event.target.value)}
+              />
+            )}
+            <span className="font-normal text-neutral-700">Kept in the Keychain; never shown again.</span>
+          </div>
+        )}
         <div className="flex flex-col gap-1">
           <Segmented
             label="Agent access"

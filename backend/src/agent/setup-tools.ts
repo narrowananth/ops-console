@@ -161,7 +161,10 @@ function keychainImport(os: 'darwin' | 'linux' | 'win32'): string {
 /** One line per catalog entry: its fields, its secret, the Access Levels it allows and why, and its note. */
 function typeLines(): string {
   return CONNECTION_CATALOG.map((entry) => {
-    const secret = `${entry.secret.label.toLowerCase()}${entry.secret.required ? '' : ', optional'}`;
+    const secret =
+      entry.secret.holds === 'none'
+        ? 'none'
+        : `${entry.secret.label.toLowerCase()}${entry.secret.required ? '' : ', optional'}`;
     const access = `Access Levels ${entry.access.join(', ')}${entry.accessNote ? ` (${entry.accessNote})` : ''}`;
     const fields = entry.fields.map((field) => field.key).join(', ');
     return `  - ${entry.id} (${entry.name}): config ${fields}; secret: ${secret}; ${access}.${entry.agentNote ? ` ${entry.agentNote}` : ''}`;
