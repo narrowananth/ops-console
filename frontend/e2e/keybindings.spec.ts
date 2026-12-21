@@ -71,7 +71,7 @@ test('Unassign frees a default shortcut, and Reset to default brings it back', a
 
 test('F6 and Shift+F6 move focus between the sidebar, the list and the page, round the end', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=appearance#token=${daemon.token}`);
   await expect(page.getByRole('heading', { name: 'Display' })).toBeVisible();
 
   await page.keyboard.press('F6');
@@ -86,10 +86,10 @@ test('F6 and Shift+F6 move focus between the sidebar, the list and the page, rou
   await expect.poll(() => focusedArea(page)).toBe('content');
 
   // An area keeps the control last focused in it.
-  await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Privacy' }).focus();
+  await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Storage & privacy' }).focus();
   await page.keyboard.press('F6');
   await page.keyboard.press('Shift+F6');
   await expect(
-    page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Privacy' }),
+    page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Storage & privacy' }),
   ).toBeFocused();
 });

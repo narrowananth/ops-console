@@ -121,7 +121,7 @@ test('Start at login shows in the On this machine section, after Notifications',
   await expect(login).toContainText('on');
   await expect(login.getByRole('button', { name: 'Open Login Items' })).toBeVisible();
   const headings = await main.getByRole('heading', { level: 2 }).allTextContents();
-  expect(headings.indexOf('On this machine')).toBeGreaterThan(headings.indexOf('Notifications'));
+  expect(headings.at(-1)).toBe('On this machine');
 });
 
 /** Answers `/api/machine/admin` from `state`, as the daemon would; a PUT runs `answer` and records its body. */

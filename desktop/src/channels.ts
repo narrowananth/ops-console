@@ -28,5 +28,7 @@ export const REVEAL_CHANNEL = 'ops-console:reveal-window';
 export const RESTART_DAEMON_CHANNEL = 'ops-console:restart-daemon';
 /** The page's count of Sessions with an unread notification (invoke); the app sends it back empty when it cleared it. */
 export const NOTIFICATION_BADGE_CHANNEL = 'ops-console:notification-badge';
+/** The page's theme, `light` or `dark`: the window buttons on its bar take its colours. */
+export const WINDOW_BAR_THEME_CHANNEL = 'ops-console:window-bar-theme';
 /** The OS's preferred interface languages and its regional locale (sync): the page's System default language and times. */
 export const SYSTEM_LOCALES_CHANNEL = 'ops-console:system-locales';

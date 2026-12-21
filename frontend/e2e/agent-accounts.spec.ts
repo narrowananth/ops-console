@@ -299,7 +299,7 @@ test('Settings › Accounts reads CLIProxy, Agent accounts with a group per agen
   page,
 }) => {
   await routeAccounts(page, TWO);
-  await page.goto(`${daemon.url}/settings#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=accounts#token=${daemon.token}`);
 
   // The Accounts tab's pane: the Settings list beside it has an Agent accounts group of its own.
   const pane = page.getByRole('region', { name: 'Accounts', exact: true });
@@ -308,6 +308,7 @@ test('Settings › Accounts reads CLIProxy, Agent accounts with a group per agen
     'Agent accounts',
     'Account switching',
     'Defaults for new sessions',
+    'Agent CLIs',
   ]);
   const view = pane.getByRole('region', { name: 'Agent accounts' });
   await expect(view.getByRole('heading', { level: 3 })).toHaveText(['Add an account', 'Claude Code accounts']);
@@ -329,7 +330,7 @@ test('Settings › Accounts reads CLIProxy, Agent accounts with a group per agen
 
 test('the defaults for new sessions are the agent, its model, the effort and the access', async ({ page }) => {
   await routeAccounts(page, TWO);
-  await page.goto(`${daemon.url}/settings#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=accounts#token=${daemon.token}`);
 
   const defaults = page.getByRole('region', { name: 'Defaults for new sessions' });
   const controls = defaults.getByRole('button');
@@ -365,7 +366,7 @@ test('the defaults for new sessions are the agent, its model, the effort and the
 
 test('an agent with no account shows its empty state, and its card in Add an account', async ({ page }) => {
   await routeAccounts(page, []);
-  await page.goto(`${daemon.url}/settings#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=accounts#token=${daemon.token}`);
 
   const claude = page.getByRole('region', { name: 'Claude Code accounts' });
   await expect(claude).toContainText('No Claude Code account yet.');
@@ -375,7 +376,7 @@ test('an agent with no account shows its empty state, and its card in Add an acc
   await expect(page.getByText('Could not load the agent accounts.')).toHaveCount(0);
 });
 
-test('General holds Display, Handoff, Chat, Notifications, Screen reader, On this machine and Maintenance', async ({
+test('General holds Language and time, Background work and On this machine, and no account', async ({
   page,
 }) => {
   await routeAccounts(page, TWO);
@@ -383,20 +384,17 @@ test('General holds Display, Handoff, Chat, Notifications, Screen reader, On thi
 
   const pane = page.getByRole('region', { name: 'General', exact: true });
   await expect(pane.getByRole('heading', { level: 2 })).toHaveText([
-    'Display',
-    'Handoff',
-    'Chat',
-    'Notifications',
-    'Screen reader',
+    // Confirmations shows in the Desktop app only.
+    'Language and time',
+    'Background work',
     'On this machine',
-    'Maintenance',
   ]);
   await expect(pane.getByRole('region', { name: 'Agent accounts' })).toHaveCount(0);
 });
 
 test('Add an account has a card per agent, whose menu starts the sign-in it names', async ({ page }) => {
   const sent = await routeAccounts(page, TWO);
-  await page.goto(`${daemon.url}/settings#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=accounts#token=${daemon.token}`);
 
   const grid = page.getByRole('region', { name: 'Add an account' });
   const card = grid.getByRole('button', { name: 'Add a Claude Code account' });
@@ -441,7 +439,7 @@ test('Add an account has a card per agent, whose menu starts the sign-in it name
 
 test('Get a sign-in link opens the sign-in link dialog', async ({ page }) => {
   const sent = await routeAccounts(page, TWO);
-  await page.goto(`${daemon.url}/settings#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=accounts#token=${daemon.token}`);
 
   await openMenu(page, page.getByRole('button', { name: 'Add a Claude Code account' }));
   await page.getByRole('menuitem', { name: 'Get a sign-in link' }).click();
@@ -467,7 +465,7 @@ test('Get a sign-in link opens the sign-in link dialog', async ({ page }) => {
 
 test("closing another agent's sign-in by link keeps it in its row until Delete sign-in", async ({ page }) => {
   const sent = await routeAccounts(page, TWO);
-  await page.goto(`${daemon.url}/settings#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=accounts#token=${daemon.token}`);
 
   await addBy(page, 'Codex', 'Get a sign-in link');
   const dialog = page.getByRole('dialog', { name: 'Sign in to Codex by link' });
@@ -496,7 +494,7 @@ async function addBy(page: Page, agent: string, option: string) {
 
 test("DeepSeek's card takes an API key, which never shows on the page, and signs the account in", async ({ page }) => {
   const sent = await routeAccounts(page, TWO);
-  await page.goto(`${daemon.url}/settings#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=accounts#token=${daemon.token}`);
 
   await addBy(page, 'DeepSeek', 'Add an API key');
   const dialog = page.getByRole('dialog', { name: 'Add a DeepSeek API key' });
@@ -522,7 +520,7 @@ test("DeepSeek's card takes an API key, which never shows on the page, and signs
 
 test('a key DeepSeek refuses says so, and another can be tried', async ({ page }) => {
   await routeAccounts(page, TWO);
-  await page.goto(`${daemon.url}/settings#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=accounts#token=${daemon.token}`);
 
   await addBy(page, 'DeepSeek', 'Add an API key');
   const dialog = page.getByRole('dialog', { name: 'Add a DeepSeek API key' });
@@ -536,7 +534,7 @@ test('a key DeepSeek refuses says so, and another can be tried', async ({ page }
 
 test('a Codex sign-in link shows the page and the code to enter, and Cancel stops it', async ({ page }) => {
   const sent = await routeAccounts(page, TWO);
-  await page.goto(`${daemon.url}/settings#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=accounts#token=${daemon.token}`);
 
   await addBy(page, 'Codex', 'Get a sign-in link');
   const dialog = page.getByRole('dialog', { name: 'Sign in to Codex by link' });
@@ -552,7 +550,7 @@ test('a Codex sign-in link shows the page and the code to enter, and Cancel stop
 
 test('Google Gemini and Antigravity sign in in this browser only: no sign-in link', async ({ page }) => {
   await routeAccounts(page, TWO);
-  await page.goto(`${daemon.url}/settings#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=accounts#token=${daemon.token}`);
 
   for (const agent of ['Google Gemini', 'Antigravity']) {
     await openMenu(page, page.getByRole('button', { name: `Add a ${agent} account` }));
@@ -589,7 +587,7 @@ test("Cursor's card offers Install when its CLI is missing, then signs in", asyn
     cursorInstalled = true;
     return route.fulfill({ json: { data: [tool()] } });
   });
-  await page.goto(`${daemon.url}/settings#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=accounts#token=${daemon.token}`);
 
   await addBy(page, 'Cursor', 'Get a sign-in link');
   const dialog = page.getByRole('dialog', { name: 'Sign in to Cursor by link' });
@@ -605,7 +603,7 @@ test("Cursor's card offers Install when its CLI is missing, then signs in", asyn
 
 test('a sign-in that takes an OAuth client secret asks for it once, then signs in', async ({ page }) => {
   const sent = await routeAccounts(page, TWO);
-  await page.goto(`${daemon.url}/settings#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=accounts#token=${daemon.token}`);
 
   await addBy(page, 'Antigravity', 'Sign in in this browser');
   const dialog = page.getByRole('dialog', { name: 'Sign in to Antigravity' });
@@ -625,7 +623,7 @@ test('a sign-in that takes an OAuth client secret asks for it once, then signs i
 
 test('a browser sign-in opens the provider page in a new tab', async ({ page }) => {
   const sent = await routeAccounts(page, TWO);
-  await page.goto(`${daemon.url}/settings#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=accounts#token=${daemon.token}`);
 
   const opened = page.waitForEvent('popup');
   await addBy(page, 'Grok', 'Sign in in this browser');
@@ -637,7 +635,7 @@ test('a browser sign-in opens the provider page in a new tab', async ({ page }) 
 
 test('a browser sign-in whose port is busy says so and offers a sign-in link', async ({ page }) => {
   const sent = await routeAccounts(page, TWO, ['codex']);
-  await page.goto(`${daemon.url}/settings#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=accounts#token=${daemon.token}`);
 
   await addBy(page, 'Codex', 'Sign in in this browser');
   const dialog = page.getByRole('dialog', { name: 'Sign in to Codex' });
@@ -659,7 +657,7 @@ test("every agent's rows have Claude Code's actions; a harness agent's says it n
     account('g1', 'me@example.com', { agent: 'gemini', plan: 'free' }),
   ]);
   const pills = page.getByRole('main').getByText('ACTIVE', { exact: true });
-  await page.goto(`${daemon.url}/settings#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=accounts#token=${daemon.token}`);
 
   const codex = page.getByRole('region', { name: 'Codex accounts' });
   const row = codex.getByRole('listitem', { name: 'dev@example.com' });
@@ -817,7 +815,7 @@ test('a saved default model the plan does not offer reads by name, never its id,
     body.data.session_defaults = { model: 'gpt-6.3-astra', effort: 'high', access_mode: 'auto' };
     return route.fulfill({ response, json: body });
   });
-  await page.goto(`${daemon.url}/settings#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=accounts#token=${daemon.token}`);
 
   const defaults = page.getByRole('region', { name: 'Defaults for new sessions' });
   await expect(defaults.getByRole('button', { name: 'Default agent' })).toHaveText('Codex');

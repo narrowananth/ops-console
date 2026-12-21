@@ -1,21 +1,28 @@
 import { Navigate, useLocation } from 'react-router-dom';
 
-/** The old Agent runs address: the same view as a tab of Settings, its filters kept. */
+/** The old Agent runs address: the same view on the Activity page, its filters kept. */
 export function OldAgentRunsAddress() {
   const { search } = useLocation();
   const params = new URLSearchParams(search);
-  const view = params.get('view');
-  params.set('tab', view === 'failures' ? 'failures' : view === 'insights' ? 'insights' : 'runs');
-  if (view === 'insights') params.delete('view');
-  return <Navigate to={`/settings?${params}`} replace />;
+  if (params.get('view') === 'insights') {
+    params.delete('view');
+    params.set('tab', 'insights');
+  }
+  const query = params.toString();
+  return <Navigate to={`/activity${query ? `?${query}` : ''}`} replace />;
 }
 
-/** The old Accounts & Privacy address: Accounts, Usage or Privacy in Settings, with the account, range and section. */
+/**
+ * The old Accounts & Privacy address: Settings › Accounts, the Usage page, or Settings › Storage & privacy, with the
+ * account, range and section.
+ */
 export function OldAccountsAddress() {
   const { search, hash } = useLocation();
   const params = new URLSearchParams(search);
   const tab = params.get('tab');
-  if (tab !== 'usage' && tab !== 'privacy') params.delete('tab');
-  const query = params.toString();
-  return <Navigate to={`/settings${query ? `?${query}` : ''}${hash}`} replace />;
+  params.delete('tab');
+  const rest = params.toString();
+  if (tab === 'usage') return <Navigate to={`/usage${rest ? `?${rest}` : ''}${hash}`} replace />;
+  params.set('tab', tab === 'privacy' ? 'storage' : 'accounts');
+  return <Navigate to={`/settings?${params}${hash}`} replace />;
 }

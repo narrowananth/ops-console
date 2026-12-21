@@ -277,7 +277,7 @@ export function AgentRunsActions() {
  * The Agent runs page: every run in the console, whether to look at it and why, what it does and where its time goes,
  * why it is slow or ended, and the controls to pause, stop, play, retry or dismiss it.
  */
-/** Settings › Runs: the runs going and just ended, their health, and the Runs list. */
+/** Activity › Runs: the runs going and just ended, their health, and the Runs list. */
 export function RunsView() {
   const runsQuery = useAgentRuns();
   const usage = useAgentUsage().data;

@@ -34,6 +34,8 @@ function load<M, K extends keyof M>(importer: () => Promise<M>, named: K) {
   return lazy(async () => ({ default: (await importer())[named] as ComponentType }));
 }
 
+const ActivityPage = load(() => import('../activity/activity-page'), 'ActivityPage');
+const UsagePage = load(() => import('../usage/usage-page'), 'UsagePage');
 const IntegrationsTab = load(() => import('../integrations/integrations-tab'), 'IntegrationsTab');
 const MonitorView = load(() => import('../monitor/monitor-view'), 'MonitorView');
 const ReposTab = load(() => import('../repos/repos-tab'), 'ReposTab');
@@ -77,7 +79,7 @@ export function Shell() {
   useCommand('navigation.back', () => navigate(-1));
   useCommand('navigation.forward', () => navigate(1));
   useCommand('appearance.cycle', toggleTheme);
-  useCommand('usage.open', () => navigate('/settings?tab=usage'));
+  useCommand('usage.open', () => navigate('/usage'));
   // A new Session from any page: the Sessions inbox opens its New Session form.
   const requestNew = useSessionNavigation((state) => state.requestNew);
   useCommand('session.new', () => {
@@ -134,11 +136,31 @@ export function Shell() {
             <Route path="/workspace" element={<OldWorkspaceAddress />} />
             <Route path="/agent-runs" element={<OldAgentRunsAddress />} />
             <Route
+              path="/activity"
+              element={
+                <Page title="Activity" sub="Every agent run: going now, failed, and what the agents did">
+                  <Loading>
+                    <ActivityPage />
+                  </Loading>
+                </Page>
+              }
+            />
+            <Route
+              path="/usage"
+              element={
+                <Page title="Usage" sub="What each agent account spent">
+                  <Loading>
+                    <UsagePage />
+                  </Loading>
+                </Page>
+              }
+            />
+            <Route
               path="/settings"
               element={
                 <Page
                   title="Settings"
-                  sub="Agent accounts, what they spent, what this machine keeps, and the agents' runs, insights and failures"
+                  sub="How the console looks and behaves, the agents' accounts and defaults, worktrees, remote access and storage"
                   width="full"
                 >
                   <Loading>

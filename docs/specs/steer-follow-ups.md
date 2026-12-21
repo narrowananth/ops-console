@@ -17,7 +17,7 @@ any number of messages, and each one can be sent now, edited or removed. It also
 
 ## Behavior
 
-1. Settings › General › Chat has **Follow-up behaviour**: Steer or Queue. The default is Steer, and the browser keeps
+1. Settings › Chat has **Follow-up behaviour**: Steer or Queue. The default is Steer, and the browser keeps
    the choice (t3code keeps it per client).
 2. With a run going, Enter in the composer does the follow-up behaviour. `mod+Enter` (Cmd on macOS, Ctrl elsewhere)
    does the other one. The send button is labelled with the action Enter takes (Steer or Queue), and its tip names the
@@ -71,7 +71,7 @@ any number of messages, and each one can be sent now, edited or removed. It also
       `session.steerQueuedMessage` and `session.editQueuedMessage`, remappable in Settings › Keybindings.
 11. A steer that Claude Code had not read when the turn ended or was stopped goes back to the front of the queue, in
     order. It is not lost, and it is not sent twice.
-12. The Running tray, the Agent runs page and its detail show how many messages are queued, and each one has Send
+12. The Running tray, the Activity page and its detail show how many messages are queued, and each one has Send
     now and Remove.
 13. Sessions that take no messages (pull request thread answers, reviews) have no queue and no steer, as before.
 
@@ -199,8 +199,8 @@ Fires on every change to the queue, as for any change to the Session row. The cl
   Up to three messages show; a longer queue shows the first two and "Show all N queued" (t3code `QUEUE_VISIBLE_ROWS`).
   Each row has the message in two lines with its chips, and Send now, Edit and Remove as icons; the row being edited
   reads "Editing in the composer" with Cancel.
-- **Settings › General › Chat**: Follow-up behaviour, a Steer and Queue switch, with one line on each.
-- **Running tray, Agent runs page and detail**: "N queued", with each message listed with Send now and Remove.
+- **Settings › Chat**: Follow-up behaviour, a Steer and Queue switch, with one line on each.
+- **Running tray, Activity page and detail**: "N queued", with each message listed with Send now and Remove.
 - **Transcript**: a steer part is the operator's words in a small box inside the agent's turn, marked Steered.
 
 ## Rejected

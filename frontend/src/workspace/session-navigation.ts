@@ -7,18 +7,25 @@ const RECENT_LIMIT = 20;
 type Navigation = {
   /** Set by `session.new` from any page; the Sessions inbox opens its New Session form and clears it. */
   newRequested: boolean;
+  /** Set by the sidebar's Search; the Sessions inbox focuses its search field and clears it. */
+  searchRequested: boolean;
   /** Sessions the operator opened, newest first, for `session.recent.next` and `.previous`. */
   recent: string[];
   requestNew: () => void;
   takeNewRequest: () => void;
+  requestSearch: () => void;
+  takeSearchRequest: () => void;
   visit: (sessionId: string) => void;
 };
 
 export const useSessionNavigation = create<Navigation>((set) => ({
   newRequested: false,
+  searchRequested: false,
   recent: [],
   requestNew: () => set({ newRequested: true }),
   takeNewRequest: () => set({ newRequested: false }),
+  requestSearch: () => set({ searchRequested: true }),
+  takeSearchRequest: () => set({ searchRequested: false }),
   visit: (sessionId) =>
     set((now) =>
       now.recent[0] === sessionId

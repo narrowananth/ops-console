@@ -159,20 +159,27 @@ async function desktop(page: Page) {
 const open = (page: Page, path = '/') => page.goto(`${daemon.url}${path}#token=${daemon.token}`);
 const calls = (page: Page) => page.evaluate(() => (window as unknown as { desktopCalls: string[] }).desktopCalls);
 
-test('About shows the track, the agent CLIs by how each updates, and their automatic option', async ({ page }) => {
+test('Accounts shows the agent CLIs by how each updates, and their automatic option', async ({ page }) => {
+  const sent = await mock(page);
+  await open(page, '/settings?tab=accounts');
+  const clis = page.getByRole('region', { name: 'Agent CLIs' });
+  await expect(clis).toContainText('Claude Code CLI');
+  await expect(clis).toContainText('Installed with its own updater: claude update.');
+  await expect(clis).toContainText('Update it with Update it through Nix.');
+  await clis.getByRole('button', { name: 'Update now' }).click();
+  await clis.getByRole('switch', { name: 'Update agent CLIs automatically' }).click();
+  await expect
+    .poll(() => sent.map((one) => `${one.method} ${one.path}`))
+    .toEqual(expect.arrayContaining(['POST /api/updates/agent-clis/claude', 'PATCH /api/settings']));
+});
+
+test('About shows the version and the Update track, and no agent CLI', async ({ page }) => {
   const sent = await mock(page);
   await open(page, '/settings?tab=about');
   const about = page.getByRole('region', { name: 'Ops Console' });
   await expect(about).toContainText('Version 2.2.0');
   await expect(about).toContainText('2.3.0 is available.');
-  await expect(about).toContainText('Claude Code CLI');
-  await expect(about).toContainText('Installed with its own updater: claude update.');
-  await expect(about).toContainText('Update it with Update it through Nix.');
-  await about.getByRole('button', { name: 'Update now' }).click();
-  await about.getByRole('switch', { name: 'Update agent CLIs automatically' }).click();
-  await expect
-    .poll(() => sent.map((one) => `${one.method} ${one.path}`))
-    .toEqual(expect.arrayContaining(['POST /api/updates/agent-clis/claude', 'PATCH /api/settings']));
+  await expect(page.getByRole('region', { name: 'Agent CLIs' })).toHaveCount(0);
 
   await about.getByText('Nightly', { exact: true }).click();
   const confirm = page.getByRole('alertdialog', { name: 'Switch to Nightly?' });
@@ -194,7 +201,7 @@ test('Update everything lists each part, what is skipped and the runs a restart 
   await expect(dialog).toContainText('2 running agent runs will be interrupted and can resume after the restart.');
 });
 
-test('Carry on runs after a restart is a switch in Maintenance', async ({ page }) => {
+test('Carry on runs after a restart is a switch in General › Background work', async ({ page }) => {
   const sent = await mock(page);
   await open(page, '/settings?tab=general');
   await page.getByRole('switch', { name: 'Carry on runs after a restart' }).click();

@@ -49,12 +49,13 @@ export function statusPage(text: ReturnType<typeof statusText>): string {
 <style>
   :root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }
   body { margin: 0; min-height: 100vh; display: grid; place-items: center; }
+  .bar { position: fixed; inset: 0 0 auto; height: 40px; -webkit-app-region: drag; }
   main { max-width: 34rem; padding: 2rem; }
   h1 { font-size: 1.15rem; margin: 0 0 .5rem; }
   pre { white-space: pre-wrap; word-break: break-word; font-size: 12px; padding: .75rem; border-radius: 8px;
     background: color-mix(in srgb, currentColor 8%, transparent); }
   button { font: inherit; padding: .35rem .9rem; border-radius: 8px; cursor: pointer; }
-</style></head><body><main role="status">
+</style></head><body><div class="bar"></div><main role="status">
 <h1>${escapeHtml(text.title)}</h1><p>${escapeHtml(text.body)}</p>
 ${text.code === undefined ? '' : `<pre>${escapeHtml(text.code)}</pre>`}
 ${text.retry ? '<button id="retry" type="button">Try again</button>' : ''}

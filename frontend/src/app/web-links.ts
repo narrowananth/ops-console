@@ -7,7 +7,7 @@ import { useCreateAnonymousSession, useRepos } from '../lib/queries';
 import { useStored } from '../lib/remember';
 import { pullRequestPath, sessionPath } from '../workspace/links';
 
-/** Settings › About › Open pull requests in Ops Console: a pull request link of an imported Repo opens on its page. */
+/** Settings › Diffs & pull requests › Open pull requests in Ops Console: a pull request link of an imported Repo opens on its page. */
 export const OPEN_PULL_REQUESTS_KEY = 'desktop.open-pull-requests-in-console';
 
 /** The Session page whose Browser panel is open now, and the way to open a tab in it; null when none is. */

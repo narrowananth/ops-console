@@ -23,7 +23,7 @@ The agent splits work across subagents, but the operator sees only a count in th
 12. Hovering a subagent, in that list or in Lineage, opens a card: title, model (`Sonnet 5.5`), state with its time, and the Session's branch, since subagents share the Session's worktree. The model is the one of the subagent's first message; it is empty until the subagent has spoken. A subagent does not open as a Session, so its rows link nowhere.
 13. When a subagent's tool call needs an Approval, a line above the waiting row reads `Subagent needs approval` with the subagent's title and an `Open approval` button that scrolls to that Approval in the composer's panel and focuses it. The Approval records the subagent that asked; the main agent's leave it empty.
 14. While a Session's messages load after a switch, `Syncing messages…` shows above the composer.
-15. Must not regress: the Running tray's subagent nesting, the Agent runs page, the Browser and Diff panels, and a Session with no subagent.
+15. Must not regress: the Running tray's subagent nesting, the Activity page, the Browser and Diff panels, and a Session with no subagent.
 
 ## Settled
 

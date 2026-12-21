@@ -73,15 +73,21 @@ test('the Sidebar warns of severe levels only, and a hide lasts in this browser 
   await expect(notice).toHaveCount(0);
 });
 
-test('Settings › General › Maintenance shows Keep awake and offers Reclaim from 1 GiB', async ({ page }) => {
-  const state = await maintenance(page, calm);
+test('Settings › General › Background work shows Keep awake', async ({ page }) => {
+  await maintenance(page, calm);
   await open(page, '/settings?tab=general');
-  const section = page.getByRole('region', { name: 'Maintenance' });
+  const section = page.getByRole('region', { name: 'Background work' });
   await expect(section.getByRole('switch', { name: 'Keep awake while agents work' })).toHaveAttribute(
     'aria-checked',
     'true',
   );
   await expect(section).toContainText('Keeping this machine awake now.');
+});
+
+test('Settings › Storage & privacy › Database offers Reclaim from 1 GiB', async ({ page }) => {
+  const state = await maintenance(page, calm);
+  await open(page, '/settings?tab=storage');
+  const section = page.getByRole('region', { name: 'Database' });
   await expect(section).toContainText('3.00 GiB, 2.00 GiB reclaimable.');
 
   await section.getByRole('button', { name: 'Reclaim' }).click();

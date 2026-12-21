@@ -3,7 +3,17 @@ import { useLocation } from 'react-router-dom';
 import { z } from 'zod';
 import { readStored, writeStored } from '../lib/remember';
 
-const PAGE_PATHS = ['/monitor', '/sessions', '/pull-requests', '/integrations', '/repos', '/settings', '/skills'];
+const PAGE_PATHS = [
+  '/monitor',
+  '/sessions',
+  '/pull-requests',
+  '/activity',
+  '/usage',
+  '/integrations',
+  '/repos',
+  '/settings',
+  '/skills',
+];
 const FIRST_PAGE = '/monitor';
 
 const pageOf = (pathname: string) => PAGE_PATHS.find((path) => pathname === path || pathname.startsWith(`${path}/`));

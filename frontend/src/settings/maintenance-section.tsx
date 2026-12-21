@@ -1,5 +1,6 @@
 import { formatBytes, type Maintenance } from '@ops-console/shared';
 import type { ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import { Section } from '../app/page';
 import { Button, Spinner } from '../components/ui/button';
 import { Toggle } from '../components/ui/toggle';
@@ -7,6 +8,7 @@ import { useMaintenance, useReclaim, useSetKeepAwake } from '../lib/maintenance-
 import { useContinueAfterRestart, useUpdates } from '../lib/queries';
 import { BackgroundActivityRows } from './background-activity';
 import { StorageCleanupRows } from './storage-cleanup';
+import { settingsTabPath } from './tabs';
 
 function Row({ title, text, children }: { title: string; text: ReactNode; children?: ReactNode }) {
   return (
@@ -36,28 +38,21 @@ function lastReclaim(last: Maintenance['database']['last']): string | null {
 }
 
 /**
- * Settings › General › Maintenance: Background activity, Keep awake while agents work, Reclaim database space once 1 GiB
- * is free inside the file (it pauses the runs going and plays them again after), log retention and Delete now.
+ * Settings › General › Background work: what the daemon does while nobody watches (Background activity), keeping the
+ * machine awake while agents work, and carrying on runs a restart cut off.
  */
-export function MaintenanceSection() {
+export function BackgroundSection() {
   const maintenance = useMaintenance();
   const setKeepAwake = useSetKeepAwake();
-  const reclaim = useReclaim();
   const updates = useUpdates().data?.data;
   const continueAfterRestart = useContinueAfterRestart();
   const data = maintenance.data;
-  const database = data?.database;
-  const reclaiming = database?.reclaiming === true || reclaim.isPending;
-  const last = database ? lastReclaim(database.last) : null;
   return (
-    <div id="maintenance" className="mb-8 scroll-mt-6">
-      <Section
-        title="Maintenance"
-        sub="Background activity, keeping the machine awake, the console's database file, and cleaning up worktrees and logs."
-      >
+    <div id="background" className="mb-8 scroll-mt-6">
+      <Section title="Background work" sub="What the console does on its own while agents work and after a restart.">
         {maintenance.isError && (
           <p role="alert" className="m-0 px-5 py-2 text-xs text-warn">
-            Could not read maintenance: {maintenance.error.message}
+            Could not read the machine's state: {maintenance.error.message}
           </p>
         )}
         <div className="divide-y divide-line">
@@ -81,40 +76,75 @@ export function MaintenanceSection() {
               onChange={(on) => continueAfterRestart.mutate(on)}
             />
           </Row>
-          <Row
-            title="Database"
-            text={
-              <>
-                {database
-                  ? `${formatBytes(database.bytes)}, ${formatBytes(database.reclaimable_bytes)} reclaimable. ${
-                      database.offered
-                        ? 'Reclaim gives it back to the disk. Runs pause while it works and play again after.'
-                        : 'Nothing needs reclaiming.'
-                    }`
-                  : '–'}
-                {last && <span className="mt-1 block">{last}</span>}
-                {reclaim.isError && (
-                  <span role="alert" className="mt-1 block text-warn">
-                    {reclaim.error.message}
-                  </span>
-                )}
-              </>
-            }
-          >
-            {(database?.offered || reclaiming) && (
-              <Button
-                className="px-3 py-1.25 text-xs"
-                disabled={reclaiming}
-                title="Rebuild the database file without its free pages"
-                onClick={() => reclaim.mutate()}
-              >
-                {reclaiming && <Spinner />}
-                {reclaiming ? 'Reclaiming…' : 'Reclaim'}
-              </Button>
-            )}
-          </Row>
+        </div>
+      </Section>
+    </div>
+  );
+}
+
+/**
+ * Settings › Storage & privacy › Cleanup rules and Database: log retention and Delete now, which runs it with the worktree
+ * rules at once; then the database file, with Reclaim once 1 GiB is free inside it (runs pause and play again after).
+ */
+export function MaintenanceSection() {
+  const maintenance = useMaintenance();
+  const reclaim = useReclaim();
+  const database = maintenance.data?.database;
+  const reclaiming = database?.reclaiming === true || reclaim.isPending;
+  const last = database ? lastReclaim(database.last) : null;
+  return (
+    <div id="maintenance" className="mb-8 scroll-mt-6">
+      <Section
+        title="Cleanup rules"
+        sub={
+          <>
+            They run when the console starts and every hour. The worktree rules are set in{' '}
+            <Link to={settingsTabPath('worktrees')}>Worktrees</Link>.
+          </>
+        }
+      >
+        <div className="divide-y divide-line">
           <StorageCleanupRows />
         </div>
+      </Section>
+      <Section title="Database" sub="The console's own SQLite file.">
+        {maintenance.isError && (
+          <p role="alert" className="m-0 px-5 py-2 text-xs text-warn">
+            Could not read the database: {maintenance.error.message}
+          </p>
+        )}
+        <Row
+          title="Database file"
+          text={
+            <>
+              {database
+                ? `${formatBytes(database.bytes)}, ${formatBytes(database.reclaimable_bytes)} reclaimable. ${
+                    database.offered
+                      ? 'Reclaim gives it back to the disk. Runs pause while it works and play again after.'
+                      : 'Nothing needs reclaiming.'
+                  }`
+                : '–'}
+              {last && <span className="mt-1 block">{last}</span>}
+              {reclaim.isError && (
+                <span role="alert" className="mt-1 block text-warn">
+                  {reclaim.error.message}
+                </span>
+              )}
+            </>
+          }
+        >
+          {(database?.offered || reclaiming) && (
+            <Button
+              className="px-3 py-1.25 text-xs"
+              disabled={reclaiming}
+              title="Rebuild the database file without its free pages"
+              onClick={() => reclaim.mutate()}
+            >
+              {reclaiming && <Spinner />}
+              {reclaiming ? 'Reclaiming…' : 'Reclaim'}
+            </Button>
+          )}
+        </Row>
       </Section>
     </div>
   );

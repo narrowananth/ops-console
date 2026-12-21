@@ -54,7 +54,7 @@ No change. The copy runs in the browser on text already shown; it reads nothing 
 ## UI
 
 Every screen that draws a block gets the icon: the Session transcript, a Report, a pull request thread and review, the
-Alert drawer and its Sample dialog, the Agent runs page detail, Approvals and the attachment viewer. States: idle, hover or focus, copied,
+Alert drawer and its Sample dialog, the Activity page detail, Approvals and the attachment viewer. States: idle, hover or focus, copied,
 not copied. No loading or empty state. The Running tray has no block.
 
 ## Rejected

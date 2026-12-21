@@ -15,7 +15,8 @@ import { PairPage } from '../remote/pair-page';
 import { useDiffColors } from '../workspace/diff-settings';
 import { CrashBoundary } from './crash-screen';
 import { Shell } from './shell';
-import { type Theme, useUi } from './ui-store';
+import { type Theme, useUi, watchSystemTheme } from './ui-store';
+import { WindowBar } from './window-bar';
 
 const BrowserWindow = lazy(async () => ({ default: (await import('../browser/browser-window')).BrowserWindow }));
 /** A Session's browser tab in a window of its own: it opens from the Browser panel and has no sidebar. */
@@ -155,12 +156,14 @@ const FAVICON: Record<Theme, string> = { light: '/favicon.svg', dark: '/favicon-
 export function App() {
   const theme = useUi((state) => state.theme);
   useDiffColors();
+  useEffect(watchSystemTheme, []);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     pageIcon()?.setAttribute('href', FAVICON[theme]);
   }, [theme]);
   return (
     <div className="theme-anim flex h-full min-h-160 flex-col bg-bg font-body text-text">
+      <WindowBar />
       <CrashBoundary>
         <Gate />
       </CrashBoundary>

@@ -79,7 +79,7 @@ text.
 ### No sandbox
 
 26. No run fails as a sandbox refusal, and there is no `Sandbox` failure class. A Run outcome recorded with it reads as
-    a permission error on the Agent runs page.
+    a permission error on the Activity page.
 
 ## Settled
 

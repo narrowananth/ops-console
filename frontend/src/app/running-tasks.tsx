@@ -1,6 +1,8 @@
 import { SessionState } from '@ops-console/shared';
+import { NavLink } from 'react-router-dom';
 import { RunTray } from '../agent-runs/run-tray';
 import { useAgentRuns } from '../lib/queries';
+import { lastAddress } from './last-address';
 import { SidebarPopover, useSidebarPopover } from './sidebar-popover';
 
 const NEEDS_YOU: SessionState[] = [SessionState.WaitingInput, SessionState.WaitingApproval];
@@ -45,9 +47,10 @@ export function OpensBeside() {
 }
 
 /**
- * The sidebar's tray of every agent run in any Session: the ones going now, with their subagents, and the ones that
- * stopped, were paused or ran out of usage, which stay until dismissed (`RunTray`). Its card shows how many go, with a
- * live ping while one does, and under it what waits on the operator or ended; a run waiting on the operator tints it.
+ * The sidebar's Activity card. It opens the Activity page; its arrow opens the tray beside the sidebar of every agent
+ * run in any Session: the ones going now, with their subagents, and the ones that stopped, were paused or ran out of
+ * usage, which stay until dismissed (`RunTray`). The card shows how many go, with a live ping while one does, and under
+ * it what waits on the operator or ended; a run waiting on the operator tints it.
  */
 export function RunningTasks({ collapsed }: { collapsed: boolean }) {
   const runs = useAgentRuns().data ?? [];
@@ -93,51 +96,64 @@ export function RunningTasks({ collapsed }: { collapsed: boolean }) {
       : live
         ? ['working', ended > 0 ? `${ended} ended` : null]
         : [ended > 0 ? `${ended} ended` : 'Nothing going'];
+  const tone =
+    waiting > 0
+      ? 'border-accent-300 bg-accent-100 text-accent-900'
+      : open
+        ? 'border-divider bg-card text-text'
+        : 'border-line bg-card text-text hover:border-divider';
   return (
     <div ref={box} className="relative">
-      <button
-        ref={trigger}
-        type="button"
-        aria-label="Running agents"
-        aria-expanded={open}
-        title={label}
-        onClick={() => setOpen(!open)}
-        className={`group flex w-full cursor-pointer items-center gap-2.5 rounded-lg border text-left text-xs shadow-sm transition-colors ${
-          waiting > 0
-            ? 'border-accent-300 bg-accent-100 text-accent-900 hover:bg-accent-200'
-            : open
-              ? 'border-divider bg-card text-text'
-              : 'border-line bg-card text-text hover:border-divider hover:bg-neutral-100'
-        } ${collapsed ? 'flex-col justify-center gap-0.5 py-1.5' : 'px-2.5 py-2'}`}
-      >
-        {collapsed ? (
-          <>
-            <span className={live || waiting > 0 ? 'text-accent' : 'text-neutral-600'}>
-              <ActivityIcon />
-            </span>
-            <span
-              className={`font-mono text-[11px] leading-4 font-semibold ${live ? 'text-accent-700' : 'text-neutral-700'}`}
-            >
-              {going.length}
-            </span>
-          </>
-        ) : (
-          <>
-            {tile}
-            <span className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate text-[13px] leading-5">
-                <b className="font-mono font-semibold">{going.length}</b> running
+      <div className={`group flex w-full items-stretch rounded-lg border text-xs shadow-sm transition-colors ${tone}`}>
+        <NavLink
+          to={lastAddress('/activity')}
+          aria-label={`Activity: ${label}`}
+          title={`Open Activity. ${label}`}
+          className={`flex min-w-0 flex-1 items-center gap-2.5 rounded-lg text-left text-inherit no-underline hover:text-inherit ${
+            waiting > 0 ? 'hover:bg-accent-200' : 'hover:bg-neutral-100'
+          } ${collapsed ? 'flex-col justify-center gap-0.5 py-1.5' : 'px-2.5 py-2'}`}
+        >
+          {collapsed ? (
+            <>
+              <span className={live || waiting > 0 ? 'text-accent' : 'text-neutral-600'}>
+                <ActivityIcon />
               </span>
               <span
-                className={`truncate text-[11px] leading-4 ${waiting > 0 ? 'font-semibold text-accent-700' : 'text-neutral-700'}`}
+                className={`font-mono text-[11px] leading-4 font-semibold ${live ? 'text-accent-700' : 'text-neutral-700'}`}
               >
-                {sub.filter(Boolean).join(' · ')}
+                {going.length}
               </span>
-            </span>
+            </>
+          ) : (
+            <>
+              {tile}
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate text-[13px] leading-5">
+                  <b className="font-mono font-semibold">{going.length}</b> running
+                </span>
+                <span
+                  className={`truncate text-[11px] leading-4 ${waiting > 0 ? 'font-semibold text-accent-700' : 'text-neutral-700'}`}
+                >
+                  {sub.filter(Boolean).join(' · ')}
+                </span>
+              </span>
+            </>
+          )}
+        </NavLink>
+        {!collapsed && (
+          <button
+            ref={trigger}
+            type="button"
+            aria-label="Running agents"
+            aria-expanded={open}
+            title={`Agent runs beside the sidebar. ${label}`}
+            onClick={() => setOpen(!open)}
+            className="flex flex-none cursor-pointer items-center rounded-r-lg border-0 border-l border-inherit bg-transparent px-1.5 hover:bg-neutral-100"
+          >
             <OpensBeside />
-          </>
+          </button>
         )}
-      </button>
+      </div>
       {open && (
         <SidebarPopover label="Agent runs" room={room} width="w-185 max-w-[calc(100vw-20rem)]">
           <RunTray />

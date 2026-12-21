@@ -31,7 +31,7 @@ import {
 } from '../lib/diagnostics-queries';
 import { useScopes } from '../lib/remote-queries';
 import { ascending } from '../lib/sort';
-import { settingsTabPath } from './tabs';
+import { activityTabPath } from '../activity/activity-tabs';
 
 const SMALL = 'px-3 py-1.25 text-xs';
 const INPUT =
@@ -58,11 +58,11 @@ export function DiagnosticsPane() {
     <div>
       <p className="m-0 mb-6 px-1 text-xs text-neutral-700">
         What the daemon itself is doing. Agent runs that failed are on{' '}
-        <Link className="text-accent-700 underline" to={settingsTabPath('failures')}>
-          Failures
+        <Link className="text-accent-700 underline" to={activityTabPath('failures')}>
+          Failed runs
         </Link>
         , and what the agents did is on{' '}
-        <Link className="text-accent-700 underline" to={settingsTabPath('insights')}>
+        <Link className="text-accent-700 underline" to={activityTabPath('insights')}>
           Insights
         </Link>
         .
@@ -147,11 +147,11 @@ function FailuresSection() {
   const traces = useTraceSummary();
   const data = traces.data;
   return (
-    <Section title="Recent failures" sub="Requests that answered 5xx or broke off, failed agent runs and failed Scans">
+    <Section title="Daemon errors" sub="Requests that answered 5xx or broke off, failed agent runs and failed Scans">
       {traces.isPending ? (
-        <Empty>Loading failures…</Empty>
+        <Empty>Loading errors…</Empty>
       ) : traces.isError ? (
-        <Empty>Could not read failures: {traces.error.message}</Empty>
+        <Empty>Could not read errors: {traces.error.message}</Empty>
       ) : !data || data.latest_failures.length === 0 ? (
         <Empty>No failed requests, runs or Scans since the daemon started.</Empty>
       ) : (

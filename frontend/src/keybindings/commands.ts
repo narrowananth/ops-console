@@ -92,7 +92,7 @@ export function readContext(): Record<string, boolean> {
     composerFocus: composer !== null,
     composerEmpty: shown?.dataset.empty === 'true',
     modelPickerOpen: document.querySelector(`[${MODEL_PICKER_ATTR}]`) !== null,
-    usagePageOpen: address.pathname === '/settings' && address.searchParams.get('tab') === 'usage',
+    usagePageOpen: address.pathname === '/usage',
     isMac: isMacPlatform(),
     isDesktop: desktop,
     isWeb: !desktop,

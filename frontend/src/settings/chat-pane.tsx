@@ -1,0 +1,144 @@
+import { FollowUpBehavior } from '@ops-console/shared';
+import { useState } from 'react';
+import { Section } from '../app/page';
+import { Segmented } from '../components/ui/segmented';
+import { useFollowUpBehavior } from '../lib/follow-up';
+import { useAgentSettings, usePatchSettings } from '../lib/queries';
+import { SideChatOpenIn, useSideChatOpenIn } from '../workspace/side-chats';
+import { NotifyRow } from './general-pane';
+
+/** Settings › Chat: how the composer sends while the agent works, where side chats open, and the Handoff size. */
+export function ChatPane() {
+  return (
+    <div>
+      <ChatSection />
+      <HandoffSection />
+    </div>
+  );
+}
+
+const FOLLOW_UPS: { value: FollowUpBehavior; label: string; title: string }[] = [
+  {
+    value: FollowUpBehavior.Steer,
+    label: 'Steer',
+    title: 'Enter puts the message into the turn the agent is running; it reads it at its next step.',
+  },
+  {
+    value: FollowUpBehavior.Queue,
+    label: 'Queue',
+    title: 'Enter queues the message; it goes out when the turn ends.',
+  },
+];
+
+const SIDE_CHAT_PLACES: { value: SideChatOpenIn; label: string; title: string }[] = [
+  {
+    value: SideChatOpenIn.Panel,
+    label: 'Right panel',
+    title: 'A side chat opens as a tab beside its Session, which stays in view. Cmd or Ctrl click opens the main view.',
+  },
+  { value: SideChatOpenIn.Main, label: 'Main view', title: 'A side chat opens in place of its Session.' },
+];
+
+/**
+ * What Enter does in the composer while the agent works, and where side chats open. This browser keeps both choices.
+ */
+function ChatSection() {
+  const [followUp, setFollowUp] = useFollowUpBehavior();
+  const [sideChatsIn, setSideChatsIn] = useSideChatOpenIn();
+  return (
+    <div id="chat" className="mb-8 scroll-mt-6">
+      <Section title="Chat" sub="How the composer sends while the agent works.">
+        <NotifyRow
+          title="Follow-up behaviour"
+          text="Steer puts a message into the running turn. Queue holds it for when the turn ends. mod+Enter does the other one."
+        >
+          <Segmented
+            label="Follow-up behaviour"
+            hideLabel
+            value={followUp}
+            onChange={setFollowUp}
+            options={FOLLOW_UPS}
+          />
+        </NotifyRow>
+        <NotifyRow
+          title="Open side chats in"
+          text="Side chats ask a side question with the Session's context while it keeps working."
+        >
+          <Segmented
+            label="Open side chats in"
+            hideLabel
+            value={sideChatsIn}
+            onChange={setSideChatsIn}
+            options={SIDE_CHAT_PLACES}
+          />
+        </NotifyRow>
+      </Section>
+    </div>
+  );
+}
+
+const HANDOFF_MIN = 1_024;
+const HANDOFF_MAX = 64_000;
+const HANDOFF_DEFAULT = 16_000;
+const FIELD =
+  'w-24 rounded-md border border-divider bg-card px-2 py-1 text-xs text-text outline-none focus:border-accent-400 disabled:opacity-50';
+
+/**
+ * Handoff size: how much of the earlier conversation a Session carries when it moves to another agent program
+ * (docs/specs/handoff-token-budget.md). The daemon keeps it.
+ */
+function HandoffSection() {
+  const settings = useAgentSettings();
+  const patch = usePatchSettings();
+  const saved = settings.data?.data.handoff_tokens ?? HANDOFF_DEFAULT;
+  const [typed, setTyped] = useState<string | null>(null);
+  const shown = typed ?? String(saved);
+  const parsed = Number(shown);
+  const valid = Number.isInteger(parsed) && parsed >= HANDOFF_MIN && parsed <= HANDOFF_MAX;
+  return (
+    <div id="handoff" className="mb-8 scroll-mt-6">
+      <Section title="Handoff" sub="What a Session carries when it moves to another agent program.">
+        <NotifyRow
+          title="Handoff size"
+          text="How much of the earlier conversation a Session carries when it moves to another agent. The agent can read the rest with read_session."
+        >
+          <div className="flex items-center gap-2">
+            <input
+              type="number"
+              aria-label="Handoff size"
+              min={HANDOFF_MIN}
+              max={HANDOFF_MAX}
+              step={1_024}
+              disabled={settings.isLoading}
+              value={shown}
+              onChange={(event) => setTyped(event.target.value)}
+              onBlur={() => {
+                if (!valid) return;
+                if (parsed !== saved) patch.mutate({ handoff_tokens: parsed });
+                setTyped(null);
+              }}
+              className={FIELD}
+            />
+            <span className="text-xs text-neutral-700">tokens</span>
+          </div>
+        </NotifyRow>
+        {!valid && (
+          <p role="alert" className="mx-5 mt-0 mb-3 text-xs text-accent-700">
+            Pick a whole number from {HANDOFF_MIN.toLocaleString()} to {HANDOFF_MAX.toLocaleString()}.
+          </p>
+        )}
+        {settings.isError && (
+          <p role="alert" className="mx-5 mt-0 mb-3 text-xs text-accent-700">
+            Could not read the setting: {settings.error.message}
+          </p>
+        )}
+        {patch.error && (
+          <p role="alert" className="mx-5 mt-0 mb-3 text-xs text-accent-700">
+            Not saved: {patch.error.message}
+          </p>
+        )}
+      </Section>
+    </div>
+  );
+}
+

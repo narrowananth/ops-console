@@ -211,7 +211,7 @@ test('Follow-up behaviour: Steer by default, Queue from Settings, and mod+Enter 
   await expect(queueCard(page)).toContainText('then run the tests');
   expect(daemonState.calls).toContain('POST /sessions/s1/queue');
 
-  await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=chat#token=${daemon.token}`);
   const chat = page.locator('#chat');
   await chat.getByText('Queue', { exact: true }).click();
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);

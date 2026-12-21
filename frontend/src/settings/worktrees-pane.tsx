@@ -11,6 +11,7 @@ import { useRepos } from '../lib/queries';
 import { ascending } from '../lib/sort';
 import { useCleanupSettings, usePatchCleanupSettings, usePatchRepoCleanup } from '../lib/storage-cleanup-queries';
 import { CleanupRules, RuleRow } from './cleanup-rules';
+import { settingsTabPath } from './tabs';
 import { WorktreeOptions } from './worktree-options';
 
 type RepoMode = 'inherit' | 'off' | 'custom';
@@ -25,7 +26,7 @@ const modeOf = (cleanup: RepoWorktreeCleanup): RepoMode => cleanup?.mode ?? 'inh
 
 /**
  * Settings › Worktrees: the Worktree cleanup rules every Repo inherits, and each Repo's own choice. Delete now and its
- * report sit in General › Maintenance, beside log retention.
+ * report sit in Storage & privacy › Cleanup rules, with the log retention.
  */
 export function WorktreesPane() {
   const settings = useCleanupSettings();
@@ -41,7 +42,7 @@ export function WorktreesPane() {
             Remove Session worktrees nobody needs. Off by default; runs when the console starts, when a rule changes and
             every hour. A Session with a run going or a terminal open is never touched, and its branch and conversation
             stay: the next run makes the worktree again. Run it now with Delete now in{' '}
-            <Link to="/settings?tab=general#maintenance">General › Maintenance</Link>.
+            <Link to={settingsTabPath('storage', 'maintenance')}>Storage &amp; privacy › Cleanup rules</Link>.
           </>
         }
       >

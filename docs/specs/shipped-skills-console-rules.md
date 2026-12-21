@@ -31,7 +31,7 @@ the agent cannot see, a skill the pack does not ship. The operator wants every s
    `grilling`'s description is in the third person.
 7. `spec` names the Default `diagrams` skill as the fallback for `diagram-design`, and with no Repo (an Anonymous Session)
    it writes the spec to the Session's output folder and says so.
-8. `retro` asks for the calls that returned the most output, and for the cost on the Agent runs page when the operator
+8. `retro` asks for the calls that returned the most output, and for the cost on the Activity page when the operator
    shares it.
 9. The Ops Console pack uses the console's own words: operator, not user; production branch, not default branch.
 10. The Caveman pack's `caveman-commit` and `caveman-review` load only when named: their descriptions drop the generic
@@ -56,7 +56,7 @@ the agent cannot see, a skill the pack does not ship. The operator wants every s
 ## Not required
 
 - **Splitting `humanizer`**: it is the largest shipped skill, and an invoked skill stays loaded once per run. Split it only
-  if its cost shows on the Agent runs page.
+  if its cost shows on the Activity page.
 
 ## Safety
 

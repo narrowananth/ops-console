@@ -1,11 +1,11 @@
 # Agent runs insights and failures table
 
 **Status:** shipped
-**Design:** Agent runs page in `design/ops-console-sidebar.html` (`#p-runs`): the Runs view, Insights and Failures. The page had no mockup before; the Runs view keeps the screen as shipped by `agent-runs-page`.
+**Design:** Activity page in `design/ops-console-sidebar.html` (`#p-runs`): the Runs view, Insights and Failures. The page had no mockup before; the Runs view keeps the screen as shipped by `agent-runs-page`.
 
 ## Problem
 
-The Agent runs page says "Failed 2", and Accounts & Privacy › Usage says "general-purpose: 37 agents · 5 failed", but nothing lists those failures or says why each happened. A run card says only that "the agent ran a command and it failed", and a subagent that failed shows red step rows, so the reason sits several clicks down. The page also shows today's runs only. The operator wants to see how runs go over a week or a quarter: how many fail, how long they take, what they cost, and which account, model, Repo, tool or subagent type the time and money go to.
+The Activity page says "Failed 2", and Accounts & Privacy › Usage says "general-purpose: 37 agents · 5 failed", but nothing lists those failures or says why each happened. A run card says only that "the agent ran a command and it failed", and a subagent that failed shows red step rows, so the reason sits several clicks down. The page also shows today's runs only. The operator wants to see how runs go over a week or a quarter: how many fail, how long they take, what they cost, and which account, model, Repo, tool or subagent type the time and money go to.
 
 ## Behavior
 
@@ -109,7 +109,7 @@ Agent runs, as the design draws it: the summary on top, then a Runs, Insights an
 
 ## Glossary
 
-- **Insights**, **Failures table**: added. **Agent runs page** and **Failure class**: updated.
+- **Insights**, **Failures table**: added. **Activity page** and **Failure class**: updated.
 
 ## Seams
 

@@ -230,8 +230,8 @@ test('Delete now waits for a rule, then shows failed, removed, orphaned and kept
   page,
 }) => {
   const state = await mock(page);
-  await open(page, '/settings?tab=general');
-  const section = page.getByRole('region', { name: 'Maintenance' });
+  await open(page, '/settings?tab=storage');
+  const section = page.getByRole('region', { name: 'Cleanup rules' });
   const deleteNow = section.getByRole('button', { name: 'Delete now' });
   await expect(deleteNow).toBeDisabled();
   await expect(deleteNow).toHaveAttribute('title', 'Turn on a cleanup rule to use this.');
@@ -295,7 +295,7 @@ test('Background activity picks a profile, overrides it under Advanced, and says
 }) => {
   const state = await mock(page);
   await open(page, '/settings?tab=general');
-  const section = page.getByRole('region', { name: 'Maintenance' });
+  const section = page.getByRole('region', { name: 'Background work' });
   await expect(section.getByTestId('background-status')).toHaveText('Running. Fetching 1 Repo open in a visible tab.');
 
   await section.getByText('Battery saver', { exact: true }).click();

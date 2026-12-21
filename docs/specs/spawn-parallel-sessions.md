@@ -132,7 +132,7 @@ Fires for each child as for any Session; the batch card listens to it. No new ev
   per row: Repo, state dot (running, idle, failed, waiting for approval), branch, pull request link when one opened,
   and an open button. With no rows it says nothing started. A Session whose run failed to start shows as failed, and its own page says why.
 - **Session panel** of a child: "Started from <parent title>" under Lineage.
-- Tray and Agent runs page: the children show as ordinary runs.
+- Tray and Activity page: the children show as ordinary runs.
 
 ## Rejected
 

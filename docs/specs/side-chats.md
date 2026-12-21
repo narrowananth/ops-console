@@ -33,7 +33,7 @@ with the thread's context and runs beside it.
    from** the Session (a link), **Add to chat**, **Open in main view**, **Delete side chat** and **Close side chat**,
    then its conversation and its own composer.
 8. Cmd-click or Ctrl-click (or a middle click) on a side chat in the Session panel opens it in the main view.
-   Settings › General › Chat › **Open side chats in** (Right panel or Main view, per browser) sets where one opens
+   Settings › Chat › **Open side chats in** (Right panel or Main view, per browser) sets where one opens
    otherwise. A side chat in the main view shows **Context from** beside its title.
 9. **Add to chat** puts the side chat into the Session's next message as a Session chip, after what is typed there.
    It is off until the side chat has had a message. The agent reads the side chat on demand with `read_session`. Typing
@@ -128,7 +128,7 @@ Deletes the Session's side chats first. 409 `session_busy` while one of them wor
 - **Session panel**: Side chats (Behavior 2), with the start error under New side chat.
 - **Selection toolbar**: Ask in side chat (Behavior 6), beside Cite (`context-chips`).
 - **`/` menu**: `side` and `btw` put `/side ` or `/btw ` in the box.
-- **Settings › General › Chat**: Open side chats in.
+- **Settings › Chat**: Open side chats in.
 
 ## Rejected
 

@@ -107,7 +107,7 @@ async function notificationsRefusal(): Promise<string | null> {
 }
 
 /**
- * Settings › General › Notifications: what a Session's events do in this browser, as t3code's single mode, the in-app
+ * Settings › Notifications: what a Session's events do in this browser, as t3code's single mode, the in-app
  * toasts, how loud the sounds are, the health alert, and whether this browser lets a notification through. Every choice
  * is kept per browser.
  */
@@ -238,7 +238,7 @@ export function NotificationsSection() {
   );
 }
 
-/** Settings › General › Screen reader: what the open Session says aloud, and whether the window title leads with status. */
+/** Settings › Notifications › Screen reader: what the open Session says aloud, and whether the window title leads with status. */
 export function ScreenReaderSection() {
   const [level, setLevel] = useScreenReaderLevel();
   const [windowTitle, setWindowTitle] = useScreenReaderWindowTitle();

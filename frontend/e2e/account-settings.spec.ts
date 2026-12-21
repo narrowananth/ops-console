@@ -202,7 +202,7 @@ async function routeAccounts(page: Page) {
 }
 
 async function openSettings(page: Page, label: string) {
-  await page.goto(`${daemon.url}/settings#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=accounts#token=${daemon.token}`);
   await page.getByRole('button', { name: `Settings for ${label}` }).click();
   return page.getByRole('dialog', { name: 'Account settings' });
 }

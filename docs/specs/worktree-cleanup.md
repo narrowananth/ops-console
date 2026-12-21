@@ -2,7 +2,7 @@
 
 **Status:** shipped
 **Design:** none. The rules sit on a new Settings › Worktrees tab. Delete now, its report and log retention sit in
-Settings › General › Maintenance, as t3code puts them on its Maintenance page. `design/` has neither.
+Settings › Storage & privacy › Maintenance, as t3code puts them on its Maintenance page. `design/` has neither.
 **Depends on:** [session-lifecycle](session-lifecycle.md) for settled and archived Sessions.
 
 ## Problem
@@ -117,7 +117,7 @@ logs. This change brings all of it to Ops Console.
 
 ### Delete now and the report
 
-19. Settings › General › Maintenance has **Delete now**. With no rule on in Settings › Worktrees or in any Repo, and log
+19. Settings › Storage & privacy › Maintenance has **Delete now**. With no rule on in Settings › Worktrees or in any Repo, and log
     retention off, it is disabled with the Tip "Turn on a cleanup rule to use this." While it runs it reads
     "Deleting…".
 20. Below it: "Last run <time>. <bytes> recovered.", the count of failures, and a folded list of the last run's rows:
@@ -268,7 +268,7 @@ Server to client when a sweep ends: `{ trigger, removed, failed, freed_bytes }`.
   settled worktrees, Delete unchanged worktrees, and Keep worktrees with local changes (Any local files, Uncommitted
   changes, Edited tracked files, each with t3code's help line). A note points to Delete now. Below: each Repo's
   Automatic worktree cleanup, Inherit, Off or Custom, A→Z, with the rule rows under Custom.
-- **Settings › General › Maintenance**: Delete old rotated logs (Off or days), Delete now and the last run's report
+- **Settings › Storage & privacy › Maintenance**: Delete old rotated logs (Off or days), Delete now and the last run's report
   (19, 20).
 - **Delete Session dialog** (archive and the Session view): 18.
 

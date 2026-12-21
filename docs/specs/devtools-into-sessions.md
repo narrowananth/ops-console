@@ -24,7 +24,7 @@ screens to learn and the answers did not sit beside the code.
 4. No new `devtools` Session can be made: `POST /sessions` with that kind answers `validation_failed`. `POST /sessions`
    picks its handler by `kind`, and a body with no `kind` is a `repo` Session. `pr_review` or an unknown kind answers
    `validation_failed`.
-5. The Agent runs page links a `devtools` run to its Session in the Sessions page.
+5. The Activity page links a `devtools` run to its Session in the Sessions page.
 6. A Result or a Comparison in any Session's transcript is drawn as a table, as
    [10-dev-tools-compare](10-dev-tools-compare.md) says.
 
