@@ -448,6 +448,18 @@ _Avoid_: text model, writer model
 How a text generator words commit messages and pull requests: Repository conventions (the Repo's recent commit
 subjects, pull request titles and `AGENTS.md`), Conventional commits, or Custom instructions.
 
+**Session title instructions**:
+The operator's own rules for the Session titles a text generator writes, such as a language or a length. Set for every
+Repo, or as one Repo's own; they win over the built-in title rules.
+
+**Repo text generation settings**:
+A Repo's own override of the text generator, the Source control generator, the Writing style and the instructions. A
+field left on Inherit follows the console's; Reset all puts every field back.
+_Avoid_: project override
+
+**Regenerate title**:
+Writing a Session's title again with its text generator, from the whole conversation and the current title.
+
 **Session pull requests**:
 The pull requests the console opened for a Session, kept as a list that the Session panel shows. It does not hold a pull request that only the conversation names, or one someone else opened.
 

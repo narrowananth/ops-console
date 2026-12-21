@@ -139,9 +139,12 @@ test('the agent’s questions show one at a time, keep their picks through a rel
 test('a question can be dismissed without an answer, and a message typed meanwhile queues', async ({ page }) => {
   const calls: Call[] = [];
   const queued: unknown[] = [];
-  await page.route(/\/api\/sessions\/s1\/queue$/, (route) => {
+  // Enter steers by default; a turn waiting on a question cannot take it, so the daemon queues it with a note.
+  await page.route(/\/api\/sessions\/s1\/steer$/, (route) => {
     queued.push(route.request().postDataJSON());
-    return route.fulfill({ json: { data: { queued: true } } });
+    return route.fulfill({
+      json: { data: { steered: false, queued: true, id: 'q1', note: 'The agent waits on your answer.' } },
+    });
   });
   const panel = await open(page, calls);
 
@@ -156,4 +159,25 @@ test('a question can be dismissed without an answer, and a message typed meanwhi
     .poll(() => calls)
     .toEqual([{ method: 'DELETE', url: expect.stringContaining('/api/sessions/s1/questions/toolu_1'), body: null }]);
   await expect(panel).toBeHidden();
+});
+
+test('an option that replaces a typed answer moves the text to the message box, and Put back returns it', async ({
+  page,
+}) => {
+  const panel = await open(page, []);
+  const box = page.getByRole('textbox', { name: 'Message' });
+  await box.click();
+  await page.keyboard.type('check staging first');
+  await panel.getByRole('textbox', { name: 'Or type your own answer' }).fill('A migration, not a script');
+  await panel.getByRole('radio', { name: /SQL script/ }).check();
+  await expect.poll(() => box.innerText()).toMatch(/^check staging first\s+A migration, not a script\s*$/);
+  // A single choice moves on to the next question; the first one still offers its text back.
+  await expect(panel.getByText('Which stores?')).toBeVisible();
+  await panel.getByRole('button', { name: 'Back' }).click();
+  await expect(panel.getByRole('status')).toContainText('moved to the message box');
+  await panel.getByRole('button', { name: 'Put back' }).click();
+  await expect(panel.getByRole('textbox', { name: 'Or type your own answer' })).toHaveValue(
+    'A migration, not a script',
+  );
+  await expect.poll(() => box.innerText()).toMatch(/^check staging first\s*$/);
 });

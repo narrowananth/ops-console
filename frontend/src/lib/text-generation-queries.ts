@@ -1,6 +1,9 @@
 import {
   type CreateTextGenerator,
   type ListTextGeneratorModels,
+  type PutRepoTextGeneration,
+  type RegeneratedTitle,
+  regeneratedTitleSchema,
   type TextGenerationSetting,
   textGenerationSchema,
   textGeneratorModelsSchema,
@@ -10,6 +13,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { apiGet, apiSend } from './api';
+import { queryKeys } from './queries';
 
 const TEXT_GENERATION = ['text-generation'] as const;
 
@@ -52,6 +56,33 @@ export function useTextGeneratorAction() {
             )
           : apiSend('DELETE', `/text-generation/generators/${action.id}`, undefined, z.unknown()),
     onSettled: () => void client.invalidateQueries({ queryKey: TEXT_GENERATION }),
+  });
+}
+
+/** Replaces a Repo's own text generation settings; a null field inherits the console's. `null` resets them all. */
+export function usePutRepoTextGeneration() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ repoId, input }: { repoId: string; input: PutRepoTextGeneration | null }) =>
+      input === null
+        ? apiSend('DELETE', `/text-generation/repos/${repoId}`, undefined, z.unknown())
+        : apiSend('PUT', `/text-generation/repos/${repoId}`, input, z.unknown()),
+    onSettled: () => void client.invalidateQueries({ queryKey: TEXT_GENERATION }),
+  });
+}
+
+/**
+ * Regenerate title: the text generator writes the Session's title again from its whole conversation. The Session list
+ * follows from the `session.updated` the daemon sends.
+ */
+export function useRegenerateTitle() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (sessionId: string) =>
+      apiSend('POST', `/sessions/${sessionId}/title/regenerate`, {}, z.object({ data: regeneratedTitleSchema })).then(
+        (body): RegeneratedTitle => body.data,
+      ),
+    onSuccess: () => void client.invalidateQueries({ queryKey: queryKeys.sessions }),
   });
 }
 

@@ -65,7 +65,32 @@ wants the same, with t3code's presets for how commits and pull requests are word
     and Claude Code's name, the file-name commit message and `ops/<words>` branch, and the commits copied into the pull
     request. The failure is logged and shows on the generator's row in Settings until its next success. Nothing the
     operator started fails because of it.
-16. Removing a generator deletes its Keychain item. With Default chosen, nothing changes from today.
+16. Removing a generator deletes its Keychain item. With Default chosen, nothing changes from today. A choice that
+    named it, the console's or a Repo's, inherits again.
+17. **Source control** picks the generator for commit messages, branch names and pull request text apart from titles:
+    Same as titles (the default), Default, or a generator.
+18. **Session title instructions** (t3code's thread title instructions) add the operator's own rules to every title
+    prompt, such as a language, a length or a prefix. Where they conflict with the built-in rules, including length and
+    format, they win. Reset empties them.
+19. A title prompt names the Session's Repo and tells the generator to leave the name out, since the inbox shows it
+    beside the title.
+20. A new Session's title is tried up to three times, 2 seconds then 4 seconds apart, all within 45 seconds. A refused
+    key or a spent quota is not tried again. Only the last failure shows on the generator's row.
+21. **Per-Repo settings** (t3code's project overrides): the pane's **Applying settings for** picker switches between
+    Every Repo and one Repo. For a Repo, the text generator, the Source control generator, the writing style, the custom
+    instructions and the Session title instructions each start on Inherit, which follows the console's value. Picking a
+    value or saving instructions makes it the Repo's own. **Reset all** puts every field back on Inherit. The order is
+    Repo, then console, then the built-in default. A Repo's generator that is off or removed falls back to the
+    console's choice, then to Default. A Repo whose fields all inherit has no row.
+22. **Regenerate title** (the Session's row menu, the open Session's menu, or a key bound to `session.regenerateTitle`, unbound by default as in t3code) sends
+    the whole conversation to the Session's title generator: the first user message, later user messages sharing the
+    rest of 8,000 characters newest first, then the agent's replies, marked as cut when they do not fit. The prompt asks
+    for the durable subject across the conversation and keeps the previous title when it still fits. The new title
+    replaces the old one unless the generator gave the same one back or the operator renamed the Session meanwhile;
+    either answers `unchanged`. The menu item reads Regenerating… while it runs.
+23. Regenerate title needs a text generator: with Default chosen for the Session's Repo it answers 409
+    `invalid_state`, "Regenerate title needs a text generator." An archived Session, or one with no message yet, is
+    refused the same way. A failed call answers 502 `upstream_failed` with the reason, cut at 300 characters.
 
 ## Settled
 
@@ -74,7 +99,8 @@ wants the same, with t3code's presets for how commits and pull requests are word
 - **Kinds**: two protocols, `openai_compatible` (`/chat/completions`, `/models`, bearer key when one is set) and
   `anthropic` (`/messages` with `max_tokens` 8192, `/models` with `x-api-key` and `anthropic-version: 2023-06-01`).
   OpenAI, OpenRouter and Custom are presets of the first.
-- **Choice**: one generator is chosen for every task; each generator keeps its own model.
+- **Choice**: one generator writes titles, and a second choice (Same as titles by default) writes commit messages,
+  branch names and pull request text; each generator keeps its own model. A Repo may override either.
 - **Default**: keeps today's text exactly. Commit, branch and pull request text were never written by an agent, so
   Default does not start one for them.
 - **Prompt input limits** (t3code's): commit staged summary 6,000 characters and patch 40,000; pull request commits and
@@ -87,9 +113,9 @@ wants the same, with t3code's presets for how commits and pull requests are word
 ## Not required
 
 - **Title refinement**: t3code titles again after the first turn when the first message was vague. Here the generator
-  titles once.
+  titles once, and Regenerate title covers the rest.
 - **Pull request templates, conversation context and attribution** in the pull request prompt.
-- **A separate model per task**: one generator serves all four.
+- **Voice cleanup and review guide choices**: the console has neither feature.
 
 ## Safety
 
@@ -112,10 +138,24 @@ CREATE TABLE text_generators (
 );
 ```
 
-New table; no rows move. The choice and style are the `text_generation` setting:
+A Repo's own settings (migration 0086); a null column inherits:
+
+```sql
+CREATE TABLE repo_text_generation (
+  repo_id TEXT PRIMARY KEY REFERENCES repos(id) ON DELETE CASCADE,
+  generator_id TEXT,                -- a generator id, or 'default'
+  source_control_generator_id TEXT, -- a generator id, or 'default'
+  style TEXT,                       -- repo_conventions | conventional_commits | custom
+  custom_instructions TEXT,
+  title_instructions TEXT,
+  updated_at TEXT NOT NULL
+);
+```
+
+The console's choices are the `text_generation` setting:
 
 ```json
-{ "generator_id": null, "style": "repo_conventions", "custom_instructions": "" }
+{ "generator_id": null, "source_control_generator_id": null, "style": "repo_conventions", "custom_instructions": "", "title_instructions": "" }
 ```
 
 ## API
@@ -148,8 +188,20 @@ New table; no rows move. The choice and style are the `text_generation` setting:
 
 ### `GET /text-generation`
 
-`{ data: { generator_id, style, custom_instructions, generators: TextGenerator[] } }`, generators oldest first.
-`PATCH /settings` with key `text_generation` changes the choice and style.
+`{ data: { generator_id, source_control_generator_id, style, custom_instructions, title_instructions, generators, repos } }`:
+generators oldest first, `repos` the Repos with settings of their own. `PATCH /settings` with key `text_generation`
+changes the console's choices.
+
+### `GET`, `PUT`, `DELETE /text-generation/repos/:repo_id`
+
+`RepoTextGeneration` is `{ repo_id, generator_id, source_control_generator_id, style, custom_instructions,
+title_instructions }`, each null when inherited. `PUT` replaces the whole override (a field left out or null inherits)
+and answers it; a generator id that does not exist is 400. `DELETE` is Reset all, 204. An unknown Repo is 404.
+
+### `POST /sessions/:id/title/regenerate`
+
+Scope `sessions`. 200 with `{ data: { outcome: "renamed" | "unchanged", title } }`; sends `session.updated` when
+renamed. 409 `invalid_state` with Default chosen, an archived Session or no messages; 502 `upstream_failed`.
 
 ### `POST /text-generation/generators`
 
@@ -176,8 +228,13 @@ Settings › Text generation, in the Agents group:
 
 - **Text generator**: a select of Default and each generator that is on. A failure note under it when the chosen one
   failed last.
+- **Applying settings for**: Every Repo, or one Repo, A→Z; a Repo with settings of its own says so.
+- **Source control**: Same as titles, Default or a generator.
 - **Writing style**: Repository conventions, Conventional commits, Custom; Custom shows a text box for the
   instructions.
+- **Session title instructions**: a text box with Save and Reset.
+- For a Repo: every control offers Inherit, naming the console's value. Instructions show the console's until saved,
+  then offer Inherit. Reset all.
 - **Generators**: one row each with its name, base URL, model select, Show models, Test, on/off and Remove, and its last
   error. Add generator opens a form with the preset, label, base URL (Custom only), API key and Save. The key field
   shows "Saved in the Keychain" once one is kept; typing replaces it.
@@ -199,6 +256,8 @@ Settings › Text generation, in the Agents group:
   always has.
 - **Writing style**: how a text generator words commit messages and pull requests: Repository conventions,
   Conventional commits or Custom.
+- **Session title instructions**: the operator's own rules for generated Session titles, for every Repo or one.
+- **Regenerate title**: writing a Session's title again from its whole conversation.
 
 ## ADR
 
@@ -208,7 +267,9 @@ Settings › Text generation, in the Agents group:
 ## Seams
 
 - **Drivers against a stand-in API** (unit, local HTTP server): 3, 6, 7, 8, 9.
-- **Daemon HTTP + SQLite with a fake Keychain and a stand-in API**: 1, 2, 4, 5, 10, 11, 12, 13, 14, 15, 16.
+- **Daemon HTTP + SQLite with a fake Keychain and a stand-in API** (`backend/test/text-generation.test.ts`): 1, 2,
+  4, 5, 10 to 23.
+- **Browser** (`frontend/e2e/text-generation.spec.ts`): 18, 21. The Session menu item: `session-lifecycle.spec.ts`.
 
 ## Out of scope
 
