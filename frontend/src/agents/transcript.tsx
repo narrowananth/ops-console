@@ -193,6 +193,7 @@ function MessageItem({
     <li
       aria-label={agent ? undefined : 'Your message'}
       data-message-id={message.id}
+      data-role={message.role}
       className={`group mx-5 my-2 flex flex-col gap-1.5 rounded-xl px-5 py-3.5 ${agent ? '' : 'border border-line bg-surface'} ${deferred ? '[contain-intrinsic-size:auto_160px] [content-visibility:auto]' : ''}`}
     >
       <div className="flex min-h-5 items-center gap-1">

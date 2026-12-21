@@ -67,11 +67,9 @@ one browser tab, so no other view can show it.
     back clears it for the box to take up again, and Delete clears it for good after asking; both are
     `DELETE /sessions/:id/queue`, and either on a Session with nothing queued is not an error. Queue with no run going sends the message. A Session whose run is paused or stopped shows Play
     beside Send in its chat; Play carries the run on from the conversation, as it does on the page.
-14. Desktop alerts, off until the operator turns each on: when a run needs them, and when a run ends. The switches are
-    in Accounts & Privacy, Notifications. The Alerts pill in the page bar and in the tray shows on, off or blocked and
-    links there. The browser asks permission once. An alert shows only while the console is open in a tab that is not in
-    front, and not for what was there when the page loaded. Clicking an alert brings the console's tab to the front and
-    opens the run's Session.
+14. Desktop alerts for runs come from Session notifications in Settings › General › Notifications
+    ([notifications-by-event](notifications-by-event.md)). The Alerts pill in the page bar and in the tray shows on, off
+    or blocked and links there.
 15. The Running tray shows the same runs in a popup. Its header gives the counts, the Alerts pill, Play all and Stop all
     going (which asks first). Chips filter All, Going, Needs you and Ended, with today's tokens and cost beside them. Runs
     sit in three groups: needs you, going (the first three, then Show all, which becomes Show less) and ended, which

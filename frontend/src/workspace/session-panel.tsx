@@ -25,6 +25,7 @@ import {
   DotCircleIcon,
   FolderIcon,
   GlobeIcon,
+  PlusIcon,
   PullRequestIcon,
   PushIcon,
   TerminalIcon,
@@ -33,6 +34,7 @@ import {
 } from '../components/ui/icons';
 import { useOutputFiles, useRepos, useUpdateSession } from '../lib/queries';
 import { sessionPath } from './links';
+import { wantsMainView } from './side-chats';
 
 const STATUS_DOT: Record<SubagentStatus, string> = {
   [SubagentStatus.Working]: 'bg-info',
@@ -447,6 +449,7 @@ export function SessionPanel({
   remove,
   onOpen,
   onOpenServer,
+  sideChats = null,
   onClose,
 }: {
   session: Session;
@@ -472,6 +475,13 @@ export function SessionPanel({
   remove: { disabled: boolean; title: string; error: string | null; onDelete: () => void };
   onOpen: (surface: Surface) => void;
   onOpenServer: (port: number) => void;
+  /** Side chats: open one beside the Session (in the main view with `main`), or start one; null where none can ask. */
+  sideChats?: {
+    starting: boolean;
+    error: string | null;
+    onOpen: (chatId: string, main: boolean) => void;
+    onNew: () => void;
+  } | null;
   onClose: () => void;
 }) {
   const own = servers.filter((server) => server.session_id === session.id);
@@ -640,6 +650,46 @@ export function SessionPanel({
                 </li>
               ))}
             </ul>
+          </Section>
+        )}
+        {sideChats && (
+          <Section label="Side chats">
+            {session.side_chats.map((chat) => (
+              <Link
+                key={chat.id}
+                to={sessionPath(chat.id)}
+                title="Open beside this Session. Cmd or Ctrl click opens it in the main view."
+                onClick={(event) => {
+                  if (wantsMainView(event)) return;
+                  event.preventDefault();
+                  sideChats.onOpen(chat.id, false);
+                }}
+                className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm text-text no-underline hover:bg-neutral-200"
+              >
+                <span className="flex w-4 flex-none justify-center text-neutral-700">
+                  <AgentIcon />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{chat.title}</span>
+                  <span className="block text-xs text-neutral-600">
+                    {chat.used ? chat.state.replace('_', ' ') : 'not used yet'}
+                  </span>
+                </span>
+              </Link>
+            ))}
+            <Row
+              icon={<PlusIcon />}
+              disabled={sideChats.starting}
+              onClick={sideChats.onNew}
+              title="Ask a side question with this Session's context, folder, model and Access mode while it keeps working"
+            >
+              New side chat
+            </Row>
+            {sideChats.error && (
+              <p role="alert" className="m-0 px-3 pb-1 text-xs text-accent-700">
+                {sideChats.error}
+              </p>
+            )}
           </Section>
         )}
         <OutputFileList sessionId={session.id} />

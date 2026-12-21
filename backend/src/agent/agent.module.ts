@@ -52,6 +52,7 @@ import { SessionKinds } from './session-kinds';
 import { SessionLifecycle } from './session-lifecycle';
 import { AccountUsageController, AgentRunsController, SessionsController } from './sessions.controller';
 import { SessionsService } from './sessions.service';
+import { SideChats } from './side-chats';
 import { SkillMenuController } from './skill-menu.controller';
 import { SkillMenuService } from './skill-menu.service';
 import { Transcripts } from './transcripts';
@@ -100,6 +101,7 @@ export class AgentModule {
         Transcripts,
         TurnCheckpoints,
         SessionForks,
+        SideChats,
         Attachments,
         OutputFiles,
         ActionLogService,

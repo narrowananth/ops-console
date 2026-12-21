@@ -70,14 +70,18 @@ export type NewSession = {
   prAction?: { action: PrAction; headSha: string; threads: string | null };
   /** The Session whose agent started this one, and the `spawn_sessions` call that did. */
   spawnedBy?: { sessionId: string; callId: string };
+  /** A side chat: the Session it asks beside. */
+  sideChatOf?: string;
 };
+
+/** The Sessions a Session links to: the one that spawned it and those it spawned, its side chats' Session and its own. */
+type SessionLinks = Pick<Session, 'spawned_by' | 'spawned' | 'side_chat_of' | 'side_chats'>;
+const noLinks = (): SessionLinks => ({ spawned_by: null, spawned: [], side_chat_of: null, side_chats: [] });
 
 /**
  * `pullRequests` are the Session's own, newest first, from `SessionsService.pullRequestsOf`; `queued` its Queued
  * messages, oldest first.
  */
-type SpawnLinks = Pick<Session, 'spawned_by' | 'spawned'>;
-const noSpawnLinks = (): SpawnLinks => ({ spawned_by: null, spawned: [] });
 
 export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[], queued: QueuedMessage[] = []): Session {
   return {
@@ -122,6 +126,8 @@ export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[], qu
     auto_settle: row.autoSettle,
     group_id: row.groupId,
     group_order: row.groupOrder,
+    side_chat_of: null,
+    side_chats: [],
   };
 }
 
@@ -206,6 +212,7 @@ export class SessionsService {
     @Inject(SettingsRegistry) registry: SettingsRegistry,
   ) {
     registry.register({ key: SESSION_DEFAULTS_KEY, schema: sessionDefaultsSchema, default: SESSION_DEFAULTS });
+    kinds.useOwners((id) => this.store.db.select().from(sessions).where(eq(sessions.id, id)).get() ?? null);
   }
 
   /** The model the Session defaults name. */
@@ -243,6 +250,7 @@ export class SessionsService {
           prActionThreads: input.prAction?.threads ?? null,
           spawnedBySessionId: input.spawnedBy?.sessionId ?? null,
           spawnCallId: input.spawnedBy?.callId ?? null,
+          sideChatOf: input.sideChatOf ?? null,
         })
         .returning()
         .get(),
@@ -280,10 +288,10 @@ export class SessionsService {
       .all();
     const pulls = this.pullRequestsOf(rows.map((row) => row.id));
     const queued = this.queuedOf(rows.map((row) => row.id));
-    const links = this.spawnLinksOf(rows);
+    const links = this.linksOf(rows);
     return toPage(
       rows.map((row) =>
-        this.view(row, pulls.get(row.id) ?? [], queued.get(row.id) ?? [], links.get(row.id) ?? noSpawnLinks()),
+        this.view(row, pulls.get(row.id) ?? [], queued.get(row.id) ?? [], links.get(row.id) ?? noLinks()),
       ),
       query.limit,
       (row) => `${archived ? row.archived_at : row.last_active_at}|${row.id}`,
@@ -358,7 +366,7 @@ export class SessionsService {
     row: SessionRow,
     pullRequests: OpenedPullRequest[] = this.pullRequestsFor(row.id),
     queued: QueuedMessage[] = this.queuedFor(row.id),
-    links: SpawnLinks = this.spawnLinksOf([row]).get(row.id) ?? noSpawnLinks(),
+    links: SessionLinks = this.linksOf([row]).get(row.id) ?? noLinks(),
   ): Session {
     return {
       ...toSession(row, pullRequests, queued),
@@ -504,12 +512,19 @@ export class SessionsService {
     });
   }
 
+  /** The Side chats of a Session, oldest first. */
+  sideChatsOf(id: string): SessionRow[] {
+    return this.store.db.select().from(sessions).where(eq(sessions.sideChatOf, id)).orderBy(sessions.createdAt).all();
+  }
+
   /**
-   * For each Session, the Session that started it and the Sessions it started, with where each stands; a Session with
-   * neither has no entry. One read each for parents, children and the children's pull requests, however many Sessions.
+   * For each Session, the Session that spawned it and those it spawned, with where each stands, and its side chats'
+   * Session and its own side chats (docs/specs/side-chats.md); a Session with none has no entry. A fixed number of
+   * reads however many Sessions.
    */
-  private spawnLinksOf(rows: SessionRow[]): Map<string, SpawnLinks> {
-    const parentIds = rows.flatMap((row) => (row.spawnedBySessionId === null ? [] : [row.spawnedBySessionId]));
+  private linksOf(rows: SessionRow[]): Map<string, SessionLinks> {
+    const ids = rows.map((row) => row.id);
+    const parentIds = rows.flatMap((row) => [row.spawnedBySessionId, row.sideChatOf].filter((id) => id !== null));
     const parents = new Map(
       this.store.db
         .select({ id: sessions.id, title: sessions.title })
@@ -522,24 +537,46 @@ export class SessionsService {
       .select({ row: sessions, repoName: repos.name })
       .from(sessions)
       .leftJoin(repos, eq(repos.id, sessions.repoId))
-      .where(
-        inArray(
-          sessions.spawnedBySessionId,
-          rows.map((row) => row.id),
-        ),
-      )
+      .where(inArray(sessions.spawnedBySessionId, ids))
+      .orderBy(sessions.createdAt)
+      .all();
+    const sideChats = this.store.db
+      .select({
+        id: sessions.id,
+        title: sessions.title,
+        state: sessions.state,
+        runStartedAt: sessions.runStartedAt,
+        sideChatOf: sessions.sideChatOf,
+      })
+      .from(sessions)
+      .where(inArray(sessions.sideChatOf, ids))
       .orderBy(sessions.createdAt)
       .all();
     const pulls = this.pullRequestsOf(children.map(({ row: child }) => child.id));
-    const links = new Map<string, SpawnLinks>();
+    const links = new Map<string, SessionLinks>();
+    const own = (id: string): SessionLinks => {
+      const found = links.get(id) ?? noLinks();
+      links.set(id, found);
+      return found;
+    };
     for (const row of rows) {
-      const parent = row.spawnedBySessionId === null ? undefined : parents.get(row.spawnedBySessionId);
-      if (parent) links.set(row.id, { spawned_by: parent, spawned: [] });
+      const spawnedBy = row.spawnedBySessionId === null ? undefined : parents.get(row.spawnedBySessionId);
+      if (spawnedBy) own(row.id).spawned_by = spawnedBy;
+      const chatOf = row.sideChatOf === null ? undefined : parents.get(row.sideChatOf);
+      if (chatOf) own(row.id).side_chat_of = chatOf;
+    }
+    for (const chat of sideChats) {
+      if (chat.sideChatOf === null) continue;
+      own(chat.sideChatOf).side_chats.push({
+        id: chat.id,
+        title: chat.title,
+        state: chat.state,
+        used: chat.runStartedAt !== null,
+      });
     }
     for (const { row: child, repoName } of children) {
       if (child.spawnedBySessionId === null) continue;
-      const own = links.get(child.spawnedBySessionId) ?? noSpawnLinks();
-      own.spawned.push({
+      own(child.spawnedBySessionId).spawned.push({
         id: child.id,
         title: child.title,
         call_id: child.spawnCallId,
@@ -549,7 +586,6 @@ export class SessionsService {
         run_outcome: child.runOutcome,
         pull_request: toSession(child, pulls.get(child.id) ?? []).pull_request,
       });
-      links.set(child.spawnedBySessionId, own);
     }
     return links;
   }
@@ -664,6 +700,12 @@ export class SessionsService {
   remove(id: string, options: RemoveOptions = {}): void {
     const row = this.get(id);
     if (this.runs.get(id)) throw new ApiError(409, ErrorCode.SessionBusy, "the session's run is still going");
+    // Its side chats go with it, each as its own delete does (docs/specs/side-chats.md).
+    const sideChats = this.sideChatsOf(id);
+    if (sideChats.some((chat) => this.runs.get(chat.id))) {
+      throw new ApiError(409, ErrorCode.SessionBusy, "a side chat's run is still going");
+    }
+    for (const chat of sideChats) this.remove(chat.id);
     this.store.write((tx) => tx.delete(sessions).where(eq(sessions.id, id)).run());
     void this.kinds
       .get(row.kind)

@@ -524,8 +524,17 @@ two minutes per head commit. When git cannot fetch, the check reads "Conflicts n
 A pull request comment whose line a later commit moved or removed. The Git host's own flag decides when it gives one; otherwise a comment whose line is not in the newest diff is outdated. A thread card and the Comments menu on Files changed show it.
 
 **Sessions inbox**:
-The Sessions page's list of Sessions, flat and grouped Needs you, Running and Idle, with the Repo as a chip, a filter and a + New
-that picks a Repo (or none) and a branch. A row shows the Session's pull requests, and hovering it opens a card with them.
+The Sessions page's list of Sessions, in the sections Pinned, Active, Working, Snoozed and Settled, with Session groups
+under their headings, the Repo as a chip, a filter and a + New that picks a Repo (or none) and a branch. A row shows the
+Session's pull requests, and hovering it opens a card with them.
+
+**Session group**:
+Sessions with a shared goal kept together in the inbox under one heading, across Repos (t3code's thread groups). A
+Session is in at most one. A Session another one starts joins its group; the last one out removes the group.
+_Avoid_: folder, project, thread group
+
+**Drag to settle**:
+Pressing a row's Settle, Reopen or Wake button and dragging down or up to act on the run of rows it passes.
 
 **Draft**:
 Text in a Session's composer that was not sent, with the files and picked elements attached to it. The console keeps it
@@ -590,6 +599,16 @@ restores only in the Session whose folder holds them.
 **Prompt recall**:
 ArrowUp in an empty composer brings back the Session's earlier prompts, newest first; ArrowDown goes forward, and past
 the newest empties the box. Words, skills and mentions come back; files do not.
+
+**Side chat**:
+A Session that asks a quick question beside another, with its conversation, folder, model and Access mode, while that
+Session keeps working. `/side` or `/btw` starts one, as do New side chat and Ask in side chat. It opens as a tab of the
+right panel, is listed under the Session's Side chats and nowhere in the inbox, and is deleted or archived with the
+Session. Add to chat, or an `@` mention of its title, brings it into the Session's next message.
+_Avoid_: thread, sub-session
+
+**Context from**:
+The link from a side chat to the Session it asks beside.
 
 **Recent-Session switcher**:
 The list of Sessions the operator visited, newest first, shown while the modifier of `session.recent.next` or
@@ -1017,12 +1036,26 @@ on, the console installs one by itself once no agent run is going.
 _Avoid_: upgrade
 
 **Desktop alert**:
-A notice the operator's browser shows while the console is open in a tab they are not looking at: a run needs them, a run
-ended, or a Connection or integration starts failing or answers again. Each of the three is switched on per browser under
-Notifications on Accounts & Privacy. Clicking one brings the console's tab to the front and opens what it is about: the
-Session, the integration, the pull request or the Monitor page. One about a Connection opens Sessions, where the operator
-asks the agent to fix it.
-_Avoid_: notification, push
+A notice the operator's browser or the desktop app shows while the console is not in front: a Session event under
+**Session notifications**, a device pairing, or a Connection or integration that starts failing or answers again (its own
+switch). Clicking one brings the console to the front and opens what it is about: the Session, the integration or the
+Remote access tab. One about a Connection opens Sessions, where the operator asks the agent to fix it.
+_Avoid_: push
+
+**Session notifications**:
+What a Session's events do in this browser, one setting with four choices: Off, Notifications only, Sound only, or
+Notifications with sound. The events are a completed turn, an Approval, a question or Masked field, a usage limit and a
+failed run (docs/specs/notifications-by-event.md).
+_Avoid_: alerts, chime
+
+**In-app notification**:
+A toast in the console, while it has focus, for an event of a Session the operator is not looking at, with Open Session.
+_Avoid_: banner, popup
+
+**Notification badge**:
+The count of Sessions with an unread Desktop alert: a red disc on the browser tab's icon, the desktop app's dock count,
+or its taskbar overlay on Windows. Focus on the console clears it.
+_Avoid_: unread count
 
 **Remembered view**:
 What the operator picked, ticked, typed or opened on a page, kept until they change it, through page switches,

@@ -44,13 +44,13 @@ export class SessionSpawnService implements SessionSpawner {
     const found = this.resolve(sessionId, input);
     const parent = this.sessions.get(sessionId);
     const started: SpawnedEntry[] = [];
-    for (const { repo, task } of found) {
+    for (const { repo, task, model } of found) {
       try {
         const child = this.sessions.create({
           kind: SessionKind.Repo,
           repoId: repo.id,
           branch: repo.defaultBranch,
-          model: parent.model,
+          model: model ?? parent.model,
           effort: parent.effort,
           access_mode: parent.accessMode,
           spawnedBy: { sessionId, callId },
@@ -82,14 +82,17 @@ export class SessionSpawnService implements SessionSpawner {
   }
 
   /** Every entry's Repo, or the reason the whole list is refused. */
-  private resolve(sessionId: string, input: SpawnSessionsInput): { repo: RepoFacts; task: string }[] {
+  private resolve(
+    sessionId: string,
+    input: SpawnSessionsInput,
+  ): { repo: RepoFacts; task: string; model: SpawnSessionsInput['sessions'][number]['model'] }[] {
     if (!this.offers(sessionId)) {
       throw new ApiError(409, ErrorCode.InvalidState, 'This Session cannot start other Sessions');
     }
     const own = this.sessions.get(sessionId).repoId;
     const rows = this.store.db.select().from(repos).where(isNull(repos.removedAt)).all();
     const seen = new Set<string>();
-    return input.sessions.map(({ repo: query, task }) => {
+    return input.sessions.map(({ repo: query, task, model }) => {
       const found = matchRepos(query, rows);
       if (found.length === 0) {
         throw new ApiError(404, ErrorCode.NotFound, `no imported Repo matches "${query}"`);
@@ -109,7 +112,7 @@ export class SessionSpawnService implements SessionSpawner {
         throw new ApiError(409, ErrorCode.InvalidState, `${repo.name} is listed twice: give each Repo one task`);
       }
       seen.add(repo.id);
-      return { repo, task };
+      return { repo, task, model };
     });
   }
 }

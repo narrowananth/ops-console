@@ -1,4 +1,4 @@
-import { FILE_TOKEN } from '@ops-console/shared';
+import { AGENT_MODELS, FILE_TOKEN } from '@ops-console/shared';
 
 /**
  * `$skill` and `@file` mentions and `[📎 name]` attached files: how they read in a message the agent gets, and how the
@@ -6,7 +6,28 @@ import { FILE_TOKEN } from '@ops-console/shared';
  */
 
 /** A mention in a message: at the start or after whitespace. `$name`, `@"a path with spaces"` or `@path/to.file`. */
-const MENTION = /(^|\s)(\$[a-z][a-z0-9:_-]*|@"[^"\n]+"|@(?=[^\s"]*[/.])[^\s"]+)/g;
+const MENTION = /(^|\s)(\$[a-z][a-z0-9:_-]*|@"[^"\n]+"|@(?!model:)(?=[^\s"]*[/.])[^\s"]+)/g;
+
+/**
+ * Context chips the agent reads as links (docs/specs/context-chips.md): a Session `[@title](session:<id>)`, a pull
+ * request `[#12 title](https://…)` and a model `@model:<id>`.
+ */
+const SESSION_LINK = /\[@([^\]\n]+)\]\(session:([A-Za-z0-9-]+)\)/g;
+const PULL_REQUEST_LINK = /\[#(\d+)(?: ([^\]\n]*))?\]\((https?:\/\/[^\s)]+)\)/g;
+const MODEL_MENTION = /(^|[\s(["'])(@model:[a-z0-9][a-z0-9._-]*)/g;
+
+/** A Session as a context chip: its title and id, as the agent reads it with `read_session`. */
+export const sessionLink = (title: string, id: string) => `[@${title.replace(/[\]\n]/g, ' ').trim()}](session:${id})`;
+
+/** A pull request as a context chip: its number, title and address. */
+export const pullRequestLink = (number: number, title: string, url: string) =>
+  `[#${number} ${title.replace(/[\]\n]/g, ' ').trim()}](${url})`;
+
+/** A model as a context chip, for the agent to delegate to without changing the Session's model. */
+export const modelMention = (id: string) => `@model:${id}`;
+
+/** A Repo's folder as a context chip: its path with a closing slash, quoted when it holds a space. */
+export const folderPath = (path: string) => filePath(path.endsWith('/') ? path : `${path}/`);
 
 /**
  * A Repo's `&name` at the start, after whitespace or after an opening bracket or quote. A dot belongs to the name only
@@ -35,11 +56,27 @@ const skillLabel = (name: string) =>
     .join(' ');
 
 /** What a chip shows for a mention's text: the skill's name, or the file's own name with its path in the tip. */
+export type MentionKind = 'skill' | 'file' | 'attachment' | 'repo' | 'folder' | 'session' | 'pr' | 'model';
+
+/** How a screen reader names a chip of each kind. */
+export const MENTION_NOUN: Record<MentionKind, string> = {
+  skill: 'Skill',
+  file: 'File',
+  attachment: 'Attached file',
+  repo: 'Repo',
+  folder: 'Folder',
+  session: 'Session',
+  pr: 'Pull request',
+  model: 'Model',
+};
+
 export function describeMention(raw: string): {
-  kind: 'skill' | 'file' | 'attachment' | 'repo';
+  kind: MentionKind;
   label: string;
   title: string;
   badge: string;
+  /** Where clicking the chip goes: a Session's id, or a pull request's address. */
+  target?: { session: string } | { url: string };
 } {
   const attached = ATTACHED_RAW.exec(raw)?.[1];
   if (attached !== undefined) {
@@ -51,10 +88,34 @@ export function describeMention(raw: string): {
       badge: ext.slice(0, 4).toUpperCase(),
     };
   }
+  const session = new RegExp(SESSION_LINK.source).exec(raw);
+  if (session?.index === 0)
+    return {
+      kind: 'session',
+      label: session[1] ?? '',
+      title: `Session ${session[1] ?? ''}: the agent reads its conversation`,
+      badge: '',
+      target: { session: session[2] ?? '' },
+    };
+  const pull = new RegExp(PULL_REQUEST_LINK.source).exec(raw);
+  if (pull?.index === 0)
+    return {
+      kind: 'pr',
+      label: `#${pull[1]}`,
+      title: `#${pull[1]} ${pull[2] ?? ''}`.trim(),
+      badge: '',
+      target: { url: pull[3] ?? '' },
+    };
+  if (raw.startsWith('@model:')) {
+    const id = raw.slice('@model:'.length);
+    const model = AGENT_MODELS.find((one) => one.id === id);
+    return { kind: 'model', label: model?.name ?? id, title: `Model ${id}, for the agent to delegate to`, badge: '' };
+  }
   if (raw.startsWith('&')) return { kind: 'repo', label: raw.slice(1), title: `Repo ${raw.slice(1)}`, badge: '' };
   if (raw.startsWith('$')) return { kind: 'skill', label: skillLabel(raw.slice(1)), title: raw, badge: '' };
   const path = raw.startsWith('@"') ? raw.slice(2, -1) : raw.slice(1);
   const name = path.split('/').filter(Boolean).at(-1) ?? path;
+  if (path.endsWith('/')) return { kind: 'folder', label: name, title: path, badge: '' };
   const ext = name.includes('.') ? (name.split('.').at(-1) ?? '') : '';
   return { kind: 'file', label: name, title: path, badge: ext.slice(0, 4).toUpperCase() };
 }
@@ -82,17 +143,27 @@ export function chipsIn(text: string, names?: KnownNames): { raw: string; start:
 
 /** The mentions in `text`, with where each starts and ends. An `&name` counts only when `names` holds it. */
 export function mentionsIn(text: string, names?: KnownNames): { raw: string; start: number; end: number }[] {
-  const found = [...text.matchAll(MENTION)].map((match) => {
+  const links = [...text.matchAll(SESSION_LINK), ...text.matchAll(PULL_REQUEST_LINK)].map((match) => {
+    const start = match.index ?? 0;
+    return { raw: match[0], start, end: start + match[0].length };
+  });
+  const prefixed = (match: RegExpMatchArray) => {
     const start = (match.index ?? 0) + (match[1]?.length ?? 0);
     const raw = match[2] ?? '';
     return { raw, start, end: start + raw.length };
-  });
+  };
+  const inLink = (one: { start: number; end: number }) =>
+    links.some((link) => one.start < link.end && one.end > link.start);
+  const found = [
+    ...links,
+    ...[...text.matchAll(MENTION), ...text.matchAll(MODEL_MENTION)].map(prefixed).filter((one) => !inLink(one)),
+  ];
   if (names) {
     for (const match of text.matchAll(TAGGED_MENTION)) {
       const raw = match[2] ?? '';
       if (!names.repos?.has(raw.slice(1))) continue;
       const start = (match.index ?? 0) + (match[1]?.length ?? 0);
-      found.push({ raw, start, end: start + raw.length });
+      if (!inLink({ start, end: start + raw.length })) found.push({ raw, start, end: start + raw.length });
     }
   }
   return found.sort((a, b) => a.start - b.start);
@@ -101,6 +172,36 @@ export function mentionsIn(text: string, names?: KnownNames): { raw: string; sta
 /** The folder drawn on a Repo chip, as path data in a 24px box. */
 export const FOLDER_PATH =
   'M3.5 7.5A1.5 1.5 0 0 1 5 6h4l2 2.5h8A1.5 1.5 0 0 1 20.5 10v7.5A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5v-10Z';
+
+/** The speech bubbles drawn on a Session chip, as path data in a 24px box. */
+export const SESSION_PATH =
+  'M4 5.5h11a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5H9l-3.5 3v-3H4A1.5 1.5 0 0 1 2.5 13V7A1.5 1.5 0 0 1 4 5.5Z';
+
+/** The branch drawn on a pull request chip, as path data in a 24px box. */
+export const PULL_REQUEST_PATH =
+  'M7 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0Zm0 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM5 8v8m16 2a2 2 0 1 1-4 0 2 2 0 0 1 4 0Zm-2-2V9a3 3 0 0 0-3-3h-4m2-2-2 2 2 2';
+
+/** The spark drawn on a model chip, as path data in a 24px box. */
+export const MODEL_PATH = 'M12 3v4m0 10v4M3 12h4m10 0h4M6 6l2.5 2.5m7 7L18 18M6 18l2.5-2.5m7-7L18 6';
+
+/** The icon path of a chip kind that draws one, or null for a kind with a badge. */
+export function mentionIcon(kind: MentionKind): string | null {
+  switch (kind) {
+    case 'skill':
+      return CUBE_PATH;
+    case 'repo':
+    case 'folder':
+      return FOLDER_PATH;
+    case 'session':
+      return SESSION_PATH;
+    case 'pr':
+      return PULL_REQUEST_PATH;
+    case 'model':
+      return MODEL_PATH;
+    default:
+      return null;
+  }
+}
 
 /** The cube drawn on a skill chip, as path data in a 24px box. */
 export const CUBE_PATH = 'M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Zm-8 4.5 8 4.5m0 0 8-4.5M12 12v9';
@@ -111,6 +212,10 @@ const BASE =
 export const CHIP_CLASS = {
   skill: `${BASE} border-skill/30 bg-skill/10 text-skill`,
   repo: `${BASE} border-line bg-neutral-200/60 text-text`,
+  folder: `${BASE} border-line bg-neutral-200/60 text-text`,
+  session: `${BASE} border-accent-200 bg-accent-100 text-accent-900`,
+  pr: `${BASE} border-line bg-neutral-200/60 text-text`,
+  model: `${BASE} border-skill/30 bg-skill/10 text-skill`,
   file: `${BASE} border-line bg-neutral-200/60 text-text`,
   attachment: `${BASE} cursor-pointer border-line bg-neutral-200/60 text-text`,
   badge:

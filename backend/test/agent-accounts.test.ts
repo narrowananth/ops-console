@@ -1029,6 +1029,7 @@ describe('a run rejected for its limit', () => {
     expect(events.find((event) => event.event === 'session.finished')?.data).toMatchObject({
       status: 'failed',
       error_code: 'rate_limited',
+      outcome: 'rate_limited',
     });
     expect(daemon.sdk.calls).toHaveLength(1);
     close();
@@ -1068,6 +1069,7 @@ describe('a run whose account cannot sign in', () => {
     expect(events.find((event) => event.event === 'session.finished')?.data).toMatchObject({
       status: 'failed',
       error_code: 'unauthorized',
+      outcome: 'signed_out',
     });
     expect(daemon.sdk.calls).toHaveLength(1);
     close();

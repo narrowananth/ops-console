@@ -321,13 +321,11 @@ function EndpointPart({ account, settings }: { account: ClaudeAccount; settings:
           An http or https URL with no user name, password, query or fragment.
         </p>
       )}
-      {saved !== null &&
-        saved.base_url.startsWith('http:') &&
-        !/^http:\/\/(127\.|localhost|\[::1\])/.test(saved.base_url) && (
-          <p className="m-0 text-xs text-accent-700">
-            This endpoint is plain HTTP: its key crosses the network unencrypted.
-          </p>
-        )}
+      {saved?.base_url.startsWith('http:') && !/^http:\/\/(127\.|localhost|\[::1\])/.test(saved.base_url) && (
+        <p className="m-0 text-xs text-accent-700">
+          This endpoint is plain HTTP: its key crosses the network unencrypted.
+        </p>
+      )}
     </Part>
   );
 }
