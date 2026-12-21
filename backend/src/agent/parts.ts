@@ -2,6 +2,7 @@ import type { Cell, Message, Part } from '@ops-console/shared';
 import { z } from 'zod';
 import { mcpTool } from '../action-log/classify';
 import { redact } from '../action-log/redact';
+import { HTML_RENDER_TOOL_NAME } from './html-render-tool';
 import { SPAWN_SESSIONS_TOOL, spawnSessionsInputSchema } from './pull-request-tool';
 import { skillNameOf } from './skill-plugin';
 
@@ -165,6 +166,10 @@ function toolParts(name: string, input: Record<string, unknown>, label?: ServerL
       }));
     }
   }
+  if (name === HTML_RENDER_TOOL_NAME) {
+    const title = typeof input.title === 'string' && input.title.trim() ? input.title.trim() : 'HTML';
+    return [{ kind: 'html_render', call_id: id, title }];
+  }
   if (name === SPAWN_SESSIONS_TOOL) {
     const parsed = spawnSessionsInputSchema.safeParse(input);
     if (parsed.success) return [{ kind: 'spawn', call_id: id, entries: parsed.data.sessions }];
@@ -178,7 +183,8 @@ function toolParts(name: string, input: Record<string, unknown>, label?: ServerL
         : edits.flatMap((edit) => [...lines(edit.old_string, '-'), ...lines(edit.new_string, '+')]);
     return [{ kind: 'diff', file, lines: diff }];
   }
-  return [{ kind: 'step', text: stepText(name, input, label) }];
+  // An MCP tool's step keeps its call id: an MCP App captured under the call is drawn after it.
+  return [{ kind: 'step', text: stepText(name, input, label), ...(mcpTool(name) && id ? { call_id: id } : {}) }];
 }
 
 /** Parts for one assistant content block: text, tool calls, file edits, code blocks and questions. */

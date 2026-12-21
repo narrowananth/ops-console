@@ -638,6 +638,13 @@
       "when": 1797834600000,
       "tag": "0090_session_groups",
       "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "6",
+      "when": 1797834600000,
+      "tag": "0091_html_renders_and_mcp_apps",
+      "breakpoints": true
     }
   ]
 }

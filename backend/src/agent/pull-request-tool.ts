@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { ApiError } from '../common/errors';
 import { type IntegrationRunner, integrationInputSchema } from './integration-cli';
 import { type NewRelicQuery, newRelicQueryInputSchema, runNewRelicQuery } from './new-relic-tool';
+import { type HtmlRenderTools, htmlRenderTools } from './html-render-tool';
 import { type FileSaver, runSaveFile, saveFileInputSchema } from './output-files';
 import { readSessionTool, type SessionReader } from './read-session-tool';
 import { type SessionGroupToolsDeps, sessionGroupTools } from './session-group-tools';
@@ -238,6 +239,8 @@ export function consoleToolsServer(
     reader?: SessionReader | null;
     /** The Session group tools, while groups are on. */
     groups?: SessionGroupToolsDeps | null;
+    /** `html_preview` and `html_render`; `localImages` in Full access, `callId` the `html_render` call being run. */
+    html?: { tools: HtmlRenderTools; localImages: boolean; callId: () => string } | null;
     /** Aborts when the operator stops the run. */
     signal?: AbortSignal;
   },
@@ -257,6 +260,7 @@ export function consoleToolsServer(
     setup = null,
     reader = null,
     groups = null,
+    html = null,
     signal,
   } = tools;
   return createSdkMcpServer({
@@ -330,6 +334,7 @@ export function consoleToolsServer(
       ...(groups ? sessionGroupTools(groups, sessionId) : []),
       ...sessionTools(browser, processes, sessionId, signal),
       ...(reader ? [readSessionTool(reader, sessionId)] : []),
+      ...(html ? htmlRenderTools(html.tools, sessionId, html.localImages, html.callId) : []),
     ],
   });
 }

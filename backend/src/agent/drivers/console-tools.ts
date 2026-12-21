@@ -1,8 +1,10 @@
 import type { McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-sdk';
 import { Inject, Injectable } from '@nestjs/common';
-import { ActionKind, type LogSource, RunPurpose } from '@ops-console/shared';
+import { AccessMode, ActionKind, type LogSource, RunPurpose } from '@ops-console/shared';
 import { redact } from '../../action-log/redact';
 import { STORE, type Store } from '../../db/store';
+import { HTML_RENDER_TOOL_NAME } from '../html-render-tool';
+import { HtmlRenders } from '../html-renders';
 import { type IntegrationInput, integrationInputSchema, runCli } from '../integration-cli';
 import { offersNewRelicQuery } from '../mcp-scope';
 import { NEW_RELIC_QUERY_TOOL, type NewRelicQuery } from '../new-relic-tool';
@@ -82,6 +84,7 @@ export class ConsoleTools {
     @Inject(OutputFiles) private readonly outputs: OutputFiles,
     @Inject(SessionGroups) private readonly sessionGroups: SessionGroups,
     @Inject(STORE) private readonly store: Store,
+    @Inject(HtmlRenders) private readonly htmlRenders: HtmlRenders,
   ) {}
 
   /**
@@ -129,6 +132,14 @@ export class ConsoleTools {
     // The Session group tools: the operator's chat, while groups are on (docs/specs/session-groups.md).
     const groups =
       operatorChat && this.sessionGroups.enabled() ? { groups: this.sessionGroups, store: this.store } : null;
+    // HTML renders: the operator's chat. A Session in Full access may have the daemon read a page file and local images.
+    const html = operatorChat
+      ? {
+          tools: this.htmlRenders,
+          localImages: run.accessMode === AccessMode.Full,
+          callId: () => run.renderCallIds.shift() ?? '',
+        }
+      : null;
     const offered = {
       opener,
       prAction,
@@ -142,6 +153,7 @@ export class ConsoleTools {
       setup,
       reader,
       groups,
+      html,
     };
     const names = Object.entries(offered)
       .filter(([, one]) => one)
@@ -173,6 +185,11 @@ export class ConsoleTools {
       run.spawnCallIds.push(stepId);
       const repos = parsed.data.sessions.map((entry) => entry.repo);
       return { kind: ActionKind.Query, target: repos.join(', '), command: `spawn_sessions ${repos.join(', ')}` };
+    }
+    if (toolName === HTML_RENDER_TOOL_NAME) {
+      // The tool reads its call id from here: the page is kept under it, and the Session page finds it by it.
+      run.renderCallIds.push(stepId);
+      return null;
     }
     if (SESSION_GROUP_WRITE_TOOLS.has(toolName)) {
       return { kind: ActionKind.Query, target: 'session groups', command: stepText(toolName, toolInput) };

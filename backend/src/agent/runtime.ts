@@ -932,6 +932,7 @@ export class AgentRuntime implements OnModuleDestroy {
       startSteers: [],
       joinedRepo: false,
       spawnCallIds: [],
+      renderCallIds: [],
       subagents: new Map((options.carry ?? []).map((one) => [one.id, one])),
       taskOfToolUse: new Map(),
       messageUsage: new Map(),

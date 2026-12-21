@@ -38,3 +38,5 @@ export * from './triggers';
 export * from './updates';
 export * from './workspace';
 export * from './ws';
+export * from './html-render';
+export * from './mcp-app';

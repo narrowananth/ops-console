@@ -1,5 +1,6 @@
-import type { Message, Part } from '@ops-console/shared';
+import { HTML_RENDER_TOOL, type Message, type Part } from '@ops-console/shared';
 import { z } from 'zod';
+import { CONSOLE_TOOLS_SERVER } from '../console-tools-bridge';
 import { blockParts, type ServerLabel, stepText } from '../parts';
 
 /**
@@ -104,8 +105,13 @@ export function itemParts(item: CodexItem, label?: ServerLabel | null): Part[] {
       return [{ kind: 'step', text: commandText(item.command) }];
     case 'fileChange':
       return item.changes.map((change) => ({ kind: 'diff', file: change.path, lines: diffLines(change) }));
-    case 'mcpToolCall':
-      return [{ kind: 'step', text: mcpCallText(item.server, item.tool, item.arguments, label) }];
+    case 'mcpToolCall': {
+      if (item.server === CONSOLE_TOOLS_SERVER && item.tool === HTML_RENDER_TOOL) {
+        const title = z.object({ title: z.string().trim().min(1) }).safeParse(item.arguments).data?.title ?? 'HTML';
+        return item.error === null ? [{ kind: 'html_render', call_id: item.id, title }] : [];
+      }
+      return [{ kind: 'step', text: mcpCallText(item.server, item.tool, item.arguments, label), call_id: item.id }];
+    }
     case 'reasoning': {
       const title = reasoningTitle(item.summary);
       return title === null ? [] : [{ kind: 'step', text: title }];

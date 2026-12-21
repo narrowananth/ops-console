@@ -57,6 +57,10 @@ export enum ErrorCode {
   ModelExists = 'model_exists',
   /** A signal to the daemon itself, or to a process the daemon did not start. */
   NotConsoleProcess = 'not_console_process',
+  /** An MCP App asked for its server while the Session's agent is not running: a message starts it. */
+  AgentNotRunning = 'agent_not_running',
+  /** An MCP App asked for a tool its server hides from apps, or does not have. */
+  ToolNotCallable = 'tool_not_callable',
 }
 
 export const errorBodySchema = z.object({
