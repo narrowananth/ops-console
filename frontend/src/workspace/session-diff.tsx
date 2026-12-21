@@ -116,7 +116,9 @@ export function DiffPanel({ session, repos, onClose }: { session: Session; repos
     }
   }, [selection, turns, checkpoints.isSuccess, setSelection]);
 
-  const repoId = 'repo_id' in selection ? selection.repo_id : null;
+  // An Opened Repo closed since is no longer read: the Session's own folder is.
+  const pickedRepoId = 'repo_id' in selection ? selection.repo_id : null;
+  const repoId = pickedRepoId && session.extra_repo_ids.includes(pickedRepoId) ? pickedRepoId : null;
   const base = selection.kind === 'branch' || selection.kind === 'commit' ? selection.base : null;
   const request: DiffRequest = isTurn
     ? { source: DiffSource.Turn, turn, ignore_whitespace: ignoreWhitespace }
@@ -126,7 +128,8 @@ export function DiffPanel({ session, repos, onClose }: { session: Session; repos
         ? { source: DiffSource.Commit, commit: selection.sha, repo_id: repoId, ignore_whitespace: ignoreWhitespace }
         : { source: DiffSource.Branch, base, repo_id: repoId, ignore_whitespace: ignoreWhitespace };
   const diff = useSessionDiff(id, !isTurn || turn !== null, request);
-  const commits = useDiffCommits(id, repoId, base, !isTurn);
+  // Read on any source: the picker lists the commits from a turn too.
+  const commits = useDiffCommits(id, repoId, base, true);
   const refs = useDiffRefs(id, repoId, selection.kind === 'branch');
 
   const ownRepo = repos.find((one) => one.id === session.repo_id) ?? null;
@@ -136,8 +139,9 @@ export function DiffPanel({ session, repos, onClose }: { session: Session; repos
 
   // The section a comment belongs to, and its name for the agent.
   const commitRow = selection.kind === 'commit' ? commits.data?.commits.find((one) => one.sha === selection.sha) : null;
+  // A turn's number comes back after a rewind: its time keeps a dropped turn's comments off the new one.
   const section = isTurn
-    ? `turn:${turn}`
+    ? `turn:${turn}:${turns.find((row) => row.ordinal === turn)?.created_at ?? ''}`
     : selection.kind === 'commit'
       ? `commit:${selection.sha}`
       : `${selection.kind}:${repoId ?? ''}`;
@@ -588,7 +592,8 @@ function commitOptions(
     group: 'Commits',
     disabled: true,
   });
-  if (error) return [note(error)];
+  // A folder that is not a git repository has no commits to list.
+  if (error) return error.includes('not a git repository') ? [] : [note(error)];
   if (pending || data === undefined) return [note('Loading commits…')];
   if (data.commits.length === 0) return [note('No commits on this branch.')];
   return [

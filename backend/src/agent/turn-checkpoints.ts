@@ -21,7 +21,7 @@ import { STORE, type Store } from '../db/store';
 import { type ChangedFile, CheckpointGit, checkpointPrefix, checkpointRef } from '../repos/checkpoint-git';
 import { diffOf, GitFailed, parseDiff } from '../repos/git';
 import { SessionKinds } from './session-kinds';
-import { extraRepoIds, type SessionRow, SessionsService } from './sessions.service';
+import { emitSessionUpdated, extraRepoIds, type SessionRow, SessionsService } from './sessions.service';
 
 type CheckpointRow = typeof sessionCheckpoints.$inferSelect;
 
@@ -291,13 +291,15 @@ export class TurnCheckpoints {
     };
     // A Session deleted while its turn was saved has no row to hold the checkpoint.
     if (!this.store.db.select({ id: sessions.id }).from(sessions).where(eq(sessions.id, sessionId)).get()) return;
-    this.store.write((tx) =>
-      tx
-        .insert(sessionCheckpoints)
+    this.store.write((tx, emit) => {
+      tx.insert(sessionCheckpoints)
         .values({ id: crypto.randomUUID(), sessionId, ordinal, ...values })
         .onConflictDoUpdate({ target: [sessionCheckpoints.sessionId, sessionCheckpoints.ordinal], set: values })
-        .run(),
-    );
+        .run();
+      // The turn ended before its checkpoint landed: the Diff panel reads its turns again now.
+      const row = tx.select().from(sessions).where(eq(sessions.id, sessionId)).get();
+      if (row) emitSessionUpdated(emit, row);
+    });
   }
 
   /**

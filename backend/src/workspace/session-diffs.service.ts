@@ -94,7 +94,7 @@ export class SessionDiffs {
     if (file !== undefined) {
       inside = path.resolve(where.dir, file);
       const relative = path.relative(where.dir, inside);
-      if (relative.startsWith('..') || path.isAbsolute(relative)) {
+      if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
         throw new ApiError(400, ErrorCode.ValidationFailed, 'path: a file inside the folder');
       }
     }

@@ -246,7 +246,6 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   const rightPanel =
     hasBrowser && browserOpen ? 'browser' : showDiff && diffOpen ? 'diff' : sessionOpen ? 'session' : null;
   const toggleDiff = () => {
-    proactive.current.touched = true;
     setDiffOpen(rightPanel !== 'diff');
     if (rightPanel !== 'diff') {
       setBrowserOpen(false);
@@ -261,6 +260,12 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
     seen: null,
   });
   const newestTurn = checkpoints.data?.data.at(-1);
+  // Any move of the right panel while the turn runs, to whichever panel, is the operator's choice to keep.
+  const panelAtStart = useRef(rightPanel);
+  useEffect(() => {
+    if (!working) panelAtStart.current = rightPanel;
+    else if (rightPanel !== panelAtStart.current) proactive.current.touched = true;
+  }, [rightPanel, working]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: follows the run and the newest checkpoint only
   useEffect(() => {
     const now = proactive.current;
@@ -415,7 +420,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
               deletePrompt.mutate(
                 {
                   messageId: deleting,
-                  restoreFiles: fileRestore(checkpoints.data, deleting).ok ? deleteFiles : undefined,
+                  restoreFiles: fileRestore(checkpoints.data, deleting).ok && deleteFiles,
                 },
                 {
                   onSuccess: (result) => {
