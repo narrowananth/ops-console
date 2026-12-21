@@ -88,7 +88,14 @@ import { CONSOLE_SUBAGENTS } from '../subagents';
 import { CLASSED_SERVERS, callSummary, isClassedTool, toolNote } from '../tool-classes';
 import { Transcripts } from '../transcripts';
 import { type AgentDriver, type AttemptResult, modelsOf, SUPPORTS } from './agent-driver';
-import { appQueryOf, type ClaudeAppQuery, claudeAppCall, claudeAppHost, claudeSupportsMcpApps, callToolResult } from './claude-mcp-apps';
+import {
+  appQueryOf,
+  type ClaudeAppQuery,
+  callToolResult,
+  claudeAppCall,
+  claudeAppHost,
+  claudeSupportsMcpApps,
+} from './claude-mcp-apps';
 import { ConsoleTools } from './console-tools';
 import { OperatorWaits } from './operator-waits';
 import { RunHost } from './run-host';
@@ -1075,8 +1082,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       if (input.hook_event_name === 'PostToolUse') {
         this.steps.finish(input.tool_use_id, { ok: true });
         void this.captureApp(run, input.tool_use_id, input.tool_name, input.tool_input, input.tool_response);
-      }
-      else this.steps.finish(input.tool_use_id, { ok: false, error: input.error });
+      } else this.steps.finish(input.tool_use_id, { ok: false, error: input.error });
       // A failed call to a Connection's server checks it again, so a bad credential shows in the Sessions that use it.
       if (input.hook_event_name === 'PostToolUseFailure') {
         const mcp = mcpTool(input.tool_name);
@@ -1095,7 +1101,13 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
    * The MCP App of a finished MCP tool call, when its tool names a `ui://` page: the page is read through the run's
    * process and the app drawn after the call. A capture that fails or takes too long leaves the plain step.
    */
-  private async captureApp(run: Run, callId: string, toolName: string, toolInput: unknown, response: unknown): Promise<void> {
+  private async captureApp(
+    run: Run,
+    callId: string,
+    toolName: string,
+    toolInput: unknown,
+    response: unknown,
+  ): Promise<void> {
     const query = this.appQueries.get(run);
     if (query === undefined) return;
     try {
@@ -1104,7 +1116,13 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
         if (call === null) return null;
         return this.mcpApps.capture(
           run.sessionId,
-          { callId, server: call.server, tool: call.tool, input: asRecord(toolInput), result: callToolResult(response) },
+          {
+            callId,
+            server: call.server,
+            tool: call.tool,
+            input: asRecord(toolInput),
+            result: callToolResult(response),
+          },
           mcpAppToolResourceUri(call.definition._meta),
         );
       })();

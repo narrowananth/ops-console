@@ -156,7 +156,11 @@ export function buildNestedSearchItems(items: readonly PaletteEntry[], query: st
 function scoreItem(item: PaletteEntry, query: string, now: number, options: { typos: boolean }): SearchMatch | null {
   const match = item.sessionSearch
     ? scoreSessionSearch(query, item.sessionSearch, now, options)
-    : scoreSearchTerms(query, item.title === item.searchTerms[0] ? item.searchTerms : [item.title, ...item.searchTerms], options);
+    : scoreSearchTerms(
+        query,
+        item.title === item.searchTerms[0] ? item.searchTerms : [item.title, ...item.searchTerms],
+        options,
+      );
   // A row listed last in its group does not decide where the group sits.
   return match && item.secondary ? { ...match, groupQuality: 0 } : match;
 }
@@ -254,7 +258,8 @@ export function buildRows(groups: readonly PaletteGroup[]): { rows: PaletteRow[]
   const rows: PaletteRow[] = [];
   const values: string[] = [];
   for (const group of groups) {
-    if (group.label) rows.push({ kind: 'label', key: `group:${group.value}`, label: group.label, first: rows.length === 0 });
+    if (group.label)
+      rows.push({ kind: 'label', key: `group:${group.value}`, label: group.label, first: rows.length === 0 });
     for (const item of group.items) {
       const itemIndex = item.disabled ? null : values.length;
       if (itemIndex !== null) values.push(item.value);

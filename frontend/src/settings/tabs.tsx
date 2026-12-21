@@ -263,7 +263,12 @@ export function movedSettingsAddress(search: string, hash: string): string | nul
     return query ? `?${query}` : '';
   };
   if (tab === 'usage') return `/usage${rest(['tab'])}${hash}`;
-  if (tab === 'runs' || tab === 'insights' || tab === 'failures' || (tab === null && params.get('view') === 'failures')) {
+  if (
+    tab === 'runs' ||
+    tab === 'insights' ||
+    tab === 'failures' ||
+    (tab === null && params.get('view') === 'failures')
+  ) {
     if (tab === 'runs' || tab === null) params.delete('tab');
     return `/activity${rest([])}${hash}`;
   }

@@ -1,8 +1,4 @@
-import {
-  DEFAULT_QUIT_SHORTCUT_MODE,
-  QuitShortcutMode,
-  quitShortcutModeSchema,
-} from '@ops-console/shared';
+import { DEFAULT_QUIT_SHORTCUT_MODE, QuitShortcutMode, quitShortcutModeSchema } from '@ops-console/shared';
 import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 import { MachineSection } from '../agents/machine-section';

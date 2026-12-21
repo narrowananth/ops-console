@@ -13,6 +13,7 @@ import {
 } from '@ops-console/shared';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { activityTabPath } from '../activity/activity-tabs';
 import { Section } from '../app/page';
 import { Button, Spinner } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
@@ -31,7 +32,6 @@ import {
 } from '../lib/diagnostics-queries';
 import { useScopes } from '../lib/remote-queries';
 import { ascending } from '../lib/sort';
-import { activityTabPath } from '../activity/activity-tabs';
 
 const SMALL = 'px-3 py-1.25 text-xs';
 const INPUT =

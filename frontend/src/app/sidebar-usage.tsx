@@ -1,4 +1,3 @@
-import { settingsTabPath } from '../settings/tabs';
 import {
   AGENT_NAME,
   Agent,
@@ -19,6 +18,7 @@ import { AGENT_BRAND, BrandIcon } from '../components/ui/brand-icon';
 import { Button, Spinner } from '../components/ui/button';
 import { useActivateAccount, useAgentAccounts, useCheckAccount, useCliProxy, useReadUsage } from '../lib/queries';
 import { ascending } from '../lib/sort';
+import { settingsTabPath } from '../settings/tabs';
 import { lastAddress } from './last-address';
 import { OpensBeside } from './running-tasks';
 import { PopoverHeader, SidebarPopover, useSidebarPopover } from './sidebar-popover';
@@ -475,7 +475,10 @@ export function SidebarUsage({ collapsed }: { collapsed: boolean }) {
           {collapsed ? (
             <>
               <GaugeIcon />
-              <span aria-hidden className={`absolute top-1.5 right-2.5 size-2 rounded-full ring-2 ring-card ${level}`} />
+              <span
+                aria-hidden
+                className={`absolute top-1.5 right-2.5 size-2 rounded-full ring-2 ring-card ${level}`}
+              />
             </>
           ) : (
             <>
@@ -498,7 +501,9 @@ export function SidebarUsage({ collapsed }: { collapsed: boolean }) {
                     {active && !proxied && <AgentBadge agent={active.agent} compact />}
                   </span>
                   {proxied ? (
-                    <span className={`flex-none text-[11px] ${connected ? 'text-ok' : 'text-accent-700'}`}>{status}</span>
+                    <span className={`flex-none text-[11px] ${connected ? 'text-ok' : 'text-accent-700'}`}>
+                      {status}
+                    </span>
                   ) : (
                     <span className="flex-none text-[11px] text-neutral-700">{count}</span>
                   )}
@@ -507,7 +512,11 @@ export function SidebarUsage({ collapsed }: { collapsed: boolean }) {
                   <span className="truncate text-[11px] leading-4 text-neutral-700">Picks the account</span>
                 ) : active ? (
                   <>
-                    <Meter label="5-hour" pct={active.five_hour_pct} hot={(active.five_hour_pct ?? 0) >= FIVE_HOUR_HOT} />
+                    <Meter
+                      label="5-hour"
+                      pct={active.five_hour_pct}
+                      hot={(active.five_hour_pct ?? 0) >= FIVE_HOUR_HOT}
+                    />
                     <Meter label="Weekly" pct={active.weekly_pct} hot={(active.weekly_pct ?? 0) >= WEEKLY_HOT} />
                   </>
                 ) : (

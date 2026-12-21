@@ -24,11 +24,11 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  nativeTheme,
   net,
   powerMonitor,
   screen,
   session,
-  nativeTheme,
   shell,
 } from 'electron';
 import { autoUpdater } from 'electron-updater';

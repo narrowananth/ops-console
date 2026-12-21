@@ -22,7 +22,6 @@ export function Row({ title, text, children }: { title: string; text: ReactNode;
   );
 }
 
-
 /**
  * Settings › About: the console's version, its Update track and Update everything, as t3code's About updates. In the Desktop app the track moves the app and the daemon together.
  */

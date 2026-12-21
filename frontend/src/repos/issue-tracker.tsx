@@ -34,7 +34,6 @@ export function RepoIssueTracker({ repo }: { repo: Repo }) {
           <input
             type="url"
             value={draft}
-            autoFocus
             placeholder="Empty follows the origin remote"
             onChange={(event) => {
               setDraft(event.target.value);

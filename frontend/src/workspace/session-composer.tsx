@@ -23,8 +23,8 @@ import { PaperClip } from '../components/ui/attachment-viewer';
 import { ClockIcon, PauseCircleIcon, PencilIcon, SendIcon } from '../components/ui/icons';
 import { runCommand, useCommand, useShortcutLabel } from '../keybindings/commands';
 import { useFollowUpBehavior } from '../lib/follow-up';
-import { useFanOut, useQuestions, useRunQueue, useSendMessage, useStartSideChat, warmSession } from '../lib/queries';
 import { modelShortName } from '../lib/model-names';
+import { useFanOut, useQuestions, useRunQueue, useSendMessage, useStartSideChat, warmSession } from '../lib/queries';
 import { useStored } from '../lib/remember';
 import { useAttachments } from './attachments';
 import { CiteChips } from './cite-chips';
@@ -36,8 +36,8 @@ import { GoalRow } from './goal-row';
 import { sessionDraftKey } from './links';
 import { CHIP_CLASS, describeMention } from './mentions';
 import { listedAsSaved, MessageBox, type MessageDraft, outgoing } from './message-box';
-import { takesSeveralModels, useModelSelection } from './model-selection';
 import type { MessageEditorHandle } from './message-editor';
+import { takesSeveralModels, useModelSelection } from './model-selection';
 import { draftPicksKey, useElementPicks } from './picked-elements';
 import { type RecallPosition, recallEntries, stepRecall } from './prompt-recall';
 import { closeQueuedEdit, openQueuedEdit, readQueuedEdit, useQueuedEdit } from './queued-edit';
@@ -408,7 +408,11 @@ export function SessionComposer({
 
   const busy =
     send.isPending ||
-    fanOut.isPending || startSideChat.isPending || queue.queue.isPending || queue.steer.isPending || queue.edit.isPending;
+    fanOut.isPending ||
+    startSideChat.isPending ||
+    queue.queue.isPending ||
+    queue.steer.isPending ||
+    queue.edit.isPending;
   const resumable = empty && held && !edit;
   const sendLabel = edit
     ? 'Update queued message'

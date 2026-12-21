@@ -11,6 +11,7 @@ import { BackgroundSessionAnnouncer } from '../notifications/background-announce
 import { useSessionNotifications } from '../notifications/coordinator';
 import { NotificationToasts } from '../notifications/toasts';
 import { useWindowTitle } from '../notifications/window-title';
+import { CommandPalette } from '../palette/command-palette';
 import { DeviceRequests, usePairingAlerts } from '../remote/device-approval';
 import { OldAccountsAddress, OldAgentRunsAddress } from '../settings/old-addresses';
 import { sessionPath } from '../workspace/links';
@@ -93,6 +94,7 @@ export function Shell() {
   return (
     <div className="flex min-h-0 flex-1">
       <Sidebar />
+      <CommandPalette />
       <UpdateNotice />
       <RecentSessionSwitcher />
       <DeviceRequests />

@@ -372,7 +372,9 @@ export function ComposerSettings({
               >
                 {matching.length === 0 && <p className="m-0 px-2.5 py-2 text-xs text-neutral-700">No match</p>}
                 {matching.map((one) => {
-                  const selected = several?.selected ? several.selected.includes(one.value) : one.value === session.model;
+                  const selected = several?.selected
+                    ? several.selected.includes(one.value)
+                    : one.value === session.model;
                   return (
                     <button
                       key={one.value}

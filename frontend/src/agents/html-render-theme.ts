@@ -57,11 +57,14 @@ export function usePageShortcuts(): { shortcuts: HtmlRenderShortcut[]; blocked: 
   return useMemo(() => {
     const mac = isMacPlatform();
     const compiled = compileRules(rules);
-    const blocked = compiled.filter((rule) => !PAGE_SHORTCUT_COMMANDS.has(rule.command)).map((rule) => resolve(rule.shortcut, mac));
+    const blocked = compiled
+      .filter((rule) => !PAGE_SHORTCUT_COMMANDS.has(rule.command))
+      .map((rule) => resolve(rule.shortcut, mac));
     const byKey = new Map<string, HtmlRenderShortcut>();
     for (const rule of compiled) {
       const { shortcut } = rule;
-      if (!PAGE_SHORTCUT_COMMANDS.has(rule.command) || !(shortcut.metaKey || shortcut.ctrlKey || shortcut.modKey)) continue;
+      if (!PAGE_SHORTCUT_COMMANDS.has(rule.command) || !(shortcut.metaKey || shortcut.ctrlKey || shortcut.modKey))
+        continue;
       const resolved = resolve(shortcut, mac);
       byKey.set(JSON.stringify(resolved), resolved);
     }

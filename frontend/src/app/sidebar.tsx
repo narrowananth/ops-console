@@ -12,10 +12,11 @@ import {
   useNeedsYouCount,
   useRepos,
 } from '../lib/queries';
-import { useRemoteAccess } from '../lib/remote-queries';
 import { writeStored } from '../lib/remember';
+import { useRemoteAccess } from '../lib/remote-queries';
 import { remoteOrigin } from '../lib/session';
 import { accountsToSignIn } from '../mcp/sign-in-section';
+import { openPalette } from '../palette/palette-store';
 import { settingsTabPath, TAB_GROUPS, tabOf } from '../settings/tabs';
 import { useSessionNavigation } from '../workspace/session-navigation';
 import { lastAddress } from './last-address';
@@ -327,14 +328,9 @@ const TOP_BUTTON = 'flex h-9 cursor-pointer items-center gap-2 rounded-md text-[
 function TopActions({ collapsed }: { collapsed: boolean }) {
   const openSessions = useOpenSessions();
   const requestNew = useSessionNavigation((state) => state.requestNew);
-  const requestSearch = useSessionNavigation((state) => state.requestSearch);
   const newKey = useShortcutLabel('session.new');
-  const searchKey = useShortcutLabel('session.search');
-  const search = () => {
-    openSessions();
-    requestSearch();
-  };
-  useCommand('session.search', search);
+  const searchKey = useShortcutLabel('commandPalette.toggle');
+  const search = () => openPalette();
   const size = collapsed ? 'w-10 justify-center self-center' : 'w-full px-3';
   return (
     <div className="flex flex-none flex-col gap-1.5 px-3 pt-1 pb-1">
@@ -356,8 +352,8 @@ function TopActions({ collapsed }: { collapsed: boolean }) {
       <button
         type="button"
         onClick={search}
-        aria-label="Search Sessions"
-        title={`Search Sessions by title, branch, pull request or Repo${searchKey ? `  ${searchKey}` : ''}`}
+        aria-label="Search"
+        title={`Search Sessions, Repos, files, settings and commands${searchKey ? `  ${searchKey}` : ''}`}
         className={`${TOP_BUTTON} ${size} border border-line bg-card text-neutral-700 hover:border-divider hover:text-text`}
       >
         <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden>

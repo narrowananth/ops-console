@@ -214,7 +214,8 @@ export class McpApps implements OnModuleDestroy {
   ): Promise<Extract<Part, { kind: 'mcp_app' }> | null> {
     if (call.server === CONSOLE_TOOLS_SERVER) return null;
     const host = this.live.get(sessionId);
-    if (resourceUri === undefined || !resourceUri.startsWith(MCP_APP_RESOURCE_SCHEME) || host === undefined) return null;
+    if (resourceUri === undefined || !resourceUri.startsWith(MCP_APP_RESOURCE_SCHEME) || host === undefined)
+      return null;
     try {
       const { contents } = await host.readResource(call.server, resourceUri);
       const document = readMcpAppDocument(contents, resourceUri);

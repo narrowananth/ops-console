@@ -43,13 +43,10 @@ const listeners = new Set<() => void>();
 
 /** System, Light or Dark, as stored; System follows the operating system. */
 export function useAppearanceMode(): AppearanceMode {
-  return useSyncExternalStore(
-    (notify) => {
-      listeners.add(notify);
-      return () => void listeners.delete(notify);
-    },
-    readMode,
-  );
+  return useSyncExternalStore((notify) => {
+    listeners.add(notify);
+    return () => void listeners.delete(notify);
+  }, readMode);
 }
 
 /** Sets System, Light or Dark; false when the browser would not store it. */

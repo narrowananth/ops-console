@@ -1,6 +1,12 @@
-import { type KeybindingCommand, type ProjectSearchMatch, SESSION_JUMP_COMMANDS, SessionKind } from '@ops-console/shared';
+import {
+  type KeybindingCommand,
+  type ProjectSearchMatch,
+  SESSION_JUMP_COMMANDS,
+  SessionKind,
+} from '@ops-console/shared';
 import {
   type KeyboardEvent,
+  type MutableRefObject,
   type ReactNode,
   type RefObject,
   useEffect,
@@ -93,7 +99,7 @@ const LABELS = { command: 'Command palette', files: 'Go to file', content: "Sear
  */
 function PaletteWindow({ mode }: { mode: 'command' | 'files' | 'content' }) {
   const box = useRef<HTMLDialogElement>(null);
-  const escape = useRef<() => boolean>(() => false);
+  const escapeHandler = useRef<() => boolean>(() => false);
   const session = usePalette((state) => state.session);
 
   useEffect(() => {
@@ -111,7 +117,7 @@ function PaletteWindow({ mode }: { mode: 'command' | 'files' | 'content' }) {
     event.preventDefault();
     if (event.repeat || event.nativeEvent.isComposing) return;
     if (mode !== 'command') backToCommands();
-    else if (!escape.current()) closePalette();
+    else if (!escapeHandler.current()) closePalette();
   };
 
   return (
@@ -134,7 +140,7 @@ function PaletteWindow({ mode }: { mode: 'command' | 'files' | 'content' }) {
       ) : mode === 'content' ? (
         <ContentView key={session} />
       ) : (
-        <CommandView key={session} escape={escape} />
+        <CommandView key={session} escapeHandler={escapeHandler} />
       )}
     </dialog>
   );
@@ -200,12 +206,12 @@ const Kbd = ({ children }: { children: ReactNode }) => (
 function Footer({
   action,
   back = false,
-  escape,
+  escapeLabel,
   trailing,
 }: {
   action?: string;
   back?: boolean;
-  escape: string;
+  escapeLabel: string;
   trailing?: ReactNode;
 }) {
   return (
@@ -225,7 +231,7 @@ function Footer({
         </span>
       )}
       <span className="flex items-center gap-1">
-        <Kbd>Esc</Kbd> {escape}
+        <Kbd>Esc</Kbd> {escapeLabel}
       </span>
       {trailing && <span className="ml-auto flex items-center gap-1.5">{trailing}</span>}
     </div>
@@ -276,6 +282,7 @@ function PaletteRowView({
   const beside = item.snippet === undefined && !below ? item.description : undefined;
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: the combobox's keys pick the row
+    // biome-ignore lint/a11y/useFocusableInteractive: the combobox keeps focus and points at the row with aria-activedescendant
     <div
       id={id}
       role="option"
@@ -290,7 +297,9 @@ function PaletteRowView({
       onClick={() => onRun(item)}
       className={`flex min-h-8 cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm ${item.disabled ? 'opacity-60' : ''} ${active ? 'bg-accent-100 text-accent-900' : 'text-text'}`}
     >
-      {item.icon && <span className="flex size-4 flex-none items-center justify-center text-neutral-700">{item.icon}</span>}
+      {item.icon && (
+        <span className="flex size-4 flex-none items-center justify-center text-neutral-700">{item.icon}</span>
+      )}
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-center gap-2">
           <span className="truncate">
@@ -406,7 +415,7 @@ function initialState(intent: PaletteIntent | null): PaletteSearchState {
 }
 
 /** The palette's commands: actions, Sessions, Repos, settings and the messages of Sessions, searched as one. */
-function CommandView({ escape }: { escape: RefObject<() => boolean> }) {
+function CommandView({ escapeHandler }: { escapeHandler: MutableRefObject<() => boolean> }) {
   const navigate = useNavigate();
   const intent = usePalette((state) => state.intent);
   const [state, dispatch] = useReducer(reducePaletteSearch, intent, initialState);
@@ -480,7 +489,7 @@ function CommandView({ escape }: { escape: RefObject<() => boolean> }) {
   const { values } = buildRows(groups);
   const active = highlight !== null && values.includes(highlight) ? highlight : (values[0] ?? null);
 
-  escape.current = () => {
+  escapeHandler.current = () => {
     if (state.views.length === 0) return false;
     setHighlight(null);
     dispatch({ type: 'back' });
@@ -586,7 +595,7 @@ function CommandView({ escape }: { escape: RefObject<() => boolean> }) {
       <Footer
         action={findItem(groups, active)?.kind === 'submenu' ? 'Open' : 'Run'}
         back={state.views.length > 0}
-        escape={state.views.length > 0 ? 'Back' : 'Close'}
+        escapeLabel={state.views.length > 0 ? 'Back' : 'Close'}
       />
     </>
   );
@@ -637,7 +646,9 @@ function FilesView() {
     : menu.isError
       ? menu.error.message
       : pending
-        ? query.trim() ? 'Searching the files…' : 'Listing the files…'
+        ? query.trim()
+          ? 'Searching the files…'
+          : 'Listing the files…'
         : query.trim()
           ? 'No matching files.'
           : 'No files found.';
@@ -676,7 +687,7 @@ function FilesView() {
       <PaletteList groups={groups} listId={listId} active={active} onRun={run} onHover={setHighlight} empty={empty} />
       <Footer
         action="Open file"
-        escape="Back"
+        escapeLabel="Back"
         trailing={
           pending && items.length > 0 ? (
             <>
@@ -731,7 +742,11 @@ const OPTIONS: { key: keyof ProjectSearchOptions; label: string; glyph: ReactNod
 function ContentView() {
   const target = useRepoSession();
   const [query, setQuery] = useState('');
-  const [options, setOptions] = useState<ProjectSearchOptions>({ caseSensitive: false, wholeWord: false, regex: false });
+  const [options, setOptions] = useState<ProjectSearchOptions>({
+    caseSensitive: false,
+    wholeWord: false,
+    regex: false,
+  });
   const [selected, setSelected] = useState(0);
   const typed = query.trim();
   const invalid = options.regex && typed.length > 0 && !isRegex(typed);
@@ -848,6 +863,7 @@ function ContentView() {
                   const range = lineRange(match, typed, options);
                   return (
                     // biome-ignore lint/a11y/useKeyWithClickEvents: the combobox's keys pick the line
+                    // biome-ignore lint/a11y/useFocusableInteractive: the combobox keeps focus and points at the line with aria-activedescendant
                     <div
                       key={`${match.line}:${match.column}`}
                       id={`${listId}-${index}`}
@@ -871,7 +887,7 @@ function ContentView() {
           })
         )}
       </div>
-      <Footer action="Open file" escape="Back" />
+      <Footer action="Open file" escapeLabel="Back" />
     </>
   );
 }

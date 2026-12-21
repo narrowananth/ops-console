@@ -1,4 +1,3 @@
-import { activityTabPath } from '../activity/activity-tabs';
 import {
   type AccountUsageReport,
   AGENT_NAME,
@@ -11,6 +10,7 @@ import {
 } from '@ops-console/shared';
 import { type CSSProperties, Fragment } from 'react';
 import { Link } from 'react-router-dom';
+import { activityTabPath } from '../activity/activity-tabs';
 import { RemovedChip } from '../agent-runs/failure-look';
 import { accountCostText, money, tokens } from '../agent-runs/run-look';
 import { workLabel } from '../agent-runs/work';

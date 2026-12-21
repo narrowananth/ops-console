@@ -30,8 +30,8 @@ import {
 } from '../components/ui/icons';
 import { hasHandler, runCommand } from '../keybindings/commands';
 import { copyText } from '../lib/clipboard';
-import { useIssueTracker } from '../lib/palette-queries';
 import { desktopBridge } from '../lib/desktop';
+import { useIssueTracker } from '../lib/palette-queries';
 import {
   useAgentRuns,
   useCloneFolder,
@@ -47,9 +47,9 @@ import { readStored, setStored } from '../lib/remember';
 import { useSessionGroupActions, useSessionGroups } from '../lib/session-groups-queries';
 import { useSessionLifecycleSetting } from '../lib/session-lifecycle-queries';
 import { ascending } from '../lib/sort';
+import { useRegenerateTitle } from '../lib/text-generation-queries';
 import { GENERAL_SECTION_LABELS } from '../settings/general-pane';
 import { TABS } from '../settings/tabs';
-import { useRegenerateTitle } from '../lib/text-generation-queries';
 import { pullRequestPath, sessionDraftKey, sessionPath } from '../workspace/links';
 import { limitResetOf, settleBlocker, snoozeBlocker, useLifecycleAct } from '../workspace/session-lifecycle';
 import { useSessionNavigation } from '../workspace/session-navigation';
@@ -230,11 +230,7 @@ export function usePaletteSources(query: string, open: boolean): PaletteSources 
     run: newWithoutRepo,
   };
   const numberedRepos = numberItems(repoRows);
-  const newSessionRows: PaletteEntry[] = [
-    ...numberedRepos.slice(0, 1),
-    noRepoRow,
-    ...numberedRepos.slice(1),
-  ];
+  const newSessionRows: PaletteEntry[] = [...numberedRepos.slice(0, 1), noRepoRow, ...numberedRepos.slice(1)];
 
   const actions: PaletteEntry[] = [];
   if (repo) {
@@ -375,7 +371,8 @@ export function usePaletteSources(query: string, open: boolean): PaletteSources 
         controls,
         regenerate,
         groupsOn: groups.data?.enabled ?? false,
-        leaveGroup: (id) => groupActions.leave.mutate(id, { onError: (error) => showPaletteNotice(error.message, true) }),
+        leaveGroup: (id) =>
+          groupActions.leave.mutate(id, { onError: (error) => showPaletteNotice(error.message, true) }),
         navigate,
       }),
     );
@@ -409,7 +406,18 @@ export function usePaletteSources(query: string, open: boolean): PaletteSources 
       kind: 'submenu',
       value: ADD_REPO,
       title: 'Add Repo',
-      searchTerms: ['add repo', 'import', 'folder', 'directory', 'browse', 'clone', 'git', 'url', 'repository', 'project'],
+      searchTerms: [
+        'add repo',
+        'import',
+        'folder',
+        'directory',
+        'browse',
+        'clone',
+        'git',
+        'url',
+        'repository',
+        'project',
+      ],
       icon: <FolderIcon />,
       groups: [
         {
@@ -456,7 +464,8 @@ export function usePaletteSources(query: string, open: boolean): PaletteSources 
               value: 'add-repo:clone',
               flow: 'clone',
               title: 'Git URL',
-              description: cloneFolder === null ? 'Choose a clone folder on the Repos page first' : 'Clone from a remote address',
+              description:
+                cloneFolder === null ? 'Choose a clone folder on the Repos page first' : 'Clone from a remote address',
               disabled: cloneFolder === null,
               searchTerms: ['clone', 'remote', 'repository', 'repo', 'git', 'url', 'github', 'gitlab', 'bitbucket'],
               icon: <LinkIcon />,
@@ -646,7 +655,9 @@ export function usePaletteSources(query: string, open: boolean): PaletteSources 
       flow: 'new-repo',
       title: 'New Repo',
       description:
-        cloneFolder === null ? 'Choose a clone folder on the Repos page first' : 'Start a new git repository from a name',
+        cloneFolder === null
+          ? 'Choose a clone folder on the Repos page first'
+          : 'Start a new git repository from a name',
       disabled: cloneFolder === null,
       searchTerms: ['new repo', 'new project', 'create', 'empty', 'repository', 'git init'],
       icon: <PlusIcon />,
@@ -670,7 +681,8 @@ export function usePaletteSources(query: string, open: boolean): PaletteSources 
             kind: 'action',
             value: `theme:${theme.id}`,
             title: theme.label,
-            description: theme.mode === 'light' ? 'For light mode' : theme.mode === 'dark' ? 'For dark mode' : undefined,
+            description:
+              theme.mode === 'light' ? 'For light mode' : theme.mode === 'dark' ? 'For dark mode' : undefined,
             searchTerms: [theme.label, 'theme', 'appearance'],
             trailing: theme.id === current ? 'Current' : undefined,
             run: () => {
@@ -1025,8 +1037,8 @@ function settingsItems(navigate: ReturnType<typeof useNavigate>): PaletteAction[
     kind: 'action',
     value: `setting:${tab.id}`,
     title: tab.label,
-    description: `Settings › ${tab.group}`,
-    searchTerms: [tab.label, ...tab.sub.split(/,\s*/), tab.group],
+    description: `Settings › ${tab.group.name}`,
+    searchTerms: [tab.label, ...tab.sub.split(/,\s*/), tab.group.name],
     run: () => navigate(`/settings?${new URLSearchParams({ tab: tab.id })}`),
   }));
   const sections: PaletteAction[] = Object.entries(GENERAL_SECTION_LABELS).map(([hash, label]) => ({
@@ -1039,4 +1051,3 @@ function settingsItems(navigate: ReturnType<typeof useNavigate>): PaletteAction[
   }));
   return [...tabs, ...sections];
 }
-

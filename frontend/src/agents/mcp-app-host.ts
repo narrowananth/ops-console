@@ -202,7 +202,9 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
             downloadFile: {},
             sandbox: {
               ...(options.app.csp === null ? {} : { csp: cspForApp(options.app.csp) }),
-              ...(options.app.permissions.length === 0 ? {} : { permissions: permissionsForApp(options.app.permissions) }),
+              ...(options.app.permissions.length === 0
+                ? {}
+                : { permissions: permissionsForApp(options.app.permissions) }),
             },
           },
           hostContext: sentContext,

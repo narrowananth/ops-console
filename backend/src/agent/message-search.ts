@@ -2,8 +2,8 @@ import { Controller, Get, Inject, Injectable, Query } from '@nestjs/common';
 import {
   type Message,
   type MessageMatch,
-  messageSearchQuerySchema,
   type MessageSearch,
+  messageSearchQuerySchema,
   Scope,
 } from '@ops-console/shared';
 import { desc, isNull } from 'drizzle-orm';
@@ -30,7 +30,10 @@ function textOf(message: Message): string {
 /** The match with some text around it, on one line. */
 function snippetAt(text: string, at: number): string {
   const start = Math.max(0, at - BEFORE);
-  const cut = text.slice(start, start + SNIPPET).replace(/\s+/g, ' ').trim();
+  const cut = text
+    .slice(start, start + SNIPPET)
+    .replace(/\s+/g, ' ')
+    .trim();
   return `${start > 0 ? '…' : ''}${cut}${start + SNIPPET < text.length ? '…' : ''}`;
 }
 

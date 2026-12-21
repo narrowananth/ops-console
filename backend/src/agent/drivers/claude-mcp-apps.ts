@@ -38,7 +38,9 @@ export function appQueryOf(value: unknown): ClaudeAppQuery | null {
 type Rule = { behavior: 'allow' | 'deny' | 'ask'; rule: string; notInEffect?: boolean };
 const rulesReply = z.object({
   state: z.object({
-    rules: z.array(z.object({ behavior: z.enum(['allow', 'deny', 'ask']), rule: z.string(), notInEffect: z.boolean().optional() })),
+    rules: z.array(
+      z.object({ behavior: z.enum(['allow', 'deny', 'ask']), rule: z.string(), notInEffect: z.boolean().optional() }),
+    ),
     errors: z.array(z.unknown()).optional(),
   }),
 });
@@ -65,7 +67,11 @@ async function permissionRules(query: ClaudeAppQuery): Promise<Rule[]> {
 export function rulesMayCoverMcpTools(rules: readonly Rule[], behaviors: readonly Rule['behavior'][]): boolean {
   return rules.some((entry) => {
     const name = entry.rule.split('(', 1)[0] ?? entry.rule;
-    return behaviors.includes(entry.behavior) && entry.notInEffect !== true && (name.startsWith('mcp__') || name.includes('*'));
+    return (
+      behaviors.includes(entry.behavior) &&
+      entry.notInEffect !== true &&
+      (name.startsWith('mcp__') || name.includes('*'))
+    );
   });
 }
 
@@ -122,7 +128,10 @@ export function toolForApps(tool: StatusTool, rules: readonly Rule[] | null): Mc
 
 /** An `mcp_call` answer as MCP's `CallToolResult`; a string `content` becomes one text block. */
 export function callToolResult(value: unknown): McpCallToolResult {
-  const record = typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+  const record =
+    typeof value === 'object' && value !== null && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : undefined;
   const content = record === undefined ? value : record.content;
   return {
     content: typeof content === 'string' ? [{ type: 'text', text: content }] : Array.isArray(content) ? content : [],
@@ -136,7 +145,8 @@ export function callToolResult(value: unknown): McpCallToolResult {
 export function claudeAppHost(query: ClaudeAppQuery): McpAppHost {
   const statusesFor = async (server: string) => {
     const statuses = await query.mcpServerStatus();
-    if (serverPrefixOverlaps(statuses, server)) throw new Error("Another MCP server's tool names overlap this app's server.");
+    if (serverPrefixOverlaps(statuses, server))
+      throw new Error("Another MCP server's tool names overlap this app's server.");
     return statuses;
   };
   return {
@@ -157,7 +167,8 @@ export function claudeAppHost(query: ClaudeAppQuery): McpAppHost {
       const rules = await permissionRules(query).catch(() => {
         throw new Error(`Claude's permission rules could not be read, so ${name} was not called.`);
       });
-      if (rulesMayCoverMcpTools(rules, ['deny'])) throw new Error(`A Claude deny rule may cover ${name}, so it was not called.`);
+      if (rulesMayCoverMcpTools(rules, ['deny']))
+        throw new Error(`A Claude deny rule may cover ${name}, so it was not called.`);
       return callToolResult(
         await controlRequest(query, { subtype: 'mcp_call', tool: name, arguments: args, result_not_for_model: true }),
       );

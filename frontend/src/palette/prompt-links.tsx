@@ -54,7 +54,10 @@ const repoOf = (repos: readonly Repo[], wanted: string): Repo | undefined => {
     .replace(/\.git$/, '')
     .replace(/^https?:\/\/[^/]+\//, '')
     .toLowerCase();
-  return repos.find((repo) => repo.remote_slug?.toLowerCase() === name) ?? repos.find((repo) => repo.name.toLowerCase() === name);
+  return (
+    repos.find((repo) => repo.remote_slug?.toLowerCase() === name) ??
+    repos.find((repo) => repo.name.toLowerCase() === name)
+  );
 };
 
 /**

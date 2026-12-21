@@ -1,9 +1,9 @@
-import { settingsTabPath } from '../settings/tabs';
 import { type AgentRun, type Failure, FailureKind } from '@ops-console/shared';
 import { Spinner } from '../components/ui/button';
 import { CodeBlock } from '../components/ui/code-block';
 import { duration } from '../components/ui/elapsed';
 import { useActivateAccount, useAgentAccounts, useRunControls } from '../lib/queries';
+import { settingsTabPath } from '../settings/tabs';
 import { Pill, PillLink } from './run-controls';
 import { clock, FAILURE_LABEL, failureTone } from './run-look';
 import { Heading } from './run-parts';

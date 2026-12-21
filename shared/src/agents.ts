@@ -606,7 +606,9 @@ export const sideChatSchema = z.object({
 export type SideChat = z.infer<typeof sideChatSchema>;
 
 /** `POST /sessions/:id/side-chats`: a side chat, sending `text` when given. */
-export const createSideChatSchema = z.object({ text: z.string().trim().min(1).max(MESSAGE_MAX_CHARS).optional() }).strict();
+export const createSideChatSchema = z
+  .object({ text: z.string().trim().min(1).max(MESSAGE_MAX_CHARS).optional() })
+  .strict();
 
 /** `/side <question>` or `/btw <question>`: the question, or null for any other message; `''` for a bare command. */
 export function sideChatCommand(text: string): string | null {

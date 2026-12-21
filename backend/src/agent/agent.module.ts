@@ -1,4 +1,3 @@
-import { MessageSearchController, MessageSearchService } from './message-search';
 import { type DynamicModule, Module } from '@nestjs/common';
 import { AccountSettingsStore } from '../accounts/account-settings';
 import { AccountsController } from '../accounts/accounts.controller';
@@ -38,6 +37,7 @@ import { HtmlRenders } from './html-renders';
 import { LocalToolsNote } from './local-tools-note';
 import { McpApps } from './mcp-apps';
 import { MessageInterceptors } from './message-interceptors';
+import { MessageSearchController, MessageSearchService } from './message-search';
 import { OutputFiles } from './output-files';
 import { ReachableConnections } from './reachable-connections';
 import { ResumeAtReset } from './resume-at-reset';

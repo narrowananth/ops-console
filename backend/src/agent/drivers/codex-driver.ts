@@ -70,8 +70,8 @@ import {
   threadMessages,
   threadReadSchema,
 } from './codex-items';
-import { CATALOG_WAIT_MS, type CodexModel, CodexModels, nearestEffort, readCatalog, within } from './codex-models';
 import { codexAppHost } from './codex-mcp-apps';
+import { CATALOG_WAIT_MS, type CodexModel, CodexModels, nearestEffort, readCatalog, within } from './codex-models';
 import { ConsoleTools, type RunConsoleTools } from './console-tools';
 import { OperatorWaits } from './operator-waits';
 import { RunHost } from './run-host';

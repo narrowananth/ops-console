@@ -33,7 +33,13 @@ export function ActivityPage() {
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const move = KEY_MOVES[event.key];
     if (!move) return;
-    const next = ACTIVITY_TABS[move(ACTIVITY_TABS.findIndex((one) => one.id === tab), ACTIVITY_TABS.length - 1)];
+    const next =
+      ACTIVITY_TABS[
+        move(
+          ACTIVITY_TABS.findIndex((one) => one.id === tab),
+          ACTIVITY_TABS.length - 1,
+        )
+      ];
     if (!next) return;
     event.preventDefault();
     pick(next.id);

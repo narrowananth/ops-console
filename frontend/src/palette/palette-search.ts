@@ -503,7 +503,8 @@ export type SessionSearchSubject = {
 
 /** How much use lifts a Session: 1 for a stale one, about 2 for one active today; pinned a little more, settled less. */
 function sessionUse(subject: SessionSearchSubject, now: number): number {
-  const recency = subject.activityAt === null ? 0 : 2 ** (-Math.max(0, now - subject.activityAt) / RECENCY_HALF_LIFE_MS);
+  const recency =
+    subject.activityAt === null ? 0 : 2 ** (-Math.max(0, now - subject.activityAt) / RECENCY_HALF_LIFE_MS);
   return 1 + recency + (subject.pinned ? PINNED_BOOST : 0) - (subject.settled ? SETTLED_PENALTY : 0);
 }
 
@@ -556,7 +557,8 @@ function compareMatches(left: SearchMatch, right: SearchMatch): number {
   delta = rightClass - leftClass;
   if (delta) return delta;
   delta =
-    ((right.wholeWords ?? right.quality >= WHOLE_WORD) ? 1 : 0) - ((left.wholeWords ?? left.quality >= WHOLE_WORD) ? 1 : 0);
+    ((right.wholeWords ?? right.quality >= WHOLE_WORD) ? 1 : 0) -
+    ((left.wholeWords ?? left.quality >= WHOLE_WORD) ? 1 : 0);
   if (delta) return delta;
   delta = right.score - left.score;
   if (delta) return delta;

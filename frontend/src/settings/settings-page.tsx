@@ -34,6 +34,7 @@ const SETTINGS_SCOPED: SettingsTab[] = ['accounts', 'storage', 'text', 'keybindi
 /** A section a link names after `#` scrolls into view once its tab is drawn. */
 function useScrollToSection(tab: SettingsTab) {
   const { hash } = useLocation();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a tab change draws the section the hash names
   useEffect(() => {
     const id = decodeURIComponent(hash.slice(1));
     if (!id) return;

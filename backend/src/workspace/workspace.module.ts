@@ -27,7 +27,13 @@ export class WorkspaceModule {
     return {
       module: WorkspaceModule,
       global: true,
-      controllers: [WorkspaceSessionsController, PullRequestsController, FileMenuController, ProjectSearchController, StorageCleanupController],
+      controllers: [
+        WorkspaceSessionsController,
+        PullRequestsController,
+        FileMenuController,
+        ProjectSearchController,
+        StorageCleanupController,
+      ],
       providers: [
         { provide: GIT_HOSTS, useValue: config.hosts ?? new CliGitHosts() },
         { provide: FOLDER_OPENER, useValue: config.opener ?? openFolder },
