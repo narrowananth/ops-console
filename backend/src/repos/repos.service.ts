@@ -5,6 +5,7 @@ import { Inject, Injectable, type OnApplicationBootstrap, Optional } from '@nest
 import {
   applyRepoWorktreeCleanup,
   ErrorCode,
+  type FolderImport,
   isCloneFolderName,
   parseCloneAddress,
   REPOS_SETTING,
@@ -19,6 +20,7 @@ import {
   WORKTREE_CLEANUP_DEFAULT,
   WORKTREE_CLEANUP_SETTING,
   type WorktreeCleanupRules,
+  type WorktreeSubmodules,
   worktreeCleanupRulesSchema,
 } from '@ops-console/shared';
 import { and, count, eq, isNull } from 'drizzle-orm';
@@ -31,6 +33,7 @@ import { STORE, type Store } from '../db/store';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 import { GIT, Git, GitFailed, parseRemote } from './git';
+import { ProjectFileService, repoActionsOf } from './project-file.service';
 
 type Row = typeof repos.$inferSelect;
 
@@ -63,6 +66,7 @@ export class ReposService implements OnApplicationBootstrap {
     @Inject(GIT) private readonly git: Git,
     @Inject(SettingsService) private readonly settings: SettingsService,
     @Inject(SettingsRegistry) registry: SettingsRegistry,
+    @Inject(ProjectFileService) private readonly projectFile: ProjectFileService,
     /** Deletes a removed Repo's Sessions the way one is deleted; absent where no agent runs. */
     @Optional() @Inject(SessionsService) private readonly sessions?: SessionsService,
   ) {
@@ -175,6 +179,33 @@ export class ReposService implements OnApplicationBootstrap {
   }
 
   /**
+   * Imports every git repository inside a folder that is no repository itself, one level down and one more inside
+   * folders that are none; the folder's `ops-console.json` may leave some out with `ignoreRepositories`. Repositories
+   * already imported are skipped.
+   */
+  async importFolder(rawPath: string): Promise<FolderImport> {
+    const folder = path.resolve(expandHome(rawPath));
+    if ((await this.git.topFolder(folder)) !== null) {
+      return { imported: [await this.import(folder)], ignored: [], skipped: [] };
+    }
+    const { found, ignored } = await this.projectFile.discover(folder);
+    if (found.length === 0 && ignored.length === 0) {
+      throw new ApiError(400, ErrorCode.NotARepo, 'No git repository in that folder');
+    }
+    const imported: Repo[] = [];
+    const skipped: string[] = [];
+    for (const dir of found) {
+      try {
+        imported.push(await this.import(dir));
+      } catch (error) {
+        if (error instanceof ApiError && error.code === ErrorCode.Duplicate) skipped.push(dir);
+        else throw error;
+      }
+    }
+    return { imported, ignored, skipped };
+  }
+
+  /**
    * Clones the repository at `input.url` into a new folder of the operator's clone folder, then imports it. The address
    * is checked first (https and ssh only, no password in it). The clone runs with the operator's own git login; an
    * aborted `signal` stops it.
@@ -199,8 +230,15 @@ export class ReposService implements OnApplicationBootstrap {
     return this.import(dir);
   }
 
-  /** Changes the display name, the Repo's own Worktree cleanup, or both. */
-  async update(id: string, patch: { name?: string; worktree_cleanup?: RepoWorktreeCleanupPatch }): Promise<Repo> {
+  /** Changes the display name, the Repo's own Worktree cleanup or Submodules choice. */
+  async update(
+    id: string,
+    patch: {
+      name?: string;
+      worktree_cleanup?: RepoWorktreeCleanupPatch;
+      worktree_submodules?: WorktreeSubmodules | 'inherit';
+    },
+  ): Promise<Repo> {
     const row = this.row(id);
     const cleanup =
       patch.worktree_cleanup === undefined
@@ -211,6 +249,9 @@ export class ReposService implements OnApplicationBootstrap {
         .set({
           ...(patch.name === undefined ? {} : { name: patch.name }),
           ...(cleanup === undefined ? {} : { worktreeCleanup: cleanup === null ? null : JSON.stringify(cleanup) }),
+          ...(patch.worktree_submodules === undefined
+            ? {}
+            : { worktreeSubmodules: patch.worktree_submodules === 'inherit' ? null : patch.worktree_submodules }),
         })
         .where(eq(repos.id, id))
         .run();
@@ -327,7 +368,15 @@ export class ReposService implements OnApplicationBootstrap {
       session_count:
         this.store.db.select({ n: count() }).from(sessions).where(eq(sessions.repoId, row.id)).get()?.n ?? 0,
       worktree_cleanup: cleanupOf(row),
+      project_file: await this.projectFile.view(row),
+      actions: repoActionsOf(row),
+      worktree_submodules: row.worktreeSubmodules ?? null,
     };
+  }
+
+  /** The Repo's stored row; 404 when it is not imported. */
+  rowOf(id: string): Row {
+    return this.row(id);
   }
 
   private row(id: string): Row {

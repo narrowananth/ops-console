@@ -49,7 +49,7 @@ function LocalFolderTile() {
   return (
     <Tile icon={<FolderIcon size={18} />} title="Local folder">
       <p className="m-0 text-xs leading-relaxed text-neutral-700">
-        The top folder of a git repository on this machine. Hold{' '}
+        The top folder of a git repository on this machine, or a folder that holds several. Hold{' '}
         <kbd className="rounded border border-b-2 border-divider bg-card px-1.5 font-mono text-[11px]">⌘</kbd> to pick
         several at once. Sessions then run in it, on its branches.
       </p>
@@ -70,6 +70,11 @@ function LocalFolderTile() {
       {importRepo.isSuccess && importRepo.data.imported.length > 0 && (
         <div role="status" className="text-xs">
           Imported {importRepo.data.imported.map((repo) => `${repo.name} · branch ${repo.branch}`).join(', ')}
+        </div>
+      )}
+      {importRepo.isSuccess && importRepo.data.ignored.length > 0 && (
+        <div role="status" className="text-xs text-neutral-700">
+          Left out, as ops-console.json asks: {importRepo.data.ignored.join(', ')}
         </div>
       )}
       {importRepo.isSuccess &&

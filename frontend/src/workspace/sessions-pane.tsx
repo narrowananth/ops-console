@@ -1,4 +1,5 @@
 import {
+  ErrorCode,
   isIndefiniteSnooze,
   PrState,
   type Repo,
@@ -24,6 +25,7 @@ import { Empty } from '../components/ui/empty';
 import { BranchIcon, PullRequestIcon } from '../components/ui/icons';
 import { item } from '../components/ui/item';
 import { useCommand } from '../keybindings/commands';
+import { ApiError } from '../lib/api';
 import {
   useAgentRuns,
   useBranches,
@@ -37,6 +39,7 @@ import { useStored, useStoredValue } from '../lib/remember';
 import { type LifecycleCall, useSessionLifecycleSetting } from '../lib/session-lifecycle-queries';
 import { ascending } from '../lib/sort';
 import { ago } from '../monitor/scan-scope';
+import { LayoutApprovalDialog } from '../repos/layout-approval-dialog';
 import { sessionDraftKey } from './links';
 import { FilterTabs, ListGroup, SearchField, useFolded } from './list-parts';
 import {
@@ -104,6 +107,8 @@ function RepoStart({ repo, onCreated }: { repo: Repo; onCreated: (id: string) =>
   const [branch, setBranch] = useStored(`workspace.new-branch.${repo.id}`, z.string().nullable(), null);
   // A name typed into the list that no branch has: made at the newest default branch when the Session starts.
   const [fresh, setFresh] = useState<string | null>(null);
+  // The Repo's file lays out worktrees with commands the operator has not approved yet.
+  const [approving, setApproving] = useState(false);
   const known = branches.data ?? [];
   const chosen = fresh ?? branch ?? known.find((b) => b.current)?.name ?? known[0]?.name ?? '';
   const picked = known.find((b) => b.name === chosen);
@@ -170,7 +175,28 @@ function RepoStart({ repo, onCreated }: { repo: Repo; onCreated: (id: string) =>
       {create.isError && (
         <div role="alert" className="text-xs text-accent-700">
           {create.error.message}
+          {create.error instanceof ApiError && create.error.code === ErrorCode.LayoutApprovalRequired && (
+            <>
+              {' '}
+              <button
+                type="button"
+                className="cursor-pointer border-0 bg-transparent p-0 text-xs text-accent underline"
+                onClick={() => setApproving(true)}
+              >
+                Review the commands
+              </button>
+            </>
+          )}
         </div>
+      )}
+      {approving && (
+        <LayoutApprovalDialog
+          repo={repo}
+          onClose={() => {
+            setApproving(false);
+            create.reset();
+          }}
+        />
       )}
     </>
   );

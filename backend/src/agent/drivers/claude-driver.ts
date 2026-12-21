@@ -601,7 +601,13 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     const logSource = this.logSourceOf(session.alertId);
     const consoleTools = this.tools.forRun(run, outputFolder, logSource);
     const connectionsNote = run.purpose === RunPurpose.Chat ? (kind?.connectionsNote?.() ?? undefined) : undefined;
-    const instructions = [kind?.instructions, connectionsNote, consoleTools.setup ? SETUP_INSTRUCTIONS : undefined]
+    const sessionNotes = run.purpose === RunPurpose.Chat ? this.kinds.notesFor(session) : undefined;
+    const instructions = [
+      kind?.instructions,
+      connectionsNote,
+      sessionNotes,
+      consoleTools.setup ? SETUP_INSTRUCTIONS : undefined,
+    ]
       .filter((part) => part !== undefined)
       .join('\n\n');
 

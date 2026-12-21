@@ -549,7 +549,13 @@ export class CodexDriver implements AgentDriver {
   ): Promise<string> {
     const kind = this.kinds.get(session.kind);
     const connectionsNote = run.purpose === RunPurpose.Chat ? (kind?.connectionsNote?.() ?? undefined) : undefined;
-    const instructions = [kind?.instructions, connectionsNote, consoleTools.setup ? SETUP_INSTRUCTIONS : undefined]
+    const sessionNotes = run.purpose === RunPurpose.Chat ? this.kinds.notesFor(session) : undefined;
+    const instructions = [
+      kind?.instructions,
+      connectionsNote,
+      sessionNotes,
+      consoleTools.setup ? SETUP_INSTRUCTIONS : undefined,
+    ]
       .filter((part) => part !== undefined)
       .join('\n\n');
     const settings = {

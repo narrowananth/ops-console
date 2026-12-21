@@ -97,6 +97,13 @@ export const sessionProcessSchema = z.object({
   exit_code: z.number().int().nullable(),
   started_at: z.string(),
   started_by: z.enum(TabOpener),
+  /** The Action it runs (`script.<id>.run`); null for a terminal or another script. */
+  action_id: z.string().nullable().default(null),
+  /** `setup` or `settle` when the console started it for the worktree or a settle. */
+  role: z.enum(['setup', 'settle']).nullable().default(null),
+  /** Its Action's `previewUrl`, which the Browser panel opens. */
+  preview_url: z.string().nullable().default(null),
+  stop_on_settle: z.boolean().default(false),
 });
 export type SessionProcess = z.infer<typeof sessionProcessSchema>;
 
@@ -123,10 +130,16 @@ const scriptSchema = z.object({
   run: z.string(),
   /** What it does, when the project says: a script's body or a recipe's first line. */
   command: z.string(),
+  /** An Action's icon (`play`, `test`…); absent for a script the folder's tools list. */
+  icon: z.string().optional(),
 });
 export type Script = z.infer<typeof scriptSchema>;
 
-export const scriptsSchema = z.object({ scripts: z.array(scriptSchema) });
+export const scriptsSchema = z.object({
+  scripts: z.array(scriptSchema),
+  /** The Session Repo's `ops-console.json` cannot be read: why, and its scripts are left out. */
+  action_error: z.string().optional(),
+});
 export type Scripts = z.infer<typeof scriptsSchema>;
 
 /** `script` or `command`, not both; neither opens a shell. */

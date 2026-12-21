@@ -50,11 +50,13 @@ import {
   diffRefsSchema,
   diskAccessSchema,
   type Effort,
+  ErrorCode,
   editedMessageSchema,
   FolderTarget,
   fileMenuSchema,
   findCodeResultSchema,
   fixSchema,
+  folderImportSchema,
   followUpSchema,
   foundDatabaseListSchema,
   HEALTH_CHECKS_DEFAULT,
@@ -154,7 +156,7 @@ import {
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { z } from 'zod';
-import { apiGet, apiGetTrustedList, apiSend, apiUpload } from './api';
+import { ApiError, apiGet, apiGetTrustedList, apiSend, apiUpload } from './api';
 import { sessionToken } from './session';
 import { forgetSessions } from './session-storage';
 
@@ -1156,18 +1158,40 @@ export function useRepos() {
 }
 
 /** What importing several folders did: the Repos made, and each folder the console refused with its reason. */
-export type ImportedRepos = { imported: Repo[]; failed: { path: string; message: string }[] };
+export type ImportedRepos = {
+  imported: Repo[];
+  failed: { path: string; message: string }[];
+  /** Repositories a picked folder's `ops-console.json` leaves out, relative to it. */
+  ignored: string[];
+};
 
 /** Imports the folders one after another; one refused folder does not stop the rest. */
 export function useImportRepo() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: async (paths: string[]): Promise<ImportedRepos> => {
-      const out: ImportedRepos = { imported: [], failed: [] };
+      const out: ImportedRepos = { imported: [], failed: [], ignored: [] };
       for (const path of paths) {
         try {
           out.imported.push((await apiSend('POST', '/repos', { path }, z.object({ data: repoSchema }))).data);
         } catch (error) {
+          // A folder that is no repository brings in the repositories inside it.
+          if (error instanceof ApiError && error.code === ErrorCode.NotARepo) {
+            try {
+              const found = await apiSend(
+                'POST',
+                '/repos/folder-imports',
+                { path },
+                z.object({ data: folderImportSchema }),
+              );
+              out.imported.push(...found.data.imported);
+              out.ignored.push(...found.data.ignored);
+              continue;
+            } catch (inner) {
+              out.failed.push({ path, message: inner instanceof Error ? inner.message : 'import failed' });
+              continue;
+            }
+          }
           out.failed.push({ path, message: error instanceof Error ? error.message : 'import failed' });
         }
       }

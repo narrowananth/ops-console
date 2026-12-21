@@ -54,4 +54,17 @@ export class SessionKinds {
   retryOf(kind: SessionKind): ((session: SessionRow) => Promise<void>) | undefined {
     return this.retries.get(kind);
   }
+
+  private readonly notes: ((session: SessionRow) => string | null)[] = [];
+
+  /** Adds a line about the Session to the operator's chat runs, such as the Setup script the worktree started. */
+  addNote(note: (session: SessionRow) => string | null): void {
+    this.notes.push(note);
+  }
+
+  /** The notes about this Session; undefined when none has anything to say. */
+  notesFor(session: SessionRow): string | undefined {
+    const lines = this.notes.map((note) => note(session)).filter((line) => line !== null);
+    return lines.length > 0 ? lines.join('\n\n') : undefined;
+  }
 }
