@@ -52,6 +52,7 @@ import {
 } from '../lib/queries';
 import { useStored } from '../lib/remember';
 import { useScopes } from '../lib/remote-queries';
+import { useRegenerateTitle } from '../lib/text-generation-queries';
 import { Followed, lastJob } from '../triggers/job-steps';
 import { BranchSwitcher } from './branch-switcher';
 import { CommitDialog } from './commit-dialog';
@@ -66,7 +67,7 @@ import { OpenPullRequestForm } from './open-pull-request';
 import { fileRestore, RewindDialog } from './rewind-dialog';
 import { type Reverted, SessionComposer } from './session-composer';
 import { DIFF_PANEL, DiffPanel, showLatestTurn } from './session-diff';
-import { settleBlocker, useLifecycleAct } from './session-lifecycle';
+import { SessionMenu, settleBlocker, showNotice, useLifecycleAct } from './session-lifecycle';
 import { type PullRequestRow, SessionPanel, SubagentWait, type Surface, workingSubagents } from './session-panel';
 import { SESSION_STATE_TIP } from './sessions-pane';
 import { SubagentApprovals, SyncingMessages } from './subagent-approval';
@@ -332,6 +333,19 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   const [findRequest, setFindRequest] = useState(0);
   const [copied, copy] = useCopy();
   const act = useLifecycleAct();
+  const regenerate = useRegenerateTitle();
+  // Regenerate title on the open Session: unbound by default, as t3code's thread.regenerateTitle.
+  useCommand(
+    'session.regenerateTitle',
+    session && !regenerate.isPending
+      ? () =>
+          regenerate.mutate(session.id, {
+            onSuccess: (done) =>
+              showNotice(done.outcome === 'renamed' ? `Renamed “${done.title}”` : `Kept “${done.title}”`, null),
+            onError: (error) => showNotice(error.message, null, true),
+          })
+      : null,
+  );
   const openInBrowser = (url: string, fresh = false) => {
     requests.current += 1;
     setOpenRequest({ id: requests.current, url, fresh });
@@ -500,6 +514,11 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
             <StatusPill state={SESSION_STATE[session.state]}>{session.state.replace('_', ' ')}</StatusPill>
           </span>
           <span className="ml-auto flex flex-none items-center gap-1">
+            <SessionMenu
+              session={session}
+              snoozed={session.snoozed_until !== null && Date.parse(session.snoozed_until) > Date.now()}
+              placement="header"
+            />
             <MenuButton
               label="Copy"
               title={

@@ -15,6 +15,7 @@ import { Button } from '../components/ui/button';
 import { Empty } from '../components/ui/empty';
 import { Toggle } from '../components/ui/toggle';
 import { useStored } from '../lib/remember';
+import { useSessionGroups, useSetSessionGroupsEnabled } from '../lib/session-groups-queries';
 import { usePatchSessionLifecycle, useSessionLifecycleSetting } from '../lib/session-lifecycle-queries';
 import { WORKING_SECTION_KEY } from '../workspace/sessions-pane';
 
@@ -45,6 +46,28 @@ function Row({ title, text, children }: { title: string; text: ReactNode; childr
   );
 }
 
+/**
+ * Session groups on or off for this console (t3code's per-machine switch). Off, Sessions list on their own and agents
+ * neither see nor change groups; the groups are kept and show again when it is turned back on.
+ */
+function GroupsRow() {
+  const groups = useSessionGroups();
+  const set = useSetSessionGroupsEnabled();
+  const enabled = set.isPending ? set.variables : (groups.data?.enabled ?? false);
+  return (
+    <Row
+      title="Session groups"
+      text={
+        set.isError
+          ? `Not saved: ${set.error.message}`
+          : 'Keep Sessions with a shared goal together, across Repos. Off, they list on their own and agents leave groups alone; the groups come back when it is on.'
+      }
+    >
+      <Toggle label="Session groups" checked={enabled} disabled={groups.isPending} onChange={(on) => set.mutate(on)} />
+    </Row>
+  );
+}
+
 /** Settings › Sessions: the auto-settle rules, the snooze presets and the Working section. */
 export function SessionsSettingsPane() {
   const setting = useSessionLifecycleSetting();
@@ -70,6 +93,7 @@ export function SessionsSettingsPane() {
         >
           <Toggle label="Working section" checked={workingOn} onChange={setWorkingOn} />
         </Row>
+        <GroupsRow />
       </Section>
     </div>
   );
