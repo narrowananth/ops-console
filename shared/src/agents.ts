@@ -732,6 +732,11 @@ export const sessionSchema = z.object({
   alert_id: z.string().nullable(),
   /** Other Repos the operator opened to the agent in this Session: it reads and writes their checkouts. */
   extra_repo_ids: z.array(z.string()),
+  /**
+   * The folder the agent works in on the daemon's machine: a Repo Session's worktree, a PR review's Repo folder, an
+   * Anonymous Session's own folder. The transcript shows paths inside it from there. Null where the console does not say.
+   */
+  folder: z.string().nullable().default(null),
   state: z.enum(SessionState),
   last_message_preview: z.string().nullable(),
   /** Why the last run failed, when the console can say, such as the Keychain did not answer. */

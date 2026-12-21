@@ -73,19 +73,20 @@ async function openSession(page: Page, outputs: object[]) {
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
 }
 
-test('a code block has a copy icon that copies the whole block and shows a check', async ({ page }) => {
+test('a code block header copies the whole block and shows a check', async ({ page }) => {
   await openSession(page, []);
-  const block = page.locator('pre', { hasText: 'mv /private/tmp/out/flow.pdf' });
-  await expect(block).toBeVisible();
-  const icon = page.getByRole('button', { name: 'Copy' }).first();
-  // Hidden until the block is hovered or focused.
-  await expect(icon).toHaveCSS('opacity', '0');
-  await block.hover();
-  await expect(icon).toHaveCSS('opacity', '1');
+  // A fence with no language reads as `text` in its header.
+  const block = page.locator('[data-code-block="text"]');
+  await expect(block.locator('pre')).toContainText('mv /private/tmp/out/flow.pdf');
+  const actions = block.getByRole('toolbar', { name: 'Code block actions' });
+  const icon = actions.locator('button[title="Copy code"], button[title="Copied"]');
+  // The header's actions show without a hover.
+  await expect(icon).toHaveAttribute('title', 'Copy code');
+  await expect(icon).toBeVisible();
   await icon.click();
   await expect(icon).toHaveAttribute('title', 'Copied');
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(asClipboardText(COMMAND));
-  await expect(icon).toHaveAttribute('title', 'Copy');
+  await expect(icon).toHaveAttribute('title', 'Copy code');
 });
 
 test('output files show as chips on the turn that wrote them and open in the viewer', async ({ page }) => {

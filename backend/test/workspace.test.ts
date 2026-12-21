@@ -345,6 +345,8 @@ describe('Sessions in a Repo', () => {
     const held = await ctx.http.post('/sessions', { repo_id: ctx.repoId, branch: 'feature-2' });
     expect(held.status).toBe(201);
     expect(held.body.data.branch).toBe('feature-2');
+    // The Session says where it works, so the transcript shows paths inside it from there.
+    expect(held.body.data.folder).toBe(worktree(ctx, held.body.data.id));
     expect(git(worktree(ctx, held.body.data.id), 'branch', '--show-current').toString().trim()).toBe('');
     expect(git(worktree(ctx, held.body.data.id), 'rev-parse', 'HEAD').toString().trim()).toBe(
       git(ctx.dir, 'rev-parse', 'feature-2').toString().trim(),

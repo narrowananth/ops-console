@@ -1,8 +1,9 @@
 import { type Part, type ToolCall, ToolCallKind, ToolCallStatus } from '@ops-console/shared';
-import { type ReactNode, useId, useState } from 'react';
+import { type ReactNode, useContext, useId, useState } from 'react';
 import { CodeLines } from '../components/ui/fenced-block';
 import { languageOfPath, useHighlighted } from '../components/ui/highlight';
 import { FileChange } from './file-change';
+import { WorkFolder } from './timeline-context';
 import { type Placed, readText, summarizeWork, toolLabel, type WorkPart } from './timeline-model';
 
 type Step = Extract<Part, { kind: 'step' }>;
@@ -193,14 +194,16 @@ function WorkRow({ part, root }: { part: WorkPart; root: string | null }) {
 export function WorkGroup({
   rows,
   live,
-  root = null,
+  root: given,
 }: {
   rows: Placed<WorkPart>[];
   /** The turn is streaming and this run is its last segment. */
   live: boolean;
-  /** The Session's folder: paths inside it show from there. */
+  /** The Session's folder: paths inside it show from there. Left out, the timeline's `WorkFolder`. */
   root?: string | null;
 }) {
+  const folder = useContext(WorkFolder);
+  const root = given === undefined ? folder : given;
   const [open, setOpen] = useState(false);
   const list = useId();
   const parts = rows.map((row) => row.part);

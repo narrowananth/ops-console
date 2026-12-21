@@ -35,7 +35,7 @@ export type Block =
   | { t: 'heading'; level: number; children: Inline[] }
   | { t: 'paragraph'; children: Inline[] }
   | { t: 'list'; ordered: boolean; start: number; items: ListItem[] }
-  | { t: 'table'; head: Inline[][]; rows: Inline[][][] }
+  | { t: 'table'; head: Inline[][]; rows: Inline[][][]; align: ('left' | 'center' | 'right' | null)[] }
   | { t: 'quote'; children: Block[] }
   | { t: 'code'; lang: string; text: string }
   | { t: 'rule' }
@@ -441,6 +441,20 @@ const cells = (line: string, refs: HostRefs | null) =>
     .split(/(?<!\\)\|/)
     .map((cell) => parseInline(cell.trim().replace(/\\\|/g, '|'), refs));
 
+/** Each column's alignment from the delimiter row: `:---` left, `:---:` centre, `---:` right, `---` none. */
+const aligns = (rule: string) =>
+  rule
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|')
+    .map((cell) => {
+      const one = cell.trim();
+      const left = one.startsWith(':');
+      const right = one.endsWith(':');
+      return left && right ? 'center' : right ? 'right' : left ? 'left' : null;
+    });
+
 const opensBlock = (line: string, next: string) =>
   HEADING.test(line) ||
   (line.trimStart().startsWith('<') && (htmlBlock(line) ?? 'lone') !== 'lone') ||
@@ -561,11 +575,12 @@ function parseLines(lines: string[], refs: HostRefs | null, depth = 0): Block[] 
     }
     if (line.includes('|') && tableRule(lines[at + 1] ?? '') && (lines[at + 1] ?? '').includes('-')) {
       const head = cells(line, refs);
+      const align = aligns(lines[at + 1] ?? '');
       const rows: Inline[][][] = [];
       at += 2;
       while (at < lines.length && (lines[at] ?? '').trim() !== '' && (lines[at] ?? '').includes('|'))
         rows.push(cells(lines[at++] ?? '', refs));
-      out.push({ t: 'table', head, rows });
+      out.push({ t: 'table', head, rows, align });
       continue;
     }
     const text: string[] = [line.trim()];

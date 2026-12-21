@@ -65,7 +65,7 @@ async function openSession(page: Page, messages: object[]) {
     }),
   );
   await page.route(/\/api\/sessions\?kind=repo/, (route) =>
-    route.fulfill({ json: { data: [fakeSession({ title: 'flow', created_at: T0, last_active_at: T0 })] } }),
+    route.fulfill({ json: { data: [fakeSession({ title: 'flow', created_at: T0, last_active_at: T0, folder: '/work/apis' })] } }),
   );
   await page.route('**/api/sessions/s1/messages', (route) => route.fulfill({ json: { data: messages } }));
   await page.route('**/api/sessions/s1/outputs', (route) => route.fulfill({ json: { data: [] } }));
@@ -106,7 +106,7 @@ test.describe('timeline model', () => {
 
   test('a work group sums up its two leading kinds of action', () => {
     const parts = WORKED.parts.filter((part) => part.kind === 'step') as never[];
-    expect(summarizeWork(parts).summary).toBe('Read 1 file and ran 1 command and performed 1 other action');
+    expect(summarizeWork(parts).summary).toBe('Read 1 file, ran 1 command, and performed 1 other action');
     expect(readText('     1→a\n     2→b')).toBe('a\nb');
   });
 });
@@ -119,15 +119,16 @@ test('a finished turn folds its work under Worked for, each call opens to its ou
   await expect(fold).toHaveAttribute('aria-expanded', 'false');
   await fold.click();
   await expect(page.getByText('Looking at the config first.')).toBeVisible();
-  const group = page.getByRole('button', { name: /^Read 1 file and ran 1 command/ });
+  const group = page.getByRole('button', { name: /^Read 1 file, ran 1 command/ });
   await group.click();
   await page.getByRole('button', { name: 'Failed pnpm test, tool call failed' }).click();
   const command = page.locator('[data-output="command"]');
   await expect(command.locator('[data-panel="command"]')).toHaveText('$ pnpm test');
   await expect(command.locator('[data-panel="output"]')).toContainText('1 failed');
   await expect(command).toContainText('Exit code 1.');
-  // A read shows the file's own lines, without Claude Code's numbers.
-  await page.getByRole('button', { name: 'Read /work/apis/src/app.ts' }).click();
+  // Paths inside the Session's folder show from there; a read shows the file's own lines, without Claude Code's numbers.
+  await expect(page.getByRole('button', { name: 'Searched for port in src' })).toBeVisible();
+  await page.getByRole('button', { name: 'Read src/app.ts' }).click();
   await expect(page.locator('[data-output="read"] [data-panel="output"]')).toHaveText(
     'const port = 3000;export default port;',
   );
@@ -172,12 +173,13 @@ test('math typesets once Render math is on, and copies as TeX', async ({ page })
   await page.reload();
   await expect(page.getByRole('math')).toHaveCount(2);
   await expect(page.getByText('$5 and $10 stay.', { exact: false })).toBeVisible();
-  const inline = page.locator('[data-tex="$E = mc^2$"]');
-  await expect(inline).toHaveAttribute('role', 'math');
+  // KaTeX's MathML is the one math a screen reader finds; the formula keeps its TeX for a copy.
+  await expect(page.locator('[data-tex="$E = mc^2$"]').getByRole('math')).toHaveCount(1);
+  await expect(page.locator('div[data-tex^="$$"]').getByRole('math')).toHaveCount(1);
 });
 
-test('Settings › General › Chat switches Render math and Wrap code', async ({ page }) => {
-  await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
+test('Settings › Chat switches Render math and Wrap code', async ({ page }) => {
+  await page.goto(`${daemon.url}/settings?tab=chat#token=${daemon.token}`);
   const math = page.getByRole('switch', { name: 'Render math' });
   const wrap = page.getByRole('switch', { name: 'Wrap code' });
   await expect(math).toHaveAttribute('aria-checked', 'false');
@@ -200,13 +202,13 @@ test('a table copies as Markdown, CSV and for chat apps; a details block opens',
   const read = () => page.evaluate(() => navigator.clipboard.readText());
   await copy.click();
   await page.getByRole('menuitem', { name: 'Copy as Markdown' }).click();
-  expect(await read()).toBe(asClipboardText('| Name | Port |\n| :--- | ---: |\n| web, api | 3000 |\n| db | 5432 |'));
+  await expect.poll(read).toBe(asClipboardText('| Name | Port |\n| :--- | ---: |\n| web, api | 3000 |\n| db | 5432 |'));
   await copy.click();
   await page.getByRole('menuitem', { name: 'Copy as CSV' }).click();
-  expect(await read()).toBe(asClipboardText('Name,Port\n"web, api",3000\ndb,5432'));
+  await expect.poll(read).toBe(asClipboardText('Name,Port\n"web, api",3000\ndb,5432'));
   await copy.click();
   await page.getByRole('menuitem', { name: 'Copy for chat apps' }).click();
-  expect(await read()).toBe(
+  await expect.poll(read).toBe(
     asClipboardText('```\nName      Port\n--------  ----\nweb, api  3000\ndb        5432\n```'),
   );
 
@@ -239,7 +241,9 @@ test('a long conversation draws only what is near the screen; find and the map s
 
   const marks = page.getByRole('navigation', { name: 'Conversation map' }).getByRole('button');
   await expect(marks).toHaveCount(300);
-  await marks.nth(150).click();
+  // 300 marks share the rail at about 2px each, too close for a pointer to pick one: the keyboard reaches each.
+  await marks.nth(150).focus();
+  await page.keyboard.press('Enter');
   await expect(page.getByText('message number 150', { exact: true })).toBeInViewport();
   await expect(marks.nth(150)).toHaveAttribute('aria-current', 'location');
 });

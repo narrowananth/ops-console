@@ -125,8 +125,9 @@ function blockHtml(blocks: Block[], tight = false): string {
           .join('');
         return block.ordered ? `<ol start="${block.start}">${items}</ol>` : `<ul>${items}</ul>`;
       }
+      const align = (at: number) => (block.align[at] ? ` align="${block.align[at]}"` : '');
       const row = (cells: Inline[][], tag: 'th' | 'td') =>
-        `<tr>${cells.map((cell) => `<${tag}>${inlineHtml(cell)}</${tag}>`).join('')}</tr>`;
+        `<tr>${cells.map((cell, at) => `<${tag}${align(at)}>${inlineHtml(cell)}</${tag}>`).join('')}</tr>`;
       return `<table><thead>${row(block.head, 'th')}</thead><tbody>${block.rows.map((cells) => row(cells, 'td')).join('')}</tbody></table>`;
     })
     .join('');
@@ -338,6 +339,8 @@ function draw(node: Node, key: number): ReactNode {
         key,
         colSpan: span('colspan'),
         rowSpan: span('rowspan'),
+        // The column's own alignment, read back by a copy as Markdown (`:---`, `:---:`, `---:`).
+        'data-align': ALIGN[attr('align') ?? ''] ? attr('align') : undefined,
         className: `${CELL} ${ALIGN[attr('align') ?? ''] ?? 'text-left'} ${tag === 'th' ? 'font-semibold' : ''}`,
       },
       kids(),
@@ -383,7 +386,7 @@ export const Markdown = memo(function Markdown({
   source: string;
   className?: string;
   refs?: HostRefs | null;
-  /** `$…$`, `$$…$$`, `\(…\)`, `\[…\]` and `math` fences typeset (Settings › General › Chat › Render math). */
+  /** `$…$`, `$$…$$`, `\(…\)`, `\[…\]` and `math` fences typeset (Settings › Chat › Render math). */
   math?: boolean;
   /** The text still grows: code blocks hold their Mermaid diagram and Run button until it stops. */
   streaming?: boolean;
