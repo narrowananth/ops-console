@@ -476,8 +476,8 @@ test('the docs name the Console relay as how runs sign in, run recovery, Full ac
   assert.match(secrets, /Masking never stops a run/);
   assert.match(safety, /<code>runtime\.json<\/code>/, 'and says a run can read the session token');
   const runs = await readFile(path.join(dist, 'docs', 'agent-runs', 'index.html'), 'utf8');
-  assert.match(runs, /Settings › Insights/, 'the Agent runs page names Insights');
-  assert.match(runs, /Settings › Failures/, 'and Failures');
+  assert.match(runs, /Activity › Insights/, 'the Agent runs page names Insights');
+  assert.match(runs, /Activity › Failed runs/, 'and Failed runs');
 });
 
 test('search.json indexes every docs page by section, with anchors that exist on the page', async () => {

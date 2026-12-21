@@ -136,7 +136,18 @@ describe('a Codex Session runs on the Codex app-server', () => {
     expect(usage).toMatchObject({ accountId, tokens: 1500, costUsd: 0 });
     const messages = (await api(daemon).get(`/sessions/${id}/messages`)).body.data as { parts: object[] }[];
     expect(messages.at(-1)?.parts).toEqual([
-      { kind: 'step', text: '$ ls -la' },
+      {
+        kind: 'step',
+        text: '$ ls -la',
+        tool: expect.objectContaining({
+          kind: 'command',
+          command: 'ls -la',
+          path: '/work',
+          exit_code: 0,
+          output: 'README.md',
+          status: 'completed',
+        }),
+      },
       { kind: 'text', text: 'Listed.' },
     ]);
   });

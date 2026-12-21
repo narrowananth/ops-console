@@ -73,8 +73,20 @@ describe('Skills a Trigger run sees', () => {
     const messages = (await http.get(`/sessions/${session}/messages`)).body.data;
     expect(messages.at(-1).parts).toEqual(
       expect.arrayContaining([
-        { kind: 'step', text: 'Skill repo-skill' },
-        { kind: 'step', text: 'Skill verify' },
+        {
+          kind: 'step',
+          text: 'Skill repo-skill',
+          tool: expect.objectContaining({ name: 'Skill', status: 'failed', output: 'Unknown skill: repo-skill' }),
+        },
+        {
+          kind: 'step',
+          text: 'Skill verify',
+          tool: expect.objectContaining({
+            name: 'Skill',
+            status: 'failed',
+            output: 'Permission to use Skill has been denied.',
+          }),
+        },
         { kind: 'text', text: 'Done without them.' },
       ]),
     );
