@@ -26,11 +26,13 @@ import { useFollowUpBehavior } from '../lib/follow-up';
 import { useAgentSettings, usePatchSettings, useStartAtLogin } from '../lib/queries';
 import { useStored } from '../lib/remember';
 import { SideChatOpenIn, useSideChatOpenIn } from '../workspace/side-chats';
+import { LanguageSection } from './language-section';
 import { MaintenanceSection } from './maintenance-section';
 
 /** The sections a link may name after `#`: the page scrolls to it once drawn. */
 export const GENERAL_SECTIONS = [
   '#display',
+  '#language',
   '#handoff',
   '#chat',
   '#confirmations',
@@ -50,6 +52,7 @@ export function GeneralPane() {
   return (
     <div>
       <DisplaySection />
+      <LanguageSection />
       <HandoffSection />
       <ChatSection />
       <ConfirmationsSection />

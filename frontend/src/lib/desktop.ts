@@ -43,6 +43,8 @@ export type DesktopBridge = {
   revealWindow?: (name: string) => void;
   /** Stops and starts the daemon through the installed command, as Restart the Daemon in the app's menu. */
   restartDaemon?: () => Promise<void>;
+  /** The OS's interface languages and regional locale; `navigator.languages` in the app is pinned to its own. */
+  systemLocales?: () => unknown;
 };
 
 /** The desktop app's bridge, or `null` in a browser. */

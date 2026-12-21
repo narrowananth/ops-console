@@ -28,6 +28,12 @@ document.addEventListener('visibilitychange', () => {
 /** Called with the key of each write. */
 const watchers = new Set<(key: string) => void>();
 
+/** Calls `listener` with the key of each write on this page, for a reader outside React; returns the way to stop. */
+export function subscribeStored(listener: (key: string) => void): () => void {
+  watchers.add(listener);
+  return () => void watchers.delete(listener);
+}
+
 /** A stored value, or `fallback` when there is none or it no longer parses (an older build, a hand edit). */
 export function readStored<T>(key: string, schema: z.ZodType<T>, fallback: T): T {
   flushStored();

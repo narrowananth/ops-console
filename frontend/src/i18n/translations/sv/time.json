@@ -1,0 +1,21 @@
+{
+  "_meta": {
+    "machineTranslated": true,
+    "needsReview": true
+  },
+  "justNow": "nyss",
+  "ago": "sedan",
+  "secondsShort": "{count} s",
+  "minutesShort": "{count} min",
+  "hoursShort": "{count} h",
+  "daysShort": "{count} d",
+  "minutesAgo": "{count} min sedan",
+  "hoursAgo": "{count} h sedan",
+  "daysAgo": "{count} d sedan",
+  "yesterdayAt": "i går {time}",
+  "tomorrowAt": "i morgon {time}",
+  "timeThenDate": "{time}, {date}",
+  "expired": "Har gått ut",
+  "expiresInAMoment": "Går ut om ett ögonblick",
+  "expiresIn": "Går ut om {duration}"
+}

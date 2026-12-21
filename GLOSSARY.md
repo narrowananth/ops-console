@@ -1137,3 +1137,20 @@ _Avoid_: Electron app, desktop client
 An `ops-console://` link the Desktop app opens: a Session, a pull request, or the pairing link of a console on another
 machine.
 _Avoid_: deep link, protocol link
+
+**Interface language**:
+The language the console's own text is in: English, or one of the ten others t3code ships (German, Spanish, French,
+Japanese, Korean, Polish, Brazilian Portuguese, Russian, Swedish, Simplified Chinese). Each browser keeps its own choice
+in Settings › General › Language. System default follows the OS's languages in the Desktop app and the browser's
+elsewhere. What the agent writes, and names such as a Repo's or a Connection's, stay as they are.
+_Avoid_: locale (for the setting), translation
+
+**Message catalog**:
+The interface text for one language, kept by area: the English source in the code, and a file per area for each other
+language. A message missing from a catalog shows in English. Catalogs other than English are machine translated and
+flagged for review until a speaker checks them.
+_Avoid_: strings file, dictionary
+
+**Time format**:
+The clock times show on: System default follows the host's own, or 12-hour or 24-hour whatever the host says. Kept per
+browser. Times use the host's regional settings even when the Interface language is another.
