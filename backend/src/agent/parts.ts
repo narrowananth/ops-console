@@ -183,7 +183,12 @@ export function toolCallOf(name: string, input: Record<string, unknown>, id: str
     };
   }
   if (name === 'Grep') {
-    return { ...base, kind: ToolCallKind.Search, pattern: word(input.pattern), path: word(input.path) ?? word(input.glob) };
+    return {
+      ...base,
+      kind: ToolCallKind.Search,
+      pattern: word(input.pattern),
+      path: word(input.path) ?? word(input.glob),
+    };
   }
   if (name === 'Glob' || name === 'LS') {
     return { ...base, kind: ToolCallKind.FileSearch, pattern: word(input.pattern), path: word(input.path) };
@@ -410,7 +415,14 @@ export function toMessages(
       last.parts.push(...parts);
       last.ended_at = createdAt;
     } else
-      messages.push({ id: entry.uuid, role: 'agent', status: 'done', parts, created_at: createdAt, ended_at: createdAt });
+      messages.push({
+        id: entry.uuid,
+        role: 'agent',
+        status: 'done',
+        parts,
+        created_at: createdAt,
+        ended_at: createdAt,
+      });
   }
   return messages;
 }

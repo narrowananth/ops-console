@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { Highlighter, ThemedToken } from 'shiki';
+import type { BundledLanguage, Highlighter, ThemedToken } from 'shiki';
 
 /** One line of highlighted code: its tokens, each with its colour. */
 export type TokenLine = Pick<ThemedToken, 'content' | 'color' | 'fontStyle'>[];
@@ -10,7 +10,7 @@ const THEME = 'github-dark-default';
 const MAX_CHARS = 200_000;
 const CACHE_ENTRIES = 300;
 
-let loading: Promise<{ highlighter: Highlighter; known: (lang: string) => string | null }> | null = null;
+let loading: Promise<{ highlighter: Highlighter; known: (lang: string) => BundledLanguage | null }> | null = null;
 
 /** Shiki, with no grammar yet; each language loads the first time a block asks for it. Loaded with the first block. */
 function load() {
@@ -22,11 +22,13 @@ function load() {
       // Plain JavaScript regexes: no WebAssembly to fetch.
       engine: shiki.createJavaScriptRegexEngine({ forgiving: true }),
     });
-    const aliases: Record<string, string> = shiki.bundledLanguagesAlias as Record<string, string>;
-    const known = (lang: string) => {
+    const aliases = new Map(
+      shiki.bundledLanguagesInfo.flatMap((info) => (info.aliases ?? []).map((alias) => [alias, info.id])),
+    );
+    const known = (lang: string): BundledLanguage | null => {
       const id = lang.toLowerCase();
-      if (id in shiki.bundledLanguages) return id;
-      return aliases[id] ?? null;
+      if (id in shiki.bundledLanguages) return id as BundledLanguage;
+      return (aliases.get(id) as BundledLanguage | undefined) ?? null;
     };
     return { highlighter, known };
   })();
@@ -45,7 +47,7 @@ export async function tokenize(code: string, lang: string): Promise<TokenLine[] 
   const id = known(lang);
   let lines: TokenLine[] | null = null;
   if (id !== null) {
-    await highlighter.loadLanguage(id as Parameters<Highlighter['loadLanguage']>[0]);
+    await highlighter.loadLanguage(id);
     lines = highlighter
       .codeToTokensBase(code, { lang: id, theme: THEME })
       .map((line) => line.map(({ content, color, fontStyle }) => ({ content, color, fontStyle })));

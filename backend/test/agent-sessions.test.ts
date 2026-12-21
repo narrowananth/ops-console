@@ -207,11 +207,13 @@ describe('runs', () => {
     await api(daemon).post(`/sessions/${id}/messages`, { text: 'List' });
     const tool = await until(
       () =>
-        events.flatMap((event) =>
-          event.event === 'session.output' && event.data.part.kind === 'step' && event.data.part.tool
-            ? [event.data.part.tool]
-            : [],
-        ).at(-1),
+        events
+          .flatMap((event) =>
+            event.event === 'session.output' && event.data.part.kind === 'step' && event.data.part.tool
+              ? [event.data.part.tool]
+              : [],
+          )
+          .at(-1),
       (found) => found?.status === 'completed',
     );
     expect(tool).toMatchObject({ kind: 'command', command: 'ls', output: 'a.ts\nb.ts', exit_code: 0 });

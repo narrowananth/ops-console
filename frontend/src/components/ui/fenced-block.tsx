@@ -1,7 +1,7 @@
-import { createContext, type ReactNode, use, useEffect, useState } from 'react';
+import { createContext, type ReactNode, useContext, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { COPY_FAILED, useCopy } from '../../lib/clipboard';
 import { useWrapCode } from '../../lib/chat-display';
+import { COPY_FAILED, useCopy } from '../../lib/clipboard';
 import { AttachmentViewer } from './attachment-viewer';
 import { type TokenLine, useHighlighted } from './highlight';
 import { draw } from './viewer/draw';
@@ -10,7 +10,10 @@ import { blockFile } from './viewer/kinds';
 /** What a code block in a conversation may do beyond copy: run a shell block in the Session's terminals. */
 export const CodeActions = createContext<{ runShell: ((command: string) => void) | null }>({ runShell: null });
 
-const SHELLS = /^(?:sh|bash|zsh|fish|shell|console|powershell|pwsh)$/;
+/** The text around the blocks still streams: a Mermaid block shows its source and no block offers Run yet. */
+export const StillStreaming = createContext(false);
+
+const SHELLS = /^(?:sh|bash|zsh|fish|shell|powershell|pwsh)$/;
 
 /**
  * A shell block that can run as written (t3code `MarkdownCodeBlock`): one or more lines, none ending in a continuation
@@ -57,7 +60,7 @@ export function FencedBlock({
   lang,
   text,
   className = '',
-  streaming = false,
+  streaming: streamingProp,
 }: {
   lang: string;
   text: string;
@@ -66,11 +69,13 @@ export function FencedBlock({
   /** The text still grows: Mermaid shows its source until it stops. */
   streaming?: boolean;
 }) {
+  const streamingAround = useContext(StillStreaming);
+  const streaming = streamingProp ?? streamingAround;
   const [open, setOpen] = useState(false);
   const [copied, copy] = useCopy();
   const wrapDefault = useWrapCode();
   const [wrapOverride, setWrapOverride] = useState<boolean | null>(null);
-  const { runShell } = use(CodeActions);
+  const { runShell } = useContext(CodeActions);
   const name = blockFile(lang);
   const mermaid = lang.toLowerCase() === 'mermaid';
   const [showCode, setShowCode] = useState(false);
@@ -148,13 +153,7 @@ export function FencedBlock({
               </Svg>
             </button>
           )}
-          <button
-            type="button"
-            aria-label={copyLabel}
-            title={copyLabel}
-            onClick={() => copy(text)}
-            className={action}
-          >
+          <button type="button" aria-label={copyLabel} title={copyLabel} onClick={() => copy(text)} className={action}>
             <Svg>
               {copied === 'copied' ? (
                 <path d="m3 8.5 3.2 3.2L13 4.5" />
@@ -169,7 +168,11 @@ export function FencedBlock({
         </span>
       </div>
       {diagram ? (
-        <MermaidDiagram source={text} onExpand={() => setOpen(true)} fallback={<Code text={text} lines={null} wrapped={wrapped} />} />
+        <MermaidDiagram
+          source={text}
+          onExpand={() => setOpen(true)}
+          fallback={<Code text={text} lines={null} wrapped={wrapped} />}
+        />
       ) : (
         <Code text={text} lines={lines} wrapped={wrapped} />
       )}

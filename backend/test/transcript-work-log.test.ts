@@ -109,7 +109,12 @@ describe('toMessages for the work log', () => {
     const messages = toMessages([
       entry('user', 'u1', 'go', '2026-12-01T10:00:00.000Z'),
       entry('assistant', 'a1', [use('c', 'Bash', { command: 'sleep 100' })], '2026-12-01T10:00:01.000Z'),
-      entry('user', 'x', [{ type: 'text', text: '[Request interrupted by user for tool use]' }], '2026-12-01T10:00:07.000Z'),
+      entry(
+        'user',
+        'x',
+        [{ type: 'text', text: '[Request interrupted by user for tool use]' }],
+        '2026-12-01T10:00:07.000Z',
+      ),
     ]);
     expect(messages.map((message) => message.role)).toEqual(['user', 'agent']);
     expect(messages[1]).toMatchObject({ stopped: true, ended_at: '2026-12-01T10:00:07.000Z' });

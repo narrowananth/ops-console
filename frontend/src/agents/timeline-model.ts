@@ -229,7 +229,8 @@ export function toolLabel(tool: ToolCall, root?: string | null): { verb: string;
   const path = tool.path ? relativePath(tool.path, root) : null;
   switch (tool.kind) {
     case ToolCallKind.Command:
-      if (!tool.command) return { verb: running ? 'Running command' : failed ? 'Failed command' : 'Ran command', subject: null };
+      if (!tool.command)
+        return { verb: running ? 'Running command' : failed ? 'Failed command' : 'Ran command', subject: null };
       return { verb: running ? 'Running' : failed ? 'Failed' : 'Ran', subject: tool.command };
     case ToolCallKind.Read:
       return { verb: running ? 'Reading' : failed ? 'Failed to read' : 'Read', subject: path };
@@ -245,11 +246,26 @@ export function toolLabel(tool: ToolCall, root?: string | null): { verb: string;
       };
     case ToolCallKind.Web:
       if (tool.name === 'WebSearch') {
-        const verb = running ? 'Searching the web for' : failed ? 'Failed to search the web for' : 'Searched the web for';
+        const verb = running
+          ? 'Searching the web for'
+          : failed
+            ? 'Failed to search the web for'
+            : 'Searched the web for';
         return { verb, subject: tool.pattern ?? null };
       }
       return { verb: running ? 'Fetching' : failed ? 'Failed to fetch' : 'Fetched', subject: tool.pattern ?? null };
     default:
       return { verb: running ? 'Running' : failed ? 'Failed' : 'Used', subject: null };
   }
+}
+
+/** Claude Code's Read numbers each line (`   12→text`); the output panel shows the file's own lines. */
+const NUMBERED = /^ *\d+(?:→|\t)/;
+
+/** A read's output without its line numbers, when every line has one. */
+export function readText(output: string): string {
+  const lines = output.split('\n');
+  return lines.every((line) => line === '' || NUMBERED.test(line))
+    ? lines.map((line) => line.replace(NUMBERED, '')).join('\n')
+    : output;
 }

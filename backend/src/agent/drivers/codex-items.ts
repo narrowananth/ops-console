@@ -136,7 +136,11 @@ export function itemParts(item: CodexItem, label?: ServerLabel | null): Part[] {
       return item.changes.map((change) => ({ kind: 'diff', file: change.path, lines: diffLines(change) }));
     case 'mcpToolCall':
       return [
-        { kind: 'step', text: mcpCallText(item.server, item.tool, item.arguments, label), tool: itemTool(item) ?? undefined },
+        {
+          kind: 'step',
+          text: mcpCallText(item.server, item.tool, item.arguments, label),
+          tool: itemTool(item) ?? undefined,
+        },
       ];
     case 'reasoning': {
       const title = reasoningTitle(item.summary);

@@ -1,7 +1,6 @@
 import {
   FolderTarget,
   type Message,
-  type OutputFile,
   PrState,
   Scope,
   SessionKind,
@@ -12,7 +11,9 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { z } from 'zod';
 import { SubagentRow } from '../agents/subagent-row';
-import { MessageView, outputsByMessage } from '../agents/transcript';
+import { Timeline, type TimelineHandle } from '../agents/timeline';
+import { FindActive } from '../agents/timeline-context';
+import { outputsByMessage } from '../agents/transcript';
 import { BROWSE_PARAM, setActiveBrowserPanel } from '../app/web-links';
 import { BrowserLinksProvider } from '../browser/browser-links';
 import { BROWSER_PANEL, BrowserPanel, type OpenRequest } from '../browser/browser-panel';
@@ -48,6 +49,7 @@ import {
   useRunningProcessCount,
   useSessionDiff,
   useSessionPullRequest,
+  useStartProcess,
   useStartSideChat,
   useStopSession,
   warmSession,
@@ -95,15 +97,11 @@ const SESSION_PANEL = { key: 'workspace.session-card-width', initial: 380, narro
 /** A side chat's tab: wide enough for its conversation beside the Session's. */
 const SIDE_CHAT_PANEL = { key: 'workspace.side-chat-width', initial: 460, narrowest: 320, keep: 560 };
 
-const NO_FILES: OutputFile[] = [];
-
 /** What `view.reopenClosed` brings back, newest last: a right-panel surface, or a browser tab by its address. */
 type Closed = { kind: 'surface'; surface: 'browser' | 'diff' | 'session' } | { kind: 'tab'; url: string };
 /** The closed surfaces and tabs a Session keeps to reopen, as t3code keeps its closed panel tabs. */
 const MAX_CLOSED = 20;
 const NO_MESSAGES: Message[] = [];
-/** The newest messages that always draw in full; older ones are drawn when they near the screen. */
-const KEEP_DRAWN = 8;
 
 /**
  * One Session: its conversation, composer and panels. `onPopOut`, where given, moves it into a window of its own; a
@@ -131,6 +129,10 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   );
   // One function for every message, so a stream that changes the last one draws only that one.
   const startEdit = useCallback((message: Message) => openEdit(id, message), [id]);
+  const deleteFrom = useCallback((messageId: string) => {
+    setDeleteFiles(true);
+    setDeleting(messageId);
+  }, []);
   // The prompt the operator asked to delete, while the question is open, and whether its files go back too.
   const [deleting, setDeleting] = useState<string | null>(null);
   const [deleteFiles, setDeleteFiles] = useState(true);
@@ -141,6 +143,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   const [restored, setRestored] = useState<{ at: number; message: Message } | null>(null);
   const startRewind = useCallback((message: Message) => setRewinding(message), []);
   const latest = useFollowLatest();
+  const [timeline, setTimeline] = useState<TimelineHandle | null>(null);
   const lastAsked = messages.data?.findLast((message) => message.role === 'user')?.id;
   const editOpen = useEditOpen(id, lastAsked);
   const session = sessions.data?.find((candidate) => candidate.id === id);
@@ -161,6 +164,13 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   const checkpoints = useCheckpoints(id, hasBrowser);
   const [browserOpen, setBrowserOpen] = useStored('workspace.session-browser-open', z.boolean(), false);
   const [terminalsOpen, setTerminalsOpen] = useStored('workspace.session-terminals-open', z.boolean(), false);
+  const startProcess = useStartProcess(id);
+  // Run in terminal on a shell block (t3code `runShellCommand`): a new process in the Session's terminals, shown.
+  const runShell = useCallback(
+    (command: string) =>
+      startProcess.mutate({ name: 'Chat code block', command }, { onSuccess: () => setTerminalsOpen(true) }),
+    [startProcess.mutate, setTerminalsOpen],
+  );
   // A Paired device sees only what its Scopes allow; the daemon refuses the rest anyway.
   const scopes = useScopes();
   const [sessionOpen, setSessionOpen] = useStored('workspace.session-panel-open', z.boolean(), true);
@@ -828,6 +838,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                     messages={messages.data ?? NO_MESSAGES}
                     scroller={latest.scroller}
                     content={latest.content}
+                    timeline={timeline}
                     focusRequest={findRequest}
                     onJump={latest.release}
                     onClose={() => setFinding(false)}
@@ -852,51 +863,46 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                           : 'Nothing said yet. This Session has no Repo: it works in a folder of its own. Ask it to clone a repo, or to do anything else.'}
                       </Empty>
                     ) : (
-                      <ul className="m-0 list-none px-0 py-2">
-                        {messages.data.map((message, index) =>
-                          message.id === lastAsked && editOpen && session.supports.edit ? (
-                            <EditPrompt
-                              key={message.id}
-                              session={session}
-                              repos={repos.data?.data ?? []}
-                              commands={commands}
-                              message={message}
-                              busy={busy}
-                              onRerun={editLast}
-                            />
-                          ) : (
-                            <MessageView
-                              key={message.id}
-                              message={message}
-                              sessionId={id}
-                              files={outputs.get(message.id) ?? NO_FILES}
-                              editable={session.supports.edit && message.id === lastAsked && !busy}
-                              // Long conversations draw only what is near the screen; the last few always show.
-                              deferred={index < messages.data.length - KEEP_DRAWN}
-                              onEdit={startEdit}
-                              onDelete={(messageId) => {
-                                setDeleteFiles(true);
-                                setDeleting(messageId);
-                              }}
-                              onFork={forkable ? forkFrom : undefined}
-                              onRewind={session.supports.edit && !busy ? startRewind : undefined}
-                            />
-                          ),
-                        )}
-                        {/* The Session keeps the latest run's subagents, so the row ends the last agent turn. */}
-                        {messages.data.at(-1)?.role === 'agent' && (
-                          <SubagentRow subagents={session.subagents} branch={session.branch} />
-                        )}
-                      </ul>
+                      <FindActive.Provider value={finding}>
+                        <Timeline
+                          messages={messages.data}
+                          scroller={latest.scroller}
+                          sessionId={id}
+                          files={outputs}
+                          readOnly={!scopes.holds(Scope.Sessions)}
+                          editableId={session.supports.edit && !busy ? (lastAsked ?? null) : null}
+                          onEdit={startEdit}
+                          onDelete={deleteFrom}
+                          onFork={forkable ? forkFrom : undefined}
+                          onRewind={session.supports.edit && !busy ? startRewind : undefined}
+                          runShell={runShell}
+                          onHandle={setTimeline}
+                          renderMessage={(message, placement) =>
+                            message.id === lastAsked && editOpen && session.supports.edit ? (
+                              <EditPrompt
+                                key={message.id}
+                                placement={placement}
+                                session={session}
+                                repos={repos.data?.data ?? []}
+                                commands={commands}
+                                message={message}
+                                busy={busy}
+                                onRerun={editLast}
+                              />
+                            ) : null
+                          }
+                          footer={
+                            // The Session keeps the latest run's subagents, so the row ends the last agent turn.
+                            messages.data.at(-1)?.role === 'agent' && (
+                              <SubagentRow subagents={session.subagents} branch={session.branch} />
+                            )
+                          }
+                        />
+                      </FindActive.Provider>
                     )}
                   </div>
                 </section>
-                <ConversationMap
-                  messages={messages.data ?? []}
-                  scroller={latest.scroller}
-                  content={latest.content}
-                  onJump={latest.release}
-                />
+                <ConversationMap messages={messages.data ?? []} timeline={timeline} onJump={latest.release} />
                 <ScrollToEnd show={!latest.atEnd} onClick={latest.scrollToEnd} />
                 <SelectionActions container={latest.scroller} actions={selectionActions} />
               </div>

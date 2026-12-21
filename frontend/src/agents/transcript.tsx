@@ -7,7 +7,7 @@ import {
   splitAttachments,
   splitElementPicks,
 } from '@ops-console/shared';
-import { memo, type ReactNode, useState } from 'react';
+import { memo, type ReactNode, useContext, useId, useState } from 'react';
 import { AttachmentViewer, outputAddress, size, type Viewed } from '../components/ui/attachment-viewer';
 import { Spinner } from '../components/ui/button';
 import { CodeBlock } from '../components/ui/code-block';
@@ -16,8 +16,8 @@ import { FencedBlock } from '../components/ui/fenced-block';
 import { FileKindIcon, kindOf } from '../components/ui/file-kind';
 import { CopyIcon, ForkIcon, LinkIcon, PencilIcon, TrashIcon, UndoIcon } from '../components/ui/icons';
 import { Markdown } from '../components/ui/markdown';
-import type { PathwayState } from '../components/ui/pathway';
 import { ComparisonView, ResultView } from '../devtools/result-tables';
+import { useRenderMath } from '../lib/chat-display';
 import { COPY_FAILED, copyLabel, useCopy } from '../lib/clipboard';
 import { useConnections, useRepos } from '../lib/queries';
 import { when } from '../monitor/scan-scope';
@@ -32,29 +32,45 @@ import { InlineText } from './inline-text';
 import { PlanCard } from './plan-card';
 import { asReport, ReportDocument } from './report-document';
 import { SpawnCard } from './spawn-card';
-import { StepRun } from './step-run';
+import { FindActive, type Placement, placedProps } from './timeline-context';
+import { messageSegments, type Segment } from './timeline-model';
+import { WorkGroup } from './work-log';
 
 /** One part of a Session's transcript: text, a tool step, a file change, a code block, a question, a plan or a Dev tools table. */
-const PartView = memo(function PartView({ part, sessionId }: { part: Part; sessionId: string | null }) {
+const PartView = memo(function PartView({
+  part,
+  sessionId,
+  streaming = false,
+}: {
+  part: Part;
+  sessionId: string | null;
+  /** The part is the turn's last and still grows. */
+  streaming?: boolean;
+}) {
+  const math = useRenderMath();
   if (part.kind === 'spawn') return sessionId === null ? null : <SpawnCard part={part} sessionId={sessionId} />;
   if (part.kind === 'plan') return <PlanCard text={part.text} sessionId={sessionId} />;
   if (part.kind === 'result') return <ExpandableResult part={part} />;
   if (part.kind === 'comparison') return <ComparisonView part={part} />;
   if (part.kind === 'text') {
     const report = asReport(part.text);
-    return report ? <ReportDocument report={report} /> : <Markdown source={part.text} />;
+    return report ? (
+      <ReportDocument report={report} />
+    ) : (
+      <Markdown source={part.text} math={math} streaming={streaming} />
+    );
   }
-  if (part.kind === 'step') return null;
+  // A step with no tool call: a notice in the turn, such as a subagent that finished or a compaction.
+  if (part.kind === 'step')
+    return (
+      <p title={part.tip} className="m-0 text-xs text-neutral-700">
+        {part.text}
+      </p>
+    );
   if (part.kind === 'code') {
     const report = asReport(part.text);
     if (report) return <ReportDocument report={report} />;
-    return (
-      <FencedBlock
-        lang={part.lang}
-        text={part.text}
-        className="m-0 overflow-x-auto rounded-md bg-surface p-2.5 font-mono text-xs"
-      />
-    );
+    return <FencedBlock lang={part.lang} text={part.text} streaming={streaming} />;
   }
   if (part.kind === 'diff') return <FileChange file={part.file} lines={part.lines} />;
   if (part.kind === 'divider') {
@@ -127,8 +143,7 @@ const sameFiles = (a: OutputFile[], b: OutputFile[]) =>
 
 /**
  * One message. The operator's messages have Copy and their time below; the last one also has Edit and Delete, when
- * `editable`: `onEdit` opens its edit, `onDelete` asks to delete it. A message the operator has scrolled far past
- * is `deferred`: the browser skips drawing it until it nears the screen. Props are plain values, so a stream that
+ * `editable`: `onEdit` opens its edit, `onDelete` asks to delete it. Props are plain values, so a stream that
  * changes the last message draws only that one.
  */
 export const MessageView = memo(
@@ -137,7 +152,10 @@ export const MessageView = memo(
     a.message === b.message &&
     a.sessionId === b.sessionId &&
     a.editable === b.editable &&
-    a.deferred === b.deferred &&
+    a.readOnly === b.readOnly &&
+    a.placement?.index === b.placement?.index &&
+    a.placement?.start === b.placement?.start &&
+    a.placement?.measure === b.placement?.measure &&
     a.onEdit === b.onEdit &&
     a.onDelete === b.onDelete &&
     a.onFork === b.onFork &&
@@ -150,7 +168,8 @@ function MessageItem({
   sessionId,
   files,
   editable,
-  deferred,
+  readOnly = false,
+  placement,
   onEdit,
   onDelete,
   onFork,
@@ -161,7 +180,10 @@ function MessageItem({
   /** The files the agent wrote during this message's turn. */
   files: OutputFile[];
   editable: boolean;
-  deferred: boolean;
+  /** Read only (t3code `ReadOnlyThreadTimeline`): no action that changes the Session. */
+  readOnly?: boolean;
+  /** Where the timeline's virtual list puts the message. */
+  placement?: Placement;
   onEdit: (message: Message) => void;
   onDelete: (messageId: string) => void;
   /** Opens a new Session from the end of this agent response; absent for a Session that cannot be forked. */
@@ -203,7 +225,7 @@ function MessageItem({
   // Where `/clear` started a new agent session: a line across the conversation, no message around it.
   if (divider !== null)
     return (
-      <li data-message-id={message.id} className="mx-5 my-3">
+      <li data-message-id={message.id} {...placedProps(placement)} className="mx-5 my-3">
         <PartView part={divider} sessionId={sessionId} />
       </li>
     );
@@ -212,7 +234,8 @@ function MessageItem({
       aria-label={agent ? undefined : 'Your message'}
       data-message-id={message.id}
       data-role={message.role}
-      className={`group mx-5 my-2 flex flex-col gap-1.5 rounded-xl px-5 py-3.5 ${agent ? '' : 'border border-line bg-surface'} ${deferred ? '[contain-intrinsic-size:auto_160px] [content-visibility:auto]' : ''}`}
+      {...placedProps(placement)}
+      className={`group mx-5 my-2 flex flex-col gap-1.5 rounded-xl px-5 py-3.5 ${agent ? '' : 'border border-line bg-surface'}`}
     >
       <div className="flex min-h-5 items-center gap-1">
         <span className="text-xs tracking-[0.08em] text-neutral-700 uppercase">
@@ -236,7 +259,7 @@ function MessageItem({
       </div>
       {agent ? (
         <>
-          <MessageParts message={message} sessionId={sessionId} />
+          <MessageParts message={message} sessionId={readOnly ? null : sessionId} />
           {message.status !== 'streaming' && <OutputChips sessionId={sessionId} files={files} />}
           {message.status === 'done' && (
             <div className="flex items-center gap-1 pt-1 text-xs text-neutral-600">
@@ -490,35 +513,102 @@ function FileChip({ name, size: sizeLabel, onOpen }: { name: string; size?: stri
 }
 
 /**
- * The parts in order, each run of tool steps drawn as one compact path. While the message streams, its last step
- * turns; on a failed message, it is crossed.
+ * The parts in order, as t3code's timeline draws a turn: runs of tool steps and file changes as a work log, and once
+ * the turn is done, its work folded under "Worked for …" (or "You stopped after …"), each later stretch after a Steer
+ * under "Continued". The reply after the last work stays open.
  */
 function MessageParts({ message, sessionId }: { message: Message; sessionId: string | null }) {
-  const groups: { at: number; parts: Part[] }[] = [];
-  message.parts.forEach((part, at) => {
-    const open = groups.at(-1);
-    if (part.kind === 'step' && open?.parts[0]?.kind === 'step') open.parts.push(part);
-    else groups.push({ at, parts: [part] });
-  });
-  return groups.map((group, index) => {
-    const [first] = group.parts;
-    if (first?.kind !== 'step') {
-      // Parts stream in order and never reorder: a group's first index is its identity.
-      return first ? <PartView key={group.at} part={first} sessionId={sessionId} /> : null;
-    }
-    const tail = index === groups.length - 1;
-    const end: PathwayState =
-      tail && message.status === 'streaming' ? 'running' : tail && message.status === 'failed' ? 'failed' : 'done';
+  const segments = messageSegments(message);
+  return <Segments segments={segments} message={message} sessionId={sessionId} />;
+}
+
+function Segments({
+  segments,
+  message,
+  sessionId,
+}: {
+  segments: Segment[];
+  message: Message;
+  sessionId: string | null;
+}) {
+  const streaming = message.status === 'streaming';
+  return segments.map((segment, index) => {
+    if (segment.kind === 'work')
+      return <WorkGroup key={`w${segment.at}`} rows={segment.rows} live={streaming && index === segments.length - 1} />;
+    if (segment.kind === 'fold')
+      return <WorkFold key={segment.key} segment={segment} message={message} sessionId={sessionId} />;
+    // Parts stream in order and never reorder: a part's index is its identity.
     return (
-      <StepRun
-        key={group.at}
-        end={end}
-        steps={group.parts.map((part) =>
-          part.kind === 'step' ? { text: part.text, tip: part.tip } : { text: 'text' in part ? part.text : '' },
-        )}
+      <PartView
+        key={segment.at}
+        part={segment.part}
+        sessionId={sessionId}
+        streaming={streaming && index === segments.length - 1}
       />
     );
   });
+}
+
+/** A finished turn's work folded under one row: how long it worked, or that the operator stopped it. */
+function WorkFold({
+  segment,
+  message,
+  sessionId,
+}: {
+  segment: Extract<Segment, { kind: 'fold' }>;
+  message: Message;
+  sessionId: string | null;
+}) {
+  const [open, setOpen] = useState(false);
+  const finding = useContext(FindActive);
+  const panel = useId();
+  return (
+    <div data-work-fold={segment.label} className="flex flex-col gap-1.5">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={open ? panel : undefined}
+        aria-label={segment.failed ? `${segment.label}, a tool call failed` : segment.label}
+        onClick={() => setOpen((now) => !now)}
+        className="-ml-1 flex w-fit min-w-0 cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-1 py-0.5 text-left text-xs text-neutral-700 hover:bg-neutral-200"
+      >
+        <svg
+          width="10"
+          height="10"
+          viewBox="0 0 10 10"
+          aria-hidden
+          className={`flex-none text-neutral-600 transition-transform ${open ? 'rotate-90' : ''}`}
+        >
+          <path d="M3.5 2 6.5 5 3.5 8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        </svg>
+        <span>{segment.label}</span>
+        {segment.failed && <span className="font-semibold text-accent-700">failed</span>}
+        <span aria-hidden className="h-px w-8 bg-line" />
+      </button>
+      {(open || finding) && (
+        <div
+          ref={hiddenUntilFound(open, () => setOpen(true))}
+          id={panel}
+          className="flex flex-col gap-1.5 border-l border-line pl-3"
+        >
+          <Segments segments={segment.segments} message={message} sessionId={sessionId} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A ref that keeps a closed panel's text in the page as `hidden="until-found"` (React 18 writes `hidden` only as a
+ * boolean), and opens it when a find reaches it.
+ */
+function hiddenUntilFound(open: boolean, reveal: () => void) {
+  return (element: HTMLElement | null) => {
+    if (!element) return;
+    if (open) element.removeAttribute('hidden');
+    else element.setAttribute('hidden', 'until-found');
+    element.onbeforematch = reveal;
+  };
 }
 
 /** An icon button under a message; the queued message above the composer uses the same. */
