@@ -129,7 +129,9 @@ async function openSession(page: Page, parts: object[], opts: { renderMissing?: 
       show: { callable: true, read_only: true, title: null, tool: { name: 'show' } },
       save: { callable: true, read_only: false, title: 'Save the board', tool: { name: 'save' } },
     };
-    await route.fulfill({ json: { data: tools[name] ?? { callable: false, read_only: false, title: null, tool: null } } });
+    await route.fulfill({
+      json: { data: tools[name] ?? { callable: false, read_only: false, title: null, tool: null } },
+    });
   });
   await page.route('**/api/sessions/s1/mcp-apps/a-1/tools/call', async (route) => {
     const body = route.request().postDataJSON() as { name: string; arguments: unknown };
@@ -169,9 +171,16 @@ test('a published page draws in a sandboxed frame where its call sits, and opens
 });
 
 test('a call whose page never came shows nothing', async ({ page }) => {
-  await openSession(page, [{ kind: 'html_render', call_id: 'r-1', title: 'Weekly chart' }, { kind: 'text', text: 'Done.' }], {
-    renderMissing: true,
-  });
+  await openSession(
+    page,
+    [
+      { kind: 'html_render', call_id: 'r-1', title: 'Weekly chart' },
+      { kind: 'text', text: 'Done.' },
+    ],
+    {
+      renderMissing: true,
+    },
+  );
   await expect(page.getByText('Done.')).toBeVisible();
   await expect(page.locator('iframe[title="Weekly chart"]')).toHaveCount(0);
 });

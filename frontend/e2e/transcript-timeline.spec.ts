@@ -65,7 +65,9 @@ async function openSession(page: Page, messages: object[]) {
     }),
   );
   await page.route(/\/api\/sessions\?kind=repo/, (route) =>
-    route.fulfill({ json: { data: [fakeSession({ title: 'flow', created_at: T0, last_active_at: T0, folder: '/work/apis' })] } }),
+    route.fulfill({
+      json: { data: [fakeSession({ title: 'flow', created_at: T0, last_active_at: T0, folder: '/work/apis' })] },
+    }),
   );
   await page.route('**/api/sessions/s1/messages', (route) => route.fulfill({ json: { data: messages } }));
   await page.route('**/api/sessions/s1/outputs', (route) => route.fulfill({ json: { data: [] } }));
@@ -208,9 +210,9 @@ test('a table copies as Markdown, CSV and for chat apps; a details block opens',
   await expect.poll(read).toBe(asClipboardText('Name,Port\n"web, api",3000\ndb,5432'));
   await copy.click();
   await page.getByRole('menuitem', { name: 'Copy for chat apps' }).click();
-  await expect.poll(read).toBe(
-    asClipboardText('```\nName      Port\n--------  ----\nweb, api  3000\ndb        5432\n```'),
-  );
+  await expect
+    .poll(read)
+    .toBe(asClipboardText('```\nName      Port\n--------  ----\nweb, api  3000\ndb        5432\n```'));
 
   const details = page.getByRole('button', { name: 'Logs' });
   await expect(details).toHaveAttribute('aria-expanded', 'false');
