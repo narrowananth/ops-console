@@ -21,7 +21,7 @@ const MODEL_USE: Partial<Record<string, string>> = {
 };
 
 /** The efforts a model takes when the models endpoint has not said: every one for Claude, fewer for the others. */
-const FALLBACK_EFFORTS: Record<Agent, readonly Effort[]> = {
+export const FALLBACK_EFFORTS: Record<Agent, readonly Effort[]> = {
   [Agent.Claude]: Object.values(Effort),
   [Agent.Codex]: [Effort.Low, Effort.Medium, Effort.High, Effort.XHigh],
   [Agent.Gemini]: [Effort.Low, Effort.Medium, Effort.High],
@@ -41,9 +41,13 @@ export type ModelOption = DropdownOption<string> & {
   group: string;
   efforts: readonly Effort[];
   disabled?: boolean;
+  /** A Custom model an Agent account lists: the ids of the accounts that list it, which alone run a Session on it. */
+  custom?: string[];
 };
 
-const option = (model: { id: string; agent: Agent; name: string; efforts?: readonly Effort[] }): ModelOption => ({
+type Served = { id: string; agent: Agent; name: string; efforts?: readonly Effort[]; account_ids?: string[] | null };
+
+const option = (model: Served): ModelOption => ({
   value: model.id,
   // The console's own name first, so a model reads the same in every picker and list.
   label: modelFullName(model.id, [model]),
@@ -51,7 +55,15 @@ const option = (model: { id: string; agent: Agent; name: string; efforts?: reado
   agent: model.agent,
   group: AGENT_NAME[model.agent],
   efforts: model.efforts && model.efforts.length > 0 ? model.efforts : FALLBACK_EFFORTS[model.agent],
+  ...(model.account_ids ? { custom: model.account_ids } : {}),
 });
+
+/** The tip of a Custom model: the accounts that list it, by label. */
+export function customTip(option: ModelOption, accounts: readonly { id: string; label: string }[]): string | undefined {
+  if (!option.custom) return undefined;
+  const labels = option.custom.map((id) => accounts.find((one) => one.id === id)?.label ?? id);
+  return `Custom model. Runs only on ${labels.join(', ')}`;
+}
 
 /** Every model the console runs, for a name the models endpoint did not list. */
 export const MODELS: ModelOption[] = AGENT_MODELS.map(option);
@@ -89,7 +101,13 @@ const waitingRow = (agent: Agent): ModelOption => {
 export function useModelOptions(agent: Agent | null = null, withWaiting = true): ModelOption[] {
   const models = useAgentModels();
   const accounts = useAgentAccounts().data?.data ?? [];
-  const served = models.isSuccess ? models.data.data.map(option) : null;
+  // A Custom model says in its tip which accounts list it.
+  const served = models.isSuccess
+    ? models.data.data.map((model) => {
+        const one = option(model);
+        return one.custom ? { ...one, description: customTip(one, accounts), tag: 'Custom' } : one;
+      })
+    : null;
   const signedIn = (one: Agent) => accounts.some((account) => account.agent === one && account.signed_in);
   return AGENTS.filter((one) => agent === null || one === agent).flatMap((one) => {
     if (!RUNNABLE_AGENTS.includes(one)) return withWaiting && (signedIn(one) || one === agent) ? [waitingRow(one)] : [];

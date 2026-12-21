@@ -10,6 +10,8 @@ export type DropdownOption<T extends string> = {
   group?: string;
   /** Shown but not pickable; `description` says why, under the label and on hover. */
   disabled?: boolean;
+  /** A word tagged beside the label, such as `Custom`. */
+  tag?: string;
 };
 
 /** Options in a row that share a group, in their order. */
@@ -22,6 +24,9 @@ export function groupRuns<O extends { group?: string }>(options: O[]): { group: 
   }
   return out;
 }
+
+/** A tag beside an option's label: `default`, `Custom`. */
+export const TAG = 'mt-0.5 rounded-full bg-neutral-200 px-1.5 text-xs whitespace-nowrap text-neutral-700';
 
 /** A list draws this many options; a repo with thousands of branches would otherwise put each in the page. */
 const MAX_OPTIONS = 100;
@@ -233,11 +238,8 @@ export function Dropdown<T extends string>({
             <span className="text-xs font-normal text-neutral-700">{option.description}</span>
           )}
         </span>
-        {option.value === defaultValue && (
-          <span className="mt-0.5 rounded-full bg-neutral-200 px-1.5 text-xs whitespace-nowrap text-neutral-700">
-            default
-          </span>
-        )}
+        {option.tag && <span className={TAG}>{option.tag}</span>}
+        {option.value === defaultValue && <span className={TAG}>default</span>}
         <span aria-hidden className={`mt-0.5 w-3 flex-none text-xs ${selected ? 'text-accent' : 'invisible'}`}>
           ✓
         </span>

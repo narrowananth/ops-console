@@ -42,6 +42,7 @@ import {
   deletedPromptSchema,
   deletedSessionsSchema,
   diskAccessSchema,
+  type Effort,
   editedMessageSchema,
   type FolderTarget,
   fileMenuSchema,
@@ -575,6 +576,42 @@ export function useSetAccountEnabled(id: string) {
       void client.invalidateQueries({ queryKey: queryKeys.accountUsage });
     },
   });
+}
+
+/**
+ * One account's Account settings (docs/specs/agent-instances.md): `program` and `timeout` PATCH the account, `variable`
+ * and `deleteVariable` one Environment variable, `models` the whole list of Custom models. Each answers the account, and
+ * the list and the model picker refetch.
+ */
+export function useAccountSettings(id: string) {
+  const client = useQueryClient();
+  const settled = () => void client.invalidateQueries({ queryKey: queryKeys.accounts });
+  const path = `/agent-accounts/${id}`;
+  return {
+    program: useMutation({
+      mutationFn: (program: string | null) => apiSend('PATCH', path, { program }, accountResponse),
+      onSettled: settled,
+    }),
+    timeout: useMutation({
+      mutationFn: (seconds: number | null) => apiSend('PATCH', path, { check_timeout_s: seconds }, accountResponse),
+      onSettled: settled,
+    }),
+    variable: useMutation({
+      mutationFn: ({ name, value, secret }: { name: string; value: string; secret: boolean }) =>
+        apiSend('PUT', `${path}/variables/${encodeURIComponent(name)}`, { value, secret }, accountResponse),
+      onSettled: settled,
+    }),
+    deleteVariable: useMutation({
+      mutationFn: (name: string) =>
+        apiSend('DELETE', `${path}/variables/${encodeURIComponent(name)}`, undefined, z.undefined()),
+      onSettled: settled,
+    }),
+    models: useMutation({
+      mutationFn: (models: { id: string; name: string | null; efforts: Effort[] | null }[]) =>
+        apiSend('PUT', `${path}/models`, { models }, accountResponse),
+      onSettled: settled,
+    }),
+  };
 }
 
 /** What the console recorded for the accounts in a range; `account` is an id, `none`, or absent for every account. */
