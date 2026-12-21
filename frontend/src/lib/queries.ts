@@ -155,6 +155,7 @@ import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClie
 import { useEffect } from 'react';
 import { z } from 'zod';
 import { apiGet, apiGetTrustedList, apiSend, apiUpload } from './api';
+import { randomId } from './random-id';
 import { sessionToken } from './session';
 import { forgetSessions } from './session-storage';
 
@@ -1721,7 +1722,7 @@ export function useSendMessage(sessionId: string) {
         users: list.filter((one) => one.role === 'user').length,
         at: Date.now(),
         message: {
-          id: `sending-${crypto.randomUUID()}`,
+          id: `sending-${randomId()}`,
           role: 'user',
           status: 'done',
           parts: [{ kind: 'text', text: typeof message === 'string' ? message : message.text }],

@@ -21,6 +21,7 @@ import {
   useOpenFile,
   useSessionDiff,
 } from '../lib/queries';
+import { randomId } from '../lib/random-id';
 import { setStored, useStored } from '../lib/remember';
 import { ago, when } from '../monitor/scan-scope';
 import { DiffFileTree } from './diff-file-tree';
@@ -551,9 +552,7 @@ export function DiffPanel({ session, repos, onClose }: { session: Session; repos
                   find={{ query: query.trim(), current: current?.file === file.name ? current.index : null }}
                   onToggle={() => setFold([file.name], !isCollapsed(file))}
                   onOpen={() => openFile.mutate({ path: file.name, repoId: isTurn ? null : repoId })}
-                  onComment={(comment) =>
-                    addReviewComment(id, { ...comment, id: crypto.randomUUID(), section, sectionTitle })
-                  }
+                  onComment={(comment) => addReviewComment(id, { ...comment, id: randomId(), section, sectionTitle })}
                   onRemoveComment={(comment) => removeReviewComment(id, comment)}
                 />
               ))}
