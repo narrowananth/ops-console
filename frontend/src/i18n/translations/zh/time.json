@@ -1,0 +1,21 @@
+{
+  "_meta": {
+    "machineTranslated": true,
+    "needsReview": true
+  },
+  "justNow": "刚刚",
+  "ago": "前",
+  "secondsShort": "{count}秒",
+  "minutesShort": "{count}分钟",
+  "hoursShort": "{count}小时",
+  "daysShort": "{count}天",
+  "minutesAgo": "{count}分钟前",
+  "hoursAgo": "{count}小时前",
+  "daysAgo": "{count}天前",
+  "yesterdayAt": "昨天 {time}",
+  "tomorrowAt": "明天 {time}",
+  "timeThenDate": "{date} {time}",
+  "expired": "已过期",
+  "expiresInAMoment": "即将过期",
+  "expiresIn": "{duration}后过期"
+}

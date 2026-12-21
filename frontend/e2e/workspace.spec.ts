@@ -38,7 +38,7 @@ const repoRoutes = async (page: Page, repos: ReturnType<typeof repo>[], sessions
   await page.route(/\/api\/sessions\?kind=repo/, (route) => route.fulfill({ json: { data: sessions } }));
 };
 
-test('Sessions list by what needs you, then running, then idle; a long idle list shortens and a group folds', async ({
+test('Sessions list in Active and Working, with the state word on a row that waits; a section folds and stays folded', async ({
   page,
 }) => {
   const idle = Array.from({ length: 9 }, (_, n) => session(`i${n}`, 'r1', `idle job ${n}`));
@@ -54,28 +54,25 @@ test('Sessions list by what needs you, then running, then idle; a long idle list
   );
   await page.goto(`${daemon.url}/sessions#token=${daemon.token}`);
 
-  const needs = page.getByRole('region', { name: 'Needs you' });
-  const running = page.getByRole('region', { name: 'Running' });
-  const idleGroup = page.getByRole('region', { name: 'Idle' });
-  await expect(needs.getByRole('listitem')).toHaveText([/analytics.*approval.*approve the push/]);
-  await expect(running.getByRole('listitem')).toHaveText([/analytics.*Working.*long job.*feature\/jobs/]);
-  // Eight idle Sessions show; the other two wait behind "Show 2 more". Artifacts has none and does not appear.
-  await expect(idleGroup.getByRole('listitem')).toHaveCount(9);
+  const active = page.getByRole('region', { name: 'Active', exact: true });
+  const working = page.getByRole('region', { name: 'Working', exact: true });
+  await expect(active.locator('li[data-row-id]').filter({ hasText: 'approve the push' })).toHaveText(
+    /analytics.*approval.*approve the push/,
+  );
+  await expect(working.locator('li[data-row-id]')).toHaveText([/analytics.*Working.*long job.*feature\/jobs/]);
+  // Every other Session is in Active; Artifacts has none and does not appear.
+  await expect(active.locator('li[data-row-id]')).toHaveCount(11);
   await expect(page.getByText('artifacts')).toHaveCount(0);
-  await idleGroup.getByRole('button', { name: 'Show 2 more' }).click();
-  await expect(idleGroup.getByRole('listitem')).toHaveCount(11);
-  await idleGroup.getByRole('button', { name: 'Show fewer' }).click();
-  await expect(idleGroup.getByRole('listitem')).toHaveCount(9);
 
-  // A folded group keeps its header and count, and stays folded through a reload.
-  await page.getByRole('button', { name: 'Fold Idle' }).click();
-  await expect(idleGroup.getByRole('listitem')).toHaveCount(0);
-  await expect(idleGroup).toContainText('10');
+  // A folded section keeps its header and count, and stays folded through a reload.
+  await page.getByRole('button', { name: 'Fold Active' }).click();
+  await expect(active.locator('li[data-row-id]')).toHaveCount(0);
+  await expect(active).toContainText('11');
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Fold Idle' })).toHaveAttribute('aria-expanded', 'false');
-  await expect(running.getByRole('listitem')).toHaveCount(1);
-  await page.getByRole('button', { name: 'Fold Idle' }).click();
-  await expect(idleGroup.getByRole('listitem')).toHaveCount(9);
+  await expect(page.getByRole('button', { name: 'Fold Active' })).toHaveAttribute('aria-expanded', 'false');
+  await expect(working.locator('li[data-row-id]')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Fold Active' }).click();
+  await expect(active.locator('li[data-row-id]')).toHaveCount(11);
 });
 
 test("a Session row shows its pull requests and, on hover, a card with each one's title and state", async ({
@@ -134,7 +131,7 @@ test("a Session row shows its pull requests and, on hover, a card with each one'
   await expect(row).toContainText('+2');
   await expect(row).toContainText('Opus');
   await expect(row).toContainText('feature/sandbox');
-  await row.getByRole('button').hover();
+  await row.locator('[data-session-row]').hover();
   const card = page.getByRole('tooltip').filter({ hasText: 'Spec: privacy docs' });
   await expect(card).toContainText('#138');
   await expect(card).toContainText('Run sandbox: a Loopback switch');
@@ -270,7 +267,6 @@ test('the heading and search stay in view while the Sessions list scrolls', asyn
   await page.goto(`${daemon.url}/sessions#token=${daemon.token}`);
   const search = page.getByRole('searchbox', { name: 'Search Sessions' });
   const heading = page.getByRole('heading', { name: 'Sessions', level: 2 });
-  await page.getByRole('button', { name: 'Show 22 more' }).click();
   await expect(page.getByText('job 29', { exact: true })).toHaveCount(1);
 
   await page.getByText('job 29', { exact: true }).scrollIntoViewIfNeeded();
@@ -1473,7 +1469,7 @@ test('a Session row keeps its Repo chip and state apart, even for a long Repo na
   );
   await page.goto(`${daemon.url}/sessions#token=${daemon.token}`);
 
-  const row = page.getByRole('region', { name: 'Needs you' }).getByRole('listitem');
+  const row = page.getByRole('region', { name: 'Active', exact: true }).locator('li[data-row-id]');
   const chip = row.getByText(/shopify-fraud/);
   const state = row.getByText('question', { exact: true });
   await expect(chip).toBeVisible();
@@ -1676,7 +1672,7 @@ test('each page folds its list to a rail of its own, and the Sessions rail count
   );
   await page.goto(`${daemon.url}/sessions#token=${daemon.token}`);
 
-  await expect(page.getByRole('region', { name: 'Needs you' })).toContainText('fix login');
+  await expect(page.getByRole('region', { name: 'Active', exact: true })).toContainText('fix login');
   await page.getByRole('button', { name: 'Collapse the side panel' }).click();
   const rail = page.getByRole('navigation', { name: 'Sessions list' });
   await expect(rail.getByRole('button', { name: 'Sessions, 1 waiting on you' })).toBeVisible();
@@ -1692,7 +1688,7 @@ test('each page folds its list to a rail of its own, and the Sessions rail count
 
   await page.getByRole('navigation', { name: 'Ops Console' }).getByRole('link', { name: 'Sessions' }).click();
   await rail.getByRole('button', { name: 'Open the side panel' }).click();
-  await expect(page.getByRole('region', { name: 'Needs you' })).toContainText('fix login');
+  await expect(page.getByRole('region', { name: 'Active', exact: true })).toContainText('fix login');
 });
 
 test('a fold stored before the pages split folds both lists', async ({ page }) => {

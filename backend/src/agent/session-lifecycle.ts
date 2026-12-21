@@ -107,7 +107,19 @@ export class SessionLifecycle {
     if (this.sessions.queuedFor(id).length > 0) {
       throw invalid('the Session has a queued message. Send it or take it back before settling.');
     }
-    return this.sessions.write(id, this.settled(new Date().toISOString(), SettledBy.Operator));
+    return this.announceSettled(this.sessions.write(id, this.settled(new Date().toISOString(), SettledBy.Operator)));
+  }
+
+  private readonly settledListeners: ((row: SessionRow) => void)[] = [];
+
+  /** Hears each Session that settles, by the operator or by auto-settle. */
+  onSettled(listener: (row: SessionRow) => void): void {
+    this.settledListeners.push(listener);
+  }
+
+  private announceSettled(row: SessionRow): SessionRow {
+    for (const listener of this.settledListeners) listener(row);
+    return row;
   }
 
   /** Reopens a settled Session at the top of Active; auto-settle leaves it until its next message. */
@@ -138,18 +150,32 @@ export class SessionLifecycle {
     return this.sessions.write(id, { snoozedAt: null, snoozedUntil: null });
   }
 
-  /** Out of the inbox and the search. A run going stops, and a queued message goes. */
+  /**
+   * Out of the inbox and the search. A run going stops, and a queued message goes. Its side chats are archived with it
+   * (docs/specs/side-chats.md).
+   */
   archive(id: string): SessionRow {
     const row = this.sessions.get(id);
     if (row.archivedAt !== null) throw invalid('the Session is already archived');
+    const at = new Date().toISOString();
+    for (const chat of this.sessions.sideChatsOf(id)) {
+      if (chat.archivedAt !== null) continue;
+      if (this.runs.get(chat.id)) this.runtime.stop(chat.id);
+      this.sessions.clearQueue(chat.id);
+      this.sessions.write(chat.id, { archivedAt: at });
+    }
     if (this.runs.get(id)) this.runtime.stop(id);
     this.sessions.clearQueue(id);
-    return this.sessions.write(id, { archivedAt: new Date().toISOString() });
+    return this.sessions.write(id, { archivedAt: at });
   }
 
+  /** Back in the inbox, with the side chats archived with it. */
   unarchive(id: string): SessionRow {
     const row = this.sessions.get(id);
     if (row.archivedAt === null) throw invalid('the Session is not archived');
+    for (const chat of this.sessions.sideChatsOf(id)) {
+      if (chat.archivedAt === row.archivedAt) this.sessions.write(chat.id, { archivedAt: null });
+    }
     return this.sessions.write(id, { archivedAt: null });
   }
 
@@ -162,7 +188,7 @@ export class SessionLifecycle {
     if (!row || this.runs.get(id)) return null;
     const due = stillDue(row);
     if (due === null) return null;
-    return this.sessions.write(id, this.settled(due.at, due.by));
+    return this.announceSettled(this.sessions.write(id, this.settled(due.at, due.by)));
   }
 
   /** The values a settle writes: out of Pinned, off its Active place, awake. */

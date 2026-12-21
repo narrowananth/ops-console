@@ -524,8 +524,17 @@ two minutes per head commit. When git cannot fetch, the check reads "Conflicts n
 A pull request comment whose line a later commit moved or removed. The Git host's own flag decides when it gives one; otherwise a comment whose line is not in the newest diff is outdated. A thread card and the Comments menu on Files changed show it.
 
 **Sessions inbox**:
-The Sessions page's list of Sessions, flat and grouped Needs you, Running and Idle, with the Repo as a chip, a filter and a + New
-that picks a Repo (or none) and a branch. A row shows the Session's pull requests, and hovering it opens a card with them.
+The Sessions page's list of Sessions, in the sections Pinned, Active, Working, Snoozed and Settled, with Session groups
+under their headings, the Repo as a chip, a filter and a + New that picks a Repo (or none) and a branch. A row shows the
+Session's pull requests, and hovering it opens a card with them.
+
+**Session group**:
+Sessions with a shared goal kept together in the inbox under one heading, across Repos (t3code's thread groups). A
+Session is in at most one. A Session another one starts joins its group; the last one out removes the group.
+_Avoid_: folder, project, thread group
+
+**Drag to settle**:
+Pressing a row's Settle, Reopen or Wake button and dragging down or up to act on the run of rows it passes.
 
 **Draft**:
 Text in a Session's composer that was not sent, with the files and picked elements attached to it. The console keeps it
@@ -591,6 +600,29 @@ restores only in the Session whose folder holds them.
 ArrowUp in an empty composer brings back the Session's earlier prompts, newest first; ArrowDown goes forward, and past
 the newest empties the box. Words, skills and mentions come back; files do not.
 
+**Side chat**:
+A Session that asks a quick question beside another, with its conversation, folder, model and Access mode, while that
+Session keeps working. `/side` or `/btw` starts one, as do New side chat and Ask in side chat. It opens as a tab of the
+right panel, is listed under the Session's Side chats and nowhere in the inbox, and is deleted or archived with the
+Session. Add to chat, or an `@` mention of its title, brings it into the Session's next message.
+_Avoid_: thread, sub-session
+
+**Goal**:
+What the agent works toward across turns until it holds, set with `/goal <criteria>`. Claude Code keeps it itself and
+the console follows its replies; Codex keeps it through its app-server, which can also pause and resume it. The goal row
+above the composer shows it with Resume and Clear.
+
+**Clear**:
+`/clear`: the Session's next message starts a fresh agent session. The conversation before it stays on the page above a
+New session line, and the goal goes.
+
+**Restart agent session**:
+The Session's next message starts a new agent process, which reads skills, plugins and MCP servers again; the
+conversation goes on.
+
+**Context from**:
+The link from a side chat to the Session it asks beside.
+
 **Recent-Session switcher**:
 The list of Sessions the operator visited, newest first, shown while the modifier of `session.recent.next` or
 `.previous` is held. Tab moves, letting go opens the picked one, Escape cancels.
@@ -651,6 +683,29 @@ on the machine are not shown.
 A command the daemon runs for a Session as the operator, in the Session worktree: a dev server, a
 database, a test watch, a shell. The operator starts it, or the agent does with `start_process`. It runs until stopped,
 the Session is deleted or the daemon exits, and shows in the Terminals dock.
+
+**Project file**:
+A Repo's checked-in `ops-console.json`, t3code's `t3.json` under the console's name: the Repo's Actions, how a Session
+worktree is checked out (sparse patterns, submodules, a Worktree layout), its icon, and repositories an import of its
+folder leaves out. The console reads it each time it needs it; an invalid one is ignored whole. PR Sessions never run it.
+_Avoid_: t3.json, project config
+
+**Action**:
+A named command of a Repo, from its Project file or kept for it in the console, that runs as a Session process in the
+Session's worktree: from the Session panel, the Terminals dock's script menu or its `script.<id>.run` keybinding.
+_Avoid_: project script, task
+
+**Setup script**:
+The first Action marked `runOnWorktreeCreate`: it starts when the console makes a Session worktree. With `async: false`
+the Session's first run waits for it.
+
+**Settle script**:
+The first Action marked `runOnSettle`: it runs in the worktree each time the Session settles, after the Actions marked
+`stopOnSettle` stop. One at a time across the console.
+
+**Worktree layout**:
+A Project file's own `create` and `remove` commands that make and take away a Session worktree in place of the console.
+Each runs only once the operator approved its exact text on this machine.
 
 **Terminals dock**:
 The panel under a Session's conversation and Browser panel for its Session processes, laid out as an editor's terminal
@@ -1017,12 +1072,26 @@ on, the console installs one by itself once no agent run is going.
 _Avoid_: upgrade
 
 **Desktop alert**:
-A notice the operator's browser shows while the console is open in a tab they are not looking at: a run needs them, a run
-ended, or a Connection or integration starts failing or answers again. Each of the three is switched on per browser under
-Notifications on Accounts & Privacy. Clicking one brings the console's tab to the front and opens what it is about: the
-Session, the integration, the pull request or the Monitor page. One about a Connection opens Sessions, where the operator
-asks the agent to fix it.
-_Avoid_: notification, push
+A notice the operator's browser or the desktop app shows while the console is not in front: a Session event under
+**Session notifications**, a device pairing, or a Connection or integration that starts failing or answers again (its own
+switch). Clicking one brings the console to the front and opens what it is about: the Session, the integration or the
+Remote access tab. One about a Connection opens Sessions, where the operator asks the agent to fix it.
+_Avoid_: push
+
+**Session notifications**:
+What a Session's events do in this browser, one setting with four choices: Off, Notifications only, Sound only, or
+Notifications with sound. The events are a completed turn, an Approval, a question or Masked field, a usage limit and a
+failed run (docs/specs/notifications-by-event.md).
+_Avoid_: alerts, chime
+
+**In-app notification**:
+A toast in the console, while it has focus, for an event of a Session the operator is not looking at, with Open Session.
+_Avoid_: banner, popup
+
+**Notification badge**:
+The count of Sessions with an unread Desktop alert: a red disc on the browser tab's icon, the desktop app's dock count,
+or its taskbar overlay on Windows. Focus on the console clears it.
+_Avoid_: unread count
 
 **Remembered view**:
 What the operator picked, ticked, typed or opened on a page, kept until they change it, through page switches,
@@ -1118,3 +1187,20 @@ _Avoid_: Electron app, desktop client
 An `ops-console://` link the Desktop app opens: a Session, a pull request, or the pairing link of a console on another
 machine.
 _Avoid_: deep link, protocol link
+
+**Interface language**:
+The language the console's own text is in: English, or one of the ten others t3code ships (German, Spanish, French,
+Japanese, Korean, Polish, Brazilian Portuguese, Russian, Swedish, Simplified Chinese). Each browser keeps its own choice
+in Settings › General › Language. System default follows the OS's languages in the Desktop app and the browser's
+elsewhere. What the agent writes, and names such as a Repo's or a Connection's, stay as they are.
+_Avoid_: locale (for the setting), translation
+
+**Message catalog**:
+The interface text for one language, kept by area: the English source in the code, and a file per area for each other
+language. A message missing from a catalog shows in English. Catalogs other than English are machine translated and
+flagged for review until a speaker checks them.
+_Avoid_: strings file, dictionary
+
+**Time format**:
+The clock times show on: System default follows the host's own, or 12-hour or 24-hour whatever the host says. Kept per
+browser. Times use the host's regional settings even when the Interface language is another.

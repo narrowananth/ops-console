@@ -14,6 +14,7 @@ import { SETUP_INSTRUCTIONS } from '../src/agent/setup-tools';
 import { ConnectionsModule } from '../src/connections/connections.module';
 import { launchFor, pingFor, secretProblem } from '../src/connections/launch';
 import type { ServerInstaller } from '../src/connections/server-installer';
+import { joinCommand } from '../src/mcp/command-line';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { type AgentDaemon, api, listen, startAgentDaemon, until } from './agent-fixtures';
 import { FakeConnectionTester } from './fakes/connection-tester';
@@ -42,6 +43,22 @@ const SAMPLES: Record<ConnectionType, Record<string, unknown>> = {
   databend: { host: 'localhost', port: 8000, database: 'default', user: 'root' },
   bigquery: { project_id: 'demo', location: 'EU' },
   spanner: { project_id: 'demo', instance: 'main', database: 'orders' },
+  snowflake: { account: 'myorg-acct', user: 'ANALYST', warehouse: 'COMPUTE_WH' },
+  duckdb: { path: '/Users/me/my analytics.duckdb' },
+  motherduck: { database: 'sales' },
+  influxdb: { url: 'http://localhost:8181' },
+  turso: { url: 'libsql://shop-acme.turso.io' },
+  libsql: { url: 'http://localhost:8080' },
+  dynamodb: { region: 'eu-west-1', endpoint: 'http://localhost:8000' },
+  d1: { account_id: 'acct123' },
+  r2sql: { account_id: 'acct123', bucket: 'analytics' },
+  trino: { host: 'trino.example.com', port: 8080, user: 'analyst', catalog: 'hive' },
+  presto: { host: 'presto.example.com', port: 8080, user: 'analyst' },
+  oracle: { host: 'ora.example.com', port: 1521, database: 'FREEPDB1', user: 'system' },
+  hana: { host: 'hana.example.com', port: 443, user: 'DBADMIN' },
+  teradata: { host: 'td.example.com', port: 1025, user: 'dbc' },
+  dameng: { host: 'dm.example.com', port: 5236, user: 'SYSDBA' },
+  kingbase: { host: 'kb.example.com', port: 54321, database: 'test', user: 'system' },
 };
 
 describe('the catalog', () => {
@@ -83,6 +100,7 @@ describe('the catalog', () => {
       'mongodb',
       'clickhouse',
       'firebase',
+      'kafka',
       'mysql',
       'mariadb',
       'sqlserver',
@@ -92,6 +110,16 @@ describe('the catalog', () => {
       'oceanbase',
       'redshift',
       'pglite',
+      'bigquery',
+      'spanner',
+      'snowflake',
+      'duckdb',
+      'motherduck',
+      'influxdb',
+      'dynamodb',
+      'oracle',
+      'dameng',
+      'kingbase',
     ]);
   });
 
@@ -114,6 +142,24 @@ describe('the catalog', () => {
       redshift: 'analytics',
       pglite: 'relational',
       databend: 'analytics',
+      bigquery: 'analytics',
+      spanner: 'cloud',
+      snowflake: 'analytics',
+      duckdb: 'files',
+      motherduck: 'cloud',
+      influxdb: 'analytics',
+      turso: 'cloud',
+      libsql: 'relational',
+      dynamodb: 'key_value_document',
+      d1: 'cloud',
+      r2sql: 'analytics',
+      trino: 'analytics',
+      presto: 'analytics',
+      oracle: 'relational',
+      hana: 'relational',
+      teradata: 'analytics',
+      dameng: 'relational',
+      kingbase: 'relational',
     });
   });
 
@@ -123,6 +169,9 @@ describe('the catalog', () => {
     expect(SETUP_INSTRUCTIONS).toContain('mongodb+srv://');
     expect(SETUP_INSTRUCTIONS).toContain('- sqlite (SQLite): config path; secret: none;');
     expect(SETUP_INSTRUCTIONS).toContain('mcp-server-starrocks has no read-only mode');
+    expect(SETUP_INSTRUCTIONS).toContain('- dynamodb (DynamoDB): config region, profile, endpoint; secret: none;');
+    expect(SETUP_INSTRUCTIONS).toContain('Access Levels none (No published MCP Server speaks Presto');
+    expect(SETUP_INSTRUCTIONS).toContain('md://');
   });
 });
 
@@ -144,7 +193,9 @@ describe('SQL wire databases', () => {
   ] as const)('starts %s on dbhub, read-only through its TOML unless the Access Level is write', (type, dsn) => {
     const read = launchAt(type, AccessLevel.Read);
     expect(read?.env).toEqual({ DSN: dsn });
-    expect(read?.target).toBe(`npx -y @bytebase/dbhub@latest --transport stdio --config ${READ_ONLY_TOML}`);
+    expect(read?.target).toBe(
+      `npx -y @bytebase/dbhub@latest --transport stdio ${joinCommand(['--config', READ_ONLY_TOML])}`,
+    );
     expect(launchAt(type, AccessLevel.Write)?.target).toBe('npx -y @bytebase/dbhub@latest --transport stdio');
     expect(pingFor(type)).toEqual({ tool: 'execute_sql', args: { sql: 'select 1' } });
   });
@@ -338,6 +389,282 @@ describe('Google Cloud databases on the MCP Toolbox', () => {
   });
 });
 
+describe('cloud warehouse and enterprise databases', () => {
+  it('gives each engine the Access Levels its server enforces, and says why read is missing', () => {
+    const levels = Object.fromEntries(
+      (
+        [
+          'snowflake',
+          'duckdb',
+          'motherduck',
+          'influxdb',
+          'dynamodb',
+          'oracle',
+          'dameng',
+          'kingbase',
+          'kafka',
+          'turso',
+          'libsql',
+          'd1',
+          'trino',
+          'hana',
+          'teradata',
+          'presto',
+          'r2sql',
+        ] as const
+      ).map((type) => [type, catalogEntry(type).access.join(',')]),
+    );
+    expect(levels).toEqual({
+      snowflake: 'none,read,write',
+      duckdb: 'none,read,write',
+      motherduck: 'none,read,write',
+      influxdb: 'none,read,write',
+      dynamodb: 'none,read,write',
+      oracle: 'none,read,write',
+      dameng: 'none,read,write',
+      kingbase: 'none,read,write',
+      kafka: 'none,read,write',
+      turso: 'none,write',
+      libsql: 'none,write',
+      d1: 'none,write',
+      trino: 'none,write',
+      hana: 'none,write',
+      teradata: 'none,write',
+      presto: 'none',
+      r2sql: 'none',
+    });
+    expect(catalogEntry('trino').accessNote).toMatch(/EXECUTE IMMEDIATE/);
+    expect(catalogEntry('turso').accessNote).toMatch(/WITH … INSERT/);
+    expect(catalogEntry('presto').accessNote).toMatch(/User must be set/);
+    expect(launchAt('presto', AccessLevel.None)).toBeNull();
+    expect(launchAt('r2sql', AccessLevel.None)).toBeNull();
+  });
+
+  it('starts Snowflake with a statement allow-list that reads at read and allows all at write', () => {
+    const read = launchAt('snowflake', AccessLevel.Read, 'pw');
+    expect(read?.target).toBe(
+      'uvx --from snowflake-labs-mcp@latest mcp-server-snowflake --service-config-file {{files}}/snowflake.yaml',
+    );
+    expect(read?.env).toMatchObject({
+      SNOWFLAKE_ACCOUNT: 'myorg-acct',
+      SNOWFLAKE_USER: 'ANALYST',
+      SNOWFLAKE_PASSWORD: 'pw',
+      SNOWFLAKE_WAREHOUSE: 'COMPUTE_WH',
+    });
+    expect(read?.env).not.toHaveProperty('SNOWFLAKE_ROLE');
+    const readYaml = read?.env['@file:snowflake.yaml'] ?? '';
+    expect(readYaml).toContain('object_manager: False');
+    for (const allowed of ['Select', 'Describe', 'Show', 'Use']) expect(readYaml).toContain(`- ${allowed}: True`);
+    expect(readYaml).toContain('- Unknown: False');
+    expect(readYaml).not.toMatch(/Insert|Create|Drop|All/);
+    expect(launchAt('snowflake', AccessLevel.Write)?.env['@file:snowflake.yaml']).toContain('- All: True');
+    expect(pingFor('snowflake')).toEqual({ tool: 'run_snowflake_query', args: { statement: 'SELECT 1' } });
+  });
+
+  it('opens DuckDB read-only with outside access off and locked, and read-write at write', () => {
+    expect(launchAt('duckdb', AccessLevel.Read, null)?.target).toBe(
+      'uvx --from mcp-server-motherduck@latest mcp-server-motherduck --db-path "/Users/me/my analytics.duckdb" --init-sql "SET enable_external_access=false; SET lock_configuration=true;"',
+    );
+    expect(launchAt('duckdb', AccessLevel.Write, null)?.target).toBe(
+      'uvx --from mcp-server-motherduck@latest mcp-server-motherduck --db-path "/Users/me/my analytics.duckdb" --read-write',
+    );
+    const md = launchAt('motherduck', AccessLevel.Read, 'tok');
+    expect(md).toEqual({
+      target: 'uvx --from mcp-server-motherduck@latest mcp-server-motherduck --db-path md:sales',
+      env: { motherduck_token: 'tok' },
+    });
+    expect(launchAt('motherduck', AccessLevel.Write, 'tok')?.target).toMatch(/ --read-write$/);
+  });
+
+  it('loads only the read tools of InfluxDB, DynamoDB, DM8 and Kafka below write', () => {
+    expect(launchAt('influxdb', AccessLevel.Read, 'tok')).toEqual({
+      target: 'npx -y @influxdata/influxdb3-mcp-server@latest',
+      env: {
+        INFLUX_DB_INSTANCE_URL: 'http://localhost:8181',
+        INFLUX_DB_TOKEN: 'tok',
+        INFLUX_DB_PRODUCT_TYPE: 'core',
+        INFLUX_MCP_TOOL_PROFILE: 'readonly',
+      },
+    });
+    expect(launchAt('influxdb', AccessLevel.Write, 'tok')?.env.INFLUX_MCP_TOOL_PROFILE).toBe('readwrite');
+    expect(launchAt('dynamodb', AccessLevel.Read, null)).toEqual({
+      target: 'npx -y aws-dynamodb-mcp-server@latest',
+      env: {
+        AWS_REGION: 'eu-west-1',
+        DYNAMODB_ENDPOINT: 'http://localhost:8000',
+        DYNAMODB_ENABLED_TOOL_GROUPS: 'readonly',
+      },
+    });
+    expect(launchAt('dynamodb', AccessLevel.Write, null)?.env.DYNAMODB_ENABLED_TOOL_GROUPS).toBe(
+      'readonly,readwrite,admin',
+    );
+    expect(launchAt('dameng', AccessLevel.Read, 'pw')?.env).toEqual({
+      DM_HOST: 'dm.example.com',
+      DM_PORT: '5236',
+      DM_USER: 'SYSDBA',
+      DM_PASSWORD: 'pw',
+      DM_ALLOW_WRITE: 'false',
+      DM_ALLOW_DDL: 'false',
+    });
+    expect(launchAt('dameng', AccessLevel.Write, 'pw')?.env).toMatchObject({
+      DM_ALLOW_WRITE: 'true',
+      DM_ALLOW_DDL: 'true',
+    });
+    const kafka = launchAt('kafka', AccessLevel.Read, null);
+    expect(kafka?.target).toBe('npx -y @confluentinc/mcp-confluent@latest -c {{files}}/config.yaml');
+    expect(kafka?.env['@file:config.yaml']).toBe(
+      'connections:\n  kafka:\n    type: direct\n    read_only: true\n    kafka:\n      bootstrap_servers: "k:9092"\n',
+    );
+    expect(pingFor('kafka')).toEqual({ tool: 'list-topics', args: {} });
+  });
+
+  it('signs Kafka in with SASL when it has a user and a secret, and names the registry', () => {
+    const launch = launchFor({
+      type: 'kafka',
+      config: {
+        bootstrap_servers: 'b1:9092,b2:9092',
+        sasl_mechanism: 'scram-sha-512',
+        sasl_user: 'svc',
+        schema_registry_url: 'https://sr.example.com',
+        kafbat_url: '',
+      },
+      secret: 'p"w',
+      access: AccessLevel.Write,
+      launchDir: LAUNCH_DIR,
+    });
+    expect(launch?.env['@file:config.yaml']).toBe(
+      [
+        'connections:',
+        '  kafka:',
+        '    type: direct',
+        '    read_only: false',
+        '    kafka:',
+        '      bootstrap_servers: "b1:9092,b2:9092"',
+        '      auth:',
+        '        type: api_key',
+        '        key: "svc"',
+        '        secret: "p\\"w"',
+        '      extra_properties:',
+        '        sasl.mechanisms: "SCRAM-SHA-512"',
+        '    schema_registry:',
+        '      endpoint: "https://sr.example.com"',
+        '',
+      ].join('\n'),
+    );
+  });
+
+  it('starts the write-only engines with writes on, since read cannot be enforced there', () => {
+    expect(launchAt('trino', AccessLevel.Write, null)?.env).toEqual({
+      TRINO_HOST: 'trino.example.com',
+      TRINO_PORT: '8080',
+      TRINO_USER: 'analyst',
+      TRINO_CATALOG: 'hive',
+      TRINO_HTTP_SCHEME: 'http',
+      AUTH_METHOD: 'NONE',
+      ALLOW_WRITE_QUERIES: 'true',
+    });
+    expect(launchAt('trino', AccessLevel.Write, 'pw')?.env).toMatchObject({
+      AUTH_METHOD: 'PASSWORD',
+      TRINO_PASSWORD: 'pw',
+    });
+    expect(launchAt('turso', AccessLevel.Write, 'tok')).toEqual({
+      target: 'npx -y @database-mcp/libsql@latest',
+      env: { LIBSQL_URL: 'libsql://shop-acme.turso.io', LIBSQL_AUTH_TOKEN: 'tok', ALLOW_WRITE: 'true' },
+    });
+    expect(launchAt('libsql', AccessLevel.Write, null)?.env).toEqual({
+      LIBSQL_URL: 'http://localhost:8080',
+      ALLOW_WRITE: 'true',
+    });
+    expect(launchAt('d1', AccessLevel.Write, 'tok')).toEqual({
+      target: 'npx -y @cloudflare/mcp-server-cloudflare@latest run acct123',
+      env: { CLOUDFLARE_API_TOKEN: 'tok' },
+    });
+    expect(launchAt('hana', AccessLevel.Write, 'pw')?.env).toMatchObject({
+      HANA_HOST: 'hana.example.com',
+      HANA_PORT: '443',
+      HANA_ALLOW_INSERT: 'true',
+      HANA_ALLOW_UPDATE: 'true',
+      HANA_ALLOW_DELETE: 'true',
+    });
+    expect(launchAt('teradata', AccessLevel.Write, 'p@ss')?.env).toEqual({
+      DATABASE_URI: 'teradata://dbc:p%40ss@td.example.com:1025/',
+      NO_FILE_LOGS: '1',
+    });
+  });
+
+  it('starts Oracle and KingbaseES on dbhub, read-only through its TOML, Oracle checked against dual', () => {
+    expect(launchAt('oracle', AccessLevel.Read)?.env).toEqual({
+      DSN: 'oracle://system:p%40ss@ora.example.com:1521/FREEPDB1',
+    });
+    expect(launchAt('oracle', AccessLevel.Read)?.target).toBe(
+      `npx -y @bytebase/dbhub@latest --transport stdio ${joinCommand(['--config', READ_ONLY_TOML])}`,
+    );
+    expect(pingFor('oracle')).toEqual({ tool: 'execute_sql', args: { sql: 'select 1 from dual' } });
+    expect(launchAt('kingbase', AccessLevel.Read)?.env).toEqual({
+      DSN: 'postgres://system:p%40ss@kb.example.com:54321/test?sslmode=disable',
+    });
+    expect(launchAt('kingbase', AccessLevel.Write)?.target).toBe('npx -y @bytebase/dbhub@latest --transport stdio');
+  });
+
+  it.each([
+    [
+      'snowflake://ANALYST:pw@myorg-acct/SALES/PUBLIC?warehouse=WH&role=R',
+      'snowflake',
+      { account: 'myorg-acct', user: 'ANALYST', warehouse: 'WH', role: 'R' },
+      'pw',
+    ],
+    ['duckdb:///Users/me/a.duckdb', 'duckdb', { path: '/Users/me/a.duckdb' }],
+    ['duckdb:~/a.duckdb', 'duckdb', { path: '~/a.duckdb' }],
+    ['md:sales?motherduck_token=tok', 'motherduck', { database: 'sales' }, 'tok'],
+    ['influxdb://localhost', 'influxdb', { url: 'http://localhost:8181' }],
+    ['influxdbs://:tok@influx.example.com:443', 'influxdb', { url: 'https://influx.example.com:443' }, 'tok'],
+    ['libsql://shop-acme.turso.io?authToken=tok', 'turso', { url: 'libsql://shop-acme.turso.io' }, 'tok'],
+    [
+      'trino://analyst@trino.example.com/hive/web',
+      'trino',
+      { host: 'trino.example.com', port: 8080, user: 'analyst', catalog: 'hive', schema: 'web' },
+    ],
+    ['presto://presto.example.com:8443', 'presto', { host: 'presto.example.com', port: 8443, user: 'trino' }],
+    [
+      'oracle://scott:pw@ora.example.com/ORCLPDB1',
+      'oracle',
+      { host: 'ora.example.com', port: 1521, database: 'ORCLPDB1', user: 'scott' },
+      'pw',
+    ],
+    [
+      'hana://DBADMIN:pw@hana.example.com/SALES',
+      'hana',
+      { host: 'hana.example.com', port: 443, user: 'DBADMIN', schema: 'SALES' },
+      'pw',
+    ],
+    [
+      'teradata://dbc@td.example.com/dbc',
+      'teradata',
+      { host: 'td.example.com', port: 1025, database: 'dbc', user: 'dbc' },
+    ],
+    ['dm://SYSDBA:pw@dm.example.com', 'dameng', { host: 'dm.example.com', port: 5236, user: 'SYSDBA' }, 'pw'],
+    [
+      'kingbase://system@kb.example.com/test',
+      'kingbase',
+      { host: 'kb.example.com', port: 54321, database: 'test', user: 'system' },
+    ],
+    [
+      'kafka://svc:pw@b1.example.com:9093',
+      'kafka',
+      {
+        bootstrap_servers: 'b1.example.com:9093',
+        sasl_mechanism: '',
+        sasl_user: 'svc',
+        schema_registry_url: '',
+        kafbat_url: '',
+      },
+      'pw',
+    ],
+  ])('imports %s', (url, type, config, secret?: string) => {
+    expect(importConnectionUrl(url)).toEqual({ type, config, ...(secret ? { secret } : {}) });
+  });
+});
+
 describe('Import from URL', () => {
   it('reads a Postgres URL, decoding the login, and takes the usual port when none is given', () => {
     expect(importConnectionUrl('postgresql://reader:p%40ss@db.example.com:6543/orders?sslmode=require')).toEqual({
@@ -380,8 +707,8 @@ describe('Import from URL', () => {
   });
 
   it('says when no type reads the scheme, or the text is no URL', () => {
-    expect(importConnectionUrl('oracle://system@localhost:1521/XE')).toEqual({
-      error: 'No Connection type reads oracle:// yet.',
+    expect(importConnectionUrl('db2://admin@localhost:50000/SAMPLE')).toEqual({
+      error: 'No Connection type reads db2:// yet.',
     });
     expect(importConnectionUrl('db.example.com')).toHaveProperty('error');
     expect(importConnectionUrl('postgres://db.example.com:port/x')).toHaveProperty('error');
@@ -457,7 +784,11 @@ describe('install on demand', () => {
       firebase: 'missing',
       starrocks: 'missing',
       redshift: 'missing',
-      kafka: 'none',
+      kafka: 'missing',
+      oracle: 'installed',
+      kingbase: 'installed',
+      presto: 'none',
+      r2sql: 'none',
     });
     expect(body.data[0]).toMatchObject({ server: { runner: 'npx', package: '@bytebase/dbhub' }, detail: null });
   });
@@ -534,9 +865,9 @@ describe('install on demand', () => {
 
   it('refuses a type with no server and an unknown id', async () => {
     const { daemon } = await start();
-    const kafka = await api(daemon).post('/connection-types/kafka/install');
-    expect(kafka.status).toBe(400);
-    expect(kafka.body.error.message).toContain('no MCP server');
-    expect((await api(daemon).post('/connection-types/oracle/install')).status).toBe(404);
+    const presto = await api(daemon).post('/connection-types/presto/install');
+    expect(presto.status).toBe(400);
+    expect(presto.body.error.message).toContain('no MCP server');
+    expect((await api(daemon).post('/connection-types/db2/install')).status).toBe(404);
   });
 });

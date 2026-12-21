@@ -43,16 +43,20 @@ import {
   useRepoPullRequests,
   useRepoSessions,
   useRepos,
+  useRestartAgent,
   useRewindMessage,
   useRunningProcessCount,
   useSessionDiff,
   useSessionPullRequest,
+  useStartSideChat,
   useStopSession,
   warmSession,
 } from '../lib/queries';
 import { useStored } from '../lib/remember';
 import { useScopes } from '../lib/remote-queries';
+import { useRegenerateTitle } from '../lib/text-generation-queries';
 import { Followed, lastJob } from '../triggers/job-steps';
+import { ActionCommands } from './action-commands';
 import { BranchSwitcher } from './branch-switcher';
 import { CommitDialog } from './commit-dialog';
 import type { ComposerCommand } from './composer-menus';
@@ -64,11 +68,22 @@ import { FindBar } from './find-bar';
 import { alertPath, pullRequestPath, sessionPath } from './links';
 import { OpenPullRequestForm } from './open-pull-request';
 import { fileRestore, RewindDialog } from './rewind-dialog';
+import { type SelectionAction, SelectionActions } from './selection-actions';
 import { type Reverted, SessionComposer } from './session-composer';
 import { DIFF_PANEL, DiffPanel, showLatestTurn } from './session-diff';
-import { settleBlocker, useLifecycleAct } from './session-lifecycle';
+import { SessionMenu, settleBlocker, showNotice, useLifecycleAct } from './session-lifecycle';
 import { type PullRequestRow, SessionPanel, SubagentWait, type Surface, workingSubagents } from './session-panel';
 import { SESSION_STATE_TIP } from './sessions-pane';
+import { SideChatPane } from './side-chat-pane';
+import {
+  draftSideChat,
+  openSideChatKey,
+  openSideChatSchema,
+  quoted,
+  SideChatOpenIn,
+  showSideChatInPanel,
+  useSideChatOpenIn,
+} from './side-chats';
 import { SubagentApprovals, SyncingMessages } from './subagent-approval';
 
 // xterm is a third of the page's code, and only an open dock needs it.
@@ -76,6 +91,9 @@ const TerminalsDock = lazy(async () => ({ default: (await import('../browser/ter
 
 /** The Session card's size: narrow, as the thread panel of T3 Code, with the conversation keeping the rest. */
 const SESSION_PANEL = { key: 'workspace.session-card-width', initial: 380, narrowest: 300, keep: 480 };
+
+/** A side chat's tab: wide enough for its conversation beside the Session's. */
+const SIDE_CHAT_PANEL = { key: 'workspace.side-chat-width', initial: 460, narrowest: 320, keep: 560 };
 
 const NO_FILES: OutputFile[] = [];
 
@@ -148,6 +166,10 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   const [sessionOpen, setSessionOpen] = useStored('workspace.session-panel-open', z.boolean(), true);
   const browserPanel = usePanelWidth(BROWSER_PANEL, body);
   const sessionPanelWidth = usePanelWidth(SESSION_PANEL, body);
+  const sidePanelWidth = usePanelWidth(SIDE_CHAT_PANEL, body);
+  // The side chat the right panel shows beside this Session (docs/specs/side-chats.md).
+  const [sideChatId, setSideChatId] = useStored(openSideChatKey(id), openSideChatSchema, null);
+  const [sideChatOpenIn] = useSideChatOpenIn();
   // The link the operator last clicked in the conversation, for the panel to open.
   const [openRequest, setOpenRequest] = useState<OpenRequest | null>(null);
   const requests = useRef(0);
@@ -196,6 +218,11 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   }, [missing, readAgain, refetchSessions]);
   const gone = missing && readAgain && !sessions.isFetching;
   const stop = useStopSession(id);
+  const startSideChat = useStartSideChat(id);
+  const restartAgent = useRestartAgent(id);
+  // Side chats ask beside a Session that works in a folder of its own; a side chat may have its own.
+  const sideChatsAllowed =
+    (session?.kind === SessionKind.Repo || session?.kind === SessionKind.Anonymous) && session.pr_action === null;
   const pullsRepoId = session?.kind === SessionKind.Repo ? session.repo_id : null;
   const pulls = useRepoPullRequests(pullsRepoId);
   useShowsRepo(pullsRepoId);
@@ -254,8 +281,20 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   // The Diff panel opens for any Session with a folder: its turns, its branch, its uncommitted files (T3 Code's panel).
   const showDiff = hasBrowser;
   // The Diff and the Browser share the right column: opening one folds the other, and the Browser wins if both were left open.
+  const sideChat =
+    sideChatId === null
+      ? undefined
+      : sessions.data?.find((candidate) => candidate.id === sideChatId && candidate.side_chat_of?.id === id);
   const rightPanel =
-    hasBrowser && browserOpen ? 'browser' : showDiff && diffOpen ? 'diff' : sessionOpen ? 'session' : null;
+    hasBrowser && browserOpen
+      ? 'browser'
+      : showDiff && diffOpen
+        ? 'diff'
+        : sideChat
+          ? 'side'
+          : sessionOpen
+            ? 'session'
+            : null;
   // The right panel over the conversation's width, kept per browser (t3code rightPanel.toggleMaximized).
   const [maximized, setMaximized] = useStored('workspace.right-panel-maximized', z.boolean(), false);
   const wide = maximized && rightPanel !== null;
@@ -265,10 +304,22 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   };
   /** Closes the right panel, keeping what it showed for `view.reopenClosed`. */
   const closePanel = () => {
-    if (rightPanel !== null) remember({ kind: 'surface', surface: rightPanel });
+    if (rightPanel !== null && rightPanel !== 'side') remember({ kind: 'surface', surface: rightPanel });
     setBrowserOpen(false);
     setDiffOpen(false);
     setSessionOpen(false);
+    setSideChatId(null);
+  };
+  /**
+   * Shows a side chat: as the right panel's tab, or in the main view when the operator asked for it (Cmd or Ctrl held,
+   * the middle button) or set side chats to open there.
+   */
+  const openSideChat = (chatId: string, main = false) => {
+    if (main || sideChatOpenIn === SideChatOpenIn.Main) {
+      navigate(sessionPath(chatId));
+      return;
+    }
+    showSideChatInPanel(id, chatId);
   };
   const toggleDiff = () => {
     if (rightPanel === 'diff') return closePanel();
@@ -309,6 +360,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   }, [working, newestTurn?.ordinal]);
   const toggleSession = () => {
     if (rightPanel === 'session') return closePanel();
+    setSideChatId(null);
     setSessionOpen(true);
     setBrowserOpen(false);
     setDiffOpen(false);
@@ -332,6 +384,19 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   const [findRequest, setFindRequest] = useState(0);
   const [copied, copy] = useCopy();
   const act = useLifecycleAct();
+  const regenerate = useRegenerateTitle();
+  // Regenerate title on the open Session: unbound by default, as t3code's thread.regenerateTitle.
+  useCommand(
+    'session.regenerateTitle',
+    session && !regenerate.isPending
+      ? () =>
+          regenerate.mutate(session.id, {
+            onSuccess: (done) =>
+              showNotice(done.outcome === 'renamed' ? `Renamed “${done.title}”` : `Kept “${done.title}”`, null),
+            onError: (error) => showNotice(error.message, null, true),
+          })
+      : null,
+  );
   const openInBrowser = (url: string, fresh = false) => {
     requests.current += 1;
     setOpenRequest({ id: requests.current, url, fresh });
@@ -348,9 +413,24 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
     setBrowserOpen(surface === 'browser');
     setDiffOpen(surface === 'diff');
     setSessionOpen(false);
+    setSideChatId(null);
   };
-  const widths = rightPanel === 'browser' ? browserPanel : rightPanel === 'session' ? sessionPanelWidth : panel;
-  const size = rightPanel === 'browser' ? BROWSER_PANEL : rightPanel === 'session' ? SESSION_PANEL : DIFF_PANEL;
+  const widths =
+    rightPanel === 'browser'
+      ? browserPanel
+      : rightPanel === 'session'
+        ? sessionPanelWidth
+        : rightPanel === 'side'
+          ? sidePanelWidth
+          : panel;
+  const size =
+    rightPanel === 'browser'
+      ? BROWSER_PANEL
+      : rightPanel === 'session'
+        ? SESSION_PANEL
+        : rightPanel === 'side'
+          ? SIDE_CHAT_PANEL
+          : DIFF_PANEL;
   // The Desktop app as the default browser opens a web page in this Session's Browser panel while it is open.
   const browsing = hasBrowser && rightPanel === 'browser';
   const openLink = useRef(openInBrowser);
@@ -379,6 +459,15 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   // The `/` menu's actions for this view; the composer adds `skills` and `files`.
   const commands: ComposerCommand[] = [
     ...(working ? [{ name: 'stop', description: 'Stop the agent where it is', run: () => stop.mutate() }] : []),
+    ...(hasBrowser && !working
+      ? [
+          {
+            name: 'restart',
+            description: 'Restart agent session: the next message picks up changed skills, plugins and MCP servers',
+            run: () => restartAgent.mutate(),
+          },
+        ]
+      : []),
     ...(showDiff ? [{ name: 'diff', description: 'Show or hide the changed files', run: toggleDiff }] : []),
     ...(openable.data?.can_open && !externalPull && !working
       ? [{ name: 'pr', description: 'Open a pull request for this branch', run: () => setFormOpen(true) }]
@@ -457,6 +546,8 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
       : null,
   );
   useCommand('session.pin', session ? () => void act(session, { action: session.pinned_at ? 'unpin' : 'pin' }) : null);
+  useCommand('session.restartAgent', hasBrowser && !working ? () => restartAgent.mutate() : null);
+  const restartKey = useShortcutLabel('session.restartAgent');
   const panelKey = useShortcutLabel('sessionPanel.toggle');
   const popOutKey = useShortcutLabel('session.popOut');
   const copyKey = useShortcutLabel('session.copyReference');
@@ -479,6 +570,22 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
     if (takesMessages) warmSession(id);
   }, [id, takesMessages]);
 
+  // Text selected in an agent reply: ask about it in a side chat, with the passage quoted and nothing sent yet.
+  const selectionActions: SelectionAction[] = sideChatsAllowed
+    ? [
+        {
+          label: 'Ask in side chat',
+          title: 'Open a side chat with this passage quoted in its composer. Nothing is sent until you send it.',
+          run: ({ text }) =>
+            startSideChat.mutate(undefined, {
+              onSuccess: (chat) => {
+                draftSideChat(chat.id, `${quoted(text)}\n\n`);
+                openSideChat(chat.id);
+              },
+            }),
+        },
+      ]
+    : [];
   if (sessions.isPending) return <Empty>Reading the Session…</Empty>;
   if (session === undefined) return null;
   const repo = repos.data?.data.find((candidate) => candidate.id === session.repo_id);
@@ -490,16 +597,33 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   // Only the last thing the operator asked can be edited and run again, or deleted.
   return (
     <BrowserLinksProvider value={hasBrowser ? openInBrowser : null}>
+      {hasBrowser && session.repo_id !== null && session.pr_number === null && (
+        <ActionCommands sessionId={session.id} onRan={() => setTerminalsOpen(true)} />
+      )}
       <div className="flex h-full min-h-0 flex-col">
         <header className="flex items-center gap-2.5 border-b border-line px-6 py-2.5">
           <span className="flex-none text-sm text-neutral-700">{repo ? `${repo.name} /` : 'No Repo /'}</span>
           <h2 className="m-0 min-w-0 truncate text-sm font-semibold" title={session.title}>
             {session.title}
           </h2>
+          {session.side_chat_of && (
+            <Link
+              to={sessionPath(session.side_chat_of.id)}
+              title="This side chat took its context from this Session"
+              className="min-w-0 flex-none truncate text-xs text-neutral-700 no-underline hover:text-text"
+            >
+              Context from {session.side_chat_of.title}
+            </Link>
+          )}
           <span title={SESSION_STATE_TIP[session.state]} className="flex-none">
             <StatusPill state={SESSION_STATE[session.state]}>{session.state.replace('_', ' ')}</StatusPill>
           </span>
           <span className="ml-auto flex flex-none items-center gap-1">
+            <SessionMenu
+              session={session}
+              snoozed={session.snoozed_until !== null && Date.parse(session.snoozed_until) > Date.now()}
+              placement="header"
+            />
             <MenuButton
               label="Copy"
               title={
@@ -552,6 +676,33 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
             >
               {copyLabel(copied, 'Copy')}
             </MenuButton>
+            {hasBrowser && (
+              <MenuButton
+                label="Session actions"
+                title={
+                  restartAgent.isError
+                    ? `Could not restart the agent session: ${restartAgent.error.message}`
+                    : restartAgent.isSuccess
+                      ? 'The next message starts a new agent session'
+                      : 'Session actions'
+                }
+                width="w-72"
+                menuChildren={(close) => (
+                  <MenuItem
+                    hint={restartKey ?? undefined}
+                    disabled={working}
+                    onClick={() => {
+                      close();
+                      restartAgent.mutate();
+                    }}
+                  >
+                    Restart agent session
+                  </MenuItem>
+                )}
+              >
+                {restartAgent.isSuccess ? 'Restarted' : '⋯'}
+              </MenuButton>
+            )}
             {onPopOut && (
               <Button
                 variant="plain"
@@ -747,6 +898,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                   onJump={latest.release}
                 />
                 <ScrollToEnd show={!latest.atEnd} onClick={latest.scrollToEnd} />
+                <SelectionActions container={latest.scroller} actions={selectionActions} />
               </div>
               <SubagentApprovals session={session} />
               <SubagentWait subagents={session.subagents} stopping={stop.isPending} onStop={() => stop.mutate()} />
@@ -762,6 +914,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                   takesPicks={!editOpen}
                   onSent={() => setReverted(null)}
                   onRevertedClose={() => setReverted(null)}
+                  onSideChat={(chat) => openSideChat(chat.id)}
                 />
               )}
             </div>
@@ -774,7 +927,9 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                         ? 'Resize the browser'
                         : rightPanel === 'diff'
                           ? 'Resize the diff panel'
-                          : 'Resize the Session panel'
+                          : rightPanel === 'side'
+                            ? 'Resize the side chat'
+                            : 'Resize the Session panel'
                     }
                     width={widths.width}
                     initial={size.initial}
@@ -797,6 +952,14 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                       onHandled={(what) => (what === 'request' ? setOpenRequest(null) : setNewTab(null))}
                       onClose={closePanel}
                       onTabClosed={(url) => remember({ kind: 'tab', url })}
+                    />
+                  ) : rightPanel === 'side' && sideChat ? (
+                    <SideChatPane
+                      key={sideChat.id}
+                      parent={session}
+                      chat={sideChat}
+                      repos={repos.data?.data ?? []}
+                      onClose={closePanel}
                     />
                   ) : rightPanel === 'session' ? (
                     <SessionPanel
@@ -878,6 +1041,17 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                       terminalsOpen={terminalsOpen}
                       onOpen={openSurface}
                       onOpenServer={(port) => openInBrowser(serverAddress(port))}
+                      sideChats={
+                        sideChatsAllowed
+                          ? {
+                              starting: startSideChat.isPending,
+                              error: startSideChat.isError ? startSideChat.error.message : null,
+                              onOpen: openSideChat,
+                              onNew: () =>
+                                startSideChat.mutate(undefined, { onSuccess: (chat) => openSideChat(chat.id) }),
+                            }
+                          : null
+                      }
                       onClose={closePanel}
                     />
                   ) : (

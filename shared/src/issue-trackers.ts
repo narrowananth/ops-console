@@ -1,5 +1,8 @@
 import { z } from 'zod';
 
+/** The WHATWG `URL` both Node and the browser have; this package compiles with neither's types. */
+declare const URL: new (input: string) => { protocol: string; hostname: string; pathname: string };
+
 /** The issue trackers Open issues knows by name; any other address is `other`. */
 export enum IssueTrackerKind {
   Github = 'github',

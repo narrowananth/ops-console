@@ -223,6 +223,7 @@ describe('runs', () => {
       state: 'idle',
       error_code: null,
       started_by: 'operator',
+      outcome: 'done',
     });
     close();
   });
@@ -803,6 +804,7 @@ describe('stopping a run', () => {
     const daemon = await start();
     const id = daemon.createSession();
     await converse(daemon, id, 'first');
+    const { events, close } = await listen(daemon);
     daemon.sdk.script({ wait: gate().promise });
     const runtime = daemon.app.get(AgentRuntime);
     // A resumed run looks for its transcript before it queries; Stop lands in between.
@@ -810,6 +812,13 @@ describe('stopping a run', () => {
     runtime.stop(id);
     await stateOf(daemon, id, 'idle');
     expect(daemon.sdk.calls).toHaveLength(1);
+    // A stopped run ends `done` for the job that waits on it; its outcome keeps notifications quiet.
+    await until(() => events.some((event) => event.event === 'session.finished'), Boolean);
+    expect(events.find((event) => event.event === 'session.finished')?.data).toMatchObject({
+      status: 'done',
+      outcome: 'stopped',
+    });
+    close();
   });
 
   it('is refused with invalid_state when no run is going', async () => {

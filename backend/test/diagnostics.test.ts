@@ -9,6 +9,7 @@ import {
   logsPageSchema,
   otlpExportSchema,
   ProcessKind,
+  RunOutcome,
   resourceHistorySchema,
   Scope,
   SessionState,
@@ -158,6 +159,7 @@ describe('trace spans', () => {
         state: SessionState.Failed,
         error_code: 'usage_limit',
         started_by: 'operator',
+        outcome: RunOutcome.RateLimited,
       },
     });
     const summary = traceSummarySchema.parse((await get(daemon, '/diagnostics/traces')).body.data);

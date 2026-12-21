@@ -1,0 +1,19 @@
+{
+  "_meta": {
+    "machineTranslated": true,
+    "needsReview": true
+  },
+  "section": "语言和时间",
+  "language": "语言",
+  "languageHint": "系统默认跟随浏览器或操作系统的语言。",
+  "systemDefault": "系统默认",
+  "resetLanguage": "将语言重置为默认",
+  "timeFormat": "时间格式",
+  "timeFormatHint": "系统默认跟随浏览器或操作系统的时钟偏好。",
+  "twelveHour": "12 小时制",
+  "twentyFourHour": "24 小时制",
+  "resetTimeFormat": "将时间格式重置为默认",
+  "reset": "重置",
+  "preview": "现在：{time}",
+  "machineTranslated": "此语言为机器翻译，正在等待审核。部分文字可能读起来不太自然。"
+}

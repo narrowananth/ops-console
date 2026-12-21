@@ -1,6 +1,7 @@
 import { type DynamicModule, Module } from '@nestjs/common';
 import { FOLDER_PICKER, type FolderPicker, SystemFolderPicker } from './folder-picker';
 import { GIT, Git } from './git';
+import { ProjectFileService } from './project-file.service';
 import { ReposController } from './repos.controller';
 import { ReposService } from './repos.service';
 
@@ -16,8 +17,9 @@ export class ReposModule {
         { provide: GIT, useValue: config.git ?? new Git() },
         { provide: FOLDER_PICKER, useValue: config.picker ?? new SystemFolderPicker() },
         ReposService,
+        ProjectFileService,
       ],
-      exports: [ReposService, GIT],
+      exports: [ReposService, ProjectFileService, GIT],
     };
   }
 }

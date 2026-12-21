@@ -5,6 +5,7 @@ import { Button } from '../components/ui/button';
 import { Empty } from '../components/ui/empty';
 import { queryKeys, useNeedsYouCount } from '../lib/queries';
 import { useAddress } from '../lib/remember';
+import { OpenSessionAnnouncer } from '../notifications/open-session-announcer';
 import { usePromptLinks } from '../palette/prompt-links';
 import { sessionWindowPath } from './links';
 import { ListPage, SessionsIcon } from './list-page';
@@ -51,6 +52,8 @@ export function SessionsPage() {
           onGone={() => setAddress({ session: null }, { replace: true })}
           onPopOut={() => popOut(sessionId)}
         />
+        {/* Its own key: two siblings sharing one key make React keep stale copies of the Session view. */}
+        <OpenSessionAnnouncer key={`announce:${sessionId}`} sessionId={sessionId} />
       </>
     );
   }

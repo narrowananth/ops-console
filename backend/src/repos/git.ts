@@ -42,6 +42,8 @@ const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 const SUBJECT_CHARS = 300;
 /** A fetch that takes longer is given up: a hung `ssh` must not stall a run, which reads the last fetched commit. */
 const FETCH_TIMEOUT_MS = 8000;
+/** Submodules clone from their own remotes; a large set takes a while, a hung one does not hold the Session forever. */
+const SUBMODULE_TIMEOUT_MS = 10 * 60_000;
 /** A fetch of the same ref this recent stands for a new one, for callers that do not need the very newest commit. */
 const FETCH_REUSE_MS = 30_000;
 
@@ -541,14 +543,53 @@ export class Git {
     branch: string | null,
     ref: string,
     shared = false,
+    options: { sparsePatterns?: string[] | null } = {},
   ): Promise<void> {
+    const sparse = options.sparsePatterns ?? null;
     await this.must(repo, [
       'worktree',
       'add',
       '--quiet',
+      ...(sparse === null ? [] : ['--no-checkout']),
       ...(shared ? ['--force'] : []),
       ...(branch === null ? ['--detach', dir, ref] : [dir, branch]),
     ]);
+    if (sparse === null) return;
+    try {
+      // The first sparse checkout in a repository turns on `extensions.worktreeConfig`, so the patterns stay this worktree's.
+      await this.must(dir, ['sparse-checkout', 'set', '--no-cone', '--', ...sparse]);
+      await this.must(dir, ['checkout', '--quiet']);
+    } catch (error) {
+      // A worktree without its files is no use.
+      await this.removeWorktree(dir);
+      throw error;
+    }
+  }
+
+  /** The text of `file` at `ref` in `repo`; null when the ref does not hold it. */
+  async showFile(repo: string, ref: string, file: string): Promise<string | null> {
+    return this.try(repo, ['cat-file', 'blob', `${ref}:${file}`]);
+  }
+
+  /** Whether the worktree's HEAD declares submodules: sparse patterns can leave `.gitmodules` out of the folder. */
+  async declaresSubmodules(dir: string): Promise<boolean> {
+    return (await this.try(dir, ['cat-file', '-e', 'HEAD:.gitmodules'])) !== null;
+  }
+
+  /** Checks out the worktree's submodules, the nested ones too with `recursive`. Throws with git's first line. */
+  async updateSubmodules(dir: string, recursive: boolean): Promise<void> {
+    await this.must(
+      dir,
+      ['submodule', 'update', '--init', ...(recursive ? ['--recursive'] : [])],
+      { GIT_TERMINAL_PROMPT: '0' },
+      SUBMODULE_TIMEOUT_MS,
+    );
+  }
+
+  /** The repository's shared git folder, as an absolute real path; null when `dir` is no repository. */
+  async commonDir(dir: string): Promise<string | null> {
+    const common = (await this.try(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir']))?.trim();
+    return common ? realpath(common).catch(() => common) : null;
   }
 
   /** The folder of the worktree that has `branch` checked out, the repository's own folder included; null when none has. */

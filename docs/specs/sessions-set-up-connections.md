@@ -31,7 +31,7 @@ the list did not load.
 4. `save_connection` with `check` on, the default, runs one real read with the credentials and saves only once it
    succeeds: the secret to the Keychain under `connection:<id>`, the rest to `state.db`, and the Connection's MCP
    Server registered at its Access Level. A failed check saves nothing and returns the reason. With `check` off it saves
-   straight away, and the usual background check follows. A type with no server to check with (Kafka) saves unchecked.
+   straight away, and the usual background check follows. A type with no server to check with (Presto, Cloudflare R2 SQL) saves unchecked.
 5. `save_connection` refuses a name another Connection has.
 6. Before it adds a Connection, the agent lists the Connections. When one already reaches the same database (same type,
    host, port and database) or has the name the operator used, the agent edits that one and adds none.

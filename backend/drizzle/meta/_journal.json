@@ -642,8 +642,29 @@
     {
       "idx": 91,
       "version": "6",
-      "when": 1797834660000,
-      "tag": "0091_repo_issue_tracker",
+      "when": 1797921000000,
+      "tag": "0091_side_chats",
+      "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "6",
+      "when": 1797921100000,
+      "tag": "0092_goals_and_clear",
+      "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "6",
+      "when": 1797921100000,
+      "tag": "0093_repo_project_file",
+      "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "6",
+      "when": 1797921200000,
+      "tag": "0094_repo_issue_tracker",
       "breakpoints": true
     }
   ]

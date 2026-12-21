@@ -2991,9 +2991,10 @@ describe('CloudWatch logs', () => {
       expect(detail.samples).toHaveLength(25);
     });
 
-    // 10,000 distinct failures are 10,000 Alerts the Scan stores, in 400 transactions: about 2 s on a Mac, and past the
-    // usual 30 s wait on GitHub's Windows runners. On a Mac the read itself takes a quarter of a second.
-    const STORE_10K_MS = process.platform === 'win32' ? 150_000 : undefined;
+    // 10,000 distinct failures are 10,000 Alerts the Scan stores, in 400 transactions: about 2 s on an idle Mac, and past
+    // the usual 30 s wait on GitHub's Windows runners or on a Mac busy with other test runs. The read itself takes a
+    // quarter of a second.
+    const STORE_10K_MS = 150_000;
     it(
       'says the counts were cut off when the aggregate query returns 10,000 rows',
       async () => {
@@ -3004,7 +3005,7 @@ describe('CloudWatch logs', () => {
         const { ended } = await scanned(distinct, { waitMs: STORE_10K_MS });
         expect(ended.notes).toContain('/ecs/shop-api: counts cut off at 10,000 rows');
       },
-      STORE_10K_MS && STORE_10K_MS + 30_000,
+      STORE_10K_MS + 30_000,
     );
 
     it('counts a failing event that names no status, method or route, past the cap on the events read', async () => {

@@ -46,6 +46,7 @@ import { RunReasons } from './run-reasons';
 import { RunStepsLog } from './run-steps';
 import { RunRegistry } from './runs';
 import { AgentRuntime } from './runtime';
+import { SessionCommands } from './session-commands';
 import { SessionForks } from './session-forks';
 import { SessionGroups } from './session-groups';
 import { SessionGroupsController } from './session-groups.controller';
@@ -53,6 +54,7 @@ import { SessionKinds } from './session-kinds';
 import { SessionLifecycle } from './session-lifecycle';
 import { AccountUsageController, AgentRunsController, SessionsController } from './sessions.controller';
 import { SessionsService } from './sessions.service';
+import { SideChats } from './side-chats';
 import { SkillMenuController } from './skill-menu.controller';
 import { SkillMenuService } from './skill-menu.service';
 import { Transcripts } from './transcripts';
@@ -103,6 +105,8 @@ export class AgentModule {
         MessageSearchService,
         TurnCheckpoints,
         SessionForks,
+        SideChats,
+        SessionCommands,
         Attachments,
         OutputFiles,
         ActionLogService,

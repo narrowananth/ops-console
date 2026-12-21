@@ -383,9 +383,11 @@ export class CursorDriver implements AgentDriver {
   private withInstructions(run: Run, session: SessionRow, setup: boolean, prompt: string): string {
     const kind = this.kinds.get(session.kind);
     const connectionsNote = run.purpose === RunPurpose.Chat ? (kind?.connectionsNote?.() ?? undefined) : undefined;
+    const sessionNotes = run.purpose === RunPurpose.Chat ? this.kinds.notesFor(session) : undefined;
     const instructions = [
       kind?.instructions,
       connectionsNote,
+      sessionNotes,
       setup ? SETUP_INSTRUCTIONS : undefined,
       this.machineNote.adminText(),
     ]

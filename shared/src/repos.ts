@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { issueTrackerUrlSchema } from './issue-trackers';
+import { MISSING_PROJECT_FILE, repoActionInputSchema, repoProjectFileSchema, WorktreeSubmodules } from './project-file';
 import { repoWorktreeCleanupPatchSchema, repoWorktreeCleanupSchema } from './storage-cleanup';
 
 export enum GitHost {
@@ -50,6 +51,12 @@ export const repoSchema = z.object({
   worktree_cleanup: repoWorktreeCleanupSchema.default(null),
   /** The Repo's Issue tracker address; null works it out from the folder's `origin` remote. */
   issue_tracker_url: z.string().nullable().default(null),
+  /** The Repo's `ops-console.json` as its own folder holds it. */
+  project_file: repoProjectFileSchema.default(MISSING_PROJECT_FILE),
+  /** The Repo's own Actions, kept by the console; the file's follow them. */
+  actions: z.array(repoActionInputSchema).default([]),
+  /** The Repo's own Submodules choice: null inherits this machine's, then the file's. */
+  worktree_submodules: z.enum(WorktreeSubmodules).nullable().default(null),
 });
 
 export type Repo = z.infer<typeof repoSchema>;
@@ -171,11 +178,29 @@ export const renameRepoSchema = z
     name: z.string().trim().min(1).optional(),
     worktree_cleanup: repoWorktreeCleanupPatchSchema.optional(),
     issue_tracker_url: issueTrackerUrlSchema.optional(),
+    /** `inherit` drops the Repo's own Submodules choice. */
+    worktree_submodules: z.union([z.enum(WorktreeSubmodules), z.literal('inherit')]).optional(),
   })
   .refine(
-    (body) => body.name !== undefined || body.worktree_cleanup !== undefined || body.issue_tracker_url !== undefined,
-    'name, worktree_cleanup or issue_tracker_url',
+    (body) =>
+      body.name !== undefined ||
+      body.worktree_cleanup !== undefined ||
+      body.worktree_submodules !== undefined ||
+      body.issue_tracker_url !== undefined,
+    'name, worktree_cleanup, worktree_submodules or issue_tracker_url',
   );
+
+/** `POST /repos/folder-imports`: a folder that is no repository, whose repositories are imported. */
+export const importFolderSchema = z.object({ path: z.string().trim().min(1) });
+
+export const folderImportSchema = z.object({
+  imported: z.array(z.lazy(() => repoSchema)),
+  /** Repositories the folder's `ops-console.json` leaves out, relative to it. */
+  ignored: z.array(z.string()),
+  /** Repositories already imported, by folder. */
+  skipped: z.array(z.string()),
+});
+export type FolderImport = z.infer<typeof folderImportSchema>;
 
 export const branchSchema = z.object({
   name: z.string(),
