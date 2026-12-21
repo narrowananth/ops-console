@@ -6,6 +6,9 @@ import { type CSSProperties, createContext } from 'react';
  */
 export const FindActive = createContext(false);
 
+/** The folder the Session's agent works in: work rows show paths inside it from there (t3code workspace-relative). */
+export const WorkFolder = createContext<string | null>(null);
+
 /** Where a virtual row sits and how the list measures it; each row's own `<li>` takes it. */
 export type Placement = {
   index: number;

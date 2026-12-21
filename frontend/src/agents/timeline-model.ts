@@ -182,6 +182,9 @@ const PRIORITY: Record<Action, number> = {
   other: 2,
 };
 
+/** The labels are English, so the list is too. */
+const CLAUSES = new Intl.ListFormat('en', { type: 'conjunction' });
+
 const fileOf = (part: WorkPart) => (part.kind === 'diff' ? part.file : (part.tool?.path ?? null));
 
 /**
@@ -209,8 +212,8 @@ export function summarizeWork(rows: WorkPart[]): { summary: string; failed: bool
   const rest = rows.length - selected.reduce((sum, one) => sum + one.rows, 0);
   if (rest > 0) labels.push(`Performed ${rest} other ${plural(rest, 'action', 'actions')}`);
   const sentence = labels.map((label, index) => (index === 0 ? label : label.charAt(0).toLowerCase() + label.slice(1)));
-  const summary =
-    sentence.length <= 2 ? sentence.join(' and ') : `${sentence.slice(0, -1).join(', ')} and ${sentence.at(-1)}`;
+  // t3code `joinClauses`: two clauses joined by "and", more by the locale's list ("a, b, and c").
+  const summary = sentence.length <= 2 ? sentence.join(' and ') : CLAUSES.format(sentence);
   const failed = rows.some((row) => row.kind === 'step' && row.tool?.status === ToolCallStatus.Failed);
   return { summary, failed };
 }

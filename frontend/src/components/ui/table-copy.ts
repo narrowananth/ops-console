@@ -66,7 +66,7 @@ const texts = (grid: Slot[][]) =>
 
 function alignOf(cell: Element | undefined): string {
   if (!cell) return '';
-  const align = cell.getAttribute('align') ?? '';
+  const align = cell.getAttribute('data-align') ?? cell.getAttribute('align') ?? '';
   if (align) return align;
   const className = cell.getAttribute('class') ?? '';
   return /\btext-right\b/.test(className) ? 'right' : /\btext-center\b/.test(className) ? 'center' : '';

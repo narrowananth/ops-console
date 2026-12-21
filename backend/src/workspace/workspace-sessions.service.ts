@@ -25,7 +25,7 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { ActionLogService } from '../action-log/action-log.service';
 import { ReachableConnections } from '../agent/reachable-connections';
 import { SessionKinds } from '../agent/session-kinds';
-import { type SessionRow, SessionsService, toSession } from '../agent/sessions.service';
+import { type SessionRow, SessionsService } from '../agent/sessions.service';
 import { DATA_DIR } from '../common/data-dir';
 import { ApiError, parseInput, validationFailed } from '../common/errors';
 import { asBackground } from '../common/spawn-pool';
@@ -530,7 +530,7 @@ export class WorkspaceSessionsService {
       },
     );
     return {
-      session: toSession(this.sessions.write(sessionId, { branch }), this.sessions.pullRequestsFor(sessionId)),
+      session: this.sessions.view(this.sessions.write(sessionId, { branch })),
       stashed,
     };
   }

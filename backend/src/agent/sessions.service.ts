@@ -106,6 +106,7 @@ export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[], qu
     pull_requests: pullRequests,
     alert_id: row.alertId,
     extra_repo_ids: extraRepoIds(row),
+    folder: null,
     state: row.state,
     last_message_preview: row.lastMessagePreview,
     last_error: null,
@@ -363,7 +364,16 @@ export class SessionsService {
     else this.failures.set(id, message);
   }
 
-  /** The Session with its last error and the Sessions it spawned or was spawned by. */
+  /** Where the Session's agent works; null for a kind with no folder, or one whose Repo is gone. */
+  private folderOf(row: SessionRow): string | null {
+    try {
+      return this.kinds.get(row.kind)?.workingDir(row) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The Session with its folder, its last error and the Sessions it spawned or was spawned by. */
   view(
     row: SessionRow,
     pullRequests: OpenedPullRequest[] = this.pullRequestsFor(row.id),
@@ -372,6 +382,7 @@ export class SessionsService {
   ): Session {
     return {
       ...toSession(row, pullRequests, queued),
+      folder: this.folderOf(row),
       last_error: this.failures.get(row.id) ?? null,
       ...links,
     };

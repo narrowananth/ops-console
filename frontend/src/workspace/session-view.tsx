@@ -12,7 +12,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { z } from 'zod';
 import { SubagentRow } from '../agents/subagent-row';
 import { Timeline, type TimelineHandle } from '../agents/timeline';
-import { FindActive } from '../agents/timeline-context';
+import { FindActive, WorkFolder } from '../agents/timeline-context';
 import { outputsByMessage } from '../agents/transcript';
 import { BROWSE_PARAM, setActiveBrowserPanel } from '../app/web-links';
 import { BrowserLinksProvider } from '../browser/browser-links';
@@ -877,40 +877,42 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                       </Empty>
                     ) : (
                       <FindActive.Provider value={finding}>
-                        <Timeline
-                          messages={messages.data}
-                          scroller={latest.scroller}
-                          sessionId={id}
-                          files={outputs}
-                          readOnly={!scopes.holds(Scope.Sessions)}
-                          editableId={session.supports.edit && !busy ? (lastAsked ?? null) : null}
-                          onEdit={startEdit}
-                          onDelete={deleteFrom}
-                          onFork={forkable ? forkFrom : undefined}
-                          onRewind={session.supports.edit && !busy ? startRewind : undefined}
-                          runShell={runShell}
-                          onHandle={setTimeline}
-                          renderMessage={(message, placement) =>
-                            message.id === lastAsked && editOpen && session.supports.edit ? (
-                              <EditPrompt
-                                key={message.id}
-                                placement={placement}
-                                session={session}
-                                repos={repos.data?.data ?? []}
-                                commands={commands}
-                                message={message}
-                                busy={busy}
-                                onRerun={editLast}
-                              />
-                            ) : null
-                          }
-                          footer={
-                            // The Session keeps the latest run's subagents, so the row ends the last agent turn.
-                            messages.data.at(-1)?.role === 'agent' && (
-                              <SubagentRow subagents={session.subagents} branch={session.branch} />
-                            )
-                          }
-                        />
+                        <WorkFolder.Provider value={session.folder}>
+                          <Timeline
+                            messages={messages.data}
+                            scroller={latest.scroller}
+                            sessionId={id}
+                            files={outputs}
+                            readOnly={!scopes.holds(Scope.Sessions)}
+                            editableId={session.supports.edit && !busy ? (lastAsked ?? null) : null}
+                            onEdit={startEdit}
+                            onDelete={deleteFrom}
+                            onFork={forkable ? forkFrom : undefined}
+                            onRewind={session.supports.edit && !busy ? startRewind : undefined}
+                            runShell={runShell}
+                            onHandle={setTimeline}
+                            renderMessage={(message, placement) =>
+                              message.id === lastAsked && editOpen && session.supports.edit ? (
+                                <EditPrompt
+                                  key={message.id}
+                                  placement={placement}
+                                  session={session}
+                                  repos={repos.data?.data ?? []}
+                                  commands={commands}
+                                  message={message}
+                                  busy={busy}
+                                  onRerun={editLast}
+                                />
+                              ) : null
+                            }
+                            footer={
+                              // The Session keeps the latest run's subagents, so the row ends the last agent turn.
+                              messages.data.at(-1)?.role === 'agent' && (
+                                <SubagentRow subagents={session.subagents} branch={session.branch} />
+                              )
+                            }
+                          />
+                        </WorkFolder.Provider>
                       </FindActive.Provider>
                     )}
                   </div>
