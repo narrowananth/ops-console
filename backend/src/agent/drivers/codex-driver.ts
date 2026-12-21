@@ -37,13 +37,14 @@ import { ConsoleToolsBridges } from '../console-tools-bridges';
 import { codexGoalSchema, goalFromCodex, goalOf, goalRow } from '../goals';
 import { HandoffSettings } from '../handoff-settings';
 import { LocalToolsNote } from '../local-tools-note';
+import { McpApps } from '../mcp-apps';
 import { OutputFiles } from '../output-files';
 import { mergeLines, type UsageLine } from '../pricing';
 import { systemAppend } from '../prompts';
 import { ReachableConnections } from '../reachable-connections';
 import { type McpSources, runMcpServers } from '../run-mcp-servers';
 import { RunStepsLog } from '../run-steps';
-import { type GoalControl, isOperatorChat, type Run } from '../runs';
+import { type GoalControl, isOperatorChat, type Run, RunRegistry } from '../runs';
 import { SessionKinds } from '../session-kinds';
 import { type SessionRow, SessionsService } from '../sessions.service';
 import { SETUP_INSTRUCTIONS } from '../setup-tools';
@@ -60,6 +61,7 @@ import { CodexAppServer, CodexRpcError, codexHome, EPHEMERAL_AUTH, openSession }
 import {
   type CodexItem,
   changedFiles,
+  codexAppResourceUri,
   commandText,
   itemOf,
   itemParts,
@@ -69,6 +71,7 @@ import {
   threadReadSchema,
 } from './codex-items';
 import { CATALOG_WAIT_MS, type CodexModel, CodexModels, nearestEffort, readCatalog, within } from './codex-models';
+import { codexAppHost } from './codex-mcp-apps';
 import { ConsoleTools, type RunConsoleTools } from './console-tools';
 import { OperatorWaits } from './operator-waits';
 import { RunHost } from './run-host';
@@ -78,6 +81,10 @@ const CONSOLE_TOOL_TIMEOUT_SEC = 60 * 60;
 
 /** After Stop, how long the turn has to end before the app-server is closed. */
 const INTERRUPT_WAIT_MS = 3_000;
+/** How long a run waits for an MCP App's page before it shows the call as a plain step. */
+const APP_CAPTURE_TIMEOUT_MS = 20_000;
+const asObject = (value: unknown): Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 /** Codex starts the next turn toward an active goal just after the last one completes (t3code's grace). */
 const GOAL_CONTINUATION_MS = 5_000;
 /** How long a goal or compact command waits for the turn Codex starts for it. */
@@ -257,6 +264,8 @@ export class CodexDriver implements AgentDriver {
     @Inject(ConsoleToolsBridges) private readonly bridges: ConsoleToolsBridges,
     @Inject(AGENT_CONFIG) private readonly config: AgentConfig,
     @Inject(HandoffSettings) private readonly handoff: HandoffSettings,
+    @Inject(McpApps) private readonly mcpApps: McpApps,
+    @Inject(RunRegistry) private readonly runs: RunRegistry,
   ) {}
 
   models(): AgentModel[] {
@@ -529,6 +538,7 @@ export class CodexDriver implements AgentDriver {
     run.abort.signal.addEventListener('abort', stop, { once: true });
     run.lastMessageAt = Date.now();
     const unwatch = this.host.watchSilence(run);
+    let detachApps = () => {};
     try {
       // No sign-in: the relay or CLIProxy holds it.
       await openSession(server, null);
@@ -547,6 +557,8 @@ export class CodexDriver implements AgentDriver {
       threadId = await this.thread(run, server, session, model.id, outputFolder, consoleTools);
       const effort = nearestEffort(session.effort, model.efforts);
       const thread = threadId;
+      // MCP Apps reach their servers through this app-server while the run lasts.
+      detachApps = this.mcpApps.attach(run.sessionId, codexAppHost(server, thread));
       // `/goal` pauses, clears or reads the goal through this app-server while the turn runs.
       run.goalControl = (op) => this.controlGoal(server, thread, run.sessionId, op);
       const command = run.nativeCommand;
@@ -618,6 +630,7 @@ export class CodexDriver implements AgentDriver {
       if (run.silent) return 'upstream_failed';
       throw error;
     } finally {
+      detachApps();
       run.steerInto = null;
       run.goalControl = null;
       if (endTimer) clearTimeout(endTimer);
@@ -968,6 +981,7 @@ export class CodexDriver implements AgentDriver {
           if (connection) this.connections.failed(connection.id);
         }
         this.close(run, item.id, failed ? (item.error?.message ?? item.status) : 'ok');
+        if (!failed) void this.captureApp(run, item);
         return;
       }
       // The completed plan item is the whole plan; its deltas are not drawn.
@@ -978,6 +992,28 @@ export class CodexDriver implements AgentDriver {
       case 'userMessage':
         return;
     }
+  }
+
+  /** The MCP App of a finished call whose tool declares a `ui://` page, drawn after the call's step. */
+  private async captureApp(run: Run, item: Extract<CodexItem, { type: 'mcpToolCall' }>): Promise<void> {
+    const resourceUri = codexAppResourceUri(item);
+    if (resourceUri === undefined || item.result === undefined || item.result === null) return;
+    const part = await Promise.race([
+      this.mcpApps.capture(
+        run.sessionId,
+        {
+          callId: item.id,
+          server: item.server,
+          tool: item.tool,
+          input: asObject(item.arguments),
+          result: item.result,
+        },
+        resourceUri,
+      ),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), APP_CAPTURE_TIMEOUT_MS).unref()),
+    ]);
+    if (part === null || this.runs.get(run.sessionId) !== run) return;
+    this.addPart(run, part);
   }
 
   private openCommand(run: Run, state: Attempt, id: string, command: string, cwd: string): void {

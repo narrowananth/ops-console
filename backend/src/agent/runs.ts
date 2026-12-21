@@ -92,6 +92,8 @@ export type Run = {
   joinedRepo: boolean;
   /** The tool-use ids of the `spawn_sessions` calls the tool has not run yet, oldest first. */
   spawnCallIds: string[];
+  /** The tool-use ids of the `html_render` calls the tool has not run yet, oldest first. */
+  renderCallIds: string[];
   /** Set when Send now or a restart Steer stopped the run: the oldest Queued message goes out as the run ends. */
   sendQueuedAfter: boolean;
   /**

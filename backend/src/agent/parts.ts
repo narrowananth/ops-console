@@ -1,8 +1,9 @@
-import type { Cell, Message, Part } from '@ops-console/shared';
+import { type Cell, type Message, type Part, withoutMcpAppNotes } from '@ops-console/shared';
 import { z } from 'zod';
 import { mcpTool } from '../action-log/classify';
 import { redact } from '../action-log/redact';
 import { isGoalAcknowledgement } from './goals';
+import { HTML_RENDER_TOOL_NAME } from './html-render-tool';
 import { SPAWN_SESSIONS_TOOL, spawnSessionsInputSchema } from './pull-request-tool';
 import { skillNameOf } from './skill-plugin';
 
@@ -166,6 +167,10 @@ function toolParts(name: string, input: Record<string, unknown>, label?: ServerL
       }));
     }
   }
+  if (name === HTML_RENDER_TOOL_NAME) {
+    const title = typeof input.title === 'string' && input.title.trim() ? input.title.trim() : 'HTML';
+    return [{ kind: 'html_render', call_id: id, title }];
+  }
   if (name === SPAWN_SESSIONS_TOOL) {
     const parsed = spawnSessionsInputSchema.safeParse(input);
     if (parsed.success) return [{ kind: 'spawn', call_id: id, entries: parsed.data.sessions }];
@@ -179,7 +184,8 @@ function toolParts(name: string, input: Record<string, unknown>, label?: ServerL
         : edits.flatMap((edit) => [...lines(edit.old_string, '-'), ...lines(edit.new_string, '+')]);
     return [{ kind: 'diff', file, lines: diff }];
   }
-  return [{ kind: 'step', text: stepText(name, input, label) }];
+  // An MCP tool's step keeps its call id: an MCP App captured under the call is drawn after it.
+  return [{ kind: 'step', text: stepText(name, input, label), ...(mcpTool(name) && id ? { call_id: id } : {}) }];
 }
 
 /** Parts for one assistant content block: text, tool calls, file edits, code blocks and questions. */
@@ -215,7 +221,8 @@ function operatorText(entry: z.infer<typeof entrySchema>): string | null {
   if (entry.is_meta || entry.isCompactSummary) return null;
   const text = entryText(entry);
   if (!text.trim() || /^\s*<(command-|local-command-)/.test(text) || NOTIFICATION.test(text)) return null;
-  return text;
+  // The notes MCP Apps left for the agent went before the operator's words; the page shows the words.
+  return withoutMcpAppNotes(text);
 }
 
 /**

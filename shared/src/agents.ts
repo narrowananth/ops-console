@@ -391,8 +391,12 @@ export type Cell = z.infer<typeof cellSchema>;
 
 export const partSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('text'), text: z.string() }),
-  /** `tip`: what the step's hover says, such as how much a handoff carried. */
-  z.object({ kind: z.literal('step'), text: z.string(), tip: z.string().optional() }),
+  /** `tip`: what the step's hover says, such as how much a handoff carried. `call_id`: an MCP tool call's id. */
+  z.object({ kind: z.literal('step'), text: z.string(), tip: z.string().optional(), call_id: z.string().optional() }),
+  /** A page the agent published with `html_render`; the Session page draws it above the reply. */
+  z.object({ kind: z.literal('html_render'), call_id: z.string(), title: z.string() }),
+  /** An MCP App under the tool call `call_id` (`GET /sessions/:id/mcp-apps`). */
+  z.object({ kind: z.literal('mcp_app'), call_id: z.string(), server: z.string(), tool: z.string() }),
   /** The operator's message steered into the turn while it ran. */
   z.object({ kind: z.literal('steer'), text: z.string() }),
   z.object({

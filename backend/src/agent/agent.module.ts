@@ -19,6 +19,7 @@ import { TextGenerationService } from '../text-generation/text-generation.servic
 import { TriggersService } from '../triggers/triggers.service';
 import { AccountUsage } from './account-usage';
 import { AGENT_CONFIG, type AgentConfig } from './agent-config';
+import { AgentPagesController } from './agent-pages.controller';
 import { Attachments } from './attachments';
 import { ConnectionLookup } from './connection-lookup';
 import { ConsoleToolsBridgeController, ConsoleToolsBridges } from './console-tools-bridges';
@@ -32,7 +33,9 @@ import { HarnessModels } from './drivers/harness-models';
 import { OperatorWaits } from './drivers/operator-waits';
 import { RunHost } from './drivers/run-host';
 import { HandoffSettings } from './handoff-settings';
+import { HtmlRenders } from './html-renders';
 import { LocalToolsNote } from './local-tools-note';
+import { McpApps } from './mcp-apps';
 import { MessageInterceptors } from './message-interceptors';
 import { OutputFiles } from './output-files';
 import { ReachableConnections } from './reachable-connections';
@@ -85,6 +88,7 @@ export class AgentModule {
         ConsoleToolsBridgeController,
         TextGenerationController,
         SessionGroupsController,
+        AgentPagesController,
       ],
       providers: [
         { provide: AGENT_CONFIG, useValue: config },
@@ -122,6 +126,8 @@ export class AgentModule {
         RunFailures,
         RunAnalytics,
         ResumeAtReset,
+        HtmlRenders,
+        McpApps,
         ConsoleTools,
         ConsoleToolsBridges,
         RunHost,

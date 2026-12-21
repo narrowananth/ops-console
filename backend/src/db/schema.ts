@@ -1276,3 +1276,52 @@ export const repoTextGeneration = sqliteTable(
     ),
   ],
 );
+
+/** A page the agent published with `html_render`; its HTML is a file in the data folder's `html-renders/<session>/`. */
+export const htmlRenders = sqliteTable(
+  'html_renders',
+  {
+    /** The `html_render` call's id. */
+    callId: text('call_id').primaryKey().notNull(),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'cascade' }),
+    title: text().notNull(),
+    /** The height the agent gave, clamped to 80 to 2000. */
+    height: integer().notNull(),
+    /** JSON `[width, height][]` the daemon measured in Chrome; `[]` when it could not. */
+    heights: text().notNull().default('[]'),
+    createdAt: text('created_at').notNull().default(nowIso),
+  },
+  (table) => [index('html_renders_session_idx').on(table.sessionId)],
+);
+
+/** An MCP App captured under a tool call: its `ui://` page is a file in the data folder's `mcp-apps/<session>/`. */
+export const mcpApps = sqliteTable(
+  'mcp_apps',
+  {
+    /** The tool call's id. */
+    callId: text('call_id').primaryKey().notNull(),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'cascade' }),
+    server: text().notNull(),
+    tool: text().notNull(),
+    resourceUri: text('resource_uri').notNull(),
+    /** JSON of the resource's `ui.csp`, its well-formed origins only; null when it declares none. */
+    csp: text(),
+    /** JSON array of the device features the frame may ask for. */
+    permissions: text().notNull().default('[]'),
+    prefersBorder: bool('prefers_border'),
+    /** JSON of the call's arguments and of its result, which the app gets once it starts. */
+    toolInput: text('tool_input').notNull().default('{}'),
+    toolResult: text('tool_result'),
+    /** What the app last told the agent (`ui/update-model-context`); null when it said nothing or cleared it. */
+    modelContext: text('model_context'),
+    modelContextAt: text('model_context_at'),
+    /** The `model_context` the agent last got with a prompt, so it gets each note once. */
+    deliveredContext: text('delivered_context'),
+    createdAt: text('created_at').notNull().default(nowIso),
+  },
+  (table) => [index('mcp_apps_session_idx').on(table.sessionId)],
+);

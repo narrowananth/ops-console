@@ -659,6 +659,13 @@
       "when": 1797921100000,
       "tag": "0093_repo_project_file",
       "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "6",
+      "when": 1797921200000,
+      "tag": "0094_html_renders_and_mcp_apps",
+      "breakpoints": true
     }
   ]
 }

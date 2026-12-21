@@ -81,6 +81,7 @@ import {
   withoutHandoff,
 } from './handoff';
 import { HandoffSettings } from './handoff-settings';
+import { McpApps, withMcpApps } from './mcp-apps';
 import { type Intercepted, MessageInterceptors } from './message-interceptors';
 import type { NewRelicQuery } from './new-relic-tool';
 import { toMessages } from './parts';
@@ -339,6 +340,7 @@ export class AgentRuntime implements OnModuleDestroy {
     @Inject(TurnCheckpoints) private readonly checkpoints: TurnCheckpoints,
     @Inject(RunHost) host: RunHost,
     @Inject(RestartContinuation) private readonly continuation: RestartContinuation,
+    @Inject(McpApps) private readonly mcpApps: McpApps,
   ) {
     recovery.register('agent sessions and approvals', () => this.recover());
     host.use({ output: (run, index) => this.output(run, index), watchSilence: (run) => this.watchSilence(run) });
@@ -973,6 +975,7 @@ export class AgentRuntime implements OnModuleDestroy {
       startSteers: [],
       joinedRepo: false,
       spawnCallIds: [],
+      renderCallIds: [],
       subagents: new Map((options.carry ?? []).map((one) => [one.id, one])),
       taskOfToolUse: new Map(),
       messageUsage: new Map(),
@@ -1177,7 +1180,11 @@ export class AgentRuntime implements OnModuleDestroy {
       // A run still starting has a turn to come: the steer waits for it.
       if (run.startSteers === null) return BETWEEN_NOTE;
       run.startSteers.push(text);
-    } else if (!(await run.steerInto(text))) return REFUSED_NOTE;
+    } else {
+      const notes = this.mcpApps.pendingNotes(session.id);
+      if (!(await run.steerInto(notes === null ? text : `${notes.text}\n\n${text}`))) return REFUSED_NOTE;
+      notes?.delivered();
+    }
     run.parts.push({ kind: 'steer', text });
     this.output(run, run.parts.length - 1);
     return null;
@@ -1419,7 +1426,8 @@ export class AgentRuntime implements OnModuleDestroy {
         },
       ];
     }
-    return messages;
+    // An MCP App captured under a tool call is drawn after the call's step.
+    return withMcpApps(messages, this.mcpApps.byCall(sessionId));
   }
 
   /**
@@ -1536,8 +1544,11 @@ export class AgentRuntime implements OnModuleDestroy {
       let account = this.accounts.get(run.accountId);
       // The accounts this run went on, so a limit moves it to one it has not tried (Behavior 26).
       const tried = new Set<string>();
-      let prompt =
-        run.movedFrom === null ? text : await this.moveIn(run, run.movedFrom, run.fromHarness ?? run.harness, text);
+      // What the Session's MCP Apps told the agent since its last message goes before the prompt.
+      let prompt = this.mcpApps.withNotes(
+        run.sessionId,
+        run.movedFrom === null ? text : await this.moveIn(run, run.movedFrom, run.fromHarness ?? run.harness, text),
+      );
       let relayFellBack = false;
       for (;;) {
         tried.add(account.id);

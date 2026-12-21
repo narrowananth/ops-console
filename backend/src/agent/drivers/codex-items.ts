@@ -1,5 +1,6 @@
-import type { Message, Part } from '@ops-console/shared';
+import { HTML_RENDER_TOOL, type Message, type Part, withoutMcpAppNotes } from '@ops-console/shared';
 import { z } from 'zod';
+import { CONSOLE_TOOLS_SERVER } from '../console-tools-bridge';
 import { blockParts, type ServerLabel, stepText } from '../parts';
 
 /**
@@ -35,6 +36,11 @@ const mcpCallSchema = z.object({
   arguments: z.unknown(),
   status: z.string(),
   error: z.object({ message: z.string() }).nullable(),
+  /** The call's result, which an MCP App under the call gets. */
+  result: z.unknown().optional(),
+  /** The `ui://` page the tool declares (MCP Apps); `mcpAppResourceUri` is the older field. */
+  mcpAppUi: z.object({ resourceUri: z.string() }).nullable().optional(),
+  mcpAppResourceUri: z.string().nullable().optional(),
 });
 const reasoningSchema = z.object({ type: z.literal('reasoning'), id: z.string(), summary: z.array(z.string()) });
 /** The plan Codex proposed in plan mode; the completed item is the whole plan. */
@@ -104,8 +110,13 @@ export function itemParts(item: CodexItem, label?: ServerLabel | null): Part[] {
       return [{ kind: 'step', text: commandText(item.command) }];
     case 'fileChange':
       return item.changes.map((change) => ({ kind: 'diff', file: change.path, lines: diffLines(change) }));
-    case 'mcpToolCall':
-      return [{ kind: 'step', text: mcpCallText(item.server, item.tool, item.arguments, label) }];
+    case 'mcpToolCall': {
+      if (item.server === CONSOLE_TOOLS_SERVER && item.tool === HTML_RENDER_TOOL) {
+        const title = z.object({ title: z.string().trim().min(1) }).safeParse(item.arguments).data?.title ?? 'HTML';
+        return item.error === null ? [{ kind: 'html_render', call_id: item.id, title }] : [];
+      }
+      return [{ kind: 'step', text: mcpCallText(item.server, item.tool, item.arguments, label), call_id: item.id }];
+    }
     case 'reasoning': {
       const title = reasoningTitle(item.summary);
       return title === null ? [] : [{ kind: 'step', text: title }];
@@ -127,8 +138,9 @@ const turnSchema = z.object({
 /** `thread/read`'s answer, with the thread's turns. */
 export const threadReadSchema = z.object({ thread: z.object({ id: z.string(), turns: z.array(turnSchema) }) });
 
+/** The operator's words, without the MCP App notes the console put before them. */
 const userText = (item: Extract<CodexItem, { type: 'userMessage' }>) =>
-  item.content.flatMap((one) => one.text ?? []).join('\n');
+  withoutMcpAppNotes(item.content.flatMap((one) => one.text ?? []).join('\n'));
 
 /**
  * A thread's turns as the Session page shows them: the operator's prompt, then one agent message per turn, with each
@@ -172,4 +184,10 @@ export function threadMessages(
     };
     return parts.length > 0 ? [...prompts, reply] : prompts;
   });
+}
+
+/** The `ui://` page of a finished MCP tool call, when its tool declares one. */
+export function codexAppResourceUri(item: Extract<CodexItem, { type: 'mcpToolCall' }>): string | undefined {
+  const uri = item.mcpAppUi?.resourceUri ?? item.mcpAppResourceUri ?? undefined;
+  return typeof uri === 'string' && uri.startsWith('ui://') ? uri : undefined;
 }

@@ -30,6 +30,7 @@ import {
   HealthStatus,
   InteractionMode,
   type LogSource,
+  mcpAppToolResourceUri,
   type Part,
   parseCliArgs,
   RunPurpose,
@@ -58,6 +59,7 @@ import { ConnectionLookup } from '../connection-lookup';
 import { goalOf, goalRow, isGoalAcknowledgement, nextClaudeGoal } from '../goals';
 import { HandoffSettings } from '../handoff-settings';
 import { LocalToolsNote } from '../local-tools-note';
+import { McpApps } from '../mcp-apps';
 import { mcpScope } from '../mcp-scope';
 import { OutputFiles } from '../output-files';
 import { blockParts, contentSchema, EDIT_TOOLS, questionInputSchema, stepText } from '../parts';
@@ -86,6 +88,7 @@ import { CONSOLE_SUBAGENTS } from '../subagents';
 import { CLASSED_SERVERS, callSummary, isClassedTool, toolNote } from '../tool-classes';
 import { Transcripts } from '../transcripts';
 import { type AgentDriver, type AttemptResult, modelsOf, SUPPORTS } from './agent-driver';
+import { appQueryOf, type ClaudeAppQuery, claudeAppCall, claudeAppHost, claudeSupportsMcpApps, callToolResult } from './claude-mcp-apps';
 import { ConsoleTools } from './console-tools';
 import { OperatorWaits } from './operator-waits';
 import { RunHost } from './run-host';
@@ -186,6 +189,9 @@ function mayTouchGoal(message: SDKMessage): boolean {
   );
 }
 
+/** How long a run waits for an MCP App's page before it shows the call as a plain step. */
+const APP_CAPTURE_TIMEOUT_MS = 20_000;
+
 @Injectable()
 export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
   readonly agent = Agent.Claude;
@@ -193,6 +199,8 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
   private readonly logger = new Logger('agent');
   /** What each Session's transcript held at its run's last main-agent request, kept to the run's end. */
   private readonly context = new Map<string, number>();
+  /** Each run's query, once its Claude Code process said it serves MCP Apps. */
+  private readonly appQueries = new WeakMap<Run, ClaudeAppQuery>();
   private closing = false;
 
   constructor(
@@ -218,6 +226,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     @Inject(RunHost) private readonly host: RunHost,
     @Inject(OperatorWaits) private readonly waits: OperatorWaits,
     @Inject(HandoffSettings) private readonly handoff: HandoffSettings,
+    @Inject(McpApps) private readonly mcpApps: McpApps,
     @Optional() @Inject(SIGN_IN_CHECKS) private readonly signInChecks?: SignInChecks,
   ) {}
 
@@ -482,11 +491,21 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     // Claude Code reports its background tasks per process and sends nothing at start: a new process has none yet.
     run.background = 0;
     const unwatch = this.host.watchSilence(run);
+    let detachApps = () => {};
     try {
-      for await (const message of spare ? spare.query(input) : this.config.sdk.query(input, options)) {
+      const query = spare ? spare.query(input) : this.config.sdk.query(input, options);
+      for await (const message of query) {
         run.lastMessageAt = Date.now();
         input.see(message);
-        if (message.type === 'system' && message.subtype === 'init') initAt ??= performance.now();
+        if (message.type === 'system' && message.subtype === 'init') {
+          initAt ??= performance.now();
+          // MCP Apps reach their servers through this process while the run lasts.
+          const appQuery = appQueryOf(query);
+          if (appQuery !== null && claudeSupportsMcpApps(message.capabilities) && !this.appQueries.has(run)) {
+            this.appQueries.set(run, appQuery);
+            detachApps = this.mcpApps.attach(run.sessionId, claudeAppHost(appQuery));
+          }
+        }
         if (firstTokenAt === null && (message.type === 'stream_event' || message.type === 'assistant')) {
           firstTokenAt = performance.now();
           const ms = (from: number, to: number | null) => (to === null ? 'n/a' : `${Math.round(to - from)} ms`);
@@ -553,6 +572,8 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       if (!rejected && !signInFailed && !run.stopped) throw error;
     } finally {
       unwatch();
+      detachApps();
+      this.appQueries.delete(run);
       // A reply that needed no tool never waited for the code update: the run still ends after it.
       await run.fetching;
       // Through the Console relay the run counts for the account that served most of its requests.
@@ -1051,7 +1072,10 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       if (input.hook_event_name !== 'PostToolUse' && input.hook_event_name !== 'PostToolUseFailure') return {};
       // The call's end is word from Claude Code: the silence watchdog counts from it, not from the call's start.
       run.lastMessageAt = Date.now();
-      if (input.hook_event_name === 'PostToolUse') this.steps.finish(input.tool_use_id, { ok: true });
+      if (input.hook_event_name === 'PostToolUse') {
+        this.steps.finish(input.tool_use_id, { ok: true });
+        void this.captureApp(run, input.tool_use_id, input.tool_name, input.tool_input, input.tool_response);
+      }
       else this.steps.finish(input.tool_use_id, { ok: false, error: input.error });
       // A failed call to a Connection's server checks it again, so a bad credential shows in the Sessions that use it.
       if (input.hook_event_name === 'PostToolUseFailure') {
@@ -1065,6 +1089,35 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       else this.actionLog.finish(row, ActionOutcome.Failed, redact(input.error).slice(0, 500));
       return {};
     };
+  }
+
+  /**
+   * The MCP App of a finished MCP tool call, when its tool names a `ui://` page: the page is read through the run's
+   * process and the app drawn after the call. A capture that fails or takes too long leaves the plain step.
+   */
+  private async captureApp(run: Run, callId: string, toolName: string, toolInput: unknown, response: unknown): Promise<void> {
+    const query = this.appQueries.get(run);
+    if (query === undefined) return;
+    try {
+      const work = (async () => {
+        const call = await claudeAppCall(query, toolName);
+        if (call === null) return null;
+        return this.mcpApps.capture(
+          run.sessionId,
+          { callId, server: call.server, tool: call.tool, input: asRecord(toolInput), result: callToolResult(response) },
+          mcpAppToolResourceUri(call.definition._meta),
+        );
+      })();
+      const part = await Promise.race([
+        work,
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), APP_CAPTURE_TIMEOUT_MS).unref()),
+      ]);
+      if (part === null || this.runs.get(run.sessionId) !== run) return;
+      run.parts.push(part);
+      this.host.output(run, run.parts.length - 1);
+    } catch (error) {
+      this.logger.warn(`could not capture an MCP App: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   /**
