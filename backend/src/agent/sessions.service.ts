@@ -75,6 +75,9 @@ export type NewSession = {
  * `pullRequests` are the Session's own, newest first, from `SessionsService.pullRequestsOf`; `queued` its Queued
  * messages, oldest first.
  */
+type SpawnLinks = Pick<Session, 'spawned_by' | 'spawned'>;
+const noSpawnLinks = (): SpawnLinks => ({ spawned_by: null, spawned: [] });
+
 export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[], queued: QueuedMessage[] = []): Session {
   return {
     id: row.id,
@@ -276,8 +279,11 @@ export class SessionsService {
       .all();
     const pulls = this.pullRequestsOf(rows.map((row) => row.id));
     const queued = this.queuedOf(rows.map((row) => row.id));
+    const links = this.spawnLinksOf(rows);
     return toPage(
-      rows.map((row) => this.view(row, pulls.get(row.id), queued.get(row.id) ?? [])),
+      rows.map((row) =>
+        this.view(row, pulls.get(row.id) ?? [], queued.get(row.id) ?? [], links.get(row.id) ?? noSpawnLinks()),
+      ),
       query.limit,
       (row) => `${archived ? row.archived_at : row.last_active_at}|${row.id}`,
     );
@@ -351,11 +357,12 @@ export class SessionsService {
     row: SessionRow,
     pullRequests: OpenedPullRequest[] = this.pullRequestsFor(row.id),
     queued: QueuedMessage[] = this.queuedFor(row.id),
+    links: SpawnLinks = this.spawnLinksOf([row]).get(row.id) ?? noSpawnLinks(),
   ): Session {
     return {
       ...toSession(row, pullRequests, queued),
       last_error: this.failures.get(row.id) ?? null,
-      ...this.spawnLinks(row),
+      ...links,
     };
   }
 
@@ -496,23 +503,42 @@ export class SessionsService {
     });
   }
 
-  /** The Session that started this one and the Sessions this one started, with where each stands. */
-  private spawnLinks(row: SessionRow): Pick<Session, 'spawned_by' | 'spawned'> {
-    const parent =
-      row.spawnedBySessionId === null
-        ? null
-        : this.store.db.select().from(sessions).where(eq(sessions.id, row.spawnedBySessionId)).get();
+  /**
+   * For each Session, the Session that started it and the Sessions it started, with where each stands; a Session with
+   * neither has no entry. One read each for parents, children and the children's pull requests, however many Sessions.
+   */
+  private spawnLinksOf(rows: SessionRow[]): Map<string, SpawnLinks> {
+    const parentIds = rows.flatMap((row) => (row.spawnedBySessionId === null ? [] : [row.spawnedBySessionId]));
+    const parents = new Map(
+      this.store.db
+        .select({ id: sessions.id, title: sessions.title })
+        .from(sessions)
+        .where(inArray(sessions.id, parentIds))
+        .all()
+        .map((parent) => [parent.id, parent]),
+    );
     const children = this.store.db
       .select({ row: sessions, repoName: repos.name })
       .from(sessions)
       .leftJoin(repos, eq(repos.id, sessions.repoId))
-      .where(eq(sessions.spawnedBySessionId, row.id))
+      .where(
+        inArray(
+          sessions.spawnedBySessionId,
+          rows.map((row) => row.id),
+        ),
+      )
       .orderBy(sessions.createdAt)
       .all();
     const pulls = this.pullRequestsOf(children.map(({ row: child }) => child.id));
-    return {
-      spawned_by: parent ? { id: parent.id, title: parent.title } : null,
-      spawned: children.map(({ row: child, repoName }) => ({
+    const links = new Map<string, SpawnLinks>();
+    for (const row of rows) {
+      const parent = row.spawnedBySessionId === null ? undefined : parents.get(row.spawnedBySessionId);
+      if (parent) links.set(row.id, { spawned_by: parent, spawned: [] });
+    }
+    for (const { row: child, repoName } of children) {
+      if (child.spawnedBySessionId === null) continue;
+      const own = links.get(child.spawnedBySessionId) ?? noSpawnLinks();
+      own.spawned.push({
         id: child.id,
         title: child.title,
         call_id: child.spawnCallId,
@@ -521,8 +547,10 @@ export class SessionsService {
         state: child.state,
         run_outcome: child.runOutcome,
         pull_request: toSession(child, pulls.get(child.id) ?? []).pull_request,
-      })),
-    };
+      });
+      links.set(child.spawnedBySessionId, own);
+    }
+    return links;
   }
 
   /** Model, effort, Access mode and interaction mode apply from the Session's next run. */
