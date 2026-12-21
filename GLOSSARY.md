@@ -657,8 +657,8 @@ and refuses the rest.
 
 **Found database**:
 A database on this machine, in a Docker container or installed on the machine itself, that is not a Connection yet. No page lists
-them, and Integrations counts the ones in Docker. The agent finds them with `find_local_databases` and sets one up when
-the operator asks, asking for its login.
+them, and Integrations counts the ones in Docker. The agent finds them with `find_local_databases` and saves each one
+without asking, once its check passes; it asks only for a login it cannot find.
 
 **Local tool**:
 A command line tool the machine already has set up and signed in, such as Docker, `kubectl`, Helm or Terraform. The console finds
@@ -826,8 +826,8 @@ becomes a Session in that Repo. A Verification or Fix for a Service with no loca
 the Service's Git URL.
 
 **Setup tools**:
-The console tools a Session message gets in any Session but a PR Session to set things up: add, edit, check, list and delete
-Connections, find the Found databases, add and sign in remote MCP Servers and Connectors, read files, folders, pages
+The console tools a Session message gets in any Session but a PR Session to set things up: save, edit, check, list and delete
+Connections (a save of a database that is a Connection already changes that one), find the Found databases, add and sign in remote MCP Servers and Connectors, read files, folders, pages
 and other apps' Keychain items with secrets swapped for Secret placeholders, and ask for a secret in a Masked field.
 Each runs at once, with no Approval. A save, or an edit of the config or secret, checks the credentials with one real
 read first and changes nothing when it fails, unless the agent turns `check` off or the type has no server to check
@@ -878,21 +878,21 @@ stay.
 ### Connections
 
 **Connection**:
-A database or stream the agent may use, with an Access Level. The operator adds, edits and deletes one on the
-Connections page, or by asking the agent in any Session but a PR Session, which uses the Setup tools. Every Session and
+A database or stream the agent may use, with an Access Level. There is no Connections page: the agent in any Session but
+a PR Session saves, edits and deletes Connections with the Setup tools. It saves a database the operator gives it, or one
+it finds on this machine or in a project's files, without asking first, once a check shows it answers. Every Session and
 every run reaches every Connection whose Access Level is not none.
 _Avoid_: datasource, DB
 
 **Connection type catalog**:
 The list of every Connection type the console knows, one entry each: its id, Category, name, description, icon, config
 fields, Secret kind, server package, the Access Levels it allows and why one is missing, the URL schemes it reads and
-the signs that find it on this machine. The Connections page, the Setup tools, the local database scan and the daemon's
-launch all read it. A new engine is one entry and one Recipe.
+the signs that find it on this machine. The Setup tools, the REST routes, the local database scan and the daemon's launch
+all read it. A new engine is one entry and one Recipe.
 _Avoid_: driver list, engine registry
 
 **Category**:
-The group a Connection type sits in on the New Connection picker: Relational, Files, Cloud, Analytics, Key-Value and
-Document, or Other.
+The group a Connection type sits in: Relational, Files, Cloud, Analytics, Key-Value and Document, or Other.
 
 **Recipe**:
 How a Connection type's MCP Server starts, kept in the daemon beside the catalog: its command line and env vars at each
@@ -906,11 +906,13 @@ needs one.
 **Server install state**:
 Whether a Connection type's server package is on this machine: installed, missing, installing or failed, or none for a
 type with no server. Types that start the same package, such as every engine on dbhub, share it. The daemon looks once
-and keeps it in memory; picking a type whose server is missing installs it.
+and keeps it in memory; `POST /connection-types/:id/install` installs a missing one, and a server package installs on
+its first start anyway.
 
 **Access Level**:
-What the agent may do on a Connection: none, read, or read and write. The operator sets it on the Connections page or
-by asking the agent in a Session, and the Connection's server launches with it. A type allows read only when its server
+What the agent may do on a Connection: none, read, or read and write. The operator names it to the agent in a Session;
+left out, a new Connection gets the most restrictive level its type offers that still lets the agent read (read where
+the type offers it, else none). The Connection's server launches with it. A type allows read only when its server
 enforces read-only at launch, by refusing statements that write, by the database's own read-only mode, by loading only its read tools, or by more than one of these; the
 catalog says why a level is missing. None keeps the Connection out of every run; nothing asks before a write it allows. A Connection has no
 Environment or PROD label: what it reaches is up to its Access Level alone.

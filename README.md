@@ -31,9 +31,9 @@ diagrams: [docs/architecture.md](docs/architecture.md), with the drawings in [do
   Jira, GitHub, GitLab, Bitbucket, Slack, Sentry, Shopify, slashdocs, Google Docs, Sheets, Drive and Gmail, the four log
   sources besides Datadog, Figma, Notion, Shortcut, Render, Terraform, Vercel, Cloudflare, Stripe, Jenkins, AWS, Azure DevOps, Outlook and Teams), each with a real signed-in check. CloudWatch logs has no MCP Server: the daemon reads it with the `aws` CLI, and Sessions reach CloudWatch through the AWS Connector. Connections are the databases the agent may use, each with an Access Level. Scheduled
   health checks say when any of them breaks, and a Session that used a failing Connection says so.
-- **Set up from a Session.** Any Session but a pull request's can add Connections, MCP Servers and Connectors from what you type, or from
-  what it finds in your files, other apps' saved passwords in the OS secret store and the databases running on your
-  machine. Settings › General shows Start at login, Administrator access and, on macOS, Full Disk Access.
+- **Set up from a Session.** There is no Connections page. Any Session but a pull request's saves a database as a
+  Connection without asking once a check reads ok, from what you type or what it finds in your files, other apps' saved
+  passwords in the OS secret store and the databases running on your machine. It adds MCP Servers and Connectors too. Settings › General shows Start at login, Administrator access and, on macOS, Full Disk Access.
 - **Agent runs.** See each run's health, why it was slow or ended, where its time went on a timeline and every call it
   made; Insights add up what runs cost and how they ended, and Failures lists every failed run with a link to its
   Session. A run cut by a passing failure retries after 5 s, 30 s and 2 min, and one a restart cut off carries on while Auto-switch or Smart

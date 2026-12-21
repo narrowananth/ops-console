@@ -204,7 +204,7 @@ describe("every Session's chat gets the Setup tools", () => {
       expect.arrayContaining(['save_connection', 'update_connection', 'delete_connection', 'request_secret']),
     );
     expect(JSON.stringify(ctx.daemon.sdk.calls.at(-1)?.options.systemPrompt)).toContain(
-      "on the console's Connections page or by asking you",
+      'The console has no Connections page: you save every Connection yourself.',
     );
   });
 
@@ -454,11 +454,12 @@ describe('the setup tools read, list and add what the console holds', () => {
     expect(text).not.toContain('mcp-token-1');
   });
 
-  it('refuses to save a second Connection under a name that is taken', async () => {
+  it('refuses to save another database under a name that is taken', async () => {
     const ctx = await start();
     const id = await ctx.session(AccessMode.Full);
     await ctx.http.post('/connections', { ...SAVE, secret: 'pw-123456' });
-    const held = await ctx.call(id, 'save_connection', { ...SAVE, access: 'write', secret: 'x' });
+    const other = { ...SAVE, config: { ...SAVE.config, host: 'db2.example.com' } };
+    const held = await ctx.call(id, 'save_connection', { ...other, access: 'write', secret: 'x' });
     const answer = await held.run();
     expect(answer.isError).toBe(true);
     expect(answer.content[0]?.text).toContain('update_connection');
@@ -719,6 +720,106 @@ describe('the agent creates, changes and deletes Connections', () => {
     expect(empty.isError).toBe(true);
     expect(((await ctx.http.get('/connections')).body.data as { name: string }[]).map((row) => row.name)).toEqual([
       'events',
+    ]);
+  });
+});
+
+describe('the agent saves a database it is given or finds, without asking first', () => {
+  const json = (answer: Answer) => JSON.parse(answer.content[0]?.text ?? 'null');
+  const rows = async (ctx: Awaited<ReturnType<typeof start>>) =>
+    (await ctx.http.get('/connections')).body.data as {
+      name: string;
+      access: string;
+      config: Record<string, unknown>;
+    }[];
+
+  it('is told to save at once with the check on, and to ask only for what it cannot work out', async () => {
+    const ctx = await start();
+    const id = await ctx.session();
+    ctx.daemon.sdk.script({ text: 'ok' });
+    await ctx.http.post(`/sessions/${id}/messages`, { text: 'hi' });
+    await ctx.idle(id);
+    const prompt = JSON.stringify(ctx.daemon.sdk.calls[0]?.options.systemPrompt);
+    expect(prompt).toContain('Save a database as soon as you have it, without asking first');
+    expect(prompt).toContain('a missing password goes through request_secret');
+    expect(prompt).toContain('read where the type offers it, else none');
+    expect(prompt).not.toContain("console's Connections page");
+    expect(prompt).not.toContain('ask which to bring in, then save');
+  });
+
+  it('gives a Connection with no Access Level named the most restrictive one that still reads', async () => {
+    const ctx = await start();
+    const id = await ctx.session(AccessMode.Full);
+    const redis = { name: 'cache', type: 'redis', config: { host: 'cache.example.com', port: 6379, db_index: 0 } };
+    expect(json(await (await ctx.call(id, 'save_connection', { ...SAVE, secret: 'pw-123456' })).run())).toMatchObject({
+      saved: true,
+      check: { status: 'ok' },
+      connection: { name: 'pg-orders', access: 'read' },
+    });
+    // Redis has no read-only server, so the least it offers is none.
+    expect(json(await (await ctx.call(id, 'save_connection', redis)).run())).toMatchObject({
+      saved: true,
+      connection: { name: 'cache', access: 'none' },
+    });
+  });
+
+  it('changes the Connection that already reaches the same database, under its own name, once the check reads ok', async () => {
+    const ctx = await start();
+    const id = await ctx.session(AccessMode.Full);
+    await ctx.http.post('/connections', { ...SAVE, secret: 'old-pw-123' });
+    const [{ id: connectionId } = { id: '' }] = (await ctx.http.get('/connections')).body.data as { id: string }[];
+
+    const found = { ...PG, name: 'orders-from-env', config: { ...PG.config, user: 'app' }, secret: 'env-pw-456' };
+    const answer = json(await (await ctx.call(id, 'save_connection', found)).run());
+    expect(answer).toMatchObject({
+      saved: true,
+      updated: 'pg-orders',
+      check: { status: 'ok' },
+      connection: { name: 'pg-orders', access: 'read', config: { host: 'db.example.com', user: 'app' } },
+    });
+    expect(await rows(ctx)).toHaveLength(1);
+    expect(await ctx.keychain.get(`connection:${connectionId}`)).toBe('env-pw-456');
+    expect(JSON.stringify(answer)).not.toContain('env-pw-456');
+  });
+
+  it('stores nothing when the check of the same database fails, and says why', async () => {
+    const ctx = await start();
+    const id = await ctx.session(AccessMode.Full);
+    await ctx.http.post('/connections', { ...SAVE, secret: 'old-pw-123' });
+    const [{ id: connectionId } = { id: '' }] = (await ctx.http.get('/connections')).body.data as { id: string }[];
+
+    ctx.tester.next = { status: HealthStatus.Auth, latency_ms: null, detail: 'password authentication failed' };
+    const found = { ...PG, name: 'orders-from-env', config: { ...PG.config, user: 'app' }, secret: 'wrong-pw' };
+    const answer = json(await (await ctx.call(id, 'save_connection', found)).run());
+    expect(answer).toMatchObject({
+      saved: false,
+      check: { status: 'auth', detail: 'password authentication failed' },
+      note: 'Nothing was stored: pg-orders keeps its old settings.',
+    });
+    expect((await rows(ctx)).map((row) => [row.name, row.config.user])).toEqual([['pg-orders', 'reader']]);
+    expect(await ctx.keychain.get(`connection:${connectionId}`)).toBe('old-pw-123');
+  });
+
+  it('saves a second database on another host, port or database, and never matches on a database name alone', async () => {
+    const ctx = await start();
+    const id = await ctx.session(AccessMode.Full);
+    await ctx.http.post('/connections', { ...SAVE, secret: 'pw-123456' });
+    const staging = { ...PG, name: 'pg-orders-staging', config: { ...PG.config, port: 5433 }, secret: 'pw-2' };
+    expect(json(await (await ctx.call(id, 'save_connection', staging)).run())).toMatchObject({
+      saved: true,
+      connection: { name: 'pg-orders-staging' },
+    });
+
+    // MongoDB keeps its host in the secret: two clusters can hold a database of the same name.
+    const mongo = { type: 'mongodb', config: { database: 'app' } };
+    await ctx.http.post('/connections', { ...mongo, name: 'mongo-a', secret: 'mongodb://a.example.com/app' });
+    const other = { ...mongo, name: 'mongo-b', secret: 'mongodb://b.example.com/app' };
+    expect(json(await (await ctx.call(id, 'save_connection', other)).run())).toMatchObject({ saved: true });
+    expect((await rows(ctx)).map((row) => row.name).sort()).toEqual([
+      'mongo-a',
+      'mongo-b',
+      'pg-orders',
+      'pg-orders-staging',
     ]);
   });
 });
