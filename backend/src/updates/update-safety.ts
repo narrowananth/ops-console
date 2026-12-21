@@ -2,6 +2,13 @@ import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { mkdir, readdir, rm, stat, statfs, symlink, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import {
+  backupBytesNeeded,
+  DB_BACKUP_DIR,
+  lowDiskMessage,
+  RESTORE_PENDING,
+  UPDATE_ROLLBACK_FILE,
+} from '@ops-console/shared';
 import { z } from 'zod';
 import type { Store } from '../db/store';
 
@@ -29,21 +36,9 @@ export interface UpdateSafety {
 
 export class LowDiskError extends Error {}
 
-/** A full copy's worst case, as t3code's: the file and its log, 5% more, and 256 MiB to spare. */
-export function backupBytesNeeded(databaseBytes: number): number {
-  return Math.ceil(databaseBytes * 1.05) + 256 * 1024 * 1024;
-}
-
-const gb = (bytes: number) => (bytes / 1024 ** 3).toFixed(1);
-
-export function lowDiskMessage(needed: number, free: number): string {
-  return `Not enough free disk space to back up the database before updating: ${gb(needed)} GB needed, ${gb(free)} GB free. Free up disk space and try again.`;
-}
-
-/** The marker a snapshot leaves while its update is under way. */
-export const RESTORE_PENDING = '.restore-pending';
-export const ROLLBACK_FILE = 'update-rollback.json';
-export const BACKUP_DIR = 'db-backup';
+export { backupBytesNeeded, lowDiskMessage, RESTORE_PENDING };
+export const ROLLBACK_FILE = UPDATE_ROLLBACK_FILE;
+export const BACKUP_DIR = DB_BACKUP_DIR;
 
 export const rollbackSchema = z.object({ from: z.string(), to: z.string(), at: z.string(), reason: z.string() });
 

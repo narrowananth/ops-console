@@ -166,3 +166,35 @@ export type AgentClis = z.infer<typeof agentClisSchema>;
 
 /** The Update agent CLIs automatically setting's key. Off by default, as t3code's. */
 export const AGENT_CLI_AUTO_UPDATE = 'agent_cli_auto_update';
+
+/** In the data folder: the copy of the database an update keeps until the new version answers, one at a time. */
+export const DB_BACKUP_DIR = 'db-backup';
+/** Beside a copy while its update is under way. */
+export const RESTORE_PENDING = '.restore-pending';
+/** In the data folder: what the rollback watcher did, for the old version to say on its next start. */
+export const UPDATE_ROLLBACK_FILE = 'update-rollback.json';
+/** How long the new version has to answer before the console goes back to the old one and the copy. */
+export const UPDATE_GUARD_MS = 10 * 60_000;
+
+/** The disk a full copy of the database needs, as t3code's: the file and its log, 5% more, and 256 MiB to spare. */
+export function backupBytesNeeded(databaseBytes: number): number {
+  return Math.ceil(databaseBytes * 1.05) + 256 * 1024 * 1024;
+}
+
+const gigabytes = (bytes: number) => (bytes / 1024 ** 3).toFixed(1);
+
+export function lowDiskMessage(needed: number, free: number): string {
+  return `Not enough free disk space to back up the database before updating: ${gigabytes(needed)} GB needed, ${gigabytes(free)} GB free. Free up disk space and try again.`;
+}
+
+export function downgradeRefused(target: string, installed: string): string {
+  return `ops-console ${target} is older than the installed ${installed}. Pass --allow-downgrade to install it anyway.`;
+}
+
+export function schemaRefused(target: string): string {
+  return `This database has changes ops-console ${target} does not support yet; it stays on this release.`;
+}
+
+export function rolledBackMessage(rollback: { from: string; to: string; reason: string }): string {
+  return `ops-console ${rollback.to} did not start (${rollback.reason}), so the console went back to ${rollback.from} and restored its database from before the update.`;
+}

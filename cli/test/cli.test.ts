@@ -218,7 +218,7 @@ describe.runIf(onMac)('ops-console update', () => {
     await opsConsole(m, 'start');
 
     m.env.OPS_CONSOLE_RELEASE_URL = `file://${nextRelease}`;
-    const result = await opsConsole(m, 'update');
+    const result = await opsConsole(m, 'update', '--yes');
 
     expect(result).toMatchObject({ code: 0, stderr: '' });
     expect((await opsConsole(m, '--version')).stdout.trim()).toBe('1.1.0');
@@ -231,7 +231,7 @@ describe.runIf(onMac)('ops-console update', () => {
     const before = (await m.calls()).filter((call) => call.startsWith('bootstrap')).length;
 
     m.env.OPS_CONSOLE_RELEASE_URL = `file://${nextRelease}`;
-    expect((await opsConsole(m, 'update')).code).toBe(0);
+    expect((await opsConsole(m, 'update', '--yes')).code).toBe(0);
 
     const calls = await m.calls();
     expect(calls.filter((call) => call.startsWith('kickstart'))).toEqual([`kickstart -k gui/${uid}/dev.ops-console`]);
@@ -241,7 +241,7 @@ describe.runIf(onMac)('ops-console update', () => {
   it('leaves a stopped daemon stopped', async () => {
     const m = await installed();
     m.env.OPS_CONSOLE_RELEASE_URL = `file://${nextRelease}`;
-    expect((await opsConsole(m, 'update')).code).toBe(0);
+    expect((await opsConsole(m, 'update', '--yes')).code).toBe(0);
     expect((await opsConsole(m, '--version')).stdout.trim()).toBe('1.1.0');
     expect((await opsConsole(m, 'status')).code).toBe(3);
   });

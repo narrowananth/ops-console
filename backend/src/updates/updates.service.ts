@@ -4,6 +4,7 @@ import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleD
 import {
   channelOfVersion,
   compareVersions,
+  downgradeRefused,
   ErrorCode,
   type InstallUpdate,
   isNightlyVersion,
@@ -11,7 +12,9 @@ import {
   PlannedRestartReason,
   type Release,
   ReleaseChannel,
+  rolledBackMessage,
   SessionState,
+  schemaRefused,
   UpdateMode,
   type UpdatePolicy,
   type UpdateState,
@@ -64,14 +67,6 @@ export function nightlyDenied(policy: UpdatePolicy): string {
   return policy.organization
     ? managedNightlyDeniedMessage(policy.organization)
     : `${policy.message ?? 'Nightly updates are turned off on this machine.'} Switch to the stable track to keep getting updates.`;
-}
-
-export function downgradeRefused(target: string, installed: string): string {
-  return `ops-console ${target} is older than the installed ${installed}. Pass --allow-downgrade to install it anyway.`;
-}
-
-export function schemaRefused(target: string): string {
-  return `This database has changes ops-console ${target} does not support yet; it stays on this release.`;
 }
 
 /**
@@ -327,7 +322,7 @@ export class UpdatesService implements OnApplicationBootstrap, OnModuleDestroy {
     if (rollback !== null) {
       this.rolledBack = rollback;
       this.status = UpdateStatus.Failed;
-      this.error = `ops-console ${rollback.to} did not start (${rollback.reason}), so the console went back to ${rollback.from} and restored its database from before the update.`;
+      this.error = rolledBackMessage(rollback);
       this.log.warn(this.error);
     }
     const saved = this.readOptionalRecord();
