@@ -50,6 +50,13 @@ export type DesktopBridge = {
   setNotificationBadge?: (badge: { count: number; image: string | null }) => Promise<void>;
   /** Calls `listener` when the app cleared the badge; returns the way to stop. */
   onNotificationBadgeClear?: (listener: () => void) => () => void;
+  /**
+   * The OS whose window buttons sit on the title bar this page draws, in the main window of a Desktop app that hides
+   * the system's; absent otherwise.
+   */
+  windowBar?: 'darwin' | 'win32' | 'linux';
+  /** The page's theme, so the window buttons on its bar match it. */
+  setWindowBarTheme?: (theme: 'light' | 'dark') => void;
 };
 
 /** The desktop app's bridge, or `null` in a browser. */

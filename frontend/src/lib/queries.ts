@@ -272,7 +272,7 @@ export function useInstallUpdate() {
   });
 }
 
-/** Settings › General › Maintenance › Carry on runs after a restart. */
+/** Settings › Storage & privacy › Maintenance › Carry on runs after a restart. */
 export function useContinueAfterRestart() {
   const client = useQueryClient();
   return useMutation({
@@ -310,7 +310,7 @@ export function useUpdateAgentCli() {
   });
 }
 
-/** Settings › About › Update agent CLIs automatically. */
+/** Settings › Accounts › Update agent CLIs automatically. */
 export function useAgentCliAutoUpdate() {
   const client = useQueryClient();
   return useMutation({

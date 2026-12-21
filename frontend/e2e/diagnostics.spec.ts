@@ -8,7 +8,7 @@ test('Diagnostics shows the daemon log, its spans and processes, and saves an OT
   page,
 }) => {
   await page.goto(`${daemon.url}/settings?tab=diagnostics#token=${daemon.token}`);
-  for (const title of ['Daemon log', 'Recent failures', 'Trace spans', 'Resources', 'Child processes', 'OTLP export']) {
+  for (const title of ['Daemon log', 'Daemon errors', 'Trace spans', 'Resources', 'Child processes', 'OTLP export']) {
     await expect(page.getByRole('heading', { name: title })).toBeVisible();
   }
   const pane = page.getByRole('region', { name: 'Diagnostics' });

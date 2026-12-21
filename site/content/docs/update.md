@@ -48,7 +48,7 @@ Stable takes tagged releases. Nightly takes the builds a schedule publishes from
 
 Before it installs, the console copies its database into `db-backup` in the data folder; with too little free disk for the copy it stops and says how much it needs. If the new version does not answer within 10 minutes, the console goes back to the version it left and puts the copy back, and Settings › About says so.
 
-Runs an update stops carry on after the restart, unless you turned off Carry on runs after a restart in Settings › General › Maintenance. Runs waiting for your approval or answer do not.
+Runs an update stops carry on after the restart, unless you turned off Carry on runs after a restart in Settings › Storage & privacy › Maintenance. Runs waiting for your approval or answer do not.
 
 ## Agent CLIs
 

@@ -7,6 +7,8 @@ const PAGE_PATHS = [
   '/monitor',
   '/sessions',
   '/pull-requests',
+  '/activity',
+  '/usage',
   '/integrations',
   '/connections',
   '/repos',

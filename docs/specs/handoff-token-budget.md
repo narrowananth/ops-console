@@ -1,7 +1,7 @@
 # Handoffs fit a token budget, and the agent can read what was left out
 
 **Status:** shipped
-**Design:** none. Settings › General gains a Handoff section with one field.
+**Design:** none. Settings › Chat has a Handoff section with one field.
 
 ## Problem
 
@@ -19,7 +19,7 @@ target model has left, and gives the agent a tool to read the items it left out 
 
 ## Behavior
 
-1. Settings › General has Handoff size, in tokens: a whole number from 1,024 to 64,000, default 16,000. Every handoff
+1. Settings › Chat has Handoff size, in tokens: a whole number from 1,024 to 64,000, default 16,000. Every handoff
    is built to fit it: a move that changes the Session's Harness (`relay-shared-accounts`), and a Cursor session that
    could not be loaded.
 2. The console estimates a handoff's tokens as its UTF-8 bytes divided by 4. Its estimate of the room left for it uses
@@ -160,7 +160,7 @@ A step part gains `tip`, the hover text; set on a move step whose handoff left i
 
 ## UI
 
-- **Settings › General**, Handoff: Handoff size, a number field with "tokens" after it and the tip "How much of the
+- **Settings › Chat**, Handoff: Handoff size, a number field with "tokens" after it and the tip "How much of the
   earlier conversation a Session carries when it moves to another agent. The agent can read the rest with
   read_session." A value outside the range shows "Pick a whole number from 1,024 to 64,000." and is not saved; a
   failed read or save says so.

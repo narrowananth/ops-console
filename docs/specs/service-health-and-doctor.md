@@ -2,7 +2,7 @@
 
 **Status:** shipped
 **Design:** none. The resource notice sits in the Sidebar above the Running tray. Keep awake, Background activity and Reclaim database
-space sit in a new Maintenance section of Settings › General. `design/ops-console-sidebar.html` has neither.
+space sit in the Maintenance section of Settings › Storage & privacy. `design/ops-console-sidebar.html` has neither.
 
 ## Problem
 
@@ -136,11 +136,11 @@ work with Background activity profiles (`docs/user/diagnostics.md`), and summari
     it is Windows PowerShell, which ends when its stdin closes.
 21. An inhibitor that exits while it is still wanted starts again after 5 seconds, doubling up to 10 minutes, so a
     machine with no `systemd-inhibit` or no logind does not retry and warn without end.
-22. Settings › General › Maintenance shows the toggle and whether the console is keeping the machine awake now.
+22. Settings › Storage & privacy › Maintenance shows the toggle and whether the console is keeping the machine awake now.
 
 ### Reclaim database space, from Settings
 
-23. Settings › General › Maintenance shows the database's size and its reclaimable space. With 1 GiB or more
+23. Settings › Storage & privacy › Maintenance shows the database's size and its reclaimable space. With 1 GiB or more
     reclaimable it offers **Reclaim**. Below that it says nothing needs reclaiming.
 24. Reclaim checks free space as 10 does, and refuses with the same message when there is not enough. It then holds new
     runs: a message, Play or a job starting a run gets 409 `invalid_state` "The database is being reclaimed; try again
@@ -212,7 +212,7 @@ work with Background activity profiles (`docs/user/diagnostics.md`), and summari
 
 ### Background activity
 
-38. Settings › General › Maintenance offers Background activity: **Balanced** (the default), **Performance** or
+38. Settings › Storage & privacy › Maintenance offers Background activity: **Balanced** (the default), **Performance** or
     **Battery saver**. Each sets t3code's values:
 
     | | Performance | Balanced | Battery saver |
@@ -389,7 +389,7 @@ takes or releases its hold, and when a reclaim starts or ends.
   each warning not hidden in this browser. The collapsed Sidebar shows one warning icon whose title lists them. With no
   warning, or every warning hidden, nothing shows. Hides live in this browser's storage. Loading or an error shows
   nothing, since the notice is extra information.
-- **Settings › General › Maintenance** (`#maintenance`): a Keep awake toggle with "Keeping this machine awake now" or
+- **Settings › Storage & privacy › Maintenance** (`#maintenance`): a Keep awake toggle with "Keeping this machine awake now" or
   "Not holding the machine awake", or "This OS has no way to hold sleep off" when unsupported. Below it the Database
   row: size, reclaimable space, and Reclaim when offered (with a spinner and "Reclaiming…" while it runs), then the
   last reclaim's result or error. Loading shows the rows with dashes; an error shows the error line. Then Background

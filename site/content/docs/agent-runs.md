@@ -6,19 +6,19 @@ See what each run is doing, what runs cost, and why one failed. All of it is in 
 
 The Running tray in the sidebar lists runs that need you, runs going and runs that ended unfinished, with Pause, Stop, Play and Retry.
 
-For more, open Settings › Runs. Each run shows its health (on track, slow, needs you, failed or stopped), why it is slow or ended, a timeline of where its time went, and every call it made.
+For more, open Activity › Runs. Each run shows its health (on track, slow, needs you, failed or stopped), why it is slow or ended, a timeline of where its time went, and every call it made.
 
 ## See what runs cost
 
-Settings › Insights adds up the runs that ended in a range: how many, how they ended, how long they took, tokens and cost. Below are splits by day, account, model, Repo, tool and subagent type. Click any mark to filter every panel to it.
+Activity › Insights adds up the runs that ended in a range: how many, how they ended, how long they took, tokens and cost. Below are splits by day, account, model, Repo, tool and subagent type. Click any mark to filter every panel to it.
 
 ## Find out why a run failed
 
-Settings › Failures lists failed runs and subagents, newest first, for Today, 7, 30 or 90 days. Each row shows its failure class, such as usage limit or signed out, the exact error, and a link to its Session.
+Activity › Failed runs lists failed runs and subagents, newest first, for Today, 7, 30 or 90 days. Each row shows its failure class, such as usage limit or signed out, the exact error, and a link to its Session.
 
 ## Usage per account
 
-Settings › Usage shows tokens, estimated cost and runs for each account, by day and by kind of run.
+the Usage page shows tokens, estimated cost and runs for each account, by day and by kind of run.
 
 ## How long it is kept
 

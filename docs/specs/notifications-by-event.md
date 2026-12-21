@@ -1,7 +1,7 @@
 # Notifications by event
 
 **Status:** shipped
-**Design:** none. Settings › General gains Session notifications and In-app notifications under Notifications, and a
+**Design:** none. Settings › Notifications has Session notifications and In-app notifications, and a
 Screen reader section.
 
 ## Problem
@@ -122,10 +122,10 @@ Server to client, when a run ends. Gains one field:
 
 ## UI
 
-- **Settings › General › Notifications**: Session notifications (a select), In-app notifications (a switch), Volume
+- **Settings › Notifications**: Session notifications (a select), In-app notifications (a switch), Volume
   with Play (greyed in a mode without sound), Alert when a connection or integration breaks, Alert status with Send a
   test alert. A refusal shows in the Session notifications line.
-- **Settings › General › Screen reader**: Screen reader announcements (a select), Screen reader window title (a switch).
+- **Settings › Notifications › Screen reader**: Screen reader announcements (a select), Screen reader window title (a switch).
 - **Toasts**: top right of every page in the main window.
 
 ## Tests

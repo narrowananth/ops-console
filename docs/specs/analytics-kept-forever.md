@@ -1,7 +1,7 @@
 # Usage history kept forever, run detail kept past its Session
 
 **Status:** shipped
-**Design:** Accounts & Privacy › Usage, as `account-switch-and-usage`, plus All time in the range control. No new screen: the failures list is served for the Agent runs page to show.
+**Design:** Accounts & Privacy › Usage, as `account-switch-and-usage`, plus All time in the range control. No new screen: the failures list is served for the Activity page to show.
 
 ## Problem
 
@@ -128,4 +128,4 @@ Usage: All time in the range control. On All time a quiet line under the picker 
 
 ## Out of scope
 
-- The Failures table on the Agent runs page, which reads this API.
+- The Failures table on the Activity page, which reads this API.

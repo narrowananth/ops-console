@@ -16,8 +16,10 @@ import {
   UPDATES_STATE_CHANNEL,
   WEB_LINK_CHANNEL,
   WEB_LINK_READY_CHANNEL,
+  WINDOW_BAR_THEME_CHANNEL,
 } from './channels';
 import { showQuitHint } from './quit-hint';
+import { windowBarOf } from './window-frame';
 
 /** Listens on `channel` for string payloads; returns the way to stop. */
 function listen<T>(channel: string, accept: (value: unknown) => value is T, listener: (value: T) => void) {
@@ -97,6 +99,12 @@ contextBridge.exposeInMainWorld('opsConsoleDesktop', {
     const handler = () => listener();
     ipcRenderer.on(NOTIFICATION_BADGE_CHANNEL, handler);
     return () => ipcRenderer.removeListener(NOTIFICATION_BADGE_CHANNEL, handler);
+  },
+  /** The main window draws its own title bar on this OS; absent in a window with the system's bar. */
+  windowBar: windowBarOf(process.argv) ?? undefined,
+  /** The page's theme, so the window buttons on its bar match it. */
+  setWindowBarTheme(theme: 'light' | 'dark'): void {
+    ipcRenderer.send(WINDOW_BAR_THEME_CHANNEL, theme);
   },
 });
 

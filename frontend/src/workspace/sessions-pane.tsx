@@ -682,6 +682,14 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
     setStarting(true);
     takeNewRequest();
   }, [newRequested, takeNewRequest]);
+  // The sidebar's Search lands in the search field.
+  const searchRequested = useSessionNavigation((nav) => nav.searchRequested);
+  const takeSearchRequest = useSessionNavigation((nav) => nav.takeSearchRequest);
+  useEffect(() => {
+    if (!searchRequested) return;
+    document.querySelector<HTMLInputElement>('input[aria-label="Search Sessions"]')?.focus();
+    takeSearchRequest();
+  }, [searchRequested, takeSearchRequest]);
   const anySnoozed = (sessions.data ?? []).some((session) => session.snoozed_until !== null);
   // A wake time that passes moves its row back without a reload.
   const now = useNow(anySnoozed, 30_000);

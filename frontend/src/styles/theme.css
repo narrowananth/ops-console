@@ -325,3 +325,12 @@
     transition: none;
   }
 }
+
+/* The Desktop app's own title bar drags the window; anything clickable on it stays clickable. */
+.window-bar {
+  -webkit-app-region: drag;
+}
+
+.window-bar :is(button, a, input, select, textarea) {
+  -webkit-app-region: no-drag;
+}

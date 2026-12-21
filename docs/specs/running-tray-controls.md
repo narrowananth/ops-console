@@ -28,7 +28,7 @@ and a queued message cannot be sent before the run ends.
 8. Stop in a Session ends the run and holds the queued message. The note reads "On hold" until the operator clicks
    Send now. While the run goes, Send now stops it and sends the message. The daemon keeps the queued message
    (`agent-runs-page` Behavior 13).
-9. The tray ends with a link to the Agent runs page (`agent-runs-page`).
+9. The tray ends with a link to the Activity page (`agent-runs-page`).
 10. While a Scan runs, Stop sits beside "Scanning…". It ends the read, keeps nothing the Scan read and ends the Scan
    `cancelled`. The line under the button says the last Scan was stopped.
 

@@ -3,6 +3,9 @@ import { create } from 'zustand';
 
 export type Theme = 'light' | 'dark';
 
+/** The theme the operator picked in Settings › Appearance: System follows the OS as it changes. */
+export type ThemeChoice = 'system' | Theme;
+
 /** How large the console draws, as the browser's own zoom would: Small 80%, Medium 90%, Large 100%. */
 export type DisplaySize = 'small' | 'medium' | 'large';
 
@@ -12,11 +15,15 @@ const THEME_KEY = 'ops-console-theme';
 const COLLAPSED_KEY = 'ops-console-sidebar-collapsed';
 const DISPLAY_SIZE_KEY = 'ops-console-ui-scale';
 
-function initialTheme(): Theme {
+const DARK_QUERY = '(prefers-color-scheme: dark)';
+
+function initialThemeChoice(): ThemeChoice {
   const stored = localStorage.getItem(THEME_KEY);
-  if (stored === 'light' || stored === 'dark') return stored;
-  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  return stored === 'light' || stored === 'dark' ? stored : 'system';
 }
+
+const systemTheme = (): Theme => (window.matchMedia(DARK_QUERY).matches ? 'dark' : 'light');
+const resolve = (choice: ThemeChoice): Theme => (choice === 'system' ? systemTheme() : choice);
 
 function initialDisplaySize(): DisplaySize {
   const stored = localStorage.getItem(DISPLAY_SIZE_KEY);
@@ -24,23 +31,34 @@ function initialDisplaySize(): DisplaySize {
 }
 
 type UiState = {
+  /** The theme drawn now: the choice, or the OS's under System. */
   theme: Theme;
+  themeChoice: ThemeChoice;
   /** The sidebar shows icons only. */
   collapsed: boolean;
   displaySize: DisplaySize;
+  /** The sidebar's light/dark button: the other theme than the one drawn, kept as the choice. */
   toggleTheme: () => void;
+  setThemeChoice: (choice: ThemeChoice) => void;
+  /** The OS changed its theme: under System, draw it. */
+  followSystem: () => void;
   toggleCollapsed: () => void;
   setDisplaySize: (size: DisplaySize) => void;
 };
 
 export const useUi = create<UiState>((set, get) => ({
-  theme: initialTheme(),
+  theme: resolve(initialThemeChoice()),
+  themeChoice: initialThemeChoice(),
   collapsed: localStorage.getItem(COLLAPSED_KEY) === 'true',
   displaySize: initialDisplaySize(),
-  toggleTheme: () => {
-    const theme = get().theme === 'dark' ? 'light' : 'dark';
-    localStorage.setItem(THEME_KEY, theme);
-    set({ theme });
+  toggleTheme: () => get().setThemeChoice(get().theme === 'dark' ? 'light' : 'dark'),
+  setThemeChoice: (themeChoice) => {
+    if (themeChoice === 'system') localStorage.removeItem(THEME_KEY);
+    else localStorage.setItem(THEME_KEY, themeChoice);
+    set({ themeChoice, theme: resolve(themeChoice) });
+  },
+  followSystem: () => {
+    if (get().themeChoice === 'system') set({ theme: systemTheme() });
   },
   toggleCollapsed: () => {
     const collapsed = !get().collapsed;
@@ -52,6 +70,14 @@ export const useUi = create<UiState>((set, get) => ({
     set({ displaySize });
   },
 }));
+
+/** Under System, redraws in the OS's theme whenever it changes. */
+export function watchSystemTheme(): () => void {
+  const query = window.matchMedia(DARK_QUERY);
+  const change = () => useUi.getState().followSystem();
+  query.addEventListener('change', change);
+  return () => query.removeEventListener('change', change);
+}
 
 /** The window width, in px, under which the sidebar shows icons only and a list page's list folds. */
 const NARROW = '(max-width: 899px)';

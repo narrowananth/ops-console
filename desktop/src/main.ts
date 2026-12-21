@@ -28,6 +28,7 @@ import {
   powerMonitor,
   screen,
   session,
+  nativeTheme,
   shell,
 } from 'electron';
 import { autoUpdater } from 'electron-updater';
@@ -58,6 +59,7 @@ import {
   UPDATES_STATE_CHANNEL,
   WEB_LINK_CHANNEL,
   WEB_LINK_READY_CHANNEL,
+  WINDOW_BAR_THEME_CHANNEL,
 } from './channels';
 import { addWindowsPath, CliCommand } from './cli-command';
 import { readChoice } from './custom-frontend';
@@ -74,6 +76,7 @@ import { statusPage, statusText } from './status-page';
 import { DaemonSupervisor, type RecoveryOffer, recoveryDetails, recoveryPage } from './supervisor';
 import { DesktopUpdates, RELEASES_URL, updateBlocker } from './updates';
 import { isWebLink, isWebPageFile, WebLinks, webPageFileUrl } from './web-links';
+import { BAR_COLORS, WINDOW_BAR_ARG, WINDOW_BAR_HEIGHT, windowFrame } from './window-frame';
 
 /**
  * A development run against `pnpm dev`: the UI comes from Vite at this address and the app attaches to the dev backend
@@ -262,6 +265,10 @@ function wireIpc(): void {
     if (parsed.data.count > 0 && BrowserWindow.getFocusedWindow()) clearNotificationBadge();
     else showNotificationBadge(parsed.data);
   });
+  ipcMain.on(WINDOW_BAR_THEME_CHANNEL, (event, theme: unknown) => {
+    if (!fromMain(event) || (theme !== 'light' && theme !== 'dark') || process.platform === 'darwin') return;
+    main?.setTitleBarOverlay({ ...BAR_COLORS[theme], height: WINDOW_BAR_HEIGHT });
+  });
   app.on('browser-window-focus', clearNotificationBadge);
   app.on('before-quit', clearNotificationBadge);
   ipcMain.handle(UPDATES_CHANNEL, async (event, action: unknown, value: unknown) => {
@@ -336,7 +343,13 @@ function createMain(): BrowserWindow {
     minHeight: MAIN_MIN.height,
     title: 'Ops Console',
     show: false,
-    webPreferences: { ...secure, preload: path.join(__dirname, 'preload.cjs') },
+    // The page draws the title bar: it drags the window and leaves room for the window's own buttons.
+    ...windowFrame(process.platform, nativeTheme.shouldUseDarkColors ? 'dark' : 'light'),
+    webPreferences: {
+      ...secure,
+      preload: path.join(__dirname, 'preload.cjs'),
+      additionalArguments: [`${WINDOW_BAR_ARG}${process.platform}`],
+    },
   });
   main = win;
   const id = win.webContents.id;

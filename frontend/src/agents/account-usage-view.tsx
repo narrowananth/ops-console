@@ -1,3 +1,4 @@
+import { activityTabPath } from '../activity/activity-tabs';
 import {
   type AccountUsageReport,
   AGENT_NAME,
@@ -69,11 +70,11 @@ function Swatch({ paint, className = 'size-2' }: { paint: Paint; className?: str
 
 /** Insights for this range and account: it stops at 90 days, so All time opens 90 days. */
 function insightsPath(range: UsageRange, account: string | null): string {
-  const query = new URLSearchParams({ tab: 'insights' });
   const runs = range === UsageRange.All ? UsageRange.Quarter : range;
-  if (runs !== UsageRange.Week) query.set('range', runs);
-  if (account !== null) query.set('account', account);
-  return `/settings?${query}`;
+  return activityTabPath('insights', {
+    ...(runs === UsageRange.Week ? {} : { range: runs }),
+    ...(account === null ? {} : { account }),
+  });
 }
 
 const rangeOf = (value: string | null): UsageRange => RANGES.find((one) => one.id === value)?.id ?? UsageRange.Week;

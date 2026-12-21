@@ -1,7 +1,11 @@
 import type { ReactNode } from 'react';
+import { z } from 'zod';
 import { Section } from '../app/page';
+import { OPEN_PULL_REQUESTS_KEY } from '../app/web-links';
 import { Segmented } from '../components/ui/segmented';
 import { Toggle } from '../components/ui/toggle';
+import { desktopBridge } from '../lib/desktop';
+import { useStored } from '../lib/remember';
 import { DIFF_SETTINGS, useDiffSetting } from '../workspace/diff-settings';
 
 function Row({ title, text, children }: { title: string; text: ReactNode; children: ReactNode }) {
@@ -17,8 +21,8 @@ function Row({ title, text, children }: { title: string; text: ReactNode; childr
 }
 
 /**
- * Settings › Diffs (T3 Code's Diffs settings): how the Diff panel starts. Kept in this browser; the panel's toolbar
- * changes the layout too.
+ * Settings › Diffs & pull requests (T3 Code's): how the Diff panel starts, kept in this browser (the panel's toolbar
+ * changes the layout too), and in the Desktop app whether a pull request link opens on its page.
  */
 export function DiffsPane() {
   const [layout, setLayout] = useDiffSetting(DIFF_SETTINGS.layout);
@@ -27,6 +31,8 @@ export function DiffsPane() {
   const [collapsed, setCollapsed] = useDiffSetting(DIFF_SETTINGS.filesCollapsed);
   const [colors, setColors] = useDiffSetting(DIFF_SETTINGS.colors);
   const [proactive, setProactive] = useDiffSetting(DIFF_SETTINGS.proactive);
+  const [openPullRequests, setOpenPullRequests] = useStored(OPEN_PULL_REQUESTS_KEY, z.boolean(), true);
+  const webLinks = desktopBridge()?.onWebLink !== undefined;
   return (
     <div>
       <Section title="Diffs" sub="How the Diff panel beside a Session shows changes.">
@@ -94,6 +100,20 @@ export function DiffsPane() {
           </Row>
         </div>
       </Section>
+      {webLinks && (
+        <Section title="Pull requests" sub="Where a pull request link opens.">
+          <Row
+            title="Open pull requests in Ops Console"
+            text="With Ops Console as the default browser (macOS: System Settings › Desktop & Dock), a pull request link of an imported Repo opens on its page; other links open in the Session's Browser panel."
+          >
+            <Toggle
+              label="Open pull requests in Ops Console"
+              checked={openPullRequests}
+              onChange={setOpenPullRequests}
+            />
+          </Row>
+        </Section>
+      )}
     </div>
   );
 }

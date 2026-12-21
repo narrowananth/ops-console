@@ -36,7 +36,7 @@ function lastReclaim(last: Maintenance['database']['last']): string | null {
 }
 
 /**
- * Settings › General › Maintenance: Background activity, Keep awake while agents work, Reclaim database space once 1 GiB
+ * Settings › Storage & privacy › Maintenance: Background activity, Keep awake while agents work, Reclaim database space once 1 GiB
  * is free inside the file (it pauses the runs going and plays them again after), log retention and Delete now.
  */
 export function MaintenanceSection() {

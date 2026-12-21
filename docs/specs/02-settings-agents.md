@@ -43,7 +43,7 @@ Sessions and runs
     `interrupted`, and a call still running gets `error_message` `stopped`. The Session goes back to `idle` and
     `session.finished` says `done`; a job that started the run fails with "stopped by the operator" and can be
     retried. Stopping a Session with no run going is refused with `invalid_state`. Stop shows wherever a run goes: the
-    Session view, its row in the Session list, a running Report or Fix, the Running tray and the Agent runs page.
+    Session view, its row in the Session list, a running Report or Fix, the Running tray and the Activity page.
     Pause ends the run the same way and keeps it in the Running tray for Play. Play, and Retry for a failed run,
     start the run again from the conversation as it stands (`POST /sessions/:id/resume`).
 

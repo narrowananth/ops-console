@@ -1,20 +1,11 @@
-import {
-  CONNECTOR_SERVERS,
-  HealthArea,
-  HealthStatus,
-  isFailing,
-  RemoteAccessMode,
-  RunHealth,
-} from '@ops-console/shared';
+import { CONNECTOR_SERVERS, HealthArea, HealthStatus, isFailing, RemoteAccessMode } from '@ops-console/shared';
 import { type ReactNode, useRef, useState } from 'react';
-import { NavLink, useLocation } from 'react-router-dom';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { item } from '../components/ui/item';
 import { useCommand, useShortcutLabel } from '../keybindings/commands';
 import {
   useAgentAccounts,
-  useAgentRuns,
   useAlertSummary,
-  useConnections,
   useConnectors,
   useHealthWatch,
   useMcpServers,
@@ -22,9 +13,11 @@ import {
   useRepos,
 } from '../lib/queries';
 import { useRemoteAccess } from '../lib/remote-queries';
+import { writeStored } from '../lib/remember';
 import { remoteOrigin } from '../lib/session';
 import { accountsToSignIn } from '../mcp/sign-in-section';
-import { settingsTabPath, TABS } from '../settings/tabs';
+import { settingsTabPath, TAB_GROUPS, tabOf } from '../settings/tabs';
+import { useSessionNavigation } from '../workspace/session-navigation';
 import { lastAddress } from './last-address';
 import { ResourceNotice } from './resource-notice';
 import { RunningTasks } from './running-tasks';
@@ -75,12 +68,6 @@ const ICONS = {
     </>,
   ),
   integrations: icon(<path d="M9 7V3M15 7V3M7 7h10v5a5 5 0 0 1-10 0zM12 17v4" />),
-  connections: icon(
-    <>
-      <ellipse cx="12" cy="5.5" rx="7" ry="2.5" />
-      <path d="M5 5.5v13c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-13M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5" />
-    </>,
-  ),
   repos: icon(<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />),
   settings: icon(
     <>
@@ -97,12 +84,11 @@ const PAGES = [
   { group: 'Work', path: '/pull-requests', label: 'Pull requests', icon: ICONS.pullRequests },
   { group: 'Work', path: '/monitor', label: 'Monitor', icon: ICONS.monitor },
   { group: 'Set up', path: '/repos', label: 'Repos', icon: ICONS.repos },
-  { group: 'Set up', path: '/connections', label: 'Connections', icon: ICONS.connections },
   { group: 'Set up', path: '/integrations', label: 'Integrations', icon: ICONS.integrations },
   { group: 'Set up', path: '/skills', label: 'Skills', icon: ICONS.skills },
 ] as const;
 
-/** Settings, pinned at the foot of the sidebar; its quick menu lists every tab. */
+/** Settings, at the foot of the sidebar under the Activity and account cards; its quick menu lists every tab. */
 const SETTINGS = { path: '/settings', label: 'Settings', icon: ICONS.settings } as const;
 
 /** A count short enough for the corner of an icon: 7914 reads 7.9k. */
@@ -119,11 +105,9 @@ function useBadges(): Record<string, Badge | undefined> {
   const servers = useMcpServers().data?.data ?? [];
   const repos = useRepos().data?.data;
   const watched = useHealthWatch().data?.items ?? [];
-  const connections = useConnections().data?.data;
-  const failingIn = (area: HealthArea) => watched.filter((item) => item.area === area && isFailing(item.status)).length;
-  const brokenIntegrations = failingIn(HealthArea.Integrations);
-  const brokenConnections = failingIn(HealthArea.Connections);
-  const waiting = (useAgentRuns().data ?? []).filter((run) => run.health === RunHealth.NeedsYou).length;
+  const brokenIntegrations = watched.filter(
+    (item) => item.area === HealthArea.Integrations && isFailing(item.status),
+  ).length;
   const open = useAlertSummary().data?.open ?? 0;
   const needYou = useNeedsYouCount();
   // A per-account sign-in another agent account still lacks counts too, on its Connector or its own row.
@@ -152,18 +136,6 @@ function useBadges(): Record<string, Badge | undefined> {
         : attention > 0
           ? { text: String(attention), tip: `${attention} need you: sign in again or reconnect`, tone: 'attention' }
           : undefined,
-    '/connections':
-      brokenConnections > 0
-        ? {
-            text: String(brokenConnections),
-            tip: `${brokenConnections} Connections failing their automatic check`,
-            tone: 'alert',
-          }
-        : connections?.length
-          ? { text: String(connections.length), tip: `${connections.length} Connections`, tone: 'count' }
-          : undefined,
-    '/settings':
-      waiting > 0 ? { text: String(waiting), tip: `${waiting} agent runs wait on you`, tone: 'alert' } : undefined,
     '/repos': repos?.length
       ? { text: String(repos.length), tip: `${repos.length} imported Repos`, tone: 'count' }
       : undefined,
@@ -259,24 +231,10 @@ function SideTip({ tip }: { tip: Tip | null }) {
 }
 
 /** Settings at the foot of the sidebar. Collapsed, hovering it opens a menu of every tab. */
-function SettingsItem({
-  badge,
-  collapsed,
-  onTip,
-}: {
-  badge: Badge | undefined;
-  collapsed: boolean;
-  onTip: (tip: Tip | null) => void;
-}) {
+function SettingsItem({ collapsed, onTip }: { collapsed: boolean; onTip: (tip: Tip | null) => void }) {
   const [menu, setMenu] = useState(false);
   const { pathname, search } = useLocation();
-  const params = new URLSearchParams(search);
-  const here =
-    pathname === SETTINGS.path
-      ? params.get('view') === 'failures'
-        ? 'failures'
-        : (params.get('tab') ?? 'accounts')
-      : null;
+  const here = pathname === SETTINGS.path ? tabOf(new URLSearchParams(search).get('tab')) : null;
   const accounts = useAgentAccounts().data?.data.length;
   const hide = useRef<ReturnType<typeof setTimeout>>(undefined);
   const open = () => {
@@ -300,7 +258,7 @@ function SettingsItem({
         to={lastAddress(SETTINGS.path)}
         label={SETTINGS.label}
         icon={SETTINGS.icon}
-        badge={badge}
+        badge={undefined}
         collapsed={collapsed}
         onTip={(tip) => onTip(collapsed ? null : tip)}
       />
@@ -309,27 +267,21 @@ function SettingsItem({
           role="menu"
           aria-label="Settings"
           // Placed as the runs and accounts popovers are: past the sidebar's edge by 8px, its foot on the button's.
-          className="absolute bottom-0 left-full z-50 ml-5 w-66 rounded-2xl border border-line bg-popover p-1.5 shadow-lg"
+          className="absolute bottom-0 left-full z-50 ml-5 max-h-[80vh] w-66 overflow-y-auto rounded-2xl border border-line bg-popover p-1.5 shadow-lg"
         >
           <div className="mb-1 flex items-center gap-2 border-b border-line px-2.5 pt-1 pb-2">
             <span className="text-accent-700">{SETTINGS.icon}</span>
             <span className="text-[13px] font-bold">Settings</span>
           </div>
-          {[...new Set(TABS.map((one) => one.group))].map((group) => (
-            <div key={group}>
-              <div className="px-2.5 pt-1.5 pb-0.5 text-[10.5px] font-semibold tracking-[0.06em] text-neutral-600 uppercase">
-                {group}
-              </div>
-              {TABS.filter((one) => one.group === group).map((one) => {
+          {TAB_GROUPS.map(({ group, tabs }) => (
+            <div key={group.name} className={group.heading ? '' : 'pb-1'}>
+              {group.heading && (
+                <div className="px-2.5 pt-1.5 pb-0.5 text-[10.5px] font-semibold tracking-[0.06em] text-neutral-600 uppercase">
+                  {group.name}
+                </div>
+              )}
+              {tabs.map((one) => {
                 const on = here === one.id;
-                const count =
-                  one.id === 'runs' && badge ? (
-                    <span className="flex-none rounded-full bg-accent px-1.5 font-mono text-[10.5px] leading-4 font-semibold text-on-fill">
-                      {badge.text}
-                    </span>
-                  ) : one.id === 'accounts' && accounts !== undefined ? (
-                    <span className="flex-none font-mono text-[11px] text-neutral-600">{accounts}</span>
-                  ) : null;
                 return (
                   <NavLink
                     key={one.id}
@@ -342,7 +294,9 @@ function SettingsItem({
                   >
                     <span className={`flex-none ${on ? 'text-accent-700' : 'text-neutral-700'}`}>{one.icon}</span>
                     <span className={`min-w-0 flex-1 truncate ${on ? 'font-semibold' : ''}`}>{one.label}</span>
-                    {count}
+                    {one.id === 'accounts' && accounts !== undefined && (
+                      <span className="flex-none font-mono text-[11px] text-neutral-600">{accounts}</span>
+                    )}
                   </NavLink>
                 );
               })}
@@ -354,7 +308,77 @@ function SettingsItem({
   );
 }
 
-/** The left sidebar: every view, Settings, the agent accounts' usage, the theme and collapse buttons. */
+/** Opens the Sessions page with its list unfolded, where New Session and Search land. */
+function useOpenSessions() {
+  const navigate = useNavigate();
+  return () => {
+    // The list may be folded to its strip: unfold it, so the form or the search field is there.
+    writeStored('sessions.pane-collapsed', false, true);
+    if (window.location.pathname !== '/sessions') navigate(lastAddress('/sessions'));
+  };
+}
+
+const TOP_BUTTON = 'flex h-9 cursor-pointer items-center gap-2 rounded-md text-[13px] transition-colors';
+
+/**
+ * New Session and Search at the top of the sidebar; collapsed, each is an icon. Search opens the Sessions list and
+ * puts the cursor in its search field.
+ */
+function TopActions({ collapsed }: { collapsed: boolean }) {
+  const openSessions = useOpenSessions();
+  const requestNew = useSessionNavigation((state) => state.requestNew);
+  const requestSearch = useSessionNavigation((state) => state.requestSearch);
+  const newKey = useShortcutLabel('session.new');
+  const searchKey = useShortcutLabel('session.search');
+  const search = () => {
+    openSessions();
+    requestSearch();
+  };
+  useCommand('session.search', search);
+  const size = collapsed ? 'w-10 justify-center self-center' : 'w-full px-3';
+  return (
+    <div className="flex flex-none flex-col gap-1.5 px-3 pt-1 pb-1">
+      <button
+        type="button"
+        onClick={() => {
+          openSessions();
+          requestNew();
+        }}
+        aria-label="New Session"
+        title={`New Session: pick a Repo and a branch, or none${newKey ? `  ${newKey}` : ''}`}
+        className={`${TOP_BUTTON} ${size} border-0 bg-accent font-semibold text-on-fill shadow-sm hover:bg-accent-600`}
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden>
+          <path d="M12 5v14M5 12h14" strokeLinecap="round" />
+        </svg>
+        {!collapsed && <span className="flex-1 text-left">New Session</span>}
+      </button>
+      <button
+        type="button"
+        onClick={search}
+        aria-label="Search Sessions"
+        title={`Search Sessions by title, branch, pull request or Repo${searchKey ? `  ${searchKey}` : ''}`}
+        className={`${TOP_BUTTON} ${size} border border-line bg-card text-neutral-700 hover:border-divider hover:text-text`}
+      >
+        <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden>
+          <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+          <path d="M10.5 10.5 14 14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+        {!collapsed && <span className="flex-1 text-left">Search</span>}
+        {!collapsed && searchKey && (
+          <kbd className="rounded border border-line bg-surface px-1.5 font-mono text-[10.5px] leading-4.5 text-neutral-600">
+            {searchKey}
+          </kbd>
+        )}
+      </button>
+    </div>
+  );
+}
+
+/**
+ * The left sidebar: New Session and Search, then Work (Sessions, Pull requests, Monitor) and Set up (Repos,
+ * Integrations, Skills); at its foot the Activity and account cards, Settings, and the theme and collapse buttons.
+ */
 export function Sidebar() {
   const { theme, toggleTheme, collapsed: chosen, toggleCollapsed } = useUi();
   // A narrow window has no room for names: icons only, whatever the operator chose.
@@ -389,6 +413,7 @@ export function Sidebar() {
         <Logo />
         {!collapsed && <div className="font-brand text-[17px] font-extrabold tracking-[-0.02em]">Ops Console</div>}
       </div>
+      <TopActions collapsed={collapsed} />
       <nav aria-label="Ops Console" className="min-h-0 flex-1 overflow-auto px-3 pb-3" onScroll={() => setTip(null)}>
         {groups.map((group) => (
           <div key={group}>
@@ -415,13 +440,13 @@ export function Sidebar() {
       </nav>
       <div className="flex flex-none flex-col gap-3 p-3.5">
         <ResourceNotice collapsed={collapsed} />
-        <RunningTasks collapsed={collapsed} />
         {!collapsed && <UpdateEverythingButton />}
         {!collapsed && <UpdateCard />}
-        <SidebarUsage collapsed={collapsed} />
         <RemoteChip collapsed={collapsed} />
+        <RunningTasks collapsed={collapsed} />
+        <SidebarUsage collapsed={collapsed} />
         <div className="-mx-0.5 border-t border-line pt-1.5">
-          <SettingsItem badge={badges[SETTINGS.path]} collapsed={collapsed} onTip={setTip} />
+          <SettingsItem collapsed={collapsed} onTip={setTip} />
         </div>
         <div className={`flex gap-2 ${collapsed ? 'flex-col' : ''}`}>
           <button

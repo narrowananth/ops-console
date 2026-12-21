@@ -115,7 +115,7 @@ mouse: moving between Sessions, opening the model picker, sending the queue's ol
      efforts without opening it. With the popover open, `mod+Shift+Up/Down` change the agent and `mod+1` to `mod+9`
      pick the listed models.
    - `composer.branch` opens the Session panel's branch list; `editor.openFavorite` opens the Session's folder in the
-     editor; `usage.open` opens Settings › Usage.
+     editor; `usage.open` opens the Usage page.
 10. **Tips.** A button whose action has a shortcut names it in its tip, from the rule in force.
 11. **Desktop quit.** In the desktop app Cmd+Q (macOS) or Ctrl+Q holds by default: hold 1.2 seconds to quit, and a
     pill over the page says "Hold ⌘Q to quit". Settings › General › Confirmations › Quit shortcut picks Hold, Double

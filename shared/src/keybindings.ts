@@ -67,6 +67,7 @@ export const KEYBINDING_COMMANDS = [
   'session.new',
   'session.newWithoutRepo',
   'session.find',
+  'session.search',
   'session.stop',
   'session.steerQueuedMessage',
   'session.editQueuedMessage',
@@ -132,6 +133,7 @@ export const KEYBINDING_COMMAND_LABELS: Record<KeybindingCommand, string> = {
   'session.new': 'New Session',
   'session.newWithoutRepo': 'New Session with no Repo',
   'session.find': 'Find in the Session',
+  'session.search': 'Search Sessions',
   'session.stop': 'Stop the agent',
   'session.steerQueuedMessage': 'Send the first queued message now',
   'session.editQueuedMessage': 'Edit the last queued message',
@@ -267,6 +269,7 @@ export const DEFAULT_KEYBINDINGS: readonly KeybindingRule[] = [
   { key: 'mod+shift+o', command: 'session.new', when: '!terminalFocus' },
   { key: 'mod+alt+n', command: 'session.newWithoutRepo', when: '!terminalFocus' },
   { key: 'mod+f', command: 'session.find', when: '!terminalFocus && !previewFocus' },
+  { key: 'mod+k', command: 'session.search', when: '!terminalFocus' },
   { key: 'mod+shift+m', command: 'modelPicker.toggle', when: '!terminalFocus' },
   { key: 'mod+shift+e', command: 'composer.effort', when: '!terminalFocus' },
   {

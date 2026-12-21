@@ -45,7 +45,7 @@ order with their ids, with the ids of the items left out for the agent to read w
 call.
 
 **Handoff size**:
-The most tokens a Handoff may take, 1,024 to 64,000, 16,000 by default, set in Settings › General.
+The most tokens a Handoff may take, 1,024 to 64,000, 16,000 by default, set in Settings › Chat.
 
 **Agent account**:
 An account an agent runs on, named by its email: a Claude account for Claude Code, a ChatGPT account for Codex, a Google
@@ -582,8 +582,8 @@ take it in the turn, and Cursor's run restarts with it. A command, an Approval w
 it to the queue instead, with a note under the box saying why.
 
 **Follow-up behaviour**:
-What Enter does while the agent works: Steer (the default) or Queue. `mod+Enter` does the other. Set in Settings ›
-General › Chat and kept per browser.
+What Enter does while the agent works: Steer (the default) or Queue. `mod+Enter` does the other. Set in Settings › Chat
+and kept per browser.
 
 **Keybinding**:
 A rule that runs a command on a key press: a `key` such as `mod+shift+k`, a `command` such as `session.stop`, and an
@@ -717,26 +717,36 @@ starts, with Resume now and Don't resume. It opens in place to its facts.
 _Avoid_: notification panel, running tasks
 
 **Settings**:
-The page pinned at the foot of the sidebar. Its list column, the same as on Sessions and Pull requests, holds its tabs in three groups: Agent accounts (Accounts, Usage,
-Privacy), Agents (Runs, Insights, Failures, Text generation) and Console (General, Sessions, Archive, Keybindings,
-Remote access, Diagnostics). Its badge counts the agent runs waiting on the operator. In the collapsed
-sidebar, hovering it opens a menu of every tab. The old Accounts & Privacy and Agent runs addresses open the matching tab.
+The page at the foot of the sidebar, under the Activity and account cards. Its list column, the same as on Sessions and
+Pull requests, holds its tabs as t3code groups them: first, with no heading, General, Appearance, Chat, Diffs & pull
+requests, Keybindings and Notifications; then Agents (Accounts, Text generation, Sessions), Code (Worktrees), Access
+(Remote access) and More (Storage & privacy, Diagnostics, Archive, About). `/settings` opens General. In the collapsed
+sidebar, hovering it opens a menu of every tab. An old address goes to its new home: Usage to the Usage page, Runs,
+Insights and Failures to the Activity page, Privacy to Storage & privacy, and a section General held to the tab that
+holds it now.
 _Avoid_: preferences, admin
 
 **Sidebar**:
-The left bar: Work (Sessions, Pull requests, Monitor), Set up (Repos, Integrations, Skills), then the running and
-account cards, Settings, and the theme and collapse buttons. Collapsed (the button or `[`), it shows icons only: a short
+The left bar: New Session and Search at the top, then Work (Sessions, Pull requests, Monitor) and Set up (Repos,
+Integrations, Skills); at its foot the Activity card, which opens the Activity page, the account card, which opens the
+Usage page, Settings, and the theme and collapse buttons. Each card's arrow opens its popover beside the sidebar: the
+Running tray, or the agent accounts. Search (`mod+K`) opens the Sessions list with the cursor in its search field. Collapsed (the button or `[`), it shows icons only: a short
 rule between the groups, a count on the corner of an icon, and each name beside its icon on hover or focus.
 
-**Agent runs page**:
-The Runs, Insights and Failures tabs of Settings, together. Runs is every agent run: whether to look at it (its health), what it does, where its time went, and why it
-is slow or ended. The three tabs have the controls of the Running tray, plus the Queued message and whether Desktop alerts are on. The
-summary of the runs going shrinks to one line when nothing runs. A Failed part, a failure count or See all opens the
-Failures tab.
-_Avoid_: dashboard, monitor
+**Activity page**:
+The page the sidebar's Activity card opens, at `/activity`, with the tabs Runs, Failed runs and Insights. Runs is every
+agent run: whether to look at it (its health), what it does, where its time went, and why it is slow or ended. The three
+tabs have the controls of the Running tray, plus the Queued message and whether Desktop alerts are on. The summary of
+the runs going shrinks to one line when nothing runs. A Failed part, a failure count or See all opens Failed runs.
+_Avoid_: Agent runs page, dashboard, monitor
+
+**Usage page**:
+The page the sidebar's account card opens, at `/usage` (as t3code's), and `mod+U`: the Account usage of each Agent
+account for a range, by day and account, narrowed to one account or agent. It links to Insights for the account picked.
+_Avoid_: Settings › Usage, dashboard
 
 **Insights**:
-The Agent runs page's view of what the agents did in the runs that ended in a range, narrowed by any Insights filters:
+The Activity page's view of what the agents did in the runs that ended in a range, narrowed by any Insights filters:
 how many runs, how they ended, how long they took and what they cost, each against the range of equal length before it
 and drawn day by day; who did the work, the Subagent scorecard, where tool calls fail, by work, cost per run, the latest
 failures, Repos, models, and the top spenders with their agents. Counts, tokens and cost come from the Usage history
@@ -754,11 +764,11 @@ Insights' list of each subagent type, worst failure rate first: agents, failure 
 time, cost per agent and cost. A type that fails a quarter of the time or more is marked as failing often.
 
 **Failures table**:
-The Agent runs page's view of every failed run and failed subagent from the last 90 days, newest first. Each row links to
+The Activity page's Failed runs tab: its view of every failed run and failed subagent from the last 90 days, newest first. Each row links to
 the Session that failed, or reads "Deleted Session" once it is gone, and shows its Failure class and exact error.
 
 **Run health**:
-What the Agent runs page says about a run: on track, slow, needs you, failed or stopped. The daemon reads it from the
+What the Activity page says about a run: on track, slow, needs you, failed or stopped. The daemon reads it from the
 run's steps, its Approvals and its outcome.
 
 **Alert Session**:
@@ -1064,12 +1074,13 @@ _Avoid_: saved state, preferences
 
 **Display size**:
 How large this browser draws the console, as the browser's own zoom would: Small (80%), Medium (90%, the default) or Large
-(100%). Set under Display on Accounts & Privacy, and kept by the browser.
+(100%). Set in Settings › Appearance, and kept by the browser.
 _Avoid_: zoom, font size
 
 **Diagnostics**:
 The Settings tab that shows the daemon's own health: its log, Trace spans, Recent failures, CPU and memory, Child
-processes and OTLP export. Agent runs stay on Insights and Failures, which it links to.
+processes and OTLP export, and Daemon errors: requests that failed, failed runs and failed Scans since the daemon
+started. Agent runs stay on the Activity page's Failed runs and Insights, which it links to.
 _Avoid_: maintenance, debug page
 
 **Trace span**:
@@ -1144,8 +1155,19 @@ The per-start credential in the runtime file. Accepted only on the daemon's own 
 **Desktop app**:
 The Electron app that shows the console on this machine in a window of its own. It attaches to the daemon, starting it
 through the installed command if needed, opens Desktop links, has native menus and updates itself from GitHub Releases.
-It holds no daemon of its own (ADR 0016).
+It holds no daemon of its own (ADR 0016). Its main window has the Window bar in place of the system's title bar.
 _Avoid_: Electron app, desktop client
+
+**Window bar**:
+The title bar the Desktop app's main window draws in place of the system's, as t3code's: a 40 px strip across the top
+that drags the window, with the macOS traffic lights inset on its left, or the Windows and Linux window buttons on its
+right in the page's theme. Session windows and browser tabs have the system's bar or none.
+_Avoid_: title bar, drag region
+
+**Theme**:
+Light, Dark or System, which follows the machine's setting as it changes. Set in Settings › Appearance; the sidebar's
+light/dark button picks Light or Dark. Kept by the browser.
+_Avoid_: color scheme, mode
 
 **Desktop link**:
 An `ops-console://` link the Desktop app opens: a Session, a pull request, or the pairing link of a console on another

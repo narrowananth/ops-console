@@ -1,13 +1,10 @@
 import type { DesktopUpdateState } from '@ops-console/shared';
 import { useState } from 'react';
-import { z } from 'zod';
 import { Section } from '../app/page';
-import { OPEN_PULL_REQUESTS_KEY } from '../app/web-links';
 import { Button } from '../components/ui/button';
 import { Toggle } from '../components/ui/toggle';
 import { desktopBridge } from '../lib/desktop';
 import { useDesktopCli, useDesktopFrontend, useDesktopUpdates } from '../lib/desktop-state';
-import { useStored } from '../lib/remember';
 import { Row } from './about-updates';
 
 function updateText(state: DesktopUpdateState): string {
@@ -37,15 +34,14 @@ function updateText(state: DesktopUpdateState): string {
 }
 
 /**
- * Settings › About in the Desktop app: its own version and update, the ops-console command, the Custom frontend, links
- * as the default browser and Restart the Daemon. Nothing in a browser tab.
+ * Settings › About in the Desktop app: its own version and update, the ops-console command, the Custom frontend and
+ * Restart the Daemon. Nothing in a browser tab.
  */
 export function AboutDesktop() {
   const bridge = desktopBridge();
   const updates = useDesktopUpdates();
   const cli = useDesktopCli();
   const frontend = useDesktopFrontend();
-  const [openPullRequests, setOpenPullRequests] = useStored(OPEN_PULL_REQUESTS_KEY, z.boolean(), true);
   const [restarting, setRestarting] = useState(false);
   if (!bridge) return null;
   const cliState = cli.state;
@@ -150,18 +146,6 @@ export function AboutDesktop() {
                 </Button>
               )}
             </div>
-          </Row>
-        )}
-        {bridge.onWebLink && (
-          <Row
-            title="Open pull requests in Ops Console"
-            text="With Ops Console as the default browser (macOS: System Settings › Desktop & Dock), a pull request link of an imported Repo opens on its page; other links open in the Session's Browser panel."
-          >
-            <Toggle
-              label="Open pull requests in Ops Console"
-              checked={openPullRequests}
-              onChange={setOpenPullRequests}
-            />
           </Row>
         )}
         {bridge.restartDaemon && (

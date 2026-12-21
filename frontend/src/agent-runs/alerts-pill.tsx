@@ -3,16 +3,16 @@ import { useAlertsStatus } from './alerts';
 
 const TEXT = { on: 'Alerts on', off: 'Alerts off', blocked: 'Alerts blocked' } as const;
 
-/** Whether desktop alerts are on, read only: a link to where they are set, Settings › General › Notifications. */
+/** Whether desktop alerts are on, read only: a link to where they are set, Settings › Notifications. */
 export function AlertsPill() {
   const status = useAlertsStatus();
   return (
     <Link
-      to="/settings#notifications"
+      to="/settings?tab=notifications"
       title={
         status === 'blocked'
-          ? 'The browser blocks alerts for this site. Allow notifications in the browser, then set them in Settings › General › Notifications.'
-          : 'Set in Settings › General › Notifications'
+          ? 'The browser blocks alerts for this site. Allow notifications in the browser, then set them in Settings › Notifications.'
+          : 'Set in Settings › Notifications'
       }
       className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs no-underline shadow-sm ${
         status === 'on' ? 'border-divider bg-card text-text' : 'border-divider bg-transparent text-neutral-700'
