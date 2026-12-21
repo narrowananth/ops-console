@@ -21,6 +21,7 @@ import { CloseIcon, MaximizeIcon } from '../components/ui/icons';
 import { htmlRenderDocument, useHtmlRender } from '../lib/agent-pages-queries';
 import { isPageShortcut, useHtmlRenderTheme, usePageShortcuts } from './html-render-theme';
 import { ImageGallery } from './image-gallery';
+import { usePageLinkOpener } from './page-links';
 
 const MAX_REMEMBERED_HEIGHTS = 200;
 /** The height each page last reported, so a frame drawn again opens at it before its page loads. */
@@ -83,11 +84,14 @@ export function HtmlRenderFrame({
   callId,
   title,
   streaming,
+  onFullscreenChange,
 }: {
   sessionId: string;
   callId: string;
   title: string;
   streaming: boolean;
+  /** The page is open full screen: the conversation keeps its message drawn until it closes or unmounts. */
+  onFullscreenChange?: (fullscreen: boolean) => void;
 }) {
   const render = useHtmlRender(sessionId, callId, streaming).data;
   const page = usePageAddress(sessionId, callId, render !== undefined);
@@ -97,6 +101,12 @@ export function HtmlRenderFrame({
   // The page's own report wins: fonts here can be taller than the daemon measured, which would scroll the frame.
   const [contentHeight, setContentHeight] = useState(() => rememberedHeights.get(key));
   const [expanded, setExpanded] = useState(false);
+  // Tied to the dialog's life, so a frame that unmounts while expanded still lets its message go.
+  useEffect(() => {
+    if (!expanded) return;
+    onFullscreenChange?.(true);
+    return () => onFullscreenChange?.(false);
+  }, [expanded, onFullscreenChange]);
   if (render === undefined) return null;
   const height = htmlRenderFrameHeight(render, width, contentHeight);
   return (
@@ -232,11 +242,6 @@ export function HtmlRenderDialog({ src, render, onClose }: { src: string; render
   );
 }
 
-/** Opens a link a page asked for: in a new tab, or the browser outside the desktop app; http and https only. */
-function openLink(url: string) {
-  window.open(url, '_blank', 'noopener,noreferrer');
-}
-
 /**
  * The page in a sandboxed frame. `allow-scripts` and `allow-forms` but never `allow-same-origin`: the page has an opaque
  * origin, so it cannot reach the console's session, storage or API. It keeps the address it first loads.
@@ -272,8 +277,9 @@ export function HtmlRenderDocument({
   const [gallery, setGallery] = useState<{ images: HtmlRenderImage[]; index: number } | null>(null);
   const [follow] = useState(htmlRenderHeightFollower);
   const { shortcuts, blocked } = usePageShortcuts();
-  const latest = useRef({ onContentHeight, onUnhandledEscape, shortcuts, blocked, gallery });
-  latest.current = { onContentHeight, onUnhandledEscape, shortcuts, blocked, gallery };
+  const openLink = usePageLinkOpener();
+  const latest = useRef({ onContentHeight, onUnhandledEscape, shortcuts, blocked, gallery, openLink });
+  latest.current = { onContentHeight, onUnhandledEscape, shortcuts, blocked, gallery, openLink };
 
   const postTheme = () => frame.current?.contentWindow?.postMessage(htmlRenderThemeMessage(theme), '*');
   const postShortcuts = () =>
@@ -306,7 +312,7 @@ export function HtmlRenderDocument({
       if (view.navigator.userActivation?.isActive === false) return;
       const link = readHtmlRenderLinkRequest(event.data);
       if (link !== undefined) {
-        openLink(link.url);
+        now.openLink(link.url);
         element.contentWindow?.postMessage(htmlRenderResult(link.id), '*');
         return;
       }

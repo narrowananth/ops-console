@@ -1,6 +1,7 @@
 import { WS_PATH, WS_PROTOCOL, wsEventSchema } from '@ops-console/shared';
 import { type QueryKey, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
+import { agentPageKeys } from './agent-pages-queries';
 import { type Listener, listeners } from './live-bus';
 import { patchLocalTool, patchTranscript, queryKeys } from './queries';
 import { sessionToken, socketCredential } from './session';
@@ -151,6 +152,12 @@ export function useLiveEvents(): void {
           refetchEvery(queryKeys.sessionDiff(session_id), DIFF_MS);
           refetchEvery(queryKeys.agentRuns, RUNS_MS);
         }
+      }
+      if (event.event === 'agent_page.published') {
+        const { session_id, call_id, kind } = event.data;
+        refetch(
+          kind === 'html_render' ? agentPageKeys.htmlRender(session_id, call_id) : agentPageKeys.mcpApps(session_id),
+        );
       }
       if (event.event === 'session.finished') refetch(queryKeys.messages(event.data.session_id));
       if (event.event === 'session.finished') {

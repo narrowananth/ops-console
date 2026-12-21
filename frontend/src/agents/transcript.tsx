@@ -7,7 +7,7 @@ import {
   splitAttachments,
   splitElementPicks,
 } from '@ops-console/shared';
-import { memo, type ReactNode, useContext, useId, useState } from 'react';
+import { memo, type ReactNode, useCallback, useContext, useId, useMemo, useState } from 'react';
 import { AttachmentViewer, outputAddress, size, type Viewed } from '../components/ui/attachment-viewer';
 import { Spinner } from '../components/ui/button';
 import { CodeBlock } from '../components/ui/code-block';
@@ -28,11 +28,13 @@ import { MentionChip } from '../workspace/mention-chip';
 import { type KnownNames, mentionsIn } from '../workspace/mentions';
 import { unpackMessage } from '../workspace/queued-message';
 import { FileChange } from './file-change';
+import { HtmlRenderFrame } from './html-render';
 import { InlineText } from './inline-text';
+import { McpAppFrame } from './mcp-app';
 import { PlanCard } from './plan-card';
 import { asReport, ReportDocument } from './report-document';
 import { SpawnCard } from './spawn-card';
-import { FindActive, type Placement, placedProps } from './timeline-context';
+import { FindActive, MessagePagesContext, type Placement, placedProps, TimelinePagesContext } from './timeline-context';
 import { messageSegments, type Segment } from './timeline-model';
 import { WorkGroup } from './work-log';
 
@@ -91,15 +93,7 @@ const PartView = memo(function PartView({
       </div>
     );
   }
-  // The page and app frames are not drawn here yet: the transcript names them.
-  if (part.kind === 'html_render') return <p className="m-0 text-xs text-neutral-600">Page: {part.title}</p>;
-  if (part.kind === 'mcp_app') {
-    return (
-      <p className="m-0 text-xs text-neutral-600">
-        App: {part.server} · {part.tool}
-      </p>
-    );
-  }
+  if (part.kind === 'html_render' || part.kind === 'mcp_app') return <AgentPage part={part} />;
   return (
     <div className="flex flex-col gap-1 rounded-lg bg-accent-100 px-3.5 py-2.5 text-[13px] text-accent-900">
       {part.header && <span className="text-xs font-semibold tracking-wide uppercase">{part.header}</span>}
@@ -117,6 +111,38 @@ const PartView = memo(function PartView({
     </div>
   );
 });
+
+/**
+ * A page the agent published with `html_render`, where its call sits in the reply, or an MCP App under its tool call.
+ * Outside a message of a Session (no pages context) neither has a Session to read from, so neither draws.
+ */
+function AgentPage({ part }: { part: Extract<Part, { kind: 'html_render' | 'mcp_app' }> }) {
+  const pages = useContext(MessagePagesContext);
+  const { awaitingUser } = useContext(TimelinePagesContext);
+  if (pages === null) return null;
+  if (part.kind === 'html_render')
+    return (
+      <HtmlRenderFrame
+        key={part.call_id}
+        sessionId={pages.sessionId}
+        callId={part.call_id}
+        title={part.title}
+        streaming={pages.streaming}
+        onFullscreenChange={pages.onFullscreenChange}
+      />
+    );
+  return (
+    <McpAppFrame
+      key={part.call_id}
+      sessionId={pages.sessionId}
+      callId={part.call_id}
+      server={part.server}
+      readOnly={pages.readOnly}
+      awaitingUser={awaitingUser}
+      onFullscreenChange={pages.onFullscreenChange}
+    />
+  );
+}
 
 /** A Result table of the agent's `ops-result` block, with an Expand button that opens the block's JSON in the Viewer. */
 function ExpandableResult({ part }: { part: Extract<Part, { kind: 'result' }> }) {
@@ -222,6 +248,13 @@ function MessageItem({
   };
   const [forking, setForking] = useState(false);
   const [forkError, setForkError] = useState<string | null>(null);
+  const { pin } = useContext(TimelinePagesContext);
+  const onFullscreenChange = useCallback((on: boolean) => pin(message.id, on), [pin, message.id]);
+  const streaming = message.status === 'streaming';
+  const pages = useMemo(
+    () => ({ sessionId, readOnly, streaming, onFullscreenChange }),
+    [sessionId, readOnly, streaming, onFullscreenChange],
+  );
   const fork = () => {
     if (!onFork || forking) return;
     setForking(true);
@@ -268,7 +301,9 @@ function MessageItem({
       </div>
       {agent ? (
         <>
-          <MessageParts message={message} sessionId={readOnly ? null : sessionId} />
+          <MessagePagesContext.Provider value={pages}>
+            <MessageParts message={message} sessionId={readOnly ? null : sessionId} />
+          </MessagePagesContext.Provider>
           {message.status !== 'streaming' && <OutputChips sessionId={sessionId} files={files} />}
           {message.status === 'done' && (
             <div className="flex items-center gap-1 pt-1 text-xs text-neutral-600">

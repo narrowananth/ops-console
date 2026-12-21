@@ -115,7 +115,7 @@ function isContentBlock(block: unknown): boolean {
     );
   }
   const fields = BLOCK_FIELDS.get(block.type);
-  return fields !== undefined && fields.every((field) => typeof block[field] === 'string');
+  return fields?.every((field) => typeof block[field] === 'string') === true;
 }
 
 /**
