@@ -164,7 +164,7 @@ test('with the page behind, each Session event shows one system notification, an
     focused: false,
     storage: { 'ops-console:notify.mode': '"notifications"' },
   });
-  await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=notifications#token=${daemon.token}`);
   const ws = await socket();
   await expect(page.getByLabel('Session notifications')).toHaveValue('notifications');
 
@@ -254,7 +254,7 @@ test('a toast leaves after five seconds unless the pointer rests on it', async (
     focused: true,
     storage: { 'ops-console:notify.in-app': 'true' },
   });
-  await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=notifications#token=${daemon.token}`);
   const ws = await socket();
   send(ws, 'question.asked', { session_id: 's2', request_id: 'q1' });
   const toast = page.getByRole('region', { name: 'Notification toasts' }).getByRole('listitem');
@@ -271,7 +271,7 @@ test('sound plays per event: a chime when a turn completes, a repeated note when
   page,
 }) => {
   const { socket } = await prepare(page, { focused: true, storage: { 'ops-console:notify.mode': '"sound"' } });
-  await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=notifications#token=${daemon.token}`);
   const ws = await socket();
   // Audio starts only after the operator touched the page.
   await page.mouse.click(5, 5);
@@ -351,7 +351,7 @@ test('screen readers hear other Sessions in the background, and the open Session
   // Status only reads no messages.
   await expect(detail).toHaveText('');
 
-  await page.goto(`${daemon.url}/settings?tab=general`);
+  await page.goto(`${daemon.url}/settings?tab=notifications`);
   await page.getByLabel('Screen reader announcements').selectOption('everything');
   await page.goto(`${daemon.url}/sessions?session=s1`);
   const next = await socket(2);
@@ -380,7 +380,7 @@ test('the window title names the open Session and its Repo, and leads with its s
   const { sessions } = await prepare(page, { focused: true, storage: {} });
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
   await expect(page).toHaveTitle('checkout-api / Fix the cart - Ops Console');
-  await page.goto(`${daemon.url}/settings?tab=general`);
+  await page.goto(`${daemon.url}/settings?tab=notifications`);
   await expect(page).toHaveTitle('Ops Console');
 
   await page.getByRole('switch', { name: 'Screen reader window title' }).click();
@@ -400,7 +400,7 @@ test('a browser that used the console keeps its chime and alerts in the mode; a 
       sessionStorage.setItem('prepared', '1');
       for (const [key, value] of Object.entries(entries)) localStorage.setItem(key, value);
     }, storage);
-    await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
+    await page.goto(`${daemon.url}/settings?tab=notifications#token=${daemon.token}`);
     const value = await page.getByLabel('Session notifications').inputValue();
     await context.close();
     return value;

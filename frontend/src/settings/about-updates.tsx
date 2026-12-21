@@ -55,7 +55,7 @@ export function AboutUpdates() {
   };
 
   return (
-    <Section title="Ops Console" sub="The daemon's version, its update track, and the agents' CLIs.">
+    <Section title="Ops Console" sub="The daemon's version and its update track.">
       <div className="divide-y divide-line rounded-lg border border-line bg-card">
         {managed && <Row title="Organization" text={managed} />}
         <Row

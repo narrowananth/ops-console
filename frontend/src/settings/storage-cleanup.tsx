@@ -71,7 +71,7 @@ function EntryRow({ entry }: { entry: CleanupEntry }) {
 }
 
 /**
- * Artifacts and logs in Settings › Storage & privacy › Maintenance: retention of rotated logs, and Delete now, which runs the
+ * Settings › Storage & privacy › Cleanup rules: retention of rotated logs, and Delete now, which runs the
  * Storage cleanup at once and shows what it removed, kept and could not remove.
  */
 export function StorageCleanupRows() {

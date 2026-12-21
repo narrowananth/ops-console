@@ -120,7 +120,7 @@ test('Start at login shows in the On this machine section, after Notifications',
   await expect(login).toContainText('on');
   await expect(login.getByRole('button', { name: 'Open Login Items' })).toBeVisible();
   const headings = await main.getByRole('heading', { level: 2 }).allTextContents();
-  expect(headings.indexOf('On this machine')).toBeGreaterThan(headings.indexOf('Notifications'));
+  expect(headings.at(-1)).toBe('On this machine');
 });
 
 /** Answers `/api/machine/admin` from `state`, as the daemon would; a PUT runs `answer` and records its body. */
@@ -563,22 +563,25 @@ test('a stored choice that no longer reads falls back to the default', async ({ 
   await expect(whose.getByRole('button', { name: 'Mine', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
 
+/** The sidebar button's tip: its name and its shortcut, mod+b (t3code's), as this OS writes it. */
+const SIDEBAR_TIP = /^Collapse sidebar\s+(⌘B|Ctrl\+B)$/;
+
 test('a control explains itself on hover and on keyboard focus, then keeps its title', async ({ page }) => {
   await page.goto(`${daemon.url}/#token=${daemon.token}`);
   const collapse = page.getByRole('button', { name: 'Collapse sidebar' });
   const tip = page.getByRole('tooltip');
 
   await collapse.hover();
-  await expect(tip).toHaveText('Collapse sidebar [');
-  await expect(collapse).toHaveAccessibleDescription('Collapse sidebar [');
+  await expect(tip).toHaveText(SIDEBAR_TIP);
+  await expect(collapse).toHaveAccessibleDescription(SIDEBAR_TIP);
   await page.mouse.move(600, 400);
   await expect(tip).toHaveCount(0);
-  await expect(collapse).toHaveAttribute('title', 'Collapse sidebar  [');
+  await expect(collapse).toHaveAttribute('title', SIDEBAR_TIP);
 
   await collapse.focus();
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Tab');
-  await expect(tip).toHaveText('Collapse sidebar [');
+  await expect(tip).toHaveText(SIDEBAR_TIP);
   await page.keyboard.press('Escape');
   await expect(tip).toHaveCount(0);
 });

@@ -190,7 +190,7 @@ test('the Session panel lists side chats, and Settings can open them in the main
   await panel.getByRole('link', { name: /Side chat/ }).click();
   await expect(page.getByRole('region', { name: 'Side chat Side chat' })).toBeVisible();
 
-  await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=chat#token=${daemon.token}`);
   await page.locator('#chat').getByText('Main view', { exact: true }).click();
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
   await box(page).first().fill('/side second question');

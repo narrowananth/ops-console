@@ -55,7 +55,7 @@ test('Volume sets how loud the sounds are, is kept in the browser, and is off li
   await page.addInitScript(() => {
     if (!localStorage.getItem('ops-console:notify.mode')) localStorage.setItem('ops-console:notify.mode', '"sound"');
   });
-  await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=notifications#token=${daemon.token}`);
   const peaks = () => page.evaluate(() => (window as unknown as { peaks: number[] }).peaks);
   const volume = page.getByRole('slider', { name: 'Volume' });
   await expect(volume).toHaveValue('100');

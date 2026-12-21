@@ -1,0 +1,19 @@
+{
+  "_meta": {
+    "machineTranslated": true,
+    "needsReview": true
+  },
+  "section": "Sprache und Zeit",
+  "language": "Sprache",
+  "languageHint": "Systemstandard folgt der Sprache deines Browsers oder Betriebssystems.",
+  "systemDefault": "Systemstandard",
+  "resetLanguage": "Sprache auf Standard zurücksetzen",
+  "timeFormat": "Zeitformat",
+  "timeFormatHint": "Systemstandard folgt der Uhreinstellung deines Browsers oder Betriebssystems.",
+  "twelveHour": "12 Stunden",
+  "twentyFourHour": "24 Stunden",
+  "resetTimeFormat": "Zeitformat auf Standard zurücksetzen",
+  "reset": "Zurücksetzen",
+  "preview": "Jetzt: {time}",
+  "machineTranslated": "Diese Sprache wurde maschinell übersetzt und wartet auf Prüfung. Manche Texte lesen sich vielleicht seltsam."
+}

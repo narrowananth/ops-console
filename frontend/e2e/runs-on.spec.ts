@@ -29,7 +29,7 @@ const session = (fields: SessionChange) =>
     agent: 'codex',
     harness: 'codex',
     harnesses: ['claude', 'codex'],
-    supports: { edit: true, warm: false, steer: 'native', plan: true },
+    supports: { edit: true, warm: false, steer: 'native', plan: true, goals: 'controls', compact: true },
     ...fields,
   });
 
@@ -72,7 +72,7 @@ test('Handoff size saves a whole number of tokens from 1,024 to 64,000', async (
     if (route.request().method() === 'PATCH') patched.push(route.request().postDataJSON());
     return route.continue();
   });
-  await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=chat#token=${daemon.token}`);
   const size = page.getByRole('spinbutton', { name: 'Handoff size' });
   await expect(size).toHaveValue('16000');
   await size.fill('500');

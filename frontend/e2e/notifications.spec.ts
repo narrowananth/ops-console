@@ -80,7 +80,7 @@ test('Session notifications are one mode in Settings › General, and choosing n
 }) => {
   await allowAlerts(page);
   await agents(page);
-  await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=notifications#token=${daemon.token}`);
 
   const section = page.getByRole('region', { name: 'Notifications' });
   const mode = section.getByLabel('Session notifications');
@@ -120,7 +120,7 @@ test('a refused browser says why, offers Sound only, and leaves the mode as it w
     });
   });
   await agents(page);
-  await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=notifications#token=${daemon.token}`);
   const mode = page.getByLabel('Session notifications');
   await mode.selectOption('notifications');
   await expect(page.getByRole('region', { name: 'Notifications' })).toContainText(
@@ -142,15 +142,15 @@ test('the Agent runs page has no Alerts card, and its pill reads the status and 
   await expect(page.getByRole('region', { name: 'Alerts' })).toHaveCount(0);
   await expect(page.getByLabel('Session notifications')).toHaveCount(0);
   const pill = page.getByRole('link', { name: 'Alerts off' });
-  await expect(pill).toHaveAttribute('href', '/settings#notifications');
-  await expect(pill).toHaveAttribute('title', 'Set in Settings › General › Notifications');
+  await expect(pill).toHaveAttribute('href', '/settings?tab=notifications');
+  await expect(pill).toHaveAttribute('title', 'Set in Settings › Notifications');
 
   await page.evaluate((key) => localStorage.setItem(key, '"notifications"'), MODE);
   await page.reload();
   await expect(page.getByRole('link', { name: 'Alerts on' })).toBeVisible();
 
   await page.getByRole('link', { name: 'Alerts on' }).click();
-  await expect(page).toHaveURL(/\/settings#notifications$/);
+  await expect(page).toHaveURL(/\/settings\?tab=notifications$/);
   await expect(page.getByRole('region', { name: 'Notifications' })).toBeInViewport();
 });
 
@@ -168,36 +168,35 @@ test('the pill says blocked when the browser refused alerts', async ({ page }) =
   await expect(page.getByRole('link', { name: 'Alerts blocked' })).toBeVisible();
 });
 
-test('the tabs move with the arrow keys, and a link to #notifications opens the General tab', async ({ page }) => {
+test('the tabs move with the arrow keys, and an old link to #notifications opens the Notifications tab', async ({
+  page,
+}) => {
   await agents(page);
-  await page.route('**/api/agent-accounts/usage**', (route) =>
-    route.fulfill({ status: 500, json: { error: { code: 'x', message: 'no' } } }),
-  );
   const tab = (name: string) =>
     page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: new RegExp(`^${name}\\b`) });
-  await page.goto(`${daemon.url}/settings?tab=usage#token=${daemon.token}`);
-  await expect(tab('Usage')).toHaveAttribute('aria-current', 'page');
+  await page.goto(`${daemon.url}/settings?tab=keybindings#token=${daemon.token}`);
+  await expect(tab('Keybindings')).toHaveAttribute('aria-current', 'page');
   await page.evaluate(() => {
     history.pushState(null, '', '/settings#notifications');
     dispatchEvent(new PopStateEvent('popstate'));
   });
-  const general = tab('General');
-  await expect(general).toHaveAttribute('aria-current', 'page');
-  await expect(page).not.toHaveURL(/tab=usage/);
+  const notifications = tab('Notifications');
+  await expect(notifications).toHaveAttribute('aria-current', 'page');
+  await expect(page).toHaveURL(/tab=notifications#notifications$/);
   await expect(page.getByRole('region', { name: 'Notifications' })).toBeInViewport();
-  // General is the last tab: Home goes back to Accounts.
-  await general.press('Home');
+  await notifications.focus();
+  await notifications.press('ArrowUp');
+  await expect(tab('Keybindings')).toHaveAttribute('aria-current', 'page');
+  await expect(page).toHaveURL(/tab=keybindings/);
+  await tab('Keybindings').press('ArrowDown');
+  await expect(notifications).toHaveAttribute('aria-current', 'page');
+  // The next group starts with Accounts.
+  await notifications.press('ArrowDown');
   const accounts = tab('Accounts');
   await expect(accounts).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('region', { name: 'Notifications' })).toHaveCount(0);
-  await accounts.focus();
-  await accounts.press('ArrowDown');
-  await expect(tab('Usage')).toHaveAttribute('aria-current', 'page');
-  await expect(page).toHaveURL(/tab=usage/);
-  await tab('Usage').press('ArrowUp');
-  await expect(accounts).toHaveAttribute('aria-current', 'page');
-  await expect(accounts).toContainText('1');
-  await expect(page.getByRole('region', { name: 'Accounts', exact: true })).toBeVisible();
+  await accounts.press('Home');
+  await expect(tab('General')).toHaveAttribute('aria-current', 'page');
 });
 
 type Recorded = {
@@ -256,7 +255,7 @@ const clickAlert = (page: Page, index: number) =>
 test('Alert status says the browser allows alerts, and Send a test alert shows one now', async ({ page }) => {
   await recordAlerts(page, 'granted');
   await agents(page);
-  await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=notifications#token=${daemon.token}`);
   const section = page.getByRole('region', { name: 'Notifications' });
   const row = section.getByText('Alert status').locator('..');
   await expect(row).toContainText('Allowed for');
@@ -281,7 +280,7 @@ test('an alert left on while the browser blocks alerts says none will show, and 
   await recordAlerts(page, 'denied');
   await agents(page);
   await page.addInitScript(([key]) => localStorage.setItem(key as string, '"notifications"'), [MODE]);
-  await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=notifications#token=${daemon.token}`);
   const section = page.getByRole('region', { name: 'Notifications' });
   await expect(section.getByLabel('Session notifications')).toHaveValue('notifications');
   await expect(section.getByText('Alert status').locator('..')).toContainText('Blocked in this browser for');
@@ -298,7 +297,7 @@ test('before the browser is asked, the status says so, and a test asks once and 
 }) => {
   await recordAlerts(page, 'default', 'granted');
   await agents(page);
-  await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=notifications#token=${daemon.token}`);
   const section = page.getByRole('region', { name: 'Notifications' });
   await expect(section.getByText('Alert status').locator('..')).toContainText('Not asked yet for');
   await expect(section.getByRole('alert')).toHaveCount(0);

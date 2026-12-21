@@ -107,7 +107,19 @@ export class SessionLifecycle {
     if (this.sessions.queuedFor(id).length > 0) {
       throw invalid('the Session has a queued message. Send it or take it back before settling.');
     }
-    return this.sessions.write(id, this.settled(new Date().toISOString(), SettledBy.Operator));
+    return this.announceSettled(this.sessions.write(id, this.settled(new Date().toISOString(), SettledBy.Operator)));
+  }
+
+  private readonly settledListeners: ((row: SessionRow) => void)[] = [];
+
+  /** Hears each Session that settles, by the operator or by auto-settle. */
+  onSettled(listener: (row: SessionRow) => void): void {
+    this.settledListeners.push(listener);
+  }
+
+  private announceSettled(row: SessionRow): SessionRow {
+    for (const listener of this.settledListeners) listener(row);
+    return row;
   }
 
   /** Reopens a settled Session at the top of Active; auto-settle leaves it until its next message. */
@@ -176,7 +188,7 @@ export class SessionLifecycle {
     if (!row || this.runs.get(id)) return null;
     const due = stillDue(row);
     if (due === null) return null;
-    return this.sessions.write(id, this.settled(due.at, due.by));
+    return this.announceSettled(this.sessions.write(id, this.settled(due.at, due.by)));
   }
 
   /** The values a settle writes: out of Pinned, off its Active place, awake. */

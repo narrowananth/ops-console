@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "description": "URL of this file's JSON Schema, https://opsconsole.org/schema/ops-console.json.",
+      "type": "string"
+    },
+    "iconPath": {
+      "description": "Repo-relative path of the Repo's icon (svg, png, ico), checked before the usual icon files.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "worktreeSubmodules": {
+      "description": "How a new Session worktree fills submodules: \"recursive\" (the default), \"top-level\" or \"none\". The Repo's own choice and this machine's in Ops Console win over it.",
+      "type": "string",
+      "enum": ["recursive", "top-level", "none"]
+    },
+    "worktreeSparsePatternsPath": {
+      "description": "Repo-relative file of git sparse-checkout patterns (non-cone). New worktrees check out only what it matches; a pattern file the branch lacks fails the worktree.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "ignoreRepositories": {
+      "description": "Repositories inside this folder, as relative paths, that an import of the folder leaves out.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "worktreeLayout": {
+      "type": "object",
+      "properties": {
+        "create": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Shell command that makes the Session worktree in place of the console: it runs in the Repo folder with OPS_CONSOLE_PROJECT_ROOT, OPS_CONSOLE_WORKTREE_ROOT, OPS_CONSOLE_WORKTREE_PROJECT_PATH, OPS_CONSOLE_WORKTREE_BRANCH, OPS_CONSOLE_WORKTREE_BASE and OPS_CONSOLE_WORKTREE_REPOSITORIES set, and must leave a git worktree of the Repo on the branch at OPS_CONSOLE_WORKTREE_PROJECT_PATH. Ten minutes; runs only once the operator approves its exact text."
+        },
+        "remove": {
+          "description": "Shell command run before the console removes the worktree, with the same variables. It must cope with a folder that is partly gone.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      },
+      "required": ["create"],
+      "description": "Lets the Repo make and remove a Session's worktree itself."
+    },
+    "scripts": {
+      "description": "Up to 50 Actions shared with everyone who opens this Repo in Ops Console.",
+      "maxItems": 50,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Name shown in the Actions list and the Terminals menu; it also gives the Action its id."
+          },
+          "command": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "Shell command run as a Session process in the Session's worktree."
+          },
+          "icon": {
+            "description": "Icon beside the Action. Defaults to \"play\".",
+            "type": "string",
+            "enum": ["play", "test", "lint", "configure", "build", "debug"]
+          },
+          "runOnWorktreeCreate": {
+            "description": "Runs when the console makes a Session worktree of this Repo. Only the first such script runs.",
+            "type": "boolean"
+          },
+          "runOnSettle": {
+            "description": "Runs in the Session's worktree each time the Session settles. Only the first such script runs.",
+            "type": "boolean"
+          },
+          "stopOnSettle": {
+            "description": "Stops this Action's process when its Session settles.",
+            "type": "boolean"
+          },
+          "async": {
+            "description": "Only for runOnWorktreeCreate. True (the default) lets the agent start at once; false holds its first run until the script exits.",
+            "type": "boolean"
+          },
+          "previewUrl": {
+            "description": "Address the Session's Browser panel opens for this Action.",
+            "type": "string",
+            "minLength": 1
+          },
+          "autoOpenPreview": {
+            "description": "Opens the Browser panel at previewUrl as soon as the Action starts.",
+            "type": "boolean"
+          }
+        },
+        "required": ["name", "command"],
+        "description": "An Action every teammate gets in Ops Console."
+      }
+    }
+  },
+  "$id": "https://opsconsole.org/schema/ops-console.json",
+  "title": "Ops Console project file",
+  "description": "A Repo's checked-in ops-console.json: Actions, worktree options and folders to leave out of an import."
+}

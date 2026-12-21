@@ -8,12 +8,19 @@ import { useEffect, useState } from 'react';
 import { MachineSection } from '../agents/machine-section';
 import { Section } from '../app/page';
 import { Segmented } from '../components/ui/segmented';
+import { LanguageSection } from './language-section';
+import { BackgroundSection } from './maintenance-section';
 
-/** Settings › General: what the desktop app asks before it quits, and this machine. */
+/**
+ * Settings › General: the interface language and time format, what the desktop app asks before it quits, what the console
+ * does in the background, and what this machine lets it do.
+ */
 export function GeneralPane() {
   return (
     <div>
+      <LanguageSection />
       <ConfirmationsSection />
+      <BackgroundSection />
       <MachineSection />
     </div>
   );

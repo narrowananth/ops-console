@@ -57,6 +57,8 @@ export type DesktopBridge = {
   windowBar?: 'darwin' | 'win32' | 'linux';
   /** The page's theme, so the window buttons on its bar match it. */
   setWindowBarTheme?: (theme: 'light' | 'dark') => void;
+  /** The OS's interface languages and regional locale; `navigator.languages` in the app is pinned to its own. */
+  systemLocales?: () => unknown;
 };
 
 /** The desktop app's bridge, or `null` in a browser. */

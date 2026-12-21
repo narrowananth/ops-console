@@ -50,7 +50,7 @@ export const TABS: { id: SettingsTab; group: SettingsGroup; label: string; sub: 
     id: 'general',
     group: PREFERENCES,
     label: 'General',
-    sub: 'quit shortcut, this machine',
+    sub: 'language, time format, quit shortcut, background work, this machine',
     icon: icon(
       <>
         <rect x="3" y="4" width="18" height="12" rx="2" />
@@ -144,7 +144,7 @@ export const TABS: { id: SettingsTab; group: SettingsGroup; label: string; sub: 
     id: 'worktrees',
     group: CODE,
     label: 'Worktrees',
-    sub: 'cleanup of Session worktrees',
+    sub: 'layout, submodules, cleanup',
     icon: icon(
       <>
         <circle cx="6" cy="5" r="2" />
@@ -171,7 +171,7 @@ export const TABS: { id: SettingsTab; group: SettingsGroup; label: string; sub: 
     id: 'storage',
     group: MORE,
     label: 'Storage & privacy',
-    sub: 'what the console keeps, cleanup, the database, keep awake',
+    sub: 'what the console keeps, deleting it, cleanup rules, the database',
     icon: icon(
       <>
         <rect x="5" y="11" width="14" height="9" rx="2" />
@@ -237,8 +237,10 @@ export const settingsTabPath = (tab: SettingsTab, section?: string) =>
 /** Which tab now holds each section an old `/settings#…` or `?tab=general#…` link names. */
 const SECTION_TABS: Record<string, SettingsTab> = {
   display: 'appearance',
+  language: 'general',
   confirmations: 'general',
   'on-this-machine': 'general',
+  background: 'general',
   chat: 'chat',
   handoff: 'chat',
   notifications: 'notifications',
@@ -248,7 +250,7 @@ const SECTION_TABS: Record<string, SettingsTab> = {
 
 /**
  * Where an old Settings address goes now, or null when it is current. Usage left Settings for its own page, Runs,
- * Insights and Failures for the Activity page, and Privacy joined Maintenance in Storage & privacy; a section General
+ * Insights and Failures for the Activity page, Privacy for Storage & privacy; a section General
  * once held opens the tab that holds it now. Every other part of the address comes along.
  */
 export function movedSettingsAddress(search: string, hash: string): string | null {

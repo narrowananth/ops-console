@@ -49,7 +49,7 @@ const account = {
   sign_in_link: null,
 };
 
-/** The Privacy tab with its daemon calls faked; every write the tab makes is kept. */
+/** Settings › Storage & privacy with its daemon calls faked; every write the tab makes is kept. */
 async function open(page: Page, report: unknown = REPORT) {
   const state = {
     deletes: [] as unknown[],
@@ -121,45 +121,44 @@ async function open(page: Page, report: unknown = REPORT) {
     state.compacts.push(route.request().postDataJSON());
     return route.fulfill({ json: { data: { alerts: 4642, freed_bytes: 43 * MB } } });
   });
-  await page.goto(`${daemon.url}/settings?tab=privacy#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=storage#token=${daemon.token}`);
   return state;
 }
 
-const panel = (page: Page) => page.getByRole('region', { name: 'Privacy', exact: true });
+const panel = (page: Page) => page.getByRole('region', { name: 'Storage & privacy', exact: true });
 const tab = (page: Page, name: string) =>
   page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: new RegExp(`^${name}\\b`) });
 
-test('Privacy is the third tab after Accounts and Usage, reached by the arrow keys, and shows what the Mac keeps', async ({
+test('Storage & privacy sits in More after Remote access, is reached by the arrow keys, and shows what the Mac keeps', async ({
   page,
 }) => {
   await open(page);
-  await expect(tab(page, 'Privacy')).toHaveAttribute('aria-current', 'page');
-  await expect(page).toHaveURL(/tab=privacy/);
-  // The arrow keys move from the open tab: Accounts, Usage, Privacy; Home and End go to the first and last.
-  const accounts = tab(page, 'Accounts');
-  await accounts.click();
+  const storage = tab(page, 'Storage & privacy');
+  await expect(storage).toHaveAttribute('aria-current', 'page');
+  await expect(page).toHaveURL(/tab=storage/);
+  // The arrow keys move from the open tab; Home and End go to the first and last, and the ends wrap.
+  const remote = tab(page, 'Remote access');
+  await remote.click();
   // The keys move from the open tab, so wait until the click has opened this one.
-  await expect(accounts).toHaveAttribute('aria-current', 'page');
-  await accounts.press('ArrowDown');
-  await expect(tab(page, 'Usage')).toHaveAttribute('aria-current', 'page');
-  await tab(page, 'Usage').press('ArrowDown');
-  await expect(tab(page, 'Privacy')).toHaveAttribute('aria-current', 'page');
-  await tab(page, 'Privacy').press('Home');
-  await expect(accounts).toHaveAttribute('aria-current', 'page');
-  // General is the last tab: ArrowUp from the first wraps to it.
-  await accounts.press('ArrowUp');
+  await expect(remote).toHaveAttribute('aria-current', 'page');
+  await remote.press('ArrowDown');
+  await expect(storage).toHaveAttribute('aria-current', 'page');
+  await storage.press('ArrowDown');
+  await expect(tab(page, 'Diagnostics')).toHaveAttribute('aria-current', 'page');
+  await tab(page, 'Diagnostics').press('Home');
   await expect(tab(page, 'General')).toHaveAttribute('aria-current', 'page');
   await tab(page, 'General').press('ArrowUp');
-  await expect(tab(page, 'Failures')).toHaveAttribute('aria-current', 'page');
-  await tab(page, 'Failures').press('End');
+  await expect(tab(page, 'About')).toHaveAttribute('aria-current', 'page');
+  await tab(page, 'About').press('ArrowDown');
   await expect(tab(page, 'General')).toHaveAttribute('aria-current', 'page');
-  await tab(page, 'General').press('Home');
-  await expect(accounts).toHaveAttribute('aria-current', 'page');
-  await accounts.press('ArrowDown');
-  await expect(tab(page, 'Usage')).toHaveAttribute('aria-current', 'page');
-  await tab(page, 'Usage').press('ArrowDown');
-  await expect(tab(page, 'Privacy')).toHaveAttribute('aria-current', 'page');
-  await expect(page).toHaveURL(/tab=privacy/);
+  await tab(page, 'General').press('End');
+  await expect(tab(page, 'About')).toHaveAttribute('aria-current', 'page');
+  await tab(page, 'About').press('ArrowUp');
+  await expect(tab(page, 'Archive')).toHaveAttribute('aria-current', 'page');
+  await tab(page, 'Archive').press('ArrowUp');
+  await tab(page, 'Diagnostics').press('ArrowUp');
+  await expect(storage).toHaveAttribute('aria-current', 'page');
+  await expect(page).toHaveURL(/tab=storage/);
 
   const list = panel(page).getByRole('list', { name: 'What the console keeps' });
   await expect(panel(page)).toContainText('5.98 GB in all, for 34 Sessions, 2 with a run going.');
@@ -204,9 +203,7 @@ test('with nothing left behind, that button is off and says so', async ({ page }
 test('Delete ended Sessions asks first and sends the scope ended', async ({ page }) => {
   const state = await open(page);
   await expect(
-    panel(page).getByText(
-      'Usage history is never deleted here. Run details are kept 90 days, then cleared automatically.',
-    ),
+    panel(page).getByText('Usage history stays for good; run details go after 90 days.', { exact: false }),
   ).toBeVisible();
   await panel(page).getByRole('button', { name: 'Delete ended Sessions', exact: true }).click();
   const dialog = page.getByRole('alertdialog');
@@ -262,7 +259,7 @@ test('Shrink the Monitor’s log lines clears resolved Alerts by age, or all of 
   await expect.poll(() => state.compacts).toEqual([{ older_than_days: 30 }, { older_than_days: 0 }]);
 });
 
-test('Clean up by itself starts off, and each choice is saved as the privacy setting', async ({ page }) => {
+test('Deleting by itself starts off, and each choice is saved as the privacy setting', async ({ page }) => {
   // A dropdown closes when the page scrolls, so the window is tall enough that no control needs scrolling to.
   await page.setViewportSize({ width: 1280, height: 1800 });
   const state = await open(page);

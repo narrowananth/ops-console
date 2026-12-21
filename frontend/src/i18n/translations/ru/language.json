@@ -1,0 +1,19 @@
+{
+  "_meta": {
+    "machineTranslated": true,
+    "needsReview": true
+  },
+  "section": "Язык и время",
+  "language": "Язык",
+  "languageHint": "Системный вариант следует языку браузера или ОС.",
+  "systemDefault": "Как в системе",
+  "resetLanguage": "Сбросить язык",
+  "timeFormat": "Формат времени",
+  "timeFormatHint": "Системный вариант следует настройке часов браузера или ОС.",
+  "twelveHour": "12-часовой",
+  "twentyFourHour": "24-часовой",
+  "resetTimeFormat": "Сбросить формат времени",
+  "reset": "Сбросить",
+  "preview": "Сейчас: {time}",
+  "machineTranslated": "Этот язык переведён машинно и ожидает проверки. Некоторые фразы могут звучать странно."
+}

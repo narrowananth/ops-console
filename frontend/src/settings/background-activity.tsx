@@ -106,7 +106,7 @@ function Choice({
 }
 
 /**
- * Background activity in Settings › Storage & privacy › Maintenance: a profile, what the daemon does now, and under Advanced the
+ * Background activity in Settings › General › Background work: a profile, what the daemon does now, and under Advanced the
  * knobs that override the profile.
  */
 export function BackgroundActivityRows() {

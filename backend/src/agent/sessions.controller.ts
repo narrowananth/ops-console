@@ -579,9 +579,22 @@ export class SessionsController {
 
   @Post(':id/messages')
   @HttpCode(202)
-  send(@Param() params: unknown, @Body() body: unknown): { data: { message_id: string; side_chat_id?: string } } {
+  async send(
+    @Param() params: unknown,
+    @Body() body: unknown,
+  ): Promise<{ data: { message_id: string; side_chat_id?: string } }> {
     const { id } = parseInput(idParams, params, 'params');
     const { text, skill } = parseInput(sendMessageSchema, body, 'body');
-    return { data: this.runtime.send(id, text, skill) };
+    return { data: await this.runtime.sendOperator(id, text, skill) };
+  }
+
+  /**
+   * Restart agent session: the next message starts a new agent process, which reads skills, plugins and MCP servers
+   * again (docs/specs/goals-and-compact.md). 409 `session_busy` while a run goes.
+   */
+  @Post(':id/agent/restart')
+  @HttpCode(204)
+  restartAgent(@Param() params: unknown): void {
+    this.runtime.restartAgent(parseInput(idParams, params, 'params').id);
   }
 }

@@ -12,6 +12,7 @@ import {
   RETRY_CHANNEL,
   REVEAL_CHANNEL,
   SIGN_IN_CHANNEL,
+  SYSTEM_LOCALES_CHANNEL,
   UPDATES_CHANNEL,
   UPDATES_STATE_CHANNEL,
   WEB_LINK_CHANNEL,
@@ -105,6 +106,10 @@ contextBridge.exposeInMainWorld('opsConsoleDesktop', {
   /** The page's theme, so the window buttons on its bar match it. */
   setWindowBarTheme(theme: 'light' | 'dark'): void {
     ipcRenderer.send(WINDOW_BAR_THEME_CHANNEL, theme);
+  },
+  /** The OS's interface languages, most preferred first, and its regional locale for dates and times. */
+  systemLocales(): unknown {
+    return ipcRenderer.sendSync(SYSTEM_LOCALES_CHANNEL);
   },
 });
 

@@ -12,8 +12,8 @@ test('Diagnostics shows the daemon log, its spans and processes, and saves an OT
     await expect(page.getByRole('heading', { name: title })).toBeVisible();
   }
   const pane = page.getByRole('region', { name: 'Diagnostics' });
-  await expect(pane.getByRole('link', { name: 'Failures' })).toHaveAttribute('href', '/settings?tab=failures');
-  await expect(pane.getByRole('link', { name: 'Insights' })).toHaveAttribute('href', '/settings?tab=insights');
+  await expect(pane.getByRole('link', { name: 'Failures' })).toHaveAttribute('href', '/activity?tab=failures');
+  await expect(pane.getByRole('link', { name: 'Insights' })).toHaveAttribute('href', '/activity?tab=insights');
 
   const log = page.getByRole('region', { name: 'Daemon log' });
   await expect(log.getByText('INFO', { exact: true }).first()).toBeVisible();

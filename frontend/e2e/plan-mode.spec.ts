@@ -26,7 +26,7 @@ const session = (fields: SessionChange) =>
     title: 'Fix the checkout 500s',
     access_mode: 'full',
     interaction_mode: 'plan',
-    supports: { edit: true, warm: true, steer: 'native', plan: true },
+    supports: { edit: true, warm: true, steer: 'native', plan: true, goals: 'native', compact: true },
     created_at: NOW,
     last_active_at: NOW,
     ...fields,
@@ -114,7 +114,7 @@ test('the Plan switch is off, with the reason, on an agent with no plan mode', a
     model: 'cursor-auto',
     agent: 'cursor',
     interaction_mode: 'default',
-    supports: { edit: false, warm: false, steer: 'restart', plan: false },
+    supports: { edit: false, warm: false, steer: 'restart', plan: false, goals: 'none', compact: false },
   });
   await page.getByRole('button', { name: 'Model, effort and access' }).click();
   const plan = page.getByRole('switch', { name: /Plan/ });
