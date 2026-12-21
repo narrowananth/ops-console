@@ -1,4 +1,4 @@
-import { createHash, createPublicKey, createVerify, constants } from 'node:crypto';
+import { constants, createHash, createPublicKey, createVerify } from 'node:crypto';
 
 type Packet = { tag: number; body: Buffer };
 

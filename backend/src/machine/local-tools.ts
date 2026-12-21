@@ -530,12 +530,7 @@ export class LocalToolsScanner {
     return Promise.all(PROGRAM_IDS.map((id) => this.one(id, searchPath, env, routes)));
   }
 
-  private async one(
-    id: LocalToolId,
-    searchPath: string,
-    env: NodeJS.ProcessEnv,
-    routes: Routes,
-  ): Promise<LocalTool> {
+  private async one(id: LocalToolId, searchPath: string, env: NodeJS.ProcessEnv, routes: Routes): Promise<LocalTool> {
     const probe = PROBES[id];
     const limit = probe.limitMs ?? CHECK_MS;
     const bin = await onPath(id, searchPath);

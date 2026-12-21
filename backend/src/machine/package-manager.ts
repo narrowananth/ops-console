@@ -198,7 +198,10 @@ const RELEASES: Partial<Record<LocalToolId, Release>> = {
     latest: async (download, platform, arch) => {
       const tag = versionSchema.parse((await download('https://dl.k8s.io/release/stable.txt')).toString('utf8').trim());
       const cpu = linuxArch(platform, arch);
-      return { version: tag.replace(/^v/, ''), url: (file) => `https://dl.k8s.io/release/${tag}/bin/linux/${cpu}/${file}` };
+      return {
+        version: tag.replace(/^v/, ''),
+        url: (file) => `https://dl.k8s.io/release/${tag}/bin/linux/${cpu}/${file}`,
+      };
     },
     asset: (_v, platform, arch) => (linuxArch(platform, arch) ? 'kubectl' : null),
     checksums: (_v, asset) => `${asset}.sha256`,
@@ -336,13 +339,15 @@ export function installRoute(
   const args = LINUX_BREW[id];
   if (args && hasBrew) return { kind: 'brew', args };
   const pkgs = linux.manager === null ? undefined : SYSTEM[id]?.[linux.manager];
-  if (linux.manager !== null && pkgs !== undefined && linux.sudo) return { kind: 'system', manager: linux.manager, pkgs };
+  if (linux.manager !== null && pkgs !== undefined && linux.sudo)
+    return { kind: 'system', manager: linux.manager, pkgs };
   if (id === 'aws' && awsCpu(arch) !== null) return { kind: 'aws-cli' };
   if (release && ownRelease) return { kind: 'release', release };
   const pkg = NPM[id];
   if (pkg) return { kind: 'npm', pkg };
   if (id === 'brew') return byHand('Optional on Linux: the console installs every program without it');
-  if (pkgs !== undefined) return byHand(`Turn Administrator access on to install it with ${linux.manager}`);
+  if (pkgs !== undefined)
+    return { kind: 'manual', hint: `Turn Administrator access on to install it with ${linux.manager}` };
   return byHand();
 }
 

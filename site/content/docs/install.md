@@ -8,9 +8,11 @@ Install Ops Console with one command on macOS, Linux or Windows. It needs no sud
 | -- | -------- | ---- |
 | macOS | 13.5 or later | Apple silicon or Intel |
 | Linux | glibc; Ubuntu 22.04 or later is the reference | x64 or arm64 |
-| Windows | 10 1809 or later | x64 |
+| Windows | 10 1809 or later | x64 or ARM64 |
 
 The Browser panel also needs Google Chrome (or Chromium on Linux).
+
+On Windows on ARM64, the installer uses the ARM64 build from the next release on. Until then it installs the x64 build, which Windows 11 runs under emulation.
 
 ## Run the installer
 
@@ -42,7 +44,7 @@ ops-console start
 ops-console open
 ```
 
-If the installer says `~/.local/bin` is not on your PATH, add the line it prints to your shell profile. Homebrew on Linux works too, with the same commands as on macOS.
+If the installer says `~/.local/bin` is not on your PATH, add the line it prints to your shell profile. Homebrew on Linux is optional. If you have it, the macOS commands work too. Without it, the console installs tools with your distribution's package manager or each vendor's own download.
 
 </div>
 <div data-os="Windows">
@@ -55,7 +57,7 @@ ops-console start
 ops-console open
 ```
 
-Open a new terminal before the first `ops-console`. Or with Scoop:
+Open a new terminal before the first `ops-console`. Or with Scoop. Install Scoop first from [scoop.sh](https://scoop.sh), then run:
 
 ```
 scoop bucket add ops-console https://github.com/narrowananth/ops-console
