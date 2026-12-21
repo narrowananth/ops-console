@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test, type WebSocketRoute } from '@playwright/test';
+import { type FakeSession, fakeSession } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -20,34 +21,17 @@ const repo = (id: string, name: string, sessionCount = 0) => ({
   session_count: sessionCount,
 });
 
-const session = (id: string, repoId: string, title: string, state = 'idle', branch = 'main') => ({
-  id,
-  kind: 'repo',
-  title,
-  model: 'claude-opus-5-5',
-  effort: 'medium',
-  access_mode: 'auto',
-  agent: 'claude',
-  supports: { edit: true, warm: true },
-  account_id: null,
-  repo_id: repoId,
-  branch,
-  pr_number: null,
-  pr_action: null,
-  extra_repo_ids: [],
-  pull_request: null,
-  pull_requests: [] as { number: number; url: string; branch: string }[],
-  alert_id: null,
-  state,
-  last_message_preview: null,
-  last_error: null,
-  created_at: NOW,
-  last_active_at: NOW,
-  queued_message: null,
-  spawned_by: null,
-  spawned: [],
-  subagents: [],
-});
+const session = (id: string, repoId: string, title: string, state: FakeSession['state'] = 'idle', branch = 'main') =>
+  fakeSession({
+    id,
+    title,
+    repo_id: repoId,
+    branch,
+    pull_requests: [] as { number: number; url: string; branch: string }[],
+    state,
+    created_at: NOW,
+    last_active_at: NOW,
+  });
 
 const repoRoutes = async (page: Page, repos: ReturnType<typeof repo>[], sessions: ReturnType<typeof session>[]) => {
   await page.route('**/api/repos', (route) => route.fulfill({ json: { data: repos, meta: { next_cursor: null } } }));
@@ -321,7 +305,7 @@ test('removing a Repo with Sessions asks whether to keep or delete them', async 
 });
 
 test('Stop ends a run waiting on the operator, and Delete waits until it has', async ({ page }) => {
-  let state = 'waiting_input';
+  let state: FakeSession['state'] = 'waiting_input';
   const stops: string[] = [];
   await page.route('**/api/repos', (route) =>
     route.fulfill({ json: { data: [repo('r1', 'apis', 1)], meta: { next_cursor: null } } }),
@@ -1264,7 +1248,7 @@ test('a Session opens at its newest message', async ({ page }) => {
 
 /** A daemon that keeps the queued message as the real one does: Stop holds it, Send now stops a run and sends it. */
 async function routeQueue(page: Page) {
-  const daemonState: { state: string; queued: string | null; sent: string[]; stops: number } = {
+  const daemonState: { state: FakeSession['state']; queued: string | null; sent: string[]; stops: number } = {
     state: 'working',
     queued: null,
     sent: [],

@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Locator, type Page, test } from '@playwright/test';
+import { fakeSession, type SessionChange } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -230,45 +231,14 @@ async function openMenu(page: Page, card: Locator) {
 
 const TWO = [account('a1', 'ops@example.com', { is_active: true }), account('a2', 'sam@example.com')];
 
-const session = (change: Record<string, unknown> = {}) => ({
-  id: 's1',
-  kind: 'repo',
-  title: 'engage platform',
-  model: 'claude-opus-5-5',
-  effort: 'medium',
-  access_mode: 'auto',
-  agent: null,
-  supports: { edit: true, warm: true, steer: 'native' },
-  account_id: null,
-  repo_id: 'r1',
-  branch: 'main',
-  pr_number: null,
-  pr_action: null,
-  extra_repo_ids: [],
-  pull_request: null,
-  pull_requests: [],
-  alert_id: null,
-  state: 'idle',
-  last_message_preview: null,
-  last_error: null,
-  created_at: NOW,
-  last_active_at: NOW,
-  queued_messages: [],
-  spawned_by: null,
-  spawned: [],
-  subagents: [],
-  pinned_at: null,
-  pin_order: null,
-  active_order: null,
-  settled_at: null,
-  settled_by: null,
-  reopened_at: null,
-  snoozed_at: null,
-  snoozed_until: null,
-  archived_at: null,
-  auto_settle: true,
-  ...change,
-});
+const session = (change: SessionChange = {}) =>
+  fakeSession({
+    title: 'engage platform',
+    agent: null,
+    created_at: NOW,
+    last_active_at: NOW,
+    ...change,
+  });
 
 /** One Repo and its one Session, with one message sent; returns the warm-start calls the page makes. */
 async function routeSession(page: Page, change: Record<string, unknown> = {}) {

@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, type Page, type Route, test } from '@playwright/test';
+import { fakeSession, type SessionChange } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -23,35 +24,19 @@ const REPO = {
   session_count: 0,
 };
 
-const session = (id: string, extra: Record<string, unknown> = {}) => ({
-  id,
-  kind: 'repo',
-  title: `task ${id}`,
-  model: 'claude-sonnet-5-5',
-  effort: 'high',
-  access_mode: 'supervised',
-  agent: 'claude',
-  supports: { edit: true, warm: true },
-  account_id: null,
-  repo_id: 'r1',
-  branch: `feat/${id}`,
-  pr_number: null,
-  pr_action: null,
-  extra_repo_ids: [],
-  pull_request: null,
-  pull_requests: [],
-  alert_id: null,
-  state: 'working',
-  last_message_preview: null,
-  last_error: null,
-  created_at: NOW,
-  last_active_at: NOW,
-  queued_message: null,
-  spawned_by: null,
-  spawned: [],
-  subagents: [],
-  ...extra,
-});
+const session = (id: string, extra: SessionChange = {}) =>
+  fakeSession({
+    id,
+    title: `task ${id}`,
+    model: 'claude-sonnet-5-5',
+    effort: 'high',
+    access_mode: 'supervised',
+    branch: `feat/${id}`,
+    state: 'working',
+    created_at: NOW,
+    last_active_at: NOW,
+    ...extra,
+  });
 
 const split = (commands: number) => [
   { phase: 'thinking', ms: 60_000 },
