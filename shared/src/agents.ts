@@ -1223,8 +1223,11 @@ export function splitElementPicks(message: string): {
 export const fileToken = (name: string) => `[📎 ${name}]`;
 export const FILE_TOKEN = /\[📎 ([^\]\n]+)\]/g;
 
-/** Text pasted past this many characters attaches as a `pasted-text.txt` file, shown as a card with its first lines. */
-export const PASTE_AS_FILE_LIMIT = 3000;
+/**
+ * Text pasted at this size or more, in characters or UTF-8 bytes, attaches as a `pasted-text.txt` file, shown as a card
+ * with its first lines (t3code: 32 KiB).
+ */
+export const PASTE_AS_FILE_LIMIT = 32 * 1024;
 /** The name a pasted text file goes under; a second one in a message is `pasted-text (2).txt`. */
 export const PASTED_TEXT_NAME = /^pasted-text(?: \(\d+\))?\.txt$/;
 

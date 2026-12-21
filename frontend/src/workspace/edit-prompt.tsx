@@ -8,6 +8,7 @@ import { clearAttachments, keepAttachments, useAttachments } from './attachments
 import type { ComposerCommand } from './composer-menus';
 import { listedAsSaved, MessageBox, type MessageDraft, outgoing } from './message-box';
 import type { MessageEditorHandle } from './message-editor';
+import { overBy } from './message-length';
 import { type Picked, useElementPicks } from './picked-elements';
 import { unpackMessage } from './queued-message';
 
@@ -113,8 +114,9 @@ export function EditPrompt({
   };
   const sending = outgoing(draft);
   const blocked = busy ? 'The agent is working. Wait for the run to end, or stop it, then rerun.' : null;
+  const tooLong = overBy(sending.text.length) > 0;
   const rerun = () => {
-    if (edit === null || blocked !== null || sending.empty || sending.uploading) return;
+    if (edit === null || blocked !== null || sending.empty || sending.uploading || tooLong) return;
     const before = { edit, files: attachments.saved(sending.attached), picks: elements.picks };
     closeEdit(sessionId, message.id);
     onRerun(message.id, sending.text, sending.skill).catch((failure: unknown) => {
@@ -160,7 +162,7 @@ export function EditPrompt({
                   ? 'Waiting for the attached files to upload'
                   : 'Puts back the files the agent edited since this message, then runs the edited text. Enter does the same.')
               }
-              disabled={blocked !== null || sending.empty || sending.uploading}
+              disabled={blocked !== null || sending.empty || sending.uploading || tooLong}
               onClick={rerun}
             >
               Revert and rerun

@@ -37,6 +37,7 @@ import { sessionDraftKey } from './links';
 import { CHIP_CLASS, describeMention } from './mentions';
 import { listedAsSaved, MessageBox, type MessageDraft, outgoing } from './message-box';
 import type { MessageEditorHandle } from './message-editor';
+import { overBy } from './message-length';
 import { takesSeveralModels, useModelSelection } from './model-selection';
 import { draftPicksKey, useElementPicks } from './picked-elements';
 import { type RecallPosition, recallEntries, stepRecall } from './prompt-recall';
@@ -161,6 +162,9 @@ export function SessionComposer({
   // Review comments from the Diff panel go with the message, after the operator's words (T3 Code's comment chips).
   // Cited passages go too, before the operator's words (t3code's Cite).
   const empty = message.empty && comments.length === 0 && (edit !== null || cites.length === 0);
+  // What the daemon counts against its cap: the words with their files, and the Cites and comments that go with them.
+  const sendLength = (edit ? message.text : withReviewComments(withCites(message.text, cites), comments)).trim().length;
+  const tooLong = overBy(sendLength) > 0;
   const [question] = useQuestions(id).data ?? [];
   // Why a steer went to the queue, what the stash did: under the box until the next send.
   const [note, setNote] = useState<ComposerNote | null>(null);
@@ -222,6 +226,7 @@ export function SessionComposer({
   const submit = (alternate = false): boolean => {
     // Steer or Queue: Enter does the browser's Follow-up behaviour, mod+Enter the other (t3code's composer).
     const steer = (followUp === FollowUpBehavior.Steer) !== alternate;
+    if (tooLong) return false;
     if (edit) {
       if (empty || uploading) return false;
       const messageId = edit.message_id;
@@ -424,17 +429,19 @@ export function SessionComposer({
         ? 'Resume'
         : 'Send';
   const otherKey = alternateKey ?? 'mod+Enter';
-  const sendTitle = edit
-    ? 'Enter saves the edit; the message keeps its place in the queue.'
-    : running
-      ? followUp === FollowUpBehavior.Steer
-        ? `The agent is working. Enter steers this into the running turn; ${otherKey} queues it.`
-        : `The agent is working. Enter queues this for when the turn ends; ${otherKey} steers it in.`
-      : resumable
-        ? 'Resume: the oldest queued message starts. Enter in the empty box does the same.'
-        : uploading
-          ? 'Waiting for the attached files to upload'
-          : 'Enter sends. Shift+Enter adds a new line.';
+  const sendTitle = tooLong
+    ? 'The message is over the 120,000-character limit. Shorten it, or attach the long part as a file.'
+    : edit
+      ? 'Enter saves the edit; the message keeps its place in the queue.'
+      : running
+        ? followUp === FollowUpBehavior.Steer
+          ? `The agent is working. Enter steers this into the running turn; ${otherKey} queues it.`
+          : `The agent is working. Enter queues this for when the turn ends; ${otherKey} steers it in.`
+        : resumable
+          ? 'Resume: the oldest queued message starts. Enter in the empty box does the same.'
+          : uploading
+            ? 'Waiting for the attached files to upload'
+            : 'Enter sends. Shift+Enter adds a new line.';
 
   return (
     <div
@@ -507,6 +514,7 @@ export function SessionComposer({
           label={edit ? 'Edit queued message' : 'Message'}
           handle={editor}
           takesPicks={takesPicks}
+          length={sendLength}
           above={
             stash.open && (
               <StashMenu
@@ -570,7 +578,7 @@ export function SessionComposer({
                   type="button"
                   aria-label={sendLabel}
                   title={sendTitle}
-                  disabled={(empty && !resumable) || uploading || busy}
+                  disabled={(empty && !resumable) || uploading || busy || tooLong}
                   onClick={() => void submit()}
                   className="flex size-10 flex-none cursor-pointer items-center justify-center rounded-full border-0 bg-accent text-on-fill shadow-sm transition-colors hover:bg-accent-600 disabled:cursor-not-allowed disabled:bg-neutral-300 disabled:text-neutral-600 disabled:shadow-none"
                 >
