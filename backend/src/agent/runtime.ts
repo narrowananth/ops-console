@@ -1776,6 +1776,7 @@ export class AgentRuntime implements OnModuleDestroy {
         state: failed ? SessionState.Failed : SessionState.Idle,
         error_code: failed ? result : null,
         started_by: run.onFinish ? 'console' : 'operator',
+        outcome: outcomeOf(result, run.paused),
       });
     });
     // A Session deleted mid-run has nothing to look at after it.

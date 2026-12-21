@@ -2,7 +2,6 @@ import { WS_PATH, WS_PROTOCOL, wsEventSchema } from '@ops-console/shared';
 import { type QueryKey, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { patchConnectionType } from '../connections/queries';
-import { playChime, unlockChime } from './chime';
 import { type Listener, listeners } from './live-bus';
 import { patchLocalTool, patchTranscript, queryKeys } from './queries';
 import { sessionToken, socketCredential } from './session';
@@ -74,9 +73,6 @@ export function useLiveEvents(): void {
         for (const key of keys) void client.invalidateQueries({ queryKey: key });
       }, BATCH_MS);
     };
-    // Audio may start only after the operator touched the page.
-    document.addEventListener('pointerdown', unlockChime);
-    document.addEventListener('keydown', unlockChime);
     const url = `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}${WS_PATH}`;
     let socket: WebSocket | null = null;
     let reopen: ReturnType<typeof setTimeout> | null = null;
@@ -160,8 +156,6 @@ export function useLiveEvents(): void {
       if (event.event === 'session.finished') {
         refetch(queryKeys.outputs(event.data.session_id));
         refetch(queryKeys.sessionDiff(event.data.session_id));
-        // Only the operator's own runs: a Monitor job's steps would chime once per step.
-        if (event.data.started_by === 'operator') playChime(event.data.status);
       }
       if (
         event.event === 'pull_request.refreshed' ||
@@ -225,8 +219,6 @@ export function useLiveEvents(): void {
       if (reopen) clearTimeout(reopen);
       for (const wake of waiting.values()) clearTimeout(wake);
       socket?.close();
-      document.removeEventListener('pointerdown', unlockChime);
-      document.removeEventListener('keydown', unlockChime);
     };
   }, [client]);
 }
