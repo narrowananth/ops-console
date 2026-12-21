@@ -1,24 +1,26 @@
 # Sessions set up Connections
 
 **Status:** shipped
-**Design:** departs from `design/ops-console-sidebar.html`: no Connections page.
+**Design:** `design/ops-console-sidebar.html`; the Connections page and its New Connection picker are in
+[connection-type-catalog](connection-type-catalog.md).
 
 ## Problem
 
-The operator managed Connections in two places: the Connections page with its Add connection form, and, in an
-Anonymous Session only, the agent. A Session in a Repo reached every Connection but could not add one, so the operator
-left the conversation for a form when the agent needed a database, then came back to say it was there. The agent could
+Only an Anonymous Session's agent could set up a Connection. A Session in a Repo reached every Connection but could
+not add one, so the operator left the conversation for a form when the agent needed a database, then came back to say
+it was there. The agent could
 add a Connection and never change one, so a new password or a moved host still meant the page. Masking also broke the
 page's list: when a stored password was a common word such as `postgres`, every Connection's type read `[redacted]` and
 the list did not load.
 
 ## Behavior
 
-### No Connections page
+### The Connections page and the agent
 
-1. The sidebar has no Connections item, and `/connections` opens the last page, as any unknown address does. No page
-   lists the Connections or the Found databases, and none links to `/connections`. Integrations' On this Mac says how
-   many databases Docker holds and to ask the agent in any Session to set them up.
+1. The operator manages Connections in two places that act alike: the Connections page under Set up
+   ([connection-type-catalog](connection-type-catalog.md)) and the agent in any Session but a PR Session. No page lists
+   the Found databases. Integrations' On this Mac says how many databases Docker holds and to ask the agent in any
+   Session to set them up.
 
 ### The Setup tools in every Session
 
@@ -99,7 +101,7 @@ the list did not load.
 
 ### What stays
 
-26. The REST routes for Connections answer for tests and fixtures.
+26. The REST routes for Connections serve the Connections page, tests and fixtures.
 
 ## Settled
 
@@ -112,13 +114,11 @@ the list did not load.
 - **No Approval**: the Setup tools run at once, as every console tool does ([runs-never-blocked](runs-never-blocked.md)).
 - **Failing Connection**: a failed MCP call to it starts a check, and the Session notice follows the Connection's
   status, `fail` or `auth`.
-- **Routes**: the REST routes stay for tests and fixtures; only the page goes.
+- **Routes**: the Connections page, tests and fixtures use the same REST routes; the Setup tools call the same
+  service behind them.
 
 ## Not required
 
-- **A list of every Connection on a page**: the operator asks the agent, which calls `list_connections`.
-- **A broken Connection seen before anything uses it**: it shows in a Session once a run there used it.
-- **Setup with no agent turn**: each setup costs a turn and its tokens.
 - **Ignoring a Found database on a screen**: the agent sets up only the ones the operator asks for.
 - **Finding a database on a port other than its usual one**, or one inside a VM the Docker CLI does not show.
 - **MySQL, SQLite and the other kinds the console cannot connect to.**
@@ -190,19 +190,18 @@ Server to client, `{ "id" }`, when a Connection is deleted; a page that lists th
 
 ## UI
 
-- **Sidebar**: the Connect group holds Integrations and Repos.
-- **`/connections`**: opens the last page.
+- **Sidebar**: the Set up group holds Repos, Connections, Integrations and Skills.
+- **`/connections`**: the Connections page ([connection-type-catalog](connection-type-catalog.md)).
 - **Session**: the Masked field shows in any Session whose agent asks for a secret. A notice names each failing
   Connection the Session's runs used, with the reason, until it checks ok.
 - **Composer**: no `#` menu and no Connection chips. Every Session reaches every Connection, so there is nothing to name;
   a typed `#name` stays plain text, and the agent picks the Connection a question needs.
 - **Integrations**: On this Mac says how many databases Docker holds and to ask the agent in any Session to set them
-  up. It lists none and links to no Connections page.
+  up. It lists none.
 - **Desktop alert**: one about a Connection opens Sessions.
 
 ## Rejected
 
-- **Keep the page**: a second place to manage what the agent can do, and a form to keep in step with the tools.
 - **Remove the REST routes too**: tests and fixtures add and read Connections through them.
 - **An Approval before a save, edit or delete**: runs are never blocked or asked on the console's account
   ([ADR 0006](../adr/0006-agent-runs-are-not-sandboxed.md)).
@@ -214,7 +213,7 @@ Server to client, `{ "id" }`, when a Connection is deleted; a page that lists th
 - **Masked field**, **Secret placeholder**: any Session's agent.
 - **Found database**: a database on this Mac, in Docker or installed, that is not a Connection yet; shown on no page,
   the agent finds them.
-- **Connection**, **Access Level**: set by asking the agent in any Session.
+- **Connection**, **Access Level**: set on the Connections page or by asking the agent in any Session.
 - **Masking**: a field that holds one of the console's fixed words keeps it.
 - **Desktop alert**: one about a Connection opens Sessions.
 

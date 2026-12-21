@@ -171,16 +171,32 @@ _Avoid_: auto-continue
 
 **Access mode**:
 What the agent may do in a Session without asking: Full access (the default), Supervised, Auto-accept edits or Auto.
-Full access asks nothing. In the other three, Claude Code's own edit and command prompts reach the operator as Approvals. The console asks
-nothing on its own account in any mode: its tools run at once.
+Full access asks nothing, except in plan mode. In the other three, and in Full access while the Interaction mode is
+plan, Claude Code's own edit and command prompts reach the operator as Approvals. The console asks nothing on its own
+account in any mode: its tools run at once.
+_Avoid_: permission mode (Claude Code's own setting, which the Access mode and the Interaction mode pick together)
+
+**Interaction mode**:
+How the agent works through a Session's next messages, beside its Access mode: default (work as usual) or plan (read
+and propose a plan, change nothing). The Plan switch beside the Access chip sets it, and it applies from the next
+message the operator sends; a Trigger, a Verification and a PR Round always run in default. Claude Code and Codex have
+plan mode; Cursor and the harness agents do not, and the switch is off with the reason.
+_Avoid_: plan permission, planning mode
+
+**Plan card**:
+The card a Session draws for the plan the agent proposed in plan mode: its title from the plan's first heading, the
+plan folded past 20 lines or 900 characters, and Approve, Edit, Copy and Save. Approve turns plan mode off and sends the
+plan, as the card holds it, for the agent to carry out. Save writes it as a Markdown file in the Session's output
+folder, named from its title.
 
 **Mention**:
 A `$skill`, `@file` or `&repo` in a message. The text the agent reads is `$name`, `@path` or `&name`; the composer and the
 conversation draw it as a chip, the skill's name in words, the file's own name with its path in the tip, or the Repo's name.
 
 **Approval**:
-The operator's yes or no on one of Claude Code's own edit or command prompts, in an Access mode other than full. The
-console raises none of its own. An Agent question and a Masked field are not Approvals.
+The operator's yes or no on one of Claude Code's own edit or command prompts, in an Access mode other than full, or in
+any Access mode while the Interaction mode is plan. The console raises none of its own. An Agent question, a Masked
+field and a Plan card are not Approvals.
 
 **Agent question**:
 What one call of the agent asks the operator, one or more questions (Claude Code's `AskUserQuestion`, Codex's
@@ -687,14 +703,38 @@ stay.
 ### Connections
 
 **Connection**:
-A database or stream the agent may use, with an Access Level. The operator adds, edits and deletes one by asking the
-agent in any Session but a PR Session, which uses the Setup tools; there is no Connections page. Every Session and every run reaches
-every Connection whose Access Level is not none.
+A database or stream the agent may use, with an Access Level. The operator adds, edits and deletes one on the
+Connections page, or by asking the agent in any Session but a PR Session, which uses the Setup tools. Every Session and
+every run reaches every Connection whose Access Level is not none.
 _Avoid_: datasource, DB
 
+**Connection type catalog**:
+The list of every Connection type the console knows, one entry each: its id, Category, name, description, icon, config
+fields, Secret kind, server package, the Access Levels it allows and why one is missing, the URL schemes it reads and
+the signs that find it on this machine. The Connections page, the Setup tools, the local database scan and the daemon's
+launch all read it. A new engine is one entry and one Recipe.
+_Avoid_: driver list, engine registry
+
+**Category**:
+The group a Connection type sits in on the New Connection picker: Relational, Files, Cloud, Analytics, Key-Value and
+Document, or Other.
+
+**Recipe**:
+How a Connection type's MCP Server starts, kept in the daemon beside the catalog: its command line and env vars at each
+Access Level, and the one read that checks it. A catalog id with no Recipe does not compile.
+
+**Secret kind**:
+What a Connection type's secret holds (a password, a whole connection string or a key file) and whether a Connection of
+the type needs one.
+
+**Server install state**:
+Whether a Connection type's server package is on this machine: installed, missing, installing or failed, or none for a
+type with no server. The daemon looks once and keeps it in memory; picking a type whose server is missing installs it.
+
 **Access Level**:
-What the agent may do on a Connection: none, read, or read and write. The operator sets it by asking the agent in a
-Session, and the Connection's server launches with it. None keeps the Connection out of every run; nothing asks before a write it allows. A Connection has no
+What the agent may do on a Connection: none, read, or read and write. The operator sets it on the Connections page or
+by asking the agent in a Session, and the Connection's server launches with it. A type allows read only when its server
+enforces read-only at launch; the catalog says why a level is missing. None keeps the Connection out of every run; nothing asks before a write it allows. A Connection has no
 Environment or PROD label: what it reaches is up to its Access Level alone.
 
 **MCP Server**:
