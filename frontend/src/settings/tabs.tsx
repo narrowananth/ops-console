@@ -9,6 +9,8 @@ export type SettingsTab =
   | 'failures'
   | 'text'
   | 'general'
+  | 'sessions'
+  | 'archive'
   | 'keybindings';
 
 const icon = (path: ReactNode) => (
@@ -96,6 +98,30 @@ export const TABS: { id: SettingsTab; group: string; label: string; sub: string;
       <>
         <rect x="3" y="4" width="18" height="12" rx="2" />
         <path d="M8 20h8M12 16v4" />
+      </>,
+    ),
+  },
+  {
+    id: 'sessions',
+    group: 'Console',
+    label: 'Sessions',
+    sub: 'auto-settle, snooze presets, Working section',
+    icon: icon(
+      <>
+        <path d="M4 6h16M4 12h16M4 18h10" />
+        <path d="M18 16l2 2 3-4" />
+      </>,
+    ),
+  },
+  {
+    id: 'archive',
+    group: 'Console',
+    label: 'Archive',
+    sub: 'archived Sessions, to unarchive or delete',
+    icon: icon(
+      <>
+        <rect x="3" y="4" width="18" height="5" rx="1" />
+        <path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4" />
       </>,
     ),
   },

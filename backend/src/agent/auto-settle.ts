@@ -7,7 +7,9 @@ const DAY_MS = 86_400_000;
 export type SettlingPullRequest = { state: PrState; finished_at: string | null } | null;
 
 const latest = (...times: (string | null)[]): number =>
-  Math.max(...times.map((time) => (time === null ? Number.NEGATIVE_INFINITY : Date.parse(time))).filter(Number.isFinite));
+  Math.max(
+    ...times.map((time) => (time === null ? Number.NEGATIVE_INFINITY : Date.parse(time))).filter(Number.isFinite),
+  );
 
 /** Whether auto-settle may look at the Session at all (Behavior 21). */
 /** `queued` is how many Queued messages the Session holds; one blocks auto-settle as a running turn does. */
