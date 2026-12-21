@@ -78,7 +78,7 @@ function ChatSection() {
         </NotifyRow>
         <NotifyRow
           title="Render math"
-          text="Typeset LaTeX in the agent's replies: $…$, $$…$$, \\(…\\), \\[…\\] and math fences, outside code. Copying a formula keeps its TeX. Your own messages stay as typed."
+          text="Typeset LaTeX in the agent's replies: $…$, $$…$$, \(…\), \[…\] and math fences, outside code. Copying a formula keeps its TeX. Your own messages stay as typed."
         >
           <Toggle label="Render math" checked={renderMath} onChange={setRenderMath} />
         </NotifyRow>
