@@ -129,6 +129,17 @@ function endpoints(config: Record<string, unknown>): { host: string; port: numbe
   const direct = config.host;
   const port = config.port ?? config.http_port;
   if (typeof direct === 'string' && typeof port === 'number') return [{ host: direct, port }];
+  // InfluxDB, libSQL and DynamoDB Local keep their address as a URL.
+  const address = config.url ?? config.endpoint;
+  if (typeof address === 'string' && /^(https?|libsql):\/\//.test(address)) {
+    try {
+      const url = new URL(address.replace(/^libsql:/, 'https:'));
+      const at = Number(url.port) || (url.protocol === 'http:' ? 80 : 443);
+      return [{ host: url.hostname.replace(/^\[|\]$/g, ''), port: at }];
+    } catch {
+      return [];
+    }
+  }
   if (typeof config.bootstrap_servers !== 'string') return [];
   return config.bootstrap_servers.split(',').flatMap((server) => {
     const split = server.trim().lastIndexOf(':');

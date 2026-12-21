@@ -111,6 +111,58 @@ describe('Databases found on this Mac', () => {
       });
     });
 
+    it('finds the cloud warehouse and enterprise engines that run locally, by image', async () => {
+      const { host } = await mac(
+        {
+          ...DOCKER,
+          [PS]: ps(
+            ['ora', 'gvenzl/oracle-free:slim-faststart', '0.0.0.0:1522->1521/tcp'],
+            ['kb', 'wephoon/kingbase:latest', '0.0.0.0:54321->54321/tcp'],
+            ['influx', 'influxdb:3-core', '0.0.0.0:8181->8181/tcp'],
+            ['sqld', 'ghcr.io/tursodatabase/libsql-server:latest', '0.0.0.0:8081->8080/tcp'],
+            ['ddb', 'amazon/dynamodb-local:latest', '0.0.0.0:8001->8000/tcp'],
+            ['tr', 'trinodb/trino:latest', '0.0.0.0:8082->8080/tcp'],
+            ['pr', 'prestodb/presto:latest', '0.0.0.0:8083->8080/tcp'],
+            ['hx', 'saplabs/hanaexpress:2.00', '0.0.0.0:39041->39041/tcp, 0.0.0.0:39017->39017/tcp'],
+            ['dm', 'example/dm8:latest', '0.0.0.0:5236->5236/tcp'],
+          ),
+        },
+        ['docker'],
+      );
+      const found = Object.fromEntries(
+        (await listOf(await start(host))).map((one) => [one.name, [one.type, one.port]]),
+      );
+      expect(found).toEqual({
+        ora: ['oracle', 1522],
+        kb: ['kingbase', 54321],
+        influx: ['influxdb', 8181],
+        sqld: ['libsql', 8081],
+        ddb: ['dynamodb', 8001],
+        tr: ['trino', 8082],
+        pr: ['presto', 8083],
+        hx: ['hana', 39041],
+        dm: ['dameng', 5236],
+      });
+    });
+
+    it('leaves out one a Connection already reaches by its URL', async () => {
+      const { host } = await mac(
+        {
+          ...DOCKER,
+          [PS]: ps(
+            ['influx', 'influxdb:3-core', '0.0.0.0:8181->8181/tcp'],
+            ['sqld', 'ghcr.io/tursodatabase/libsql-server:latest', '0.0.0.0:8081->8080/tcp'],
+            ['ddb', 'amazon/dynamodb-local:latest', '0.0.0.0:8001->8000/tcp'],
+          ),
+        },
+        ['docker'],
+      );
+      const daemon = await start(host);
+      connection(daemon, 'influx', 'influxdb', { url: 'http://localhost:8181' });
+      connection(daemon, 'sqld', 'libsql', { url: 'http://127.0.0.1:8081' });
+      expect((await listOf(daemon)).map((one) => one.name)).toEqual(['ddb']);
+    });
+
     it('leaves out a container that is not a database, or publishes no port for its kind', async () => {
       const { host } = await mac(
         {
