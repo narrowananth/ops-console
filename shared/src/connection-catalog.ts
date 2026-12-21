@@ -108,8 +108,20 @@ const withSecret = (config: Record<string, unknown>, secret: string): UrlFill =>
 export const TLS_MODES = ['disable', 'require', 'verify-full'] as const;
 export type TlsMode = (typeof TLS_MODES)[number];
 
+/** The SQL a Spanner database speaks, fixed when it was made. */
+export const SPANNER_DIALECTS = ['googlesql', 'postgresql'] as const;
+
 const NO_SECRET: SecretKind = { holds: 'none', label: 'No secret', required: false };
 const PASSWORD: SecretKind = { holds: 'password', label: 'Password', required: false };
+/** A Google Cloud service-account key; without one the server signs in as `gcloud auth application-default login` did. */
+const GOOGLE_KEY: SecretKind = {
+  holds: 'key_file',
+  label: 'Service account key (optional; JSON or base64)',
+  required: false,
+  multiline: true,
+};
+const GOOGLE_SIGN_IN =
+  'Without a secret it signs in with Application Default Credentials (gcloud auth application-default login); a secret is a service-account key, as JSON or base64.';
 
 /**
  * The fields of a SQL database reached over the network: host, port, database, user and TLS. `database` and `user` are
@@ -597,6 +609,67 @@ export const CONNECTION_CATALOG = [
     },
     local: { image: /databend/, ports: [8000], program: /^databend-q/ },
     agentNote: 'The port is the HTTP handler (8000); Databend Cloud needs tls require.',
+  }),
+  entry({
+    id: 'bigquery',
+    category: ConnectionCategory.Analytics,
+    name: 'BigQuery',
+    description: 'Google Cloud data warehouse',
+    icon: 'googlebigquery',
+    fields: [
+      { key: 'project_id', label: 'Project id', kind: 'text', placeholder: 'my-project-123' },
+      { key: 'location', label: 'Location (optional)', kind: 'text', placeholder: 'US' },
+    ],
+    config: z.strictObject({ project_id: z.string().min(1), location: z.string().optional() }),
+    secret: GOOGLE_KEY,
+    server: { runner: 'npx', package: '@toolbox-sdk/server' },
+    access: ALL_LEVELS,
+    accessNote: null,
+    url: {
+      // SQLAlchemy's `bigquery://project/dataset`; the dataset is a name inside the project, which the agent picks.
+      schemes: ['bigquery'],
+      read: (url) => ({
+        config: {
+          project_id: url.hosts[0]?.host ?? '',
+          ...(url.params.location ? { location: url.params.location } : {}),
+        },
+      }),
+    },
+    agentNote: `${GOOGLE_SIGN_IN} At read, each statement is dry-run first and any that is not a SELECT is refused.`,
+  }),
+  entry({
+    id: 'spanner',
+    category: ConnectionCategory.Cloud,
+    name: 'Spanner',
+    description: 'Google Cloud distributed SQL',
+    icon: 'googlecloudspanner',
+    fields: [
+      { key: 'project_id', label: 'Project id', kind: 'text', placeholder: 'my-project-123' },
+      { key: 'instance', label: 'Instance', kind: 'text', placeholder: 'main' },
+      { key: 'database', label: 'Database', kind: 'text', placeholder: 'orders' },
+      { key: 'dialect', label: 'Dialect (optional)', kind: 'text', placeholder: SPANNER_DIALECTS.join(', ') },
+    ],
+    config: z.strictObject({
+      project_id: z.string().min(1),
+      instance: z.string().min(1),
+      database: z.string().min(1),
+      dialect: z.enum(SPANNER_DIALECTS).optional(),
+    }),
+    secret: GOOGLE_KEY,
+    server: { runner: 'npx', package: '@toolbox-sdk/server' },
+    access: ALL_LEVELS,
+    accessNote: null,
+    url: {
+      // The database's resource name, as SQLAlchemy's `spanner+spanner:///projects/p/instances/i/databases/d` has it.
+      schemes: ['spanner', 'spanner+spanner'],
+      read: (url) => {
+        const name = /projects\/([^/]+)\/instances\/([^/]+)\/databases\/([^/?]+)/.exec(
+          [url.hosts[0]?.host, url.path].filter(Boolean).join('/'),
+        );
+        return { config: { project_id: name?.[1] ?? '', instance: name?.[2] ?? '', database: name?.[3] ?? '' } };
+      },
+    },
+    agentNote: `${GOOGLE_SIGN_IN} The dialect is googlesql unless the database was made with postgresql. At read, only the read-only SQL tool and the schema listings are loaded, and each runs in a read-only transaction.`,
   }),
 ] as const;
 

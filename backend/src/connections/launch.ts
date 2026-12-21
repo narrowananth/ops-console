@@ -154,6 +154,42 @@ function firebasePing(config: Record<string, unknown>, services: FirebaseService
   return undefined;
 }
 
+/** A service-account key as the file Google's client libraries read; without one they use Application Default Credentials. */
+function googleKey(secret: string | null): Record<string, string> {
+  const key = secret ? parseServiceAccount(secret) : null;
+  return key ? { [`${FILE_PREFIX}key.json`]: key.json, GOOGLE_APPLICATION_CREDENTIALS: `${FILES_DIR}/key.json` } : {};
+}
+
+/** Google's MCP Toolbox on one of its prebuilt tool sets, over stdio. */
+const TOOLBOX = 'npx -y @toolbox-sdk/server@latest --stdio --disable-version-check';
+
+/**
+ * A Recipe on the Toolbox. Below write, the server loads only the tools its allowlist file names
+ * (`--allowlist-file`), so the write tools do not exist for the agent; the env sets the source's own read-only mode.
+ */
+function toolbox(spec: {
+  prebuilt(config: Record<string, unknown>): string;
+  env(config: Record<string, unknown>, write: boolean): Record<string, string>;
+  readTools(config: Record<string, unknown>): string[];
+  ping: Recipe['ping'];
+}): Recipe {
+  return {
+    ping: spec.ping,
+    checkSecret: (_config, secret) =>
+      parseServiceAccount(secret) ? null : 'a Google Cloud service-account key, as JSON or base64',
+    build({ config, secret, access }) {
+      const write = access === AccessLevel.Write;
+      const allowlist: Record<string, string> = write
+        ? {}
+        : { [`${FILE_PREFIX}allowlist.yaml`]: `tools:\n${spec.readTools(config).map((tool) => `  - ${tool}\n`).join('')}` };
+      return {
+        target: `${TOOLBOX} --prebuilt ${spec.prebuilt(config)}${write ? '' : ` --allowlist-file ${FILES_DIR}/allowlist.yaml`}`,
+        env: { ...spec.env(config, write), ...googleKey(secret), ...allowlist },
+      };
+    },
+  };
+}
+
 /** Every read tool of `firebase mcp`; a Dev tools write check lets these through. */
 export const FIREBASE_READS: ReadonlySet<string> = new Set(Object.values(FIREBASE_READ_TOOLS).flat());
 
@@ -292,6 +328,39 @@ const RECIPES: Record<ConnectionType, Recipe | null> = {
     },
   },
   kafka: null,
+  // `blocked` dry-runs each statement and refuses any whose type is not SELECT; the allowlist leaves out the analytics
+  // tools, which build temporary models.
+  bigquery: toolbox({
+    prebuilt: () => 'bigquery',
+    env: (config, write) => ({
+      BIGQUERY_PROJECT: str(config, 'project_id'),
+      ...(config.location ? { BIGQUERY_LOCATION: str(config, 'location') } : {}),
+      BIGQUERY_WRITE_MODE: write ? 'allowed' : 'blocked',
+    }),
+    readTools: () => [
+      'execute_sql',
+      'list_dataset_ids',
+      'list_table_ids',
+      'get_dataset_info',
+      'get_table_info',
+      'search_catalog',
+    ],
+    ping: { tool: 'execute_sql', args: { sql: 'select 1' } },
+  }),
+  // `execute_sql_readonly` and the listings run in a single-use read-only transaction, which Spanner refuses DML in.
+  spanner: toolbox({
+    prebuilt: (config) => (config.dialect === 'postgresql' ? 'spanner-postgres' : 'spanner'),
+    env: (config) => ({
+      SPANNER_PROJECT: str(config, 'project_id'),
+      SPANNER_INSTANCE: str(config, 'instance'),
+      SPANNER_DATABASE: str(config, 'database'),
+    }),
+    readTools: (config) =>
+      config.dialect === 'postgresql'
+        ? ['execute_sql_readonly', 'list_tables']
+        : ['execute_sql_readonly', 'list_tables', 'list_graphs'],
+    ping: { tool: 'execute_sql_readonly', args: { sql: 'select 1' } },
+  }),
 };
 
 export function launchFor(input: LaunchInput): Launch | null {
