@@ -12,6 +12,7 @@ export * from './diagnostics';
 export * from './errors';
 export * from './health-watch';
 export * from './html-render';
+export * from './issue-trackers';
 export * from './keybindings';
 export * from './local-databases';
 export * from './local-tools';

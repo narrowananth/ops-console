@@ -694,6 +694,8 @@ export const repos = sqliteTable('repos', {
   removedAt: text('removed_at'),
   /** JSON `RepoWorktreeCleanup`: null inherits the global Worktree cleanup rules. */
   worktreeCleanup: text('worktree_cleanup'),
+  /** The operator's Issue tracker address for the Repo; null works it out from the folder's `origin` remote. */
+  issueTrackerUrl: text('issue_tracker_url'),
   /** JSON array of the Repo's own Actions (`RepoActionInput`), in order; null for none. */
   actions: text(),
   /** The Repo's own Submodules choice for new worktrees; null inherits this machine's, then the Project file's. */

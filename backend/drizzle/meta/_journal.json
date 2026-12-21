@@ -666,6 +666,13 @@
       "when": 1797921200000,
       "tag": "0094_html_renders_and_mcp_apps",
       "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "6",
+      "when": 1797921200000,
+      "tag": "0095_repo_issue_tracker",
+      "breakpoints": true
     }
   ]
 }

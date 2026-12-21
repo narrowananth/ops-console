@@ -27,6 +27,7 @@ import { BranchIcon, PullRequestIcon } from '../components/ui/icons';
 import { item } from '../components/ui/item';
 import { useCommand } from '../keybindings/commands';
 import { ApiError } from '../lib/api';
+import { useSetSessionModel } from '../lib/palette-queries';
 import {
   useAgentRuns,
   useBranches,
@@ -36,11 +37,13 @@ import {
   useRepos,
   useStopSession,
 } from '../lib/queries';
-import { useStored, useStoredValue } from '../lib/remember';
+import { setStored, useStored, useStoredValue } from '../lib/remember';
 import { useSessionGroupActions, useSessionGroups } from '../lib/session-groups-queries';
 import { type LifecycleCall, useSessionLifecycleSetting } from '../lib/session-lifecycle-queries';
 import { ascending } from '../lib/sort';
 import { ago } from '../monitor/scan-scope';
+import { showPaletteNotice } from '../palette/palette-notice';
+import { takePendingPrompt } from '../palette/prompt-links';
 import { LayoutApprovalDialog } from '../repos/layout-approval-dialog';
 import { attachToDraft, filesIn } from './attachments';
 import { sessionDraftKey } from './links';
@@ -703,6 +706,7 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
   const [workingOn] = useStored(WORKING_SECTION_KEY, z.boolean(), true);
   const [starting, setStarting] = useState(false);
   const [isFolded, toggleFold] = useFolded('session');
+  const setModel = useSetSessionModel();
   const [dragged, setDragged] = useState<
     { kind: 'session'; session: Session; from: SessionSection } | { kind: 'group'; groupId: string } | null
   >(null);
@@ -1063,6 +1067,19 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
             group={newGroup}
             onCreated={(id) => {
               setStarting(false);
+              // A prompt link that opened the form hands its prompt and model to the Session it made.
+              const linked = takePendingPrompt();
+              if (linked) {
+                setStored(sessionDraftKey(id), z.string(), '', linked.prompt);
+                if (linked.model)
+                  setModel.mutate(
+                    { id, model: linked.model },
+                    {
+                      onError: () =>
+                        showPaletteNotice(`The link's model ${linked.model} is not available. The default model runs.`),
+                    },
+                  );
+              }
               setNewGroup(null);
               onSelect(id);
             }}

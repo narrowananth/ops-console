@@ -3,7 +3,7 @@ import { OPEN_PR_BRANCHES } from '../repos/open-pr-branches';
 import { AgentReviewsService } from './agent-reviews.service';
 import { AnonymousSessionsService } from './anonymous-sessions.service';
 import { CliGitHosts } from './cli-git-hosts';
-import { FileMenuController } from './file-menu.controller';
+import { FileMenuController, ProjectSearchController } from './file-menu.controller';
 import { FileMenuService } from './file-menu.service';
 import { FOLDER_OPENER, type FolderOpener, openFolder } from './folder-opener';
 import { GIT_HOSTS, type GitHosts } from './git-host';
@@ -27,7 +27,7 @@ export class WorkspaceModule {
     return {
       module: WorkspaceModule,
       global: true,
-      controllers: [WorkspaceSessionsController, PullRequestsController, FileMenuController, StorageCleanupController],
+      controllers: [WorkspaceSessionsController, PullRequestsController, FileMenuController, ProjectSearchController, StorageCleanupController],
       providers: [
         { provide: GIT_HOSTS, useValue: config.hosts ?? new CliGitHosts() },
         { provide: FOLDER_OPENER, useValue: config.opener ?? openFolder },

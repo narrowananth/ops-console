@@ -11,6 +11,14 @@ import { Segmented } from '../components/ui/segmented';
 import { LanguageSection } from './language-section';
 import { BackgroundSection } from './maintenance-section';
 
+/** The sections a link may name after `#`, with their titles, for the command palette's Settings rows. */
+export const GENERAL_SECTION_LABELS: Record<string, string> = {
+  '#language': 'Language and time',
+  '#confirmations': 'Confirmations',
+  '#background': 'Background work',
+  '#on-this-machine': 'On this machine',
+};
+
 /**
  * Settings › General: the interface language and time format, what the desktop app asks before it quits, what the console
  * does in the background, and what this machine lets it do.

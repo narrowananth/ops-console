@@ -6,6 +6,7 @@ import { Empty } from '../components/ui/empty';
 import { queryKeys, useNeedsYouCount } from '../lib/queries';
 import { useAddress } from '../lib/remember';
 import { OpenSessionAnnouncer } from '../notifications/open-session-announcer';
+import { usePromptLinks } from '../palette/prompt-links';
 import { sessionWindowPath } from './links';
 import { ListPage, SessionsIcon } from './list-page';
 import { useVisitSession } from './session-navigation';
@@ -17,6 +18,7 @@ export function SessionsPage() {
   const [address, setAddress] = useAddress('session', 'message');
   const sessionId = address.session;
   useVisitSession(sessionId);
+  const promptLinkDialog = usePromptLinks();
   const waiting = useNeedsYouCount();
   // Sessions shown in a window of their own: one window per Session, and this page steps aside until it closes.
   const windows = usePopOuts('ops-console-session-');
@@ -65,6 +67,7 @@ export function SessionsPage() {
       list={<SessionsPane selected={sessionId} onSelect={(id) => setAddress({ session: id, message: null })} />}
     >
       {body}
+      {promptLinkDialog}
     </ListPage>
   );
 }

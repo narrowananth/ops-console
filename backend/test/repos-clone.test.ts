@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { reposSettingSchema } from '@ops-console/shared';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { Git, GitFailed } from '../src/repos/git';
 import { ReposModule } from '../src/repos/repos.module';
@@ -34,6 +34,8 @@ async function makeSource(): Promise<string> {
 class CloneFromSource extends Git {
   urls: string[] = [];
   failWith: string | null = null;
+  published: string[] = [];
+  publishFails: string | null = null;
   constructor(private readonly source: string) {
     super();
   }
@@ -41,6 +43,10 @@ class CloneFromSource extends Git {
     this.urls.push(url);
     if (this.failWith !== null) throw new GitFailed(this.failWith);
     await super.clone(this.source, dir, signal);
+  }
+  override async publishToGithub(_dir: string, name: string): Promise<void> {
+    this.published.push(name);
+    if (this.publishFails !== null) throw new GitFailed(this.publishFails);
   }
 }
 
@@ -229,5 +235,87 @@ describe('Git.clone', () => {
   it('gives git’s last line when the address cannot be reached', async () => {
     const target = path.join(await tempDir('ops-console-clones-'), 'orders');
     await expect(new Git().clone(path.join(target, 'no-such-source'), target)).rejects.toBeInstanceOf(GitFailed);
+  });
+});
+
+describe('the command palette’s Local folder', () => {
+  it('lists the folders inside a folder by name, marks repositories, and leaves out files and hidden folders', async () => {
+    const { daemon } = await start();
+    const root = await tempDir('ops-console-browse-');
+    await mkdir(path.join(root, 'zeta'));
+    await mkdir(path.join(root, '.cache'));
+    await writeFile(path.join(root, 'notes.txt'), 'hi\n');
+    git(root, 'init', '-q', 'alpha');
+    const listed = await api(daemon).get(`/repos/browse?path=${encodeURIComponent(root)}`);
+    expect(listed.status).toBe(200);
+    expect(listed.body.data).toEqual({
+      path: root,
+      parent: path.dirname(root),
+      entries: [
+        { name: 'alpha', path: path.join(root, 'alpha'), repo: true },
+        { name: 'zeta', path: path.join(root, 'zeta'), repo: false },
+      ],
+    });
+    expect((await api(daemon).get('/repos/browse?path=code/clones')).status).toBe(400);
+    expect((await api(daemon).get(`/repos/browse?path=${encodeURIComponent(path.join(root, 'gone'))}`)).status).toBe(
+      404,
+    );
+  });
+});
+
+describe('a new Repo', () => {
+  const identity = {
+    GIT_AUTHOR_NAME: 'Test',
+    GIT_AUTHOR_EMAIL: 'test@example.com',
+    GIT_COMMITTER_NAME: 'Test',
+    GIT_COMMITTER_EMAIL: 'test@example.com',
+  };
+  const saved: Record<string, string | undefined> = {};
+  beforeEach(() => {
+    for (const [key, value] of Object.entries(identity)) {
+      saved[key] = process.env[key];
+      process.env[key] = value;
+    }
+  });
+  afterEach(() => {
+    for (const key of Object.keys(identity)) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+  });
+
+  it('is made in the clone folder with a README and a first commit, then imported', async () => {
+    const { daemon } = await start();
+    expect((await api(daemon).post('/repos/new').send({ name: 'scratch' })).body.error.message).toBe(
+      'Choose a clone folder first',
+    );
+    const folder = await tempDir('ops-console-clones-');
+    await setFolder(daemon, folder);
+    const made = await api(daemon).post('/repos/new').send({ name: 'scratch' });
+    expect(made.status).toBe(201);
+    expect(made.body.data.publish_error).toBeNull();
+    // The Repo's path is git's own top folder, which resolves the temp folder's links.
+    expect(made.body.data.repo).toMatchObject({
+      name: 'scratch',
+      path: await realpath(path.join(folder, 'scratch')),
+      branch: 'main',
+    });
+    expect(await readFile(path.join(folder, 'scratch', 'README.md'), 'utf8')).toBe('# scratch\n');
+    expect(execFileSync('git', ['log', '--format=%s'], { cwd: path.join(folder, 'scratch') }).toString()).toBe(
+      'Initial commit\n',
+    );
+    expect((await api(daemon).post('/repos/new').send({ name: 'scratch' })).status).toBe(409);
+    expect((await api(daemon).post('/repos/new').send({ name: 'no/slash' })).status).toBe(400);
+  });
+
+  it('stays imported when publishing to GitHub fails, and says why', async () => {
+    const { daemon, cloner } = await start();
+    await setFolder(daemon, await tempDir('ops-console-clones-'));
+    cloner.publishFails = 'gh: not logged in';
+    const made = await api(daemon).post('/repos/new').send({ name: 'shared', publish: true });
+    expect(made.status).toBe(201);
+    expect(cloner.published).toEqual(['shared']);
+    expect(made.body.data.publish_error).toBe('Not published to GitHub: gh: not logged in');
+    expect(made.body.data.repo.name).toBe('shared');
   });
 });

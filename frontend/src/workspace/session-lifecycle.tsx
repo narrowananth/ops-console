@@ -205,7 +205,7 @@ export function settleBlocker(session: Session): string | null {
 }
 
 /** Why a Session cannot snooze now; null when it can. */
-function snoozeBlocker(session: Session): string | null {
+export function snoozeBlocker(session: Session): string | null {
   if (session.state === SessionState.WaitingApproval) return 'Waiting on an Approval. Answer it before snoozing.';
   if (session.queued_messages.length > 0) return 'Has a queued message. Send it or take it back before snoozing.';
   return null;
@@ -535,7 +535,7 @@ export function GroupDialog({ sessions, onClose }: { sessions: Session[]; onClos
 const pad = (value: number) => String(value).padStart(2, '0');
 
 /** Custom…: a date and time, or an amount of minutes, hours or days; Snooze waits for a time in the future. */
-function CustomSnoozeDialog({
+export function CustomSnoozeDialog({
   title,
   onCancel,
   onSnooze,

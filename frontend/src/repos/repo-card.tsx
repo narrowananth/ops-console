@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Button } from '../components/ui/button';
 import { BranchIcon, TrashIcon } from '../components/ui/icons';
 import { useRemoveRepo } from '../lib/queries';
+import { RepoIssueTracker } from './issue-tracker';
 import { ProjectFileLine, RepoAvatar } from './project-file-panel';
 import { tidyPath } from './tidy-path';
 
@@ -94,6 +95,7 @@ export function RepoCard({ repo }: { repo: Repo }) {
             <span className="ml-auto flex-none text-neutral-700">{sessionsOf(repo.session_count)}</span>
           </div>
         )}
+        {!confirming && <RepoIssueTracker repo={repo} />}
         {!repo.missing && !confirming && <ProjectFileLine repo={repo} />}
         {repo.missing && !confirming && (
           <div className="text-xs text-accent-700">This folder is gone from the machine.</div>
