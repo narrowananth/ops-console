@@ -1,6 +1,7 @@
 import { type Message, type Repo, type Session, type SkillRef, skillRefSchema } from '@ops-console/shared';
 import { useEffect, useRef } from 'react';
 import { z } from 'zod';
+import { type Placement, placedProps } from '../agents/timeline-context';
 import { Button } from '../components/ui/button';
 import { useStored, useStoredValue, writeStored } from '../lib/remember';
 import { clearAttachments, keepAttachments, useAttachments } from './attachments';
@@ -69,6 +70,7 @@ export function EditPrompt({
   message,
   busy,
   onRerun,
+  placement,
 }: {
   session: Session;
   repos: Repo[];
@@ -77,6 +79,8 @@ export function EditPrompt({
   /** A run is going, so the prompt cannot run again yet. */
   busy: boolean;
   onRerun: (messageId: string, text: string, skill: SkillRef | undefined) => Promise<unknown>;
+  /** Where the timeline's virtual list puts the edit. */
+  placement?: Placement;
 }) {
   const sessionId = session.id;
   const [edit, setEdit] = useStored(editKey(sessionId, message.id), editSchema, null, 'typing');
@@ -128,6 +132,7 @@ export function EditPrompt({
     <li
       aria-label="Your message"
       data-message-id={message.id}
+      {...placedProps(placement)}
       className="mx-5 my-2 flex flex-col gap-2 rounded-xl border border-line bg-surface px-5 py-3.5"
     >
       <span className="text-xs tracking-[0.08em] text-neutral-700 uppercase">You · editing</span>

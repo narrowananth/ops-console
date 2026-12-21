@@ -1,7 +1,7 @@
 import type { Message, Repo, Session } from '@ops-console/shared';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { MessageView } from '../agents/transcript';
+import { Timeline } from '../agents/timeline';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { Empty } from '../components/ui/empty';
 import { CloseIcon, MaximizeIcon, TrashIcon } from '../components/ui/icons';
@@ -128,20 +128,7 @@ export function SideChatPane({
             ) : messages.data.length === 0 ? (
               <Empty>Ask a side question. {parent.title} keeps working and its history stays as it is.</Empty>
             ) : (
-              <ul className="m-0 list-none px-0 py-2">
-                {messages.data.map((message) => (
-                  <MessageView
-                    key={message.id}
-                    message={message}
-                    sessionId={chat.id}
-                    files={[]}
-                    editable={false}
-                    deferred={false}
-                    onEdit={NONE}
-                    onDelete={NONE}
-                  />
-                ))}
-              </ul>
+              <Timeline messages={messages.data} scroller={latest.scroller} sessionId={chat.id} />
             )}
           </div>
         </div>

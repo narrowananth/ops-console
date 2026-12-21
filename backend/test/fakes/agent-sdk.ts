@@ -278,8 +278,11 @@ export class FakeAgentSdk implements AgentSdk {
       }
     }.bind(this);
 
+    // Tool results as Claude Code streams them, after the call: a user message on the main thread.
+    const results: SDKMessage[] = [];
     for (const step of steps) {
       yield* foldIn();
+      yield* results.splice(0);
       if ('cost' in step) {
         cost = step.cost;
       } else if ('wait' in step) {
@@ -594,8 +597,21 @@ export class FakeAgentSdk implements AgentSdk {
       } else {
         const id = `toolu_${crypto.randomUUID()}`;
         yield await assistant([{ type: 'tool_use', id, name: step.tool, input: step.input }]);
-        const result = (content: string, isError: boolean) =>
-          write('user', [{ type: 'tool_result', tool_use_id: id, content, is_error: isError }]);
+        const result = async (content: string, isError: boolean) => {
+          const blocks = [{ type: 'tool_result', tool_use_id: id, content, is_error: isError }];
+          const uuid = await write('user', blocks);
+          if (!step.agent) {
+            results.push(
+              sdk({
+                type: 'user',
+                message: { role: 'user', content: blocks },
+                parent_tool_use_id: null,
+                uuid,
+                session_id: sessionId,
+              }),
+            );
+          }
+        };
         const deny = async (message: string) => {
           denials.push({ tool_name: step.tool, tool_use_id: id, tool_input: step.input });
           await result(message, true);
@@ -665,10 +681,11 @@ export class FakeAgentSdk implements AgentSdk {
             { tool_name: step.tool, tool_input: input, tool_use_id: id, tool_response: step.output ?? 'ok' },
             id,
           );
-          await result('ok', false);
+          await result(step.output ?? 'ok', false);
         }
       }
     }
+    yield* results.splice(0);
     yield* foldIn();
     yield sdk({
       type: 'result',

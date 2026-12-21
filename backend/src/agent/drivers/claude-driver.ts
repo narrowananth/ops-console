@@ -62,7 +62,15 @@ import { LocalToolsNote } from '../local-tools-note';
 import { McpApps } from '../mcp-apps';
 import { mcpScope } from '../mcp-scope';
 import { OutputFiles } from '../output-files';
-import { blockParts, contentSchema, EDIT_TOOLS, questionInputSchema, stepText } from '../parts';
+import {
+  attachResult,
+  blockParts,
+  contentSchema,
+  EDIT_TOOLS,
+  questionInputSchema,
+  stepText,
+  toolResults,
+} from '../parts';
 import { mergeLines, type UsageLine } from '../pricing';
 import { systemAppend } from '../prompts';
 import { CONSOLE_TOOLS_SERVER } from '../pull-request-tool';
@@ -944,6 +952,14 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       run.growing = null;
       for (let index = from; index < from + parts.length; index++) this.host.output(run, index);
       for (const part of parts) run.onPart?.(part);
+      return;
+    }
+    // A tool's result goes on the step of its call, for the work log to show.
+    if (message.type === 'user' && message.parent_tool_use_id === null) {
+      for (const result of toolResults(contentSchema.safeParse(message.message.content).data ?? [])) {
+        const index = attachResult(run.parts, result.id, result.content, result.failed);
+        if (index >= 0) this.host.output(run, index);
+      }
     }
   }
 

@@ -65,6 +65,7 @@ import {
   commandText,
   itemOf,
   itemParts,
+  itemTool,
   mcpCallText,
   mcpToolName,
   threadMessages,
@@ -926,6 +927,16 @@ export class CodexDriver implements AgentDriver {
     this.show(run, state, item);
   }
 
+  /** The step a command or tool call showed when it started gets its output and outcome. */
+  private finishTool(run: Run, item: CodexItem): void {
+    const tool = itemTool(item);
+    const index = run.parts.findIndex((part) => part.kind === 'step' && part.tool?.id === item.id);
+    const part = run.parts[index];
+    if (tool === null || part?.kind !== 'step') return;
+    run.parts[index] = { ...part, tool };
+    this.host.output(run, index);
+  }
+
   /** An item's parts, once. */
   private show(run: Run, state: Attempt, item: CodexItem): void {
     if (state.shown.has(item.id)) return;
@@ -954,6 +965,7 @@ export class CodexDriver implements AgentDriver {
       case 'commandExecution': {
         this.openCommand(run, state, item.id, item.command, item.cwd);
         this.show(run, state, item);
+        this.finishTool(run, item);
         const ok = item.status === 'completed' && (item.exitCode === null || item.exitCode === 0);
         const output = (item.aggregatedOutput ?? '').trim().slice(-500);
         this.close(
@@ -975,6 +987,7 @@ export class CodexDriver implements AgentDriver {
       case 'mcpToolCall': {
         this.openMcpCall(run, state, item);
         this.show(run, state, item);
+        this.finishTool(run, item);
         const failed = item.status !== 'completed';
         if (failed) {
           const connection = this.connections.find(item.server);

@@ -1,8 +1,10 @@
 import DOMPurify from 'dompurify';
 import { createElement, Fragment, memo, type ReactNode, useMemo } from 'react';
 import { TextLink } from '../../agents/inline-text';
-import { FencedBlock } from './fenced-block';
+import { FencedBlock, StillStreaming } from './fenced-block';
+import { MarkdownDetails, MarkdownTable } from './markdown-blocks';
 import { type Block, type HostRefs, type Inline, parseMarkdown, safeHref, safeImageSrc } from './markdown-parse';
+import { copyWithTex, MathFormula } from './math';
 
 /**
  * The HTML GitHub lets through in a comment, minus what styles or scripts the page. Anything else is dropped and its
@@ -67,6 +69,7 @@ const ALLOWED_ATTR = [
   'alt',
   'colspan',
   'data-lang',
+  'data-math',
   'data-person',
   'data-task',
   'height',
@@ -94,6 +97,8 @@ function inlineHtml(nodes: Inline[]): string {
       if (node.t === 'image') return `<img src="${escapeHtml(node.src)}" alt="${escapeHtml(node.alt)}">`;
       if (node.t === 'commit') return `<a href="${escapeHtml(node.href)}"><tt>${escapeHtml(node.sha)}</tt></a>`;
       if (node.t === 'person') return `<span data-person="">@${escapeHtml(node.name)}</span>`;
+      if (node.t === 'math')
+        return `<span data-math="${node.display ? 'display' : 'inline'}">${escapeHtml(node.tex)}</span>`;
       return `<${node.t}>${inlineHtml(node.children)}</${node.t}>`;
     })
     .join('');
@@ -107,6 +112,7 @@ function blockHtml(blocks: Block[], tight = false): string {
       if (block.t === 'heading') return `<h${block.level}>${inlineHtml(block.children)}</h${block.level}>`;
       if (block.t === 'paragraph') return tight ? inlineHtml(block.children) : `<p>${inlineHtml(block.children)}</p>`;
       if (block.t === 'rule') return '<hr>';
+      if (block.t === 'math') return `<div data-math="display">${escapeHtml(block.tex)}</div>`;
       if (block.t === 'quote') return `<blockquote>${blockHtml(block.children)}</blockquote>`;
       if (block.t === 'code')
         return `<pre data-lang="${escapeHtml(block.lang)}"><code>${escapeHtml(block.text)}</code></pre>`;
@@ -130,8 +136,8 @@ function blockHtml(blocks: Block[], tight = false): string {
  * The source as sanitised nodes. DOMPurify parses in a document of its own with no window, so nothing in it runs or
  * loads before it is drawn.
  */
-function sanitized(source: string, refs: HostRefs | null): Node[] {
-  const fragment = DOMPurify.sanitize(blockHtml(parseMarkdown(source, refs)), {
+function sanitized(source: string, refs: HostRefs | null, math: boolean): Node[] {
+  const fragment = DOMPurify.sanitize(blockHtml(parseMarkdown(source, refs, math)), {
     ALLOWED_TAGS,
     ALLOWED_ATTR,
     ALLOW_DATA_ATTR: false,
@@ -250,6 +256,10 @@ function draw(node: Node, key: number): ReactNode {
     return srcset ? <source key={key} srcSet={srcset} media={attr('media') ?? undefined} /> : null;
   }
   if (tag === 'picture') return <picture key={key}>{kids()}</picture>;
+  const math = attr('data-math');
+  // Only the parser writes `data-math` where math is on; raw HTML that carries it only typesets, with `trust` off.
+  if ((tag === 'span' || tag === 'div') && (math === 'inline' || math === 'display'))
+    return <MathFormula key={key} tex={node.textContent ?? ''} display={math === 'display'} />;
   if (tag === 'pre') {
     return (
       <FencedBlock
@@ -316,13 +326,7 @@ function draw(node: Node, key: number): ReactNode {
       </li>
     );
   }
-  if (tag === 'table') {
-    return (
-      <div key={key} className="max-w-full overflow-x-auto">
-        <table className="border-collapse text-xs wrap-normal">{kids()}</table>
-      </div>
-    );
-  }
+  if (tag === 'table') return <MarkdownTable key={key}>{kids()}</MarkdownTable>;
   if (tag === 'th' || tag === 'td') {
     const span = (name: string) => {
       const value = Number.parseInt(attr(name) ?? '', 10);
@@ -340,10 +344,16 @@ function draw(node: Node, key: number): ReactNode {
     );
   }
   if (tag === 'details') {
+    const children = Array.from(node.childNodes);
+    const summary = children.find((child) => child instanceof Element && child.localName === 'summary');
     return (
-      <details key={key} open={node.hasAttribute('open')} className="space-y-2">
-        {kids()}
-      </details>
+      <MarkdownDetails
+        key={key}
+        open={node.hasAttribute('open')}
+        summary={summary ? Array.from(summary.childNodes).map((child, at) => draw(child, at)) : 'Details'}
+      >
+        {children.filter((child) => child !== summary).map((child, at) => draw(child, at))}
+      </MarkdownDetails>
     );
   }
   if (tag === 'span' && node.hasAttribute('data-person')) {
@@ -367,15 +377,26 @@ export const Markdown = memo(function Markdown({
   source,
   className = '',
   refs = null,
+  math = false,
+  streaming = false,
 }: {
   source: string;
   className?: string;
   refs?: HostRefs | null;
+  /** `$…$`, `$$…$$`, `\(…\)`, `\[…\]` and `math` fences typeset (Settings › General › Chat › Render math). */
+  math?: boolean;
+  /** The text still grows: code blocks hold their Mermaid diagram and Run button until it stops. */
+  streaming?: boolean;
 }) {
-  const nodes = useMemo(() => sanitized(source, refs), [source, refs]);
+  const nodes = useMemo(() => sanitized(source, refs, math), [source, refs, math]);
   return (
-    <div className={`flex min-w-0 flex-col gap-2.5 text-[13px] leading-relaxed wrap-anywhere ${className}`}>
-      {nodes.map((node, index) => draw(node, index))}
+    <div
+      onCopy={math ? copyWithTex : undefined}
+      className={`flex min-w-0 flex-col gap-2.5 text-[13px] leading-relaxed wrap-anywhere ${className}`}
+    >
+      <StillStreaming.Provider value={streaming}>
+        {nodes.map((node, index) => draw(node, index))}
+      </StillStreaming.Provider>
     </div>
   );
 });

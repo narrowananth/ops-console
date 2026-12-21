@@ -387,12 +387,70 @@ export enum SwitchReason {
 
 const cellSchema = z.union([z.string(), z.number(), z.boolean(), z.null()]);
 
+/** What a tool step did, as its work log row groups and draws it (t3code `toolGroupAction`). */
+export enum ToolCallKind {
+  Command = 'command',
+  Read = 'read',
+  /** A search of file contents: Grep. */
+  Search = 'search',
+  /** A search for file names: Glob, LS. */
+  FileSearch = 'file-search',
+  /** A web fetch or web search. */
+  Web = 'web',
+  Mcp = 'mcp',
+  Other = 'other',
+}
+
+export enum ToolCallStatus {
+  Running = 'running',
+  Completed = 'completed',
+  Failed = 'failed',
+}
+
+/** The most characters of a tool's output a step keeps; a command keeps its end, anything else its start. */
+export const TOOL_OUTPUT_LIMIT = 16_000;
+
+export const toolCallSchema = z.object({
+  /** The call's id from the agent: a result arriving later finds its step by it. */
+  id: z.string(),
+  name: z.string(),
+  kind: z.enum(ToolCallKind),
+  /** The command line, secrets hidden (`command`). */
+  command: z.string().optional(),
+  /** The file or folder it read or searched. */
+  path: z.string().optional(),
+  /** The search pattern, the address fetched or the web query. */
+  pattern: z.string().optional(),
+  /** The first line a read asked for, from 1; null when it read from the start. */
+  start_line: z.number().int().nullable().optional(),
+  /** What the agent said the call is for (Bash's `description`). */
+  description: z.string().optional(),
+  status: z.enum(ToolCallStatus),
+  /** The output, at most `TOOL_OUTPUT_LIMIT` characters; absent until the result arrives. */
+  output: z.string().optional(),
+  /** The output was cut to fit: a command lost its start, anything else its end. */
+  truncated: z.boolean().optional(),
+  /** A command's exit code, where the agent reports one. */
+  exit_code: z.number().int().nullable().optional(),
+});
+
+export type ToolCall = z.infer<typeof toolCallSchema>;
+
 export type Cell = z.infer<typeof cellSchema>;
 
 export const partSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('text'), text: z.string() }),
-  /** `tip`: what the step's hover says, such as how much a handoff carried. `call_id`: an MCP tool call's id. */
-  z.object({ kind: z.literal('step'), text: z.string(), tip: z.string().optional(), call_id: z.string().optional() }),
+  /**
+   * `tip`: what the step's hover says, such as how much a handoff carried. `tool`: the call behind a tool step, for its
+   * work log row; a step with none is a plain line. `call_id`: an MCP tool call's id.
+   */
+  z.object({
+    kind: z.literal('step'),
+    text: z.string(),
+    tip: z.string().optional(),
+    tool: toolCallSchema.optional(),
+    call_id: z.string().optional(),
+  }),
   /** A page the agent published with `html_render`; the Session page draws it above the reply. */
   z.object({ kind: z.literal('html_render'), call_id: z.string(), title: z.string() }),
   /** An MCP App under the tool call `call_id` (`GET /sessions/:id/mcp-apps`). */
@@ -462,6 +520,10 @@ export const messageSchema = z.object({
   created_at: z.string(),
   /** The skill a user message was sent with, or null when it named none. */
   skill: skillRefSchema.nullable().optional(),
+  /** When the agent's turn ended: its last entry. Null or absent while it streams, and on an operator's message. */
+  ended_at: z.string().nullable().optional(),
+  /** The operator stopped the turn before it finished. */
+  stopped: z.boolean().optional(),
 });
 
 export type Message = z.infer<typeof messageSchema>;

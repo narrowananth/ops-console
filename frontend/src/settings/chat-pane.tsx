@@ -2,6 +2,8 @@ import { FollowUpBehavior } from '@ops-console/shared';
 import { useState } from 'react';
 import { Section } from '../app/page';
 import { Segmented } from '../components/ui/segmented';
+import { Toggle } from '../components/ui/toggle';
+import { useRenderMathSetting, useWrapCodeSetting } from '../lib/chat-display';
 import { useFollowUpBehavior } from '../lib/follow-up';
 import { useAgentSettings, usePatchSettings } from '../lib/queries';
 import { SideChatOpenIn, useSideChatOpenIn } from '../workspace/side-chats';
@@ -45,9 +47,11 @@ const SIDE_CHAT_PLACES: { value: SideChatOpenIn; label: string; title: string }[
 function ChatSection() {
   const [followUp, setFollowUp] = useFollowUpBehavior();
   const [sideChatsIn, setSideChatsIn] = useSideChatOpenIn();
+  const [renderMath, setRenderMath] = useRenderMathSetting();
+  const [wrapCode, setWrapCode] = useWrapCodeSetting();
   return (
     <div id="chat" className="mb-8 scroll-mt-6">
-      <Section title="Chat" sub="How the composer sends while the agent works.">
+      <Section title="Chat" sub="How the composer sends while the agent works, and how its replies draw.">
         <NotifyRow
           title="Follow-up behaviour"
           text="Steer puts a message into the running turn. Queue holds it for when the turn ends. mod+Enter does the other one."
@@ -71,6 +75,18 @@ function ChatSection() {
             onChange={setSideChatsIn}
             options={SIDE_CHAT_PLACES}
           />
+        </NotifyRow>
+        <NotifyRow
+          title="Render math"
+          text="Typeset LaTeX in the agent's replies: $…$, $$…$$, \\(…\\), \\[…\\] and math fences, outside code. Copying a formula keeps its TeX. Your own messages stay as typed."
+        >
+          <Toggle label="Render math" checked={renderMath} onChange={setRenderMath} />
+        </NotifyRow>
+        <NotifyRow
+          title="Wrap code"
+          text="Code blocks in the agent's replies wrap long lines. Each block's Wrap button switches it for that block."
+        >
+          <Toggle label="Wrap code" checked={wrapCode} onChange={setWrapCode} />
         </NotifyRow>
       </Section>
     </div>

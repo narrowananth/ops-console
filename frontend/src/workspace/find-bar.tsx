@@ -1,5 +1,6 @@
 import type { Message } from '@ops-console/shared';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { TimelineHandle } from '../agents/timeline';
 
 /** The longest query the bar takes, as t3code's. */
 const MAX_QUERY = 200;
@@ -74,18 +75,27 @@ function rangesIn(root: Element, needle: string): Range[] {
 
 const canHighlight = () => typeof CSS !== 'undefined' && 'highlights' in CSS;
 
-const itemOf = (content: HTMLElement, id: string) =>
-  content.querySelector<HTMLElement>(`:scope > ul > li[data-message-id="${CSS.escape(id)}"]`);
+/** Opens each closed disclosure around `range` (`hidden="until-found"`), as the browser's own find would. */
+function reveal(range: Range): void {
+  let node: Node | null = range.startContainer;
+  while (node) {
+    if (node instanceof HTMLElement && node.getAttribute('hidden') === 'until-found')
+      node.dispatchEvent(new Event('beforematch'));
+    node = node.parentNode;
+  }
+}
 
 /**
  * Find in the Session (t3code `chat.find`): searches every message of the conversation, drawn or not, shows `n/m`,
  * Enter and Shift+Enter step through the matches round the ends, Esc closes. The matches drawn on screen are painted,
- * and the current one is scrolled to.
+ * and the current one is scrolled to: the timeline draws its message on the way, and a closed disclosure around it
+ * opens.
  */
 export function FindBar({
   messages,
   scroller,
   content,
+  timeline,
   focusRequest,
   onJump,
   onClose,
@@ -93,6 +103,7 @@ export function FindBar({
   messages: Message[];
   scroller: HTMLElement | null;
   content: HTMLElement | null;
+  timeline: TimelineHandle | null;
   /** New for every `mod+f`: the field takes the focus again, its text selected. */
   focusRequest: number;
   /** Called before the view scrolls to a match, so it stops following the newest message. */
@@ -119,7 +130,7 @@ export function FindBar({
       const all: Range[] = [];
       let on: Range | null = null;
       if (needle !== '') {
-        for (const item of content.querySelectorAll<HTMLElement>(':scope > ul > li[data-message-id]')) {
+        for (const item of content.querySelectorAll<HTMLElement>('[data-timeline] > [data-message-id]')) {
           const ranges = rangesIn(item, needle);
           all.push(...ranges);
           if (current && item.dataset.messageId === current.messageId)
@@ -148,22 +159,31 @@ export function FindBar({
   const messageId = current?.messageId;
   const nth = current?.nth;
   useEffect(() => {
-    if (!scroller || !content || messageId === undefined || nth === undefined) return;
-    const item = itemOf(content, messageId);
-    if (!item) return;
+    if (!scroller || !timeline || messageId === undefined || nth === undefined) return;
     onJump();
-    scroller.scrollTo({ top: Math.max(0, item.offsetTop - 8) });
-    const frame = requestAnimationFrame(() => {
+    timeline.scrollTo(messageId);
+    // The message draws once the list reaches it, and settles once measured: a few frames.
+    let frame = 0;
+    let tries = 0;
+    const settle = () => {
+      const item = timeline.element(messageId);
+      if (!item && tries++ < 30) {
+        frame = requestAnimationFrame(settle);
+        return;
+      }
+      if (!item) return;
       const ranges = rangesIn(item, needle);
       const range = ranges[Math.min(nth, ranges.length - 1)];
       if (!range) return;
+      reveal(range);
       const box = range.getBoundingClientRect();
       const view = scroller.getBoundingClientRect();
       if (box.top < view.top || box.bottom > view.bottom)
         scroller.scrollTop += box.top - view.top - scroller.clientHeight / 3;
-    });
+    };
+    frame = requestAnimationFrame(settle);
     return () => cancelAnimationFrame(frame);
-  }, [scroller, content, messageId, nth, needle, onJump]);
+  }, [scroller, timeline, messageId, nth, needle, onJump]);
 
   const label =
     needle === '' ? '' : matches.length === 0 ? '0/0' : `${Math.min(index, matches.length - 1) + 1}/${matches.length}`;
