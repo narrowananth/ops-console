@@ -24,7 +24,10 @@ const WORKED = {
   ended_at: T1,
   parts: [
     { kind: 'text', text: 'Looking at the config first.' },
-    tool('Read', 'read', { path: '/work/apis/src/app.ts', output: '     1→const port = 3000;\n     2→export default port;' }),
+    tool('Read', 'read', {
+      path: '/work/apis/src/app.ts',
+      output: '     1→const port = 3000;\n     2→export default port;',
+    }),
     tool('Bash', 'command', {
       command: 'pnpm test',
       output: 'FAIL src/app.test.ts\n1 failed',
@@ -72,7 +75,13 @@ async function openSession(page: Page, messages: object[]) {
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
 }
 
-const agent = (id: string, text: string) => ({ id, role: 'agent', status: 'done', created_at: T0, parts: [{ kind: 'text', text }] });
+const agent = (id: string, text: string) => ({
+  id,
+  role: 'agent',
+  status: 'done',
+  created_at: T0,
+  parts: [{ kind: 'text', text }],
+});
 
 test.describe('timeline model', () => {
   test('durations read as t3code reads them', () => {
@@ -146,7 +155,9 @@ test('a code block has its language, wrap, copy and Run in terminal', async ({ p
     (request) => request.method() === 'POST' && request.url().endsWith('/api/sessions/s1/processes'),
   );
   await page.route('**/api/sessions/s1/processes', (route) =>
-    route.request().method() === 'POST' ? route.fulfill({ status: 500, json: { error: 'not here' } }) : route.fallback(),
+    route.request().method() === 'POST'
+      ? route.fulfill({ status: 500, json: { error: 'not here' } })
+      : route.fallback(),
   );
   await shell.getByRole('button', { name: 'Run in terminal' }).click();
   expect((await started).postDataJSON()).toEqual({ name: 'Chat code block', command: 'pnpm install' });
@@ -195,7 +206,9 @@ test('a table copies as Markdown, CSV and for chat apps; a details block opens',
   expect(await read()).toBe(asClipboardText('Name,Port\n"web, api",3000\ndb,5432'));
   await copy.click();
   await page.getByRole('menuitem', { name: 'Copy for chat apps' }).click();
-  expect(await read()).toBe(asClipboardText('```\nName      Port\n--------  ----\nweb, api  3000\ndb        5432\n```'));
+  expect(await read()).toBe(
+    asClipboardText('```\nName      Port\n--------  ----\nweb, api  3000\ndb        5432\n```'),
+  );
 
   const details = page.getByRole('button', { name: 'Logs' });
   await expect(details).toHaveAttribute('aria-expanded', 'false');
