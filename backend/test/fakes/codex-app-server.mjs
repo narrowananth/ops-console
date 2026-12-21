@@ -341,7 +341,18 @@ async function handle(message) {
       const threads = readJson('threads.json', {});
       const turns = threads[params.threadId];
       if (!turns) return fail(-32600, `no rollout found for thread id ${params.threadId}`);
-      return reply({ thread: thread(params.threadId, turns) });
+      return reply({ thread: thread(params.threadId, params.excludeTurns ? [] : turns) });
+    }
+    case 'thread/revert': {
+      // Replaces the thread's history with the turns before `beforeTurnId`; the files stay as they are.
+      const threads = readJson('threads.json', {});
+      const turns = threads[params.threadId];
+      if (!turns) return fail(-32600, `no rollout found for thread id ${params.threadId}`);
+      const at = turns.findIndex((one) => one.id === params.beforeTurnId);
+      if (at < 0) return fail(-32600, `turn ${params.beforeTurnId} is not in thread ${params.threadId}`);
+      threads[params.threadId] = turns.slice(0, at);
+      writeFileSync(file('threads.json'), JSON.stringify(threads));
+      return reply({ thread: thread(params.threadId, threads[params.threadId]) });
     }
     case 'turn/start': {
       const script = readJson('script.json', { turns: [] });

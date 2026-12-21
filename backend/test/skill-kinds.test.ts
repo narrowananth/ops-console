@@ -396,7 +396,7 @@ describe('Running a message (Behavior 13 to 16, 18, 20)', () => {
     expect(append(daemon)).toContain(SESSION_MESSAGE_LINE);
   });
 
-  it('runs the exact skill picked in the edit box, and refuses one that is gone before any file goes back', async () => {
+  it('runs the exact skill picked in the edit box, and refuses one that is gone before anything rewinds', async () => {
     const { daemon, http } = await start();
     await installCaveman(http);
     await projectSkill('caveman-review', 'Project copy.');
@@ -410,11 +410,12 @@ describe('Running a message (Behavior 13 to 16, 18, 20)', () => {
       skill: { kind: 'custom', name: 'ghost' },
     });
     expect([gone.status, gone.body.error.code]).toEqual([404, 'skill_not_found']);
-    expect(daemon.sdk.rewinds).toEqual([]);
+    expect((await last()).parts).toEqual([{ kind: 'text', text: 'first' }]);
 
     const edited = await http.post(`/sessions/${session}/messages/${(await last()).id}/edit`, {
       text: '$caveman-review first',
       skill: { kind: 'builtin', name: 'caveman-review' },
+      restore_files: false,
     });
     expect(edited.status).toBe(202);
     await until(
@@ -472,7 +473,6 @@ describe('Running a message (Behavior 13 to 16, 18, 20)', () => {
     );
     const edited = await http.post(`/sessions/${session}/messages/${last.id}/edit`, { text: '/ship' });
     expect([edited.status, edited.body.error.code]).toEqual([404, 'skill_not_found']);
-    expect(daemon.sdk.rewinds).toEqual([]);
     expect(daemon.sdk.calls.length).toBe(calls);
     expect((await http.get(`/sessions/${session}`)).body.data.state).toBe('idle');
 

@@ -18,8 +18,10 @@ import {
   type Attachment,
   accountUsageQuerySchema,
   answerQuestionsSchema,
+  type CheckpointDiff,
   type DeletedPrompt,
   type EditedMessage,
+  editMessageSchema,
   type FollowUp,
   followUpBodySchema,
   InteractionMode,
@@ -30,6 +32,7 @@ import {
   planBodySchema,
   type QueuedMessage,
   type QuestionRequest,
+  type RewoundMessage,
   type RunDetail,
   type RunFailure,
   type RunInsightsReport,
@@ -38,7 +41,9 @@ import {
   orderBodySchema,
   pinBodySchema,
   Scope,
+  rewindMessageSchema,
   type Session,
+  type SessionCheckpoint,
   SessionKind,
   sendMessageSchema,
   snoozeBodySchema,
@@ -63,11 +68,15 @@ import { SessionForks } from './session-forks';
 import { SessionKinds } from './session-kinds';
 import { SessionLifecycle } from './session-lifecycle';
 import { SessionsService } from './sessions.service';
+import { TurnCheckpoints } from './turn-checkpoints';
 
 const idParams = z.object({ id: z.string().min(1) });
 const editParams = idParams.extend({ message_id: z.string().min(1) });
 const fileParams = idParams.extend({ file: z.string().min(1) });
 const questionParams = idParams.extend({ request_id: z.string().min(1) });
+const checkpointParams = idParams.extend({ ordinal: z.coerce.number().int().min(0) });
+/** `restore_files` on a delete: the files go back unless it is `false`. */
+const deletePromptQuery = z.object({ restore_files: z.enum(['true', 'false']).default('true') });
 const attachQuery = z.object({ name: z.string().trim().min(1).max(255) });
 
 /** What the console recorded for each Claude account: totals, per day, per kind, per subagent type and top runs. */
@@ -170,6 +179,7 @@ export class SessionsController {
     @Inject(OutputFiles) private readonly outputs: OutputFiles,
     @Inject(SessionForks) private readonly forks: SessionForks,
     @Inject(SessionLifecycle) private readonly lifecycle: SessionLifecycle,
+    @Inject(TurnCheckpoints) private readonly checkpoints: TurnCheckpoints,
   ) {}
 
   /** Each kind's spec makes its own Sessions; a body without a `kind` is a `repo` Session. */
@@ -208,24 +218,51 @@ export class SessionsController {
     await this.attachments.remove(id);
   }
 
-  /** Edits the last message and runs it again (Behavior 8a), with its files and skill as a send takes them. */
+  /**
+   * Edits the last message and runs it again (Behavior 8a), with its files and skill as a send takes them. The files go
+   * back from the Turn checkpoint before it unless `restore_files` is false.
+   */
   @Post(':id/messages/:message_id/edit')
   @HttpCode(202)
   async edit(@Param() params: unknown, @Body() body: unknown): Promise<{ data: EditedMessage }> {
     const { id, message_id } = parseInput(editParams, params, 'params');
-    const { text, skill } = parseInput(sendMessageSchema, body, 'body');
-    return { data: await this.runtime.edit(id, message_id, text, skill) };
+    const { text, skill, restore_files } = parseInput(editMessageSchema, body, 'body');
+    return { data: await this.runtime.edit(id, message_id, text, skill, restore_files) };
   }
 
   /**
-   * Deletes the last prompt and the agent's reply after it, putting back the files the agent edited since; starts no
-   * run. 409 `session_busy` while a run goes, 409 `invalid_state` for an older prompt, 404 for an unknown one.
+   * Deletes the last prompt and the agent's reply after it, with the files back from the Turn checkpoint before it
+   * unless `?restore_files=false`; starts no run. 409 `session_busy` while a run goes, 409 `invalid_state` for an
+   * older prompt, 404 for an unknown one.
    */
   @Delete(':id/messages/:message_id')
   @HttpCode(200)
-  async deletePrompt(@Param() params: unknown): Promise<{ data: DeletedPrompt }> {
+  async deletePrompt(@Param() params: unknown, @Query() query: unknown): Promise<{ data: DeletedPrompt }> {
     const { id, message_id } = parseInput(editParams, params, 'params');
-    return { data: await this.runtime.deletePrompt(id, message_id) };
+    const { restore_files } = parseInput(deletePromptQuery, query, 'query');
+    return { data: await this.runtime.deletePrompt(id, message_id, restore_files === 'true') };
+  }
+
+  /** Edit from here: rewinds the conversation to just before any prompt, with the files too on `restore_files`. */
+  @Post(':id/messages/:message_id/rewind')
+  @HttpCode(200)
+  async rewind(@Param() params: unknown, @Body() body: unknown): Promise<{ data: RewoundMessage }> {
+    const { id, message_id } = parseInput(editParams, params, 'params');
+    const { restore_files } = parseInput(rewindMessageSchema, body, 'body');
+    return { data: await this.runtime.rewind(id, message_id, restore_files) };
+  }
+
+  /** The Session's Turn checkpoints, oldest first. */
+  @Get(':id/checkpoints')
+  checkpointsOf(@Param() params: unknown): { data: SessionCheckpoint[] } {
+    return { data: this.checkpoints.list(parseInput(idParams, params, 'params').id) };
+  }
+
+  /** One turn's patch, from the checkpoint before it; 404 when either is missing. */
+  @Get(':id/checkpoints/:ordinal/diff')
+  async checkpointDiff(@Param() params: unknown): Promise<{ data: CheckpointDiff }> {
+    const { id, ordinal } = parseInput(checkpointParams, params, 'params');
+    return { data: await this.checkpoints.diff(id, ordinal) };
   }
 
   /** Fork from this response: a new Session holding the conversation up to the end of that agent response. */

@@ -50,22 +50,35 @@ export class TurnCheckpoints {
     return this.saving.get(sessionId) ?? Promise.resolve();
   }
 
-  /** Saves checkpoint 0, the folder before the first turn, when a turn of the Session starts and it has none. */
+  /**
+   * Saves checkpoint 0, the folder before the first turn, when a turn of the Session starts and it has none. A Repo
+   * Session's worktree is made first, so checkpoint 0 holds it.
+   */
   async beforeTurn(session: SessionRow, workingDir: string): Promise<void> {
     if (!this.checkpointed(session, workingDir) || this.rows(session.id).length > 0) return;
+    await this.kinds
+      .get(session.kind)
+      ?.prepare?.(session)
+      .catch(() => undefined);
     await this.save(session.id, workingDir, 0, null);
   }
 
   /**
-   * Saves the turn that just ended as the Session's next checkpoint, in the background; `prompt` reads which prompt
-   * the turn began with once the agent's store holds it.
+   * Saves the turn that just ended as the Session's next checkpoint, in the background. `prompts` reads the Session's
+   * prompts, oldest first, from the agent's store: the turn began with the first one after the previous turn's.
    */
-  afterTurn(session: SessionRow, workingDir: string, prompt: () => Promise<string | null>): void {
+  afterTurn(session: SessionRow, workingDir: string, prompts: () => Promise<string[]>): void {
     if (!this.checkpointed(session, workingDir)) return;
     const work = this.settled(session.id)
       .then(async () => {
-        const ordinal = (this.rows(session.id).at(-1)?.ordinal ?? 0) + 1;
-        await this.save(session.id, workingDir, ordinal, await prompt().catch(() => null));
+        const rows = this.rows(session.id);
+        const ordinal = (rows.at(-1)?.ordinal ?? 0) + 1;
+        const all = await prompts().catch((): string[] => []);
+        const known = rows.findLast((row) => row.messageId !== null)?.messageId ?? null;
+        const after = known === null ? -1 : all.indexOf(known);
+        // A turn that ended before the agent kept its prompt has none.
+        const prompt = known !== null && after < 0 ? null : (all[after + 1] ?? null);
+        await this.save(session.id, workingDir, ordinal, prompt);
       })
       .catch(() => {})
       .finally(() => {

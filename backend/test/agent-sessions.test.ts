@@ -479,8 +479,9 @@ describe('editing the last message', () => {
       role: message.role,
       text: message.parts.map((part) => part.text ?? '').join(''),
     }));
-  const edit = (daemon: AgentDaemon, id: string, messageId: string, text: string) =>
-    api(daemon).post(`/sessions/${id}/messages/${messageId}/edit`, { text });
+  // The fixture's folder is no git repository: its turns have no checkpoint, so an edit leaves the files.
+  const edit = (daemon: AgentDaemon, id: string, messageId: string, text: string, restoreFiles = false) =>
+    api(daemon).post(`/sessions/${id}/messages/${messageId}/edit`, { text, restore_files: restoreFiles });
   const settled = (daemon: AgentDaemon, id: string) =>
     until(
       async () => (await api(daemon).get(`/sessions/${id}`)).body.data.state,
@@ -488,7 +489,7 @@ describe('editing the last message', () => {
       'the run to end',
     );
 
-  it('puts the files back, drops the old turn and runs the new text from just before it', async () => {
+  it('rewinds the conversation to just before the prompt and runs the new text from there', async () => {
     const daemon = await start();
     const id = daemon.createSession();
     await converse(daemon, id, 'first');
@@ -498,26 +499,10 @@ describe('editing the last message', () => {
     const last = before.filter((message) => message.role === 'user').at(-1);
     const sdkSessionId = daemon.sdk.calls[1]?.sessionId;
 
-    daemon.sdk.rewindResult = {
-      canRewind: true,
-      filesChanged: [path.join(await realpath(WORKING_DIR), 'src/a.ts')],
-      insertions: 2,
-      deletions: 1,
-    };
     daemon.sdk.script({ text: 'Did the edited thing.' });
     const edited = await edit(daemon, id, last?.id ?? '', 'second, edited');
     expect(edited.status).toBe(202);
-    expect(edited.body.data).toEqual({
-      message_id: expect.any(String),
-      reverted: { files: ['src/a.ts'], insertions: 2, deletions: 1 },
-      revert_error: null,
-    });
-    expect(daemon.sdk.rewinds).toEqual([
-      {
-        userMessageId: last?.id,
-        options: expect.objectContaining({ resume: sdkSessionId, enableFileCheckpointing: true }),
-      },
-    ]);
+    expect(edited.body.data).toEqual({ message_id: expect.any(String), reverted: null, unrestored: [] });
     expect(await settled(daemon, id)).toBe('idle');
 
     expect((await said(daemon, id)).map(({ role, text }) => ({ role, text }))).toEqual([
@@ -526,25 +511,24 @@ describe('editing the last message', () => {
       { role: 'user', text: 'second, edited' },
       { role: 'agent', text: 'Did the edited thing.' },
     ]);
-    expect(daemon.sdk.calls[2]?.options).toMatchObject({
-      resume: sdkSessionId,
-      resumeSessionAt: before[1]?.id,
-      enableFileCheckpointing: true,
-    });
+    // The run goes on from a copy of the transcript cut just before the edited prompt.
+    expect(daemon.sdk.calls[2]?.options.resume).toEqual(expect.any(String));
+    expect(daemon.sdk.calls[2]?.options.resume).not.toBe(sdkSessionId);
+    expect(daemon.sdk.calls[2]?.options.resumeSessionAt).toBeUndefined();
   });
 
-  it('still runs the new text when the files cannot go back, and says why', async () => {
+  it('refuses Revert files too with no checkpoint before the prompt, and changes nothing', async () => {
     const daemon = await start();
     const id = daemon.createSession();
     await converse(daemon, id, 'only');
     const [first] = await said(daemon, id);
 
-    daemon.sdk.rewindResult = { canRewind: false, error: 'No file checkpoint found for this message.' };
-    const edited = await edit(daemon, id, first?.id ?? '', 'only, edited');
-    expect(edited.body.data).toMatchObject({
-      reverted: null,
-      revert_error: 'No file checkpoint found for this message.',
-    });
+    const refused = await edit(daemon, id, first?.id ?? '', 'only, edited', true);
+    expect([refused.status, refused.body.error.code]).toEqual([409, 'invalid_state']);
+    expect(daemon.sdk.calls).toHaveLength(1);
+    expect((await said(daemon, id)).map(({ text }) => text)).toEqual(['only', 'Done.']);
+
+    expect((await edit(daemon, id, first?.id ?? '', 'only, edited')).status).toBe(202);
     await settled(daemon, id);
     // The first message has nothing before it, so the conversation starts over.
     expect(daemon.sdk.calls[1]?.options.resume).toBeUndefined();
@@ -568,7 +552,6 @@ describe('editing the last message', () => {
     expect(busy.body.error.code).toBe('session_busy');
     hold.open();
     await settled(daemon, id);
-    expect(daemon.sdk.rewinds).toEqual([]);
   });
 
   it('runs the edited text with the files it lists, as a send does', async () => {
@@ -610,18 +593,22 @@ describe('deleting the last prompt', () => {
     }));
   const lastPrompt = async (daemon: AgentDaemon, id: string) =>
     (await said(daemon, id)).findLast((message) => message.role === 'user')?.id ?? '';
+  // The fixture's folder is no git repository: a delete leaves the files.
   const remove = (daemon: AgentDaemon, id: string, messageId: string) =>
-    api(daemon).delete(`/sessions/${id}/messages/${messageId}`);
+    api(daemon).delete(`/sessions/${id}/messages/${messageId}?restore_files=false`);
   const sdkSessionOf = (daemon: AgentDaemon, id: string) => daemon.app.get(SessionsService).get(id).sdkSessionId;
 
-  it('puts the files back, cuts the prompt and its reply, starts no run, and the next message goes on from before it', async () => {
+  it('cuts the prompt and its reply, starts no run, and the next message goes on from before it', async () => {
     const daemon = await start();
     const id = daemon.createSession();
     await converse(daemon, id, 'first');
     await converse(daemon, id, 'second');
     // An edit leaves the old prompt in the file on a branch of its own; the cut must not bring it back.
     daemon.sdk.script({ text: 'Changed src/a.ts.' });
-    await api(daemon).post(`/sessions/${id}/messages/${await lastPrompt(daemon, id)}/edit`, { text: 'second, edited' });
+    await api(daemon).post(`/sessions/${id}/messages/${await lastPrompt(daemon, id)}/edit`, {
+      text: 'second, edited',
+      restore_files: false,
+    });
     await until(
       async () => (await api(daemon).get(`/sessions/${id}`)).body.data.state,
       (state) => state === 'idle',
@@ -629,24 +616,11 @@ describe('deleting the last prompt', () => {
     );
     const prompt = await lastPrompt(daemon, id);
     const source = sdkSessionOf(daemon, id);
-    daemon.sdk.rewindResult = {
-      canRewind: true,
-      filesChanged: [path.join(await realpath(WORKING_DIR), 'src/a.ts')],
-      insertions: 2,
-      deletions: 1,
-    };
     const runs = daemon.sdk.calls.length;
 
     const deleted = await remove(daemon, id, prompt);
     expect(deleted.status).toBe(200);
-    expect(deleted.body.data).toEqual({
-      reverted: { files: ['src/a.ts'], insertions: 2, deletions: 1 },
-      revert_error: null,
-    });
-    expect(daemon.sdk.rewinds.at(-1)).toEqual({
-      userMessageId: prompt,
-      options: expect.objectContaining({ resume: source, enableFileCheckpointing: true }),
-    });
+    expect(deleted.body.data).toEqual({ reverted: null, unrestored: [] });
     expect(daemon.sdk.calls).toHaveLength(runs);
     expect((await said(daemon, id)).map(({ role, text }) => ({ role, text }))).toEqual([
       { role: 'user', text: 'first' },
@@ -730,7 +704,6 @@ describe('deleting the last prompt', () => {
       (state) => state === 'idle',
       'the run to end',
     );
-    expect(daemon.sdk.rewinds).toEqual([]);
     expect((await said(daemon, id)).filter(({ role }) => role === 'user').map(({ text }) => text)).toEqual([
       'first',
       'second',

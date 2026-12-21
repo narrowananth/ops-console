@@ -250,6 +250,33 @@ export class CodexDriver implements AgentDriver {
     }
   }
 
+  /**
+   * Rewinds the Session's thread to just before the prompt `messageId` (T3 Code's `revertCodexThread`): `thread/read`
+   * finds the turn that holds the prompt, and `thread/revert` drops it and every later turn from Codex's history.
+   * Codex leaves the files alone; the runtime puts them back from the Turn checkpoints.
+   */
+  async rewind(session: SessionRow, messageId: string): Promise<void> {
+    const threadId = session.codexThreadId;
+    if (threadId === null) throw new Error('the Session has no Codex thread to rewind');
+    const server = CodexAppServer.start(this.catalog.launch(), await codexHome(this.dataDir), [EPHEMERAL_AUTH]);
+    try {
+      await openSession(server, null);
+      const read = threadReadSchema.parse(await server.request('thread/read', { threadId, includeTurns: true }));
+      const turn = read.thread.turns.find((one) =>
+        one.items.some((value) => {
+          const item = itemOf(value);
+          return item?.type === 'userMessage' && item.id === messageId;
+        }),
+      );
+      if (turn === undefined) throw new Error('Codex has no turn holding that prompt');
+      // Revert works on a loaded thread, as T3 Code's adapter loads it first; its turns are not needed.
+      await server.request('thread/resume', { threadId, excludeTurns: true });
+      await server.request('thread/revert', { threadId, beforeTurnId: turn.id });
+    } finally {
+      server.close();
+    }
+  }
+
   async attempt(run: Run, prompt: string, account: AccountRow): Promise<AttemptResult> {
     const session = this.sessions.get(run.sessionId);
     const kind = this.kinds.get(session.kind);

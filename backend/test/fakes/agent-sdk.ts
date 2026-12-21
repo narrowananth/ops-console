@@ -6,7 +6,6 @@ import type {
   HookInput,
   HookJSONOutput,
   Options,
-  RewindFilesResult,
   SDKMessage,
   SDKPermissionDenial,
   SDKUserMessage,
@@ -120,16 +119,6 @@ export class FakeAgentSdk implements AgentSdk {
   readonly modelAnswers: number[] = [];
   /** What the next runs' `init` message says about MCP servers. */
   mcpServers: { name: string; status: string }[] = [];
-  /** Each `rewindFiles` call, and what the next one answers. */
-  readonly rewinds: { userMessageId: string; options: Options }[] = [];
-  rewindResult: RewindFilesResult | Error = { canRewind: true, filesChanged: [], insertions: 0, deletions: 0 };
-
-  async rewindFiles(userMessageId: string, options: Options): Promise<RewindFilesResult> {
-    this.rewinds.push({ userMessageId, options });
-    if (this.rewindResult instanceof Error) throw this.rewindResult;
-    return this.rewindResult;
-  }
-
   /** Each process `startup` made, with whether a message used it or it was closed first. */
   readonly warmed: { options: Options; used: boolean; closed: boolean }[] = [];
 
