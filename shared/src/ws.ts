@@ -16,7 +16,8 @@ import { localToolSchema } from './local-tools';
 import { maintenanceSchema } from './maintenance';
 import { CheckTarget, HealthStatus } from './mcp';
 import { FixStage, FixStatus, ReviewDecision, ScanStatus, Severity } from './monitor';
-import { PairedDeviceState, remoteAccessSchema } from './remote-access';
+import { PairedDeviceChange,
+  PairedDeviceState, remoteAccessSchema } from './remote-access';
 import { UpdateStatus } from './updates';
 import { PrActionState, prRefreshStatus } from './workspace';
 
@@ -233,7 +234,12 @@ export const wsEventSchema = z.discriminatedUnion('event', [
   /** To Loopback clients only. */
   event(
     'paired_device.changed',
-    z.object({ id: z.string(), state: z.union([z.enum(PairedDeviceState), z.literal('removed')]), name: z.string() }),
+    z.object({
+      id: z.string(),
+      state: z.union([z.enum(PairedDeviceState), z.literal('removed')]),
+      change: z.enum(PairedDeviceChange),
+      name: z.string(),
+    }),
   ),
 ]);
 

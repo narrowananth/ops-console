@@ -99,6 +99,8 @@ export const pairedDevices = sqliteTable(
     lastSeenAt: text('last_seen_at').notNull().default(nowIso),
     /** Set by Revoke or Forget this console. */
     revokedAt: text('revoked_at'),
+    /** Null while the device waits for approval on the console's machine. */
+    approvedAt: text('approved_at'),
   },
   (table) => [index('paired_devices_seen_idx').on(table.lastSeenAt)],
 );

@@ -48,3 +48,15 @@ function filled(value: unknown): boolean {
   if (typeof value === 'object') return Object.keys(value).length > 0;
   return true;
 }
+
+const ALLOWS_PENDING = 'ops-console:allows-pending';
+
+/**
+ * A route a Paired device still waiting for approval may call: reading whether it has been approved, and cancelling.
+ * Every other route refuses it with 403 `approval_pending`.
+ */
+export const AllowsPending = () => SetMetadata(ALLOWS_PENDING, true);
+
+export function allowsPending(handler: Handler): boolean {
+  return Reflect.getMetadata(ALLOWS_PENDING, handler) === true;
+}

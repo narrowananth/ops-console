@@ -9,6 +9,7 @@ import {
   ErrorCode,
   machineFromHost,
   type PairedDevice,
+  PairedDeviceState,
   RemoteAccessMode,
   type RemoteAccess as RemoteAccessView,
 } from '@ops-console/shared';
@@ -31,7 +32,12 @@ import { TAILSCALE, type Tailscale, TailscaleUnavailable } from './tailscale';
  */
 const SETTING_KEY = 'remote_access';
 
-const storedSchema = z.object({ mode: z.enum(RemoteAccessMode), port: z.number().int().min(1).max(65535).nullable() });
+const storedSchema = z.object({
+  mode: z.enum(RemoteAccessMode),
+  port: z.number().int().min(1).max(65535).nullable(),
+  // Off by default, as t3code: a Pairing code alone lets a device in.
+  require_approval: z.boolean().default(false),
+});
 type Stored = z.infer<typeof storedSchema>;
 
 const HTTPS_OFF =
@@ -46,7 +52,7 @@ export class RemoteAccess {
   private readonly log = new Logger('remote-access');
   private handler: RequestListener | null = null;
   private server: Server | null = null;
-  private stored: Stored = { mode: RemoteAccessMode.Off, port: null };
+  private stored: Stored = { mode: RemoteAccessMode.Off, port: null, require_approval: false };
   private error: string | null = null;
   private tailscaleAddress: string | null = null;
   /** Changes run one at a time: each opens and closes listeners and may run `tailscale serve`. */
@@ -107,7 +113,9 @@ export class RemoteAccess {
       port: this.port(),
       addresses: this.addresses(),
       error: this.error,
-      active_devices: device === null ? this.devices.countActive() : null,
+      active_devices: device === null ? this.devices.count(PairedDeviceState.Active) : null,
+      pending_devices: device === null ? this.devices.count(PairedDeviceState.Pending) : null,
+      require_approval: this.stored.require_approval,
       machine: device === null || host === null ? this.machine() : machineFromHost(host),
       device,
     };
@@ -126,9 +134,41 @@ export class RemoteAccess {
     return run;
   }
 
+  /** Whether a device that pairs waits for approval here. Devices already in stay in; devices waiting keep waiting. */
+  requiresApproval(): boolean {
+    return this.stored.require_approval;
+  }
+
+  setRequireApproval(required: boolean): RemoteAccessView {
+    if (required !== this.stored.require_approval) {
+      this.save({ ...this.stored, require_approval: required });
+      const id = this.actions.start({
+        sessionId: null,
+        kind: ActionKind.Access,
+        target: 'remote access',
+        command: `require approval for new devices ${required ? 'on' : 'off'}`,
+        actor: ActionActor.Operator,
+      });
+      this.actions.finish(id, ActionOutcome.Ok);
+      this.announce();
+    }
+    return this.view(null);
+  }
+
+  private save(next: Stored): void {
+    this.stored = next;
+    this.store.write((tx) =>
+      tx
+        .insert(settings)
+        .values({ key: SETTING_KEY, value: JSON.stringify(next) })
+        .onConflictDoUpdate({ target: settings.key, set: { value: JSON.stringify(next), updatedAt: nowIso } })
+        .run(),
+    );
+  }
+
   private async apply(mode: RemoteAccessMode, port: number | undefined): Promise<RemoteAccessView> {
     const before = { mode: this.stored.mode, port: this.port() };
-    const next: Stored = { mode, port: port ?? this.stored.port };
+    const next: Stored = { ...this.stored, mode, port: port ?? this.stored.port };
     const nextPort = next.port ?? this.address.port + 1;
     if (nextPort === this.address.port) {
       throw new ApiError(400, ErrorCode.ValidationFailed, 'The Remote port must differ from the daemon’s own port.');
@@ -150,15 +190,8 @@ export class RemoteAccess {
     }
     if (mode !== RemoteAccessMode.Tailscale) this.tailscaleAddress = null;
 
-    this.stored = next;
     this.error = null;
-    this.store.write((tx) =>
-      tx
-        .insert(settings)
-        .values({ key: SETTING_KEY, value: JSON.stringify(next) })
-        .onConflictDoUpdate({ target: settings.key, set: { value: JSON.stringify(next), updatedAt: nowIso } })
-        .run(),
-    );
+    this.save(next);
     const id = this.actions.start({
       sessionId: null,
       kind: ActionKind.Access,
@@ -279,6 +312,6 @@ export class RemoteAccess {
     const { device: _device, ...local } = this.view(null);
     const at = new Date().toISOString();
     this.hub.publish({ event: 'remote_access.changed', at, data: local }, 'loopback');
-    this.hub.publish({ event: 'remote_access.changed', at, data: { ...local, active_devices: null } }, 'remote');
+    this.hub.publish({ event: 'remote_access.changed', at, data: { ...local, active_devices: null, pending_devices: null } }, 'remote');
   }
 }

@@ -596,6 +596,13 @@
       "when": 1797798819471,
       "tag": "0084_text_generators",
       "breakpoints": true
+    },
+    {
+      "idx": 85,
+      "version": "6",
+      "when": 1797831187624,
+      "tag": "0085_paired_device_approval",
+      "breakpoints": true
     }
   ]
 }

@@ -4,14 +4,17 @@ import {
   ActionActor,
   ActionKind,
   ActionOutcome,
+  APPROVAL_WAIT_MS,
   DEVICE_IDLE_EXPIRY_MS,
   ErrorCode,
+  normalizeVerificationCode,
   type PairedDevice,
+  PairedDeviceChange,
   type PairedDeviceRoute,
   PairedDeviceState,
   Scope,
 } from '@ops-console/shared';
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq, isNull, lte } from 'drizzle-orm';
 import { z } from 'zod';
 import { ActionLogService } from '../action-log/action-log.service';
 import { ApiError } from '../common/errors';
@@ -25,14 +28,27 @@ type Row = typeof pairedDevices.$inferSelect;
 /** A request extends a device's life, written at most this often. */
 const SEEN_WRITE_GAP_MS = 60_000;
 
+/** Crockford's base32, as the typed Pairing code: no look-alikes to misread between two screens. */
+const CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+
 const scopesColumn = z.array(z.enum(Scope));
 
 export function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
 
+/** The code the device and the console's machine both show, from the token's hash: `K7QF-M2XP`. */
+function verificationCode(tokenHash: string): string {
+  let code = '';
+  for (let at = 0; at < 8; at++) {
+    code += CODE_ALPHABET[Number.parseInt(tokenHash.slice(at * 2, at * 2 + 2), 16) % CODE_ALPHABET.length];
+  }
+  return `${code.slice(0, 4)}-${code.slice(4)}`;
+}
+
 function stateOf(row: Row, now: number): PairedDeviceState {
   if (row.revokedAt !== null) return PairedDeviceState.Revoked;
+  if (row.approvedAt === null) return PairedDeviceState.Pending;
   if (now - Date.parse(row.lastSeenAt) > DEVICE_IDLE_EXPIRY_MS) return PairedDeviceState.Expired;
   return PairedDeviceState.Active;
 }
@@ -60,6 +76,8 @@ export class PairedDevices {
     route: PairedDeviceRoute;
     userAgent: string | null;
     address: string | null;
+    /** The device waits for approval on the console's machine before it may do anything. */
+    pending: boolean;
   }): { token: string; device: PairedDevice } {
     const token = randomBytes(32).toString('base64url');
     const scopes = [...new Set([Scope.Read, ...input.scopes])];
@@ -74,24 +92,59 @@ export class PairedDevices {
           route: input.route,
           userAgent: input.userAgent,
           lastAddress: input.address,
+          approvedAt: input.pending ? null : new Date().toISOString(),
         })
         .returning()
         .get(),
     );
-    this.logAction(`pair ${row.name} (${row.id}) with ${scopes.join(', ')} over ${row.route}`);
-    this.changed(row, PairedDeviceState.Active);
+    const waits = input.pending ? ', waiting for approval' : '';
+    this.logAction(`pair ${row.name} (${row.id}) with ${scopes.join(', ')} over ${row.route}${waits}`);
+    this.changed(row, input.pending ? PairedDeviceChange.Requested : PairedDeviceChange.Paired);
     return { token, device: this.view(row, row.id) };
   }
 
-  /** The active device a Device token names, its last use extended; null for a wrong, revoked or expired token. */
-  authenticate(token: string, address: string | null): DeviceIdentity | null {
+  /** Lets a pending device in. A wait that ran out left no row: 404. */
+  approve(id: string): PairedDevice {
+    this.dropEndedWaits();
+    const row = this.row(id);
+    if (!row) throw new ApiError(404, ErrorCode.NotFound, 'No such device. Its wait may have ended; pair it again.');
+    const now = new Date().toISOString();
+    const approved = this.store.write((tx) =>
+      tx
+        .update(pairedDevices)
+        .set({ approvedAt: now, lastSeenAt: now })
+        .where(and(eq(pairedDevices.id, id), isNull(pairedDevices.approvedAt), isNull(pairedDevices.revokedAt)))
+        .returning()
+        .get(),
+    );
+    if (!approved) throw new ApiError(409, ErrorCode.InvalidState, `${row.name} is not waiting for approval.`);
+    this.logAction(`approve ${row.name} (${row.id})`);
+    this.changed(approved, PairedDeviceChange.Approved);
+    return this.view(approved, null);
+  }
+
+  /** The devices a verification code or an id names, for the CLI. */
+  find(codeOrId: string): PairedDevice[] {
+    const wanted = normalizeVerificationCode(codeOrId);
+    return this.list(null).filter(
+      (device) => device.id === codeOrId || normalizeVerificationCode(device.verification_code) === wanted,
+    );
+  }
+
+  /**
+   * The device a Device token names, its last use extended, and whether it still waits for approval; null for a wrong,
+   * revoked or expired token, or a wait that ran out.
+   */
+  authenticate(token: string, address: string | null): { device: DeviceIdentity; pending: boolean } | null {
+    this.dropEndedWaits();
     const row = this.store.db
       .select()
       .from(pairedDevices)
       .where(eq(pairedDevices.tokenHash, hashToken(token)))
       .get();
     const now = Date.now();
-    if (!row || stateOf(row, now) !== PairedDeviceState.Active) return null;
+    const state = row ? stateOf(row, now) : null;
+    if (!row || (state !== PairedDeviceState.Active && state !== PairedDeviceState.Pending)) return null;
     if (now - Date.parse(row.lastSeenAt) >= SEEN_WRITE_GAP_MS || row.lastAddress !== address) {
       this.store.write((tx) =>
         tx
@@ -101,7 +154,7 @@ export class PairedDevices {
           .run(),
       );
     }
-    return this.identity(row);
+    return { device: this.identity(row), pending: state === PairedDeviceState.Pending };
   }
 
   /** The device `id` while it is active, for a socket that checks it again. */
@@ -111,6 +164,7 @@ export class PairedDevices {
   }
 
   list(currentId: string | null): PairedDevice[] {
+    this.dropEndedWaits();
     return this.store.db
       .select()
       .from(pairedDevices)
@@ -119,13 +173,8 @@ export class PairedDevices {
       .map((row) => this.view(row, currentId));
   }
 
-  countActive(): number {
-    const now = Date.now();
-    return this.store.db
-      .select()
-      .from(pairedDevices)
-      .all()
-      .filter((row) => stateOf(row, now) === PairedDeviceState.Active).length;
+  count(state: PairedDeviceState.Active | PairedDeviceState.Pending): number {
+    return this.list(null).filter((device) => device.state === state).length;
   }
 
   get(id: string, currentId: string | null): PairedDevice {
@@ -139,15 +188,17 @@ export class PairedDevices {
       tx.update(pairedDevices).set({ name }).where(eq(pairedDevices.id, id)).returning().get(),
     );
     if (!row) throw new ApiError(404, ErrorCode.NotFound, 'No such paired device');
-    this.changed(row, stateOf(row, Date.now()));
+    this.changed(row, PairedDeviceChange.Renamed);
     return this.view(row, null);
   }
 
-  /** Revokes an active device; removes an expired or revoked one. */
+  /** Revokes an active device; denies a pending one; removes an expired or revoked one. */
   end(id: string): void {
+    this.dropEndedWaits();
     const row = this.row(id);
     if (!row) throw new ApiError(404, ErrorCode.NotFound, 'No such paired device');
-    if (stateOf(row, Date.now()) === PairedDeviceState.Active) {
+    const state = stateOf(row, Date.now());
+    if (state === PairedDeviceState.Active) {
       const revoked = this.store.write((tx) =>
         tx
           .update(pairedDevices)
@@ -158,19 +209,27 @@ export class PairedDevices {
       );
       if (!revoked) return;
       this.logAction(`revoke ${row.name} (${row.id})`);
-      this.changed(revoked, PairedDeviceState.Revoked);
+      this.changed(revoked, PairedDeviceChange.Revoked);
     } else {
       this.store.write((tx) => tx.delete(pairedDevices).where(eq(pairedDevices.id, id)).run());
-      this.hub.publish(
-        {
-          event: 'paired_device.changed',
-          at: new Date().toISOString(),
-          data: { id, state: 'removed', name: row.name },
-        },
-        'loopback',
-      );
+      const denied = state === PairedDeviceState.Pending;
+      if (denied) this.logAction(`deny ${row.name} (${row.id})`);
+      this.removed(row, denied ? PairedDeviceChange.Denied : PairedDeviceChange.Removed);
     }
     for (const listener of this.endListeners) listener(id);
+  }
+
+  /** A device whose wait for approval ran out leaves no row: its pairing is void, as an unused code is. */
+  private dropEndedWaits(): void {
+    const cutoff = new Date(Date.now() - APPROVAL_WAIT_MS).toISOString();
+    const dropped = this.store.write((tx) =>
+      tx
+        .delete(pairedDevices)
+        .where(and(isNull(pairedDevices.approvedAt), lte(pairedDevices.createdAt, cutoff)))
+        .returning()
+        .all(),
+    );
+    for (const row of dropped) this.removed(row, PairedDeviceChange.Removed);
   }
 
   private row(id: string): Row | undefined {
@@ -191,18 +250,36 @@ export class PairedDevices {
       created_at: row.createdAt,
       last_seen_at: row.lastSeenAt,
       last_address: row.lastAddress,
+      verification_code: verificationCode(row.tokenHash),
+      approval_expires_at:
+        row.approvedAt === null ? new Date(Date.parse(row.createdAt) + APPROVAL_WAIT_MS).toISOString() : null,
       current: row.id === currentId,
     };
   }
 
-  private changed(row: Row, state: PairedDeviceState): void {
+  private changed(row: Row, change: PairedDeviceChange): void {
     this.hub.publish(
-      { event: 'paired_device.changed', at: new Date().toISOString(), data: { id: row.id, state, name: row.name } },
+      {
+        event: 'paired_device.changed',
+        at: new Date().toISOString(),
+        data: { id: row.id, state: stateOf(row, Date.now()), change, name: row.name },
+      },
       'loopback',
     );
   }
 
-  /** Each pairing and revoke is an Action Log row, so a change the agent made shows like the operator's own. */
+  private removed(row: Row, change: PairedDeviceChange): void {
+    this.hub.publish(
+      {
+        event: 'paired_device.changed',
+        at: new Date().toISOString(),
+        data: { id: row.id, state: 'removed', change, name: row.name },
+      },
+      'loopback',
+    );
+  }
+
+  /** Each pairing, approval, denial and revoke is an Action Log row, so a change the agent made shows like the operator's own. */
   private logAction(command: string): void {
     const id = this.actions.start({
       sessionId: null,

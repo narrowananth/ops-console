@@ -4,7 +4,7 @@ import type { Request } from 'express';
 import { ApiError } from '../common/errors';
 import { holds, principalOf } from '../remote/principal';
 import { RemoteAccess } from '../remote/remote-access.service';
-import { LOOPBACK_ONLY, scopeOf, takesSecret } from '../remote/route-scope';
+import { allowsPending, LOOPBACK_ONLY, scopeOf, takesSecret } from '../remote/route-scope';
 
 /**
  * Holds a Paired device to the Scope each route names (ADR 0003). Loopback clients hold every Scope. A route that names
@@ -23,6 +23,14 @@ export class ScopeGuard implements CanActivate {
     if (principal.kind === 'pairing') {
       // The auth middleware lets only the pairing route through without a credential; that route checks the code.
       return true;
+    }
+    if (principal.kind === 'pending') {
+      if (allowsPending(handler)) return true;
+      throw new ApiError(
+        403,
+        ErrorCode.ApprovalPending,
+        `This device waits for approval on ${machineFromHost(request.headers.host ?? '')}.`,
+      );
     }
     if (scope === null || scope === LOOPBACK_ONLY) {
       throw new ApiError(403, ErrorCode.LoopbackOnly, 'Only a browser on the console’s own machine can do this.');
