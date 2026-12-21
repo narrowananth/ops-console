@@ -453,7 +453,9 @@ function tokenAtCaret(node: HTMLElement): { token: Token; text: Text; start: num
   const end = selection.anchorOffset;
   const word = /\S*$/.exec(at.data.slice(0, end))?.[0] ?? '';
   const trigger = word.charAt(0);
-  if (trigger !== '$' && trigger !== '@' && trigger !== '/' && trigger !== '&') return null;
+  if (trigger !== '$' && trigger !== '@' && trigger !== '/' && trigger !== '&' && trigger !== '#') return null;
+  // A pull request is found by its number or a word: `##` or `#(` is not one being typed.
+  if (trigger === '#' && !/^#[A-Za-z0-9_.-]*$/.test(word)) return null;
   // A Repo's name has no other characters: `&&` or `&(` is not one being typed.
   if (trigger === '&' && !/^&[A-Za-z0-9_.-]*$/.test(word)) return null;
   const start = end - word.length;

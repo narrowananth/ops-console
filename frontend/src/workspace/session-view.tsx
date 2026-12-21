@@ -58,6 +58,7 @@ import { useRegenerateTitle } from '../lib/text-generation-queries';
 import { Followed, lastJob } from '../triggers/job-steps';
 import { ActionCommands } from './action-commands';
 import { BranchSwitcher } from './branch-switcher';
+import { addCite } from './cites';
 import { CommitDialog } from './commit-dialog';
 import type { ComposerCommand } from './composer-menus';
 import { ConversationMap, ScrollToEnd, useFollowLatest } from './conversation';
@@ -68,7 +69,7 @@ import { FindBar } from './find-bar';
 import { alertPath, pullRequestPath, sessionPath } from './links';
 import { OpenPullRequestForm } from './open-pull-request';
 import { fileRestore, RewindDialog } from './rewind-dialog';
-import { type SelectionAction, SelectionActions } from './selection-actions';
+import { type ReplySelection, type SelectionAction, SelectionActions } from './selection-actions';
 import { type Reverted, SessionComposer } from './session-composer';
 import { DIFF_PANEL, DiffPanel, showLatestTurn } from './session-diff';
 import { SessionMenu, settleBlocker, showNotice, useLifecycleAct } from './session-lifecycle';
@@ -571,21 +572,33 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   }, [id, takesMessages]);
 
   // Text selected in an agent reply: ask about it in a side chat, with the passage quoted and nothing sent yet.
-  const selectionActions: SelectionAction[] = sideChatsAllowed
-    ? [
-        {
-          label: 'Ask in side chat',
-          title: 'Open a side chat with this passage quoted in its composer. Nothing is sent until you send it.',
-          run: ({ text }) =>
-            startSideChat.mutate(undefined, {
-              onSuccess: (chat) => {
-                draftSideChat(chat.id, `${quoted(text)}\n\n`);
-                openSideChat(chat.id);
-              },
-            }),
-        },
-      ]
-    : [];
+  const selectionActions: SelectionAction[] = [
+    ...(scopes.holds(Scope.Sessions)
+      ? [
+          {
+            label: 'Cite',
+            title: 'Cite this passage in the message: it goes before your words, with a comment if you add one.',
+            command: 'chat.citeSelection' as const,
+            run: ({ text, messageId }: ReplySelection) => addCite(id, { message_id: messageId, text }),
+          },
+        ]
+      : []),
+    ...(sideChatsAllowed
+      ? [
+          {
+            label: 'Ask in side chat',
+            title: 'Open a side chat with this passage quoted in its composer. Nothing is sent until you send it.',
+            run: ({ text }: ReplySelection) =>
+              startSideChat.mutate(undefined, {
+                onSuccess: (chat) => {
+                  draftSideChat(chat.id, `${quoted(text)}\n\n`);
+                  openSideChat(chat.id);
+                },
+              }),
+          },
+        ]
+      : []),
+  ];
   if (sessions.isPending) return <Empty>Reading the Session…</Empty>;
   if (session === undefined) return null;
   const repo = repos.data?.data.find((candidate) => candidate.id === session.repo_id);

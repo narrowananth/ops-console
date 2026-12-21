@@ -1778,6 +1778,33 @@ export function useSendMessage(sessionId: string) {
   });
 }
 
+/**
+ * A new Repo Session's first message to several models: this Session runs the first, each other model a Session of its
+ * own on the same branch (docs/specs/multiple-model-send.md).
+ */
+export function useFanOut(sessionId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { text: string; models: string[]; skill?: SkillRef }) =>
+      apiSend(
+        'POST',
+        `/sessions/${sessionId}/fan-out`,
+        input,
+        z.object({
+          data: z.object({
+            started: z.array(
+              z.object({ model: z.string(), session_id: z.string().nullable(), error: z.string().nullable() }),
+            ),
+          }),
+        }),
+      ).then((body) => body.data),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: queryKeys.messages(sessionId) });
+      void client.invalidateQueries({ queryKey: queryKeys.sessions });
+    },
+  });
+}
+
 /** Restart agent session: the next message starts a new agent process (docs/specs/goals-and-compact.md). */
 export function useRestartAgent(sessionId: string) {
   return useMutation({

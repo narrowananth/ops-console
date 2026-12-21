@@ -273,14 +273,14 @@ test('typing / lists the Session commands, and picking one runs it', async ({ pa
   const commands = page.getByRole('listbox', { name: 'Commands' });
   await box.click();
   await page.keyboard.type('/');
-  await expect(commands.getByRole('option').first()).toContainText('/skills');
+  await expect(commands.getByRole('option', { name: /^\/skills/ })).toBeVisible();
   await page.keyboard.type('zzz');
   await expect(commands).toContainText('No commands match');
   await page.keyboard.press('Backspace');
   await page.keyboard.press('Backspace');
   await page.keyboard.press('Backspace');
   // The skills command hands over to the $ menu.
-  await commands.getByRole('option', { name: /skills/ }).click();
+  await commands.getByRole('option', { name: /^\/skills/ }).click();
   await expect(page.getByRole('listbox', { name: 'Skills' }).getByRole('option')).toHaveCount(4);
 });
 
@@ -288,9 +288,10 @@ test('typing @ searches files; picking puts the path in the message', async ({ p
   const sent: unknown[] = [];
   await mockSession(page, sent);
   const box = page.getByRole('textbox', { name: 'Message' });
-  const files = page.getByRole('listbox', { name: 'Files' });
+  const files = page.getByRole('listbox', { name: 'Mentions' });
   await box.click();
-  await page.keyboard.type('look at @re');
+  // Past a few letters nothing but the file matches: no Session, folder or model is named `retr`.
+  await page.keyboard.type('look at @retr');
   await expect(files.getByRole('option')).toHaveCount(1);
   await expect(files.getByRole('option').first()).toContainText('retry.ts');
   await expect(files.getByRole('option').first()).toContainText('src/orders');
@@ -311,7 +312,7 @@ test('a $, @ or / token opens its menu wherever it starts, and a pick replaces o
   await mockSession(page, sent);
   const box = page.getByRole('textbox', { name: 'Message' });
   const skills = page.getByRole('listbox', { name: 'Skills' });
-  const files = page.getByRole('listbox', { name: 'Files' });
+  const files = page.getByRole('listbox', { name: 'Mentions' });
   const chips = box.locator('[data-mention]');
   await box.click();
 
@@ -370,7 +371,7 @@ test('a / command in the middle of a prompt runs and leaves the rest of the prom
   await page.keyboard.type('keep this /sk');
   await page
     .getByRole('listbox', { name: 'Commands' })
-    .getByRole('option', { name: /skills/ })
+    .getByRole('option', { name: /^\/skills/ })
     .click();
   await expect(page.getByRole('listbox', { name: 'Skills' }).getByRole('option')).toHaveCount(4);
   await expect(box).toHaveText('keep this $');

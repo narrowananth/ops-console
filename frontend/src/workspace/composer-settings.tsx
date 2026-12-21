@@ -21,6 +21,11 @@ import { item } from '../components/ui/item';
 import { MODEL_PICKER_ATTR, useCommand, useShortcutLabel } from '../keybindings/commands';
 import { modelFullName, modelShortName } from '../lib/model-names';
 import { useAgentSettings, useUpdateSession } from '../lib/queries';
+import { toggleModel } from './model-selection';
+
+/** Several picked models on the pill: two by name, the rest counted (t3code). */
+const severalLabel = (names: string[]) =>
+  names.length > 2 ? `${names.slice(0, 2).join(', ')}, ${names.length - 2} more` : names.join(', ');
 
 /** Access modes in order of trust: what each one's button shows. */
 const MODE_ICON: Record<AccessMode, () => ReactElement> = {
@@ -129,7 +134,17 @@ function RunsOn({ session, onPick }: { session: Session; onPick: (harness: Harne
   );
 }
 
-export function ComposerSettings({ session }: { session: Session }) {
+export function ComposerSettings({
+  session,
+  several,
+}: {
+  session: Session;
+  /**
+   * The models a new Repo Session's first message goes to when Shift picked more than one (t3code's multiple-model
+   * send); left out where one model is all a message can go to.
+   */
+  several?: { selected: string[] | null; onChange: (next: string[] | null) => void };
+}) {
   const update = useUpdateSession(session.id);
   const defaults = useAgentSettings().data?.data.session_defaults;
   const [open, setOpen] = useState(false);
@@ -221,6 +236,7 @@ export function ComposerSettings({ session }: { session: Session }) {
   const firstPickable = matching[0];
   // A model that does not take the Session's effort moves it to High, or the model's nearest.
   const pickModel = (picked: ModelOption) => {
+    several?.onChange(null);
     if (picked.value === session.model) return;
     const keeps = picked.efforts.includes(session.effort);
     const next = keeps ? session.effort : picked.efforts.includes(Effort.High) ? Effort.High : picked.efforts.at(-1);
@@ -265,7 +281,9 @@ export function ComposerSettings({ session }: { session: Session }) {
       >
         <AgentMark agent={session.agent ?? agentOf(session.model)} />
         <span className="min-w-0 truncate">
-          {modelShortName(session.model, named)} {effort?.label ?? session.effort}
+          {several?.selected
+            ? severalLabel(several.selected.map((id) => modelShortName(id, named)))
+            : `${modelShortName(session.model, named)} ${effort?.label ?? session.effort}`}
         </span>
         {planning && (
           <span className="flex-none rounded-full bg-accent-100 px-1.5 text-xs font-semibold text-accent-700">
@@ -335,10 +353,16 @@ export function ComposerSettings({ session }: { session: Session }) {
                 }}
                 className="block w-full rounded-md border border-divider bg-bg px-2.5 py-1.5 text-[13px] text-text outline-none focus:border-accent-400"
               />
+              {several && (
+                <p className="m-0 px-1 text-xs text-neutral-700">
+                  Shift-click to send the first message to several models, each in a Session and worktree of its own.
+                </p>
+              )}
               <div
                 ref={models}
                 role="listbox"
                 aria-label="Model"
+                aria-multiselectable={several ? true : undefined}
                 tabIndex={-1}
                 onKeyDown={(event) => {
                   walk(event, models.current, search.current);
@@ -348,7 +372,7 @@ export function ComposerSettings({ session }: { session: Session }) {
               >
                 {matching.length === 0 && <p className="m-0 px-2.5 py-2 text-xs text-neutral-700">No match</p>}
                 {matching.map((one) => {
-                  const selected = one.value === session.model;
+                  const selected = several?.selected ? several.selected.includes(one.value) : one.value === session.model;
                   return (
                     <button
                       key={one.value}
@@ -356,7 +380,13 @@ export function ComposerSettings({ session }: { session: Session }) {
                       role="option"
                       aria-selected={selected}
                       title={one.description}
-                      onClick={() => pickModel(one)}
+                      onClick={(event) => {
+                        if (!several || !event.shiftKey) return pickModel(one);
+                        const { selection, single } = toggleModel(several.selected, session.model, one.value);
+                        several.onChange(selection);
+                        const kept = single === null ? undefined : offered.find((other) => other.value === single);
+                        if (kept && kept.value !== session.model) pickModel(kept);
+                      }}
                       className={`flex w-full items-center gap-2 px-2.5 py-1.5 text-[13px] outline-none focus-visible:bg-neutral-200 ${item(selected)} ${selected ? 'focus-visible:bg-accent-200' : ''}`}
                     >
                       <span className={`min-w-0 flex-1 truncate ${selected ? 'font-semibold' : ''}`}>

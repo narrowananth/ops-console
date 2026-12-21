@@ -178,6 +178,29 @@ describe('spawn parallel Sessions', () => {
     }
   });
 
+  it('starts an entry on the model the operator named with @model, the rest on the parent model (context-chips 5)', async () => {
+    const ctx = await start();
+    const parent = await ctx.anonymous();
+    await ctx.http.patch(`/sessions/${parent}`, { model: Model.Haiku });
+    const answer = await runSpawnSessions(
+      ctx.spawner,
+      parent,
+      {
+        sessions: [
+          { repo: 'web', task: 'Fix the cart total.', model: Model.Sonnet },
+          { repo: 'billing', task: 'Round.' },
+        ],
+      },
+      'call-1',
+    );
+    expect(answer.isError).toBeUndefined();
+    const spawned = (await ctx.session(parent)).spawned as { id: string; repo_name: string }[];
+    const modelOf = async (name: string) =>
+      (await ctx.session(spawned.find((one) => one.repo_name === name)?.id ?? '')).model;
+    expect(await modelOf('web')).toBe(Model.Sonnet);
+    expect(await modelOf('billing')).toBe(Model.Haiku);
+  });
+
   it('keeps the Session whose Repo folder is gone, failed with the reason, and the others run (8)', async () => {
     const ctx = await start();
     const parent = await ctx.anonymous();

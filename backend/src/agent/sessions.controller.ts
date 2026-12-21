@@ -50,6 +50,8 @@ import {
   type SessionCheckpoints,
   SessionKind,
   sendMessageSchema,
+  fanOutSchema,
+  type FanOutResult,
   sessionListQuerySchema,
   sessionPatchSchema,
   snoozeBodySchema,
@@ -68,6 +70,7 @@ import { RunFailures } from './run-failures';
 import { RunInsights } from './run-insights.service';
 import { RunRegistry } from './runs';
 import { AgentRuntime } from './runtime';
+import { SessionFanOut } from './session-fan-out';
 import { SessionForks } from './session-forks';
 import { SessionGroups } from './session-groups';
 import { SessionKinds } from './session-kinds';
@@ -191,6 +194,7 @@ export class SessionsController {
     @Inject(TurnCheckpoints) private readonly checkpoints: TurnCheckpoints,
     @Inject(SessionGroups) private readonly groups: SessionGroups,
     @Inject(SideChats) private readonly sideChats: SideChats,
+    @Inject(SessionFanOut) private readonly fanOut: SessionFanOut,
   ) {}
 
   /** Each kind's spec makes its own Sessions; a body without a `kind` is a `repo` Session. */
@@ -586,6 +590,18 @@ export class SessionsController {
     const { id } = parseInput(idParams, params, 'params');
     const { text, skill } = parseInput(sendMessageSchema, body, 'body');
     return { data: await this.runtime.sendOperator(id, text, skill) };
+  }
+
+  /**
+   * A new Repo Session's first message to several models: this Session takes the first, and each other model starts a
+   * Session of its own on the same branch. 409 `invalid_state` once the Session has run or when it has no Repo.
+   */
+  @Post(':id/fan-out')
+  @HttpCode(202)
+  async fanOutSend(@Param() params: unknown, @Body() body: unknown): Promise<{ data: FanOutResult }> {
+    const { id } = parseInput(idParams, params, 'params');
+    const { models, text, skill } = parseInput(fanOutSchema, body, 'body');
+    return { data: await this.fanOut.send(id, models, text, skill) };
   }
 
   /**

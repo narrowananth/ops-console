@@ -1,6 +1,7 @@
 import { skillRefSchema } from '@ops-console/shared';
 import { useSyncExternalStore } from 'react';
 import { z } from 'zod';
+import { citeSchema } from './cites';
 import { pickedSchema } from './picked-elements';
 
 /** Where this browser keeps the stash, beside the console's other stored values. */
@@ -20,6 +21,8 @@ export const stashEntrySchema = z.object({
   carried: z.array(z.object({ page: z.string(), selector: z.string(), block: z.string() })),
   files: z.array(savedFileSchema),
   picks: z.array(pickedSchema),
+  /** Passages cited from replies, with their comments. */
+  cites: z.array(citeSchema).default([]),
 });
 export type StashEntry = z.infer<typeof stashEntrySchema>;
 
@@ -120,5 +123,7 @@ export function stashSnippet(entry: StashEntry): string {
   if (line !== '') return line.length > SNIPPET_MAX_CHARS ? `${line.slice(0, SNIPPET_MAX_CHARS).trimEnd()}…` : line;
   const count = entry.files.length;
   if (count > 0) return `(${count} ${count === 1 ? 'file' : 'files'})`;
+  if (entry.cites.length > 0)
+    return `(${entry.cites.length} ${entry.cites.length === 1 ? 'cited passage' : 'cited passages'})`;
   return entry.picks.length > 0 || entry.carried.length > 0 ? '(elements)' : '(empty)';
 }
