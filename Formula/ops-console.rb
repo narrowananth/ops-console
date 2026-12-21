@@ -106,6 +106,9 @@ class OpsConsole < Formula
 
       The first ops-console command installs the app into ~/.ops-console. To remove the app,
       run `ops-console uninstall` before `brew uninstall ops-console`. Your data and logs stay.
+
+      The desktop app, a window of its own onto the console:
+        brew install --cask narrowananth/ops-console/ops-console-desktop
     EOS
   end
 

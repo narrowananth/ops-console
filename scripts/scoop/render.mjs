@@ -49,6 +49,7 @@ export function renderManifest({ version, sha256 }) {
       'Start the console: ops-console start; ops-console open',
       'The first ops-console command installs the app into %LOCALAPPDATA%\\ops-console. To remove the app, run',
       '`ops-console uninstall` before `scoop uninstall ops-console`. Your data and logs stay.',
+      'The desktop app, a window of its own onto the console: scoop install ops-console/ops-console-desktop',
     ],
   };
   return `${JSON.stringify(manifest, null, 2)}\n`;
