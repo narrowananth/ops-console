@@ -371,7 +371,12 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
    */
   async attemptAs(run: Run, text: string, account: AccountRow, harness: HarnessRun | null): Promise<AttemptResult> {
     const input = new SteerInput(text);
-    run.steerInto = async (steer) => input.steer(steer);
+    run.steerInto = async (steer) => {
+      const uuid = input.steer(steer);
+      // The run shows the steer as a part; the transcript's copy is left out while it goes.
+      if (uuid !== null) run.sdkUuids.add(uuid);
+      return uuid !== null;
+    };
     try {
       return await this.attemptWith(run, input, account, harness);
     } finally {

@@ -357,7 +357,10 @@ export class CodexDriver implements AgentDriver {
       run.lastMessageAt = Date.now();
       if (method === 'turn/completed') {
         const turn = turnHolderSchema.safeParse(params).data?.turn;
-        if (turn && (turnId === null || turn.id === turnId)) settle({ status: turn.status, error: turn.error });
+        if (turn && (turnId === null || turn.id === turnId)) {
+          run.steerInto = null;
+          settle({ status: turn.status, error: turn.error });
+        }
         return;
       }
       this.notified(run, state, method, params);
@@ -403,6 +406,13 @@ export class CodexDriver implements AgentDriver {
         }),
       );
       turnId = started.turn.id;
+      const steered = { threadId, expectedTurnId: turnId };
+      // A Steer joins the running turn; any error means the turn did not take it (it ended, or cannot be steered).
+      run.steerInto = (text) =>
+        server.request('turn/steer', { ...steered, input: [{ type: 'text', text, text_elements: [] }] }).then(
+          () => true,
+          () => false,
+        );
       if (run.abort.signal.aborted) stop();
       const end = await Promise.race([
         ended,
@@ -417,6 +427,7 @@ export class CodexDriver implements AgentDriver {
       if (run.silent) return 'upstream_failed';
       throw error;
     } finally {
+      run.steerInto = null;
       unwatch();
       run.abort.signal.removeEventListener('abort', stop);
       server.close();

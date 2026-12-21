@@ -256,7 +256,7 @@ export class FakeAgentSdk implements AgentSdk {
             parentUuid: parent,
             isSidechain: false,
             type: 'attachment',
-            attachment: { type: 'queued_command', prompt: steer.text },
+            attachment: { type: 'queued_command', prompt: steer.text, source_uuid: steer.uuid },
             uuid,
             timestamp: new Date().toISOString(),
             sessionId,

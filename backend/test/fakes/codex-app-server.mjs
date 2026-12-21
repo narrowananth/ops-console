@@ -40,6 +40,8 @@ const ask = (method, params) =>
   });
 
 let interrupt = () => {};
+/** The turn playing: its id, and what takes a `turn/steer` into it. Null between turns. */
+let active = null;
 
 /** Reads the TOML the console writes for an override: strings, numbers, lists and inline tables. */
 function parseToml(text) {
@@ -156,6 +158,17 @@ async function playTurn(threadId, turnId, steps, input) {
   const completed = (item) => {
     items.push(item);
     notify('item/completed', { item, threadId, turnId, completedAtMs: Date.now() });
+  };
+  // A steer is a user message in the turn, from the moment Codex takes it.
+  let steered = () => {};
+  active = {
+    turnId,
+    steer: (input) => {
+      const item = { type: 'userMessage', id: itemId(), clientId: null, content: input };
+      started(item);
+      completed(item);
+      steered();
+    },
   };
   for (const step of steps) {
     if (step.text !== undefined) {
@@ -275,6 +288,14 @@ async function playTurn(threadId, turnId, steps, input) {
         autoResolutionMs: null,
       });
       log({ answered: answer });
+    } else if (step.unsteerable) {
+      // From here the turn refuses steers, as a `/review` turn does.
+      active.refuses = true;
+    } else if (step.waitSteer) {
+      // Holds the turn until a steer comes.
+      await new Promise((resolve) => {
+        steered = resolve;
+      });
     } else if (step.hang) {
       await new Promise((resolve) => {
         interrupt = resolve;
@@ -288,6 +309,7 @@ async function playTurn(threadId, turnId, steps, input) {
       break;
     }
   }
+  active = null;
   const turn = { id: turnId, items, status, error, startedAt: Math.floor(Date.now() / 1000), completedAt: null };
   const threads = readJson('threads.json', {});
   threads[threadId] = [...(threads[threadId] ?? []).filter((one) => one.id !== turnId), turn];
@@ -367,6 +389,14 @@ async function handle(message) {
       void playTurn(params.threadId, turnId, steps, params.input);
       return;
     }
+    case 'turn/steer':
+      if (active?.refuses) return fail(-32600, 'activeTurnNotSteerable');
+      if (active === null || active.turnId !== params.expectedTurnId) {
+        return fail(-32600, `no active turn to steer: expected ${params.expectedTurnId}`);
+      }
+      reply({ turnId: active.turnId });
+      active.steer(params.input);
+      return;
     case 'turn/interrupt':
       reply({});
       interrupt();

@@ -208,7 +208,7 @@ const STEERED: FollowUp = { steered: true, queued: false, id: null, note: null }
 const COMMAND_NOTE = 'Commands wait for the turn to end, so this one is queued.';
 const WAITING_NOTE = 'The agent waits on you for an Approval or an answer, so this is queued.';
 const BETWEEN_NOTE = 'The run is between attempts and has no turn to take it, so this is queued.';
-const ENDING_NOTE = 'The turn was ending and did not take it, so this is queued for the next turn.';
+const REFUSED_NOTE = 'The turn did not take it (it was ending, or cannot be steered), so this is queued.';
 
 /** How a run that ended with `result` reads in the tray. */
 function outcomeOf(result: RunResult, paused: boolean): RunOutcome {
@@ -977,7 +977,7 @@ export class AgentRuntime implements OnModuleDestroy {
       return null;
     }
     if (run.steerInto === null) return BETWEEN_NOTE;
-    if (!(await run.steerInto(text))) return ENDING_NOTE;
+    if (!(await run.steerInto(text))) return REFUSED_NOTE;
     run.parts.push({ kind: 'steer', text });
     this.output(run, run.parts.length - 1);
     return null;

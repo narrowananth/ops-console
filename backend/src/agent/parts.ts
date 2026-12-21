@@ -15,7 +15,10 @@ export type ContentBlock = z.infer<typeof blockSchema>;
 
 export const contentSchema = z.union([z.string(), z.array(blockSchema)]);
 
-/** One entry from `getSessionMessages`. `timestamp`, `is_meta` and `isCompactSummary` are not in the SDK's type. */
+/**
+ * One entry from `getSessionMessages`. `timestamp`, `is_meta`, `isCompactSummary` and `isQueuedCommand` are not in the
+ * SDK's type. `isQueuedCommand` marks a user entry the SDK made from a `queued_command` attachment: a Steer.
+ */
 const entrySchema = z.object({
   type: z.enum(['user', 'assistant', 'system']),
   uuid: z.string(),
@@ -24,6 +27,7 @@ const entrySchema = z.object({
   timestamp: z.string().optional(),
   is_meta: z.boolean().optional(),
   isCompactSummary: z.boolean().optional(),
+  isQueuedCommand: z.boolean().optional(),
 });
 
 export const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
@@ -215,7 +219,7 @@ function operatorText(entry: z.infer<typeof entrySchema>): string | null {
 
 /**
  * Maps transcript entries to `Message`s, oldest first. Each operator prompt is one user message; the assistant
- * entries after it, with their tool calls, are one agent message. Subagent entries and the uuids in `skip` (the
+ * entries after it, with their tool calls and the Steers it read, are one agent message. Subagent entries and the uuids in `skip` (the
  * run in progress, served from memory) are left out.
  */
 export function toMessages(
@@ -224,7 +228,7 @@ export function toMessages(
   label?: ServerLabel | null,
 ): Message[] {
   const messages: Message[] = [];
-  // Notifications that arrived before the agent's next entry; they open that message.
+  // Notifications and Steers that arrived before the agent's next entry; they open that message.
   let notices: Part[] = [];
   for (const value of raw) {
     const parsed = entrySchema.safeParse(value);
@@ -241,6 +245,13 @@ export function toMessages(
         continue;
       }
       const text = operatorText(entry);
+      // A Steer is the operator's words inside the agent's turn, where Claude Code read them.
+      if (text !== null && entry.isQueuedCommand) {
+        const last = messages.at(-1);
+        if (last?.role === 'agent') last.parts.push({ kind: 'steer', text });
+        else notices.push({ kind: 'steer', text });
+        continue;
+      }
       if (text !== null) {
         messages.push({
           id: entry.uuid,

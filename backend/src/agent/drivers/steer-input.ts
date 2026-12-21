@@ -30,14 +30,14 @@ export class SteerInput implements AsyncIterable<SDKUserMessage> {
     this.waiting = [userMessage(prompt, crypto.randomUUID())];
   }
 
-  /** Sends a Steer; false once the input has closed. */
-  steer(text: string): boolean {
-    if (this.closed) return false;
+  /** Sends a Steer; its uuid, which its transcript entry keeps, or null once the input has closed. */
+  steer(text: string): string | null {
+    if (this.closed) return null;
     const uuid = crypto.randomUUID();
     this.unread.set(uuid, text);
     this.waiting.push({ ...userMessage(text, uuid), priority: 'next' });
     this.wake?.();
-    return true;
+    return uuid;
   }
 
   /**
