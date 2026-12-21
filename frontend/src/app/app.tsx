@@ -11,6 +11,7 @@ import { useRemoteAccess } from '../lib/remote-queries';
 import { forgetToken, machineName, remoteOrigin, sessionToken } from '../lib/session';
 import { WaitingForApproval } from '../remote/device-approval';
 import { PairPage } from '../remote/pair-page';
+import { useDiffColors } from '../workspace/diff-settings';
 import { Shell } from './shell';
 import { type Theme, useUi } from './ui-store';
 
@@ -151,6 +152,7 @@ const FAVICON: Record<Theme, string> = { light: '/favicon.svg', dark: '/favicon-
 
 export function App() {
   const theme = useUi((state) => state.theme);
+  useDiffColors();
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.querySelector('link[rel="icon"]')?.setAttribute('href', FAVICON[theme]);

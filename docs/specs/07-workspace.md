@@ -204,7 +204,7 @@ Answers the bytes of a file saved for the Session's messages, `:file` being the 
 
 ### `GET /sessions/:id/diff`
 
-Answers `{ "data": SessionDiff }` (Behavior 31): `branch` (the branch checked out in the worktree, the Session's own on a detached HEAD), `base` such as `origin/main` (null when the Repo has no commit), `additions`, `deletions`, and `files`, A→Z. Each file has `name`, `old_name` (renames only), `status` (`added`, `modified`, `deleted`, `renamed`), `additions`, `deletions`, `binary`, `lines` (`sign` and `text`, hunk headers kept) and `truncated`. Errors: `invalid_state` for a Session that is not `repo`, `not_found`.
+Answers `{ "data": SessionDiff }` (Behavior 31): `branch` (the branch checked out in the worktree, the Session's own on a detached HEAD), `base` such as `origin/main` (null when the Repo has no commit), `additions`, `deletions`, and `files`, A→Z. Each file has `name`, `old_name` (renames only), `status` (`added`, `modified`, `deleted`, `renamed`), `additions`, `deletions`, `binary`, `lines` (`sign` and `text`, hunk headers kept) and `truncated`. With no query it is Changes; the query picks another Diff source, an Opened Repo, a base and hide whitespace, and the answer adds `source`, `commit`, `turn` and `truncated` (`diff-panel-sources`). Errors: `invalid_state` for a Session with no folder, `not_found`.
 
 ### `POST /sessions/:id/commit`, `POST /sessions/:id/push`, `POST /sessions/:id/open-folder`
 
@@ -352,7 +352,7 @@ Adds `branch: string | null`.
   with its title, "PR #N →" into the Pull requests page, "#N on host ↗", its state and its checks mark
   (`session-pull-requests`); Commit, push & PR, a split button whose row does the next step (Commit while files are
   uncommitted, then Create PR when the branch can open one, else Push) and whose menu lists all three (Behavior 34); a
-  Changes row with `+N −M` when the branch changed, which opens the Diff panel; Servers, this Session's own, each opening in the Browser; Repos,
+  Diff row among the surfaces, with `+N −M` when the branch changed, which opens the Diff panel; Servers, this Session's own, each opening in the Browser; Repos,
   the other Repos opened to the Session; Output files (`ui-fixes-output-and-pr-files`); "Alert →", which opens the Monitor
   Alert whose Verification or Fix runs in the Session, and "Followed <name>", the Trigger skill its last job followed;
   Lineage, with the
@@ -364,14 +364,14 @@ Adds `branch: string | null`.
 - Browser panel and Terminals dock: a Session that works in a folder, `repo` or anonymous, has them (`session-browser`).
   The panel shows the Session's Chrome tabs beside the conversation. The dock sits under it with its bar of icons, Split,
   Maximize and a process list.
-- Diff: on a `repo` Session whose worktree changes something, the Session panel's Changes row opens a panel right of
-  the conversation (Behavior 31). It names the branch and what it is compared with, then lists each file with its status
-  letter, path and counts. Files open on their lines while there are 8 or fewer, else folded; each folds on its own,
-  and Expand all or Collapse all does every file. Split shows the old and new side by side (Unified goes back), and Refresh
-  reads again. The diff is read again as the agent works, at most every 4 seconds, and when a run ends. Dragging the bar
+- Diff: on a Session with a folder, `repo` or anonymous, the Session panel's Diff row opens the Diff panel right of the
+  conversation, whatever its folder changes. Its sources and controls are in `diff-panel-sources`: Changes, Uncommitted,
+  each turn and each commit; the Repo and base compared with; Unified or Split, Wrap, hide whitespace, hide test files,
+  the file tree, Find, and comments on picked lines. Files start as Settings › Diffs says. The diff is read again as the
+  agent works, at most every 4 seconds, and when a run ends. Dragging the bar
   between the conversation and the panel, or the arrow keys on it, resizes the panel; a double click resets it. The
   conversation keeps at least 360 px beside the Diff or the Browser panel and 480 px beside the Session panel. Open or
-  closed, the width and Split are kept.
+  closed, the width and the layout are kept.
 - Branch switcher: the Session panel's branch chip shows the branch and "changed" or "clean" from the Repo's own folder
   while it is on that branch. Its menu, "Branches in <Repo>", lists branches A→Z with an "open PR" mark and a tick on the
   current one, and a field "New branch from current" with Create. The chip is disabled with the reason ("This Session is

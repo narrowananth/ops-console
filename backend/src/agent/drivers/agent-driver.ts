@@ -79,7 +79,8 @@ export const SUPPORTS: Record<Agent, DriverSupport> = {
   [Agent.Grok]: { edit: true, warm: false, steer: 'native', plan: false },
   [Agent.DeepSeek]: { edit: true, warm: false, steer: 'native', plan: false },
   [Agent.Antigravity]: { edit: true, warm: false, steer: 'native', plan: false },
-  [Agent.Cursor]: { edit: false, warm: false, steer: 'restart', plan: false },
+  // ACP has no rewind: Cursor drops its session, and the next turn starts a new one with the kept turns (T3 Code's ACP).
+  [Agent.Cursor]: { edit: true, warm: false, steer: 'restart', plan: false },
 };
 
 /** The agents the console has a driver for, in the order the pickers list them: by name. */

@@ -416,7 +416,7 @@ test('every message the operator sent copies; the last one edits, reverts the fi
         data: {
           message_id: 'm3',
           reverted: { files: ['src/engage.ts'], insertions: 4, deletions: 2 },
-          revert_error: null,
+          unrestored: [],
         },
       },
     });
@@ -425,14 +425,14 @@ test('every message the operator sent copies; the last one edits, reverts the fi
 
   const mine = page.getByRole('listitem', { name: 'Your message' });
   await expect(mine).toHaveCount(2);
-  await expect(mine.first().getByRole('button', { name: 'Edit' })).toHaveCount(0);
+  await expect(mine.first().getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
   await mine.first().hover();
   await mine.first().getByRole('button', { name: 'Copy message' }).click();
   await expect(mine.first().getByRole('button', { name: 'Copied' })).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('hello');
 
   await mine.last().hover();
-  await mine.last().getByRole('button', { name: 'Edit' }).click();
+  await mine.last().getByRole('button', { name: 'Edit', exact: true }).click();
   const box = mine.last().getByRole('textbox', { name: 'Edit message' });
   await expect(box).toHaveText('explain the engage platform integration');
   await box.fill('explain the engage webhook only');
@@ -491,14 +491,14 @@ test('the edit box is the message box: the prompt’s files as chips, the $ menu
     edits.push(route.request().postDataJSON());
     return route.fulfill({
       status: 202,
-      json: { data: { message_id: 'u2', reverted: { files: [], insertions: 0, deletions: 0 }, revert_error: null } },
+      json: { data: { message_id: 'u2', reverted: { files: [], insertions: 0, deletions: 0 }, unrestored: [] } },
     });
   });
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
 
   const mine = page.getByRole('listitem', { name: 'Your message' });
   await mine.hover();
-  await mine.getByRole('button', { name: 'Edit from here' }).click();
+  await mine.getByRole('button', { name: 'Edit', exact: true }).click();
   const box = mine.getByRole('textbox', { name: 'Edit message' });
   // The file sits in the words as a chip; the list of paths the agent read is not text to edit.
   await expect(box.locator('[data-mention="[📎 shot.png]"]')).toBeVisible();
@@ -588,7 +588,7 @@ test('Delete takes the stopped last prompt and its reply away after asking, and 
     if (route.request().method() !== 'DELETE') return route.fallback();
     deleted = 'u2';
     return route.fulfill({
-      json: { data: { reverted: { files: ['src/engage.ts'], insertions: 3, deletions: 9 }, revert_error: null } },
+      json: { data: { reverted: { files: ['src/engage.ts'], insertions: 3, deletions: 9 }, unrestored: [] } },
     });
   });
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
@@ -601,9 +601,9 @@ test('Delete takes the stopped last prompt and its reply away after asking, and 
   await mine.last().hover();
   await mine.last().getByRole('button', { name: 'Delete prompt' }).click();
   const dialog = page.getByRole('alertdialog', { name: 'Delete this prompt?' });
-  await expect(dialog).toContainText(
-    "Deletes this prompt and the agent's reply after it. Files the agent edited since are put back.",
-  );
+  await expect(dialog).toContainText("Deletes this prompt and the agent's reply after it.");
+  // No checkpoint list answers here: Revert files too is off, and the daemon decides as before.
+  await expect(dialog.getByRole('checkbox', { name: /Revert files too/ })).toBeDisabled();
   await dialog.getByRole('button', { name: 'Delete' }).click();
 
   await expect(mine).toHaveCount(1);
@@ -1043,8 +1043,6 @@ test('a file chip opens the file over the page, in the message box and in the co
 
   const message = page.getByRole('listitem', { name: 'Your message' });
   await expect(message).toContainText('see');
-  // A branch that changes nothing has no Diff button.
-  await expect(page.getByRole('button', { name: /^Diff/ })).toHaveCount(0);
   await message.getByRole('button', { name: 'trace.log' }).click();
   const viewer = page.getByRole('dialog', { name: 'trace.log' });
   await expect(viewer).toContainText('TypeError: boom');
@@ -1283,7 +1281,7 @@ test("the Diff panel shows the Session's branch and its files, folds them and re
     route.fulfill({ json: { data: [session('s1', 'r1', 'engage platform', 'idle', 'fix/login')] } }),
   );
   await page.route('**/api/sessions/s1/messages', (route) => route.fulfill({ json: { data: [] } }));
-  await page.route('**/api/sessions/s1/diff', (route) =>
+  await page.route(/\/api\/sessions\/s1\/diff(\?|$)/, (route) =>
     route.fulfill({
       json: {
         data: {
@@ -1329,18 +1327,20 @@ test("the Diff panel shows the Session's branch and its files, folds them and re
 
   // The Session card follows the branch checked out now, not the one the Session started on.
   await expect(page.getByRole('complementary', { name: 'Session' })).toContainText('fix/login');
-  const toggle = page.getByRole('complementary', { name: 'Session' }).getByRole('button', { name: /^Changes/ });
+  const toggle = page.getByRole('complementary', { name: 'Session' }).getByRole('button', { name: /^Diff/ });
   await expect(toggle).toContainText('+3 −1');
   await toggle.click();
 
   const panel = page.getByRole('complementary', { name: 'Diff' });
-  await expect(panel).toContainText('fix/login → origin/main');
-  await expect(panel.getByRole('button', { name: /, (modified|added)$/ })).toHaveCount(2);
+  await expect(panel).toContainText('fix/login →');
+  await expect(panel.getByRole('button', { name: /^Open .*, (modified|added), in the editor$/ })).toHaveCount(2);
+  // Files start collapsed (Settings › Diffs); Expand all files opens them.
+  await panel.getByRole('button', { name: 'Expand all files' }).click();
   await expect(panel.getByText('const backoff = 200;')).toBeVisible();
-  await panel.getByRole('button', { name: 'src/auth/login.ts, modified' }).click();
+  await panel.getByRole('button', { name: 'Collapse src/auth/login.ts' }).click();
   await expect(panel.getByText('const backoff = 200;')).toHaveCount(0);
   await panel.getByRole('button', { name: 'Split' }).click();
-  await expect(panel.getByRole('button', { name: 'Unified' })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Split' })).toHaveAttribute('aria-pressed', 'true');
 
   const handle = page.getByRole('separator', { name: 'Resize the diff panel' });
   const before = Number(await handle.getAttribute('aria-valuenow'));
@@ -1446,9 +1446,7 @@ test('a finished response has Copy and Fork from this response; Fork opens the n
   expect(forked).toBe('POST');
 });
 
-test('a Session that has edited nothing shows no Diff button or panel, even while the panel is open for another', async ({
-  page,
-}) => {
+test('a Session that has edited nothing opens the Diff panel on No net changes', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('ops-console:workspace.session-diff-open', 'true'));
   await page.route('**/api/repos', (route) =>
     route.fulfill({ json: { data: [repo('r1', 'apis', 1)], meta: { next_cursor: null } } }),
@@ -1457,14 +1455,13 @@ test('a Session that has edited nothing shows no Diff button or panel, even whil
     route.fulfill({ json: { data: [session('s1', 'r1', 'fresh start', 'idle', 'main')] } }),
   );
   await page.route('**/api/sessions/s1/messages', (route) => route.fulfill({ json: { data: [] } }));
-  await page.route('**/api/sessions/s1/diff', (route) =>
+  await page.route(/\/api\/sessions\/s1\/diff(\?|$)/, (route) =>
     route.fulfill({ json: { data: { branch: 'main', base: null, additions: 0, deletions: 0, files: [] } } }),
   );
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
 
   await expect(page.locator('header').getByRole('heading', { name: 'fresh start' })).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Diff/ })).toHaveCount(0);
-  await expect(page.getByRole('complementary', { name: 'Diff' })).toHaveCount(0);
+  await expect(page.getByRole('complementary', { name: 'Diff' })).toContainText('No net changes in this selection.');
 });
 
 test('a Session row keeps its Repo chip and state apart, even for a long Repo name', async ({ page }) => {

@@ -23,8 +23,9 @@ fetched. Commits merged to production never reached a review, a fix or a reply.
 4. A Session left on the default branch's detached HEAD with no changes starts each run at the newest commit again.
 5. The Session's branch is the branch its worktree is on: when the agent makes a branch for its fix, the Session follows
    it once the run ends. On a detached HEAD the Session keeps the branch it has.
-6. The Session panel's Changes row, with its added and removed line counts, and the Diff panel show only when the
-   Session's own worktree has changes against where it forked from the default branch, committed or not. A new Session has none, whatever another Session changed or the panel was left open.
+6. The Session panel's Diff row shows the added and removed line counts of the Session's own worktree against where it
+   forked from the default branch, committed or not. A new Session has none, whatever another Session changed; its Diff
+   panel says there are no net changes (`diff-panel-sources`).
 7. The Session panel lists the pull requests the Session opened, the one of its current branch first. A pull request
    named in the conversation, or found for the default branch, never shows. The open pull request the Git host lists for
    the Session's current branch shows too ([session-pull-requests](session-pull-requests.md)).
@@ -80,8 +81,8 @@ Session has a worktree.
 
 ## UI
 
-The Session panel shows no pull request found in the conversation. The Changes row and the Diff panel render only with
-changed files. Each message shows its date and time beside its label. A Sessions list row truncates the Repo name before
+The Session panel shows no pull request found in the conversation. The Diff row shows line counts only with changed
+files. Each message shows its date and time beside its label. A Sessions list row truncates the Repo name before
 the state word and time.
 
 ## Rejected

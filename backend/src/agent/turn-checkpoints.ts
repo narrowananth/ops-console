@@ -6,9 +6,12 @@ import {
   ActionKind,
   ActionOutcome,
   type CheckpointDiff,
+  DiffSource,
   ErrorCode,
   type RewoundMessage,
   type SessionCheckpoint,
+  type SessionCheckpoints,
+  type SessionDiff,
 } from '@ops-console/shared';
 import { and, asc, eq, gte, inArray } from 'drizzle-orm';
 import { ActionLogService } from '../action-log/action-log.service';
@@ -16,9 +19,9 @@ import { ApiError } from '../common/errors';
 import { repos, sessionCheckpoints, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { type ChangedFile, CheckpointGit, checkpointPrefix, checkpointRef } from '../repos/checkpoint-git';
-import { GitFailed } from '../repos/git';
+import { diffOf, GitFailed, parseDiff } from '../repos/git';
 import { SessionKinds } from './session-kinds';
-import { extraRepoIds, type SessionRow, SessionsService } from './sessions.service';
+import { emitSessionUpdated, extraRepoIds, type SessionRow, SessionsService } from './sessions.service';
 
 type CheckpointRow = typeof sessionCheckpoints.$inferSelect;
 
@@ -87,9 +90,13 @@ export class TurnCheckpoints {
     this.saving.set(session.id, work);
   }
 
-  list(sessionId: string): SessionCheckpoint[] {
-    this.sessions.get(sessionId);
-    return this.rows(sessionId).map(toCheckpoint);
+  async list(sessionId: string): Promise<SessionCheckpoints> {
+    const session = this.sessions.get(sessionId);
+    const isolated = this.kinds.get(session.kind) ? await this.isolated(session) : true;
+    return {
+      data: this.rows(sessionId).map(toCheckpoint),
+      meta: { files_restore_refused: isolated ? null : SHARED_FOLDER_MESSAGE },
+    };
   }
 
   async diff(sessionId: string, ordinal: number): Promise<CheckpointDiff> {
@@ -100,6 +107,23 @@ export class TurnCheckpoints {
     if (!to?.commitSha || !from?.commitSha) throw new ApiError(404, ErrorCode.NotFound, 'no such checkpoint');
     const dir = this.folderOf(session);
     return { ordinal, ...(await this.git.patch(dir, from.commitSha, to.commitSha)) };
+  }
+
+  /**
+   * One turn's changes for the Diff panel's Turn changes: the files its checkpoint row lists (the turn's own, without
+   * what a pull brought in), with their lines from checkpoint `ordinal - 1` to `ordinal`.
+   */
+  async turnDiff(sessionId: string, ordinal: number, ignoreWhitespace: boolean): Promise<SessionDiff> {
+    const session = this.sessions.get(sessionId);
+    const rows = this.rows(sessionId);
+    const to = rows.find((row) => row.ordinal === ordinal);
+    const from = rows.find((row) => row.ordinal === ordinal - 1);
+    if (!to?.commitSha || !from?.commitSha) throw new ApiError(404, ErrorCode.NotFound, 'no such checkpoint');
+    const dir = this.folderOf(session);
+    const listed = new Set((JSON.parse(to.files) as ChangedFile[]).map((file) => file.path));
+    const { patch, truncated } = await this.git.patch(dir, from.commitSha, to.commitSha, ignoreWhitespace);
+    const files = parseDiff(patch).filter((file) => listed.has(file.name));
+    return diffOf(files, { branch: null, base: null, source: DiffSource.Turn, turn: ordinal, truncated });
   }
 
   /** The checkpoint the files go back to for a rewind to just before `messageId`: the one before its turn's. */
@@ -256,7 +280,7 @@ export class TurnCheckpoints {
     if (await this.git.isRoot(dir)) {
       commit = await this.git.capture(dir, checkpointRef(sessionId, ordinal)).catch(() => null);
       const previous = this.rows(sessionId).find((row) => row.ordinal === ordinal - 1)?.commitSha;
-      if (commit !== null && previous) files = await this.git.changes(dir, previous, commit).catch(() => []);
+      if (commit !== null && previous) files = await this.turnFiles(dir, previous, commit).catch(() => []);
     }
     const values = {
       messageId,
@@ -267,13 +291,25 @@ export class TurnCheckpoints {
     };
     // A Session deleted while its turn was saved has no row to hold the checkpoint.
     if (!this.store.db.select({ id: sessions.id }).from(sessions).where(eq(sessions.id, sessionId)).get()) return;
-    this.store.write((tx) =>
-      tx
-        .insert(sessionCheckpoints)
+    this.store.write((tx, emit) => {
+      tx.insert(sessionCheckpoints)
         .values({ id: crypto.randomUUID(), sessionId, ordinal, ...values })
         .onConflictDoUpdate({ target: [sessionCheckpoints.sessionId, sessionCheckpoints.ordinal], set: values })
-        .run(),
-    );
+        .run();
+      // The turn ended before its checkpoint landed: the Diff panel reads its turns again now.
+      const row = tx.select().from(sessions).where(eq(sessions.id, sessionId)).get();
+      if (row) emitSessionUpdated(emit, row);
+    });
+  }
+
+  /**
+   * What the turn from checkpoint `from` to `to` changed, without the files a pull, merge or rebase in it brought in
+   * (T3 Code's `isGitImport`). When git cannot tell which paths the turn wrote, every changed file counts.
+   */
+  private async turnFiles(dir: string, from: string, to: string): Promise<ChangedFile[]> {
+    const changed = await this.git.changes(dir, from, to);
+    const authored = await this.git.authoredPaths(dir, from, to).catch(() => null);
+    return authored === null ? changed : changed.filter((file) => authored.has(file.path));
   }
 
   /** The deleted Session's refs go with it; its rows went with its own row. */

@@ -14,7 +14,7 @@ import { CodeBlock } from '../components/ui/code-block';
 import { Elapsed } from '../components/ui/elapsed';
 import { FencedBlock } from '../components/ui/fenced-block';
 import { FileKindIcon, kindOf } from '../components/ui/file-kind';
-import { CopyIcon, ForkIcon, LinkIcon, PencilIcon, TrashIcon } from '../components/ui/icons';
+import { CopyIcon, ForkIcon, LinkIcon, PencilIcon, TrashIcon, UndoIcon } from '../components/ui/icons';
 import { Markdown } from '../components/ui/markdown';
 import type { PathwayState } from '../components/ui/pathway';
 import { ComparisonView, ResultView } from '../devtools/result-tables';
@@ -131,6 +131,7 @@ export const MessageView = memo(
     a.onEdit === b.onEdit &&
     a.onDelete === b.onDelete &&
     a.onFork === b.onFork &&
+    a.onRewind === b.onRewind &&
     sameFiles(a.files, b.files),
 );
 
@@ -143,6 +144,7 @@ function MessageItem({
   onEdit,
   onDelete,
   onFork,
+  onRewind,
 }: {
   message: Message;
   sessionId: string;
@@ -154,6 +156,8 @@ function MessageItem({
   onDelete: (messageId: string) => void;
   /** Opens a new Session from the end of this agent response; absent for a Session that cannot be forked. */
   onFork?: (messageId: string) => Promise<unknown>;
+  /** Edit from here on the operator's message: absent while a run goes or when the agent cannot rewind. */
+  onRewind?: (message: Message) => void;
 }) {
   const agent = message.role === 'agent';
   const text = message.parts.map((part) => ('text' in part ? part.text : '')).join('\n');
@@ -270,12 +274,23 @@ function MessageItem({
                 {when(message.created_at)}
               </time>
             )}
+            {onRewind && (
+              <button
+                type="button"
+                aria-label="Edit from here"
+                title="Edit from here: rewind the conversation to just before this message and put it back in the box, with or without the files"
+                onClick={() => onRewind(message)}
+                className={`${responseAction} ${revealed}`}
+              >
+                <UndoIcon />
+              </button>
+            )}
             {editable && (
               <>
                 <button
                   type="button"
-                  aria-label="Edit from here"
-                  title="Edit from here: change this message and run it again. Files the agent edited since are put back first."
+                  aria-label="Edit"
+                  title="Edit this message and run it again. Files the agent edited since are put back first, when a checkpoint holds them."
                   onClick={() => onEdit(message)}
                   className={`${responseAction} ${revealed}`}
                 >

@@ -16,6 +16,7 @@ import { ListPage } from '../workspace/list-page';
 import { ListGroup, useFolded } from '../workspace/list-parts';
 import { ArchivePane } from './archive-pane';
 import { DiagnosticsPane } from './diagnostics-pane';
+import { DiffsPane } from './diffs-pane';
 import { GENERAL_SECTIONS, GeneralPane } from './general-pane';
 import { KeybindingsPane } from './keybindings-pane';
 import { RemoteAccessPane } from './remote-access-pane';
@@ -170,6 +171,7 @@ export function SettingsPage() {
             {tab === 'general' && <GeneralPane />}
             {tab === 'text' && <TextGenerationPane />}
             {tab === 'sessions' && <SessionsSettingsPane />}
+            {tab === 'diffs' && <DiffsPane />}
             {tab === 'archive' && <ArchivePane />}
             {tab === 'keybindings' && <KeybindingsPane />}
           </div>

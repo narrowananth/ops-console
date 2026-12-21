@@ -19,8 +19,9 @@ cost, and it is input, not output. A move inside a family costs nothing extra, s
 transcript.
 
 A handoff is lossy: thinking and tool output stay behind, so the new agent may look again at what the last one read.
-Two stores cannot rewind together, so edit and delete are refused once a Session has run in two, and fork once it has
-run on Codex or Cursor. Thinking a harness agent wrote carries no Anthropic signature, so the Console relay drops it
+Two stores cannot rewind together, so edit, delete and Edit from here are refused once a Session has run in two, and
+fork once it has run on Codex or Cursor. Files are not the stores' business: they go back from the console's Turn
+checkpoints (ADR 0017) whichever agent ran the turn. Thinking a harness agent wrote carries no Anthropic signature, so the Console relay drops it
 before a request reaches Anthropic.
 
 ## Considered Options

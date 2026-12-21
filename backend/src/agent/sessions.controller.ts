@@ -45,7 +45,7 @@ import {
   runInsightsQuerySchema,
   Scope,
   type Session,
-  type SessionCheckpoint,
+  type SessionCheckpoints,
   SessionKind,
   sendMessageSchema,
   sessionListQuerySchema,
@@ -260,10 +260,10 @@ export class SessionsController {
     return { data: await this.runtime.rewind(id, message_id, restore_files) };
   }
 
-  /** The Session's Turn checkpoints, oldest first. */
+  /** The Session's Turn checkpoints, oldest first, and why Revert files too is refused in it, if it is. */
   @Get(':id/checkpoints')
-  checkpointsOf(@Param() params: unknown): { data: SessionCheckpoint[] } {
-    return { data: this.checkpoints.list(parseInput(idParams, params, 'params').id) };
+  async checkpointsOf(@Param() params: unknown): Promise<SessionCheckpoints> {
+    return this.checkpoints.list(parseInput(idParams, params, 'params').id);
   }
 
   /** One turn's patch, from the checkpoint before it; 404 when either is missing. */

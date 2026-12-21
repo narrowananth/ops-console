@@ -17,6 +17,15 @@ export function gitHostOf(hostname: string): GitHost {
   return BITBUCKET_HOSTNAMES.includes(hostname) ? GitHost.Bitbucket : GitHost.Local;
 }
 
+/** A commit's page on the Repo's Git host; null for a local Repo. */
+export function commitPageUrl(host: GitHost, slug: string | null, sha: string): string | null {
+  if (slug === null) return null;
+  if (host === GitHost.Github) return `https://github.com/${slug}/commit/${sha}`;
+  if (host === GitHost.Gitlab) return `https://gitlab.com/${slug}/-/commit/${sha}`;
+  if (host === GitHost.Bitbucket) return `https://bitbucket.org/${slug}/commits/${sha}`;
+  return null;
+}
+
 export const repoSchema = z.object({
   id: z.string(),
   name: z.string(),

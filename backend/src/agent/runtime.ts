@@ -37,7 +37,7 @@ import { ApprovalsService } from '../action-log/approvals.service';
 import { ApiError } from '../common/errors';
 import { StartupRecovery } from '../common/recovery';
 import { StartupQueue } from '../common/startup-queue';
-import { messageSkills, nowIso, repos, sessions } from '../db/schema';
+import { cursorTurns, messageSkills, nowIso, repos, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { KeychainTimeout } from '../keychain/keychain';
 import type { TitleMessage } from '../text-generation/prompts';
@@ -735,8 +735,11 @@ export class AgentRuntime implements OnModuleDestroy {
     const run = spare ? Object.assign(spare, made, { warm: spare.warm }) : made;
     this.runs.add(run);
     this.sessions.setFailure(sessionId, null);
-    if (options.fresh)
+    if (options.fresh) {
       this.sessions.write(sessionId, { sdkSessionId: null, codexThreadId: null, cursorSessionId: null });
+      // Cursor's turns are the console's own rows, read whatever its session: a new conversation drops them too.
+      this.store.write((tx) => tx.delete(cursorTurns).where(eq(cursorTurns.sessionId, sessionId)).run());
+    }
     const isFirst =
       session.title === NEW_SESSION_TITLE &&
       session.sdkSessionId === null &&
@@ -1146,8 +1149,8 @@ export class AgentRuntime implements OnModuleDestroy {
     const onCodex = this.agentOfSession(session) === Agent.Codex;
     const onClaudeCode = storeOf(this.agentOfSession(session)) === 'claude';
     const cursorDriver = this.drivers.of(Agent.Cursor);
-    const cursor =
-      session.cursorSessionId !== null && cursorDriver.messages ? await cursorDriver.messages(session, running) : [];
+    // Cursor's turns are the console's own rows: a rewind drops the Cursor session but keeps the turns before it.
+    const cursor = cursorDriver.messages ? await cursorDriver.messages(session, running) : [];
     const codexDriver = this.drivers.of(Agent.Codex);
     const codex =
       session.codexThreadId !== null && codexDriver.messages

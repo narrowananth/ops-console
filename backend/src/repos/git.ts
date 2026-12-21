@@ -2,7 +2,17 @@ import { execFile } from 'node:child_process';
 import { lstat, readFile, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { GitHost, gitHostOf, type SessionDiff, type SessionDiffFile, SessionDiffStatus } from '@ops-console/shared';
+import {
+  DIFF_COMMIT_LIMIT,
+  type DiffCommits,
+  type DiffRefs,
+  DiffSource,
+  GitHost,
+  gitHostOf,
+  type SessionDiff,
+  type SessionDiffFile,
+  SessionDiffStatus,
+} from '@ops-console/shared';
 import { gitPool } from '../common/spawn-pool';
 
 const exec = promisify(execFile);
@@ -26,6 +36,10 @@ const DIFF_LINES = 3000;
 const UNTRACKED_FILES = 200;
 /** An untracked file bigger than this shows as a file without its lines. */
 const UNTRACKED_BYTES = 512 * 1024;
+/** The hash of git's empty tree: what a diff of a root commit, or of a repository with no commit, starts from. */
+const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+/** A commit subject longer than this is cut, as T3 Code cuts it. */
+const SUBJECT_CHARS = 300;
 /** A fetch that takes longer is given up: a hung `ssh` must not stall a run, which reads the last fetched commit. */
 const FETCH_TIMEOUT_MS = 8000;
 /** A fetch of the same ref this recent stands for a new one, for callers that do not need the very newest commit. */
@@ -89,45 +103,170 @@ export class Git {
   }
 
   /**
-   * Everything the worktree `dir` changes against where it forked from the default branch, on origin when origin has
-   * it: its commits, and its staged, unstaged and untracked files. `branch` names the changes while `dir` is on a
-   * detached HEAD. `fallback` is the default branch when origin names none.
+   * Everything the worktree `dir` changes against where it forked from its base: its commits, and its staged, unstaged
+   * and untracked files (the Diff panel's Changes). The base is `base` when given, else the default branch, on origin
+   * when origin has it. `branch` names the changes while `dir` is on a detached HEAD. `fallback` is the default branch
+   * when origin names none.
    */
-  async changes(dir: string, fallback: string, branch: string | null): Promise<SessionDiff> {
-    const [named, head, untracked, current] = await Promise.all([
-      this.try(dir, ['symbolic-ref', '--short', '-q', 'refs/remotes/origin/HEAD']),
-      this.commitOf(dir, 'HEAD'),
-      this.try(dir, ['-c', 'core.quotePath=false', 'ls-files', '--others', '--exclude-standard', '-z']),
+  async changes(
+    dir: string,
+    fallback: string,
+    branch: string | null,
+    options: { base?: string | null; ignoreWhitespace?: boolean } = {},
+  ): Promise<SessionDiff> {
+    const [head, current] = await Promise.all([this.commitOf(dir, 'HEAD'), this.branchName(dir)]);
+    let base: string | null;
+    if (options.base) {
+      if ((await this.commitOf(dir, options.base)) === null) {
+        throw new GitFailed(`no ref ${options.base} in this repository`);
+      }
+      base = options.base;
+    } else base = await this.automaticBase(dir, fallback);
+    const fork = base && head ? ((await this.try(dir, ['merge-base', base, head]))?.trim() ?? head) : head;
+    const files = await this.workingTreeDiff(dir, fork, options.ignoreWhitespace ?? false);
+    return diffOf(files, {
+      branch: current ?? branch,
+      base: fork ? (base ?? branch) : null,
+      source: DiffSource.Branch,
+    });
+  }
+
+  /** The working tree against HEAD, untracked files included (the Diff panel's Uncommitted). */
+  async uncommitted(dir: string, options: { ignoreWhitespace?: boolean } = {}): Promise<SessionDiff> {
+    const [head, current] = await Promise.all([this.commitOf(dir, 'HEAD'), this.currentBranch(dir)]);
+    // A repository with no commit yet compares with the empty tree: every file is new.
+    const files = await this.workingTreeDiff(dir, head ?? EMPTY_TREE, options.ignoreWhitespace ?? false);
+    return diffOf(files, { branch: current, base: head ? 'HEAD' : null, source: DiffSource.Uncommitted });
+  }
+
+  /** One commit against its first parent; a root commit against the empty tree (the Diff panel's Commits). */
+  async commitDiff(dir: string, sha: string, options: { ignoreWhitespace?: boolean } = {}): Promise<SessionDiff> {
+    const commit = await this.commitOf(dir, sha);
+    if (commit === null) throw new GitFailed(`no commit ${sha} in this repository`);
+    const [parent, subject, current] = await Promise.all([
+      this.commitOf(dir, `${commit}^1`),
+      this.read(dir, ['log', '-1', '--no-show-signature', '--format=%s', commit]),
+      this.currentBranch(dir),
+    ]);
+    const diff = await this.read(dir, [
+      '-c',
+      'core.quotePath=false',
+      'diff',
+      '--no-color',
+      '--no-ext-diff',
+      '-M',
+      ...(options.ignoreWhitespace ? ['-w'] : []),
+      parent ?? EMPTY_TREE,
+      commit,
+    ]);
+    return diffOf(parseDiff(diff), {
+      branch: current,
+      base: parent ? parent.slice(0, 7) : null,
+      source: DiffSource.Commit,
+      commit: { sha: commit, subject: subject.trim() },
+    });
+  }
+
+  /**
+   * The branch's own commits since it forked from `base` (the automatic base when null), newest first, at most
+   * `DIFF_COMMIT_LIMIT` (T3 Code's `getReviewBranchCommits`).
+   */
+  async branchCommits(dir: string, fallback: string, base: string | null): Promise<DiffCommits> {
+    const head = await this.commitOf(dir, 'HEAD');
+    const against = base ?? (await this.automaticBase(dir, fallback));
+    if (head === null) return { base: against, commits: [], truncated: false };
+    const fork = against ? ((await this.try(dir, ['merge-base', against, head]))?.trim() ?? null) : null;
+    const out = await this.read(dir, [
+      'log',
+      '-z',
+      '--no-notes',
+      '--no-show-signature',
+      '--encoding=UTF-8',
+      '--format=%H%x00%s%x00%cI',
+      `--max-count=${DIFF_COMMIT_LIMIT + 1}`,
+      fork ? `${fork}..HEAD` : 'HEAD',
+    ]);
+    const fields = out.split('\0');
+    const commits: DiffCommits['commits'] = [];
+    for (let at = 0; at + 2 < fields.length; at += 3) {
+      const sha = (fields[at] ?? '').replace(/^\n/, '');
+      if (!/^[0-9a-f]{40,64}$/i.test(sha)) break;
+      const subject = fields[at + 1] ?? '';
+      commits.push({
+        sha,
+        subject: subject.length > SUBJECT_CHARS ? `${subject.slice(0, SUBJECT_CHARS - 1)}…` : subject,
+        committed_at: fields[at + 2] ?? '',
+      });
+    }
+    return {
+      base: against,
+      commits: commits.slice(0, DIFF_COMMIT_LIMIT),
+      truncated: commits.length > DIFF_COMMIT_LIMIT,
+    };
+  }
+
+  /** What Changes can compare with: every local branch and `origin` branch, by name, and the one it picks itself. */
+  async baseRefs(dir: string, fallback: string): Promise<DiffRefs> {
+    const [out, automatic, head] = await Promise.all([
+      this.try(dir, ['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes/origin']),
+      this.automaticBase(dir, fallback),
       this.branchName(dir),
     ]);
+    const byLabel = new Map<string, DiffRefs['choices'][number]>();
+    for (const ref of (out ?? '').split('\n').filter(Boolean)) {
+      const local = ref.startsWith('refs/heads/');
+      const label = local ? ref.slice('refs/heads/'.length) : ref.slice('refs/remotes/origin/'.length);
+      if (label === 'HEAD') continue;
+      const choice = byLabel.get(label) ?? { label, local: null, remote: null };
+      if (local) choice.local = label;
+      else choice.remote = `origin/${label}`;
+      byLabel.set(label, choice);
+    }
+    const choices = [...byLabel.values()].sort((a, b) => a.label.localeCompare(b.label));
+    return { automatic, head, choices };
+  }
+
+  /** The default branch on origin when origin has it, else the local one; null when neither has a commit. */
+  private async automaticBase(dir: string, fallback: string): Promise<string | null> {
+    const named = await this.try(dir, ['symbolic-ref', '--short', '-q', 'refs/remotes/origin/HEAD']);
     const main = named?.trim() ? named.trim().replace(/^origin\//, '') : fallback;
     const [remote, local] = await Promise.all([
       this.commitOf(dir, `refs/remotes/origin/${main}`),
       this.commitOf(dir, `refs/heads/${main}`),
     ]);
-    const base = remote ? `origin/${main}` : local ? main : null;
-    const fork = base && head ? ((await this.try(dir, ['merge-base', base, head]))?.trim() ?? head) : head;
-    const [diff, others] = await Promise.all([
-      fork
-        ? this.try(dir, ['-c', 'core.quotePath=false', 'diff', '--no-color', '--no-ext-diff', '-M', fork])
+    return remote ? `origin/${main}` : local ? main : null;
+  }
+
+  /** The working tree, untracked files included, against `from`, sorted by path; with no `from`, untracked files only. */
+  private async workingTreeDiff(
+    dir: string,
+    from: string | null,
+    ignoreWhitespace: boolean,
+  ): Promise<SessionDiffFile[]> {
+    const [diff, untracked] = await Promise.all([
+      from
+        ? this.try(dir, [
+            '-c',
+            'core.quotePath=false',
+            'diff',
+            '--no-color',
+            '--no-ext-diff',
+            '-M',
+            ...(ignoreWhitespace ? ['-w'] : []),
+            from,
+          ])
         : Promise.resolve(null),
-      Promise.all(
-        (untracked ?? '')
-          .split('\0')
-          .filter(Boolean)
-          .slice(0, UNTRACKED_FILES)
-          .map((name) => untrackedFile(path.join(dir, name), name)),
-      ),
+      this.try(dir, ['-c', 'core.quotePath=false', 'ls-files', '--others', '--exclude-standard', '-z']),
     ]);
-    const files: SessionDiffFile[] = [...(fork ? parseDiff(diff ?? '') : []), ...others];
-    files.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-    return {
-      branch: current ?? branch,
-      base: fork ? (base ?? branch) : null,
-      files,
-      additions: files.reduce((sum, file) => sum + file.additions, 0),
-      deletions: files.reduce((sum, file) => sum + file.deletions, 0),
-    };
+    const others = await Promise.all(
+      (untracked ?? '')
+        .split('\0')
+        .filter(Boolean)
+        .slice(0, UNTRACKED_FILES)
+        .map((name) => untrackedFile(path.join(dir, name), name)),
+    );
+    const files: SessionDiffFile[] = [...(from ? parseDiff(diff ?? '') : []), ...others];
+    return files.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   }
 
   /** `origin/HEAD` when set, else the current branch. */
@@ -759,8 +898,24 @@ export function parseRemote(url: string | null): { host: GitHost; slug: string |
   return host === GitHost.Local ? { host, slug: null } : { host, slug };
 }
 
+/** The files with their totals, as the Diff panel shows them. */
+export function diffOf(
+  files: SessionDiffFile[],
+  rest: Pick<SessionDiff, 'branch' | 'base' | 'source'> & Partial<Pick<SessionDiff, 'commit' | 'turn' | 'truncated'>>,
+): SessionDiff {
+  return {
+    commit: null,
+    turn: null,
+    truncated: false,
+    ...rest,
+    files,
+    additions: files.reduce((sum, file) => sum + file.additions, 0),
+    deletions: files.reduce((sum, file) => sum + file.deletions, 0),
+  };
+}
+
 /** A `git diff` split per file: its status, counts and lines, hunk headers kept for line numbers. */
-function parseDiff(diff: string): SessionDiffFile[] {
+export function parseDiff(diff: string): SessionDiffFile[] {
   const files: SessionDiffFile[] = [];
   let file: SessionDiffFile | null = null;
   let inHunk = false;
