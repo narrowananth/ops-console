@@ -931,7 +931,7 @@ export class AgentRuntime implements OnModuleDestroy {
    */
   private async steerRun(session: SessionRow, run: Run, text: string): Promise<string | null> {
     if (/^\s*[/$][A-Za-z0-9:-]+/.test(text)) return COMMAND_NOTE;
-    if (run.waits > 0 || run.answer !== null) return WAITING_NOTE;
+    if (run.waits > 0 || run.questions.size > 0) return WAITING_NOTE;
     if (this.driverFor(session).supports.steer === 'restart') {
       this.sessions.enqueue(session.id, text, 'front');
       run.sendQueuedAfter = true;
