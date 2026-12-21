@@ -55,6 +55,7 @@ import { RestartContinuation } from '../settings/restart-continuation';
 import type { TitleMessage } from '../text-generation/prompts';
 import { TextGenerationService, type TitleRepo } from '../text-generation/text-generation.service';
 import { TriggersService } from '../triggers/triggers.service';
+import { refuseAboveCeiling } from './access-ceiling';
 import { AGENT_CONFIG, type AgentConfig } from './agent-config';
 import {
   AGENT_EFFORTS,
@@ -857,6 +858,7 @@ export class AgentRuntime implements OnModuleDestroy {
     refuseArchived(session, 'messages');
     if (this.runs.get(sessionId)) throw new ApiError(409, ErrorCode.SessionBusy, "the session's run is still going");
     if (this.held !== null) throw new ApiError(409, ErrorCode.InvalidState, this.held);
+    refuseAboveCeiling(session.accessMode, true);
     // The Session's agent has no account that can take the run: it moves to the agent the switching rules hold first.
     const carrier = this.accounts.carrierFor(this.agentOfSession(session), this.relay.refusedNow(), session.model);
     if (carrier !== null) {

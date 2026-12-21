@@ -7,6 +7,7 @@ import {
   ToolCallKind,
   ToolCallStatus,
   withoutMcpAppNotes,
+  withoutUltrathink,
 } from '@ops-console/shared';
 import { z } from 'zod';
 import { mcpTool } from '../action-log/classify';
@@ -344,7 +345,7 @@ function operatorText(entry: z.infer<typeof entrySchema>): string | null {
   const text = entryText(entry);
   if (!text.trim() || /^\s*<(command-|local-command-)/.test(text) || NOTIFICATION.test(text)) return null;
   // The notes MCP Apps left for the agent went before the operator's words; the page shows the words.
-  return withoutMcpAppNotes(text);
+  return withoutUltrathink(withoutMcpAppNotes(text));
 }
 
 /**

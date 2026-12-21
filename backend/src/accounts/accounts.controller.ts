@@ -11,6 +11,7 @@ import {
   addAccountSchema,
   agentOf,
   type ClaudeAccount,
+  capabilitiesOf,
   Effort,
   HARNESS_AGENTS,
   Scope,
@@ -20,6 +21,7 @@ import {
 } from '@ops-console/shared';
 import { z } from 'zod';
 import { AGENT_DRIVERS_SUPPORTED, AGENT_EFFORTS, modelsOf } from '../agent/drivers/agent-driver';
+import { ClaudeModels } from '../agent/drivers/claude-models';
 import { CodexModels } from '../agent/drivers/codex-models';
 import { HarnessModels } from '../agent/drivers/harness-models';
 import { parseInput } from '../common/errors';
@@ -48,12 +50,17 @@ export function proxiedModels(served: { id: string; owner: string }[]): AgentMod
   });
 }
 
+/** Each model with the Model options it takes: what its list said, else the console's own table. */
+const withCapabilities = (models: AgentModel[]): AgentModel[] =>
+  models.map((one) => ({ ...one, capabilities: one.capabilities ?? capabilitiesOf(one.id) }));
+
 @RequiresScope(Scope.Settings)
 @Controller('agent-accounts')
 export class AccountsController {
   constructor(
     @Inject(AccountsService) private readonly accounts: AccountsService,
     @Inject(CodexModels) private readonly codexModels: CodexModels,
+    @Inject(ClaudeModels) private readonly claudeModels: ClaudeModels,
     @Inject(HarnessModels) private readonly harnessModels: HarnessModels,
     @Inject(CliProxyService) private readonly cliProxy: CliProxyService,
     @Inject(AccountSettingsStore) private readonly settings: AccountSettingsStore,
@@ -66,7 +73,8 @@ export class AccountsController {
 
   /**
    * The models a Session may pick now: those of each agent with a signed-in account. Codex's come from its own catalog
-   * for the active ChatGPT account, a harness agent's from its provider's list; Claude Code's from the console's list.
+   * for the active ChatGPT account, a harness agent's from its provider's list; Claude Code's from Claude Code's own list
+   * beside the console's. Each names the Model options it takes.
    */
   @Get('models')
   async models(): Promise<{ data: AgentModel[] }> {
@@ -81,7 +89,7 @@ export class AccountsController {
       });
     // Through CLIProxy, the models its accounts serve, for every agent that runs through it: a Custom model shows only
     // when CLIProxy names it.
-    if (this.cliProxy.enabled()) return { data: marked(proxiedModels(await this.cliProxy.models())) };
+    if (this.cliProxy.enabled()) return { data: withCapabilities(marked(proxiedModels(await this.cliProxy.models()))) };
     const accounts = this.accounts.list().data;
     const signedIn = new Set(accounts.flatMap((one) => (one.signed_in ? [one.agent] : [])));
     const signedInIds = new Set(accounts.flatMap((one) => (one.signed_in ? [one.id] : [])));
@@ -91,7 +99,9 @@ export class AccountsController {
           ? this.codexModels.list()
           : HARNESS_AGENTS.includes(agent)
             ? this.harnessModels.list(agent)
-            : modelsOf(agent),
+            : agent === Agent.Claude
+              ? this.claudeModels.list()
+              : modelsOf(agent),
       ),
     );
     const listed = marked(lists.flat());
@@ -112,7 +122,7 @@ export class AccountsController {
           ],
     );
     const order = (agent: Agent) => AGENT_DRIVERS_SUPPORTED.indexOf(agent);
-    return { data: [...listed, ...added].sort((a, b) => order(a.agent) - order(b.agent)) };
+    return { data: withCapabilities([...listed, ...added].sort((a, b) => order(a.agent) - order(b.agent))) };
   }
 
   @Post()
@@ -179,6 +189,7 @@ export class AccountsController {
     const { id } = parseInput(idParams, params, 'params');
     this.codexModels.forget(id);
     this.harnessModels.forget(id);
+    void this.claudeModels.refresh();
     return { data: await this.accounts.check(id) };
   }
 
@@ -188,6 +199,7 @@ export class AccountsController {
   async readAll(): Promise<{ data: UsageRead }> {
     this.codexModels.forget(null);
     this.harnessModels.forget(null);
+    void this.claudeModels.refresh();
     return { data: await this.accounts.refreshUsage(null) };
   }
 

@@ -61,6 +61,8 @@ export class OperatorWaits {
   async ask(run: Run, request: ApprovalRequest, stepId: string): Promise<Decision> {
     if (run.accessMode === AccessMode.Full && run.interactionMode !== InteractionMode.Plan)
       return ApprovalStatus.Approved;
+    // A yes the operator remembered for the Session, or for every Session, answers again (outside plan mode).
+    if (run.interactionMode !== InteractionMode.Plan && this.approvals.granted(request)) return ApprovalStatus.Approved;
     const since = Date.now();
     run.waitingSince ??= since;
     run.waits++;

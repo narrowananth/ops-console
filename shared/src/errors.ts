@@ -65,6 +65,8 @@ export enum ErrorCode {
   AgentNotRunning = 'agent_not_running',
   /** An MCP App asked for a tool its server hides from apps, or does not have. */
   ToolNotCallable = 'tool_not_callable',
+  /** The Session's Access mode allows more than the Managed policy's Access ceiling. */
+  AccessModeAboveCeiling = 'access_mode_above_ceiling',
 }
 
 export const errorBodySchema = z.object({

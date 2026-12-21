@@ -5,6 +5,7 @@ import type {
   HookCallbackMatcher,
   HookInput,
   HookJSONOutput,
+  ModelInfo,
   Options,
   SDKMessage,
   SDKPermissionDenial,
@@ -147,6 +148,17 @@ export class FakeAgentSdk implements AgentSdk {
   }
 
   constructor(private readonly home: string) {}
+
+  /** What `supportedModels` answers; null rejects, as a Claude Code that cannot start. */
+  models: ModelInfo[] | null = [];
+  /** The options each `supportedModels` read was asked with. */
+  readonly modelReads: Options[] = [];
+
+  async supportedModels(options: Options): Promise<ModelInfo[]> {
+    this.modelReads.push(options);
+    if (this.models === null) throw new Error('Claude Code did not start');
+    return this.models;
+  }
 
   script(...steps: Step[]): void {
     this.scripts.push(steps);

@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
 import {
+  type AccessCeiling,
+  accessCeilingFrom,
   consolePlatform,
   managedPolicyPath,
   UNMANAGED_UPDATE_POLICY,
@@ -35,6 +37,22 @@ export function readUpdatePolicy(file: string | null = policyFile()): UpdatePoli
     return unusablePolicy(file, 'the file cannot be read');
   }
   return updatePolicyFrom(text, file);
+}
+
+/**
+ * The Access ceiling, read at each use like the Update policy, so a policy deployed while the daemon runs caps the next
+ * run. A file that cannot be read caps at Supervised.
+ */
+export function readAccessCeiling(file: string | null = policyFile()): AccessCeiling {
+  if (file === null) return null;
+  let text: string;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    return accessCeilingFrom('{', file);
+  }
+  return accessCeilingFrom(text, file);
 }
 
 export function policyView(policy: UpdatePolicy): UpdatePolicyView {

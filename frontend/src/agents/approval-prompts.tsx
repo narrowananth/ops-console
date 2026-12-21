@@ -1,4 +1,4 @@
-import { type Approval, ApprovalKind, ApprovalStatus } from '@ops-console/shared';
+import { APPROVAL_REMEMBERS, type Approval, ApprovalKind, ApprovalRemember, ApprovalStatus } from '@ops-console/shared';
 import { Button } from '../components/ui/button';
 import { CodeBlock } from '../components/ui/code-block';
 import { Empty } from '../components/ui/empty';
@@ -15,7 +15,17 @@ function KindIcon({ path }: { path: string }) {
   );
 }
 
-/** Claude Code's own prompt: a file edit, or a command. A stored row of any other kind reads as a command. */
+/** The operator's answer to one Approval: yes or no, how long a yes lasts, and whether a no stops the turn. */
+type Answer = {
+  decision: ApprovalStatus.Approved | ApprovalStatus.Denied;
+  remember?: ApprovalRemember;
+  cancel?: boolean;
+};
+
+/**
+ * Claude Code's own prompt: a file edit, or a command. A stored row of any other kind reads as a command. Besides
+ * Approve and Deny: Allow for this Session and Always allow, where the kind may be remembered, and Stop turn.
+ */
 function ApprovalCard({
   approval,
   busy,
@@ -23,9 +33,11 @@ function ApprovalCard({
 }: {
   approval: Approval;
   busy: boolean;
-  onDecide: (d: ApprovalStatus.Approved | ApprovalStatus.Denied) => void;
+  onDecide: (a: Answer) => void;
 }) {
   const edit = approval.kind === ApprovalKind.Edit;
+  const remembers = APPROVAL_REMEMBERS[approval.kind];
+  const what = edit ? 'file edits' : 'this command';
   return (
     <li
       aria-label={`Approval needed: ${approval.summary}`}
@@ -60,13 +72,13 @@ function ApprovalCard({
           )}
         </div>
       </div>
-      <div className="flex items-center gap-2 border-t border-line bg-surface/60 px-4 py-2.5">
+      <div className="flex flex-wrap items-center gap-2 border-t border-line bg-surface/60 px-4 py-2.5">
         <Button
           variant="primary"
           className="px-3.5 py-1.5 text-[13px]"
           disabled={busy}
           title="Let the agent run this once"
-          onClick={() => onDecide(ApprovalStatus.Approved)}
+          onClick={() => onDecide({ decision: ApprovalStatus.Approved })}
         >
           <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden>
             <path
@@ -84,11 +96,41 @@ function ApprovalCard({
           className="px-3.5 py-1.5 text-[13px]"
           disabled={busy}
           title="Refuse it. The agent is told no."
-          onClick={() => onDecide(ApprovalStatus.Denied)}
+          onClick={() => onDecide({ decision: ApprovalStatus.Denied })}
         >
           Deny
         </Button>
-        <span className="ml-auto text-xs text-neutral-700">Approving lets the agent run this once.</span>
+        {remembers.includes(ApprovalRemember.Session) && (
+          <Button
+            variant="plain"
+            className="px-2.5 py-1.5 text-[13px]"
+            disabled={busy}
+            title={`Approve, and stop asking about ${what} in this Session`}
+            onClick={() => onDecide({ decision: ApprovalStatus.Approved, remember: ApprovalRemember.Session })}
+          >
+            Allow for this Session
+          </Button>
+        )}
+        {remembers.includes(ApprovalRemember.Always) && (
+          <Button
+            variant="plain"
+            className="px-2.5 py-1.5 text-[13px]"
+            disabled={busy}
+            title={`Approve, and stop asking about ${what} in every Session. Settings › Sessions lists what you allowed.`}
+            onClick={() => onDecide({ decision: ApprovalStatus.Approved, remember: ApprovalRemember.Always })}
+          >
+            Always allow
+          </Button>
+        )}
+        <Button
+          variant="plain"
+          className="ml-auto px-2.5 py-1.5 text-[13px]"
+          disabled={busy}
+          title="Refuse it and stop the agent's turn"
+          onClick={() => onDecide({ decision: ApprovalStatus.Denied, cancel: true })}
+        >
+          Stop turn
+        </Button>
       </div>
     </li>
   );
@@ -109,7 +151,7 @@ export function ApprovalPrompts({ sessionId }: { sessionId?: string }) {
           key={approval.id}
           approval={approval}
           busy={decide.isPending}
-          onDecide={(decision) => decide.mutate({ id: approval.id, decision })}
+          onDecide={(answer) => decide.mutate({ id: approval.id, ...answer })}
         />
       ))}
     </ul>

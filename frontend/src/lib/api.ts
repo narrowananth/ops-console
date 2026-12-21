@@ -1,5 +1,6 @@
 import { errorBodySchema } from '@ops-console/shared';
 import { z } from 'zod';
+import { randomId } from './random-id';
 import { sessionToken } from './session';
 
 /** The daemon answered with an error envelope; branch on `code`. */
@@ -46,6 +47,31 @@ export function apiSend<T extends z.ZodType>(
   signal?: AbortSignal,
 ): Promise<z.infer<T>> {
   return request(method, path, body, schema, undefined, signal);
+}
+
+/** How long a Session command waits before each resend after it got no answer. */
+const COMMAND_RETRY_MS = [500, 1500, 3000];
+
+/**
+ * A Session command that starts work (send, steer, edit, fan-out, approve, answer): it carries a Command id, and a
+ * request that got no answer is sent again with the same id, so the daemon runs it once and answers the resend with the
+ * first answer. Any answer from the daemon, a refusal included, is final.
+ */
+export async function apiCommand<T extends z.ZodType>(
+  path: string,
+  body: object | undefined,
+  schema: T,
+  commandId: string = randomId(),
+): Promise<z.infer<T>> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await request('POST', path, { ...body, command_id: commandId }, schema);
+    } catch (error) {
+      const wait = COMMAND_RETRY_MS[attempt];
+      if (!(error instanceof DaemonUnreachableError) || wait === undefined) throw error;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  }
 }
 
 /** POSTs a file as the raw request body. */

@@ -617,3 +617,17 @@ describe("a Codex account's own Program, Launch arguments and Custom endpoint", 
     expect(await on.codex.sent('account/login/start')).toHaveLength(0);
   });
 });
+
+describe('Codex fast mode', () => {
+  it("asks for Codex's fast service tier on a turn of a Session with fast mode on, and none without it", async () => {
+    const { daemon, codex } = await start();
+    await codex.script([[{ text: 'Quick.' }], [{ text: 'Usual.' }]]);
+    const id = daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full });
+    await api(daemon).patch(`/sessions/${id}`, { model_options: { fast: true } });
+    await converse(daemon, id, 'fast one');
+    await api(daemon).patch(`/sessions/${id}`, { model_options: { fast: false } });
+    await converse(daemon, id, 'usual one');
+    const turns = await codex.sent('turn/start');
+    expect(turns.map((one) => one.params?.serviceTier)).toEqual(['fast', undefined]);
+  });
+});

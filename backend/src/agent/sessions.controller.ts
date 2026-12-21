@@ -19,6 +19,7 @@ import {
   accountUsageQuerySchema,
   answerQuestionsSchema,
   type CheckpointDiff,
+  commandBodySchema,
   createSideChatSchema,
   type DeletedPrompt,
   deleteSessionQuerySchema,
@@ -63,6 +64,7 @@ import { RequiresScope } from '../remote/route-scope';
 import { maskFile } from '../secrets/masked-file';
 import { AccountUsage } from './account-usage';
 import { Attachments } from './attachments';
+import { CommandReceipts } from './command-receipts';
 import { OutputFiles } from './output-files';
 import { ResumeAtReset } from './resume-at-reset';
 import { RunAnalytics } from './run-analytics';
@@ -195,6 +197,7 @@ export class SessionsController {
     @Inject(SessionGroups) private readonly groups: SessionGroups,
     @Inject(SideChats) private readonly sideChats: SideChats,
     @Inject(SessionFanOut) private readonly fanOut: SessionFanOut,
+    @Inject(CommandReceipts) private readonly receipts: CommandReceipts,
   ) {}
 
   /** Each kind's spec makes its own Sessions; a body without a `kind` is a `repo` Session. */
@@ -263,8 +266,12 @@ export class SessionsController {
   @HttpCode(202)
   async edit(@Param() params: unknown, @Body() body: unknown): Promise<{ data: EditedMessage }> {
     const { id, message_id } = parseInput(editParams, params, 'params');
-    const { text, skill, restore_files } = parseInput(editMessageSchema, body, 'body');
-    return { data: await this.runtime.edit(id, message_id, text, skill, restore_files) };
+    const { text, skill, restore_files, command_id } = parseInput(editMessageSchema, body, 'body');
+    return {
+      data: await this.receipts.once(command_id, `edit ${id} ${message_id}`, () =>
+        this.runtime.edit(id, message_id, text, skill, restore_files),
+      ),
+    };
   }
 
   /**
@@ -346,17 +353,19 @@ export class SessionsController {
   /** Queue: adds the message at the end of the Session's queue; with no run going the oldest starts. */
   @Post(':id/queue')
   @HttpCode(200)
-  queue(@Param() params: unknown, @Body() body: unknown): { data: FollowUp } {
-    const { text } = parseInput(followUpBodySchema, body, 'body');
-    return { data: this.runtime.queue(parseInput(idParams, params, 'params').id, text) };
+  async queue(@Param() params: unknown, @Body() body: unknown): Promise<{ data: FollowUp }> {
+    const { id } = parseInput(idParams, params, 'params');
+    const { text, command_id } = parseInput(followUpBodySchema, body, 'body');
+    return { data: await this.receipts.once(command_id, `queue ${id}`, () => this.runtime.queue(id, text)) };
   }
 
   /** Steer: puts the message into the running turn, or queues it with why. */
   @Post(':id/steer')
   @HttpCode(200)
   async steer(@Param() params: unknown, @Body() body: unknown): Promise<{ data: FollowUp }> {
-    const { text } = parseInput(followUpBodySchema, body, 'body');
-    return { data: await this.runtime.steer(parseInput(idParams, params, 'params').id, text) };
+    const { id } = parseInput(idParams, params, 'params');
+    const { text, command_id } = parseInput(followUpBodySchema, body, 'body');
+    return { data: await this.receipts.once(command_id, `steer ${id}`, () => this.runtime.steer(id, text)) };
   }
 
   /** Resume on a held queue: the oldest Queued message starts. */
@@ -394,16 +403,23 @@ export class SessionsController {
   /** Send now on one Queued message: steered into the running turn, or started when no run goes. */
   @Post(':id/queue/:message_id/send')
   @HttpCode(200)
-  async sendQueued(@Param() params: unknown): Promise<{ data: FollowUp }> {
+  async sendQueued(@Param() params: unknown, @Body() body: unknown): Promise<{ data: FollowUp }> {
     const { id, message_id } = parseInput(editParams, params, 'params');
-    return { data: await this.runtime.sendQueuedNow(id, message_id) };
+    const { command_id } = parseInput(commandBodySchema, body ?? {}, 'body');
+    return {
+      data: await this.receipts.once(command_id, `send-queued ${id} ${message_id}`, () =>
+        this.runtime.sendQueuedNow(id, message_id),
+      ),
+    };
   }
 
   /** Starts a paused, stopped or failed run again; 409 `session_busy` while a run is going. */
   @Post(':id/resume')
   @HttpCode(202)
-  async resume(@Param() params: unknown): Promise<{ data: { message_id: string } }> {
-    return { data: await this.runtime.resumeRun(parseInput(idParams, params, 'params').id) };
+  async resume(@Param() params: unknown, @Body() body: unknown): Promise<{ data: { message_id: string } }> {
+    const { id } = parseInput(idParams, params, 'params');
+    const { command_id } = parseInput(commandBodySchema, body ?? {}, 'body');
+    return { data: await this.receipts.once(command_id, `resume ${id}`, () => this.runtime.resumeRun(id)) };
   }
 
   /** Resume on one interrupted subagent: a message that has the agent resume it by its id. */
@@ -423,9 +439,12 @@ export class SessionsController {
   /** The operator's answers to one Agent question, one per question. */
   @Post(':id/questions/:request_id')
   @HttpCode(204)
-  answerQuestion(@Param() params: unknown, @Body() body: unknown): void {
+  async answerQuestion(@Param() params: unknown, @Body() body: unknown): Promise<void> {
     const { id, request_id } = parseInput(questionParams, params, 'params');
-    this.runtime.answerQuestion(id, request_id, parseInput(answerQuestionsSchema, body, 'body').answers);
+    const { answers, command_id } = parseInput(answerQuestionsSchema, body, 'body');
+    await this.receipts.once(command_id, `answer ${id} ${request_id}`, () =>
+      this.runtime.answerQuestion(id, request_id, answers),
+    );
   }
 
   /** Dismisses one Agent question without an answer; the run carries on. */
@@ -564,11 +583,15 @@ export class SessionsController {
    */
   @Post(':id/plan/approve')
   @HttpCode(202)
-  approvePlan(@Param() params: unknown, @Body() body: unknown): { data: { message_id: string } } {
+  async approvePlan(@Param() params: unknown, @Body() body: unknown): Promise<{ data: { message_id: string } }> {
     const { id } = parseInput(idParams, params, 'params');
-    const { markdown } = parseInput(planBodySchema, body, 'body');
-    this.sessions.update(id, { interaction_mode: InteractionMode.Default });
-    return { data: this.runtime.send(id, `${PLAN_IMPLEMENTATION_PROMPT_PREFIX}${markdown}`) };
+    const { markdown, command_id } = parseInput(planBodySchema, body, 'body');
+    return {
+      data: await this.receipts.once(command_id, `plan-approve ${id}`, () => {
+        this.sessions.update(id, { interaction_mode: InteractionMode.Default });
+        return this.runtime.send(id, `${PLAN_IMPLEMENTATION_PROMPT_PREFIX}${markdown}`);
+      }),
+    };
   }
 
   /** Save on a plan card: the plan as a Markdown file in the Session's output folder. */
@@ -588,8 +611,10 @@ export class SessionsController {
     @Body() body: unknown,
   ): Promise<{ data: { message_id: string; side_chat_id?: string } }> {
     const { id } = parseInput(idParams, params, 'params');
-    const { text, skill } = parseInput(sendMessageSchema, body, 'body');
-    return { data: await this.runtime.sendOperator(id, text, skill) };
+    const { text, skill, command_id } = parseInput(sendMessageSchema, body, 'body');
+    return {
+      data: await this.receipts.once(command_id, `send ${id}`, () => this.runtime.sendOperator(id, text, skill)),
+    };
   }
 
   /**
@@ -600,8 +625,10 @@ export class SessionsController {
   @HttpCode(202)
   async fanOutSend(@Param() params: unknown, @Body() body: unknown): Promise<{ data: FanOutResult }> {
     const { id } = parseInput(idParams, params, 'params');
-    const { models, text, skill } = parseInput(fanOutSchema, body, 'body');
-    return { data: await this.fanOut.send(id, models, text, skill) };
+    const { models, text, skill, command_id } = parseInput(fanOutSchema, body, 'body');
+    return {
+      data: await this.receipts.once(command_id, `fan-out ${id}`, () => this.fanOut.send(id, models, text, skill)),
+    };
   }
 
   /**

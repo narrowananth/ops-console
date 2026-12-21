@@ -26,7 +26,9 @@ import {
   ApprovalStatus,
   CONNECTOR_SERVERS,
   ConnectorId,
+  DEFAULT_MODEL_OPTIONS,
   Effort,
+  effectiveOptions,
   HealthStatus,
   InteractionMode,
   type LogSource,
@@ -37,6 +39,8 @@ import {
   type SkillCopy,
   type Subagent,
   SubagentStatus,
+  ultrathinkInPrompt,
+  withUltrathink,
 } from '@ops-console/shared';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { type AccountRow, AccountsService, rateLimitInfoSchema } from '../../accounts/accounts.service';
@@ -54,6 +58,7 @@ import { SIGN_IN_CHECKS, type SignInChecks } from '../../mcp/sign-in-checks';
 import { lokiLogsConfig } from '../../monitor/log-source-config';
 import { TriggersService } from '../../triggers/triggers.service';
 import { AGENT_CONFIG, type AgentConfig } from '../agent-config';
+import { AgentRuntimeSettings } from '../agent-runtime-settings';
 import { Attachments } from '../attachments';
 import { ConnectionLookup } from '../connection-lookup';
 import { goalOf, goalRow, isGoalAcknowledgement, nextClaudeGoal } from '../goals';
@@ -80,7 +85,7 @@ import { saidIn } from '../run-failure';
 import { RunStepsLog } from '../run-steps';
 import { isOperatorChat, isTriggerRun, type Run, RunRegistry } from '../runs';
 import { SessionKinds } from '../session-kinds';
-import { extraRepoIds, type SessionRow, SessionsService } from '../sessions.service';
+import { extraRepoIds, modelOptionsOf, type SessionRow, SessionsService } from '../sessions.service';
 import { SETUP_INSTRUCTIONS } from '../setup-tools';
 import {
   bundledSkillDenials,
@@ -104,6 +109,7 @@ import {
   claudeAppHost,
   claudeSupportsMcpApps,
 } from './claude-mcp-apps';
+import { ClaudeModels } from './claude-models';
 import { ConsoleTools } from './console-tools';
 import { OperatorWaits } from './operator-waits';
 import { RunHost } from './run-host';
@@ -242,6 +248,8 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     @Inject(OperatorWaits) private readonly waits: OperatorWaits,
     @Inject(HandoffSettings) private readonly handoff: HandoffSettings,
     @Inject(McpApps) private readonly mcpApps: McpApps,
+    @Inject(ClaudeModels) private readonly claudeModels: ClaudeModels,
+    @Inject(AgentRuntimeSettings) private readonly runtimeSettings: AgentRuntimeSettings,
     @Optional() @Inject(SIGN_IN_CHECKS) private readonly signInChecks?: SignInChecks,
   ) {}
 
@@ -402,7 +410,8 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
   }
 
   attempt(run: Run, text: string, account: AccountRow): Promise<AttemptResult> {
-    return this.attemptAs(run, text, account, null);
+    const session = this.sessions.get(run.sessionId);
+    return this.attemptAs(run, withUltrathink(text, session.model, session.effort), account, null);
   }
 
   /**
@@ -711,6 +720,13 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     }
     // The account's Launch arguments as Claude Code flags; a bare word has no flag to go with and is left out.
     const launchFlags = parseCliArgs(account.launchArgs ?? '').flags;
+    // The Model options the Session's model takes (a harness agent's model takes none), and the 1M window as its id.
+    const chosen =
+      harness === null
+        ? effectiveOptions(modelOptionsOf(session), this.claudeModels.capabilities(session.model))
+        : DEFAULT_MODEL_OPTIONS;
+    const runModel = chosen.context_1m ? `${session.model}[1m]` : session.model;
+    const compactWindow = this.runtimeSettings.read().auto_compact_window;
     const options: Options = {
       cwd: run.workingDir,
       ...(account.program === null ? {} : { pathToClaudeCodeExecutable: account.program }),
@@ -728,8 +744,10 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
               .map((folder) => ({ type: 'local' as const, path: folder, skipMcpDiscovery: true })),
           }),
       ...(skillList === null ? {} : { skills: skillList }),
-      model: harness !== null && this.cliProxy.enabled() ? viaCliProxy(session.model) : session.model,
-      effort: SDK_EFFORT[session.effort],
+      model: harness !== null && this.cliProxy.enabled() ? viaCliProxy(runModel) : runModel,
+      // Ultrathink goes in the prompt as a keyword on the models that take it there, with no effort beside it.
+      ...(ultrathinkInPrompt(session.model, session.effort) ? {} : { effort: SDK_EFFORT[session.effort] }),
+      ...(chosen.thinking ? {} : { thinking: { type: 'disabled' as const } }),
       // Plan mode reads and proposes; Claude Code asks the permission callback for every write, in any Access mode.
       ...(run.interactionMode === InteractionMode.Plan
         ? { permissionMode: 'plan' as const }
@@ -758,6 +776,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
                 }),
         ...(await this.githubEnv()),
         CLAUDE_CODE_MCP_STARTUP_WAIT_MS: scope.none ? '0' : MCP_STARTUP_WAIT_MS,
+        ...(compactWindow === null ? {} : { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(compactWindow) }),
         ...(run.resumeTurn ? { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: '1' } : {}),
       },
       includePartialMessages: true,
@@ -779,7 +798,13 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
           this.localTools.text(isOperatorChat(run)),
         ),
       },
-      settings: { deniedMcpServers: deniedServers.map((name) => ({ serverName: name })) },
+      settings: {
+        deniedMcpServers: deniedServers.map((name) => ({ serverName: name })),
+        ...(chosen.fast ? { fastMode: true } : {}),
+        ...(chosen.thinking ? {} : { alwaysThinkingEnabled: false }),
+        ...(chosen.ultracode ? { ultracode: true } : {}),
+        ...(compactWindow === null ? {} : { autoCompactWindow: compactWindow }),
+      },
       hooks: {
         PreToolUse: [{ hooks: [this.beforeTool(run)] }],
         PostToolUse: [{ hooks: [this.afterTool(run)] }],
