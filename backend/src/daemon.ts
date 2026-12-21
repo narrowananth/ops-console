@@ -14,6 +14,7 @@ import { AppModule } from './app.module';
 import { DaemonAddress } from './common/daemon-address';
 import { lockDataDir, writeRuntimeFile } from './common/data-dir';
 import { DaemonLogger, type WriteLog } from './common/logger';
+import { bundledClaudeBin } from './claude-cli/bundled-claude';
 import { watchLoopLag } from './common/loop-lag';
 import { StartupRecovery } from './common/recovery';
 import { Session } from './common/session';
@@ -133,7 +134,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         keychain,
         keychainWait,
         keychainHandover,
-        claudeBin: options.claudeBin ?? 'claude',
+        // The Claude Code the Agent SDK ships, so signing in needs no Claude Code of the operator's own.
+        claudeBin: options.claudeBin ?? bundledClaudeBin() ?? 'claude',
         tailscale: options.tailscale ?? loginPathTailscale(),
         lan: options.lan ?? null,
         diagnostics: {

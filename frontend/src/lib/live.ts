@@ -112,6 +112,9 @@ export function useLiveEvents(): void {
       }
       if (event.event === 'update.changed' || event.event === 'settings.updated') refetch(queryKeys.updates);
       if (event.event === 'agent_clis.changed' || event.event === 'settings.updated') refetch(queryKeys.agentClis);
+      if (event.event === 'account.removed' && event.data.reason) {
+        client.setQueryData(queryKeys.signInFailure(event.data.account_id), event.data.reason);
+      }
       if (
         event.event === 'account.updated' ||
         event.event === 'account.switched' ||

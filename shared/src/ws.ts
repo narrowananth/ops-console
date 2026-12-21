@@ -125,7 +125,14 @@ export const wsEventSchema = z.discriminatedUnion('event', [
       usage_seen_at: z.string().nullable(),
     }),
   ),
-  event('account.removed', z.object({ account_id: z.string() })),
+  event(
+    'account.removed',
+    z.object({
+      account_id: z.string(),
+      /** Why a new account's sign-in failed, when that removed it: what the operator sees in its sign-in dialog. */
+      reason: z.string().nullable().optional(),
+    }),
+  ),
   event(
     'health.changed',
     z.object({
