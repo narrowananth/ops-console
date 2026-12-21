@@ -57,7 +57,7 @@ export function apiUpload<T extends z.ZodType>(path: string, file: Blob, schema:
 export async function apiBlob(path: string): Promise<Blob> {
   let response: Response;
   try {
-    response = await fetch(`/api${path}`, { headers: { Authorization: `Bearer ${sessionToken() ?? ''}` } });
+    response = await fetch(`/api${path}`, { headers: authorization() });
   } catch {
     throw new DaemonUnreachableError('no answer from the daemon');
   }
@@ -65,6 +65,12 @@ export async function apiBlob(path: string): Promise<Blob> {
   const error = errorBodySchema.safeParse(await response.json().catch(() => undefined));
   if (!error.success) throw new DaemonUnreachableError(`HTTP ${response.status} without an error body`);
   throw new ApiError(response.status, error.data.error.code, error.data.error.message);
+}
+
+/** The credential header; none at all without one, as pairing on the Remote port needs. */
+function authorization(): Record<string, string> {
+  const token = sessionToken();
+  return token === null ? {} : { Authorization: `Bearer ${token}` };
 }
 
 async function request<T extends z.ZodType>(
@@ -81,7 +87,7 @@ async function request<T extends z.ZodType>(
       method,
       signal,
       headers: {
-        Authorization: `Bearer ${sessionToken() ?? ''}`,
+        ...authorization(),
         ...(file !== undefined
           ? { 'Content-Type': 'application/octet-stream' }
           : json === undefined

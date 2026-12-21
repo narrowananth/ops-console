@@ -7,6 +7,7 @@ import {
   ActionKind,
   ActionOutcome,
   ErrorCode,
+  machineFromHost,
   type PairedDevice,
   RemoteAccessMode,
   type RemoteAccess as RemoteAccessView,
@@ -71,7 +72,7 @@ export class RemoteAccess {
     return this.stored.mode;
   }
 
-  /** The console's machine, as other devices name it. */
+  /** The console's machine as a Loopback client names it. A Paired device names it by the address it reached. */
   machine(): string {
     return hostname().replace(/\.local$/, '');
   }
@@ -99,14 +100,15 @@ export class RemoteAccess {
     await this.close();
   }
 
-  view(device: PairedDevice | null): RemoteAccessView {
+  /** What a client reads; a Paired device gets no device count, and the machine named by the `host` it reached. */
+  view(device: PairedDevice | null, host: string | null = null): RemoteAccessView {
     return {
       mode: this.stored.mode,
       port: this.port(),
       addresses: this.addresses(),
       error: this.error,
       active_devices: device === null ? this.devices.countActive() : null,
-      machine: this.machine(),
+      machine: device === null || host === null ? this.machine() : machineFromHost(host),
       device,
     };
   }

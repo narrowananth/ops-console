@@ -7,7 +7,9 @@ import { type Daemon, startDaemon } from '../src/daemon';
 import type { KeychainHandoverTracker } from '../src/keychain/handover-state';
 import type { Keychain } from '../src/keychain/keychain';
 import type { KeychainWaitTracker } from '../src/keychain/keychain-wait';
+import type { Tailscale } from '../src/remote/tailscale';
 import { FakeKeychain } from './fakes/keychain';
+import { FakeTailscale } from './fakes/tailscale';
 
 const WINDOWS = process.platform === 'win32';
 
@@ -79,6 +81,8 @@ export async function startTestDaemon(
     keychain?: Keychain;
     keychainWait?: KeychainWaitTracker;
     keychainHandover?: KeychainHandoverTracker;
+    /** Stands in for the `tailscale` CLI: a tailnet that is up, by default. */
+    tailscale?: Tailscale;
   } = {},
 ): Promise<TestDaemon> {
   const log = options.log ?? [];
@@ -92,6 +96,7 @@ export async function startTestDaemon(
     modules: options.modules ?? [],
     claudeBin: options.claudeBin ?? FAKE_CLAUDE,
     keychain: options.keychain ?? new FakeKeychain(),
+    tailscale: options.tailscale ?? new FakeTailscale(),
     ...(options.keychainWait ? { keychainWait: options.keychainWait } : {}),
     ...(options.keychainHandover ? { keychainHandover: options.keychainHandover } : {}),
   });

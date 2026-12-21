@@ -22,7 +22,7 @@ import { AGENT_DRIVERS_SUPPORTED, AGENT_EFFORTS, modelsOf } from '../agent/drive
 import { CodexModels } from '../agent/drivers/codex-models';
 import { HarnessModels } from '../agent/drivers/harness-models';
 import { parseInput } from '../common/errors';
-import { RequiresScope } from '../remote/route-scope';
+import { RequiresScope, TakesSecret } from '../remote/route-scope';
 import { AccountSettingsStore } from './account-settings';
 import { AccountsService } from './accounts.service';
 import { CliProxyService } from './cliproxy.service';
@@ -120,6 +120,7 @@ export class AccountsController {
 
   /** Creates or replaces one Environment variable of the account; a secret's value goes to the Keychain. */
   @Put(':id/variables/:name')
+  @TakesSecret(['secret'])
   @HttpCode(200)
   async putVariable(@Param() params: unknown, @Body() body: unknown): Promise<{ data: ClaudeAccount }> {
     const { id, name } = parseInput(variableParams, params, 'params');
@@ -180,6 +181,7 @@ export class AccountsController {
   }
 
   @Post(':id/logins')
+  @TakesSecret(['api_key', 'client_secret'])
   @HttpCode(200)
   async login(@Param() params: unknown, @Body() body: unknown): Promise<{ data: ClaudeAccount }> {
     const { via, api_key, client_secret } = parseInput(startLoginSchema, body ?? {}, 'body');

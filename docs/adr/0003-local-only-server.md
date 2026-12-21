@@ -1,26 +1,61 @@
-# Local-only server
+# Loopback by default, remote access by pairing
 
-The backend listens on `127.0.0.1` only and every API request and WebSocket carries a session token
-issued at startup. The terminal is a real shell on the operator's machine, and the agent holds
-connections to production data, so reaching the server is the same as reaching the machine. Sharing
-the console with a team means a separate deployment with real sign-in, not opening this port.
+The daemon listens on `127.0.0.1`, and every API request and socket there carries the session token issued at startup.
+The terminal is a real shell on the operator's machine, and the agent holds connections to production data, so reaching
+the server is the same as reaching the machine.
 
-The Claude account hub's CLIProxy address must be a loopback address too, since every prompt and file the agent
-reads goes there. The Console relay listens on `127.0.0.1` as well, on a port of its own, and answers only a key made for
-a run that is still going, since it sends each request to Anthropic signed in as one of the operator's Claude accounts
-([ADR 0005](0005-claude-code-is-the-integration-layer.md)).
+Other machines reach it only after the operator turns Remote access on from this machine. The daemon then opens a
+second listener, the Remote port: on every interface for `lan`, or on loopback behind `tailscale serve` for `tailscale`.
+The Remote port never accepts the session token. Trust follows the listener a request reached, never its address or a
+header, since Tailscale Serve's proxy connects from loopback. Each other machine pairs once with a one-time code a
+Loopback client made. The code is valid 10 minutes and turns into a Device token, which the daemon keeps as a hash. The
+token is limited to the Scopes picked, expires after 30 days unused, and Revoke ends it at once. Sockets open with
+30-second one-use Socket tickets, so the Device token never rides in a handshake. Only a Loopback client changes Remote
+access, makes codes and revokes other devices. A client never falls back to loopback.
+
+Sharing the console with a team still means a separate deployment with real sign-in. Remote access serves one operator's
+own devices.
+
+The Claude account hub's CLIProxy address must be a loopback address, since every prompt and file the agent reads goes
+there. The Console relay listens on `127.0.0.1` on a port of its own, and answers only a key made for a run that is still
+going, since it sends each request to Anthropic signed in as one of the operator's Claude accounts
+([ADR 0005](0005-claude-code-is-the-integration-layer.md)). Neither is reachable through the Remote port, and neither
+are the routes the Hosted bridge and the Console tools bridge call.
 
 ## Consequences
 
-No tunnel, no `0.0.0.0`, no CORS beyond the frontend's own origin. A review flags any change that
-widens this.
+With Remote access `off`, nothing changes from a local-only server: no second listener, no tunnel, no `0.0.0.0`, no
+CORS beyond the frontend's own origin. A review flags any change that widens what the Remote port accepts, or that lets
+the daemon's own port listen beyond loopback. Every route names the Scope a Paired device needs, or Loopback only; a
+test fails on a route that names neither.
+
+Scopes narrow the routes a Paired device calls, not the agent: a device that may start Sessions can have the agent run
+any command as the operator. On `lan` the Device token crosses the network unencrypted, so a Masked field typed on a
+Paired device is refused there; Tailscale is the recommended route.
 
 The token sits in `runtime.json`, mode 600, which the operator's own processes read. An agent run's commands and file
-tools run as the operator and can read it too, then call the console's API as the operator; nothing asks first
-([ADR 0006](0006-agent-runs-are-not-sandboxed.md)).
-The CLI reaches the daemon the same way. `ops-console admin` and `uninstall` call the API on `127.0.0.1` with the token
-from `runtime.json`, and on Windows so do `stop` and `update`: `POST /api/daemon/stop` has the daemon stop itself, which
-needs no UAC prompt when it runs elevated ([ADR 0015](0015-administrator-access-by-default.md)). The route sits behind the token like every other, so a run that
-reads the token can stop the daemon too.
+tools run as the operator and can read it too, then call the console's API as the operator, turning Remote access on or
+making a Pairing code included; nothing asks first ([ADR 0006](0006-agent-runs-are-not-sandboxed.md)). Each such change
+writes an Action Log row and alerts every local browser.
+The CLI reaches the daemon the same way. `ops-console admin`, `remote`, `pair`, `devices` and `uninstall` call the API on
+`127.0.0.1` with the token from `runtime.json`, and on Windows so do `stop` and `update`: `POST /api/daemon/stop` has
+the daemon stop itself, which needs no UAC prompt when it runs elevated
+([ADR 0015](0015-administrator-access-by-default.md)). The route sits behind the token like every other and is Loopback
+only, so a run that reads the token can stop the daemon too, and a Paired device can't.
 A run's relay key reaches its environment, so its commands can read it; the key reaches only the relay and dies with the
 run.
+
+## Considered Options
+
+- **Local only, no remote access**: the previous design. The backend listened on `127.0.0.1` only, with no tunnel and
+  no `0.0.0.0`, and sharing meant a separate deployment. It lost because the operator runs the daemon on one machine and
+  wants to follow and answer runs from their other devices. Pairing, Scopes and an opt-in setting keep the default as
+  closed as before.
+- **One listener on every interface**: Tailscale Serve's proxy connects from loopback, so trust by address breaks.
+- **Trust by `X-Forwarded-For` or Tailscale's identity headers**: any local process can send those headers.
+- **The session token for remote clients**: it changes at every start, grants everything and lives in a file other
+  machines can't read.
+- **A relay of the console's own**: an account service and a hosted tunnel to run. Tailscale gives an HTTPS route
+  without one.
+- **Self-signed HTTPS on the LAN**: every browser warns until a certificate authority is installed.
+- **Pairing from any device with a management Scope**, as t3code allows: only someone at the machine hands out access.

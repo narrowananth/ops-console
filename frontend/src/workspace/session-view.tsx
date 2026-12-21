@@ -3,6 +3,7 @@ import {
   type Message,
   type OutputFile,
   PrState,
+  Scope,
   SessionKind,
   SessionState,
   type SkillRef,
@@ -45,6 +46,7 @@ import {
   warmSession,
 } from '../lib/queries';
 import { useStored } from '../lib/remember';
+import { useScopes } from '../lib/remote-queries';
 import { Followed, lastJob } from '../triggers/job-steps';
 import { BranchSwitcher } from './branch-switcher';
 import { CommitDialog } from './commit-dialog';
@@ -114,6 +116,8 @@ export function SessionView({ id, onGone }: { id: string; onGone: () => void }) 
   const hasBrowser = session?.kind === SessionKind.Repo || session?.kind === SessionKind.Anonymous;
   const [browserOpen, setBrowserOpen] = useStored('workspace.session-browser-open', z.boolean(), false);
   const [terminalsOpen, setTerminalsOpen] = useStored('workspace.session-terminals-open', z.boolean(), false);
+  // A Paired device sees only what its Scopes allow; the daemon refuses the rest anyway.
+  const scopes = useScopes();
   const [sessionOpen, setSessionOpen] = useStored('workspace.session-panel-open', z.boolean(), true);
   const browserPanel = usePanelWidth(BROWSER_PANEL, body);
   const sessionPanelWidth = usePanelWidth(SESSION_PANEL, body);
@@ -447,16 +451,18 @@ export function SessionView({ id, onGone }: { id: string; onGone: () => void }) 
               <SubagentApprovals session={session} />
               <SubagentWait subagents={session.subagents} stopping={stop.isPending} onStop={() => stop.mutate()} />
               {messages.isPending && <SyncingMessages />}
-              <SessionComposer
-                session={session}
-                repos={repos.data?.data ?? []}
-                messages={messages.data ?? NO_MESSAGES}
-                commands={commands}
-                reverted={reverted}
-                takesPicks={!editOpen}
-                onSent={() => setReverted(null)}
-                onRevertedClose={() => setReverted(null)}
-              />
+              {scopes.holds(Scope.Sessions) && (
+                <SessionComposer
+                  session={session}
+                  repos={repos.data?.data ?? []}
+                  messages={messages.data ?? NO_MESSAGES}
+                  commands={commands}
+                  reverted={reverted}
+                  takesPicks={!editOpen}
+                  onSent={() => setReverted(null)}
+                  onRevertedClose={() => setReverted(null)}
+                />
+              )}
             </div>
             {rightPanel !== null && (
               <>
@@ -566,7 +572,7 @@ export function SessionView({ id, onGone }: { id: string; onGone: () => void }) 
               </>
             )}
           </div>
-          {hasBrowser && terminalsOpen && (
+          {hasBrowser && terminalsOpen && scopes.holds(Scope.Terminal) && (
             <Suspense fallback={<Empty>Loading the terminals…</Empty>}>
               <TerminalsDock key={id} sessionId={id} folders={runFolders} onClose={() => setTerminalsOpen(false)} />
             </Suspense>

@@ -817,3 +817,44 @@ _Avoid_: saved state, preferences
 How large this browser draws the console, as the browser's own zoom would: Small (80%), Medium (90%, the default) or Large
 (100%). Set under Display on Accounts & Privacy, and kept by the browser.
 _Avoid_: zoom, font size
+
+**Remote access**:
+The setting that lets machines other than the console's own reach it: `off` (the default, loopback only), `lan` (the
+Remote port on every interface, plain HTTP) or `tailscale` (the Remote port behind Tailscale Serve, HTTPS on the
+operator's tailnet). Only a Loopback client sets it.
+_Avoid_: remote mode, sharing
+
+**Remote port**:
+The second listener Remote access opens, by default the daemon's port plus one. It never accepts the session token:
+every request there needs a Device token or a Socket ticket, except the built UI, the Pair page and pairing itself.
+
+**Loopback client**:
+A browser or the CLI on the console's own machine, signed in with the session token from the runtime file. It holds
+every Scope and alone changes Remote access, makes Pairing codes and revokes other devices.
+_Avoid_: local client, admin
+
+**Paired device**:
+A browser on another machine that swapped a Pairing code for a Device token. It has a name, Scopes and a route (`lan` or
+`tailscale`). It expires after 30 days unused, and Revoke ends it at once.
+_Avoid_: remote client, guest
+
+**Pairing code**:
+The one-time credential a Loopback client makes for one Paired device: a link with a secret in its fragment, a QR of
+the link and a 10-character code to type. Valid 10 minutes, once.
+_Avoid_: invite, pairing token
+
+**Device token**:
+The long-lived credential of a Paired device, sent as `Authorization: Bearer` to the address it paired with and nowhere
+else. The daemon keeps only its SHA-256.
+
+**Scope**:
+What a Paired device may do: `read` (always held), `sessions`, `connections`, `terminal` and `settings`. Every route and
+socket names the Scope it needs, or Loopback only. Scopes limit the routes a device calls, not what the agent does in a
+run it starts.
+_Avoid_: permission, role
+
+**Socket ticket**:
+A 30-second, one-use credential a Paired device swaps its Device token for, to open one socket.
+
+**Session token**:
+The per-start credential in the runtime file. Accepted only on the daemon's own port, never on the Remote port.

@@ -201,6 +201,8 @@ export const queryKeys = {
   skillPacks: ['skill-packs'] as const,
   skillMenu: ['skill-menu'] as const,
   updates: ['updates'] as const,
+  remoteAccess: ['remote-access'] as const,
+  pairedDevices: ['paired-devices'] as const,
 };
 
 /** `poll`: asks every second and a half, while the console restarts on a new version. */

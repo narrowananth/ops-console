@@ -2,7 +2,7 @@ import { WS_PROTOCOL } from '@ops-console/shared';
 import '@xterm/xterm/css/xterm.css';
 import { type MutableRefObject, useEffect, useRef } from 'react';
 import { DISPLAY_ZOOM, useUi } from '../../app/ui-store';
-import { sessionToken } from '../../lib/session';
+import { sessionToken, socketCredential } from '../../lib/session';
 
 const TERMINAL_BG = '#0f0e0e';
 
@@ -54,27 +54,32 @@ export function XtermView({
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the socket belongs to the path; `socketRef` is a ref
   useEffect(() => {
-    const token = sessionToken();
     const node = host.current;
-    if (!node || token === null) return;
+    if (!node || sessionToken() === null) return;
     let disposed = false;
     let dispose = () => {};
+    let socket: WebSocket | null = null;
     const url = `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}${path}`;
-    const ws = new WebSocket(url, [WS_PROTOCOL, token]);
-    if (socketRef) socketRef.current = ws;
     // Output that arrives before xterm has loaded waits here.
     const early: string[] = [];
     let write = (data: string): void => void early.push(data);
-    ws.addEventListener('message', (event) => {
-      const message: unknown = JSON.parse(String(event.data));
-      const output = outputOf(message);
-      if (output !== null) write(output);
-      else latest.current?.(message);
-    });
 
     void (async () => {
-      const [{ Terminal }, { FitAddon }] = await Promise.all([import('@xterm/xterm'), import('@xterm/addon-fit')]);
-      if (disposed) return;
+      const [credential, { Terminal }, { FitAddon }] = await Promise.all([
+        socketCredential(),
+        import('@xterm/xterm'),
+        import('@xterm/addon-fit'),
+      ]);
+      if (disposed || credential === null) return;
+      const ws = new WebSocket(url, [WS_PROTOCOL, credential]);
+      socket = ws;
+      if (socketRef) socketRef.current = ws;
+      ws.addEventListener('message', (event) => {
+        const message: unknown = JSON.parse(String(event.data));
+        const output = outputOf(message);
+        if (output !== null) write(output);
+        else latest.current?.(message);
+      });
       const terminal = new Terminal({
         convertEol: true,
         fontSize: FONT_SIZE * zoomNow.current,
@@ -142,7 +147,7 @@ export function XtermView({
     return () => {
       disposed = true;
       dispose();
-      ws.close();
+      socket?.close();
       if (socketRef) socketRef.current = null;
     };
   }, [path, interactive]);

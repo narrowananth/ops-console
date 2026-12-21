@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { lstat, readdir, readFile, rm } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import path from 'node:path';
+import type { Runtime } from '@ops-console/shared';
 import { z } from 'zod';
 import { adminCall, hasTerminal, mechanismName, readPassword, readStdin, STATE_LINES, stateOf } from './admin';
 import { runningDaemon } from './daemon';
@@ -10,6 +11,7 @@ import { followLog } from './follow-log';
 import { launchd } from './launchd';
 import { BIN_LINK, DATA_DIR, INSTALL_DIR, LOG_DIR, LOG_FILE, PLATFORM, VERSION_ROOT } from './paths';
 import { powershellEnv } from './powershell';
+import { devices, pair, remote } from './remote';
 import type { ServiceManager } from './service';
 import { systemd } from './systemd';
 import { taskScheduler } from './task-scheduler';
@@ -41,6 +43,14 @@ const USAGE = `Usage: ops-console <command>
               and open ask for it in a terminal while it is waiting. On Windows, admin on and a start
               that finds it waiting ask UAC once. admin off keeps it off across updates.
               admin status exits 0 when on, 3 when off, 4 while waiting or not working.
+  remote [off|lan|tailscale] [--port <n>]
+              Show Remote access, or set it: off (this machine only), lan (this network, plain HTTP)
+              or tailscale (your tailnet, HTTPS through Tailscale Serve).
+  pair [--scope <scope>]… [--name <label>]
+              Make a Pairing code for another device: a QR code, a link and a code to type, valid 10
+              minutes, once. read is always on; add sessions, connections, terminal or settings.
+  devices [revoke <id>]
+              List Paired devices, or revoke one at once.
   --version   Print the installed version`;
 
 async function start(): Promise<number> {
@@ -394,6 +404,18 @@ async function adminStatus(): Promise<number> {
   return state === 'on' ? 0 : state === 'off' ? 3 : 4;
 }
 
+/** Runs a Remote access command against the running daemon, as a Loopback client. */
+function withDaemon(run: (runtime: Runtime, args: string[]) => Promise<number>): () => Promise<number> {
+  return async () => {
+    const running = await runningDaemon(BUSY_MS);
+    if (!running) {
+      console.error('The daemon is not running. Run `ops-console start`.');
+      return 1;
+    }
+    return run(running, process.argv.slice(3));
+  };
+}
+
 function version(): number {
   const file = path.join(VERSION_ROOT, 'VERSION');
   console.log(existsSync(file) ? readFileSync(file, 'utf8').trim() : 'dev');
@@ -409,6 +431,9 @@ const commands: Record<string, () => Promise<number> | number> = {
   update,
   uninstall,
   admin,
+  remote: withDaemon(remote),
+  pair: withDaemon(pair),
+  devices: withDaemon(devices),
   '--version': version,
 };
 

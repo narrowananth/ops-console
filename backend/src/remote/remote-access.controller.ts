@@ -39,7 +39,8 @@ export class RemoteAccessController {
   @RequiresScope(Scope.Read)
   view(@Req() request: Request): { data: RemoteAccessView } {
     const id = deviceId(request);
-    return { data: this.remote.view(id === null ? null : this.devices.get(id, id)) };
+    if (id === null) return { data: this.remote.view(null) };
+    return { data: this.remote.view(this.devices.get(id, id), request.headers.host ?? null) };
   }
 
   @Put('remote-access')

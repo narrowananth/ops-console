@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post } f
 import {
   createTextGeneratorSchema,
   listTextGeneratorModelsSchema,
+  Scope,
   type TextGeneration,
   type TextGenerator,
   type TextGeneratorModels,
@@ -9,11 +10,13 @@ import {
 } from '@ops-console/shared';
 import { z } from 'zod';
 import { parseInput } from '../common/errors';
+import { RequiresScope, TakesSecret } from '../remote/route-scope';
 import { TextGenerationService } from './text-generation.service';
 
 const generatorParams = z.object({ id: z.string().min(1) });
 
 /** Text generators. The choice and the writing style go through `PATCH /settings` key `text_generation`. */
+@RequiresScope(Scope.Settings)
 @Controller('text-generation')
 export class TextGenerationController {
   constructor(@Inject(TextGenerationService) private readonly textGeneration: TextGenerationService) {}
@@ -24,11 +27,13 @@ export class TextGenerationController {
   }
 
   @Post('generators')
+  @TakesSecret(['api_key'])
   async create(@Body() body: unknown): Promise<{ data: TextGenerator }> {
     return { data: await this.textGeneration.create(parseInput(createTextGeneratorSchema, body, 'body')) };
   }
 
   @Patch('generators/:id')
+  @TakesSecret(['api_key'])
   async update(@Param() params: unknown, @Body() body: unknown): Promise<{ data: TextGenerator }> {
     const { id } = parseInput(generatorParams, params, 'params');
     return { data: await this.textGeneration.update(id, parseInput(updateTextGeneratorSchema, body, 'body')) };
@@ -43,6 +48,7 @@ export class TextGenerationController {
 
   /** The models a generator serves; with `test`, a tiny request proves the key, endpoint and model. */
   @Post('models')
+  @TakesSecret(['api_key'])
   @HttpCode(200)
   async models(@Body() body: unknown): Promise<{ data: TextGeneratorModels }> {
     return { data: await this.textGeneration.listModels(parseInput(listTextGeneratorModelsSchema, body, 'body')) };
