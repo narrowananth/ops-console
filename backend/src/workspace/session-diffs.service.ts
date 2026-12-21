@@ -1,0 +1,163 @@
+import { realpath } from 'node:fs/promises';
+import path from 'node:path';
+import { Inject, Injectable } from '@nestjs/common';
+import {
+  type DiffCommits,
+  type DiffRefs,
+  DiffSource,
+  ErrorCode,
+  type FolderTarget,
+  type SessionDiff,
+  type SessionDiffQuery,
+  SessionKind,
+} from '@ops-console/shared';
+import { and, eq, isNull } from 'drizzle-orm';
+import { SessionKinds } from '../agent/session-kinds';
+import { extraRepoIds, type SessionRow, SessionsService } from '../agent/sessions.service';
+import { TurnCheckpoints } from '../agent/turn-checkpoints';
+import { ApiError } from '../common/errors';
+import { repos } from '../db/schema';
+import { STORE, type Store } from '../db/store';
+import { diffOf, GIT, Git, GitFailed } from '../repos/git';
+import { FOLDER_OPENER, type FolderOpener } from './folder-opener';
+
+/** The folder a diff reads, the default branch Changes falls back to, and the branch it names on a detached HEAD. */
+type Target = { dir: string; fallback: string; branch: string | null };
+
+/**
+ * The Diff panel's reads (T3 Code's review sources): Changes, Uncommitted and Commits of the Session's folder or of an
+ * Opened Repo, Turn changes from its Turn checkpoints, and a changed file opened in the editor.
+ */
+@Injectable()
+export class SessionDiffs {
+  constructor(
+    @Inject(STORE) private readonly store: Store,
+    @Inject(GIT) private readonly git: Git,
+    @Inject(SessionsService) private readonly sessions: SessionsService,
+    @Inject(SessionKinds) private readonly kinds: SessionKinds,
+    @Inject(TurnCheckpoints) private readonly checkpoints: TurnCheckpoints,
+    @Inject(FOLDER_OPENER) private readonly opener: FolderOpener,
+  ) {}
+
+  /** The changes `query` names. A Repo Session before its worktree exists has none. */
+  async diff(sessionId: string, query: SessionDiffQuery): Promise<SessionDiff> {
+    const session = this.sessions.get(sessionId);
+    const ignoreWhitespace = query.ignore_whitespace === 'true';
+    if (query.source === DiffSource.Turn) {
+      if (query.turn === undefined) throw new ApiError(400, ErrorCode.ValidationFailed, 'turn: name the turn');
+      return this.checkpoints.turnDiff(sessionId, query.turn, ignoreWhitespace);
+    }
+    const target = await this.target(session, query.repo_id);
+    if (target === null) {
+      return diffOf([], { branch: session.branch, base: null, source: query.source });
+    }
+    return this.read(async () => {
+      switch (query.source) {
+        case DiffSource.Uncommitted:
+          return this.git.uncommitted(target.dir, { ignoreWhitespace });
+        case DiffSource.Commit:
+          if (query.commit === undefined)
+            throw new ApiError(400, ErrorCode.ValidationFailed, 'commit: name the commit');
+          return this.git.commitDiff(target.dir, query.commit, { ignoreWhitespace });
+        default:
+          return this.git.changes(target.dir, target.fallback, target.branch, {
+            base: query.base ?? null,
+            ignoreWhitespace,
+          });
+      }
+    });
+  }
+
+  /** The branch's own commits since it forked from `base`, newest first, for the Commits source. */
+  async commits(sessionId: string, repoId: string | undefined, base: string | undefined): Promise<DiffCommits> {
+    const target = await this.target(this.sessions.get(sessionId), repoId);
+    if (target === null) return { base: null, commits: [], truncated: false };
+    return this.read(() => this.git.branchCommits(target.dir, target.fallback, base ?? null));
+  }
+
+  /** What Changes can compare with: the branches, local and on origin, and the one it picks itself. */
+  async refs(sessionId: string, repoId: string | undefined): Promise<DiffRefs> {
+    const target = await this.target(this.sessions.get(sessionId), repoId);
+    if (target === null) return { automatic: null, head: null, choices: [] };
+    return this.read(() => this.git.baseRefs(target.dir, target.fallback));
+  }
+
+  /**
+   * Opens the Session's folder, or an Opened Repo's, in the editor or the file manager; with `file`, a path inside it,
+   * that file. A path that leaves the folder is refused: the daemon opens only folders it chose itself (ADR 0003).
+   */
+  async open(sessionId: string, target: FolderTarget, file?: string, repoId?: string): Promise<void> {
+    const session = this.sessions.get(sessionId);
+    const where = await this.target(session, repoId, false);
+    if (where === null) throw new ApiError(409, ErrorCode.InvalidState, 'The Session has no folder yet');
+    let inside: string | undefined;
+    if (file !== undefined) {
+      inside = path.resolve(where.dir, file);
+      const relative = path.relative(where.dir, inside);
+      if (relative.startsWith('..') || path.isAbsolute(relative)) {
+        throw new ApiError(400, ErrorCode.ValidationFailed, 'path: a file inside the folder');
+      }
+    }
+    await this.opener(where.dir, target, inside).catch(() => {
+      throw new ApiError(502, ErrorCode.UpstreamFailed, 'Could not open the folder on this machine');
+    });
+  }
+
+  /**
+   * The folder a read targets: an Opened Repo's when `repoId` names one of the Session's, else the Session's own. Null
+   * when a git read has nothing to read: the Session's folder is no git repository yet. `needsGit` false only needs the
+   * folder to exist.
+   */
+  private async target(session: SessionRow, repoId: string | undefined, needsGit = true): Promise<Target | null> {
+    if (repoId !== undefined && repoId !== session.repoId) {
+      if (!extraRepoIds(session).includes(repoId)) {
+        throw new ApiError(404, ErrorCode.NotFound, 'no such Repo opened to this Session');
+      }
+      const repo = this.repo(repoId);
+      return { dir: repo.path, fallback: repo.defaultBranch, branch: null };
+    }
+    const kind = this.kinds.get(session.kind);
+    if (!kind || (session.kind !== SessionKind.Repo && session.kind !== SessionKind.Anonymous)) {
+      throw new ApiError(409, ErrorCode.InvalidState, `a ${session.kind} Session has no diff`);
+    }
+    const dir = kind.workingDir(session);
+    // Only a repository whose top is the folder itself: a folder that sits inside another repository is not its own.
+    const [top, real] = await Promise.all([
+      this.git.topFolder(dir).then((found) => (found === null ? null : realpath(found).catch(() => null))),
+      realpath(dir).catch(() => null),
+    ]);
+    if (real === null && session.kind === SessionKind.Repo) return null;
+    if (top === null || top !== real) {
+      if (!needsGit && real !== null) return { dir, fallback: 'main', branch: null };
+      if (session.kind === SessionKind.Repo) return null;
+      throw new ApiError(409, ErrorCode.InvalidState, 'This Session’s folder is not a git repository');
+    }
+    const fallback = session.repoId !== null ? this.repo(session.repoId).defaultBranch : 'main';
+    return { dir, fallback, branch: session.branch };
+  }
+
+  /** A git refusal, as a ref that is not there, is the caller's 400; anything else 502. */
+  private async read<T>(work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      if (!(error instanceof GitFailed)) throw error;
+      const missing = /^no (ref|commit) /.test(error.message);
+      throw new ApiError(
+        missing ? 400 : 502,
+        missing ? ErrorCode.ValidationFailed : ErrorCode.UpstreamFailed,
+        error.message || 'git failed',
+      );
+    }
+  }
+
+  private repo(repoId: string): { path: string; defaultBranch: string } {
+    const row = this.store.db
+      .select({ path: repos.path, defaultBranch: repos.defaultBranch })
+      .from(repos)
+      .where(and(eq(repos.id, repoId), isNull(repos.removedAt)))
+      .get();
+    if (!row) throw new ApiError(404, ErrorCode.NotFound, 'no such Repo');
+    return row;
+  }
+}

@@ -101,6 +101,41 @@ describe('turn checkpoints in git', () => {
     expect(status(dir).split('\n').filter(Boolean).sort()).toEqual([' M a.txt', '?? .gitignore', '?? untracked.txt']);
   });
 
+  it('counts a turn’s own paths only: not what a pull brought in, but its own commits and edits', async () => {
+    const origin = path.join(await tempDir('ops-console-checkpoints-'), 'origin.git');
+    sh(path.dirname(origin), 'init', '-q', '--bare', '-b', 'main', origin);
+    const dir = await makeRepo();
+    sh(dir, 'remote', 'add', 'origin', origin);
+    sh(dir, 'push', '-q', '-u', 'origin', 'main');
+    const other = path.join(path.dirname(origin), 'other');
+    sh(path.dirname(origin), 'clone', '-q', origin, other);
+    await writeFile(path.join(other, 'theirs.txt'), 'theirs\n');
+    sh(other, 'add', '.');
+    sh(other, 'commit', '-q', '-m', 'theirs');
+    sh(other, 'push', '-q');
+
+    const zero = await git.capture(dir, checkpointRef('s1', 0));
+    // HEAD stays put: every changed path is the turn's.
+    await writeFile(path.join(dir, 'b.txt'), 'b\n');
+    expect(await git.authoredPaths(dir, zero, await git.capture(dir, checkpointRef('s1', 1)))).toBeNull();
+
+    const one = await git.capture(dir, checkpointRef('s1', 1));
+    sh(dir, 'pull', '-q', '--ff-only');
+    await writeFile(path.join(dir, 'mine.txt'), 'mine\n');
+    sh(dir, 'add', 'mine.txt');
+    sh(dir, 'commit', '-q', '-m', 'mine');
+    await writeFile(path.join(dir, 'a.txt'), 'edited\n');
+    const two = await git.capture(dir, checkpointRef('s1', 2));
+
+    const authored = await git.authoredPaths(dir, one, two);
+    expect([...(authored ?? [])].sort()).toEqual(['a.txt', 'b.txt', 'mine.txt']);
+    expect((await git.changes(dir, one, two)).map((file) => file.path).sort()).toEqual([
+      'a.txt',
+      'mine.txt',
+      'theirs.txt',
+    ]);
+  });
+
   it('copies and deletes a Session’s refs', async () => {
     const dir = await makeRepo();
     await git.capture(dir, checkpointRef('s1', 0));

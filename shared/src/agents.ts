@@ -1048,6 +1048,16 @@ export const sessionCheckpointSchema = z.object({
 });
 export type SessionCheckpoint = z.infer<typeof sessionCheckpointSchema>;
 
+/**
+ * `GET /sessions/:id/checkpoints`: the checkpoints oldest first, and why Revert files too is refused in this Session
+ * whatever the checkpoint (another Session works in its folder), null when it is not.
+ */
+export const sessionCheckpointsSchema = z.object({
+  data: z.array(sessionCheckpointSchema),
+  meta: z.object({ files_restore_refused: z.string().nullable() }),
+});
+export type SessionCheckpoints = z.infer<typeof sessionCheckpointsSchema>;
+
 /** One turn's patch, from checkpoint `ordinal - 1` to `ordinal`, cut at 1 MB. */
 export const checkpointDiffSchema = z.object({ ordinal: z.number().int(), patch: z.string(), truncated: z.boolean() });
 export type CheckpointDiff = z.infer<typeof checkpointDiffSchema>;

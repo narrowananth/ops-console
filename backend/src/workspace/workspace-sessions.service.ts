@@ -14,7 +14,6 @@ import {
   type PrAction,
   PrActionState,
   type Session,
-  type SessionDiff,
   SessionKind,
   SessionState,
 } from '@ops-console/shared';
@@ -395,21 +394,6 @@ export class WorkspaceSessionsService {
   /** The folder and branch the push reads: the Session's worktree and the branch checked out in it. */
   async pushTarget(sessionId: string): Promise<{ dir: string; branch: string }> {
     return this.worktreeOrThrow(sessionId);
-  }
-
-  /**
-   * What the Session's own worktree changes against where it forked from the default branch. Nothing before the
-   * Session has a worktree. Other Sessions' branches are in their own worktrees, so none of their changes show here.
-   */
-  async diff(sessionId: string): Promise<SessionDiff> {
-    const session = this.sessions.get(sessionId);
-    if (session.kind !== SessionKind.Repo || session.repoId === null) {
-      throw new ApiError(409, ErrorCode.InvalidState, 'Only a repo Session has a diff');
-    }
-    const repo = this.repo(session.repoId);
-    const dir = this.worktreeDir(sessionId);
-    if (!(await isWorktree(dir))) return { branch: session.branch, base: null, files: [], additions: 0, deletions: 0 };
-    return this.git.changes(dir, repo.defaultBranch, session.branch);
   }
 
   /**

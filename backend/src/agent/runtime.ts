@@ -1137,8 +1137,8 @@ export class AgentRuntime implements OnModuleDestroy {
     const onCodex = this.agentOfSession(session) === Agent.Codex;
     const onClaudeCode = storeOf(this.agentOfSession(session)) === 'claude';
     const cursorDriver = this.drivers.of(Agent.Cursor);
-    const cursor =
-      session.cursorSessionId !== null && cursorDriver.messages ? await cursorDriver.messages(session, running) : [];
+    // Cursor's turns are the console's own rows: a rewind drops the Cursor session but keeps the turns before it.
+    const cursor = cursorDriver.messages ? await cursorDriver.messages(session, running) : [];
     const codexDriver = this.drivers.of(Agent.Codex);
     const codex =
       session.codexThreadId !== null && codexDriver.messages

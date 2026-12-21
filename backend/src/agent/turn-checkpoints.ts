@@ -6,9 +6,12 @@ import {
   ActionKind,
   ActionOutcome,
   type CheckpointDiff,
+  DiffSource,
   ErrorCode,
   type RewoundMessage,
   type SessionCheckpoint,
+  type SessionCheckpoints,
+  type SessionDiff,
 } from '@ops-console/shared';
 import { and, asc, eq, gte, inArray } from 'drizzle-orm';
 import { ActionLogService } from '../action-log/action-log.service';
@@ -16,7 +19,7 @@ import { ApiError } from '../common/errors';
 import { repos, sessionCheckpoints, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { type ChangedFile, CheckpointGit, checkpointPrefix, checkpointRef } from '../repos/checkpoint-git';
-import { GitFailed } from '../repos/git';
+import { diffOf, GitFailed, parseDiff } from '../repos/git';
 import { SessionKinds } from './session-kinds';
 import { extraRepoIds, type SessionRow, SessionsService } from './sessions.service';
 
@@ -87,9 +90,13 @@ export class TurnCheckpoints {
     this.saving.set(session.id, work);
   }
 
-  list(sessionId: string): SessionCheckpoint[] {
-    this.sessions.get(sessionId);
-    return this.rows(sessionId).map(toCheckpoint);
+  async list(sessionId: string): Promise<SessionCheckpoints> {
+    const session = this.sessions.get(sessionId);
+    const isolated = this.kinds.get(session.kind) ? await this.isolated(session) : true;
+    return {
+      data: this.rows(sessionId).map(toCheckpoint),
+      meta: { files_restore_refused: isolated ? null : SHARED_FOLDER_MESSAGE },
+    };
   }
 
   async diff(sessionId: string, ordinal: number): Promise<CheckpointDiff> {
@@ -299,8 +306,7 @@ export class TurnCheckpoints {
    */
   private async turnFiles(dir: string, from: string, to: string): Promise<ChangedFile[]> {
     const changed = await this.git.changes(dir, from, to);
-    const since = await this.git.takenAt(dir, from);
-    const authored = since === null ? null : await this.git.authoredPaths(dir, from, to, since).catch(() => null);
+    const authored = await this.git.authoredPaths(dir, from, to).catch(() => null);
     return authored === null ? changed : changed.filter((file) => authored.has(file.path));
   }
 
