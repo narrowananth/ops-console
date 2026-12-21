@@ -338,6 +338,13 @@ function clearNotificationBadge(): void {
 }
 
 const secure = { contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true } as const;
+
+/**
+ * The window icon a run from source gives Windows and Linux, whose taskbars otherwise show Electron's. A packaged app
+ * carries its own (builder-config.ts), and on macOS the bundle `scripts/electron-runtime.mjs` makes does.
+ */
+const SOURCE_ICON =
+  !app.isPackaged && process.platform !== 'darwin' ? { icon: path.join(__dirname, '..', 'resources', 'icon.png') } : {};
 const MAIN_MIN = { width: 960, height: 640 };
 
 function createMain(): BrowserWindow {
@@ -348,6 +355,7 @@ function createMain(): BrowserWindow {
     minHeight: MAIN_MIN.height,
     title: 'Ops Console',
     show: false,
+    ...SOURCE_ICON,
     // The page draws the title bar: it drags the window and leaves room for the window's own buttons.
     ...windowFrame(process.platform, nativeTheme.shouldUseDarkColors ? 'dark' : 'light'),
     webPreferences: {
