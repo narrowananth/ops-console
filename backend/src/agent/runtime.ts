@@ -16,6 +16,7 @@ import {
   type QuestionAnswers,
   type QuestionRequest,
   type QueuedMessage,
+  type RegeneratedTitle,
   type RewoundMessage,
   RunOutcome,
   RunPurpose,
@@ -26,6 +27,7 @@ import {
   type SkillRef,
   type Subagent,
   SubagentStatus,
+  splitAttachments,
 } from '@ops-console/shared';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { type AccountRow, AccountsService } from '../accounts/accounts.service';
@@ -35,10 +37,11 @@ import { ApprovalsService } from '../action-log/approvals.service';
 import { ApiError } from '../common/errors';
 import { StartupRecovery } from '../common/recovery';
 import { StartupQueue } from '../common/startup-queue';
-import { messageSkills, nowIso, sessions } from '../db/schema';
+import { messageSkills, nowIso, repos, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { KeychainTimeout } from '../keychain/keychain';
-import { TextGenerationService } from '../text-generation/text-generation.service';
+import type { TitleMessage } from '../text-generation/prompts';
+import { TextGenerationService, type TitleRepo } from '../text-generation/text-generation.service';
 import { TriggersService } from '../triggers/triggers.service';
 import { AGENT_CONFIG, type AgentConfig } from './agent-config';
 import {
@@ -1655,11 +1658,56 @@ export class AgentRuntime implements OnModuleDestroy {
   }
 
   /**
+   * Regenerate title: the text generator reads the Session's whole conversation and its title, and keeps or replaces
+   * it. A rename by the operator while it wrote wins; so does a title the generator gave back unchanged.
+   */
+  async regenerateTitle(sessionId: string): Promise<RegeneratedTitle> {
+    const session = this.sessions.get(sessionId);
+    if (session.archivedAt !== null) {
+      throw new ApiError(409, ErrorCode.InvalidState, 'This Session is archived. Unarchive it first.');
+    }
+    const messages = (await this.messages(sessionId)).flatMap((message): TitleMessage[] => {
+      if (message.status === 'streaming') return [];
+      const text = message.parts.flatMap((part) => (part.kind === 'text' ? [part.text] : [])).join('\n');
+      if (message.role !== 'user') return [{ role: 'assistant', text }];
+      const { text: typed, attachments } = splitAttachments(text);
+      const names = attachments.map((file) => file.name).join(', ');
+      return [{ role: 'user', text: [typed, ...(names ? [`[Attachments: ${names}]`] : [])].join('\n') }];
+    });
+    const written = await this.textGeneration.regenerateTitle({
+      messages,
+      previousTitle: session.title,
+      repo: this.titleRepo(session.repoId),
+    });
+    const now = this.sessions.get(sessionId);
+    const title = written === null ? null : shortTitle(written);
+    if (
+      title === null ||
+      title === NEW_SESSION_TITLE ||
+      title === session.title.trim() ||
+      now.title !== session.title
+    ) {
+      return { outcome: 'unchanged', title: now.title };
+    }
+    this.sessions.write(sessionId, { title });
+    return { outcome: 'renamed', title };
+  }
+
+  /** The Repo a Session's title is written for: its own text generation settings, and its name to leave out. */
+  private titleRepo(repoId: string | null): TitleRepo {
+    if (repoId === null) return { repoId: null };
+    const repo = this.store.db.select({ name: repos.name }).from(repos).where(eq(repos.id, repoId)).get();
+    return { repoId, repoName: repo?.name };
+  }
+
+  /**
    * A new Session's title from the chosen text generator, written unless the operator renamed the Session meanwhile.
    * True once it named the Session; false with Default chosen or when the generator failed.
    */
   private async titleFromGenerator(sessionId: string, text: string, autoTitle: string): Promise<boolean> {
-    const title = await this.textGeneration.sessionTitle(text).catch(() => null);
+    const title = await this.textGeneration
+      .sessionTitle(splitAttachments(text).text, this.titleRepo(this.sessions.get(sessionId).repoId))
+      .catch(() => null);
     if (title === null) return false;
     const session = (() => {
       try {

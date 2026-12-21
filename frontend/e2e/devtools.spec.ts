@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
+import { fakeSession } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -25,34 +26,14 @@ const CONNECTIONS = [
   connection('c3', 'redis-local', 'redis', 'none'),
 ];
 
-const SESSION = {
-  id: 's1',
+const SESSION = fakeSession({
   kind: 'devtools',
   title: 'find shop acme',
-  model: 'claude-opus-5-5',
-  effort: 'medium',
-  access_mode: 'auto',
-  agent: 'claude',
-  supports: { edit: true, warm: true },
-  account_id: null,
   repo_id: null,
   branch: null,
-  pr_number: null,
-  pr_action: null,
-  extra_repo_ids: [],
-  pull_request: null,
-  pull_requests: [],
-  alert_id: null,
-  state: 'idle',
-  last_message_preview: null,
-  last_error: null,
   created_at: NOW,
   last_active_at: NOW,
-  queued_message: null,
-  spawned_by: null,
-  spawned: [],
-  subagents: [],
-};
+});
 
 const MESSAGES = [
   { id: 'm1', role: 'user', status: 'done', parts: [{ kind: 'text', text: 'find shop acme' }], created_at: NOW },

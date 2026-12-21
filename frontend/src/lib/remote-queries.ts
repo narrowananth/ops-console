@@ -1,24 +1,38 @@
 import {
   type CreatePairingCode,
+  ErrorCode,
+  type PairedDevice,
+  PairedDeviceState,
+  type PatchRemoteAccess,
   type PutRemoteAccess,
   pairedDeviceSchema,
   pairingCodeSchema,
   pairingSchema,
+  type RemoteAccess,
   remoteAccessSchema,
   Scope,
 } from '@ops-console/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
-import { apiGet, apiSend } from './api';
+import { ApiError, apiGet, apiSend } from './api';
 import { queryKeys } from './queries';
 import { forgetDevice, keepDevice, remoteOrigin, sessionToken } from './session';
 
-/** Remote access as this client sees it: the mode, the addresses, and on a Paired device the device itself. */
+/** How often a device waiting for approval asks whether it got in: it has no socket until then. */
+const WAITING_POLL_MS = 2000;
+
+/**
+ * Remote access as this client sees it: the mode, the addresses, and on a Paired device the device itself. A device
+ * waiting for approval reads it every 2 s to learn when it got in.
+ */
 export function useRemoteAccess() {
   return useQuery({
     queryKey: queryKeys.remoteAccess,
     queryFn: () => apiGet('/remote-access', z.object({ data: remoteAccessSchema })).then((body) => body.data),
     enabled: sessionToken() !== null,
+    refetchInterval: (query) =>
+      query.state.data?.device?.state === PairedDeviceState.Pending ? WAITING_POLL_MS : false,
+    retry: (count, error) => !(error instanceof ApiError && error.code === ErrorCode.Unauthorized) && count < 3,
   });
 }
 
@@ -37,6 +51,18 @@ export function useSetRemoteAccess() {
   return useMutation({
     mutationFn: (input: PutRemoteAccess) =>
       apiSend('PUT', '/remote-access', input, z.object({ data: remoteAccessSchema })).then((body) => body.data),
+    onSuccess: (access: RemoteAccess) => client.setQueryData(queryKeys.remoteAccess, access),
+    onSettled: () => void client.invalidateQueries({ queryKey: queryKeys.remoteAccess }),
+  });
+}
+
+/** Require approval for new devices, on or off. */
+export function useSetRequireApproval() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: PatchRemoteAccess) =>
+      apiSend('PATCH', '/remote-access', input, z.object({ data: remoteAccessSchema })).then((body) => body.data),
+    onSuccess: (access: RemoteAccess) => client.setQueryData(queryKeys.remoteAccess, access),
     onSettled: () => void client.invalidateQueries({ queryKey: queryKeys.remoteAccess }),
   });
 }
@@ -49,14 +75,21 @@ export function useMakePairingCode() {
   });
 }
 
-/** Renames, revokes or removes a Paired device. */
+export type PairedDeviceAction =
+  | { kind: 'rename'; id: string; name: string }
+  | { kind: 'approve'; id: string }
+  | { kind: 'end'; id: string };
+
+/** Renames, approves, denies, revokes or removes a Paired device. Denying a waiting one is ending it. */
 export function usePairedDeviceAction() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (action: { kind: 'rename'; id: string; name: string } | { kind: 'end'; id: string }) =>
+    mutationFn: (action: PairedDeviceAction) =>
       action.kind === 'rename'
         ? apiSend('PATCH', `/paired-devices/${action.id}`, { name: action.name }, z.unknown())
-        : apiSend('DELETE', `/paired-devices/${action.id}`, undefined, z.unknown()),
+        : action.kind === 'approve'
+          ? apiSend('POST', `/paired-devices/${action.id}/approve`, undefined, z.unknown())
+          : apiSend('DELETE', `/paired-devices/${action.id}`, undefined, z.unknown()),
     onSettled: () => {
       void client.invalidateQueries({ queryKey: queryKeys.pairedDevices });
       void client.invalidateQueries({ queryKey: queryKeys.remoteAccess });
@@ -64,7 +97,10 @@ export function usePairedDeviceAction() {
   });
 }
 
-/** Forget this console: a Paired device revokes its own Device token, then shows the Pair page. */
+/**
+ * Forget this console, or Cancel while waiting for approval: a Paired device ends its own Device token, then shows the
+ * Pair page.
+ */
 export function useForgetThisConsole() {
   return useMutation({
     mutationFn: (id: string) => apiSend('DELETE', `/paired-devices/${id}`, undefined, z.unknown()),
@@ -75,10 +111,14 @@ export function useForgetThisConsole() {
   });
 }
 
-/** Swaps a Pairing code for a Device token, kept in this browser. Needs no credential. */
-export async function pair(code: string, name: string): Promise<void> {
+/**
+ * Swaps a Pairing code for a Device token, kept in this browser. Needs no credential. The device it answers is
+ * `pending` when the console requires approval for new devices.
+ */
+export async function pair(code: string, name: string): Promise<PairedDevice> {
   const body = await apiSend('POST', '/pairings', { code, name }, z.object({ data: pairingSchema }));
   keepDevice(body.data.token);
+  return body.data.device;
 }
 
 const EVERY_SCOPE = Object.values(Scope);

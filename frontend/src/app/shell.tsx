@@ -6,6 +6,7 @@ import { useCommand, useKeybindingDispatch } from '../keybindings/commands';
 import { cycleFocusArea, useRememberAreaFocus } from '../keybindings/focus-areas';
 import { useLiveEvents } from '../lib/live';
 import { useCreateAnonymousSession, usePrefetchPullRequests } from '../lib/queries';
+import { DeviceRequests, usePairingAlerts } from '../remote/device-approval';
 import { OldAccountsAddress, OldAgentRunsAddress } from '../settings/old-addresses';
 import { sessionPath } from '../workspace/links';
 import { RecentSessionSwitcher } from '../workspace/recent-sessions';
@@ -57,6 +58,7 @@ export function Shell() {
   useKeepAddress();
   useRunAlerts();
   useHealthAlerts();
+  usePairingAlerts();
   useKeybindingDispatch();
   useRememberAreaFocus();
   useOpenRequests();
@@ -83,6 +85,7 @@ export function Shell() {
       <Sidebar />
       <UpdateNotice />
       <RecentSessionSwitcher />
+      <DeviceRequests />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <KeychainWaitBanner />
         <AdminAccessBanner />

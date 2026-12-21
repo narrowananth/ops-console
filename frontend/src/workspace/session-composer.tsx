@@ -336,7 +336,7 @@ export function SessionComposer({
       <ApprovalPrompts sessionId={id} />
       <SecretRequestCards sessionId={id} />
       <ConnectionTrouble messages={messages} />
-      {question && <QuestionPanel key={question.request_id} sessionId={id} request={question} />}
+      {question && <QuestionPanel key={question.request_id} sessionId={id} request={question} setPrompt={setText} />}
       {session.state === SessionState.Failed && session.last_error && (
         <div
           role="alert"

@@ -345,7 +345,9 @@ export class WorkspaceSessionsService {
     let target = branch;
     if (input.new_branch) {
       const fragment =
-        written?.branch ?? (typed ? await this.textGeneration.branchName(typed) : null) ?? slugOf(message);
+        written?.branch ??
+        (typed ? await this.textGeneration.branchName(typed, session.repoId) : null) ??
+        slugOf(message);
       target = await this.newBranchName(dir, fragment);
       await this.logged(sessionId, dir, `git checkout -b ${target}`, () => this.git.checkout(dir, target, true));
     }
@@ -359,7 +361,7 @@ export class WorkspaceSessionsService {
 
   /** The chosen text generator's message for the worktree's changes, staged first; null with Default or on failure. */
   private async generatedCommit(session: SessionRow, dir: string, branch: string, includeBranch: boolean) {
-    if (!this.textGeneration.active()) return null;
+    if (!this.textGeneration.active(session.repoId)) return null;
     const staged = await this.git.stagedChanges(dir).catch(() => null);
     if (staged === null) return null;
     return this.textGeneration.commitMessage(

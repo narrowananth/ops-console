@@ -108,7 +108,7 @@ type Seen = { title: string; health: RunHealth; running: boolean };
  * An alert about one Session, Connection, Connector or MCP server; a click opens `path`, that thing's page. The page is
  * also the tag, so a newer alert about the same thing takes the older one's place.
  */
-const show = (navigate: NavigateFunction, path: string, title: string, body: string) => {
+export const show = (navigate: NavigateFunction, path: string, title: string, body: string) => {
   try {
     notify(title, { body, tag: path, renotify: true }, () => navigate(path));
   } catch {

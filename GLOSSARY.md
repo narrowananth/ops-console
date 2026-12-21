@@ -38,6 +38,34 @@ Claude Code's sign in through its own CLI, and Cursor's through `cursor-agent lo
 others through the console's own sign-ins, ported from CLIProxy, in this browser or by a link, and their tokens stay in
 the Keychain. One account is active at a time across the agents with a driver; new Sessions start on its agent, and Auto-switch and Smart usage move the active account across those agents. A running Session moves to another of its agent's accounts on a limit, and to another agent once its agent has none with room; a Session also moves when the operator picks another agent's model (`docs/specs/cross-agent-sessions.md`).
 
+**Account settings**:
+What one Agent account runs with beyond its sign-in: its Display name and Accent colour, Custom endpoint, Program,
+Launch arguments, Check timeout, Custom models and Environment. Empty settings keep the agent's defaults. t3code calls
+an account with these a provider instance.
+_Avoid_: instance, provider instance, profile
+
+**Display name**:
+The name an Agent account shows by, in place of its email; the email stays beside it.
+
+**Accent colour**:
+An Agent account's `#RRGGBB` colour: its badge of initials and its colour on Usage.
+
+**Launch arguments**:
+Arguments added to an agent's CLI at every run of one account, split as a shell splits them. Flags the console sets
+itself for that agent are refused.
+
+**Custom endpoint**:
+An API an Agent account's runs reach in place of the agent's own service, always through the Console relay, which adds
+the endpoint's key from the Keychain. An account with one counts as signed in by it.
+_Avoid_: base URL override, proxy
+
+**Custom model**:
+A model id the operator added to an Agent account. It shows in the picker under its agent, and a Session on it runs only
+on accounts that list it.
+
+**Check timeout**:
+How long the console waits on one account's usage read, sign-in status check and model list.
+
 **ChatGPT account**:
 An Agent account for Codex, signed in by the console's own sign-in in this browser or with a device code. Its tokens stay
 in the Keychain; a Codex run hands them to the Codex app-server in memory.
@@ -447,6 +475,18 @@ _Avoid_: text model, writer model
 **Writing style**:
 How a text generator words commit messages and pull requests: Repository conventions (the Repo's recent commit
 subjects, pull request titles and `AGENTS.md`), Conventional commits, or Custom instructions.
+
+**Session title instructions**:
+The operator's own rules for the Session titles a text generator writes, such as a language or a length. Set for every
+Repo, or as one Repo's own; they win over the built-in title rules.
+
+**Repo text generation settings**:
+A Repo's own override of the text generator, the Source control generator, the Writing style and the instructions. A
+field left on Inherit follows the console's; Reset all puts every field back.
+_Avoid_: project override
+
+**Regenerate title**:
+Writing a Session's title again with its text generator, from the whole conversation and the current title.
 
 **Session pull requests**:
 The pull requests the console opened for a Session, kept as a list that the Session panel shows. It does not hold a pull request that only the conversation names, or one someone else opened.
@@ -954,6 +994,19 @@ _Avoid_: local client, admin
 A browser on another machine that swapped a Pairing code for a Device token. It has a name, Scopes and a route (`lan` or
 `tailscale`). It expires after 30 days unused, and Revoke ends it at once.
 _Avoid_: remote client, guest
+
+**Require approval for new devices**:
+The Remote access setting, off by default, under which a device that pairs waits as a Pending device until someone at
+the console's machine approves it.
+
+**Pending device**:
+A Paired device waiting for approval. It may only read whether it got in, or cancel. Approve lets it in; Deny, Cancel
+or 10 minutes without approval remove it, and it must pair again.
+_Avoid_: unapproved device, guest
+
+**Verification code**:
+The 8-character code (`K7QF-M2XP`) made from a Device token that both the Pending device and the console's machine
+show. The operator approves only when the two match. `ops-console devices approve` takes it in place of the id.
 
 **Pairing code**:
 The one-time credential a Loopback client makes for one Paired device: a link with a secret in its fragment, a QR of

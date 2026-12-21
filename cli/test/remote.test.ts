@@ -16,21 +16,41 @@ const DEVICE = {
   created_at: '2026-12-21T10:00:00.000Z',
   last_seen_at: '2026-12-21T10:05:00.000Z',
   last_address: '192.0.2.10',
+  verification_code: 'AB12-CD34',
+  approval_expires_at: null,
+  approved_at: '2026-12-21T10:00:00.000Z',
   current: false,
 };
+
+/** Waiting for approval: its wait ends nine minutes from now. */
+const WAITING = () => ({
+  ...DEVICE,
+  id: 'dev_two',
+  name: 'Phone · Safari',
+  state: 'pending',
+  verification_code: 'K7QF-M2XP',
+  approval_expires_at: new Date(Date.now() + 9 * 60_000).toISOString(),
+  approved_at: null,
+});
+
+/** A second device waiting that shows the same code as `WAITING`, so a code alone is ambiguous. */
+const TWIN = () => ({ ...WAITING(), id: 'dev_three', name: 'Tablet · Chrome' });
 
 type Call = { method: string; url: string; body: unknown };
 
 /** A daemon with the Remote access routes as the spec gives them, recording each call. */
-async function fakeDaemon() {
+async function fakeDaemon(listed: () => unknown[] = () => [DEVICE, WAITING()]) {
   const calls: Call[] = [];
   let mode = 'off';
+  let requireApproval = false;
   const view = () => ({
     mode,
     port: 4546,
     addresses: mode === 'off' ? [] : ['http://192.0.2.1:4546'],
     error: null,
     active_devices: 1,
+    pending_devices: 1,
+    require_approval: requireApproval,
     machine: 'devbox',
     device: null,
   });
@@ -72,8 +92,15 @@ async function fakeDaemon() {
           },
         });
       }
-      if (key === 'GET /api/paired-devices') return send(200, { data: [DEVICE] });
-      if (key === 'DELETE /api/paired-devices/dev_one') return send(204);
+      if (key === 'PATCH /api/remote-access') {
+        requireApproval = (body as { require_approval: boolean }).require_approval;
+        return send(200, { data: view() });
+      }
+      if (key === 'GET /api/paired-devices') return send(200, { data: listed() });
+      if (key === 'DELETE /api/paired-devices/dev_one' || key === 'DELETE /api/paired-devices/dev_two')
+        return send(204);
+      if (key === 'POST /api/paired-devices/dev_two/approve')
+        return send(200, { data: { ...WAITING(), state: 'active' } });
       send(404, { error: { code: 'not_found', message: 'no' } });
     });
   });
@@ -96,8 +123,8 @@ const daemons: { close(): Promise<unknown> }[] = [];
 afterEach(async () => {
   for (const daemon of daemons.splice(0)) await daemon.close();
 });
-async function started() {
-  const daemon = await fakeDaemon();
+async function started(listed?: () => unknown[]) {
+  const daemon = await fakeDaemon(listed);
   daemons.push(daemon);
   return daemon;
 }
@@ -152,12 +179,52 @@ describe('ops-console remote, pair and devices', () => {
     const daemon = await started();
     const list = await cli(daemon.dataDir, ['devices']);
     expect(list.code).toBe(0);
-    expect(list.stdout).toContain('dev_one  active  lan');
+    expect(list.stdout).toContain('dev_one  AB12-CD34  active  lan');
     expect(list.stdout).toContain('Laptop · Firefox');
+    expect(list.stdout).toMatch(/dev_two {2}K7QF-M2XP {2}pending \((9:00|8:5\d) left\)/);
 
     const revoke = await cli(daemon.dataDir, ['devices', 'revoke', 'dev_one']);
     expect(revoke.code).toBe(0);
     expect(daemon.calls.at(-1)).toMatchObject({ method: 'DELETE', url: '/api/paired-devices/dev_one' });
+  });
+
+  it('shows the approval rule and the devices waiting, and turns approval on', async () => {
+    const daemon = await started();
+    const shown = await cli(daemon.dataDir, ['remote']);
+    expect(shown.stdout).toContain('1 active, 1 waiting for approval');
+    expect(shown.stdout).toContain('approval   off');
+
+    const on = await cli(daemon.dataDir, ['remote', 'approval', 'on']);
+    expect(on.code).toBe(0);
+    expect(on.stdout).toContain('approval   required for new devices');
+    expect(daemon.calls.at(-1)).toMatchObject({ method: 'PATCH', body: { require_approval: true } });
+    expect((await cli(daemon.dataDir, ['remote', 'approval', 'maybe'])).code).toBe(2);
+  });
+
+  it('approves or denies the waiting device that shows a code, typed in any case and without the dash', async () => {
+    const daemon = await started();
+    const approved = await cli(daemon.dataDir, ['devices', 'approve', 'k7qfm2xp']);
+    expect(approved.code).toBe(0);
+    expect(approved.stdout).toContain('Approved Phone · Safari (K7QF-M2XP)');
+    expect(daemon.calls.at(-1)).toMatchObject({ method: 'POST', url: '/api/paired-devices/dev_two/approve' });
+
+    const denied = await cli(daemon.dataDir, ['devices', 'deny', 'K7QF-M2XP']);
+    expect(denied.code).toBe(0);
+    expect(daemon.calls.at(-1)).toMatchObject({ method: 'DELETE', url: '/api/paired-devices/dev_two' });
+
+    // An active device's code is not one to approve.
+    const active = await cli(daemon.dataDir, ['devices', 'approve', 'AB12-CD34']);
+    expect(active.code).toBe(1);
+    expect(active.stderr).toContain('No device waiting for approval shows AB12-CD34.');
+    expect(daemon.calls.at(-1)).toMatchObject({ method: 'GET' });
+  });
+
+  it('approves neither of two waiting devices that show the same code', async () => {
+    const daemon = await started(() => [WAITING(), TWIN()]);
+    const result = await cli(daemon.dataDir, ['devices', 'approve', 'K7QF-M2XP']);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('More than one device shows K7QF-M2XP');
+    expect(daemon.calls.at(-1)).toMatchObject({ method: 'GET' });
   });
 
   it('draws a square QR code with a quiet zone', () => {

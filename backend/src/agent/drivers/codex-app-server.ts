@@ -39,9 +39,18 @@ export { RpcError as CodexRpcError, type ServerRequestHandler } from './stdio-rp
 
 /** A `codex app-server` process: Codex's JSON-RPC, whose messages carry no `jsonrpc` field. */
 export class CodexAppServer extends StdioRpc {
-  /** Starts `codex app-server` with `CODEX_HOME` at `home` and each `-c key=value` in `config`. */
-  static start(launch: CodexCommand, home: string, config: string[], env: Record<string, string> = {}): CodexAppServer {
-    const args = [...launch.args, ...config.flatMap((entry) => ['-c', entry]), 'app-server'];
+  /**
+   * Starts `codex app-server` with `CODEX_HOME` at `home`, each `-c key=value` in `config`, and `after` (an
+   * account's Launch arguments) after `app-server`.
+   */
+  static start(
+    launch: CodexCommand,
+    home: string,
+    config: string[],
+    env: Record<string, string> = {},
+    after: string[] = [],
+  ): CodexAppServer {
+    const args = [...launch.args, ...config.flatMap((entry) => ['-c', entry]), 'app-server', ...after];
     return StdioRpc.spawn(launch.command, args, { ...env, CODEX_HOME: home }, 'the Codex app-server', false);
   }
 }

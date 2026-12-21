@@ -39,6 +39,18 @@ Pairing
 16. Pairing writes a Paired device: its name, Scopes, the route it paired through (`lan` or `tailscale`), when, its address and browser. Every Loopback client gets a Desktop alert "<name> paired with Remote access" (under the existing run alert switch), and the tab's list gains the row at once.
 17. Pairing codes live in daemon memory. A restart voids every code not yet used. A code made on the tab is shown once and never listed again.
 
+Approval for new devices (t3code's Require approval for new devices)
+
+17a. Require approval for new devices is off by default. A Loopback client turns it on or off with the switch on the Remote access tab or `ops-console remote approval on|off` (`PATCH /remote-access`). Devices already in stay in, and devices waiting keep waiting, whichever way it changes.
+17b. With it on, a device that pairs is a Pending device. Pairing still answers its Device token, but its device is `pending` with a Verification code (8 characters, `K7QF-M2XP`, made from the token's hash) and the time its wait ends. The device shows "Waiting for approval on <machine>", the code, the time left and Cancel. It asks every 2 seconds whether it got in.
+17c. A Pending device may call only `GET /remote-access`, `GET /health` and `DELETE /paired-devices/<its id>` (Cancel). Every other route answers 403 `approval_pending`, and `POST /socket-tickets` too, so it opens no socket.
+17d. Each Loopback client gets a card at the bottom right of any page, "A device wants to connect", with the device's name, Scopes, the code, the time left, Approve, Deny and Review (opens the Remote access tab), and a Desktop alert under the "needs you" alert switch. The tab lists it under Waiting for approval with the same code and buttons. The sidebar chip counts it: "Remote access on · 1 device · 1 waiting".
+17e. Approve (`POST /paired-devices/:id/approve`, Loopback only, or `ops-console devices approve <code-or-id>`) lets the device in: it opens the console within 2 seconds. Approving a device that is not waiting answers 409 `invalid_state`; a wait that already ended answers 404.
+17f. Deny (`DELETE /paired-devices/:id` on a Pending device, or `ops-console devices deny <code-or-id>`) removes it. Cancel on the device does the same. A wait not approved within 10 minutes ends the same way. The device's next request gets 401, and its page goes back to the Pair page with "<machine> did not let this device in, or the 10 minutes ran out. Make a new code there."
+17g. The CLI takes a Verification code in any case, with or without the dash, or a device id. A code two waiting devices show approves or denies neither, and says so.
+17h. Every request, approval and denial writes an Action Log row. `paired_device.changed` carries what happened: `paired`, `requested`, `approved`, `denied`, `renamed`, `revoked` or `removed`.
+17i. With approval off, a device that pairs is active at once, as before, and every Loopback client gets the Desktop alert "<name> paired with Remote access".
+
 Paired devices
 
 18. A Paired device sends its Device token as `Authorization: Bearer` on every `/api` request. To open `/ws`, `/browser/:tabId`, `/processes/:id`, `/terminals` or the Inspector's socket, it first asks `POST /api/socket-tickets` and opens the socket with the ticket as the second subprotocol, where a Loopback client puts its session token. A ticket lasts 30 seconds, opens one socket, and the socket it opens dies with the Device token.
@@ -47,8 +59,8 @@ Paired devices
 21. A Device token unused for 30 days expires. Any request with it extends that, written at most once a minute. An expired device shows as Expired on the tab until removed. Its browser gets the Pair page.
 22. Revoke on the tab, or `ops-console devices revoke <id>`, ends a Paired device at once: its next request gets 401, its open sockets close within a second, and its browser shows the Pair page. A revoked device can pair again only with a new code.
 23. A Paired device can sign itself out (Forget this console, in the sidebar's account card). That revokes its own Device token. It cannot list, rename or revoke other devices, make a Pairing code or change Remote access.
-24. The tab lists every Paired device: name, Scopes, route, created, last seen, last address, and state (Active, Expired, Revoked). Each row offers Rename, Revoke and, for Expired or Revoked rows, Remove. Changing a device's Scopes needs a new pairing: Revoke, then pair again.
-25. `ops-console devices` prints the same list. `ops-console remote` prints the mode, the Remote port, its addresses and how many devices are active.
+24. The tab lists every Paired device: name, Scopes, route, Verification code, created, approved (when later than created), last seen, last address, and state (Active, Expired, Revoked). Pending devices list apart, above it. Each row offers Rename, Revoke and, for Expired or Revoked rows, Remove. Changing a device's Scopes needs a new pairing: Revoke, then pair again.
+25. `ops-console devices` prints the same list, a Pending device with the time its wait has left. `ops-console remote` prints the mode, the Remote port, its addresses, how many devices are active and waiting, and whether approval is required.
 
 What a Paired device sees and does
 
@@ -79,7 +91,9 @@ What must not regress
 - **Device names**: from the browser's user agent, edited on the Pair page and by Rename. Not part of authorization.
 - **Masked field over `lan`**: refused on a Paired device with 403 `secret_needs_https`.
 - **Tailscale port**: 443. `--https-port` for a tailnet where 443 is taken is Out of scope.
-- **Migration**: one new table and one settings key. No existing row changes.
+- **Migration**: one new table and one settings key. Migration 0085 adds `approved_at`; rows paired before it count as approved when they were made.
+- **Approval** (from t3code): off by default; 10-minute wait; a code shown on both screens; only a Loopback client approves or denies (t3code also lets another paired device approve; see Rejected). The guards are t3code's: a pending device reaches nothing but its own status and Cancel, and a wait that ends voids the pairing.
+- **Verification code**: 8 characters of Crockford's base32 from the first bytes of the token's SHA-256. It names a device to the operator, not a credential.
 
 ## Not required
 
@@ -119,12 +133,13 @@ CREATE TABLE paired_devices (
   last_address text,                 -- the address its last request came from; loopback for tailscale
   created_at text NOT NULL,
   last_seen_at text NOT NULL,
-  revoked_at text                    -- set by Revoke or Forget this console; expiry is read from last_seen_at
+  revoked_at text,                   -- set by Revoke or Forget this console; expiry is read from last_seen_at
+  approved_at text                   -- null while the device waits for approval (migration 0085)
 );
 CREATE INDEX paired_devices_seen_idx ON paired_devices (last_seen_at);
 ```
 
-Settings key `remote_access`: `{ "mode": "off" | "lan" | "tailscale", "port": number | null }`, default `{ "mode": "off", "port": null }` (null: the daemon's port plus one). No existing rows change.
+Settings key `remote_access`: `{ "mode": "off" | "lan" | "tailscale", "port": number | null, "require_approval": boolean }`, default `{ "mode": "off", "port": null, "require_approval": false }` (null: the daemon's port plus one).
 
 ## API
 
@@ -140,7 +155,10 @@ A route marked Loopback only refuses a Paired device with 403 `loopback_only`.
   "name": "MacBook Air · Safari",
   "scopes": ["read", "sessions"],
   "route": "tailscale",
-  "state": "active",            // active, expired or revoked
+  "state": "active",            // pending, active, expired or revoked
+  "verification_code": "K7QF-M2XP",
+  "approval_expires_at": null,  // when a pending device's wait ends
+  "approved_at": "…",
   "created_at": "…",
   "last_seen_at": "…",
   "last_address": "192.0.2.10",
@@ -157,6 +175,8 @@ A route marked Loopback only refuses a Paired device with 403 `loopback_only`.
   "addresses": ["https://devbox.example-tailnet.ts.net"],
   "error": null,                // why the last change or start check failed, else null
   "active_devices": 2,          // null for a Paired device
+  "pending_devices": 0,         // null for a Paired device
+  "require_approval": false,
   "machine": "devbox",          // the console's machine: its hostname for a Loopback client, from the Host it reached for a Paired device
   "device": null                // the Paired device asking (PairedDevice, current true), null for a Loopback client
 }
@@ -168,6 +188,7 @@ A route marked Loopback only refuses a Paired device with 403 `loopback_only`.
 | 401 | `pairing_code_invalid` | Wrong, used or expired Pairing code |
 | 403 | `scope_missing` | The Paired device lacks the route's Scope; `message` names it |
 | 403 | `loopback_only` | A Paired device called a Loopback-only route, or a route that names no Scope |
+| 403 | `approval_pending` | A Pending device called anything but its status or Cancel |
 | 403 | `secret_needs_https` | A Paired device sent a Masked field's value over `lan` |
 | 409 | `remote_access_off` | Pairing code asked for while Remote access is `off` |
 | 409 | `port_in_use` | The Remote port is taken |
@@ -181,6 +202,10 @@ Any client with `read`. `{ data: RemoteAccess }`. A Paired device gets `active_d
 ### `PUT /remote-access` (Loopback only)
 
 Body `{ "mode": "off" | "lan" | "tailscale", "port"?: number }`. Applies the mode, then answers `{ data: RemoteAccess }`. Errors: `port_in_use`, `tailscale_unavailable`, 400 `validation_failed`.
+
+### `PATCH /remote-access` (Loopback only)
+
+Body `{ "require_approval": boolean }`. Answers `{ data: RemoteAccess }`.
 
 ### `POST /pairing-codes` (Loopback only)
 
@@ -206,9 +231,13 @@ A Paired device, any Scope. A Loopback client gets 409 `invalid_state`: it opens
 
 Body `{ "name": "…" }`. Answers `{ data: PairedDevice }`.
 
+### `POST /paired-devices/:id/approve` (Loopback only)
+
+Lets a Pending device in. Answers `{ data: PairedDevice }`. 409 `invalid_state` when it is not waiting, 404 when its wait ended.
+
 ### `DELETE /paired-devices/:id`
 
-Loopback only, except a Paired device deleting itself (`current`). Revokes an active device, removes an expired or revoked one. 204.
+Loopback only, except a Paired device deleting itself (`current`). Revokes an active device, denies a pending one (or cancels, from the device itself), removes an expired or revoked one. 204.
 
 ### WebSocket `remote_access.changed`
 
@@ -216,14 +245,16 @@ Server to client, to every client, when the mode, port, addresses or error chang
 
 ### WebSocket `paired_device.changed`
 
-Server to client, to Loopback clients only: `{ "id", "state", "name" }` when a device pairs, is renamed, revoked, removed or expires.
+Server to client, to Loopback clients only: `{ "id", "state", "change", "name" }` when a device pairs, asks for approval, is approved, denied, renamed, revoked, removed or expires.
 
 ## UI
 
 - **Settings, Remote access tab** (Loopback client): the mode as three choices (Off, This network, Tailscale), each with one line on who can reach it. Below it the addresses with Copy, the error with Try again, Pair a device, and the Paired devices list. Pair a device opens a panel with Scope checkboxes and their one-line meanings, the `sessions` warning, then the QR, link and code with a 10-minute countdown. Empty list: "No devices paired." Loading and error states as on other tabs.
 - **Same tab on a Paired device**: the mode and address, read-only, this device's own Scopes, and Forget this console.
 - **Sidebar**: on a Loopback client with Remote access on, a chip in the footer, "Remote access on · 2 devices", opening the tab. On a Paired device the footer names the machine with a Remote chip.
-- **Pair page**: the machine's name, the code field, the device name, Pair. Errors under the field. On `lan` it notes the connection isn't encrypted.
+- **Pair page**: the machine's name, the code field, the device name, Pair. Errors under the field. On `lan` it notes the connection isn't encrypted. After a denial or an ended wait it says so above the field.
+- **Waiting for approval** (on a Pending device): the machine, the Verification code, the time left and Cancel.
+- **Approval**: the Require approval switch on the tab; Waiting for approval rows with Approve and Deny; the request card on every local page; the waiting count in the sidebar chip.
 - **Disconnected**: on a Paired device, a banner "Can't reach <machine>" with Retry, in place of the restart panel.
 - Controls a device's Scopes don't cover are hidden. Sign-in buttons that need the machine's own browser read "Sign in on <machine>".
 
@@ -236,6 +267,7 @@ Server to client, to Loopback clients only: `{ "id", "state", "name" }` when a d
 - **Self-signed HTTPS on `lan`**: every browser warns until the operator installs a certificate authority. Tailscale already gives a trusted certificate.
 - **DPoP-bound tokens**: binds the token to a key the browser holds, so a stolen token alone fails. More than this change needs while Tailscale gives HTTPS. Left for later (Out of scope).
 - **Pairing and revoking from any device with a management Scope**: t3code allows it. Here only someone at the machine hands out access.
+- **Approving a Pending device from another paired device**: t3code allows it. Same reason: approval is the person at the machine checking the code.
 - **Cookies for the Device token**: they ride with every request the browser makes, so a page on another site could use them. A header sent by the console's own code doesn't.
 
 ## Glossary
@@ -247,6 +279,9 @@ Server to client, to Loopback clients only: `{ "id", "state", "name" }` when a d
 - **Pairing code**: the one-time credential a Loopback client makes for one Paired device: a link with a secret in its fragment, a QR of the link and a 10-character code. Valid 10 minutes.
 - **Device token**: the long-lived credential of a Paired device. The daemon keeps only its hash.
 - **Scope**: what a Paired device may do: `read`, `sessions`, `connections`, `terminal`, `settings`. Scopes limit the routes a device calls, not what the agent does in a run it starts.
+- **Require approval for new devices**: the Remote access setting, off by default, under which a device that pairs waits as a Pending device until someone at the console's machine approves it.
+- **Pending device**: a Paired device waiting for approval; it may only read whether it got in, or cancel.
+- **Verification code**: the 8-character code both the Pending device and the console's machine show.
 - **Socket ticket**: a 30-second, one-use credential a Paired device swaps its Device token for to open one socket.
 - **Session token**: (changed) the per-start credential in the runtime file. Accepted only on the daemon's own port.
 
@@ -262,7 +297,8 @@ Server to client, to Loopback clients only: `{ "id", "state", "name" }` when a d
 - **Daemon over HTTP and sockets with a temporary data folder, a fake `tailscale` CLI and a real second listener** (backend + SQLite): 1 to 11, 15 to 19, 21 to 23, 26, 30, 31. Cases: the session token on the Remote port refused from `127.0.0.1`; a Device token on the daemon's port refused; each Scope against one route of its kind; a route with no Scope refusing a Paired device; Socket ticket reuse and expiry; revoke closing an open `/ws`; 10 wrong codes then 429; `off` removing only its own Serve route.
 - **Route table check** (unit): 19. Every registered route and socket path names a Scope or Loopback only; the test fails on a new route that names neither.
 - **Masking for Paired devices** (backend): 26. A stored secret in a WebSocket event and a REST response reaches a Paired device as `[redacted]`. The Masked field over `lan` is refused.
-- **CLI against a test daemon** (cli): 2, 8, 12, 22, 25.
+- **CLI against a test daemon** (cli): 2, 8, 12, 17a, 17e to 17g, 22, 25.
+- **Approval** (backend, `remote-access.test.ts`): 17a to 17c, 17e, 17f, 17h. Browser (`remote-access.spec.ts`): 17b, 17d to 17f.
 - **Browser, two origins** (Playwright, one page on the daemon's port and one on the Remote port): 12 to 14, 16, 20, 24, 27 to 29, 32, 33.
 - **Manual on a tailnet**: 4 to 6 with a real Tailscale, pairing a second machine by QR.
 

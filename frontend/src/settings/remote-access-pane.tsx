@@ -13,6 +13,7 @@ import { Section } from '../app/page';
 import { Button, Spinner } from '../components/ui/button';
 import { Empty } from '../components/ui/empty';
 import { Segmented } from '../components/ui/segmented';
+import { Toggle } from '../components/ui/toggle';
 import { copyLabel, useCopy } from '../lib/clipboard';
 import {
   useForgetThisConsole,
@@ -21,8 +22,10 @@ import {
   usePairedDevices,
   useRemoteAccess,
   useSetRemoteAccess,
+  useSetRequireApproval,
 } from '../lib/remote-queries';
 import { remoteOrigin } from '../lib/session';
+import { PendingDeviceRow } from '../remote/device-approval';
 
 const SMALL = 'px-3 py-1.25 text-xs';
 const INPUT =
@@ -62,6 +65,7 @@ const SCOPES: { scope: Scope; label: string; line: string }[] = [
 ];
 
 const STATE_LABEL: Record<PairedDeviceState, string> = {
+  [PairedDeviceState.Pending]: 'Waiting for approval',
   [PairedDeviceState.Active]: 'Active',
   [PairedDeviceState.Expired]: 'Expired',
   [PairedDeviceState.Revoked]: 'Revoked',
@@ -127,19 +131,40 @@ function ModeSection({ access }: { access: RemoteAccess }) {
   const portId = useId();
   const portNumber = Number(port);
   const portValid = Number.isInteger(portNumber) && portNumber >= 1 && portNumber <= 65535;
+  const approval = useSetRequireApproval();
   const apply = (mode: RemoteAccessMode) =>
     set.mutate(portValid && portNumber !== access.port ? { mode, port: portNumber } : { mode });
-  const error = set.error?.message ?? access.error;
+  const error = set.error?.message ?? approval.error?.message ?? access.error;
+  // The choice shows at once; turning on Tailscale can take seconds, and a failure puts the old mode back.
+  const mode = set.isPending ? set.variables.mode : access.mode;
+  const requireApproval = approval.isPending ? approval.variables.require_approval : access.require_approval;
   return (
     <Section
       title="Remote access"
       sub="Follow and answer runs from your other devices. Each device pairs once with a one-time code made here."
     >
       <div className="divide-y divide-line">
-        <Row title="Who can reach the console" text={MODE_LINES[access.mode]}>
+        <Row title="Who can reach the console" text={MODE_LINES[mode]}>
           <div className="flex items-center gap-2">
             {set.isPending && <Spinner />}
-            <Segmented label="Remote access" hideLabel value={access.mode} options={MODES} onChange={apply} />
+            <Segmented label="Remote access" hideLabel value={mode} options={MODES} onChange={apply} />
+          </div>
+        </Row>
+        <Row
+          title="Require approval for new devices"
+          text={
+            requireApproval
+              ? `A device that pairs waits up to 10 minutes until you approve it on ${access.machine}, after checking it shows the same code.`
+              : 'A Pairing code alone lets a device in.'
+          }
+        >
+          <div className="flex items-center gap-2">
+            {approval.isPending && <Spinner />}
+            <Toggle
+              label="Require approval for new devices"
+              checked={requireApproval}
+              onChange={(on) => approval.mutate({ require_approval: on })}
+            />
           </div>
         </Row>
         <Row
@@ -344,25 +369,41 @@ function PairSection({ machine }: { machine: string }) {
   );
 }
 
-/** Every Paired device, with Rename, Revoke and Remove. */
+/** Devices waiting for approval, then every Paired device with Rename, Revoke and Remove. */
 function DevicesSection() {
   const query = usePairedDevices();
+  const waiting = query.data?.filter((device) => device.state === PairedDeviceState.Pending) ?? [];
+  const paired = query.data?.filter((device) => device.state !== PairedDeviceState.Pending) ?? [];
   return (
-    <Section title="Paired devices" sub="A device unused for 30 days expires. Revoke ends a device at once.">
-      {query.isPending ? (
-        <Empty>Loading devices…</Empty>
-      ) : query.isError ? (
-        <Empty>Could not read the devices: {query.error.message}</Empty>
-      ) : query.data.length === 0 ? (
-        <Empty>No devices paired.</Empty>
-      ) : (
-        <ul className="m-0 list-none divide-y divide-line p-0">
-          {query.data.map((device) => (
-            <DeviceRow key={device.id} device={device} />
-          ))}
-        </ul>
+    <>
+      {waiting.length > 0 && (
+        <Section
+          title="Waiting for approval"
+          sub="Approve a device only if the device in front of you shows the same code. A wait ends after 10 minutes."
+        >
+          <ul className="m-0 list-none divide-y divide-line p-0">
+            {waiting.map((device) => (
+              <PendingDeviceRow key={device.id} device={device} />
+            ))}
+          </ul>
+        </Section>
       )}
-    </Section>
+      <Section title="Paired devices" sub="A device unused for 30 days expires. Revoke ends a device at once.">
+        {query.isPending ? (
+          <Empty>Loading devices…</Empty>
+        ) : query.isError ? (
+          <Empty>Could not read the devices: {query.error.message}</Empty>
+        ) : paired.length === 0 ? (
+          <Empty>No devices paired.</Empty>
+        ) : (
+          <ul className="m-0 list-none divide-y divide-line p-0">
+            {paired.map((device) => (
+              <DeviceRow key={device.id} device={device} />
+            ))}
+          </ul>
+        )}
+      </Section>
+    </>
   );
 }
 
@@ -403,8 +444,13 @@ function DeviceRow({ device }: { device: PairedDevice }) {
         <div className="text-xs text-neutral-700">
           <span className={active ? '' : 'font-semibold text-accent-700'}>{STATE_LABEL[device.state]}</span>
           {' · '}
-          {device.scopes.join(', ')} · {device.route === 'tailscale' ? 'Tailscale' : 'this network'} · paired{' '}
-          {when(device.created_at)} · last seen {when(device.last_seen_at)}
+          {device.scopes.join(', ')} · {device.route === 'tailscale' ? 'Tailscale' : 'this network'} ·{' '}
+          <span className="font-mono">{device.verification_code}</span> · paired {when(device.created_at)}
+          {/* A device let in by its code alone was approved as it paired; only a later approval is worth a word. */}
+          {device.approved_at !== null &&
+            when(device.approved_at) !== when(device.created_at) &&
+            ` · approved ${when(device.approved_at)}`}{' '}
+          · last seen {when(device.last_seen_at)}
           {device.last_address && ` from ${device.last_address}`}
         </div>
       </div>

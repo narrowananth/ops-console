@@ -27,6 +27,10 @@ the Claude adapter's `canUseTool` takes questions in every permission mode.
    picks an option unless the operator is typing.
 4. Each question keeps its own answer. Typed text wins over the options picked. A multi-select question takes any
    number of picks, and picking none answers "none of these". A single-choice question needs one pick or typed text.
+4a. Picking an option replaces a typed answer, and the typed text is the operator's own: it goes to the end of the
+   Session's message box, after a blank line, instead of vanishing (t3code's displaced custom answer). The panel says
+   "Your typed answer moved to the message box" with Put back, which makes the text that question's answer again and
+   takes that copy, and only that copy, back out of the message box. A secret is never moved.
 5. Send, on the last question, is enabled only when every question has an answer. It posts one answer per question id.
    The agent gets them as its own SDK expects them: Claude one string per question, keyed by the question's text, with
    several picks joined by ", "; Codex `{ answers: [...] }` per question id. The Session goes back to `working` and
@@ -143,7 +147,7 @@ above, and Send there queues. The Sessions list's hint for `waiting_input` says 
 - **Backend + SQLite, Claude fake SDK** (`agent-guards`): Behaviors 1, 2, 4, 5, 6, 8, 9, 12.
 - **Backend, Codex fake app-server** (`codex-driver`): 5, 7, 8.
 - **Existing stop test** (`agent-sessions`): 10.
-- **Browser** (`question-panel` e2e): 3, 4, 5, 7, 8, 9, 11.
+- **Browser** (`question-panel` e2e): 3, 4, 4a, 5, 7, 8, 9, 11.
 
 ## Out of scope
 

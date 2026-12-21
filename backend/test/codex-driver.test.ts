@@ -1,4 +1,4 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { chmod, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -20,6 +20,7 @@ import { runUsage } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { KEYCHAIN, type Keychain } from '../src/keychain/keychain';
 import { type AgentDaemon, api, converse, listen, startAgentDaemon, until } from './agent-fixtures';
+import { FakeClaudeCredentials } from './fakes/claude-credentials';
 import { tempDir } from './helpers';
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fakes', 'codex-app-server.mjs');
@@ -32,9 +33,9 @@ afterEach(async () => {
 });
 
 /** A daemon with a Claude account and a signed-in ChatGPT account, whose Codex is the fake app-server. */
-async function start(plan = 'plus') {
+async function start(plan = 'plus', options: Partial<Parameters<typeof startAgentDaemon>[0]> = {}) {
   const state = await tempDir('ops-console-codex-');
-  const daemon = await startAgentDaemon({ codex: { command: process.execPath, args: [FAKE, state] } });
+  const daemon = await startAgentDaemon({ codex: { command: process.execPath, args: [FAKE, state] }, ...options });
   running.push(daemon);
   const added = await api(daemon).post('/agent-accounts', { agent: Agent.Codex });
   const accountId: string = added.body.data.account.id;
@@ -60,7 +61,7 @@ async function start(plan = 'plus') {
         .map((line) => JSON.parse(line)),
     sent: async (method: string) => (await codex.log()).filter((one) => one.method === method),
   };
-  return { daemon, accountId, codex };
+  return { daemon, accountId, codex, state };
 }
 
 const session = (daemon: AgentDaemon, id: string) => daemon.app.get(SessionsService).get(id);
@@ -561,5 +562,66 @@ describe("Codex models come from the account's catalog", () => {
       'the run to end',
     );
     expect((await replies()).at(-1)?.result).toEqual({ answers: {} });
+  });
+});
+
+describe("a Codex account's own Program, Launch arguments and Custom endpoint", () => {
+  const starts = async (codex: { log: () => Promise<Logged[]> }) =>
+    (await codex.log()).flatMap((one) =>
+      'start' in one ? [one.start as { args: string[]; relayKey: string | null }] : [],
+    );
+
+  it("starts the account's Program, with its Launch arguments after app-server", async () => {
+    const { daemon, accountId, codex, state } = await start();
+    const program = path.join(await tempDir('ops-console-codex-program-'), 'codex');
+    await writeFile(program, `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" "${state}" "$@"\n`);
+    await chmod(program, 0o755);
+    expect((await api(daemon).patch(`/agent-accounts/${accountId}`, { program })).status).toBe(200);
+    const args = await api(daemon).patch(`/agent-accounts/${accountId}`, { launch_args: '--listen "stdio://"' });
+    expect(args.body.data.settings.launch_args).toBe('--listen "stdio://"');
+    const taken = await api(daemon).patch(`/agent-accounts/${accountId}`, { launch_args: '-c model=o3' });
+    expect([taken.status, taken.body.error.message]).toEqual([
+      422,
+      expect.stringContaining('-c is set by the console'),
+    ]);
+
+    await codex.script([[{ text: 'From my own codex.' }]]);
+    await converse(daemon, daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full }), 'hi');
+    const last = (await starts(codex)).at(-1);
+    expect(last?.args.slice(-3)).toEqual(['app-server', '--listen', 'stdio://']);
+  });
+
+  it('sends a run on a Custom endpoint through the Console relay, and not at all while the relay is off', async () => {
+    const off = await start();
+    await api(off.daemon).put(`/agent-accounts/${off.accountId}/endpoint`, {
+      base_url: 'https://llm.example.com/v1',
+      auth: 'bearer',
+      api_key: 'sk-endpoint',
+    });
+    await withoutClaude(off.daemon);
+    const offId = off.daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full });
+    const refused = await converse(off.daemon, offId, 'hi');
+    expect(refused.state).toBe('failed');
+    const runs = await api(off.daemon).get('/agent-runs/failures');
+    expect(JSON.stringify(runs.body)).toContain('Console relay, which is not listening');
+    expect(await starts(off.codex)).toHaveLength(0);
+
+    const on = await start('plus', {
+      relay: { upstream: 'http://127.0.0.1:9', credentials: new FakeClaudeCredentials() },
+    });
+    await api(on.daemon).put(`/agent-accounts/${on.accountId}/endpoint`, {
+      base_url: 'https://llm.example.com/v1',
+      auth: 'bearer',
+      api_key: 'sk-endpoint',
+    });
+    await on.codex.script([[{ text: 'Through the relay.' }]]);
+    await converse(on.daemon, on.daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full }), 'hi');
+    const started = (await starts(on.codex)).at(-1);
+    expect(started?.relayKey).toMatch(/^ocr-/);
+    expect(started?.args.join(' ')).toMatch(/model_provider="ops-console-relay"/);
+    expect(started?.args.join(' ')).toMatch(/127\.0\.0\.1:\d+\/openai\/v1/);
+    expect(started?.args.join(' ')).not.toContain('sk-endpoint');
+    // No ChatGPT sign-in goes to an endpoint run.
+    expect(await on.codex.sent('account/login/start')).toHaveLength(0);
   });
 });

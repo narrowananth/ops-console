@@ -9,13 +9,26 @@ const ALL_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultrathink'];
 const META_AGENTS = { codex: null, gemini: null, grok: null, deepseek: null, antigravity: null, cursor: null };
 
 type Settings = {
+  display_name: string | null;
+  accent_color: string | null;
+  launch_args: string | null;
+  endpoint: { base_url: string; auth: string; has_key: boolean } | null;
   program: string | null;
   check_timeout_s: number | null;
   variables: { name: string; secret: boolean; value: string | null }[];
   models: { id: string; name: string | null; efforts: string[] }[];
 };
 
-const EMPTY: Settings = { program: null, check_timeout_s: null, variables: [], models: [] };
+const EMPTY: Settings = {
+  display_name: null,
+  accent_color: null,
+  launch_args: null,
+  endpoint: null,
+  program: null,
+  check_timeout_s: null,
+  variables: [],
+  models: [],
+};
 
 const account = (id: string, email: string, agent: string, settings: Settings = EMPTY) => ({
   id,
@@ -150,6 +163,21 @@ async function routeAccounts(page: Page) {
         },
       });
     }
+    const endpoint = path.match(/^\/agent-accounts\/([^/]+)\/endpoint$/);
+    if (endpoint?.[1]) {
+      const given = body as { base_url: string; auth: string; api_key?: string } | null;
+      return route.fulfill({
+        json: {
+          data: change(endpoint[1], (one) => ({
+            ...one,
+            endpoint:
+              request.method() === 'DELETE' || given === null
+                ? null
+                : { base_url: given.base_url, auth: given.auth, has_key: given.api_key !== undefined },
+          })),
+        },
+      });
+    }
     const models = path.match(/^\/agent-accounts\/([^/]+)\/models$/);
     if (models?.[1]) {
       const owner = list.find((one) => one.id === models[1]);
@@ -179,11 +207,11 @@ async function openSettings(page: Page, label: string) {
   return page.getByRole('dialog', { name: 'Account settings' });
 }
 
-test("an account's settings start empty, and Cursor's alone take a Program", async ({ page }) => {
+test("an account's settings start empty, and every account takes a Program", async ({ page }) => {
   const sent = await routeAccounts(page);
   const claude = await openSettings(page, 'ops@example.com');
   await expect(claude).toContainText('ops@example.com');
-  await expect(claude.getByRole('region', { name: 'Program' })).toHaveCount(0);
+  await expect(claude.getByRole('region', { name: 'Program' })).toContainText('the Claude Code the console ships');
   await expect(claude.getByRole('region', { name: 'Custom models' })).toContainText(
     "None. The account uses the agent's defaults.",
   );
@@ -269,4 +297,49 @@ test('a Custom model saves without the prefix, and the model picker tags it Cust
   const custom = page.getByRole('option', { name: /GPT 9 Preview/ });
   await expect(custom).toContainText('Custom');
   await expect(custom).toContainText('Runs only on dev@cursor.example');
+});
+
+test('a name and colour show on the account, Launch arguments save, and a Custom endpoint keeps its key out of the page', async ({
+  page,
+}) => {
+  const sent = await routeAccounts(page);
+  const panel = await openSettings(page, 'ops@example.com');
+  const identity = panel.getByRole('region', { name: 'Name and colour' });
+  await identity.getByRole('textbox', { name: 'Display name' }).fill('Work Claude');
+  await identity.getByRole('button', { name: '#30a46c' }).click();
+  await identity.getByRole('button', { name: 'Save' }).click();
+  await expect.poll(() => sent.at(-1)?.body).toEqual({ display_name: 'Work Claude', accent_color: '#30a46c' });
+  await identity.getByRole('textbox', { name: 'Accent colour as #RRGGBB' }).fill('green');
+  await expect(identity.getByText('A colour as #RRGGBB')).toBeVisible();
+  await expect(identity.getByRole('button', { name: 'Save' })).toBeDisabled();
+
+  const launch = panel.getByRole('region', { name: 'Launch arguments' });
+  await launch.getByRole('textbox', { name: 'Launch arguments' }).fill('--chrome');
+  await launch.getByRole('button', { name: 'Save' }).click();
+  await expect.poll(() => sent.at(-1)?.body).toEqual({ launch_args: '--chrome' });
+
+  const endpoint = panel.getByRole('region', { name: 'Custom endpoint' });
+  await endpoint.getByRole('textbox', { name: 'Endpoint base URL' }).fill('https://gateway.example.com/');
+  await endpoint.getByLabel('Endpoint key').fill('sk-gateway-ui-secret');
+  await endpoint.getByRole('button', { name: 'Save' }).click();
+  await expect
+    .poll(() => sent.at(-1))
+    .toEqual({
+      method: 'PUT',
+      path: '/agent-accounts/c1/endpoint',
+      body: { base_url: 'https://gateway.example.com', auth: 'x-api-key', api_key: 'sk-gateway-ui-secret' },
+    });
+  await expect(endpoint.getByLabel('Endpoint key')).toHaveAttribute('placeholder', /saved in the Keychain/);
+  await expect(page.getByText('sk-gateway-ui-secret')).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Close' }).click();
+
+  // The row shows the name, the email under it, the badge in the account's colour and the endpoint chip.
+  const row = page.getByRole('listitem', { name: 'ops@example.com' });
+  await expect(row).toContainText('Work Claude');
+  await expect(row).toContainText('CUSTOM ENDPOINT');
+  await expect(row.locator('[data-accent="#30a46c"]')).toHaveText('WC');
+
+  // Cursor has no API an endpoint could stand in for.
+  const cursor = await openSettings(page, 'dev@cursor.example');
+  await expect(cursor.getByRole('region', { name: 'Custom endpoint' })).toHaveCount(0);
 });

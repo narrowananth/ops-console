@@ -13,6 +13,7 @@ import { Link } from 'react-router-dom';
 import { RemovedChip } from '../agent-runs/failure-look';
 import { accountCostText, money, tokens } from '../agent-runs/run-look';
 import { workLabel } from '../agent-runs/work';
+import { AccountBadge, accountName } from '../components/ui/account-badge';
 import { AgentBadge } from '../components/ui/agent-badge';
 import { AGENT_BRAND, BrandIcon } from '../components/ui/brand-icon';
 import { Button } from '../components/ui/button';
@@ -44,10 +45,15 @@ const REMOVED: Paint = { className: 'bg-neutral-500' };
 const CLIPROXY_PAINT: Paint = { className: 'bg-info' };
 
 /** Colour by place in the sorted account list, so a chip, a bar and a table row of one account always match. */
-const accountPaint = (id: string | null, order: string[]): Paint => {
+/** The accounts in Usage's colour order, and the Accent colour each one set, which wins. */
+type AccountOrder = { ids: string[]; accents: ReadonlyMap<string, string> };
+
+const accountPaint = (id: string | null, order: AccountOrder): Paint => {
   if (id === null) return HATCHED;
   if (id === CLIPROXY_ACCOUNT_ID) return CLIPROXY_PAINT;
-  const at = order.indexOf(id);
+  const accent = order.accents.get(id);
+  if (accent !== undefined) return { style: { backgroundColor: accent } };
+  const at = order.ids.indexOf(id);
   return at < 0 ? REMOVED : { className: PALETTE[at % PALETTE.length] };
 };
 
@@ -165,7 +171,7 @@ function DayChart({
   oneAccount: boolean;
   /** An agent's slice: a day's run count covers every account, so it is left out. */
   partial?: boolean;
-  order: string[];
+  order: AccountOrder;
   accountLabel: (id: string | null) => string;
 }) {
   // Work by cost across the range, which fixes each kind's colour.
@@ -258,7 +264,7 @@ function AccountTable({
   agentOfAccount,
 }: {
   report: AccountUsageReport;
-  order: string[];
+  order: AccountOrder;
   activeId: string | null;
   /** The agent an account runs; an account of an agent other than Claude Code reads "—", as its runs are not priced. */
   agentOfAccount: (id: string | null) => Agent | null;
@@ -362,7 +368,8 @@ function AccountHeader({ account }: { account: ClaudeAccount }) {
     <div className={`${card} mt-4 grid grid-cols-1 items-center gap-4 px-4 py-3 md:grid-cols-2`}>
       <div>
         <div className="flex flex-wrap items-center gap-2">
-          <strong className="font-mono text-[13px]">{account.label}</strong>
+          <AccountBadge account={account} />
+          <strong className="font-mono text-[13px]">{accountName(account)}</strong>
           <AgentBadge agent={account.agent} />
           {account.plan && <span className="text-xs text-neutral-700">{account.plan}</span>}
           <Pill tone={account.enabled ? 'ok' : 'off'}>{account.enabled ? 'ENABLED' : 'DISABLED'}</Pill>
@@ -454,7 +461,10 @@ export function AccountUsageView({
   const hasProxy = everyone.data?.accounts.some((entry) => entry.account_id === CLIPROXY_ACCOUNT_ID) ?? false;
   const proxied = hub.data?.data.enabled ?? false;
   const sorted = ascending(list, (one) => one.label);
-  const order = sorted.map((one) => one.id);
+  const order: AccountOrder = {
+    ids: sorted.map((one) => one.id),
+    accents: new Map(sorted.flatMap((one) => (one.settings.accent_color ? [[one.id, one.settings.accent_color]] : []))),
+  };
   // An agent's slice of the all-accounts report: its accounts only.
   const report =
     usage.data && pickedAgent !== null

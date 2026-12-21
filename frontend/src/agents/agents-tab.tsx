@@ -11,11 +11,13 @@ import {
   type SessionDefaults,
   SignInVia,
   type SmartPick,
+  siblingInitials,
   THRESHOLD_RULE,
 } from '@ops-console/shared';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Section } from '../app/page';
 import { MenuButton } from '../browser/menu-button';
+import { AccountBadge, accountName } from '../components/ui/account-badge';
 import { AgentBadge } from '../components/ui/agent-badge';
 import { AGENT_BRAND, BrandIcon } from '../components/ui/brand-icon';
 import { Button, buttonClasses, Spinner } from '../components/ui/button';
@@ -115,6 +117,11 @@ function SignInMenu({
  * and Remove. Claude Code signs in through its CLI (a link opens `onShowLink`); the other agents through the console's
  * own sign-ins (`onDialog`). An agent the console runs shows its usage bars; one without a driver yet says so.
  */
+/** Each account's badge letters among one agent's accounts, so two never read the same where their names allow. */
+function initialsOf(list: ClaudeAccount[]): Map<string, string> {
+  return siblingInitials(list.map((account) => ({ id: account.id, name: accountName(account) })));
+}
+
 function AccountRow({
   account,
   number,
@@ -123,8 +130,11 @@ function AccountRow({
   proxied,
   onShowLink,
   onDialog,
+  initials,
 }: {
   account: ClaudeAccount;
+  /** The badge's letters, told apart from the agent's other accounts. */
+  initials?: string | undefined;
   number: number;
   isPick: boolean;
   /** The account runs move to when this one, if it is active, is disabled. */
@@ -161,8 +171,20 @@ function AccountRow({
       <BrandIcon brand={AGENT_BRAND[account.agent]} />
       <div className={`flex min-w-0 flex-col gap-1.25 ${account.enabled ? '' : 'opacity-55'}`}>
         <div className="flex flex-wrap items-center gap-2">
-          <strong className="font-mono text-[13px]">{account.label}</strong>
+          <AccountBadge account={account} initials={initials} />
+          <strong className="font-mono text-[13px]">{accountName(account)}</strong>
+          {account.settings.display_name !== null && (
+            <span className="font-mono text-xs text-neutral-700">{account.label}</span>
+          )}
           <AgentBadge agent={account.agent} />
+          {account.settings.endpoint !== null && (
+            <span
+              title={`Its runs go to ${account.settings.endpoint.base_url} through the Console relay`}
+              className="rounded-full bg-neutral-200 px-2 py-px text-xs font-semibold text-neutral-700"
+            >
+              CUSTOM ENDPOINT
+            </span>
+          )}
           {current && (
             <span
               title={`The one active account: new Sessions start on ${name} under it`}
@@ -594,6 +616,7 @@ function ProviderGroup({
             proxied={false}
             onShowLink={() => {}}
             onDialog={onDialog}
+            initials={initialsOf(list).get(account.id)}
           />
         ))}
       </ul>
@@ -644,6 +667,7 @@ function AgentGroup({
                 proxied={proxied}
                 onShowLink={() => onLink(account.id)}
                 onDialog={onDialog}
+                initials={initialsOf(list).get(account.id)}
               />
             ))}
           </ul>

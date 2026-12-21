@@ -1,4 +1,6 @@
 import {
+  type PutRepoTextGeneration,
+  type RepoTextGeneration,
   TEXT_GENERATOR_PRESETS,
   type TextGeneration,
   type TextGenerator,
@@ -15,8 +17,11 @@ import { Dropdown } from '../components/ui/dropdown';
 import { Empty } from '../components/ui/empty';
 import { Segmented } from '../components/ui/segmented';
 import { Toggle } from '../components/ui/toggle';
+import { useRepos } from '../lib/queries';
+import { ascending } from '../lib/sort';
 import {
   usePatchTextGeneration,
+  usePutRepoTextGeneration,
   useTextGeneration,
   useTextGeneratorAction,
   useTextGeneratorModels,
@@ -67,86 +72,347 @@ function Row({ title, text, children }: { title: string; text: ReactNode; childr
   );
 }
 
-/** Which generator writes, and in what style. */
+const CONSOLE = 'console';
+const INHERIT = 'inherit';
+const SAME = 'same';
+const TEXTAREA =
+  'rounded-md border border-divider bg-card px-2.5 py-1.5 text-xs font-normal outline-none focus:border-accent-400';
+
+/**
+ * Which generator writes, in what style, and with which Session title instructions: for the console, or as a Repo's own
+ * override. A Repo's field left on Inherit takes the console's (Repo › console › default, as t3code's project scope).
+ */
 function ChoiceSection({ state }: { state: TextGeneration }) {
+  const repos = ascending(useRepos().data?.data ?? [], (repo) => repo.name);
+  const [scope, setScope] = useState<string>(CONSOLE);
+  const repo = scope === CONSOLE ? null : (repos.find((one) => one.id === scope) ?? null);
+  const own = repo === null ? null : (state.repos.find((one) => one.repo_id === repo.id) ?? null);
+  const overridden = new Set(state.repos.map((one) => one.repo_id));
+  return (
+    <Section
+      title="Text generation"
+      sub="What writes Session titles, branch names, commit messages and pull request text. A generator is a model API: faster and cheaper than an agent run."
+      aside={
+        <Dropdown
+          label="Applying settings for"
+          value={repo === null ? CONSOLE : repo.id}
+          options={[
+            { value: CONSOLE, label: 'Every Repo', description: "The console's settings" },
+            ...repos.map((one) => ({
+              value: one.id,
+              label: one.name,
+              description: overridden.has(one.id) ? 'Has settings of its own' : 'Inherits every setting',
+            })),
+          ]}
+          onChange={setScope}
+        />
+      }
+    >
+      {repo === null ? (
+        <ConsoleChoices key="console" state={state} />
+      ) : (
+        <RepoChoices key={repo.id} state={state} repoId={repo.id} repoName={repo.name} own={own} />
+      )}
+    </Section>
+  );
+}
+
+function generatorOptions(state: TextGeneration) {
+  return state.generators.map((one) => ({
+    value: one.id,
+    label: textGeneratorName(one),
+    description: one.model ?? 'No model chosen',
+    disabled: !one.enabled,
+  }));
+}
+
+function generatorLabel(state: TextGeneration, id: string | null): string {
+  if (id === null || id === DEFAULT) return 'Default';
+  const found = state.generators.find((one) => one.id === id);
+  return found ? textGeneratorName(found) : 'Default';
+}
+
+/** A textarea saved with its own button, and Reset when it holds anything. */
+function InstructionsField({
+  label,
+  hint,
+  saved,
+  placeholder,
+  busy,
+  onSave,
+}: {
+  label: string;
+  hint: string;
+  saved: string;
+  placeholder?: string;
+  busy: boolean;
+  onSave: (value: string) => void;
+}) {
+  const [value, setValue] = useState(saved);
+  return (
+    <div className="flex flex-col gap-2 px-5 py-4">
+      <label className="flex flex-col gap-1.5 text-sm font-semibold">
+        {label}
+        <span className="text-xs font-normal text-neutral-700">{hint}</span>
+        <textarea
+          value={value}
+          rows={3}
+          maxLength={20_000}
+          placeholder={placeholder}
+          onChange={(event) => setValue(event.target.value)}
+          className={TEXTAREA}
+        />
+      </label>
+      <div className="flex gap-2">
+        <Button className={SMALL} disabled={value === saved || busy} onClick={() => onSave(value)}>
+          Save {label.toLowerCase()}
+        </Button>
+        {saved !== '' && (
+          <Button
+            className={SMALL}
+            variant="plain"
+            disabled={busy}
+            onClick={() => {
+              setValue('');
+              onSave('');
+            }}
+          >
+            Reset
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ConsoleChoices({ state }: { state: TextGeneration }) {
   const patch = usePatchTextGeneration();
-  const [instructions, setInstructions] = useState(state.custom_instructions);
   const chosen = state.generators.find((one) => one.id === state.generator_id) ?? null;
   const setting = {
     generator_id: state.generator_id,
     style: state.style,
     custom_instructions: state.custom_instructions,
+    source_control_generator_id: state.source_control_generator_id,
+    title_instructions: state.title_instructions,
   };
-  const options = [
-    { value: DEFAULT, label: 'Default', description: "The console's own text, and the agent's Session title" },
-    ...state.generators.map((one) => ({
-      value: one.id,
-      label: textGeneratorName(one),
-      description: one.model ?? 'No model chosen',
-      disabled: !one.enabled,
-    })),
-  ];
   return (
-    <Section
-      title="Text generation"
-      sub="What writes Session titles, branch names, commit messages and pull request text. A generator is a model API: faster and cheaper than an agent run."
-    >
-      <div className="divide-y divide-line">
-        <Row
-          title="Text generator"
-          text="Default keeps the console's own text. When the chosen generator is off or fails, Default writes instead."
+    <div className="divide-y divide-line">
+      <Row
+        title="Text generator"
+        text="Writes Session titles, and the rest unless Source control says otherwise. Default keeps the console's own text. When the chosen generator is off or fails, Default writes instead."
+      >
+        <Dropdown
+          label="Text generator"
+          value={state.generator_id ?? DEFAULT}
+          options={[
+            { value: DEFAULT, label: 'Default', description: "The console's own text, and the agent's Session title" },
+            ...generatorOptions(state),
+          ]}
+          onChange={(value) => patch.mutate({ ...setting, generator_id: value === DEFAULT ? null : value })}
+        />
+      </Row>
+      {chosen?.last_error && (
+        <p role="alert" className="m-0 px-5 py-3 text-xs text-accent-700">
+          Last try fell back to Default: {chosen.last_error}
+        </p>
+      )}
+      <Row title="Source control" text="What writes commit messages, branch names and pull request text.">
+        <Dropdown
+          label="Source control generator"
+          value={state.source_control_generator_id ?? SAME}
+          options={[
+            { value: SAME, label: 'Same as titles', description: generatorLabel(state, state.generator_id) },
+            { value: DEFAULT, label: 'Default', description: "The console's own text" },
+            ...generatorOptions(state),
+          ]}
+          onChange={(value) => patch.mutate({ ...setting, source_control_generator_id: value === SAME ? null : value })}
+        />
+      </Row>
+      <Row title="Writing style" text="How a generator words commit messages and pull requests.">
+        <Segmented
+          label="Writing style"
+          hideLabel
+          value={state.style}
+          options={STYLES}
+          onChange={(style) => patch.mutate({ ...setting, style })}
+        />
+      </Row>
+      {state.style === WritingStyle.Custom && (
+        <InstructionsField
+          label="Custom instructions"
+          hint="How commit messages and pull requests are worded."
+          saved={state.custom_instructions}
+          busy={patch.isPending}
+          onSave={(custom_instructions) => patch.mutate({ ...setting, custom_instructions })}
+        />
+      )}
+      <InstructionsField
+        label="Session title instructions"
+        hint="How a generator titles Sessions, such as their language, length or a prefix. They win over the built-in rules."
+        placeholder="Titles in French, at most four words."
+        saved={state.title_instructions}
+        busy={patch.isPending}
+        onSave={(title_instructions) => patch.mutate({ ...setting, title_instructions })}
+      />
+      {patch.isError && (
+        <p role="alert" className="m-0 px-5 py-3 text-xs text-accent-700">
+          {patch.error.message}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** A Repo's override: each field on Inherit or a value of its own, and Reset all. */
+function RepoChoices({
+  state,
+  repoId,
+  repoName,
+  own,
+}: {
+  state: TextGeneration;
+  repoId: string;
+  repoName: string;
+  own: RepoTextGeneration | null;
+}) {
+  const put = usePutRepoTextGeneration();
+  const current: PutRepoTextGeneration = {
+    generator_id: own?.generator_id ?? null,
+    source_control_generator_id: own?.source_control_generator_id ?? null,
+    style: own?.style ?? null,
+    custom_instructions: own?.custom_instructions ?? null,
+    title_instructions: own?.title_instructions ?? null,
+  };
+  const save = (change: PutRepoTextGeneration) => put.mutate({ repoId, input: { ...current, ...change } });
+  const style = current.style ?? state.style;
+  const inherit = (text: string) => ({ value: INHERIT, label: 'Inherit', description: text });
+  return (
+    <div className="divide-y divide-line">
+      <Row title={`${repoName}'s own settings`} text="A setting left on Inherit follows the console's.">
+        <Button
+          className={SMALL}
+          disabled={own === null || put.isPending}
+          onClick={() => put.mutate({ repoId, input: null })}
         >
-          <Dropdown
-            label="Text generator"
-            value={state.generator_id ?? DEFAULT}
-            options={options}
-            onChange={(value) => patch.mutate({ ...setting, generator_id: value === DEFAULT ? null : value })}
-          />
-        </Row>
-        {chosen?.last_error && (
-          <p role="alert" className="m-0 px-5 py-3 text-xs text-accent-700">
-            Last try fell back to Default: {chosen.last_error}
-          </p>
-        )}
-        <Row title="Writing style" text="How a generator words commit messages and pull requests.">
-          <Segmented
-            label="Writing style"
-            hideLabel
-            value={state.style}
-            options={STYLES}
-            onChange={(style) => patch.mutate({ ...setting, style })}
-          />
-        </Row>
-        {state.style === WritingStyle.Custom && (
-          <div className="flex flex-col gap-2 px-5 py-4">
-            <label className="flex flex-col gap-1.5 text-sm font-semibold">
-              Custom instructions
-              <textarea
-                value={instructions}
-                rows={4}
-                maxLength={20_000}
-                onChange={(event) => setInstructions(event.target.value)}
-                className="rounded-md border border-divider bg-card px-2.5 py-1.5 text-xs font-normal outline-none focus:border-accent-400"
-              />
-            </label>
-            <div>
-              <Button
-                className={SMALL}
-                disabled={instructions === state.custom_instructions || patch.isPending}
-                onClick={() => patch.mutate({ ...setting, custom_instructions: instructions })}
-              >
-                Save instructions
-              </Button>
-            </div>
-          </div>
-        )}
-        {patch.isError && (
-          <p role="alert" className="m-0 px-5 py-3 text-xs text-accent-700">
-            {patch.error.message}
-          </p>
+          Reset all
+        </Button>
+      </Row>
+      <Row
+        title="Text generator"
+        text="Writes this Repo's Session titles, and the rest unless Source control says otherwise."
+      >
+        <Dropdown
+          label="Text generator"
+          value={current.generator_id ?? INHERIT}
+          options={[
+            inherit(generatorLabel(state, state.generator_id)),
+            { value: DEFAULT, label: 'Default', description: "The console's own text" },
+            ...generatorOptions(state),
+          ]}
+          onChange={(value) => save({ generator_id: value === INHERIT ? null : value })}
+        />
+      </Row>
+      <Row title="Source control" text="What writes this Repo's commit messages, branch names and pull request text.">
+        <Dropdown
+          label="Source control generator"
+          value={current.source_control_generator_id ?? INHERIT}
+          options={[
+            inherit(
+              state.source_control_generator_id === null
+                ? 'Same as titles'
+                : generatorLabel(state, state.source_control_generator_id),
+            ),
+            { value: DEFAULT, label: 'Default', description: "The console's own text" },
+            ...generatorOptions(state),
+          ]}
+          onChange={(value) => save({ source_control_generator_id: value === INHERIT ? null : value })}
+        />
+      </Row>
+      <Row title="Writing style" text="How a generator words this Repo's commit messages and pull requests.">
+        <Segmented
+          label="Writing style"
+          hideLabel
+          value={current.style ?? INHERIT}
+          options={[{ value: INHERIT, label: 'Inherit', title: "The console's style" }, ...STYLES]}
+          onChange={(value) => save({ style: value === INHERIT ? null : (value as WritingStyle) })}
+        />
+      </Row>
+      {style === WritingStyle.Custom && (
+        <InheritedInstructions
+          key={`custom:${current.custom_instructions ?? ''}:${current.custom_instructions === null}`}
+          label="Custom instructions"
+          inherited={state.custom_instructions}
+          own={current.custom_instructions ?? null}
+          busy={put.isPending}
+          onSave={(custom_instructions) => save({ custom_instructions })}
+        />
+      )}
+      <InheritedInstructions
+        key={`title:${current.title_instructions ?? ''}:${current.title_instructions === null}`}
+        label="Session title instructions"
+        inherited={state.title_instructions}
+        own={current.title_instructions ?? null}
+        busy={put.isPending}
+        onSave={(title_instructions) => save({ title_instructions })}
+      />
+      {put.isError && (
+        <p role="alert" className="m-0 px-5 py-3 text-xs text-accent-700">
+          {put.error.message}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Instructions a Repo inherits until it saves its own; Inherit drops them again. */
+function InheritedInstructions({
+  label,
+  inherited,
+  own,
+  busy,
+  onSave,
+}: {
+  label: string;
+  inherited: string;
+  own: string | null;
+  busy: boolean;
+  onSave: (value: string | null) => void;
+}) {
+  const [value, setValue] = useState(own ?? inherited);
+  return (
+    <div className="flex flex-col gap-2 px-5 py-4">
+      <label className="flex flex-col gap-1.5 text-sm font-semibold">
+        {label}
+        <span className="text-xs font-normal text-neutral-700">
+          {own === null ? "Inherits the console's. Saving makes them this Repo's own." : "This Repo's own."}
+        </span>
+        <textarea
+          value={value}
+          rows={3}
+          maxLength={20_000}
+          onChange={(event) => setValue(event.target.value)}
+          className={TEXTAREA}
+        />
+      </label>
+      <div className="flex gap-2">
+        <Button className={SMALL} disabled={value === (own ?? inherited) || busy} onClick={() => onSave(value)}>
+          Save {label.toLowerCase()}
+        </Button>
+        {own !== null && (
+          <Button
+            className={SMALL}
+            variant="plain"
+            disabled={busy}
+            onClick={() => {
+              setValue(inherited);
+              onSave(null);
+            }}
+          >
+            Inherit
+          </Button>
         )}
       </div>
-    </Section>
+    </div>
   );
 }
 

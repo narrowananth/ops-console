@@ -12,7 +12,7 @@ import { STORE, type Store } from '../src/db/store';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { ReposModule } from '../src/repos/repos.module';
 import { forgetSecrets, rememberSecret } from '../src/secrets/secret-values';
-import { textGeneratorKey } from '../src/text-generation/text-generation.service';
+import { TextGenerationService, textGeneratorKey } from '../src/text-generation/text-generation.service';
 import { WorkspaceModule } from '../src/workspace/workspace.module';
 import { type AgentDaemon, api, converse, startAgentDaemon, until } from './agent-fixtures';
 import { FakeConnectorTools } from './fakes/connector-tools';
@@ -108,6 +108,11 @@ async function standIn(): Promise<StandIn> {
   return made;
 }
 
+/** Title retries wait milliseconds, not seconds. */
+function fastRetries(daemon: AgentDaemon): void {
+  daemon.app.get(TextGenerationService).titleRetryWaitsMs = [10, 10];
+}
+
 async function start(modules: Parameters<typeof startAgentDaemon>[0] = {}) {
   const keychain = new FakeKeychain();
   const daemon = await startAgentDaemon({ keychain, ...modules });
@@ -137,9 +142,12 @@ describe('Text generators', () => {
     const { http } = await start();
     expect((await http.get('/text-generation')).body.data).toEqual({
       generator_id: null,
+      source_control_generator_id: null,
       style: 'repo_conventions',
       custom_instructions: '',
+      title_instructions: '',
       generators: [],
+      repos: [],
     });
   });
 
@@ -315,7 +323,9 @@ describe('Session titles', () => {
     const { daemon, http } = await start();
     const api0 = await standIn();
     const generator = await chooseGenerator(http, api0);
-    api0.answers.push({ status: 429, message: 'slow down' });
+    fastRetries(daemon);
+    // Three tries, each rate-limited.
+    api0.answers.push(...Array.from({ length: 3 }, () => ({ status: 429, message: 'slow down' })));
     daemon.sdk.script({ aiTitle: 'Coupon totals' }, { text: 'Done.' });
     const id = daemon.createSession();
     await converse(daemon, id, 'Fix the coupon total');
@@ -328,6 +338,115 @@ describe('Session titles', () => {
       (one: { id: string }) => one.id === generator,
     );
     expect(row.last_error).toBe(`127.0.0.1:${new URL(api0.url).port} is rate-limiting requests: slow down`);
+    expect(api0.prompts).toHaveLength(3);
+  });
+
+  it('try again after a passing failure, and not after a refused key', async () => {
+    const { daemon, http } = await start();
+    const api0 = await standIn();
+    await chooseGenerator(http, api0);
+    fastRetries(daemon);
+    api0.answers.push({ status: 503, message: 'busy' }, { text: '{"title":"Coupon rounding"}' });
+    daemon.sdk.script({ text: 'Done.' });
+    const first = daemon.createSession();
+    await converse(daemon, first, 'Fix the coupon total');
+    await until(
+      async () => (await http.get(`/sessions/${first}`)).body.data.title,
+      (title) => title === 'Coupon rounding',
+      'the title from the second try',
+    );
+
+    api0.answers.push({ status: 401, message: 'Incorrect API key provided' });
+    daemon.sdk.script({ text: 'Done.' });
+    const second = daemon.createSession();
+    const before = api0.prompts.length;
+    await converse(daemon, second, 'Round the tax');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(api0.prompts.length - before).toBe(1);
+  });
+
+  it("follow the Session title instructions, the Repo's own over the console's, and leave the Repo's name out", async () => {
+    const { daemon, http } = await start();
+    const api0 = await standIn();
+    await chooseGenerator(http, api0);
+    const global = (await http.get('/text-generation')).body.data;
+    await http.patch('/settings', {
+      text_generation: {
+        generator_id: global.generator_id,
+        style: global.style,
+        custom_instructions: '',
+        title_instructions: 'Start with an emoji.',
+      },
+    });
+    daemon.sdk.script({ text: 'Done.' });
+    const id = daemon.createSession();
+    await converse(daemon, id, 'Fix the coupon total');
+    await until(
+      async () => api0.prompts.length,
+      (count) => count > 0,
+      'the title prompt',
+    );
+    expect(api0.prompts[0]).toContain('Title instructions from the user:\nStart with an emoji.');
+    expect(api0.prompts[0]).toContain('Never include the Repo name ("fixture")');
+
+    const repoId = (await http.get(`/sessions/${id}`)).body.data.repo_id as string;
+    const own = await http.put(`/text-generation/repos/${repoId}`, { title_instructions: 'Use French.' });
+    expect(own.body.data).toMatchObject({ repo_id: repoId, title_instructions: 'Use French.', generator_id: null });
+    daemon.sdk.script({ text: 'Done.' });
+    const next = daemon.createSession();
+    await converse(daemon, next, 'Round the tax');
+    await until(
+      async () => api0.prompts.length,
+      (count) => count > 1,
+      'the second title prompt',
+    );
+    expect(api0.prompts[1]).toContain('Title instructions from the user:\nUse French.');
+    expect(api0.prompts[1]).not.toContain('Start with an emoji.');
+
+    expect((await http.delete(`/text-generation/repos/${repoId}`)).status).toBe(204);
+    expect((await http.get(`/text-generation/repos/${repoId}`)).body.data.title_instructions).toBeNull();
+    expect((await http.get('/text-generation')).body.data.repos).toEqual([]);
+    expect((await http.put('/text-generation/repos/nope', {})).status).toBe(404);
+  });
+
+  it("use the Repo's own generator, or Default for it, over the console's choice", async () => {
+    const { daemon, http } = await start();
+    const api0 = await standIn();
+    await chooseGenerator(http, api0);
+    const repoId = (await http.get(`/sessions/${daemon.createSession()}`)).body.data.repo_id as string;
+    expect((await http.put(`/text-generation/repos/${repoId}`, { generator_id: 'default' })).status).toBe(200);
+    daemon.sdk.script({ text: 'Done.' });
+    const id = daemon.createSession();
+    const session = await converse(daemon, id, 'Fix the coupon total');
+    expect(session.title).toBe('Fix the coupon total');
+    expect(api0.prompts).toEqual([]);
+    const refused = await http.put(`/text-generation/repos/${repoId}`, { generator_id: 'missing' });
+    expect([refused.status, refused.body.error.code]).toEqual([400, 'validation_failed']);
+  });
+
+  it('regenerate from the whole conversation, keep a title the generator gives back, and need a generator', async () => {
+    const { daemon, http } = await start();
+    const api0 = await standIn();
+    daemon.sdk.script({ text: 'The coupon rounds down.' }, { text: 'Tax now rounds half up.' });
+    const id = daemon.createSession();
+    await converse(daemon, id, 'Fix the coupon total');
+    await converse(daemon, id, 'Now round the tax as well');
+    const without = await http.post(`/sessions/${id}/title/regenerate`, {});
+    expect([without.status, without.body.error.code]).toEqual([409, 'invalid_state']);
+
+    await chooseGenerator(http, api0);
+    api0.answers.push({ text: '{"title":"Coupon and tax rounding","needsRefinement":false}' });
+    const renamed = await http.post(`/sessions/${id}/title/regenerate`, {});
+    expect(renamed.body.data).toEqual({ outcome: 'renamed', title: 'Coupon and tax rounding' });
+    expect((await http.get(`/sessions/${id}`)).body.data.title).toBe('Coupon and tax rounding');
+    const prompt = api0.prompts.at(-1) ?? '';
+    expect(prompt).toContain('The previous title was "Fix the coupon total"');
+    expect(prompt).toContain('USER:\nNow round the tax as well');
+    expect(prompt).toContain('ASSISTANT:\nThe coupon rounds down.');
+
+    api0.answers.push({ text: '{"title":"Coupon and tax rounding"}' });
+    const same = await http.post(`/sessions/${id}/title/regenerate`, {});
+    expect(same.body.data).toEqual({ outcome: 'unchanged', title: 'Coupon and tax rounding' });
   });
 
   it('keep the first-sentence title with an off generator', async () => {

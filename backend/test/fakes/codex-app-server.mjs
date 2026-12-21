@@ -23,6 +23,7 @@ log({
     codexHome: process.env.CODEX_HOME,
     toolsKey: process.env.OPS_CONSOLE_TOOLS_KEY ?? null,
     cliproxyKey: process.env.OPS_CONSOLE_CLIPROXY_KEY ?? null,
+    relayKey: process.env.OPS_CONSOLE_RELAY_KEY ?? null,
   },
 });
 

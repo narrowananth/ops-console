@@ -38,11 +38,11 @@ export class AuthMiddleware implements NestMiddleware {
       next();
       return;
     }
-    const device = token === undefined ? null : this.devices.authenticate(token, request.socket.remoteAddress ?? null);
-    if (device === null) {
+    const found = token === undefined ? null : this.devices.authenticate(token, request.socket.remoteAddress ?? null);
+    if (found === null) {
       throw new ApiError(401, ErrorCode.Unauthorized, 'This device is not paired, or its access ended. Pair it again.');
     }
-    setPrincipal(request, { kind: 'device', device });
+    setPrincipal(request, { kind: found.pending ? 'pending' : 'device', device: found.device });
     next();
   }
 }

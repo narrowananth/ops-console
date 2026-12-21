@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test, type WebSocketRoute } from '@playwright/test';
+import { type FakeSubagent, fakeSession, type SessionChange } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -21,35 +22,14 @@ const repo = (extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
-const session = (id: string, extra: Record<string, unknown> = {}) => ({
-  id,
-  kind: 'repo',
-  title: `Session ${id}`,
-  model: 'claude-opus-5-5',
-  effort: 'medium',
-  access_mode: 'auto',
-  agent: 'claude',
-  supports: { edit: true, warm: true },
-  account_id: null,
-  repo_id: 'r1',
-  branch: 'main',
-  pr_number: null,
-  pr_action: null,
-  extra_repo_ids: [],
-  pull_request: null,
-  pull_requests: [],
-  alert_id: null,
-  state: 'idle',
-  last_message_preview: null,
-  last_error: null,
-  created_at: NOW,
-  last_active_at: NOW,
-  queued_message: null,
-  spawned_by: null,
-  spawned: [],
-  subagents: [],
-  ...extra,
-});
+const session = (id: string, extra: SessionChange = {}) =>
+  fakeSession({
+    id,
+    title: `Session ${id}`,
+    created_at: NOW,
+    last_active_at: NOW,
+    ...extra,
+  });
 
 const pull = (number: number, title: string, state = 'open') => ({
   repo_id: 'r1',
@@ -353,11 +333,12 @@ test('a working row shows a blue spinner with seconds, then minutes; waiting on 
     limit: null,
     split: [],
   });
-  const subagent = {
+  const subagent: FakeSubagent = {
     id: 'x1',
     parent_id: null,
     description: 'Explore',
     type: 'Explore',
+    model: null,
     status: 'working',
     started_at: NOW,
     finished_at: null,

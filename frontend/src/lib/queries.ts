@@ -1,4 +1,5 @@
 import {
+  type AccountEndpointPut,
   type AdminAccessChange,
   type Agent,
   type AgentAccountsSetting,
@@ -614,6 +615,22 @@ export function useAccountSettings(id: string) {
     models: useMutation({
       mutationFn: (models: { id: string; name: string | null; efforts: Effort[] | null }[]) =>
         apiSend('PUT', `${path}/models`, { models }, accountResponse),
+      onSettled: settled,
+    }),
+    /** Display name, Accent colour or Launch arguments; null clears one. */
+    identity: useMutation({
+      mutationFn: (change: {
+        display_name?: string | null;
+        accent_color?: string | null;
+        launch_args?: string | null;
+      }) => apiSend('PATCH', path, change, accountResponse),
+      onSettled: settled,
+    }),
+    endpoint: useMutation({
+      mutationFn: (input: AccountEndpointPut | null) =>
+        input === null
+          ? apiSend('DELETE', `${path}/endpoint`, undefined, accountResponse)
+          : apiSend('PUT', `${path}/endpoint`, input, accountResponse),
       onSettled: settled,
     }),
   };

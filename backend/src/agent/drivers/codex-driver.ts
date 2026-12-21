@@ -11,6 +11,7 @@ import {
   type Message,
   type Part,
   RunPurpose,
+  tokenizeCliArgs,
 } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -194,6 +195,9 @@ function toml(value: unknown): string {
 /** The model provider a Codex run uses through CLIProxy, and the variable that carries CLIProxy's key. */
 const CLIPROXY_PROVIDER = 'cliproxy';
 const CLIPROXY_KEY_ENV = 'OPS_CONSOLE_CLIPROXY_KEY';
+/** The Console relay as Codex's model provider, for a run on an account with a Custom endpoint. */
+const RELAY_PROVIDER = 'ops-console-relay';
+const RELAY_KEY_ENV = 'OPS_CONSOLE_RELAY_KEY';
 
 /**
  * The Codex driver: runs each attempt on `codex app-server` (the pinned `@openai/codex`), one process per attempt with
@@ -290,10 +294,20 @@ export class CodexDriver implements AgentDriver {
     if (session.accountId !== account.id) this.sessions.write(run.sessionId, { accountId: account.id });
     // A retry on another account starts clean: the error that ends the run is this attempt's.
     run.error = undefined;
+    // An account on a Custom endpoint sends through the Console relay to that endpoint, whatever the hub; with the
+    // relay down the run does not start, as nothing bypasses the relay (ADR 0005).
+    const relayed = account.endpointBaseUrl === null ? null : await this.relay.openAiFor(run.sessionId, account.id);
+    if (account.endpointBaseUrl !== null && relayed === null) {
+      run.error = {
+        message: `${account.label} sends to a Custom endpoint through the Console relay, which is not listening`,
+        code: 'authentication_failed',
+      };
+      return 'unauthorized';
+    }
     // Through CLIProxy, which picks the ChatGPT account: no sign-in of the console's is used.
-    const proxy = await this.cliProxy.target();
-    const tokens = proxy === null ? await this.signIns.fresh(Agent.Codex, account.id) : null;
-    if (proxy === null && (tokens === null || tokens.account_id === null)) {
+    const proxy = relayed === null ? await this.cliProxy.target() : null;
+    const tokens = proxy === null && relayed === null ? await this.signIns.fresh(Agent.Codex, account.id) : null;
+    if (proxy === null && relayed === null && (tokens === null || tokens.account_id === null)) {
       run.error = { message: `${account.label} has no ChatGPT sign-in`, code: 'authentication_failed' };
       return 'unauthorized';
     }
@@ -312,6 +326,17 @@ export class CodexDriver implements AgentDriver {
       ...(outputFolder === null ? [] : [`sandbox_workspace_write=${toml({ writable_roots: [outputFolder] })}`]),
       ...mcp.config,
       ...(bridge === null ? [] : [`mcp_servers.${CONSOLE_TOOLS_SERVER}=${toml(this.bridgeEntry())}`]),
+      ...(relayed === null
+        ? []
+        : [
+            `model_provider=${toml(RELAY_PROVIDER)}`,
+            `model_providers.${RELAY_PROVIDER}=${toml({
+              name: 'Console relay',
+              base_url: relayed.baseUrl,
+              env_key: RELAY_KEY_ENV,
+              wire_api: 'responses',
+            })}`,
+          ]),
       ...(proxy === null
         ? []
         : [
@@ -329,6 +354,7 @@ export class CodexDriver implements AgentDriver {
       ...(await this.accounts.envFor(account)),
       ...mcp.env,
       ...(proxy === null ? {} : { [CLIPROXY_KEY_ENV]: proxy.key }),
+      ...(relayed === null ? {} : { [RELAY_KEY_ENV]: relayed.key }),
       ...(bridge === null
         ? {}
         : {
@@ -346,7 +372,9 @@ export class CodexDriver implements AgentDriver {
       limits: { primary: null, secondary: null },
       usageCount: 0,
     };
-    const server = CodexAppServer.start(this.catalog.launch(), home, config, env);
+    // The account's own Program in place of the pinned Codex, and its Launch arguments after `app-server`.
+    const launch = account.program === null ? this.catalog.launch() : { command: account.program, args: [] };
+    const server = CodexAppServer.start(launch, home, config, env, tokenizeCliArgs(account.launchArgs));
     let settle: (end: TurnEnd) => void = () => {};
     const ended = new Promise<TurnEnd>((resolve) => {
       settle = resolve;
@@ -387,9 +415,9 @@ export class CodexDriver implements AgentDriver {
           extraRoots: folders.map((folder) => path.join(folder, 'skills')),
         });
       }
-      // CLIProxy serves the models its accounts have; the app-server's catalog is the ChatGPT plan's.
+      // CLIProxy and a Custom endpoint serve their own models; the app-server's catalog is the ChatGPT plan's.
       const model =
-        proxy === null
+        proxy === null && relayed === null
           ? await this.modelFor(run, server, session)
           : { id: session.model, name: session.model, efforts: [], isDefault: false };
       state.model = model.id;
@@ -437,6 +465,7 @@ export class CodexDriver implements AgentDriver {
       run.abort.signal.removeEventListener('abort', stop);
       server.close();
       await bridge?.close();
+      if (relayed !== null) this.relay.end(run.sessionId);
       this.steps.addUsage(run, 0, this.takeUsage(run), 0, account.id, run.purpose);
       for (const row of run.toolRows.values()) {
         this.actionLog.finish(row, ActionOutcome.Failed, run.stopped ? 'stopped' : 'no result');
