@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import {
   CLI_CHANNEL,
   FRONTEND_CHANNEL,
+  NOTIFICATION_BADGE_CHANNEL,
   OPEN_CHANNEL,
   QUIT_HINT_CHANNEL,
   QUIT_MODE_GET_CHANNEL,
@@ -11,6 +12,7 @@ import {
   RETRY_CHANNEL,
   REVEAL_CHANNEL,
   SIGN_IN_CHANNEL,
+  SYSTEM_LOCALES_CHANNEL,
   UPDATES_CHANNEL,
   UPDATES_STATE_CHANNEL,
   WEB_LINK_CHANNEL,
@@ -86,6 +88,20 @@ contextBridge.exposeInMainWorld('opsConsoleDesktop', {
   },
   setQuitShortcut(mode: string): Promise<string> {
     return ipcRenderer.invoke(QUIT_MODE_SET_CHANNEL, mode);
+  },
+  /** The dock badge or taskbar overlay for Sessions with an unread notification. */
+  setNotificationBadge(badge: { count: number; image: string | null }): Promise<void> {
+    return ipcRenderer.invoke(NOTIFICATION_BADGE_CHANNEL, badge);
+  },
+  /** Calls `listener` when the app cleared the badge, as when one of its windows took focus. */
+  onNotificationBadgeClear(listener: () => void): () => void {
+    const handler = () => listener();
+    ipcRenderer.on(NOTIFICATION_BADGE_CHANNEL, handler);
+    return () => ipcRenderer.removeListener(NOTIFICATION_BADGE_CHANNEL, handler);
+  },
+  /** The OS's interface languages, most preferred first, and its regional locale for dates and times. */
+  systemLocales(): unknown {
+    return ipcRenderer.sendSync(SYSTEM_LOCALES_CHANNEL);
   },
 });
 

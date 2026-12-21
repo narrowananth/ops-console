@@ -1,0 +1,21 @@
+{
+  "_meta": {
+    "machineTranslated": true,
+    "needsReview": true
+  },
+  "justNow": "przed chwilą",
+  "ago": "temu",
+  "secondsShort": "{count} s",
+  "minutesShort": "{count} min",
+  "hoursShort": "{count} godz.",
+  "daysShort": "{count} d.",
+  "minutesAgo": "{count} min temu",
+  "hoursAgo": "{count} godz. temu",
+  "daysAgo": "{count} d. temu",
+  "yesterdayAt": "wczoraj o {time}",
+  "tomorrowAt": "jutro o {time}",
+  "timeThenDate": "{time}, {date}",
+  "expired": "Wygasło",
+  "expiresInAMoment": "Wygasa za chwilę",
+  "expiresIn": "Wygasa za {duration}"
+}

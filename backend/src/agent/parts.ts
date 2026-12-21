@@ -2,6 +2,7 @@ import type { Cell, Message, Part } from '@ops-console/shared';
 import { z } from 'zod';
 import { mcpTool } from '../action-log/classify';
 import { redact } from '../action-log/redact';
+import { isGoalAcknowledgement } from './goals';
 import { HTML_RENDER_TOOL_NAME } from './html-render-tool';
 import { SPAWN_SESSIONS_TOOL, spawnSessionsInputSchema } from './pull-request-tool';
 import { skillNameOf } from './skill-plugin';
@@ -241,8 +242,18 @@ export function toMessages(
     if (!parsed.success) continue;
     const entry = parsed.data;
     if (entry.parent_tool_use_id !== null || entry.type === 'system' || skip.has(entry.uuid)) continue;
+    // The goal row shows a goal change; Claude Code's reply that only acknowledges it does not.
+    if (entry.type === 'assistant' && isGoalAcknowledgement({ type: 'assistant', message: entry.message })) continue;
     const createdAt = entry.timestamp ?? new Date(0).toISOString();
     if (entry.type === 'user') {
+      // Where Claude Code compacted the conversation (`/compact`), its summary stands in: the turn shows a step.
+      if (entry.isCompactSummary) {
+        const last = messages.at(-1);
+        const step: Part = { kind: 'step', text: 'Compacted the conversation' };
+        if (last?.role === 'agent') last.parts.push(step);
+        else notices.push(step);
+        continue;
+      }
       const notice = notificationStep(entryText(entry));
       if (notice !== null) {
         const last = messages.at(-1);

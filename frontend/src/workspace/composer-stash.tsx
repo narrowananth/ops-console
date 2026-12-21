@@ -3,6 +3,7 @@ import { type RefObject, useEffect, useRef, useState } from 'react';
 import { attachmentAddress } from '../components/ui/attachment-viewer';
 import { BookmarkIcon } from '../components/ui/icons';
 import { apiBlob } from '../lib/api';
+import { randomId } from '../lib/random-id';
 import { ago } from '../monitor/scan-scope';
 import type { MessageDraft } from './message-box';
 import type { MessageEditorHandle } from './message-editor';
@@ -65,7 +66,7 @@ export function useComposerStash({
     }
     const files = draft.attachments.saved(names);
     const picks = draft.elements.picks;
-    const id = crypto.randomUUID();
+    const id = randomId();
     const result = stashEntry({
       id,
       created_at: new Date().toISOString(),

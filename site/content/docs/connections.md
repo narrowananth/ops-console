@@ -10,7 +10,14 @@ Let the agent query your databases. You add, change and remove Connections on th
 
 The agent can also take a login from a file such as `.env`, or find databases already running on your machine, in Docker or installed. Ask "which Connections do I have?" for a list.
 
-Types: Postgres, MongoDB, Redis, ClickHouse, Firebase and Kafka.
+Types:
+
+- Relational: Postgres, MySQL, MariaDB, SQL Server, CockroachDB, TiDB, OceanBase, PGlite, Oracle, SAP HANA, Dameng DM8, KingbaseES and self-hosted libSQL.
+- Files: SQLite and DuckDB.
+- Cloud: Firebase, Spanner, MotherDuck, Turso and Cloudflare D1.
+- Analytics: ClickHouse, StarRocks, Redshift, Databend, BigQuery, Snowflake, InfluxDB 3, Trino, Presto, Teradata and Cloudflare R2 SQL.
+- Key-Value and Document: MongoDB, Redis and DynamoDB.
+- Other: Kafka.
 
 ## On the Connections page
 
@@ -32,7 +39,7 @@ Ask in plain words: "the orders password changed", "let it write to orders", "re
 
 Every Session reaches every Connection whose Access Level is not none.
 
-Read is offered only where the type's server enforces read-only. Redis offers none and read and write, and Kafka none only; the form says why.
+Read is offered only where the type's server enforces read-only. Redis, StarRocks, Databend, Turso, libSQL, Cloudflare D1, Trino, SAP HANA and Teradata offer none and read and write. Presto and Cloudflare R2 SQL offer none only, because no MCP server reaches them yet. The form says why.
 
 <div class="callout warn">
 

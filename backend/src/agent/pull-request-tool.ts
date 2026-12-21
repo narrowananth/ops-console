@@ -1,5 +1,12 @@
 import { createSdkMcpServer, type McpSdkServerConfigWithInstance, tool } from '@anthropic-ai/claude-agent-sdk';
-import { FindingSeverity, PrAction, ReplyVerdict, ReviewVerdict, ThreadOutcome } from '@ops-console/shared';
+import {
+  FindingSeverity,
+  modelIdSchema,
+  PrAction,
+  ReplyVerdict,
+  ReviewVerdict,
+  ThreadOutcome,
+} from '@ops-console/shared';
 import { z } from 'zod';
 import { ApiError } from '../common/errors';
 import { type IntegrationRunner, integrationInputSchema } from './integration-cli';
@@ -114,7 +121,16 @@ export interface RepoJoiner {
 
 export const spawnSessionsInputSchema = z.object({
   /** One entry per Repo: the Repo's name, path or Git URL, and the task its Session starts with. */
-  sessions: z.array(z.object({ repo: z.string().trim().min(1), task: z.string().trim().min(1) })).min(1),
+  sessions: z
+    .array(
+      z.object({
+        repo: z.string().trim().min(1),
+        task: z.string().trim().min(1),
+        /** A model the operator named with `@model:<id>`; this Session's model when left out. */
+        model: modelIdSchema.optional(),
+      }),
+    )
+    .min(1),
 });
 
 export type SpawnSessionsInput = z.infer<typeof spawnSessionsInputSchema>;

@@ -19,6 +19,7 @@ import {
   accountUsageQuerySchema,
   answerQuestionsSchema,
   type CheckpointDiff,
+  createSideChatSchema,
   type DeletedPrompt,
   deleteSessionQuerySchema,
   type EditedMessage,
@@ -72,6 +73,7 @@ import { SessionGroups } from './session-groups';
 import { SessionKinds } from './session-kinds';
 import { SessionLifecycle } from './session-lifecycle';
 import { SessionsService } from './sessions.service';
+import { SideChats } from './side-chats';
 import { TurnCheckpoints } from './turn-checkpoints';
 
 const idParams = z.object({ id: z.string().min(1) });
@@ -188,6 +190,7 @@ export class SessionsController {
     @Inject(SessionLifecycle) private readonly lifecycle: SessionLifecycle,
     @Inject(TurnCheckpoints) private readonly checkpoints: TurnCheckpoints,
     @Inject(SessionGroups) private readonly groups: SessionGroups,
+    @Inject(SideChats) private readonly sideChats: SideChats,
   ) {}
 
   /** Each kind's spec makes its own Sessions; a body without a `kind` is a `repo` Session. */
@@ -227,9 +230,25 @@ export class SessionsController {
   @HttpCode(204)
   async remove(@Param() params: unknown, @Query() query: unknown): Promise<void> {
     const { id } = parseInput(idParams, params, 'params');
+    // Its side chats go with it, and what they kept too.
+    const ids = [id, ...this.sessions.sideChatsOf(id).map((chat) => chat.id)];
     this.sessions.remove(id, parseInput(deleteSessionQuerySchema, query, 'query'));
-    await this.outputs.remove(id);
-    await this.attachments.remove(id);
+    for (const one of ids) {
+      await this.outputs.remove(one);
+      await this.attachments.remove(one);
+    }
+  }
+
+  /**
+   * A side chat of the Session, with its conversation, folder, model and Access mode; `text`, when given, is sent to it
+   * (docs/specs/side-chats.md).
+   */
+  @Post(':id/side-chats')
+  @HttpCode(201)
+  sideChat(@Param() params: unknown, @Body() body: unknown): { data: Session } {
+    const { id } = parseInput(idParams, params, 'params');
+    const { text } = parseInput(createSideChatSchema, body ?? {}, 'body');
+    return { data: this.sideChats.start(id, text) };
   }
 
   /**
@@ -560,9 +579,22 @@ export class SessionsController {
 
   @Post(':id/messages')
   @HttpCode(202)
-  send(@Param() params: unknown, @Body() body: unknown): { data: { message_id: string } } {
+  async send(
+    @Param() params: unknown,
+    @Body() body: unknown,
+  ): Promise<{ data: { message_id: string; side_chat_id?: string } }> {
     const { id } = parseInput(idParams, params, 'params');
     const { text, skill } = parseInput(sendMessageSchema, body, 'body');
-    return { data: this.runtime.send(id, text, skill) };
+    return { data: await this.runtime.sendOperator(id, text, skill) };
+  }
+
+  /**
+   * Restart agent session: the next message starts a new agent process, which reads skills, plugins and MCP servers
+   * again (docs/specs/goals-and-compact.md). 409 `session_busy` while a run goes.
+   */
+  @Post(':id/agent/restart')
+  @HttpCode(204)
+  restartAgent(@Param() params: unknown): void {
+    this.runtime.restartAgent(parseInput(idParams, params, 'params').id);
   }
 }

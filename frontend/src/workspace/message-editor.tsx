@@ -5,11 +5,11 @@ import { filesIn } from './attachments';
 import {
   attachedName,
   CHIP_CLASS,
-  CUBE_PATH,
   chipsIn,
   describeMention,
-  FOLDER_PATH,
   type KnownNames,
+  MENTION_NOUN,
+  mentionIcon,
   type Token,
 } from './mentions';
 
@@ -402,16 +402,14 @@ function chip(raw: string): HTMLElement {
   element.setAttribute(MENTION_ATTR, raw);
   element.contentEditable = 'false';
   element.setAttribute('role', 'img');
-  element.setAttribute(
-    'aria-label',
-    `${kind === 'skill' ? 'Skill' : kind === 'attachment' ? 'Attached file' : kind === 'repo' ? 'Repo' : 'File'} ${label}`,
-  );
+  element.setAttribute('aria-label', `${MENTION_NOUN[kind]} ${label}`);
   element.title = title;
   element.className = CHIP_CLASS[kind];
   const name = Object.assign(document.createElement('span'), { className: 'min-w-0 truncate', textContent: label });
   // A group, not a button: the × inside it is a button of its own.
   if (kind === 'attachment') element.setAttribute('role', 'group');
-  if (kind === 'skill' || kind === 'repo') {
+  const icon = mentionIcon(kind);
+  if (icon !== null) {
     const svg = document.createElementNS(SVG, 'svg');
     svg.setAttribute('viewBox', '0 0 24 24');
     svg.setAttribute('width', '14');
@@ -423,7 +421,7 @@ function chip(raw: string): HTMLElement {
     svg.setAttribute('aria-hidden', 'true');
     svg.setAttribute('class', 'flex-none');
     const path = document.createElementNS(SVG, 'path');
-    path.setAttribute('d', kind === 'skill' ? CUBE_PATH : FOLDER_PATH);
+    path.setAttribute('d', icon);
     svg.append(path);
     element.append(svg, name);
   } else {

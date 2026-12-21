@@ -7,13 +7,13 @@ import {
 } from '@ops-console/shared';
 import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ALERT_NEEDS_KEY, alertSchema, show } from '../agent-runs/alerts';
+import { show } from '../agent-runs/alerts';
 import { Button, Spinner } from '../components/ui/button';
 import { ApiError } from '../lib/api';
 import { useLiveEvent } from '../lib/live';
-import { readStored } from '../lib/remember';
 import { useForgetThisConsole, usePairedDeviceAction, usePairedDevices } from '../lib/remote-queries';
 import { forgetDevice } from '../lib/session';
+import { hasDesktopNotifications, readNotificationMode } from '../notifications/settings';
 
 const SMALL = 'px-3 py-1.25 text-xs';
 const REMOTE_TAB = '/settings?tab=remote';
@@ -148,7 +148,7 @@ function RequestCard({ device, review }: { device: PairedDevice; review: () => v
 }
 
 /**
- * Desktop alerts, under the "needs you" switch, when a device asks to be let in or pairs with its code alone. A click
+ * Desktop alerts, when Session notifications show notifications, when a device asks to be let in or pairs with its code alone. A click
  * opens the Remote access tab.
  */
 export function usePairingAlerts(): void {
@@ -156,7 +156,7 @@ export function usePairingAlerts(): void {
   useLiveEvent((event) => {
     if (event.event !== 'paired_device.changed') return;
     if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
-    if (!readStored(ALERT_NEEDS_KEY, alertSchema, false)) return;
+    if (!hasDesktopNotifications(readNotificationMode())) return;
     if (event.data.change === PairedDeviceChange.Requested) {
       show(navigate, REMOTE_TAB, `${event.data.name} wants to connect`, 'Approve it if it shows the same code.');
     } else if (event.data.change === PairedDeviceChange.Paired) {

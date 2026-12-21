@@ -1,0 +1,21 @@
+{
+  "_meta": {
+    "machineTranslated": true,
+    "needsReview": true
+  },
+  "justNow": "たった今",
+  "ago": "前",
+  "secondsShort": "{count}秒",
+  "minutesShort": "{count}分",
+  "hoursShort": "{count}時間",
+  "daysShort": "{count}日",
+  "minutesAgo": "{count}分前",
+  "hoursAgo": "{count}時間前",
+  "daysAgo": "{count}日前",
+  "yesterdayAt": "昨日 {time}",
+  "tomorrowAt": "明日 {time}",
+  "timeThenDate": "{date} {time}",
+  "expired": "期限切れ",
+  "expiresInAMoment": "まもなく期限切れ",
+  "expiresIn": "あと{duration}で期限切れ"
+}

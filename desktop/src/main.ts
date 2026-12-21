@@ -23,6 +23,7 @@ import {
   type IpcMainInvokeEvent,
   ipcMain,
   Menu,
+  nativeImage,
   net,
   powerMonitor,
   screen,
@@ -43,6 +44,7 @@ import {
 import {
   CLI_CHANNEL,
   FRONTEND_CHANNEL,
+  NOTIFICATION_BADGE_CHANNEL,
   OPEN_CHANNEL,
   QUIT_HINT_CHANNEL,
   QUIT_MODE_GET_CHANNEL,
@@ -52,6 +54,7 @@ import {
   RETRY_CHANNEL,
   REVEAL_CHANNEL,
   SIGN_IN_CHANNEL,
+  SYSTEM_LOCALES_CHANNEL,
   UPDATES_CHANNEL,
   UPDATES_STATE_CHANNEL,
   WEB_LINK_CHANNEL,
@@ -62,6 +65,7 @@ import { readChoice } from './custom-frontend';
 import { FrontendHost, type TrustQuestion } from './frontend-host';
 import { pickerAction, pickerPage } from './frontend-pages';
 import { menuTemplate } from './menu';
+import { applyNotificationBadge, type NotificationBadge, notificationBadgeSchema } from './notification-badge';
 import { openTarget } from './open-policy';
 import { PairedConsoles } from './paired-consoles';
 import { CrashReloads, isPopOutName, popOutSize } from './popouts';
@@ -165,6 +169,10 @@ function start(): void {
   app.setAboutPanelOptions({ applicationName: 'Ops Console', applicationVersion: app.getVersion() });
   paired = new PairedConsoles(userFile('paired-consoles.json'));
   settings = new DesktopSettings(userFile('settings.json'), app.getVersion());
+  // Electron pins `navigator.languages` to the app's own locale; the page's System default language reads the OS's.
+  ipcMain.on(SYSTEM_LOCALES_CHANNEL, (event) => {
+    event.returnValue = { languages: app.getPreferredSystemLanguages(), locale: app.getSystemLocale() };
+  });
   ipcMain.handle(QUIT_MODE_GET_CHANNEL, () => settings?.quitShortcut());
   ipcMain.handle(QUIT_MODE_SET_CHANNEL, (_event, mode: unknown) => {
     const parsed = quitShortcutModeSchema.safeParse(mode);
@@ -253,6 +261,14 @@ function wireIpc(): void {
   ipcMain.handle(RESTART_DAEMON_CHANNEL, async (event) => {
     if (fromMain(event)) await restartDaemon();
   });
+  ipcMain.handle(NOTIFICATION_BADGE_CHANNEL, (event, badge: unknown) => {
+    const parsed = notificationBadgeSchema.safeParse(badge);
+    if (!fromMain(event) || !parsed.success) return;
+    if (parsed.data.count > 0 && BrowserWindow.getFocusedWindow()) clearNotificationBadge();
+    else showNotificationBadge(parsed.data);
+  });
+  app.on('browser-window-focus', clearNotificationBadge);
+  app.on('before-quit', clearNotificationBadge);
   ipcMain.handle(UPDATES_CHANNEL, async (event, action: unknown, value: unknown) => {
     if (!fromMain(event) || !updates) return null;
     if (action === 'check') return updates.check(true);
@@ -282,6 +298,36 @@ function wireIpc(): void {
     if (action === 'choose') openPicker();
     return frontend.state();
   });
+}
+
+/** Shows the count of Sessions with an unread notification on the dock, or as the taskbar overlay on Windows. */
+function showNotificationBadge(badge: NotificationBadge): void {
+  try {
+    applyNotificationBadge(
+      {
+        platform: process.platform,
+        focused: () => BrowserWindow.getFocusedWindow() !== null,
+        setBadgeCount: (count) => app.setBadgeCount(count),
+        setOverlay: (image, description) => {
+          const overlay = image ? nativeImage.createFromDataURL(image) : null;
+          for (const win of BrowserWindow.getAllWindows()) {
+            if (!win.isDestroyed()) win.setOverlayIcon(overlay?.isEmpty() ? null : overlay, description);
+          }
+        },
+      },
+      badge,
+    );
+  } catch (error) {
+    console.error('Could not update the notification badge', error);
+  }
+}
+
+/** Clears the badge, and tells each page, which forgets its unread notifications. */
+function clearNotificationBadge(): void {
+  showNotificationBadge({ count: 0, image: null });
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send(NOTIFICATION_BADGE_CHANNEL);
+  }
 }
 
 const secure = { contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true } as const;

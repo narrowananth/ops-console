@@ -217,12 +217,21 @@ describe('saving from Settings › Keybindings', () => {
     );
   });
 
+  it("takes a shortcut for a Repo's Action as script.<id>.run", async () => {
+    const ctx = await start([]);
+    const answer = await ctx.save({ key: 'mod+shift+d', command: 'script.dev.run' });
+    expect(answer.status).toBe(200);
+    expect(await ctx.onDisk()).toContainEqual({ key: 'mod+shift+d', command: 'script.dev.run' });
+  });
+
   it('refuses a key or clause it cannot read, and a command it does not know', async () => {
     const ctx = await start([]);
     for (const body of [
       { key: 'mod+', command: 'diff.toggle' },
       { key: 'mod+g', command: 'diff.toggle', when: '(a' },
       { key: 'mod+g', command: 'nothing.here' },
+      { key: 'mod+g', command: 'script.Dev Server.run' },
+      { key: 'mod+g', command: 'script.a-very-long-action-id-past-24.run' },
     ]) {
       const answer = await ctx.save(body);
       expect(answer.status).toBe(400);

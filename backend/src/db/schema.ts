@@ -4,6 +4,7 @@ import {
   type ActionActor,
   type ActionKind,
   ActionOutcome,
+  type ActionRole,
   Agent,
   type AlertActor,
   type AlertEventKind,
@@ -23,6 +24,7 @@ import {
   type Harness,
   type HealthStatus,
   InteractionMode,
+  type LayoutCommandKind,
   type LogSource,
   type McpScope,
   type McpTransport,
@@ -45,6 +47,7 @@ import {
   type Severity,
   type SubagentStatus,
   type TextGeneratorKind,
+  type WorktreeSubmodules,
   type WritingStyle,
 } from '@ops-console/shared';
 import { sql } from 'drizzle-orm';
@@ -313,9 +316,17 @@ export const sessions = sqliteTable(
     groupId: text('group_id').references(() => sessionGroups.id, { onDelete: 'set null' }),
     /** Its place in the group, lowest first: a Session that joins goes last. */
     groupOrder: real('group_order'),
+    /**
+     * The Session a side chat asks beside (docs/specs/side-chats.md): it works in that Session's folder and is deleted
+     * or archived with it; null for any other Session.
+     */
+    sideChatOf: text('side_chat_of').references((): AnySQLiteColumn => sessions.id, { onDelete: 'cascade' }),
+    /** JSON `SessionGoal`: the goal the agent works toward across turns; null with none (docs/specs/goals-and-compact.md). */
+    goal: text(),
   },
   (table) => [
     index('sessions_archived_idx').on(table.archivedAt),
+    index('sessions_side_chat_idx').on(table.sideChatOf),
     index('sessions_group_idx').on(table.groupId),
     check('sessions_settled_by', sql`${table.settledBy} IN ('operator', 'inactive', 'pull_request')`),
     index('sessions_spawned_by_idx').on(table.spawnedBySessionId),
@@ -683,7 +694,28 @@ export const repos = sqliteTable('repos', {
   removedAt: text('removed_at'),
   /** JSON `RepoWorktreeCleanup`: null inherits the global Worktree cleanup rules. */
   worktreeCleanup: text('worktree_cleanup'),
+  /** JSON array of the Repo's own Actions (`RepoActionInput`), in order; null for none. */
+  actions: text(),
+  /** The Repo's own Submodules choice for new worktrees; null inherits this machine's, then the Project file's. */
+  worktreeSubmodules: text('worktree_submodules').$type<WorktreeSubmodules>(),
 });
+
+/**
+ * A `worktreeLayout` command of a Repo's Project file the operator approved on this machine, by the SHA-256 of its exact
+ * text: one changed character asks again.
+ */
+export const layoutCommandApprovals = sqliteTable(
+  'layout_command_approvals',
+  {
+    repoId: text('repo_id')
+      .notNull()
+      .references(() => repos.id, { onDelete: 'cascade' }),
+    kind: text().$type<LayoutCommandKind>().notNull(),
+    commandHash: text('command_hash').notNull(),
+    approvedAt: text('approved_at').notNull().default(nowIso),
+  },
+  (table) => [primaryKey({ columns: [table.repoId, table.kind] })],
+);
 
 /** The agent's submitted review of a pull request, tied to the commit it read. Written once `submit_review` succeeds. */
 export const prAgentReviews = sqliteTable(
@@ -1107,6 +1139,26 @@ export const cursorTurns = sqliteTable(
 );
 
 /**
+ * A conversation `/clear` closed: the Session's messages up to it, kept to show above the New session line, and the
+ * agent's own stores it used, so they go with the Session (docs/specs/goals-and-compact.md).
+ */
+export const clearedConversations = sqliteTable(
+  'cleared_conversations',
+  {
+    id: text().primaryKey().notNull(),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'cascade' }),
+    /** JSON array of the `Message`s as the Session page showed them. */
+    messages: text().notNull(),
+    sdkSessionId: text('sdk_session_id'),
+    codexThreadId: text('codex_thread_id'),
+    clearedAt: text('cleared_at').notNull(),
+  },
+  (table) => [index('cleared_conversations_session_idx').on(table.sessionId, table.clearedAt)],
+);
+
+/**
  * A Session's Turn checkpoints: its folder after each turn as a commit under `refs/ops-console/checkpoints/<session>/<n>`
  * in the folder's repository. Ordinal 0 is the folder before the first turn.
  */
@@ -1169,6 +1221,15 @@ export const sessionProcesses = sqliteTable(
     folder: text().notNull(),
     startedBy: text('started_by').notNull(),
     createdAt: text('created_at').notNull().default(nowIso),
+    /** JSON of the variables an Action's process gets beside the login environment; null for none. */
+    env: text(),
+    /** The Action this process runs (`script.<id>.run`); null for a terminal or another script. */
+    actionId: text('action_id'),
+    /** `setup` or `settle` when the console started it for the worktree or the settle; null otherwise. */
+    role: text().$type<ActionRole>(),
+    /** The process stops when its Session settles. */
+    stopOnSettle: integer('stop_on_settle', { mode: 'boolean' }).notNull().default(false),
+    previewUrl: text('preview_url'),
   },
   (table) => [index('session_processes_session_idx').on(table.sessionId, table.createdAt)],
 );

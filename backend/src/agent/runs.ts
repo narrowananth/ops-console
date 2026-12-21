@@ -20,6 +20,12 @@ import type { RunError } from './run-failure';
 export type OpenQuestion = { request: QuestionRequest; settle: (answers: QuestionAnswers | null) => void };
 
 /** A run in progress. It lives in memory only: a daemon restart ends it (Behavior 18). */
+/** A command a driver runs through its agent's API rather than as a prompt. */
+export type NativeCommand = { kind: 'goal'; objective: string | null } | { kind: 'compact' };
+
+/** What `/goal` asks of a goal the agent keeps: pause it, clear it, or read it again. */
+export type GoalControl = 'pause' | 'clear' | 'show';
+
 export type Run = {
   sessionId: string;
   /** The in-flight agent message `session.output` streams into. */
@@ -136,6 +142,13 @@ export type Run = {
   harness: Harness;
   /** The run opened with a handoff: it may read what the handoff left out with `read_session`. */
   handedOver: boolean;
+  /**
+   * A command the agent's own API runs in place of a prompt (Codex): set or resume a goal, or compact the thread. The
+   * turn the agent starts for it is the run's (docs/specs/goals-and-compact.md).
+   */
+  nativeCommand: NativeCommand | null;
+  /** While a Codex turn runs: pauses, clears or reads the Session's goal through the run's own app-server. */
+  goalControl: ((op: GoalControl) => Promise<void>) | null;
   /** The one follow-up about unresumed subagents went out. */
   nudged: boolean;
   /** How many more times a Round's opening turn that ends with no submit call that passed is reminded of the call. */

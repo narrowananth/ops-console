@@ -26,3 +26,7 @@ export const FRONTEND_CHANNEL = 'ops-console:frontend';
 export const REVEAL_CHANNEL = 'ops-console:reveal-window';
 /** Restarts the daemon through the installed command. */
 export const RESTART_DAEMON_CHANNEL = 'ops-console:restart-daemon';
+/** The page's count of Sessions with an unread notification (invoke); the app sends it back empty when it cleared it. */
+export const NOTIFICATION_BADGE_CHANNEL = 'ops-console:notification-badge';
+/** The OS's preferred interface languages and its regional locale (sync): the page's System default language and times. */
+export const SYSTEM_LOCALES_CHANNEL = 'ops-console:system-locales';
