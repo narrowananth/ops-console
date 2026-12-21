@@ -85,6 +85,10 @@ export async function startTestDaemon(
     tailscale?: Tailscale;
     /** The OTLP variables the daemon reads; none by default, whatever the test runner's environment holds. */
     otlpEnv?: NodeJS.ProcessEnv;
+    /** The trace file's variables; none by default, so the file goes in the data folder. */
+    traceEnv?: NodeJS.ProcessEnv;
+    /** `OPS_CONSOLE_LAN` from `service.env`; unset by default. */
+    lan?: boolean | null;
   } = {},
 ): Promise<TestDaemon> {
   const log = options.log ?? [];
@@ -100,6 +104,8 @@ export async function startTestDaemon(
     keychain: options.keychain ?? new FakeKeychain(),
     tailscale: options.tailscale ?? new FakeTailscale(),
     otlpEnv: options.otlpEnv ?? {},
+    lan: options.lan ?? null,
+    traceEnv: options.traceEnv ?? {},
     ...(options.keychainWait ? { keychainWait: options.keychainWait } : {}),
     ...(options.keychainHandover ? { keychainHandover: options.keychainHandover } : {}),
   });

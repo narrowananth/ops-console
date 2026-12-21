@@ -18,10 +18,17 @@ import { OTLP_ENVIRONMENT, type OtlpEnvironment } from './otlp-config';
 import { OtlpExporter } from './otlp-exporter';
 import { ResourceMonitor } from './resource-monitor';
 import { eventSpans } from './span-sources';
+import { TraceFile } from './trace-file';
 import { TraceSpans } from './trace-spans';
 
 /** What the daemon makes before Nest starts: the logger feeds the log lines, the request middleware the spans. */
-export type DiagnosticsParts = { logs: DaemonLogs; spans: TraceSpans; otlpEnv: OtlpEnvironment };
+export type DiagnosticsParts = {
+  logs: DaemonLogs;
+  spans: TraceSpans;
+  otlpEnv: OtlpEnvironment;
+  /** Where each span is written for `ops-console trace summary`. */
+  traceFile: TraceFile;
+};
 
 export const OTLP_SETTING = 'otlp_export';
 const OTLP_DEFAULT: OtlpExportSetting = { traces_url: null, logs_url: null };
@@ -35,9 +42,13 @@ class DiagnosticsRunner implements OnApplicationBootstrap, OnModuleDestroy {
     @Inject(WsHub) hub: WsHub,
     @Inject(OtlpExporter) private readonly exporter: OtlpExporter,
     @Inject(ResourceMonitor) private readonly monitor: ResourceMonitor,
+    @Inject(TraceFile) private readonly traceFile: TraceFile,
   ) {
     logs.onLine((line) => exporter.addLog(line));
-    spans.onSpan((span) => exporter.addSpan(span));
+    spans.onSpan((span) => {
+      exporter.addSpan(span);
+      traceFile.add(span);
+    });
     hub.tap(eventSpans(spans));
   }
 
@@ -46,9 +57,10 @@ class DiagnosticsRunner implements OnApplicationBootstrap, OnModuleDestroy {
     this.exporter.start();
   }
 
-  onModuleDestroy(): void {
+  async onModuleDestroy(): Promise<void> {
     this.monitor.stop();
     this.exporter.stop();
+    await this.traceFile.flush();
   }
 }
 
@@ -64,6 +76,7 @@ export class DiagnosticsModule {
         { provide: DaemonLogs, useValue: parts.logs },
         { provide: TraceSpans, useValue: parts.spans },
         { provide: OTLP_ENVIRONMENT, useValue: parts.otlpEnv },
+        { provide: TraceFile, useValue: parts.traceFile },
         SessionProcessPids,
         {
           provide: ResourceMonitor,
@@ -85,7 +98,7 @@ export class DiagnosticsModule {
         },
         DiagnosticsRunner,
       ],
-      exports: [SessionProcessPids, ResourceMonitor, OtlpExporter, TraceSpans, DaemonLogs],
+      exports: [SessionProcessPids, ResourceMonitor, OtlpExporter, TraceSpans, DaemonLogs, TraceFile],
     };
   }
 }

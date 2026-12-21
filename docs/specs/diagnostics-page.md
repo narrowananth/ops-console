@@ -27,6 +27,8 @@ Trace spans
 6. The daemon records a Trace span for each HTTP request to `/api`, named by method and route pattern (`GET /api/sessions/:id`), never by the address with its ids or query. A request that matches no route is named by Nest's catch-all pattern (`GET /api*path`). A 5xx answer, or a request whose connection closed before the answer, is a failure, and the cause is its error code or `aborted`. Requests to `/api/diagnostics` are not recorded, so the tab's own polling stays out of what it shows.
 7. The daemon records a Trace span for each agent run, from the Session going `working` to `session.finished`, named `run`, with the Session id. A `failed` finish is a failure, and the cause is the run's error code. It also records one for each Monitor Scan, from `scan.started` to `scan.finished`.
 8. The latest 5,000 spans stay in memory. The Trace spans section shows how many spans, how many failed, how many took 1 second or more, and when the first and last ended. Below that are the 10 span names seen most (count, failures, average and longest time) and the 10 slowest spans.
+8a. The daemon also appends each span as one JSON line to `traces/daemon.trace.ndjson` in the data folder: its name, kind, trace and span ids, start and end in nanoseconds, duration, and an exit of Success, Failure or Interrupted (a request whose connection closed is Interrupted), with the cause as the status message. At 10 MiB the file moves to `.1` and the older ones shift up, keeping 10. `OPS_CONSOLE_TRACE_FILE`, `OPS_CONSOLE_TRACE_MAX_BYTES` and `OPS_CONSOLE_TRACE_MAX_FILES` change the path and limits. Writes are buffered and go out once a second, and at stop.
+8b. `ops-console trace summary` reads the rotated files oldest first, then the active one, and prints `N spans ended from <time> to <time> (X min).` and a table of the busiest span names, most spans first: `span count /min p50 p90 max interrupted failed`. Percentiles are nearest-rank, times read `12ms` under a second and `1.4s` above. `--since 30m` (also `2h`, `7d`, `15 minutes`) keeps spans that ended in that window; another value exits 2 with `Invalid duration. Use values like 5m, 1h, 30d, or 15 minutes.` `--limit` (default 25) caps the rows and a footer says `K more span names. Use --limit to show more.` `--base-dir` names another data folder. Unreadable lines are counted, and no files at all prints `No trace files in <dir>.`
 9. Recent failures shows the latest 20 failed spans (name, cause, time taken, when) and the 10 most common failures, grouped by name and cause, with a count and when each was last seen.
 
 Resources
@@ -63,7 +65,7 @@ Must not regress
 ## Settled
 
 - **Polling**: the tab polls (log 2 s, spans and processes 5 s, resources 10 s). No WebSocket event: a log line event would go to every open browser whether or not it shows the tab.
-- **In memory only**: logs, spans and resource history live in the daemon's memory and start empty at each start. Nothing new goes to disk. The log file keeps the full log, and the OTLP collector keeps spans.
+- **The tab reads memory, the command reads files**: logs, spans and resource history for the tab live in the daemon's memory and start empty at each start. The trace files keep spans across restarts for `ops-console trace summary`, which reads them in its own process, so the daemon's thread never parses them.
 - **Limits**: 2,000 log lines; 5,000 spans; 1 second slow threshold, top 10, recent 20 (t3code's); resource window at most 60 minutes, buckets at least 1 second (t3code's); OTLP every 10 seconds (t3code's), 512 a batch, 2,048 waiting.
 - **Signals**: `SIGINT` and `SIGKILL`, as t3code; `SIGKILL` only on Windows. `SIGKILL` asks first in the browser.
 - **One at a time**: one process-table read at a time on the timer, and one OTLP flush at a time, as t3code's exporter.
@@ -73,7 +75,7 @@ Must not regress
 
 ## Not required
 
-- **Spans and log lines from before a restart**: the tab starts empty after a restart. The log file and an OTLP collector keep them.
+- **Spans and log lines from before a restart on the tab**: the tab starts empty after a restart. The log file, the trace files and an OTLP collector keep them.
 - **A retry of a failed OTLP send**: the batch is dropped and counted. The next batch goes out in 10 seconds.
 - **Spans for WebSocket messages, MCP calls inside an agent and database queries**: only HTTP requests, runs and Scans are spans.
 - **Exact CPU for a process's first reading**: it is what `ps` reports until a second reading gives a difference.
@@ -214,7 +216,8 @@ Settings › Diagnostics, Console group, after Remote access.
 
 ## Rejected
 
-- **t3code's rotating trace files (10 MB × 10) read on each request**: reading up to 100 MB of NDJSON on each poll would hold the daemon's one thread. An in-memory ring of 5,000 spans answers in milliseconds, and the OTLP export keeps the history for those who want it.
+- **The tab reading the trace files on each request**: up to 100 MB of NDJSON on each poll would hold the daemon's one thread. The tab keeps its in-memory ring of 5,000 spans; the files serve `ops-console trace summary`, as in t3code.
+- **Spans in memory only, with no files**: the earlier design of this spec. It lost every span at a restart and left nothing for a terminal to read, so t3code's `t3 trace summary` had no counterpart.
 - **t3code's native resource monitor binary**: the console already reads the process table with `ps` and CIM. Another program to build and ship for three platforms adds a lot and gives little over 5-second readings.
 - **OTLP protobuf**: JSON over HTTP needs no new library, and collectors take both.
 - **Restart to apply a saved URL (t3code)**: the exporter reads the URL at each send, so no restart is needed and the tab has no "restart required" state.
@@ -223,13 +226,16 @@ Settings › Diagnostics, Console group, after Remote access.
 ## Glossary
 
 - **Diagnostics**: the Settings tab that shows the daemon's own health: its log, Trace spans, Recent failures, Resources, Child processes and OTLP export.
-- **Trace span**: one timed piece of the daemon's work (an HTTP request, an agent run or a Scan) with a name, start, duration and, when it failed, a cause. Kept in memory, the latest 5,000.
+- **Trace span**: one timed piece of the daemon's work (an HTTP request, an agent run or a Scan) with a name, start, duration and, when it failed, a cause. The tab keeps the latest 5,000 in memory; the trace files keep them across restarts.
+- **Trace file**: `traces/daemon.trace.ndjson` in the data folder and its rotated copies, one span per line, read by `ops-console trace summary`.
 - **Child process**: a process the daemon started, directly or below: an agent's CLI, an MCP server, a terminal or Session process, or another helper. The Child processes list can interrupt or stop one.
 - **OTLP export**: sending Trace spans and daemon log lines to an OpenTelemetry collector over HTTP. URLs come from the environment or the settings; headers only from the environment.
 
 ## Seams
 
 - **Unit, trace summary** (`summarize` over spans): 8, 9.
+- **Backend + SQLite, trace files** (spans from requests land in the file, rotation shifts it): 8a.
+- **CLI, trace summary** (files written by the test, the command's output and exit codes): 8b.
 - **Unit, process sampling** (`ps` and CIM text into readings, kinds, CPU from CPU time, history buckets): 10, 11, 12, 13.
 - **Unit, OTLP environment** (env and saved URLs into endpoints, headers, redaction): 18, 19, 20.
 - **Backend + SQLite** (`startTestDaemon`, Supertest): logs tail and filter (3, 4), request spans and run spans (6, 7), processes list and signal refusals on a real child (15, 16, 17), OTLP save, export to a local HTTP receiver and Test (18, 21, 22, 23), route scopes (24).
@@ -239,6 +245,5 @@ Settings › Diagnostics, Console group, after Remote access.
 
 ## Out of scope
 
-- `t3 trace summary` as an `ops-console trace` command.
 - Database Reclaim and resource notices: `service-health-and-doctor`.
 - Event loop, heap and metrics export (t3code's `EventLoopMonitor`, `HeapAttribution`, OTLP metrics).

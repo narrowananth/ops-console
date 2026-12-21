@@ -9,6 +9,7 @@ import {
   SessionState,
   SwitchReason,
 } from './agents';
+import { backgroundActivitySchema } from './background-activity';
 import { sessionProcessSchema } from './browser';
 import { connectionTypeStateSchema, keychainWaitSchema } from './connections';
 import { HealthArea } from './health-watch';
@@ -40,6 +41,18 @@ export const wsEventSchema = z.discriminatedUnion('event', [
   event('local_tool.changed', z.object({ tool: localToolSchema })),
   /** A resource level, the Keep awake hold or a reclaim changed. */
   event('maintenance.changed', maintenanceSchema),
+  /** The Background activity setting, the machine's lock or power state, or the Repos fetched changed. */
+  event('background_activity.changed', backgroundActivitySchema),
+  /** A Storage cleanup sweep ended; read `GET /storage-cleanup` for its report. */
+  event(
+    'storage_cleanup.finished',
+    z.object({
+      trigger: z.enum(['automatic', 'manual']),
+      removed: z.number().int(),
+      failed: z.number().int(),
+      freed_bytes: z.number().int(),
+    }),
+  ),
   event('update.changed', z.object({ status: z.enum(UpdateStatus) })),
   event('keychain.wait_changed', keychainWaitSchema),
   event('secret.requested', z.object({ session_id: z.string(), request_id: z.string(), label: z.string() })),

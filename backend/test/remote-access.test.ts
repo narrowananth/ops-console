@@ -1,4 +1,6 @@
+import { readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
+import path from 'node:path';
 import { Body, Controller, Get, HttpCode, Module, Post } from '@nestjs/common';
 import {
   type PairedDevice,
@@ -532,6 +534,43 @@ describe('require approval for new devices', () => {
     await requireApproval(daemon);
     const back = await request(daemon.url).put('/api/remote-access').set(local(daemon)).send({ mode: 'lan', port });
     expect(back.body.data.require_approval).toBe(true);
+  });
+});
+
+describe('OPS_CONSOLE_LAN in service.env', () => {
+  it('opens lan at start when true, closes it when false, and follows a change made in the console', async () => {
+    const dataDir = await tempDir();
+    const port = await freePort();
+    const first = await startTestDaemon({ dataDir, lan: true });
+    running.push(first);
+    const opened = await request(first.url).get('/api/remote-access').set(local(first));
+    expect(opened.body.data.mode).toBe('lan');
+    await request(first.url).put('/api/remote-access').set(local(first)).send({ mode: 'lan', port });
+    await first.stop();
+    running.splice(running.indexOf(first), 1);
+
+    const second = await startTestDaemon({ dataDir, lan: false });
+    running.push(second);
+    const closed = await request(second.url).get('/api/remote-access').set(local(second));
+    expect(closed.body.data).toMatchObject({ mode: 'off', port });
+
+    const file = path.join(dataDir, 'service.env');
+    await writeFile(file, '# mine\nOPS_CONSOLE_PORT=4545\nOPS_CONSOLE_LAN=false\n');
+    await request(second.url).put('/api/remote-access').set(local(second)).send({ mode: 'lan', port });
+    expect(await readFile(file, 'utf8')).toBe('# mine\nOPS_CONSOLE_PORT=4545\nOPS_CONSOLE_LAN=true\n');
+  });
+
+  it('leaves a service.env without the line alone', async () => {
+    const dataDir = await tempDir();
+    const file = path.join(dataDir, 'service.env');
+    await writeFile(file, 'OPS_CONSOLE_PORT=4545\n');
+    const daemon = await startTestDaemon({ dataDir, lan: false });
+    running.push(daemon);
+    await request(daemon.url)
+      .put('/api/remote-access')
+      .set(local(daemon))
+      .send({ mode: 'lan', port: await freePort() });
+    expect(await readFile(file, 'utf8')).toBe('OPS_CONSOLE_PORT=4545\n');
   });
 });
 

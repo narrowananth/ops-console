@@ -212,6 +212,8 @@ export const queryKeys = {
   updates: ['updates'] as const,
   remoteAccess: ['remote-access'] as const,
   maintenance: ['maintenance'] as const,
+  backgroundActivity: ['background-activity'] as const,
+  storageCleanup: ['storage-cleanup'] as const,
   pairedDevices: ['paired-devices'] as const,
 };
 
@@ -1451,9 +1453,12 @@ export function useDeleteSession() {
   const client = useQueryClient();
   return useMutation({
     // What this browser kept for the Session goes with it: its Draft, files, picks and edits.
-    mutationFn: (id: string) =>
-      apiSend('DELETE', `/sessions/${id}`, undefined, z.undefined()).then(() => forgetSessions((one) => one === id)),
-    onSuccess: (_none, id) => {
+    // `worktree` answers whether the worktree goes too; left out, the daemon follows the Repo's cleanup rules.
+    mutationFn: ({ id, worktree }: { id: string; worktree?: 'remove' | 'keep' }) =>
+      apiSend('DELETE', `/sessions/${id}${worktree ? `?worktree=${worktree}` : ''}`, undefined, z.undefined()).then(
+        () => forgetSessions((one) => one === id),
+      ),
+    onSuccess: (_none, { id }) => {
       client.setQueriesData<Session[]>({ queryKey: queryKeys.sessions }, (list) =>
         list?.filter((session) => session.id !== id),
       );

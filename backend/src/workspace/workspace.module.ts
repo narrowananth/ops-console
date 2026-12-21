@@ -15,6 +15,8 @@ import { RepoJoinService } from './repo-join.service';
 import { SessionAutoSettle } from './session-auto-settle';
 import { SessionDiffs } from './session-diffs.service';
 import { SessionSpawnService } from './session-spawn.service';
+import { StorageCleanupController } from './storage-cleanup.controller';
+import { StorageCleanupService } from './storage-cleanup.service';
 import { PullRequestsController, WorkspaceSessionsController } from './workspace.controller';
 import { WorkspaceSessionsService } from './workspace-sessions.service';
 
@@ -25,7 +27,7 @@ export class WorkspaceModule {
     return {
       module: WorkspaceModule,
       global: true,
-      controllers: [WorkspaceSessionsController, PullRequestsController, FileMenuController],
+      controllers: [WorkspaceSessionsController, PullRequestsController, FileMenuController, StorageCleanupController],
       providers: [
         { provide: GIT_HOSTS, useValue: config.hosts ?? new CliGitHosts() },
         { provide: FOLDER_OPENER, useValue: config.opener ?? openFolder },
@@ -41,6 +43,7 @@ export class WorkspaceModule {
         SessionSpawnService,
         SessionAutoSettle,
         SessionDiffs,
+        StorageCleanupService,
         { provide: OPEN_PR_BRANCHES, useExisting: PullRequestsService },
       ],
       exports: [

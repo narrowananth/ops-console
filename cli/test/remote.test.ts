@@ -1,4 +1,4 @@
-import { writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
@@ -225,6 +225,40 @@ describe('ops-console remote, pair and devices', () => {
     expect(result.code).toBe(1);
     expect(result.stderr).toContain('More than one device shows K7QF-M2XP');
     expect(daemon.calls.at(-1)).toMatchObject({ method: 'GET' });
+  });
+
+  it('up --lan writes OPS_CONSOLE_LAN to service.env and listens on the network; --no-lan turns it off', async () => {
+    const daemon = await started();
+    const lan = await cli(daemon.dataDir, ['up', '--lan']);
+    expect(lan.code).toBe(0);
+    expect(await readFile(path.join(daemon.dataDir, 'service.env'), 'utf8')).toBe('OPS_CONSOLE_LAN=true\n');
+    expect(daemon.calls.at(-1)).toMatchObject({ method: 'PUT', body: { mode: 'lan' } });
+    expect(lan.stdout).toContain('mode       lan');
+    expect(lan.stdout).toContain('ops-console pair');
+
+    const off = await cli(daemon.dataDir, ['up', '--no-lan']);
+    expect(off.code).toBe(0);
+    expect(await readFile(path.join(daemon.dataDir, 'service.env'), 'utf8')).toBe('OPS_CONSOLE_LAN=false\n');
+    expect(daemon.calls.at(-1)).toMatchObject({ method: 'PUT', body: { mode: 'off' } });
+
+    // Without a flag it only shows how other devices reach the console.
+    const shown = await cli(daemon.dataDir, ['up']);
+    expect(shown.stdout).toContain('mode       off');
+    expect(daemon.calls.at(-1)).toMatchObject({ method: 'GET', url: '/api/remote-access' });
+    expect((await cli(daemon.dataDir, ['up', '--lan', '--no-lan'])).code).toBe(2);
+  });
+
+  it('trace summary reads the data folder the CLI runs on', async () => {
+    const daemon = await started();
+    const end = `${BigInt(Date.now() - 1000) * 1_000_000n}`;
+    await mkdir(path.join(daemon.dataDir, 'traces'));
+    await writeFile(
+      path.join(daemon.dataDir, 'traces', 'daemon.trace.ndjson'),
+      `${JSON.stringify({ name: 'GET /api/health', durationMs: 4, endTimeUnixNano: end })}\n`,
+    );
+    const result = await cli(daemon.dataDir, ['trace', 'summary', '--since', '5m']);
+    expect(result.code).toBe(0);
+    expect(result.stdout).toMatch(/^GET \/api\/health +1 +- +4ms +4ms +4ms +0 +0$/m);
   });
 
   it('draws a square QR code with a quiet zone', () => {

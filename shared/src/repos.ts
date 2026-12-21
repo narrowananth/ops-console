@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { repoWorktreeCleanupPatchSchema, repoWorktreeCleanupSchema } from './storage-cleanup';
 
 export enum GitHost {
   Github = 'github',
@@ -44,6 +45,8 @@ export const repoSchema = z.object({
   missing: z.boolean(),
   /** Sessions in this Repo; removing it asks whether to keep or delete them. */
   session_count: z.number().int(),
+  /** The Repo's own Worktree cleanup: null inherits Settings › Worktrees. */
+  worktree_cleanup: repoWorktreeCleanupSchema.default(null),
 });
 
 export type Repo = z.infer<typeof repoSchema>;
@@ -159,7 +162,10 @@ export function parseCloneAddress(input: string): CloneAddress {
   return { ok: true, url, protocol, hostname, host: gitHostOf(hostname), name };
 }
 
-export const renameRepoSchema = z.object({ name: z.string().trim().min(1) });
+/** `PATCH /repos/:id`: a new name, the Repo's Worktree cleanup, or both. */
+export const renameRepoSchema = z
+  .object({ name: z.string().trim().min(1).optional(), worktree_cleanup: repoWorktreeCleanupPatchSchema.optional() })
+  .refine((body) => body.name !== undefined || body.worktree_cleanup !== undefined, 'name or worktree_cleanup');
 
 export const branchSchema = z.object({
   name: z.string(),

@@ -24,13 +24,13 @@ import { BellIcon, BookIcon, DockWindowIcon, PanelIcon } from '../components/ui/
 import { type PathwayState, StatusPill } from '../components/ui/pathway';
 import { ResizeHandle, usePanelWidth } from '../components/ui/resize-handle';
 import { useCommand, useKeybindingContext, useShortcutLabel } from '../keybindings/commands';
+import { useShowsRepo } from '../lib/background-lease';
 import { copyLabel, useCopy } from '../lib/clipboard';
 import {
   useAlert,
   useBrowserTabCount,
   useCheckpoints,
   useDeletePrompt,
-  useDeleteSession,
   useEditMessage,
   useForkSession,
   useLocalServers,
@@ -57,6 +57,7 @@ import { CommitDialog } from './commit-dialog';
 import type { ComposerCommand } from './composer-menus';
 import { ConversationMap, ScrollToEnd, useFollowLatest } from './conversation';
 import { PROACTIVE_FILES, PROACTIVE_LINES, proactiveDiffs } from './diff-settings';
+import { DeleteSessionDialog } from './delete-session-dialog';
 import { closeEdit, EditPrompt, openEdit, useEditOpen } from './edit-prompt';
 import { FindBar } from './find-bar';
 import { alertPath, pullRequestPath, sessionPath } from './links';
@@ -98,7 +99,6 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
     () => outputsByMessage(messages.data ?? [], outputFiles.data ?? []),
     [messages.data, outputFiles.data],
   );
-  const remove = useDeleteSession();
   const { mutateAsync: edit } = useEditMessage(id);
   const { mutateAsync: fork } = useForkSession();
   const navigate = useNavigate();
@@ -197,6 +197,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   const stop = useStopSession(id);
   const pullsRepoId = session?.kind === SessionKind.Repo ? session.repo_id : null;
   const pulls = useRepoPullRequests(pullsRepoId);
+  useShowsRepo(pullsRepoId);
   // The merged and closed lists are read only once the open one answered and left a pull request of the Session out.
   const missingFromOpen =
     pulls.isSuccess &&
@@ -552,16 +553,14 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
           </span>
         </header>
         {confirmDelete && (
-          <ConfirmDialog
+          <DeleteSessionDialog
+            session={session}
             title="Delete this Session?"
-            action="Delete"
-            pending={remove.isPending}
-            error={remove.isError ? remove.error.message : null}
-            onConfirm={() => remove.mutate(id, { onSuccess: () => setConfirmDelete(false) })}
+            onDone={() => setConfirmDelete(false)}
             onCancel={() => setConfirmDelete(false)}
           >
             “{session.title}” and its conversation are deleted. The files in the Repo stay as they are.
-          </ConfirmDialog>
+          </DeleteSessionDialog>
         )}
         {deleting !== null && (
           <ConfirmDialog
@@ -834,11 +833,11 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                         ) : null
                       }
                       remove={{
-                        disabled: busy || remove.isPending,
+                        disabled: busy,
                         title: busy
                           ? 'Stop the agent first'
                           : 'Delete this Session and its conversation. The files in the Repo stay as they are.',
-                        error: remove.isError ? remove.error.message : null,
+                        error: null,
                         onDelete: () => setConfirmDelete(true),
                       }}
                       diff={diff.data}

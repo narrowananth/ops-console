@@ -20,6 +20,7 @@ import {
   answerQuestionsSchema,
   type CheckpointDiff,
   type DeletedPrompt,
+  deleteSessionQuerySchema,
   type EditedMessage,
   editMessageSchema,
   type FollowUp,
@@ -213,9 +214,9 @@ export class SessionsController {
 
   @Delete(':id')
   @HttpCode(204)
-  async remove(@Param() params: unknown): Promise<void> {
+  async remove(@Param() params: unknown, @Query() query: unknown): Promise<void> {
     const { id } = parseInput(idParams, params, 'params');
-    this.sessions.remove(id);
+    this.sessions.remove(id, parseInput(deleteSessionQuerySchema, query, 'query'));
     await this.outputs.remove(id);
     await this.attachments.remove(id);
   }

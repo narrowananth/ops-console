@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { Inject, Injectable, type OnApplicationBootstrap, Optional } from '@nestjs/common';
 import {
+  applyRepoWorktreeCleanup,
   ErrorCode,
   isCloneFolderName,
   parseCloneAddress,
@@ -10,8 +11,15 @@ import {
   REPOS_SETTING_DEFAULT,
   RemovedRepoSessions,
   type Repo,
+  type RepoWorktreeCleanup,
+  type RepoWorktreeCleanupPatch,
   reposSettingSchema,
+  repoWorktreeCleanupSchema,
   SessionState,
+  WORKTREE_CLEANUP_DEFAULT,
+  WORKTREE_CLEANUP_SETTING,
+  type WorktreeCleanupRules,
+  worktreeCleanupRulesSchema,
 } from '@ops-console/shared';
 import { and, count, eq, isNull } from 'drizzle-orm';
 import { SessionsService } from '../agent/sessions.service';
@@ -59,6 +67,28 @@ export class ReposService implements OnApplicationBootstrap {
     @Optional() @Inject(SessionsService) private readonly sessions?: SessionsService,
   ) {
     registry.register({ key: REPOS_SETTING, schema: reposSettingSchema, default: REPOS_SETTING_DEFAULT });
+    registry.register({
+      key: WORKTREE_CLEANUP_SETTING,
+      schema: worktreeCleanupRulesSchema,
+      default: WORKTREE_CLEANUP_DEFAULT,
+      onChange: () => this.cleanupChanged(),
+    });
+  }
+
+  private readonly cleanupListeners: (() => void)[] = [];
+
+  /** Hears a change to the global Worktree cleanup rules or to a Repo's own. */
+  onWorktreeCleanupChange(listener: () => void): void {
+    this.cleanupListeners.push(listener);
+  }
+
+  private cleanupChanged(): void {
+    for (const listener of this.cleanupListeners) listener();
+  }
+
+  /** The global Worktree cleanup rules (Settings › Worktrees). */
+  worktreeCleanupRules(): WorktreeCleanupRules {
+    return this.settings.get(WORKTREE_CLEANUP_SETTING, worktreeCleanupRulesSchema);
   }
 
   /** The pull request list reads the stored host and slug, so they are right before anyone opens the Repos page. */
@@ -169,12 +199,23 @@ export class ReposService implements OnApplicationBootstrap {
     return this.import(dir);
   }
 
-  /** Changes the display name only. */
-  async rename(id: string, name: string): Promise<Repo> {
-    this.row(id);
+  /** Changes the display name, the Repo's own Worktree cleanup, or both. */
+  async update(id: string, patch: { name?: string; worktree_cleanup?: RepoWorktreeCleanupPatch }): Promise<Repo> {
+    const row = this.row(id);
+    const cleanup =
+      patch.worktree_cleanup === undefined
+        ? undefined
+        : applyRepoWorktreeCleanup(this.worktreeCleanupRules(), cleanupOf(row), patch.worktree_cleanup);
     this.store.write((tx) => {
-      tx.update(repos).set({ name }).where(eq(repos.id, id)).run();
+      tx.update(repos)
+        .set({
+          ...(patch.name === undefined ? {} : { name: patch.name }),
+          ...(cleanup === undefined ? {} : { worktreeCleanup: cleanup === null ? null : JSON.stringify(cleanup) }),
+        })
+        .where(eq(repos.id, id))
+        .run();
     });
+    if (cleanup !== undefined) this.cleanupChanged();
     return this.get(id);
   }
 
@@ -285,6 +326,7 @@ export class ReposService implements OnApplicationBootstrap {
       missing,
       session_count:
         this.store.db.select({ n: count() }).from(sessions).where(eq(sessions.repoId, row.id)).get()?.n ?? 0,
+      worktree_cleanup: cleanupOf(row),
     };
   }
 
@@ -297,6 +339,19 @@ export class ReposService implements OnApplicationBootstrap {
     if (!row) throw new ApiError(404, ErrorCode.NotFound, 'no such Repo');
     return row;
   }
+}
+
+/** A Repo row's own Worktree cleanup; a value that no longer parses inherits. */
+export function cleanupOf(row: { worktreeCleanup: string | null }): RepoWorktreeCleanup {
+  if (row.worktreeCleanup === null) return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(row.worktreeCleanup);
+  } catch {
+    return null;
+  }
+  const parsed = repoWorktreeCleanupSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
 }
 
 /** A leading `~` is the home folder; a relative path stays relative to the daemon. */

@@ -37,6 +37,8 @@ export type AppParts = {
   keychainHandover: KeychainHandoverTracker;
   claudeBin: string;
   tailscale: Tailscale;
+  /** `OPS_CONSOLE_LAN` from `service.env`; null when unset. */
+  lan: boolean | null;
   /** The daemon's kept log lines and Trace spans, and the OTLP variables it started with. */
   diagnostics: DiagnosticsParts;
   /** Feature modules; each later spec adds its own. */
@@ -50,7 +52,7 @@ export class AppModule {
       module: AppModule,
       global: true,
       imports: [
-        RemoteModule.forRoot(parts.tailscale),
+        RemoteModule.forRoot(parts.tailscale, parts.lan),
         AuthModule,
         SettingsModule,
         DiagnosticsModule.forRoot(parts.diagnostics),

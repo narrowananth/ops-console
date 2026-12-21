@@ -1,22 +1,29 @@
+import { readFile, writeFile } from 'node:fs/promises';
 import { createServer, type RequestListener, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { hostname, networkInterfaces } from 'node:os';
+import path from 'node:path';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   ActionActor,
   ActionKind,
   ActionOutcome,
   ErrorCode,
+  LAN_ENV,
   machineFromHost,
   type PairedDevice,
   PairedDeviceState,
+  parseServiceEnv,
   RemoteAccessMode,
   type RemoteAccess as RemoteAccessView,
+  SERVICE_ENV_FILE,
+  upsertServiceEnv,
 } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { ActionLogService } from '../action-log/action-log.service';
 import { DAEMON_ADDRESS, type DaemonAddress } from '../common/daemon-address';
+import { DATA_DIR } from '../common/data-dir';
 import { ApiError } from '../common/errors';
 import { WsHub } from '../common/ws-hub';
 import { nowIso, settings } from '../db/schema';
@@ -31,6 +38,9 @@ import { TAILSCALE, type Tailscale, TailscaleUnavailable } from './tailscale';
  * `PUT /remote-access`.
  */
 const SETTING_KEY = 'remote_access';
+
+/** `OPS_CONSOLE_LAN` from `service.env` as the daemon started: true listens on the network, false keeps `lan` off. */
+export const REMOTE_LAN = Symbol('REMOTE_LAN');
 
 const storedSchema = z.object({
   mode: z.enum(RemoteAccessMode),
@@ -66,6 +76,8 @@ export class RemoteAccess {
     @Inject(ActionLogService) private readonly actions: ActionLogService,
     @Inject(TAILSCALE) private readonly tailscale: Tailscale,
     @Inject(SocketTickets) tickets: SocketTickets,
+    @Inject(DATA_DIR) private readonly dataDir: string,
+    @Inject(REMOTE_LAN) private readonly lan: boolean | null,
   ) {
     devices.onEnd((id) => hub.closeRemote(id));
     hub.useTickets((ticket) => {
@@ -92,6 +104,12 @@ export class RemoteAccess {
     this.handler = handler;
     const row = this.store.db.select().from(settings).where(eq(settings.key, SETTING_KEY)).get();
     if (row) this.stored = storedSchema.parse(JSON.parse(row.value));
+    // `service.env` decides between this machine only and the network at each start; Tailscale is neither.
+    if (this.lan === true && this.stored.mode !== RemoteAccessMode.Lan) {
+      this.save({ mode: RemoteAccessMode.Lan, port: this.stored.port });
+    } else if (this.lan === false && this.stored.mode === RemoteAccessMode.Lan) {
+      this.save({ mode: RemoteAccessMode.Off, port: this.stored.port });
+    }
     if (this.stored.mode === RemoteAccessMode.Off) return;
     try {
       await this.open(this.stored.mode, this.port());
@@ -190,8 +208,9 @@ export class RemoteAccess {
     }
     if (mode !== RemoteAccessMode.Tailscale) this.tailscaleAddress = null;
 
-    this.error = null;
     this.save(next);
+    this.error = null;
+    await this.followInServiceEnv(mode);
     const id = this.actions.start({
       sessionId: null,
       kind: ActionKind.Access,
@@ -202,6 +221,31 @@ export class RemoteAccess {
     this.actions.finish(id, ActionOutcome.Ok);
     this.announce();
     return this.view(null);
+  }
+
+  private save(next: Stored): void {
+    this.stored = next;
+    this.store.write((tx) =>
+      tx
+        .insert(settings)
+        .values({ key: SETTING_KEY, value: JSON.stringify(next) })
+        .onConflictDoUpdate({ target: settings.key, set: { value: JSON.stringify(next), updatedAt: nowIso } })
+        .run(),
+    );
+  }
+
+  /**
+   * A `service.env` that sets `OPS_CONSOLE_LAN` is changed to match, so the next start keeps the mode just set. A file
+   * without the line is left alone.
+   */
+  private async followInServiceEnv(mode: RemoteAccessMode): Promise<void> {
+    const file = path.join(this.dataDir, SERVICE_ENV_FILE);
+    const text = await readFile(file, 'utf8').catch(() => null);
+    if (text === null || parseServiceEnv(text).values[LAN_ENV] === undefined) return;
+    const value = mode === RemoteAccessMode.Lan ? 'true' : 'false';
+    await writeFile(file, upsertServiceEnv(text, LAN_ENV, value)).catch((error: unknown) => {
+      this.log.warn(`could not update ${SERVICE_ENV_FILE}: ${error instanceof Error ? error.message : error}`);
+    });
   }
 
   /** Fails at once, before anything changes, when Tailscale cannot serve. */

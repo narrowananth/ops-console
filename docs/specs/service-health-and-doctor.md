@@ -1,8 +1,8 @@
 # Service health and doctor
 
-**Status:** ready
-**Design:** none. The resource notice sits in the Sidebar above the Running tray. Keep awake and Reclaim database space sit
-in a new Maintenance section of Settings › General. `design/ops-console-sidebar.html` has neither.
+**Status:** shipped
+**Design:** none. The resource notice sits in the Sidebar above the Running tray. Keep awake, Background activity and Reclaim database
+space sit in a new Maintenance section of Settings › General. `design/ops-console-sidebar.html` has neither.
 
 ## Problem
 
@@ -20,8 +20,11 @@ prune, but only when no run is going, and a large file can hold gigabytes of fre
 
 t3code has all of this: `t3 doctor` with `--dry-run` and `--fix` (`docs/user/background-service.md`), resource notices
 with hide choices per device, keep awake while agents work (`apps/server/src/background/KeepAwake.ts`), and Reclaim
-database space in Settings once 1 GiB is reclaimable (`apps/server/src/persistence/DatabaseMaintenance.ts`). This
-change brings them to Ops Console.
+database space in Settings once 1 GiB is reclaimable (`apps/server/src/persistence/DatabaseMaintenance.ts`). It also
+manages its background service with `t3 service install|status|restart|uninstall`, guards it from the Linux OOM killer
+with `t3 service protect`, reads `service.env`, opens it to the network with `t3 up --lan`, paces and pauses background
+work with Background activity profiles (`docs/user/diagnostics.md`), and summarizes its trace files with
+`t3 trace summary`. This change brings all of them to Ops Console.
 
 ## Behavior
 
@@ -149,6 +152,101 @@ change brings them to Ops Console.
     **Reclaiming…** from the event sent before it starts, and the new size once the socket comes back.
 27. A second Reclaim while one runs, or one with less than 1 GiB reclaimable, gets 409 `invalid_state`.
 
+### `ops-console service`
+
+28. `ops-console service install` registers the daemon with the Service manager and starts it, as `start` does, then
+    prints `Service installed · ops-console@<version>`, the log's path and a hint to run `ops-console up --lan` for other
+    devices. A service that is already current and running prints
+    `Ops Console service is already installed with ops-console@<version> (<service file>)` and changes nothing.
+29. `ops-console service status` prints `Ops Console service`, then `Status:` (`installed · ops-console@<version>`,
+    `needs an update or repair`, `not installed` or `unavailable on this machine`), `Unit:` and `Logs:`. On Linux it adds
+    `Memory protection:` (`on` when `service protect` wrote its drop-in, else `off` with the command to run) and
+    `OOM score:`, the daemon's `oom_score_adj`. A problem adds `[<state>] <detail>` with the states of 2 and a `Next:`
+    line with t3code's fix (`linger-disabled`: `sudo loginctl enable-linger "$(id -un)"`; `restart-pending`:
+    `ops-console service restart`; `service-stopped` and `service-disabled`: the log and `ops-console service install`).
+    It exits 0 when the service is fine, else 1.
+30. `ops-console service restart` starts the daemon again on the installed version and prints
+    `Restarted the Ops Console service on ops-console@<version>.` With no service it says so and exits 1.
+    `ops-console service uninstall` stops the daemon and removes the registration, printing
+    `Removed the Ops Console service.` Data, logs and `service.env` stay.
+
+### `ops-console service protect`
+
+31. On Linux, `ops-console service protect` keeps the console answering when memory runs out. It refuses as root and on
+    other systems. It writes these drop-ins, named `90-ops-console-protect.conf`:
+    - as root, through one `sudo` call: `user.slice` and `user-<uid>.slice` `MemoryLow=2G`, and `user@<uid>.service`
+      `MemoryLow=2G` with `OOMScoreAdjust=-900`;
+    - as the operator: `systemd/user.conf.d` `DefaultOOMScoreAdjust=200`, `app.slice` `MemoryLow=1536M`, `init.scope`
+      `MemoryLow=256M`, and the `ops-console.service` unit `OOMScoreAdjust=-900`.
+    It first asks whether to protect `tailscaled` and SSH too (default no; `--yes` answers yes to every question). Yes
+    adds `system.slice` `MemoryLow=512M` and, for each of those units that exists, `MemoryLow=256M` with
+    `OOMScoreAdjust=-900`. It prints every file and setting, warns when the cgroup memory controller is missing, and
+    asks `Apply these settings?`. The root script reloads systemd and sets the running units' score at once. If `sudo`
+    fails, the operator's own drop-ins are taken back. The daemon takes its `-900` at `ops-console service restart`.
+32. `ops-console service protect --undo` lists the drop-ins it would remove, marking a shared one
+    `(kept while another user is protected)`, and on yes removes them. A shared drop-in goes only when no other user's
+    `user@*.service` drop-in remains.
+33. On Linux the daemon raises every process it starts, and everything under them, to `oom_score_adj` 300 when it is
+    lower, as the resource readings first see each one. The kernel then ends an agent, an MCP server or a terminal before
+    the daemon.
+
+### `service.env`
+
+34. `service.env` in the data folder holds `KEY=VALUE` lines the daemon adds to its environment at each start, over the
+    environment it inherited. Values are literal: quotes keep spaces and `#`, nothing expands, `#` starts a comment and
+    `export ` is allowed. It cannot set `PATH`, `OPS_CONSOLE_DATA_DIR`, `NODE_COMPILE_CACHE` or `UV_THREADPOOL_SIZE`; the
+    daemon logs the names it ignored, and the doctor warns about them. The file survives installs, updates and
+    `uninstall`. The CLI reads `OPS_CONSOLE_PORT` from it before the shell's. A change takes effect at
+    `ops-console service restart`.
+
+### `ops-console up`
+
+35. `ops-console up` starts the service when the daemon is not running, then prints how other devices reach it (the
+    Remote access view) and suggests `ops-console pair`.
+36. `ops-console up --lan` writes `OPS_CONSOLE_LAN=true` to `service.env` and turns Remote access to `lan`.
+    `--no-lan` writes `OPS_CONSOLE_LAN=false` and turns a `lan` console `off`; Tailscale stays as it is. A refused change
+    puts `service.env` back as it was.
+37. At start, `OPS_CONSOLE_LAN=true` opens Remote access as `lan` and `false` closes a `lan` one. When the operator
+    changes Remote access in Settings or with `ops-console remote`, the daemon rewrites an `OPS_CONSOLE_LAN` line already
+    in `service.env` to match, so a restart keeps the choice.
+
+### Background activity
+
+38. Settings › General › Maintenance offers Background activity: **Balanced** (the default), **Performance** or
+    **Battery saver**. Each sets t3code's values:
+
+    | | Performance | Balanced | Battery saver |
+    |---|---|---|---|
+    | Git fetch interval | 15 s | 30 s | off |
+    | Provider check interval | 1 min | 5 min | 15 min |
+    | Pause when this machine is locked | on | on | on |
+    | Pause in Low Power Mode | off | on | on |
+    | Pause on battery | off | off | on |
+    | Reading the machine (in use, locked) | 30 s, 2 min | 30 s, 5 min | 1 min, 10 min |
+
+39. **Advanced** changes any of the first five. A value that differs from the profile's makes it Custom, shown with
+    Reset to the profile; a value equal to the profile's is not kept.
+40. The daemon reads the machine itself: on macOS the lock from `ioreg`, the battery and Low Power Mode from `pmset`; on
+    Linux the lock from logind's `LockedHint`, the battery from `/sys/class/power_supply`, low power from the ACPI
+    platform profile or `powerprofilesctl`; on Windows the battery only. A switch the OS cannot read is disabled with
+    "This OS doesn't report it", and a reading that fails never pauses anything.
+41. While a pause applies, the daemon fetches no Repo and skips the scheduled provider check. The status line says
+    paused and why (Locked, Low power, On battery), or how many Repos it fetches.
+42. **Git fetch**: a browser tab renews a lease every 75 seconds, for 120 seconds, naming the Repos of the Sessions it
+    shows, and releases it when hidden. Every Repo under a live lease with an `origin` is fetched
+    (`git fetch --quiet --no-tags --no-write-fetch-head origin`) every Git fetch interval. Outside Performance the
+    lease must come from a tab in front: focused or used in the last minute. A failed fetch waits 30 seconds doubling
+    to 15 minutes, never less than the interval; a fetch that moved no ref waits the interval doubling to 5 minutes. A
+    fetch that moved a ref sends `repo.branches_changed`. A lease names at most 16 Repos, lasts 45 seconds by default
+    and 120 at most.
+43. **Provider checks** are the reads of the agents' sign-ins and usage. They run every Provider check interval while
+    not paused, whether or not a browser is open, since account switching uses them.
+
+### Trace files
+
+44. The daemon also writes every Trace span to rotating trace files, which `ops-console trace summary` reads
+    ([diagnostics-page](diagnostics-page.md)).
+
 ## Settled
 
 - **Doctor runs offline, Settings runs in the daemon**: the doctor stops the Service manager's daemon and rebuilds the
@@ -156,6 +254,11 @@ change brings them to Ops Console.
   rebuilds in place, which is t3code's "pauses the server/agents during repair".
 - **Pausing is Pause**: the reclaim pauses runs the way the Running tray's Pause does and resumes them the way Play
   does, so a paused run carries on from its conversation.
+- **Background profiles are t3code's**, values and all; Battery saver turns the Git fetch off.
+- **The daemon reads the machine itself**: t3code reads lock and battery through its Electron app; the daemon here runs
+  without one, so it asks the OS.
+- **`service.env` lives in the data folder** and the daemon loads it, so the Service manager's registration does not
+  change when the file does.
 - **Thresholds are t3code's**: the 1 GiB offer, the 1.1 times copy factor, the pressure grades, the 40% exit ratio, the
   5-second reading, the 30-second episode gap, the 60-second keep-awake grace and the 5-second to 10-minute backoff.
 - **One machine**: the console has one daemon, so a hide names its kind only. t3code's per-environment summary ("3
@@ -175,7 +278,15 @@ change brings them to Ops Console.
   kernel's critical level only.
 - **Keep awake through Windows FFI**: t3code calls `SetThreadExecutionState` through `ffi-rs` first. Here PowerShell
   does it, with no native module added.
-- **Linux OOM-killer protection** (`t3 service protect`): left out. It needs root and edits system files.
+- **Thermal pause**: t3code also pauses on a serious thermal state, which its Electron app reports. The daemon has no
+  way to read it without native code.
+- **A browser in low-power mode**: browsers do not report it, as in t3code's web client.
+- **Pausing Connection and MCP health checks**: they keep their own intervals.
+- **Provider checks waiting for a lease**: t3code checks providers only while a client watches. Here account switching
+  reads usage with no browser open, so only the pause applies.
+- **Lock and Low Power Mode on Windows**: the daemon reads the battery only.
+- **`OPS_CONSOLE_HOST`**: t3code lets `T3CODE_HOST` override `--lan`. The console's own port stays on loopback (ADR
+  0003); Remote access is the only listener on the network.
 - **Repairing a damaged database**: `quick_check` reports damage. Restoring from a snapshot belongs to `release-channels`.
 
 ## Safety
@@ -230,6 +341,43 @@ Scope `settings`. Starts a reclaim and answers 202 with `{ data: Maintenance }`,
 
 Takes `keep_awake_while_agents_work`, a boolean, default `true`.
 
+### `GET /background-activity`
+
+Scope `read`. Answers `{ data: BackgroundActivity }`:
+
+```json
+{
+  "setting": { "profile": "balanced", "overrides": { "git_fetch_interval_seconds": 60 } },
+  "knobs": {
+    "pause_when_locked": true,
+    "pause_on_low_power": true,
+    "pause_on_battery": false,
+    "git_fetch_interval_seconds": 60,   // 0 is off
+    "provider_check_minutes": 5
+  },
+  "custom": true,
+  "power": { "locked": false, "low_power": null, "on_battery": false, "read_at": "…" }, // null: not read
+  "detects": { "locked": true, "low_power": true, "on_battery": true },
+  "paused": [],                        // "locked" | "low_power" | "on_battery"
+  "fetching_repo_ids": ["r_1"]
+}
+```
+
+### `PUT /background-activity/leases/:client_id`
+
+Scope `read`. Body `{ "repo_ids": string[] (at most 16), "foreground": boolean, "ttl_ms"?: 1000–120000 }`. Answers
+204. Empty `repo_ids` releases the lease.
+
+### `PATCH /settings`, `background_activity`
+
+`{ "profile": "performance" | "balanced" | "battery_saver", "overrides": { … } }`, stored without overrides equal to the
+profile's.
+
+### WebSocket `background_activity.changed`
+
+Server to client. Payload: `BackgroundActivity`. Fires when the setting, the machine's state or the fetched Repos
+change.
+
 ### WebSocket `maintenance.changed`
 
 Server to client. Payload: `Maintenance`. Fires when a resource level or `severe_since` changes, when the inhibitor
@@ -244,7 +392,10 @@ takes or releases its hold, and when a reclaim starts or ends.
 - **Settings › General › Maintenance** (`#maintenance`): a Keep awake toggle with "Keeping this machine awake now" or
   "Not holding the machine awake", or "This OS has no way to hold sleep off" when unsupported. Below it the Database
   row: size, reclaimable space, and Reclaim when offered (with a spinner and "Reclaiming…" while it runs), then the
-  last reclaim's result or error. Loading shows the rows with dashes; an error shows the error line.
+  last reclaim's result or error. Loading shows the rows with dashes; an error shows the error line. Then Background
+  activity: the three profiles, the status line, and Advanced with the three pause switches, Git fetch interval (Off,
+  15 s, 30 s, 1 min, 5 min) and Provider check interval (1, 5, 15 min). Storage cleanup's Delete now and log retention
+  follow ([worktree-cleanup](worktree-cleanup.md)).
 
 ## Rejected
 
@@ -265,6 +416,13 @@ takes or releases its hold, and when a reclaim starts or ends.
   pauses runs while it rebuilds; from `ops-console doctor` it stops the daemon.
 - **Doctor**: `ops-console doctor`, which checks the Service manager, the data folder, the database, the disk and the
   port, and offers repairs.
+- **Service environment**: `service.env` in the data folder, `KEY=VALUE` lines the daemon adds to its environment at
+  each start.
+- **Memory protection**: the systemd drop-ins `ops-console service protect` writes so the Linux OOM killer ends agents
+  before the daemon.
+- **Background activity**: the profile (Balanced, Performance, Battery saver, or Custom) that sets how often the daemon
+  fetches Repos and checks providers, and when it pauses them: locked, Low Power Mode, on battery.
+- **Visibility lease**: a browser tab's renewed claim that it shows some Repos, which the background Git fetch follows.
 
 ## Seams
 
@@ -276,9 +434,13 @@ takes or releases its hold, and when a reclaim starts or ends.
 - **CLI doctor (unit, real SQLite in a temp folder, fake Service manager)**: 1 to 12.
 - **CLI on an installed machine (fake `launchctl`)**: 13 and the doctor's text on a real install.
 - **Browser (Playwright, `/maintenance` answered by the spec)**: 16 to 18, 22, 23 and 26.
+- **CLI (unit, plans and fakes)**: 28 to 32 (the protect plan, its script, undo and rollback, without real `sudo`), 34
+  to 36.
+- **Daemon + SQLite (`startTestDaemon` with a fake power probe and fetcher, a real git origin)**: 33 (a fake `/proc`),
+  37 to 43.
+- **Browser (Playwright, `/background-activity` answered by the spec)**: 38, 39, 41 and the lease of 42.
 
 ## Out of scope
 
 - The Diagnostics page with logs, traces and child processes: `diagnostics-page`.
 - Database snapshots and rollback on update: `release-channels`.
-- Background activity presets (Balanced, Performance, Battery saver).

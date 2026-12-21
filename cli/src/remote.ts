@@ -17,7 +17,7 @@ const errorSchema = z.object({ error: z.object({ code: z.string(), message: z.st
 type Answer<T> = { ok: true; data: T } | { ok: false; message: string };
 
 /** One call to the daemon's own port with the session token: the CLI is a Loopback client (ADR 0003). */
-async function call<T extends z.ZodType>(
+export async function call<T extends z.ZodType>(
   runtime: Runtime,
   method: string,
   path: string,
@@ -88,7 +88,12 @@ export async function remote(runtime: Runtime, args: string[]): Promise<number> 
     console.error(`Remote access did not change: ${answer.message}`);
     return 1;
   }
-  const view = answer.data;
+  printRemote(answer.data);
+  return 0;
+}
+
+/** Remote access as `remote` and `up` print it. */
+export function printRemote(view: z.infer<typeof remoteAccessSchema>): void {
   const lines = [
     `mode       ${view.mode}`,
     `port       ${view.port}`,
@@ -101,7 +106,6 @@ export async function remote(runtime: Runtime, args: string[]): Promise<number> 
     lines.push('Plain HTTP: Pairing codes and Device tokens cross the network unencrypted. Tailscale is safer.');
   }
   console.log(lines.join('\n'));
-  return 0;
 }
 
 /** The QR code as terminal blocks, two rows of modules to a line, with the quiet zone QR readers need. */
