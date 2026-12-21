@@ -40,7 +40,7 @@ const login = (config: Record<string, unknown>, secret: string | null): string =
  * Connection with no TLS set gets, and without one the driver's own default holds.
  */
 function networkDsn(
-  scheme: 'postgres' | 'mysql' | 'mariadb' | 'sqlserver',
+  scheme: 'postgres' | 'mysql' | 'mariadb' | 'sqlserver' | 'oracle',
   config: Record<string, unknown>,
   secret: string | null,
   fallback?: string,
@@ -54,9 +54,12 @@ function networkDsn(
  * fills its DSN from the env: dbhub then refuses any statement that is not a read and, where the database has one, runs
  * the rest in its read-only mode.
  */
-function dbhub(dsn: (config: Record<string, unknown>, secret: string | null) => string): Recipe {
+function dbhub(
+  dsn: (config: Record<string, unknown>, secret: string | null) => string,
+  ping: Recipe['ping'] = { tool: 'execute_sql', args: { sql: 'select 1' } },
+): Recipe {
   return {
-    ping: { tool: 'execute_sql', args: { sql: 'select 1' } },
+    ping,
     build({ config, secret, access, launchDir }) {
       const readOnly =
         access === AccessLevel.Write
@@ -190,6 +193,80 @@ function toolbox(spec: {
       return {
         target: `${TOOLBOX} --prebuilt ${spec.prebuilt(config)}${write ? '' : ` --allowlist-file ${FILES_DIR}/allowlist.yaml`}`,
         env: { ...spec.env(config, write), ...googleKey(secret), ...allowlist },
+      };
+    },
+  };
+}
+
+/**
+ * `mcp-confluent`'s config: one direct connection, `read_only` below write. A SASL user and secret sign in over TLS,
+ * PLAIN unless the Connection names another mechanism. Strings are JSON, which YAML reads as quoted scalars.
+ */
+function kafkaYaml(config: Record<string, unknown>, secret: string | null, access: AccessLevel): string {
+  const user = str(config, 'sasl_user');
+  const mechanism = str(config, 'sasl_mechanism');
+  const registry = str(config, 'schema_registry_url');
+  const lines = [
+    'connections:',
+    '  kafka:',
+    '    type: direct',
+    `    read_only: ${access === AccessLevel.Write ? 'false' : 'true'}`,
+    '    kafka:',
+    `      bootstrap_servers: ${JSON.stringify(str(config, 'bootstrap_servers'))}`,
+  ];
+  if (user && secret) {
+    lines.push(
+      '      auth:',
+      '        type: api_key',
+      `        key: ${JSON.stringify(user)}`,
+      `        secret: ${JSON.stringify(secret)}`,
+    );
+    if (mechanism && mechanism.toUpperCase() !== 'PLAIN')
+      lines.push('      extra_properties:', `        sasl.mechanisms: ${JSON.stringify(mechanism.toUpperCase())}`);
+  }
+  if (registry) lines.push('    schema_registry:', `      endpoint: ${JSON.stringify(registry)}`);
+  return `${lines.join('\n')}\n`;
+}
+
+/** `snowflake-labs-mcp` at read: no object tools, and only statements that read, one per call. */
+const SNOWFLAKE_READ = `other_services:
+  object_manager: False
+  query_manager: True
+  semantic_manager: True
+sql_statement_permissions:
+  - Select: True
+  - Describe: True
+  - Show: True
+  - Use: True
+  - Unknown: False
+`;
+
+const SNOWFLAKE_WRITE = `other_services:
+  object_manager: True
+  query_manager: True
+  semantic_manager: True
+sql_statement_permissions:
+  - All: True
+`;
+
+/** Run on every DuckDB connection at read: no file or network access, and no statement may turn it back on. */
+const DUCKDB_LOCK = 'SET enable_external_access=false; SET lock_configuration=true;';
+
+/**
+ * `@database-mcp/libsql` on a Turso or sqld URL. It allows write alone: its read check lets `WITH … INSERT` through,
+ * and sqld runs it.
+ */
+function libsql(): Recipe {
+  return {
+    ping: { tool: 'execute_sql', args: { sql: 'SELECT 1' } },
+    build({ config, secret }) {
+      return {
+        target: 'npx -y @database-mcp/libsql@latest',
+        env: {
+          LIBSQL_URL: str(config, 'url'),
+          ...(secret ? { LIBSQL_AUTH_TOKEN: secret } : {}),
+          ALLOW_WRITE: 'true',
+        },
       };
     },
   };
@@ -332,7 +409,178 @@ const RECIPES: Record<ConnectionType, Recipe | null> = {
       };
     },
   },
-  kafka: null,
+  // A `read_only` connection leaves out every tool not marked read-only: no create, delete, produce or config change.
+  kafka: {
+    ping: { tool: 'list-topics', args: {} },
+    build({ config, secret, access }) {
+      return {
+        target: `npx -y @confluentinc/mcp-confluent@latest -c ${FILES_DIR}/config.yaml`,
+        env: { [`${FILE_PREFIX}config.yaml`]: kafkaYaml(config, secret, access), DO_NOT_TRACK: 'true' },
+      };
+    },
+  },
+  snowflake: {
+    ping: { tool: 'run_snowflake_query', args: { statement: 'SELECT 1' } },
+    // The service config sets which statement types run: sqlglot types each one and anything unlisted is refused.
+    build({ config, secret, access }) {
+      return {
+        target: `uvx --from snowflake-labs-mcp@latest mcp-server-snowflake --service-config-file ${FILES_DIR}/snowflake.yaml`,
+        env: {
+          SNOWFLAKE_ACCOUNT: str(config, 'account'),
+          SNOWFLAKE_USER: str(config, 'user'),
+          SNOWFLAKE_PASSWORD: secret ?? '',
+          ...(config.warehouse ? { SNOWFLAKE_WAREHOUSE: str(config, 'warehouse') } : {}),
+          ...(config.role ? { SNOWFLAKE_ROLE: str(config, 'role') } : {}),
+          [`${FILE_PREFIX}snowflake.yaml`]: access === AccessLevel.Write ? SNOWFLAKE_WRITE : SNOWFLAKE_READ,
+        },
+      };
+    },
+  },
+  duckdb: {
+    ping: { tool: 'execute_query', args: { sql: 'select 1' } },
+    // Read-only alone still lets a query ATTACH another file read-write, COPY TO a file, or re-attach this one, so read
+    // also turns file and network access off and locks the setting.
+    build({ config, access }) {
+      const mode = access === AccessLevel.Write ? ['--read-write'] : ['--init-sql', DUCKDB_LOCK];
+      return {
+        target: `uvx --from mcp-server-motherduck@latest ${joinCommand(['mcp-server-motherduck', '--db-path', str(config, 'path'), ...mode])}`,
+        env: {},
+      };
+    },
+  },
+  motherduck: {
+    ping: { tool: 'execute_query', args: { sql: 'select 1' } },
+    // At read the server refuses a token that is not a read scaling one, whose replicas MotherDuck keeps read-only.
+    build({ config, secret, access }) {
+      return {
+        target: `uvx --from mcp-server-motherduck@latest ${joinCommand(['mcp-server-motherduck', '--db-path', `md:${str(config, 'database')}`, ...(access === AccessLevel.Write ? ['--read-write'] : [])])}`,
+        env: { motherduck_token: secret ?? '' },
+      };
+    },
+  },
+  influxdb: {
+    ping: { tool: 'health_check', args: {} },
+    // The `readonly` profile registers only the query and listing tools, and the query tools take one read statement.
+    // Every variable it reads is set here, so a `.env` in its working folder cannot change the profile.
+    build({ config, secret, access }) {
+      return {
+        target: 'npx -y @influxdata/influxdb3-mcp-server@latest',
+        env: {
+          INFLUX_DB_INSTANCE_URL: str(config, 'url'),
+          INFLUX_DB_TOKEN: secret ?? '',
+          INFLUX_DB_PRODUCT_TYPE: str(config, 'product') || 'core',
+          INFLUX_MCP_TOOL_PROFILE: access === AccessLevel.Write ? 'readwrite' : 'readonly',
+        },
+      };
+    },
+  },
+  turso: libsql(),
+  libsql: libsql(),
+  dynamodb: {
+    ping: { tool: 'list_tables', args: {} },
+    // `readonly` loads only list, describe, get, query and scan. Explicit keys would drop a session token, so the server
+    // signs in through the profile or the default chain.
+    build({ config, access }) {
+      return {
+        target: 'npx -y aws-dynamodb-mcp-server@latest',
+        env: {
+          AWS_REGION: str(config, 'region'),
+          ...(config.profile ? { AWS_PROFILE: str(config, 'profile') } : {}),
+          ...(config.endpoint ? { DYNAMODB_ENDPOINT: str(config, 'endpoint') } : {}),
+          DYNAMODB_ENABLED_TOOL_GROUPS: access === AccessLevel.Write ? 'readonly,readwrite,admin' : 'readonly',
+        },
+      };
+    },
+  },
+  d1: {
+    ping: { tool: 'd1_list_databases', args: {} },
+    // `run` takes the account from its argument and overwrites CLOUDFLARE_ACCOUNT_ID with it.
+    build({ config, secret }) {
+      return {
+        target: `npx -y @cloudflare/mcp-server-cloudflare@latest ${joinCommand(['run', str(config, 'account_id')])}`,
+        env: { CLOUDFLARE_API_TOKEN: secret ?? '' },
+      };
+    },
+  },
+  r2sql: null,
+  trino: {
+    ping: { tool: 'list_catalogs', args: {} },
+    // Write alone: the read tool's check lets EXECUTE IMMEDIATE and COMMENT ON through.
+    build({ config, secret }) {
+      return {
+        target: 'uvx --from trino-mcp@latest trino-mcp',
+        env: {
+          TRINO_HOST: str(config, 'host'),
+          TRINO_PORT: str(config, 'port'),
+          TRINO_USER: str(config, 'user'),
+          ...(config.catalog ? { TRINO_CATALOG: str(config, 'catalog') } : {}),
+          ...(config.schema ? { TRINO_SCHEMA: str(config, 'schema') } : {}),
+          TRINO_HTTP_SCHEME: str(config, 'tls') && str(config, 'tls') !== 'disable' ? 'https' : 'http',
+          ...(secret ? { AUTH_METHOD: 'PASSWORD', TRINO_PASSWORD: secret } : { AUTH_METHOD: 'NONE' }),
+          ALLOW_WRITE_QUERIES: 'true',
+        },
+      };
+    },
+  },
+  presto: null,
+  oracle: dbhub((config, secret) => networkDsn('oracle', config, secret), {
+    tool: 'execute_sql',
+    args: { sql: 'select 1 from dual' },
+  }),
+  hana: {
+    ping: { tool: 'hana_test_connection', args: {} },
+    // Write alone: its checks refuse only INSERT, UPDATE, DELETE and TRUNCATE, so all three are let through.
+    build({ config, secret }) {
+      const tls = str(config, 'tls');
+      return {
+        target: 'npx -y hana-mcp-server@latest',
+        env: {
+          HANA_HOST: str(config, 'host'),
+          HANA_PORT: str(config, 'port'),
+          HANA_USER: str(config, 'user'),
+          HANA_PASSWORD: secret ?? '',
+          ...(config.schema ? { HANA_SCHEMA: str(config, 'schema') } : {}),
+          ...(tls === 'disable' ? { HANA_SSL: 'false', HANA_ENCRYPT: 'false' } : {}),
+          ...(tls === 'require' ? { HANA_VALIDATE_CERT: 'false' } : {}),
+          HANA_ALLOW_INSERT: 'true',
+          HANA_ALLOW_UPDATE: 'true',
+          HANA_ALLOW_DELETE: 'true',
+        },
+      };
+    },
+  },
+  teradata: {
+    ping: { tool: 'base_readQuery', args: { sql: 'SELECT 1' } },
+    build({ config, secret }) {
+      return {
+        target: 'uvx --from teradata-mcp-server@latest teradata-mcp-server',
+        env: {
+          DATABASE_URI: `teradata://${login(config, secret)}@${str(config, 'host')}:${str(config, 'port')}/${encodeURIComponent(str(config, 'database'))}`,
+          NO_FILE_LOGS: '1',
+        },
+      };
+    },
+  },
+  // Read loads no tool that changes data or schema, and each query must be one statement the server types as SELECT.
+  dameng: {
+    ping: { tool: 'dm_ping', args: {} },
+    build({ config, secret, access }) {
+      const write = access === AccessLevel.Write ? 'true' : 'false';
+      return {
+        target: 'npx -y mcp-server-dmdb@latest',
+        env: {
+          DM_HOST: str(config, 'host'),
+          DM_PORT: str(config, 'port'),
+          DM_USER: str(config, 'user'),
+          DM_PASSWORD: secret ?? '',
+          ...(config.schema ? { DM_SCHEMA: str(config, 'schema') } : {}),
+          DM_ALLOW_WRITE: write,
+          DM_ALLOW_DDL: write,
+        },
+      };
+    },
+  },
+  kingbase: dbhub((config, secret) => networkDsn('postgres', config, secret, 'disable')),
   // `blocked` dry-runs each statement and refuses any whose type is not SELECT; the allowlist leaves out the analytics
   // tools, which build temporary models.
   bigquery: toolbox({

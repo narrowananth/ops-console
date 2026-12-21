@@ -32,11 +32,13 @@ URL.
    same Firebase key check, the same default Access Level (read where the type has a read-only server, else none).
 3. A type allows Access Level `read` only when its server enforces read-only at launch (postgres, mongodb, clickhouse,
    firebase). A type with a server but no read-only mode (redis) allows `none` and `write`. A type with no server
-   (kafka) allows `none` only. A save or edit with an Access Level the type does not allow is refused with the type's
+   (presto, r2sql) allows `none` only. A save or edit with an Access Level the type does not allow is refused with the type's
    own reason, such as "redis-mcp-server has no read-only mode".
 4. The Categories are Relational, Files, Cloud, Analytics, Key-Value and Document, and Other. Postgres is Relational,
    ClickHouse Analytics, Firebase Cloud, MongoDB and Redis Key-Value and Document, Kafka Other.
-   [sql-wire-databases](sql-wire-databases.md) adds the SQL engines, with SQLite in Files.
+   [sql-wire-databases](sql-wire-databases.md) adds the SQL engines, with SQLite in Files;
+   [cloud-warehouse-databases](cloud-warehouse-databases.md) and
+   [enterprise-sql-databases](enterprise-sql-databases.md) add the rest, Kafka's server among them.
 
 ### Setup tools read the catalog
 

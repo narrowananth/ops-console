@@ -37,11 +37,17 @@ const TYPES = [
   state('redis', 'installed'),
   state('clickhouse', 'installed'),
   state('firebase', 'installed'),
-  state('kafka', 'none'),
+  state('kafka', 'missing'),
   ...['mysql', 'mariadb', 'sqlserver', 'sqlite', 'cockroachdb', 'tidb', 'oceanbase', 'pglite'].map((id) =>
     state(id, 'installed'),
   ),
   ...['starrocks', 'redshift', 'databend'].map((id) => state(id, 'missing')),
+  ...['bigquery', 'spanner', 'snowflake', 'duckdb', 'motherduck', 'influxdb', 'turso', 'libsql', 'dynamodb', 'd1'].map(
+    (id) => state(id, 'missing'),
+  ),
+  ...['trino', 'hana', 'teradata', 'dameng'].map((id) => state(id, 'missing')),
+  ...['oracle', 'kingbase'].map((id) => state(id, 'installed')),
+  ...['r2sql', 'presto'].map((id) => state(id, 'none')),
 ];
 
 const event = (data: unknown) => JSON.stringify({ event: 'connection_type.install', at: NOW, data });
@@ -108,15 +114,28 @@ test('New Connection picks by Category and search, installs a missing server, an
   await page.getByRole('button', { name: 'New Connection' }).click();
   const dialog = page.getByRole('dialog', { name: 'New Connection' });
   const types = dialog.getByRole('list', { name: 'Connection types' });
-  await expect(types.getByRole('listitem')).toHaveCount(17);
+  await expect(types.getByRole('listitem')).toHaveCount(35);
 
   await dialog.getByRole('button', { name: /^Key-Value and Document/ }).click();
-  await expect(types.getByRole('listitem')).toHaveText([/MongoDB.*Install/, /Redis.*Installed/]);
+  await expect(types.getByRole('listitem')).toHaveText([/MongoDB.*Install/, /Redis.*Installed/, /DynamoDB.*Install/]);
   await dialog.getByRole('button', { name: /^Files/ }).click();
-  await expect(types.getByRole('listitem')).toHaveText([/SQLite.*Installed/]);
+  await expect(types.getByRole('listitem')).toHaveText([/SQLite.*Installed/, /DuckDB.*Install/]);
   await dialog.getByRole('button', { name: /^All/ }).click();
   await dialog.getByRole('searchbox', { name: 'Search types' }).fill('analytics');
-  await expect(types.getByRole('listitem')).toHaveText([/ClickHouse/, /StarRocks/, /Redshift/, /Databend/]);
+  await expect(types.getByRole('listitem')).toHaveText([
+    /ClickHouse/,
+    /StarRocks/,
+    /Redshift/,
+    /Databend/,
+    /BigQuery/,
+    /Snowflake/,
+    /DuckDB/,
+    /InfluxDB 3/,
+    /R2 SQL/,
+    /Trino/,
+    /Presto/,
+    /Teradata/,
+  ]);
   await dialog.getByRole('searchbox', { name: 'Search types' }).fill('');
 
   // A missing server installs when its type is picked; Save waits for it, and a failure offers Install again.
@@ -143,9 +162,9 @@ test('New Connection picks by Category and search, installs a missing server, an
 
   // Import from URL fills the form, password included, and Save sends it.
   await dialog.getByRole('button', { name: '← Back' }).click();
-  await dialog.getByLabel('Import from URL').fill('oracle://system@localhost/XE');
+  await dialog.getByLabel('Import from URL').fill('db2://admin@localhost/SAMPLE');
   await dialog.getByRole('button', { name: 'Import' }).click();
-  await expect(dialog.getByRole('alert')).toHaveText('No Connection type reads oracle:// yet.');
+  await expect(dialog.getByRole('alert')).toHaveText('No Connection type reads db2:// yet.');
   // A SQLite file takes no secret, so the form has no secret field.
   await dialog.getByLabel('Import from URL').fill('sqlite:///Users/me/app.db');
   await dialog.getByRole('button', { name: 'Import' }).click();
