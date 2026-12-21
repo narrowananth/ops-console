@@ -42,7 +42,7 @@ export type KnownNames = { repos?: ReadonlySet<string> };
 export const taggable = (name: string) => /^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/.test(name);
 
 /** What a mention menu is open for: the trigger character and the letters typed after it. */
-export type Token = { trigger: '$' | '@' | '/' | '&'; query: string; text: string; key: string };
+export type Token = { trigger: '$' | '@' | '/' | '&' | '#'; query: string; text: string; key: string };
 
 /** The `@` text for a path as the agent reads it: quoted when it holds a space. */
 export const filePath = (path: string) => (/\s/.test(path) ? `@"${path}"` : `@${path}`);
