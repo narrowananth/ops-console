@@ -2,6 +2,7 @@ import type { McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-
 import { Inject, Injectable } from '@nestjs/common';
 import { ActionKind, type LogSource, RunPurpose } from '@ops-console/shared';
 import { redact } from '../../action-log/redact';
+import { STORE, type Store } from '../../db/store';
 import { type IntegrationInput, integrationInputSchema, runCli } from '../integration-cli';
 import { offersNewRelicQuery } from '../mcp-scope';
 import { NEW_RELIC_QUERY_TOOL, type NewRelicQuery } from '../new-relic-tool';
@@ -23,6 +24,8 @@ import {
 } from '../pull-request-tool';
 import type { SessionReader } from '../read-session-tool';
 import { isOperatorChat, type Run } from '../runs';
+import { SESSION_GROUP_WRITE_TOOLS } from '../session-group-tools';
+import { SessionGroups } from '../session-groups';
 import {
   BROWSER_EVALUATE_TOOL,
   BROWSER_QUIET_TOOLS,
@@ -75,7 +78,11 @@ export class ConsoleTools {
   /** Who reads a Session's conversation for `read_session`. Set once by the runtime. */
   sessionReader: SessionReader | null = null;
 
-  constructor(@Inject(OutputFiles) private readonly outputs: OutputFiles) {}
+  constructor(
+    @Inject(OutputFiles) private readonly outputs: OutputFiles,
+    @Inject(SessionGroups) private readonly sessionGroups: SessionGroups,
+    @Inject(STORE) private readonly store: Store,
+  ) {}
 
   /**
    * The tools a run gets, by what it is: the operator's chat or a job, a pull request Round, a run with an output
@@ -119,7 +126,23 @@ export class ConsoleTools {
       offersNewRelicQuery(run.purpose, logSource) && this.newRelicQuery?.offers() ? this.newRelicQuery : null;
     // The operator's chat, and any run that opened with a handoff, reads its own Session's conversation.
     const reader = operatorChat || run.handedOver ? this.sessionReader : null;
-    const offered = { opener, prAction, joiner, spawner, saver, integrations, newRelic, browser, processes, setup, reader };
+    // The Session group tools: the operator's chat, while groups are on (docs/specs/session-groups.md).
+    const groups =
+      operatorChat && this.sessionGroups.enabled() ? { groups: this.sessionGroups, store: this.store } : null;
+    const offered = {
+      opener,
+      prAction,
+      joiner,
+      spawner,
+      saver,
+      integrations,
+      newRelic,
+      browser,
+      processes,
+      setup,
+      reader,
+      groups,
+    };
     const names = Object.entries(offered)
       .filter(([, one]) => one)
       .map(([name]) => name);
@@ -150,6 +173,9 @@ export class ConsoleTools {
       run.spawnCallIds.push(stepId);
       const repos = parsed.data.sessions.map((entry) => entry.repo);
       return { kind: ActionKind.Query, target: repos.join(', '), command: `spawn_sessions ${repos.join(', ')}` };
+    }
+    if (SESSION_GROUP_WRITE_TOOLS.has(toolName)) {
+      return { kind: ActionKind.Query, target: 'session groups', command: stepText(toolName, toolInput) };
     }
     if (toolName === JOIN_REPO_TOOL) {
       const parsed = joinRepoInputSchema.safeParse(toolInput);

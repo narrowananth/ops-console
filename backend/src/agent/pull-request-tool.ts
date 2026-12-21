@@ -5,6 +5,7 @@ import { ApiError } from '../common/errors';
 import { type IntegrationRunner, integrationInputSchema } from './integration-cli';
 import { type NewRelicQuery, newRelicQueryInputSchema, runNewRelicQuery } from './new-relic-tool';
 import { type FileSaver, runSaveFile, saveFileInputSchema } from './output-files';
+import { type SessionGroupToolsDeps, sessionGroupTools } from './session-group-tools';
 import { type BrowserTools, CONSOLE_TOOLS_SERVER, type ProcessTools, sessionTools } from './session-tools';
 import { readSessionTool, type SessionReader } from './read-session-tool';
 import { type SetupTools, setupSessionTools } from './setup-tools';
@@ -235,6 +236,8 @@ export function consoleToolsServer(
     setup?: SetupTools | null;
     /** Who reads the Session's conversation for `read_session`. */
     reader?: SessionReader | null;
+    /** The Session group tools, while groups are on. */
+    groups?: SessionGroupToolsDeps | null;
     /** Aborts when the operator stops the run. */
     signal?: AbortSignal;
   },
@@ -253,6 +256,7 @@ export function consoleToolsServer(
     processes = null,
     setup = null,
     reader = null,
+    groups = null,
     signal,
   } = tools;
   return createSdkMcpServer({
@@ -323,6 +327,7 @@ export function consoleToolsServer(
           ]
         : []),
       ...(setup ? setupSessionTools(setup, sessionId, signal) : []),
+      ...(groups ? sessionGroupTools(groups, sessionId) : []),
       ...sessionTools(browser, processes, sessionId, signal),
       ...(reader ? [readSessionTool(reader, sessionId)] : []),
     ],

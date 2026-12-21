@@ -27,6 +27,7 @@ export * from './remote-access';
 export * from './repos';
 export * from './run-time';
 export * from './service-env';
+export * from './session-groups';
 export * from './session-lifecycle';
 export * from './settings';
 export * from './skills';

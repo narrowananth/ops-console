@@ -598,7 +598,11 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
               deletePrompt.mutate(
                 {
                   messageId: deleting,
-                  restoreFiles: fileRestore(checkpoints.data, deleting).ok && deleteFiles,
+                  // With no checkpoint list read, the daemon decides as it did before Turn checkpoints.
+                  restoreFiles:
+                    checkpoints.data === undefined
+                      ? undefined
+                      : fileRestore(checkpoints.data, deleting).ok && deleteFiles,
                 },
                 {
                   onSuccess: (result) => {

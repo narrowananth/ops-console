@@ -68,6 +68,7 @@ import { RunInsights } from './run-insights.service';
 import { RunRegistry } from './runs';
 import { AgentRuntime } from './runtime';
 import { SessionForks } from './session-forks';
+import { SessionGroups } from './session-groups';
 import { SessionKinds } from './session-kinds';
 import { SessionLifecycle } from './session-lifecycle';
 import { SessionsService } from './sessions.service';
@@ -171,6 +172,9 @@ export class AgentRunsController {
 /** Routes shared by every kind; each kind's own fields come from its handler in `SessionKinds`. */
 const subagentParams = z.object({ id: z.string().min(1), taskId: z.string().min(1) });
 
+/** A create body as the kinds read it, with the group a New Session in group joins. */
+const groupedBodySchema = z.looseObject({ group_id: z.string().min(1).optional() });
+
 @RequiresScope(Scope.Sessions)
 @Controller('sessions')
 export class SessionsController {
@@ -183,6 +187,7 @@ export class SessionsController {
     @Inject(SessionForks) private readonly forks: SessionForks,
     @Inject(SessionLifecycle) private readonly lifecycle: SessionLifecycle,
     @Inject(TurnCheckpoints) private readonly checkpoints: TurnCheckpoints,
+    @Inject(SessionGroups) private readonly groups: SessionGroups,
   ) {}
 
   /** Each kind's spec makes its own Sessions; a body without a `kind` is a `repo` Session. */
@@ -193,7 +198,13 @@ export class SessionsController {
       ? this.kinds.get(named as SessionKind)?.create
       : undefined;
     if (!create) throw validationFailed('invalid body: kind');
-    return { data: await create(body) };
+    // New Session in group: the group is the console's, not the kind's, so it comes off the body first.
+    const { group_id: groupId, ...rest } = parseInput(groupedBodySchema, body, 'body');
+    if (groupId !== undefined) this.groups.get(groupId);
+    const created = await create(rest);
+    if (groupId === undefined) return { data: created };
+    this.groups.join([created.id], { groupId });
+    return { data: this.sessions.view(this.sessions.get(created.id)) };
   }
 
   @Get()
@@ -279,7 +290,10 @@ export class SessionsController {
   @HttpCode(201)
   async fork(@Param() params: unknown): Promise<{ data: Session }> {
     const { id, message_id } = parseInput(editParams, params, 'params');
-    return { data: await this.forks.fork(id, message_id) };
+    const forked = await this.forks.fork(id, message_id);
+    // A fork joins the group of the Session it came from; one with no group starts a new one with it.
+    this.groups.adopt(id, [forked.id]);
+    return { data: this.sessions.view(this.sessions.get(forked.id)) };
   }
 
   /**

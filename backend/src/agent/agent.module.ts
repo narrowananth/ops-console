@@ -46,6 +46,8 @@ import { RunStepsLog } from './run-steps';
 import { RunRegistry } from './runs';
 import { AgentRuntime } from './runtime';
 import { SessionForks } from './session-forks';
+import { SessionGroups } from './session-groups';
+import { SessionGroupsController } from './session-groups.controller';
 import { SessionKinds } from './session-kinds';
 import { SessionLifecycle } from './session-lifecycle';
 import { AccountUsageController, AgentRunsController, SessionsController } from './sessions.controller';
@@ -79,6 +81,7 @@ export class AgentModule {
         SkillMenuController,
         ConsoleToolsBridgeController,
         TextGenerationController,
+        SessionGroupsController,
       ],
       providers: [
         { provide: AGENT_CONFIG, useValue: config },
@@ -126,6 +129,7 @@ export class AgentModule {
         HandoffSettings,
         AgentRuntime,
         SessionLifecycle,
+        SessionGroups,
         TriggersService,
         SkillsService,
         SkillMenuService,
@@ -146,6 +150,7 @@ export class AgentModule {
         ActionLogService,
         AgentRuntime,
         SessionLifecycle,
+        SessionGroups,
         AccountsService,
         AccountSettingsStore,
         TriggersService,
