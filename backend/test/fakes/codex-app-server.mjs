@@ -236,7 +236,12 @@ async function playTurn(threadId, turnId, steps, input, model) {
     },
   };
   for (const step of steps) {
-    if (step.text !== undefined) {
+    if (step.goalComplete) {
+      // The agent finds the goal met, as Codex's `update_goal` does.
+      setGoal(threadId, { status: 'complete' });
+    } else if (step.compacted) {
+      notify('thread/compacted', { threadId, turnId });
+    } else if (step.text !== undefined) {
       const id = itemId();
       started({ type: 'agentMessage', id, text: '', phase: null });
       const half = Math.ceil(step.text.length / 2);
@@ -428,6 +433,47 @@ async function playTurn(threadId, turnId, steps, input, model) {
   threads[threadId] = [...(threads[threadId] ?? []).filter((one) => one.id !== turnId), turn];
   writeFileSync(file('threads.json'), JSON.stringify(threads));
   notify('turn/completed', { threadId, turn });
+  // Codex starts the next turn toward an active goal on its own, while the script has turns for it.
+  const goal = readJson('goals.json', {})[threadId];
+  const script = readJson('script.json', { turns: [] });
+  if (goal?.status === 'active' && (script.continueGoal ?? 0) > 0 && script.turns.length > 0) {
+    script.continueGoal -= 1;
+    writeFileSync(file('script.json'), JSON.stringify(script));
+    setTimeout(() => startTurn(threadId, [{ type: 'text', text: 'Continue toward the goal.', text_elements: [] }], model), 10);
+  }
+}
+
+/** Starts a turn of the script's next steps, as `turn/start` does and as Codex does for a goal. */
+function startTurn(threadId, input, model, steps) {
+  const script = readJson('script.json', { turns: [] });
+  const played = steps ?? script.turns.shift() ?? [{ text: 'Done.' }];
+  writeFileSync(file('script.json'), JSON.stringify(script));
+  const turnId = `turn-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+  notify('turn/started', { threadId, turn: { id: turnId, items: [], status: 'inProgress', error: null } });
+  void playTurn(threadId, turnId, played, input, model);
+  return turnId;
+}
+
+/** Changes the thread's goal and says so, as `thread/goal/updated` does. */
+function setGoal(threadId, change) {
+  const goals = readJson('goals.json', {});
+  const now = Math.floor(Date.now() / 1000);
+  const goal = {
+    threadId,
+    objective: '',
+    status: 'active',
+    tokensUsed: 0,
+    timeUsedSeconds: 0,
+    tokenBudget: null,
+    createdAt: now,
+    ...goals[threadId],
+    ...change,
+    updatedAt: now,
+  };
+  goals[threadId] = goal;
+  writeFileSync(file('goals.json'), JSON.stringify(goals));
+  notify('thread/goal/updated', { threadId, goal });
+  return goal;
 }
 
 async function handle(message) {
@@ -502,6 +548,34 @@ async function handle(message) {
       void playTurn(params.threadId, turnId, steps, params.input, params.model);
       return;
     }
+    case 'thread/goal/set': {
+      if (readJson('script.json', {}).goalsDisabled) return fail(-32600, 'goals feature is disabled');
+      const before = readJson('goals.json', {})[params.threadId];
+      const goal = setGoal(params.threadId, {
+        ...(params.objective ? { objective: params.objective } : {}),
+        ...(params.status ? { status: params.status } : {}),
+      });
+      reply({ goal });
+      // An active goal that was not already being worked on starts a turn toward it.
+      if (goal.status === 'active' && (before?.status !== 'active' || params.objective)) {
+        startTurn(params.threadId, [{ type: 'text', text: goal.objective, text_elements: [] }], null);
+      }
+      return;
+    }
+    case 'thread/goal/get':
+      if (readJson('script.json', {}).goalsDisabled) return fail(-32600, 'goals feature is disabled');
+      return reply({ goal: readJson('goals.json', {})[params.threadId] ?? null });
+    case 'thread/goal/clear': {
+      const goals = readJson('goals.json', {});
+      delete goals[params.threadId];
+      writeFileSync(file('goals.json'), JSON.stringify(goals));
+      notify('thread/goal/cleared', { threadId: params.threadId });
+      return reply({});
+    }
+    case 'thread/compact/start':
+      reply({});
+      startTurn(params.threadId, [], null, [{ compacted: true }]);
+      return;
     case 'turn/steer':
       if (active?.refuses) return fail(-32600, 'activeTurnNotSteerable');
       if (active === null || active.turnId !== params.expectedTurnId) {

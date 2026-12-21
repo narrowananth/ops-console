@@ -29,6 +29,7 @@ import { useAttachments } from './attachments';
 import type { ComposerCommand } from './composer-menus';
 import { ComposerSettings } from './composer-settings';
 import { type ComposerNote, StashBadge, StashMenu, useComposerStash } from './composer-stash';
+import { GoalRow } from './goal-row';
 import { sessionDraftKey } from './links';
 import { CHIP_CLASS, describeMention } from './mentions';
 import { listedAsSaved, MessageBox, type MessageDraft, outgoing } from './message-box';
@@ -415,6 +416,16 @@ export function SessionComposer({
         </div>
       )}
       {reverted && <RevertNote reverted={reverted} onClose={onRevertedClose} />}
+      <GoalRow
+        session={session}
+        working={running}
+        onCommand={(command) => {
+          setNote(null);
+          const failed = (failure: Error) => setNote({ text: failure.message, tone: 'warning' });
+          if (running) queue.steer.mutate(command, { onSuccess: ({ data }) => showNote(data), onError: failed });
+          else send.mutate(command, { onError: failed });
+        }}
+      />
       {/* The queue sits on the box's top edge; the box, drawn after it, covers its lower rim. */}
       <div className="flex flex-col">
         <div className="flex">

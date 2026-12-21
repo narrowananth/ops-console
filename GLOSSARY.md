@@ -607,6 +607,19 @@ right panel, is listed under the Session's Side chats and nowhere in the inbox, 
 Session. Add to chat, or an `@` mention of its title, brings it into the Session's next message.
 _Avoid_: thread, sub-session
 
+**Goal**:
+What the agent works toward across turns until it holds, set with `/goal <criteria>`. Claude Code keeps it itself and
+the console follows its replies; Codex keeps it through its app-server, which can also pause and resume it. The goal row
+above the composer shows it with Resume and Clear.
+
+**Clear**:
+`/clear`: the Session's next message starts a fresh agent session. The conversation before it stays on the page above a
+New session line, and the goal goes.
+
+**Restart agent session**:
+The Session's next message starts a new agent process, which reads skills, plugins and MCP servers again; the
+conversation goes on.
+
 **Context from**:
 The link from a side chat to the Session it asks beside.
 

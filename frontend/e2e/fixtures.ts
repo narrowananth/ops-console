@@ -43,7 +43,7 @@ export function fakeSession(change: SessionChange = {}): FakeSession {
     agent: 'claude',
     harness: 'claude',
     harnesses: ['claude', 'codex'],
-    supports: { edit: true, warm: true, steer: 'native', plan: false },
+    supports: { edit: true, warm: true, steer: 'native', plan: false, goals: 'native', compact: true },
     repo_id: 'r1',
     branch: 'main',
     pr_number: null,
@@ -75,6 +75,7 @@ export function fakeSession(change: SessionChange = {}): FakeSession {
     group_order: null,
     side_chat_of: null,
     side_chats: [],
+    goal: null,
     ...change,
   };
 }

@@ -8,6 +8,8 @@ import {
   ApprovalKind,
   ApprovalStatus,
   agentOf,
+  ErrorCode,
+  GoalStatus,
   type LogSource,
   type Message,
   type Part,
@@ -24,6 +26,7 @@ import type { UsageReading } from '../../accounts/usage-source';
 import { ActionLogService } from '../../action-log/action-log.service';
 import { classifyCall } from '../../action-log/classify';
 import { DATA_DIR, RUNTIME_FILE } from '../../common/data-dir';
+import { ApiError } from '../../common/errors';
 import { alerts } from '../../db/schema';
 import { STORE, type Store } from '../../db/store';
 import { defaultLauncher, helperArgv } from '../../mcp/launcher';
@@ -31,6 +34,7 @@ import { AGENT_CONFIG, type AgentConfig } from '../agent-config';
 import { ConnectionLookup } from '../connection-lookup';
 import { CONSOLE_BRIDGE_COMMAND, CONSOLE_BRIDGE_ENV, CONSOLE_TOOLS_SERVER } from '../console-tools-bridge';
 import { ConsoleToolsBridges } from '../console-tools-bridges';
+import { codexGoalSchema, goalFromCodex, goalOf, goalRow } from '../goals';
 import { HandoffSettings } from '../handoff-settings';
 import { LocalToolsNote } from '../local-tools-note';
 import { OutputFiles } from '../output-files';
@@ -39,7 +43,7 @@ import { systemAppend } from '../prompts';
 import { ReachableConnections } from '../reachable-connections';
 import { type McpSources, runMcpServers } from '../run-mcp-servers';
 import { RunStepsLog } from '../run-steps';
-import { isOperatorChat, type Run } from '../runs';
+import { type GoalControl, isOperatorChat, type Run } from '../runs';
 import { SessionKinds } from '../session-kinds';
 import { type SessionRow, SessionsService } from '../sessions.service';
 import { SETUP_INSTRUCTIONS } from '../setup-tools';
@@ -74,6 +78,22 @@ const CONSOLE_TOOL_TIMEOUT_SEC = 60 * 60;
 
 /** After Stop, how long the turn has to end before the app-server is closed. */
 const INTERRUPT_WAIT_MS = 3_000;
+/** Codex starts the next turn toward an active goal just after the last one completes (t3code's grace). */
+const GOAL_CONTINUATION_MS = 5_000;
+/** How long a goal or compact command waits for the turn Codex starts for it. */
+const NATIVE_TURN_WAIT_MS = 30_000;
+const goalNoteSchema = z.object({ threadId: z.string(), goal: codexGoalSchema });
+const goalAnswerSchema = z.object({ goal: codexGoalSchema.nullable().optional() });
+
+/** Codex answers this way when its goals feature is off, or when it has no goal methods at all. */
+function goalsOff(error: unknown): boolean {
+  return (
+    error instanceof CodexRpcError &&
+    (/goals feature is disabled|unknown method|unknown variant/i.test(error.message) || error.code === -32601)
+  );
+}
+const GOALS_OFF =
+  "Codex has goals turned off. Turn on its goals feature (features.goals = true in Codex's config.toml), then send /goal again.";
 
 type ApprovalPolicy = 'untrusted' | 'on-request' | 'never';
 type SandboxMode = 'workspace-write' | 'danger-full-access';
@@ -288,6 +308,56 @@ export class CodexDriver implements AgentDriver {
     }
   }
 
+  /**
+   * `/goal` with no run going: pauses, clears or reads the Session's goal with a short-lived app-server, and keeps what
+   * Codex answers (docs/specs/goals-and-compact.md).
+   */
+  async goal(session: SessionRow, op: GoalControl): Promise<void> {
+    const threadId = session.codexThreadId;
+    if (threadId === null) {
+      if (op === 'show') return;
+      this.sessions.write(session.id, { goal: null });
+      return;
+    }
+    const server = CodexAppServer.start(this.catalog.launch(), await codexHome(this.dataDir), [EPHEMERAL_AUTH]);
+    try {
+      await openSession(server, null);
+      try {
+        await this.controlGoal(server, threadId, session.id, op);
+      } catch (error) {
+        if (!(error instanceof CodexRpcError) || goalsOff(error)) throw error;
+        // A thread the app-server has not loaded takes the call once it is.
+        await server.request('thread/resume', { threadId, excludeTurns: true });
+        await this.controlGoal(server, threadId, session.id, op);
+      }
+    } catch (error) {
+      if (goalsOff(error)) throw new ApiError(409, ErrorCode.InvalidState, GOALS_OFF);
+      throw error;
+    } finally {
+      server.close();
+    }
+  }
+
+  /** One goal call on `server` for the thread; what Codex answers becomes the Session's goal. */
+  private async controlGoal(
+    server: CodexAppServer,
+    threadId: string,
+    sessionId: string,
+    op: GoalControl,
+  ): Promise<void> {
+    if (op === 'clear') {
+      await server.request('thread/goal/clear', { threadId });
+      this.sessions.write(sessionId, { goal: null });
+      return;
+    }
+    const answer = goalAnswerSchema.safeParse(
+      op === 'pause'
+        ? await server.request('thread/goal/set', { threadId, status: 'paused' })
+        : await server.request('thread/goal/get', { threadId }),
+    ).data;
+    this.sessions.write(sessionId, { goal: goalRow(answer?.goal ? goalFromCodex(answer.goal) : null) });
+  }
+
   async attempt(run: Run, prompt: string, account: AccountRow): Promise<AttemptResult> {
     const session = this.sessions.get(run.sessionId);
     const kind = this.kinds.get(session.kind);
@@ -394,14 +464,57 @@ export class CodexDriver implements AgentDriver {
     });
     let threadId: string | null = null;
     let turnId: string | null = null;
+    // A turn that ended while the goal is active may be followed by the next one Codex starts toward it; a goal or
+    // compact command waits for the turn Codex starts for it.
+    let pendingEnd: TurnEnd | null = null;
+    let endTimer: ReturnType<typeof setTimeout> | null = null;
+    const waitForTurn = (end: TurnEnd, ms: number) => {
+      pendingEnd = end;
+      if (endTimer) clearTimeout(endTimer);
+      endTimer = setTimeout(() => {
+        run.steerInto = null;
+        settle(end);
+      }, ms);
+      endTimer.unref?.();
+    };
     server.onNotification((method, params) => {
       run.lastMessageAt = Date.now();
+      if (method === 'turn/started') {
+        const turn = turnHolderSchema.safeParse(params).data?.turn;
+        if (turn && pendingEnd !== null) {
+          if (endTimer) clearTimeout(endTimer);
+          endTimer = null;
+          const continuing = turnId !== null;
+          pendingEnd = null;
+          turnId = turn.id;
+          if (continuing) this.addPart(run, { kind: 'step', text: 'Working toward the goal' });
+        }
+        return;
+      }
       if (method === 'turn/completed') {
         const turn = turnHolderSchema.safeParse(params).data?.turn;
         if (turn && (turnId === null || turn.id === turnId)) {
+          const goal = goalOf(this.sessions.get(run.sessionId).goal);
+          if (turn.status === 'completed' && goal?.status === GoalStatus.Active && !run.stopped) {
+            waitForTurn({ status: turn.status, error: turn.error }, GOAL_CONTINUATION_MS);
+            return;
+          }
           run.steerInto = null;
           settle({ status: turn.status, error: turn.error });
         }
+        return;
+      }
+      if (method === 'thread/goal/updated') {
+        const note = goalNoteSchema.safeParse(params).data;
+        if (note) this.sessions.write(run.sessionId, { goal: goalRow(goalFromCodex(note.goal)) });
+        return;
+      }
+      if (method === 'thread/goal/cleared') {
+        this.sessions.write(run.sessionId, { goal: null });
+        return;
+      }
+      if (method === 'thread/compacted') {
+        this.addPart(run, { kind: 'step', text: 'Compacted the conversation' });
         return;
       }
       this.notified(run, state, method, params);
@@ -433,24 +546,59 @@ export class CodexDriver implements AgentDriver {
       state.model = model.id;
       threadId = await this.thread(run, server, session, model.id, outputFolder, consoleTools);
       const effort = nearestEffort(session.effort, model.efforts);
-      const started = turnHolderSchema.parse(
-        await server.request('turn/start', {
-          threadId,
-          input: [{ type: 'text', text: prompt, text_elements: [] }],
-          model: model.id,
-          effort,
-          // Codex keeps its own plan-mode instructions; every turn names its mode, so a `default` turn leaves plan.
-          collaborationMode: { mode: run.interactionMode, settings: { model: model.id, reasoning_effort: effort } },
-        }),
-      );
-      turnId = started.turn.id;
-      const steered = { threadId, expectedTurnId: turnId };
+      const thread = threadId;
+      // `/goal` pauses, clears or reads the goal through this app-server while the turn runs.
+      run.goalControl = (op) => this.controlGoal(server, thread, run.sessionId, op);
+      const command = run.nativeCommand;
+      if (command !== null) {
+        // The goal or the compaction starts a turn of Codex's own; the run follows it.
+        waitForTurn({ status: 'completed', error: null }, NATIVE_TURN_WAIT_MS);
+        try {
+          if (command.kind === 'compact') await server.request('thread/compact/start', { threadId });
+          else {
+            const answer = goalAnswerSchema.safeParse(
+              await server.request('thread/goal/set', {
+                threadId,
+                status: 'active',
+                ...(command.objective === null ? {} : { objective: command.objective }),
+              }),
+            ).data;
+            if (answer?.goal) this.sessions.write(run.sessionId, { goal: goalRow(goalFromCodex(answer.goal)) });
+          }
+        } catch (error) {
+          if (command.kind === 'goal' && goalsOff(error)) {
+            run.failure = GOALS_OFF;
+            return 'upstream_failed';
+          }
+          throw error;
+        }
+      } else {
+        const started = turnHolderSchema.parse(
+          await server.request('turn/start', {
+            threadId,
+            input: [{ type: 'text', text: prompt, text_elements: [] }],
+            model: model.id,
+            effort,
+            // Codex keeps its own plan-mode instructions; every turn names its mode, so a `default` turn leaves plan.
+            collaborationMode: { mode: run.interactionMode, settings: { model: model.id, reasoning_effort: effort } },
+          }),
+        );
+        turnId = started.turn.id;
+      }
       // A Steer joins the running turn; any error means the turn did not take it (it ended, or cannot be steered).
       const steerTurn = (text: string) =>
-        server.request('turn/steer', { ...steered, input: [{ type: 'text', text, text_elements: [] }] }).then(
-          () => true,
-          () => false,
-        );
+        turnId === null
+          ? Promise.resolve(false)
+          : server
+              .request('turn/steer', {
+                threadId: thread,
+                expectedTurnId: turnId,
+                input: [{ type: 'text', text, text_elements: [] }],
+              })
+              .then(
+                () => true,
+                () => false,
+              );
       run.steerInto = steerTurn;
       // Steers sent while the run started join the turn now; one it refuses goes back to the queue.
       const early = run.startSteers ?? [];
@@ -471,6 +619,8 @@ export class CodexDriver implements AgentDriver {
       throw error;
     } finally {
       run.steerInto = null;
+      run.goalControl = null;
+      if (endTimer) clearTimeout(endTimer);
       unwatch();
       run.abort.signal.removeEventListener('abort', stop);
       server.close();
