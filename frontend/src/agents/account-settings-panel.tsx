@@ -1,14 +1,21 @@
 import {
+  ACCENT_COLOR,
+  ACCENT_SWATCHES,
   ACCOUNT_VARIABLE_NAME,
   AGENT_NAME,
+  Agent,
   CHECK_TIMEOUT_MAX_S,
   CHECK_TIMEOUT_MIN_S,
   type ClaudeAccount,
   type Effort,
+  ENDPOINT_AGENTS,
+  EndpointAuth,
+  endpointBaseUrlSchema,
   MODEL_PREFIX,
   PROGRAM_AGENTS,
 } from '@ops-console/shared';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { AccountBadge, accountName } from '../components/ui/account-badge';
 import { AgentBadge } from '../components/ui/agent-badge';
 import { Button, Spinner } from '../components/ui/button';
 import { CloseIcon } from '../components/ui/icons';
@@ -60,7 +67,7 @@ function ProgramPart({ account, settings }: { account: ClaudeAccount; settings: 
   return (
     <Part
       title="Program"
-      sub={`The ${AGENT_NAME[account.agent]} CLI this account runs, by its absolute path. Empty runs cursor-agent from your login PATH.`}
+      sub={`The ${AGENT_NAME[account.agent]} CLI this account runs, by its absolute path. Empty runs ${PROGRAM_REPLACES[account.agent] ?? 'the Claude Code the console ships, which harness agents run on'}.`}
       error={save.error}
     >
       <div className="flex gap-2">
@@ -68,7 +75,7 @@ function ProgramPart({ account, settings }: { account: ClaudeAccount; settings: 
           aria-label="Program"
           className={`${FIELD} flex-1 font-mono`}
           spellCheck={false}
-          placeholder="/usr/local/bin/cursor-agent"
+          placeholder={`/usr/local/bin/${account.agent === Agent.Cursor ? 'cursor-agent' : account.agent === Agent.Codex ? 'codex' : 'claude'}`}
           value={program}
           onChange={(event) => setProgram(event.target.value)}
         />
@@ -94,6 +101,264 @@ function ProgramPart({ account, settings }: { account: ClaudeAccount; settings: 
     </Part>
   );
 }
+
+/** Display name and Accent colour: how the account shows in the console, nothing it runs with. */
+function IdentityPart({ account, settings }: { account: ClaudeAccount; settings: Settings }) {
+  const saved = account.settings;
+  const [name, setName] = useState(saved.display_name ?? '');
+  const [color, setColor] = useState(saved.accent_color ?? '');
+  const save = settings.identity;
+  const typedName = name.trim();
+  const typedColor = color.trim().toLowerCase();
+  const colorValid = typedColor === '' || ACCENT_COLOR.test(typedColor);
+  const changed = typedName !== (saved.display_name ?? '') || typedColor !== (saved.accent_color ?? '');
+  return (
+    <Part
+      title="Name and colour"
+      sub="How this account shows on its card, in pickers and on Usage. Empty keeps its email and the colour Usage gives it."
+      error={save.error}
+    >
+      <div className="flex items-center gap-2">
+        <AccountBadge
+          account={{
+            label: account.label,
+            settings: {
+              ...saved,
+              display_name: typedName || null,
+              accent_color: colorValid && typedColor ? typedColor : null,
+            },
+          }}
+        />
+        <input
+          aria-label="Display name"
+          className={`${FIELD} flex-1`}
+          maxLength={60}
+          placeholder={account.label}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
+      </div>
+      <div role="group" aria-label="Accent colour" className="flex flex-wrap items-center gap-1.5">
+        {ACCENT_SWATCHES.map((swatch) => (
+          <button
+            key={swatch}
+            type="button"
+            aria-pressed={typedColor === swatch}
+            aria-label={swatch}
+            onClick={() => setColor(swatch)}
+            className={`size-5 cursor-pointer rounded-full border-2 ${typedColor === swatch ? 'border-text' : 'border-transparent'}`}
+            style={{ backgroundColor: swatch }}
+          />
+        ))}
+        <input
+          aria-label="Accent colour as #RRGGBB"
+          aria-invalid={!colorValid}
+          className={`${FIELD} w-24 font-mono`}
+          spellCheck={false}
+          placeholder="#RRGGBB"
+          value={color}
+          onChange={(event) => setColor(event.target.value)}
+        />
+      </div>
+      <div className="flex gap-2">
+        <Button
+          variant="primary"
+          className={SMALL}
+          disabled={save.isPending || !colorValid || !changed}
+          onClick={() =>
+            save.mutate({
+              display_name: typedName === '' ? null : typedName,
+              accent_color: typedColor === '' ? null : typedColor,
+            })
+          }
+        >
+          {save.isPending && <Spinner />}
+          Save
+        </Button>
+        {(saved.display_name !== null || saved.accent_color !== null) && (
+          <Button
+            className={SMALL}
+            disabled={save.isPending}
+            onClick={() =>
+              save.mutate(
+                { display_name: null, accent_color: null },
+                {
+                  onSuccess: () => {
+                    setName('');
+                    setColor('');
+                  },
+                },
+              )
+            }
+          >
+            Reset
+          </Button>
+        )}
+      </div>
+      {!colorValid && <p className="m-0 text-xs text-accent-700">A colour as #RRGGBB, such as #30a46c.</p>}
+    </Part>
+  );
+}
+
+/** Launch arguments: added to the agent's CLI at every run of this account. */
+function LaunchArgsPart({ account, settings }: { account: ClaudeAccount; settings: Settings }) {
+  const saved = account.settings.launch_args;
+  const [args, setArgs] = useState(saved ?? '');
+  const save = settings.identity;
+  const typed = args.trim();
+  return (
+    <Part
+      title="Launch arguments"
+      sub={`Added to ${AGENT_NAME[account.agent]}'s CLI at every run, split as a shell splits them. Flags the console sets itself are refused.`}
+      error={save.error}
+    >
+      <div className="flex gap-2">
+        <input
+          aria-label="Launch arguments"
+          className={`${FIELD} flex-1 font-mono`}
+          spellCheck={false}
+          placeholder={LAUNCH_ARGS_HINT[account.agent] ?? '--flag value'}
+          value={args}
+          onChange={(event) => setArgs(event.target.value)}
+        />
+        <Button
+          variant="primary"
+          className={SMALL}
+          disabled={save.isPending || typed === (saved ?? '')}
+          onClick={() => save.mutate({ launch_args: typed === '' ? null : typed })}
+        >
+          {save.isPending && <Spinner />}
+          Save
+        </Button>
+        {saved !== null && (
+          <Button
+            className={SMALL}
+            disabled={save.isPending}
+            onClick={() => save.mutate({ launch_args: null }, { onSuccess: () => setArgs('') })}
+          >
+            Clear
+          </Button>
+        )}
+      </div>
+    </Part>
+  );
+}
+
+/**
+ * Custom endpoint: the API this account's runs reach, always through the Console relay (ADR 0005). The key goes to the
+ * Keychain and never comes back.
+ */
+function EndpointPart({ account, settings }: { account: ClaudeAccount; settings: Settings }) {
+  const saved = account.settings.endpoint;
+  const [base, setBase] = useState(saved?.base_url ?? '');
+  const [auth, setAuth] = useState<EndpointAuth>(saved?.auth ?? ENDPOINT_DEFAULT_AUTH[account.agent]);
+  const [key, setKey] = useState('');
+  const save = settings.endpoint;
+  const typed = base.trim().replace(/\/+$/, '');
+  const valid = endpointBaseUrlSchema.safeParse(typed).success;
+  const changed = typed !== (saved?.base_url ?? '') || auth !== saved?.auth || key.trim() !== '';
+  return (
+    <Part
+      title="Custom endpoint"
+      sub={`An API this account's runs reach in place of ${AGENT_NAME[account.agent]}'s own service, ${ENDPOINT_SHAPE[account.agent] ?? ''}. Runs go through the Console relay, which adds the key; with an endpoint the account needs no sign-in.`}
+      error={save.error}
+    >
+      <input
+        aria-label="Endpoint base URL"
+        className={`${FIELD} font-mono`}
+        spellCheck={false}
+        placeholder={ENDPOINT_PLACEHOLDER[account.agent] ?? 'https://llm.example.com/v1'}
+        value={base}
+        onChange={(event) => setBase(event.target.value)}
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        <select
+          aria-label="How the endpoint takes its key"
+          className={FIELD}
+          value={auth}
+          onChange={(event) => setAuth(event.target.value as EndpointAuth)}
+        >
+          <option value={EndpointAuth.ApiKey}>x-api-key header</option>
+          <option value={EndpointAuth.Bearer}>Authorization: Bearer</option>
+        </select>
+        <input
+          aria-label="Endpoint key"
+          type="password"
+          autoComplete="off"
+          className={`${FIELD} flex-1`}
+          placeholder={saved?.has_key ? `${MASKED} saved in the Keychain` : 'Key (optional)'}
+          value={key}
+          onChange={(event) => setKey(event.target.value)}
+        />
+      </div>
+      <div className="flex gap-2">
+        <Button
+          variant="primary"
+          className={SMALL}
+          disabled={save.isPending || !valid || !changed}
+          onClick={() =>
+            save.mutate(
+              { base_url: typed, auth, ...(key.trim() ? { api_key: key.trim() } : {}) },
+              { onSuccess: () => setKey('') },
+            )
+          }
+        >
+          {save.isPending && <Spinner />}
+          Save
+        </Button>
+        {saved !== null && (
+          <Button
+            className={SMALL}
+            disabled={save.isPending}
+            onClick={() => save.mutate(null, { onSuccess: () => setBase('') })}
+          >
+            Remove
+          </Button>
+        )}
+      </div>
+      {typed !== '' && !valid && (
+        <p className="m-0 text-xs text-accent-700">
+          An http or https URL with no user name, password, query or fragment.
+        </p>
+      )}
+      {saved !== null &&
+        saved.base_url.startsWith('http:') &&
+        !/^http:\/\/(127\.|localhost|\[::1\])/.test(saved.base_url) && (
+          <p className="m-0 text-xs text-accent-700">
+            This endpoint is plain HTTP: its key crosses the network unencrypted.
+          </p>
+        )}
+    </Part>
+  );
+}
+
+const LAUNCH_ARGS_HINT: Partial<Record<Agent, string>> = {
+  [Agent.Claude]: '--chrome',
+  [Agent.Codex]: '--listen stdio://',
+};
+
+const ENDPOINT_SHAPE: Partial<Record<Agent, string>> = {
+  [Agent.Claude]: "one that speaks Anthropic's Messages API",
+  [Agent.Codex]: "one that speaks OpenAI's Responses API",
+  [Agent.DeepSeek]: 'one that speaks the OpenAI chat completions API',
+};
+
+const ENDPOINT_PLACEHOLDER: Partial<Record<Agent, string>> = {
+  [Agent.Claude]: 'https://gateway.example.com',
+  [Agent.Codex]: 'https://llm.example.com/v1',
+  [Agent.DeepSeek]: 'https://api.deepseek.com',
+};
+
+const ENDPOINT_DEFAULT_AUTH: Record<Agent, EndpointAuth> = Object.fromEntries(
+  Object.values(Agent).map((agent) => [agent, agent === Agent.Claude ? EndpointAuth.ApiKey : EndpointAuth.Bearer]),
+) as Record<Agent, EndpointAuth>;
+
+/** What a Program replaces, by agent, for the Program field's line. */
+const PROGRAM_REPLACES: Partial<Record<Agent, string>> = {
+  [Agent.Claude]: 'the Claude Code the console ships',
+  [Agent.Codex]: 'the Codex CLI the console pins',
+  [Agent.Cursor]: 'cursor-agent from your login PATH',
+};
 
 /** Check timeout: whole seconds from 5 to 300; empty keeps each check's own wait. */
 function TimeoutPart({ account, settings }: { account: ClaudeAccount; settings: Settings }) {
@@ -404,8 +669,8 @@ function EnvironmentPart({ account, settings }: { account: ClaudeAccount; settin
 }
 
 /**
- * An Agent account's Account settings, in a sheet over Settings › Accounts: Program (for agents that take one), Check
- * timeout, Custom models and Environment. Each section saves on its own. Escape, Close and the dimmed page close it.
+ * An Agent account's Account settings, in a sheet over Settings › Accounts: Name and colour, Custom endpoint (for
+ * agents whose API it can stand in for), Program, Launch arguments, Check timeout, Custom models and Environment. Each section saves on its own. Escape, Close and the dimmed page close it.
  */
 export function AccountSettingsPanel({ account, onClose }: { account: ClaudeAccount; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -436,7 +701,8 @@ export function AccountSettingsPanel({ account, onClose }: { account: ClaudeAcco
             Account settings
           </h2>
           <div className="flex items-center gap-2">
-            <span className="truncate font-mono text-xs">{account.label}</span>
+            <AccountBadge account={account} />
+            <span className="truncate font-mono text-xs">{accountName(account)}</span>
             <AgentBadge agent={account.agent} />
           </div>
         </div>
@@ -444,7 +710,10 @@ export function AccountSettingsPanel({ account, onClose }: { account: ClaudeAcco
           <CloseIcon />
         </Button>
       </header>
+      <IdentityPart account={account} settings={settings} />
+      {ENDPOINT_AGENTS.includes(account.agent) && <EndpointPart account={account} settings={settings} />}
       {PROGRAM_AGENTS.includes(account.agent) && <ProgramPart account={account} settings={settings} />}
+      <LaunchArgsPart account={account} settings={settings} />
       <TimeoutPart account={account} settings={settings} />
       <ModelsPart account={account} settings={settings} />
       <EnvironmentPart account={account} settings={settings} />

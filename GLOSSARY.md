@@ -38,6 +38,34 @@ Claude Code's sign in through its own CLI, and Cursor's through `cursor-agent lo
 others through the console's own sign-ins, ported from CLIProxy, in this browser or by a link, and their tokens stay in
 the Keychain. One account is active at a time across the agents with a driver; new Sessions start on its agent, and Auto-switch and Smart usage move the active account across those agents. A running Session moves to another of its agent's accounts on a limit, and to another agent once its agent has none with room; a Session also moves when the operator picks another agent's model (`docs/specs/cross-agent-sessions.md`).
 
+**Account settings**:
+What one Agent account runs with beyond its sign-in: its Display name and Accent colour, Custom endpoint, Program,
+Launch arguments, Check timeout, Custom models and Environment. Empty settings keep the agent's defaults. t3code calls
+an account with these a provider instance.
+_Avoid_: instance, provider instance, profile
+
+**Display name**:
+The name an Agent account shows by, in place of its email; the email stays beside it.
+
+**Accent colour**:
+An Agent account's `#RRGGBB` colour: its badge of initials and its colour on Usage.
+
+**Launch arguments**:
+Arguments added to an agent's CLI at every run of one account, split as a shell splits them. Flags the console sets
+itself for that agent are refused.
+
+**Custom endpoint**:
+An API an Agent account's runs reach in place of the agent's own service, always through the Console relay, which adds
+the endpoint's key from the Keychain. An account with one counts as signed in by it.
+_Avoid_: base URL override, proxy
+
+**Custom model**:
+A model id the operator added to an Agent account. It shows in the picker under its agent, and a Session on it runs only
+on accounts that list it.
+
+**Check timeout**:
+How long the console waits on one account's usage read, sign-in status check and model list.
+
 **ChatGPT account**:
 An Agent account for Codex, signed in by the console's own sign-in in this browser or with a device code. Its tokens stay
 in the Keychain; a Codex run hands them to the Codex app-server in memory.

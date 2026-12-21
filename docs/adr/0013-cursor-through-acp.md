@@ -1,7 +1,7 @@
 # Cursor through its Agent Client Protocol server
 
 A Session on a Cursor model runs on Cursor's CLI, `cursor-agent`, through its Agent Client Protocol server
-(`cursor-agent acp`, JSON-RPC 2.0 over stdio). The console does not ship the CLI: it runs the one on the operator's
+(`cursor-agent acp`, JSON-RPC 2.0 over stdio). The console does not ship the CLI: it runs the account's Program, or the one on the operator's
 login PATH. On macOS it installs it with Homebrew (`cursor-cli` cask) only when the operator clicks Install; on Linux and
 Windows no package manager carries it, so the row says to install it from Cursor's site. Each Cursor account
 has its own folder as the CLI's home, with the CLI keeping its sign-in in a file there (`AGENT_CLI_CREDENTIAL_STORE=file`),
