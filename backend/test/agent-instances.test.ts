@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { chmod, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -109,7 +110,7 @@ describe('Account settings over HTTP', () => {
     });
 
     const short = await api(daemon).patch(`/agent-accounts/${id}`, { check_timeout_s: 4 });
-    expect([short.status, short.body.error.code]).toEqual([422, 'validation_failed']);
+    expect([short.status, short.body.error.code]).toEqual([400, 'validation_failed']);
     const set = await api(daemon).patch(`/agent-accounts/${id}`, { check_timeout_s: 60 });
     expect(set.body.data.settings.check_timeout_s).toBe(60);
     const cleared = await api(daemon).patch(`/agent-accounts/${id}`, { check_timeout_s: null });
@@ -160,7 +161,7 @@ describe('Account settings over HTTP', () => {
       expect(reserved.body.error.message).toContain(name);
     }
     const badName = await api(daemon).put(`/agent-accounts/${id}/variables/1BAD`, { value: 'x', secret: false });
-    expect([badName.status, badName.body.error.code]).toEqual([422, 'validation_failed']);
+    expect([badName.status, badName.body.error.code]).toEqual([400, 'validation_failed']);
 
     // A secret turned plain leaves the Keychain.
     await api(daemon).put(`/agent-accounts/${id}/variables/COMPANY_TOKEN`, { value: 'now-plain', secret: false });
@@ -299,6 +300,7 @@ describe('the Environment reaches the processes the console starts for the accou
       'cursor-agent login',
     );
     // `status` answers after 8 s: past the 5 s wait, the sign-in fails and the new account goes.
+    const folder = path.dirname(cursorState(daemon, id));
     await writeFile(path.join(cursorState(daemon, id), 'slow'), '');
     await writeFile(path.join(cursorState(daemon, id), 'approve'), '');
     const started = Date.now();
@@ -308,6 +310,12 @@ describe('the Environment reaches the processes the console starts for the accou
       'the account to go',
     );
     expect(Date.now() - started).toBeLessThan(7_500);
+    // The sign-in ends once the account's folder is gone; stopping the daemon before that would cut it off.
+    await until(
+      () => existsSync(folder),
+      (exists) => !exists,
+      "the account's folder to go",
+    );
   });
 });
 
@@ -341,7 +349,7 @@ describe('Custom models', () => {
     const effort = await api(daemon).put(`/agent-accounts/${id}/models`, {
       models: [{ id: 'claude-x', efforts: ['bogus'] }],
     });
-    expect(effort.status).toBe(422);
+    expect([effort.status, effort.body.error.code]).toEqual([400, 'validation_failed']);
   });
 
   it('runs a Session on a Custom model only on an account that lists it', async () => {
@@ -373,6 +381,11 @@ describe('Custom models', () => {
     const session = daemon.createSession({ model: 'cursor-refused-model', access_mode: AccessMode.Full });
     const ended = await converse(daemon, session, 'hi');
     expect(ended.state).toBe('failed');
-    expect(JSON.stringify(ended)).toContain('unknown model refused-model');
+    // Cursor's own words reach the run's output and its Run outcome, as a provider_error.
+    const output = JSON.stringify((await api(daemon).get(`/sessions/${session}/messages`)).body);
+    expect(output).toContain('unknown model refused-model');
+    const [run] = (await api(daemon).get('/agent-runs')).body.data;
+    expect(run.reason).toMatchObject({ failure_class: 'provider_error', code: 'model_not_found' });
+    expect(run.reason.message).toContain('unknown model refused-model');
   });
 });
