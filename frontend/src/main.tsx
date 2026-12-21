@@ -6,10 +6,14 @@ import { BrowserRouter } from 'react-router-dom';
 import { App } from './app/app';
 import { applyDisplaySize, useUi } from './app/ui-store';
 import { takeTokenFromUrl } from './lib/session';
+import { migrateNotificationMode } from './notifications/settings';
+import { APP_NAME } from './notifications/window-title';
 
 takeTokenFromUrl();
+// Before anything else stores a choice, so a browser new to the console reads as new.
+migrateNotificationMode();
 // `pnpm dev` runs beside the installed app: its tab says which one it is.
-if (import.meta.env.DEV) document.title = 'Ops Console (dev)';
+document.title = APP_NAME;
 // Zoomed before the first paint, so the console never draws at one size and then jumps to another.
 applyDisplaySize(useUi.getState().displaySize);
 useUi.subscribe((state, before) => {

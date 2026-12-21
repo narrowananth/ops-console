@@ -209,6 +209,8 @@ describe('migration that drops the connector CHECK', () => {
         harness: agentAfterMigration(rest),
         last_run_harness: agentAfterMigration(rest),
         context_tokens: null,
+        group_id: null,
+        group_order: null,
       }),
     );
     // The Trigger skills migration drops a Report's Playbook id and branches and adds `skill`. The Playbook leftovers
@@ -304,6 +306,8 @@ describe('migration that moves the opened pull request into a list', () => {
         harness: agentAfterMigration(row),
         last_run_harness: agentAfterMigration(row),
         context_tokens: null,
+        group_id: null,
+        group_order: null,
       })),
     );
     expect(db.pragma('foreign_key_check')).toEqual([]);

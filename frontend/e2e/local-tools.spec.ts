@@ -177,10 +177,14 @@ test('Install shows the install as it runs, with Homebrew’s last lines, and th
   await expect(lines).toHaveCount(0);
 });
 
-test('Install N missing sends every missing id', async ({ page }) => {
+test('Install N missing sends every missing id; the one running reads Installing, the rest Queued', async ({
+  page,
+}) => {
   let answer = FIRST;
   await page.route('**/api/machine/local-tools/install', (route) => {
-    answer = FIRST.map((tool) => (MISSING.includes(tool.id as string) ? { ...tool, installing: true } : tool));
+    answer = FIRST.map((tool) =>
+      tool.id === 'terraform' ? { ...tool, installing: true } : tool.id === 'tofu' ? { ...tool, queued: true } : tool,
+    );
     return route.fulfill({ status: 202, json: { data: answer } });
   });
   const { section, row } = await openIntegrations(page, () => answer);
@@ -189,7 +193,10 @@ test('Install N missing sends every missing id', async ({ page }) => {
   await section.getByRole('button', { name: 'Install 2 missing' }).click();
   expect((await request).postDataJSON()).toEqual({ ids: MISSING });
   await expect(row('terraform')).toContainText('Installing…');
-  await expect(row('tofu')).toContainText('Installing…');
+  const queued = row('tofu').getByRole('button', { name: 'tofu queued to install' });
+  await expect(queued).toHaveText('Queued');
+  await expect(queued).toBeDisabled();
+  await expect(row('tofu')).not.toContainText('Installing…');
 });
 
 test('A failed install shows its reason and Homebrew’s last lines on the row, and Try again', async ({ page }) => {
@@ -409,16 +416,38 @@ test('the side tab has On this Mac with the nine tools and Used by Connectors wi
   await expect(programsSection(page)).toBeVisible();
 });
 
-test('on Linux with no Homebrew, a tool says to install Homebrew instead of an Install button, and Install missing leaves it out', async ({
+test("on Linux, a tool the console installs offers its vendor's commands, and one it cannot shows them with Copy", async ({
   page,
 }) => {
-  const linux = list({ docker: {}, helm: {}, aws: {}, gcloud: {}, az: {}, nginx: {}, tofu: {} }).map((tool) =>
-    tool.id === 'kubectl' || tool.id === 'terraform'
-      ? { ...tool, installable: false, hint: 'Install Homebrew on Linux from brew.sh first' }
-      : tool,
+  const KUBECTL =
+    'curl -LO "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/arm64/kubectl"';
+  const APT = 'sudo apt-get update && sudo apt-get install -y nginx';
+  const linux = list({ docker: {}, helm: {}, aws: {}, gcloud: {}, az: {}, tofu: {}, terraform: {} }).map((tool) =>
+    tool.id === 'kubectl'
+      ? { ...tool, installable: true, commands: [{ label: 'Kubernetes', command: KUBECTL }] }
+      : tool.id === 'nginx'
+        ? {
+            ...tool,
+            installable: false,
+            hint: 'Turn Administrator access on to install it with apt-get',
+            commands: [{ label: 'apt', command: APT }],
+          }
+        : tool,
   );
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   const { section, row } = await openIntegrations(page, () => linux);
-  await expect(row('kubectl')).toContainText('Install Homebrew on Linux from brew.sh first');
-  await expect(row('kubectl').getByRole('button')).toHaveCount(0);
-  await expect(section.getByRole('button', { name: /^Install \d+ missing$/ })).toHaveCount(0);
+  await expect(section).not.toContainText('Homebrew');
+
+  await expect(row('kubectl').getByRole('button', { name: 'Install kubectl' })).toBeEnabled();
+  const yourself = row('kubectl').getByText('Or run it yourself');
+  await expect(row('kubectl').getByText(KUBECTL)).toBeHidden();
+  await yourself.click();
+  await expect(row('kubectl').getByText(KUBECTL)).toBeVisible();
+
+  await expect(row('nginx')).toContainText('Turn Administrator access on to install it with apt-get');
+  await expect(row('nginx').getByRole('button', { name: /^Install/ })).toHaveCount(0);
+  await expect(row('nginx').getByText(APT)).toBeVisible();
+  await row('nginx').getByRole('button', { name: 'Copy' }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(APT);
+  await expect(section.getByRole('button', { name: 'Install 1 missing' })).toBeVisible();
 });

@@ -181,6 +181,7 @@ export const queryKeys = {
   connectionTypes: ['connection-types'] as const,
   repos: ['repos'] as const,
   sessions: ['sessions'] as const,
+  sessionGroups: ['session-groups'] as const,
   agentRuns: ['sessions', 'runs'] as const,
   privacyStorage: ['privacy', 'storage'] as const,
   branches: (repoId: string) => ['branches', repoId] as const,
@@ -1053,7 +1054,7 @@ export function useLocalTools() {
     queryKey: queryKeys.localTools,
     queryFn: () => apiGet('/machine/local-tools', localToolListSchema).then((r) => r.data),
     refetchInterval: (query) =>
-      query.state.data?.some((tool) => tool.installing) ? LOCAL_TOOLS_INSTALL_POLL_MS : false,
+      query.state.data?.some((tool) => tool.installing || tool.queued) ? LOCAL_TOOLS_INSTALL_POLL_MS : false,
   });
 }
 
@@ -1073,7 +1074,7 @@ export function patchLocalTool(client: ReturnType<typeof useQueryClient>, tool: 
   );
 }
 
-/** Install: Homebrew installs the tools one at a time in the background; the answer is the list with them marked installing. */
+/** Install: the console installs the tools one at a time in the background; the answer is the list with the first installing and the rest queued. */
 export function useInstallLocalTools() {
   const client = useQueryClient();
   return useMutation({
@@ -1257,22 +1258,29 @@ export function useRemoveRepo() {
 }
 
 /** The Sessions in a Repo, the anonymous ones and the earlier Dev tools ones, most recently active first. */
+async function readRepoSessions(): Promise<Session[]> {
+  const read = (kind: string) =>
+    apiGet(`/sessions?kind=${kind}&limit=100`, z.object({ data: z.array(sessionSchema) })).then((b) => b.data);
+  const kinds = await Promise.all([read('repo'), read('anonymous'), read('devtools')]);
+  return kinds.flat().sort((a, b) => b.last_active_at.localeCompare(a.last_active_at));
+}
+
+/** Every Session the workspace shows, side chats included. */
 export function useRepoSessions() {
-  return useQuery({
-    queryKey: queryKeys.sessions,
-    queryFn: async () => {
-      const read = (kind: string) =>
-        apiGet(`/sessions?kind=${kind}&limit=100`, z.object({ data: z.array(sessionSchema) })).then((b) => b.data);
-      const kinds = await Promise.all([read('repo'), read('anonymous'), read('devtools')]);
-      return kinds.flat().sort((a, b) => b.last_active_at.localeCompare(a.last_active_at));
-    },
-  });
+  return useQuery({ queryKey: queryKeys.sessions, queryFn: readRepoSessions });
+}
+
+/** The Sessions the inbox lists: every one but side chats, which list under their Session (docs/specs/side-chats.md). */
+const inbox = (all: Session[]) => all.filter((session) => session.side_chat_of === null);
+
+export function useInboxSessions() {
+  return useQuery({ queryKey: queryKeys.sessions, queryFn: readRepoSessions, select: inbox });
 }
 
 /** How many Sessions wait on the operator: an answer or an Approval. */
 export function useNeedsYouCount(): number {
   const needing = [SessionState.WaitingInput, SessionState.WaitingApproval];
-  return (useRepoSessions().data ?? []).filter((session) => needing.includes(session.state)).length;
+  return (useInboxSessions().data ?? []).filter((session) => needing.includes(session.state)).length;
 }
 
 const RUNS_IDLE_MS = 30_000;
@@ -1516,10 +1524,25 @@ export function useForkSession() {
   });
 }
 
+/** A side chat of the Session, sending `text` when given (docs/specs/side-chats.md). */
+export function useStartSideChat(parentId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (text?: string) =>
+      apiSend(
+        'POST',
+        `/sessions/${parentId}/side-chats`,
+        text === undefined ? {} : { text },
+        z.object({ data: sessionSchema }),
+      ).then((body) => body.data),
+    onSuccess: (session) => addSession(client, session),
+  });
+}
+
 export function useCreateAnonymousSession() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (input: { title?: string } = {}) =>
+    mutationFn: (input: { title?: string; group_id?: string } = {}) =>
       apiSend('POST', '/sessions', { kind: 'anonymous', ...input }, z.object({ data: sessionSchema })).then(
         (body) => body.data,
       ),
@@ -1530,8 +1553,13 @@ export function useCreateAnonymousSession() {
 export function useCreateRepoSession() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (input: { repo_id: string; branch: string; from_origin?: boolean; new_branch?: boolean }) =>
-      apiSend('POST', '/sessions', input, z.object({ data: sessionSchema })).then((body) => body.data),
+    mutationFn: (input: {
+      repo_id: string;
+      branch: string;
+      from_origin?: boolean;
+      new_branch?: boolean;
+      group_id?: string;
+    }) => apiSend('POST', '/sessions', input, z.object({ data: sessionSchema })).then((body) => body.data),
     onSuccess: (session) => addSession(client, session),
   });
 }

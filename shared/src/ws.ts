@@ -6,6 +6,7 @@ import {
   ApprovalStatus,
   PrAction,
   partSchema,
+  RunOutcome,
   SessionState,
   SwitchReason,
 } from './agents';
@@ -77,6 +78,8 @@ export const wsEventSchema = z.discriminatedUnion('event', [
       error_code: z.string().nullable(),
       /** `operator` for a run the operator's message started; `console` for one a job started, such as a Verify step. */
       started_by: z.enum(['operator', 'console']),
+      /** How the run ended: what a notification says, and whether it says anything (a stopped run stays quiet). */
+      outcome: z.enum(RunOutcome).nullable().default(null),
     }),
   ),
   event(

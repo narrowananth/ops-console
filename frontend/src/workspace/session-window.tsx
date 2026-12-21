@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Empty } from '../components/ui/empty';
 import { useKeybindingDispatch } from '../keybindings/commands';
 import { useLiveEvents } from '../lib/live';
-import { useRepoSessions } from '../lib/queries';
+import { OpenSessionAnnouncer } from '../notifications/open-session-announcer';
+import { useReportSessionWindow } from '../notifications/session-windows';
+import { useWindowTitle } from '../notifications/window-title';
 import { SessionView } from './session-view';
 
 /**
@@ -13,18 +15,15 @@ import { SessionView } from './session-view';
 export function SessionWindow({ sessionId }: { sessionId: string }) {
   useLiveEvents();
   useKeybindingDispatch();
-  const sessions = useRepoSessions();
-  const title = sessions.data?.find((one) => one.id === sessionId)?.title;
+  useWindowTitle(sessionId);
+  useReportSessionWindow(sessionId);
   const [gone, setGone] = useState(false);
-
-  useEffect(() => {
-    document.title = title || 'Ops Console Session';
-  }, [title]);
 
   if (gone) return <Empty>This Session was deleted.</Empty>;
   return (
     <main className="flex min-h-0 min-w-0 flex-1 flex-col">
       <SessionView id={sessionId} onGone={() => setGone(true)} />
+      <OpenSessionAnnouncer key={sessionId} sessionId={sessionId} />
     </main>
   );
 }

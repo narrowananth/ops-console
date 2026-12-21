@@ -6,7 +6,7 @@ Find the message you see, then follow the fix. If yours is not here, the last se
 
 | Message | Fix |
 | ------- | --- |
-| `unsupported platform <os> <cpu>` | Musl Linux and Windows on Arm are not built. Use a [supported OS](/docs/install/#check-your-machine) |
+| `unsupported platform <os> <cpu>` | Musl Linux is not built. Use a [supported OS](/docs/install/#check-your-machine) |
 | `needs macOS 13.5 or later` | Update macOS, then install again |
 | `could not download <url>` | Check the network, and that `OPS_CONSOLE_VERSION` names a real release |
 | `checksum mismatch` | Nothing was installed. Run the installer again |
@@ -84,7 +84,8 @@ Full Disk Access is off. In Settings › General under On this machine, press Op
 | ------- | --- |
 | `<tool> is not installed` | Install it with the command the message gives, then Connect again |
 | `Homebrew is missing` (macOS) | Install Homebrew from brew.sh |
-| `Install Homebrew on Linux from brew.sh first` | Install Homebrew, or turn on [Administrator access](/docs/administrator-access/) |
+| `Turn Administrator access on to install it with <apt-get, dnf or pacman>` (Linux) | Turn on [Administrator access](/docs/administrator-access/), or copy the command on the tool's tile into a terminal |
+| `the signature does not match` or `does not match its checksum` | The download was changed or cut short. Press Try again; if it fails again, run the command on the tool's tile |
 | `install failed: <reason>` | Run the same install in a terminal to see the whole error |
 | `AWS CLI <version> is too old for aws login` | Run `brew upgrade awscli`, or update the AWS CLI your way |
 | `This Jenkins has no MCP Server plugin` | Install the plugin; it needs Jenkins 2.541.3 or later |

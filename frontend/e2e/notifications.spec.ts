@@ -1,12 +1,10 @@
 import { readFileSync } from 'node:fs';
-import { expect, type Page, test, type WebSocketRoute } from '@playwright/test';
-import { fakeSession } from './fixtures';
+import { expect, type Page, test } from '@playwright/test';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 
-const NEEDS = 'ops-console:agent-runs.alert-needs-you';
-const ENDS = 'ops-console:agent-runs.alert-ends';
+const MODE = 'ops-console:notify.mode';
 const HEALTH = 'ops-console:notify.alert-health';
 
 /** A browser that allows alerts: the headless one answers `denied` whatever the context grants. */
@@ -77,7 +75,7 @@ async function agents(page: Page) {
 
 const stored = (page: Page, key: string) => page.evaluate((one) => localStorage.getItem(one), key);
 
-test('the desktop alerts are set in Notifications on Settings › General, and each asks the browser', async ({
+test('Session notifications are one mode in Settings › General, and choosing notifications asks the browser', async ({
   page,
 }) => {
   await allowAlerts(page);
@@ -85,25 +83,34 @@ test('the desktop alerts are set in Notifications on Settings › General, and e
   await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
 
   const section = page.getByRole('region', { name: 'Notifications' });
-  for (const name of [
-    'Alert when a run needs me',
-    'Alert when a run ends',
-    'Alert when a connection or integration breaks',
-  ]) {
-    await expect(section.getByRole('switch', { name })).toHaveAttribute('aria-checked', 'false');
-  }
+  const mode = section.getByLabel('Session notifications');
+  await expect(mode).toHaveValue('off');
+  await expect(mode.locator('option')).toHaveText([
+    'Off',
+    'Notifications only',
+    'Sound only',
+    'Notifications with sound',
+  ]);
+  await expect(section.getByRole('switch', { name: 'In-app notifications' })).toHaveAttribute('aria-checked', 'false');
   await expect(section).toContainText(
     'A desktop alert when a Connection, Connector or MCP server stops working, and when it recovers.',
   );
-  await section.getByRole('switch', { name: 'Alert when a run needs me' }).click();
-  await section.getByRole('switch', { name: 'Alert when a run ends' }).click();
+  await mode.selectOption('notifications-and-sound');
+  await section.getByRole('switch', { name: 'In-app notifications' }).click();
   await section.getByRole('switch', { name: 'Alert when a connection or integration breaks' }).click();
-  await expect.poll(() => stored(page, NEEDS)).toBe('true');
-  await expect.poll(() => stored(page, ENDS)).toBe('true');
+  await expect.poll(() => stored(page, MODE)).toBe('"notifications-and-sound"');
+  await expect.poll(() => stored(page, 'ops-console:notify.in-app')).toBe('true');
   await expect.poll(() => stored(page, HEALTH)).toBe('true');
+
+  const reader = page.getByRole('region', { name: 'Screen reader' });
+  await expect(reader.getByLabel('Screen reader announcements')).toHaveValue('status');
+  await expect(reader.getByRole('switch', { name: 'Screen reader window title' })).toHaveAttribute(
+    'aria-checked',
+    'false',
+  );
 });
 
-test('a refused browser shows why, and leaves the switch off', async ({ page }) => {
+test('a refused browser says why, offers Sound only, and leaves the mode as it was', async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(window, 'Notification', {
       value: class {
@@ -114,10 +121,14 @@ test('a refused browser shows why, and leaves the switch off', async ({ page }) 
   });
   await agents(page);
   await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
-  const sw = page.getByRole('switch', { name: 'Alert when a run ends' });
-  await sw.click();
-  await expect(page.getByRole('alert')).toContainText('The browser did not allow alerts.');
-  await expect(sw).toHaveAttribute('aria-checked', 'false');
+  const mode = page.getByLabel('Session notifications');
+  await mode.selectOption('notifications');
+  await expect(page.getByRole('region', { name: 'Notifications' })).toContainText(
+    'Allow notifications in your browser or system settings, then choose this option again. Sound only is still available.',
+  );
+  await expect(mode).toHaveValue('off');
+  await mode.selectOption('sound');
+  await expect(mode).toHaveValue('sound');
 });
 
 test('the Agent runs page has no Alerts card, and its pill reads the status and links to Notifications', async ({
@@ -129,12 +140,12 @@ test('the Agent runs page has no Alerts card, and its pill reads the status and 
   await page.goto(`${daemon.url}/agent-runs#token=${daemon.token}`);
 
   await expect(page.getByRole('region', { name: 'Alerts' })).toHaveCount(0);
-  await expect(page.getByRole('switch', { name: 'Alert when a run needs me' })).toHaveCount(0);
+  await expect(page.getByLabel('Session notifications')).toHaveCount(0);
   const pill = page.getByRole('link', { name: 'Alerts off' });
   await expect(pill).toHaveAttribute('href', '/settings#notifications');
   await expect(pill).toHaveAttribute('title', 'Set in Settings › General › Notifications');
 
-  await page.evaluate((key) => localStorage.setItem(key, 'true'), ENDS);
+  await page.evaluate((key) => localStorage.setItem(key, '"notifications"'), MODE);
   await page.reload();
   await expect(page.getByRole('link', { name: 'Alerts on' })).toBeVisible();
 
@@ -269,17 +280,12 @@ test('Alert status says the browser allows alerts, and Send a test alert shows o
 test('an alert left on while the browser blocks alerts says none will show, and a test says why', async ({ page }) => {
   await recordAlerts(page, 'denied');
   await agents(page);
-  await page.addInitScript(([key]) => localStorage.setItem(key as string, 'true'), [NEEDS]);
+  await page.addInitScript(([key]) => localStorage.setItem(key as string, '"notifications"'), [MODE]);
   await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
   const section = page.getByRole('region', { name: 'Notifications' });
-  await expect(section.getByRole('switch', { name: 'Alert when a run needs me' })).toHaveAttribute(
-    'aria-checked',
-    'true',
-  );
+  await expect(section.getByLabel('Session notifications')).toHaveValue('notifications');
   await expect(section.getByText('Alert status').locator('..')).toContainText('Blocked in this browser for');
-  await expect(section.getByRole('alert')).toContainText(
-    'An alert is on, but this browser has not allowed desktop alerts',
-  );
+  await expect(section.getByRole('alert')).toContainText('Notifications are on, but this browser has not allowed them');
   await expect(section.getByRole('alert')).toContainText('Allow notifications for this site in the browser');
 
   await section.getByRole('button', { name: 'Send a test alert' }).click();
@@ -302,116 +308,4 @@ test('before the browser is asked, the status says so, and a test asks once and 
   expect(await page.evaluate(() => (window as unknown as Recorded).__asked)).toBe(1);
   expect(await shownAlerts(page)).toHaveLength(1);
   await expect(section.getByText('Alert status').locator('..')).toContainText('Allowed for');
-});
-
-const NOW = new Date().toISOString();
-
-/** Session s1 in Repo r1, as the lists send it. */
-const SESSION = fakeSession({
-  title: 'Fix the cart',
-  model: 'claude-sonnet-5-5',
-  effort: 'high',
-  access_mode: 'supervised',
-  branch: 'fix/cart',
-  state: 'working',
-  created_at: NOW,
-  last_active_at: NOW,
-});
-
-/** The agent run of Session s1, going, with `health`. */
-const runOf = (health: string, reason: string) => ({
-  session: SESSION,
-  running: true,
-  outcome: null,
-  started_at: NOW,
-  finished_at: null,
-  can_resume: true,
-  can_retry: true,
-  subagents: [],
-  health,
-  health_reason: reason,
-  activity: null,
-  cost_usd: null,
-  tokens: null,
-  usage: null,
-  limit: null,
-  split: [
-    { phase: 'thinking', ms: 60_000 },
-    { phase: 'reading', ms: 60_000 },
-    { phase: 'editing', ms: 0 },
-    { phase: 'commands', ms: 0 },
-    { phase: 'waiting_you', ms: 0 },
-  ],
-});
-
-test('a click on a run alert brings the tab to the front and opens the Session', async ({ page }) => {
-  await recordAlerts(page, 'granted');
-  await page.addInitScript(
-    ([key]) => {
-      document.hasFocus = () => false;
-      localStorage.setItem(key as string, 'true');
-    },
-    [NEEDS],
-  );
-  const state = { needs: false };
-  await page.route('**/api/agent-runs', (route) =>
-    route.fulfill({
-      json: {
-        data: [state.needs ? runOf('needs_you', 'Waits on your answer') : runOf('on_track', 'On track')],
-        meta: { next_cursor: null },
-      },
-    }),
-  );
-  await page.route('**/api/repos', (route) =>
-    route.fulfill({
-      json: {
-        data: [
-          {
-            id: 'r1',
-            name: 'checkout-api',
-            path: '/work/checkout-api',
-            host: 'github',
-            remote_slug: 'example/checkout-api',
-            origin_slug: null,
-            default_branch: 'main',
-            created_at: NOW,
-            branch: 'main',
-            dirty: false,
-            missing: false,
-            session_count: 1,
-          },
-        ],
-        meta: { next_cursor: null },
-      },
-    }),
-  );
-  await page.route(/\/api\/sessions\?/, (route) => {
-    const kind = new URL(route.request().url()).searchParams.get('kind');
-    return route.fulfill({ json: { data: kind === 'repo' ? [SESSION] : [] } });
-  });
-  await page.route('**/api/sessions/s1/messages', (route) => route.fulfill({ json: { data: [] } }));
-  let socket: WebSocketRoute | undefined;
-  await page.routeWebSocket('**/ws', (ws) => {
-    socket = ws;
-  });
-  await page.goto(`${daemon.url}/agent-runs#token=${daemon.token}`);
-  await expect(page.getByRole('main')).toContainText('Fix the cart');
-  await expect.poll(() => socket !== undefined).toBe(true);
-
-  // A step of the run reads the run list again, and now the run needs the operator.
-  state.needs = true;
-  socket?.send(
-    JSON.stringify({
-      event: 'session.output',
-      at: new Date().toISOString(),
-      data: { session_id: 's1', message_id: 'm1', part_index: 0, part: { kind: 'step', text: 'Ask a question' } },
-    }),
-  );
-  await expect
-    .poll(() => shownAlerts(page))
-    .toEqual([['Needs you: Fix the cart', expect.objectContaining({ body: 'Waits on your answer' })]]);
-
-  expect(await clickAlert(page, 0)).toEqual({ focused: 1, closed: 1 });
-  await expect(page).toHaveURL(/\/sessions\?session=s1$/);
-  await expect(page.getByRole('main')).toContainText('Fix the cart');
 });

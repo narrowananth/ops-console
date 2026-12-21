@@ -1454,7 +1454,7 @@ export class ConnectorsService implements OnModuleDestroy {
 
   /**
    * Installs each command not on the PATH: from Homebrew on macOS, where its formula has the command's name; on Linux and
-   * Windows by the route Integrations uses for the same program (Homebrew on Linux, winget, or its own release).
+   * Windows by the route Integrations uses for the same program (winget, the distribution's packages, or its own build).
    */
   private async installMissing(commands: LocalToolId[]): Promise<void> {
     const present = await Promise.all(commands.map((command) => this.tools.installed(command)));
