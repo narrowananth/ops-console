@@ -480,8 +480,25 @@ Cancel or Revert and rerun. It marks no row.
 
 **Delete prompt**:
 The action on a Session's last prompt while no run is going: the prompt and the agent's reply after it leave the
-conversation, the files the agent edited since are put back, and the next message goes on from the conversation before
-it. No run starts.
+conversation, and the next message goes on from the conversation before it. With Revert files too, ticked when the Turn
+checkpoint before the prompt can restore, the files go back from it. No run starts.
+
+**Turn checkpoint**:
+The Session's folder after one turn, saved by the console as a commit in a hidden ref,
+`refs/ops-console/checkpoints/<session>/<n>`. Checkpoint 0 is the folder before the first turn. Each keeps the files its
+turn changed itself, leaving out what a pull, merge or rebase in the turn brought in.
+_Avoid_: snapshot
+
+**Edit from here**:
+Rewinding a Session's conversation to just before any sent prompt, which goes back into the composer to edit. Revert and
+keep changes leaves the files. Revert files too puts them back from the Turn checkpoint before the prompt, the operator's
+own edits since included; it is offered only where that checkpoint exists and no other Session works in the folder.
+_Avoid_: undo
+
+**Review comment**:
+A comment on lines picked in the Diff panel, or the lines alone (Quote), waiting as a chip in the composer. Comments on
+any number of files and Diff sources go with the next message, each as a `<review_comment>` block after the operator's
+words.
 
 **Queued message**:
 A message the operator sent while the Session's run was going. It waits as a card on the composer's top edge, Queued,
@@ -648,8 +665,14 @@ opening.
 _Avoid_: checkout, working copy
 
 **Session diff**:
-What a Session worktree changes against the commit its branch forked from, committed or not, shown beside the
-conversation and followed as the agent moves to another branch. It shows only once the worktree has changes.
+What a Session's folder changes, shown in the Diff panel beside the conversation from one Diff source.
+_Avoid_: Changes panel
+
+**Diff source**:
+Where the Diff panel's changes come from. Changes: the branch against its base (the default branch on origin unless the
+operator picks another), committed or not. Uncommitted: the working tree against HEAD. A Turn: its Turn checkpoint
+against the one before; Latest turn is the newest. A Commit: one of the branch's newest 100 against its parent. The git
+sources read the Session's folder or one of its Opened Repos.
 
 **Anonymous Session**:
 A Session with no imported Repo. It works in a folder of its own in the data directory, and the agent may clone a

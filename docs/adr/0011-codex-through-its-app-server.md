@@ -13,10 +13,16 @@ Codex Sessions get Approvals, streamed text, Stop mid-turn, usage limits and the
 SDK lacks. The app-server's protocol is marked experimental: the pinned CLI version holds it still, and the driver's tests
 drive a fake that speaks the same messages. Moving to a newer Codex means checking the protocol again.
 
-Codex cannot put the agent's file changes back, so a Codex Session offers no edit or delete of a sent message, and no
-warm start. MCP servers reach Codex through the run's config, header secrets through the process environment.
+A Codex Session offers edit, delete and Edit from here like any other: the conversation rewinds with the app-server's
+`thread/revert`, before the turn holding the prompt, and the files go back from the console's own Turn checkpoints
+(ADR 0017), not from Codex. There is no warm start. MCP servers reach Codex through the run's config, header secrets
+through the process environment.
 
 ## Considered Options
+
+- **No edit or delete on Codex**: the earlier design, from when only Claude Code's own file rewind put files back.
+  T3 Code rewinds Codex threads with `thread/revert` and restores files from its git checkpoints, so Codex Sessions
+  lost nothing a Claude Session has.
 
 - **The Codex TypeScript SDK**: stable and simple, but one `codex exec` per turn with no Approvals, no streamed text and
   no usage limits.
