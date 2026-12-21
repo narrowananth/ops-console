@@ -1051,7 +1051,7 @@ export function useLocalTools() {
     queryKey: queryKeys.localTools,
     queryFn: () => apiGet('/machine/local-tools', localToolListSchema).then((r) => r.data),
     refetchInterval: (query) =>
-      query.state.data?.some((tool) => tool.installing) ? LOCAL_TOOLS_INSTALL_POLL_MS : false,
+      query.state.data?.some((tool) => tool.installing || tool.queued) ? LOCAL_TOOLS_INSTALL_POLL_MS : false,
   });
 }
 
@@ -1071,7 +1071,7 @@ export function patchLocalTool(client: ReturnType<typeof useQueryClient>, tool: 
   );
 }
 
-/** Install: Homebrew installs the tools one at a time in the background; the answer is the list with them marked installing. */
+/** Install: the console installs the tools one at a time in the background; the answer is the list with the first installing and the rest queued. */
 export function useInstallLocalTools() {
   const client = useQueryClient();
   return useMutation({

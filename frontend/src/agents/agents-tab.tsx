@@ -603,7 +603,11 @@ function ProviderGroup({
       title={`${name} accounts`}
       icon={groupIcon(agent)}
       level={3}
-      sub="Signed in by the console. Their tokens stay in the Keychain."
+      sub={
+        agent === Agent.Cursor
+          ? 'Signed in by the console. Their tokens stay in the Keychain.'
+          : 'Signed in by the console. Their tokens stay in the Keychain. Each sign-in serves every agent program through the Console relay.'
+      }
     >
       <ul aria-label={`${name} accounts`} className="m-0 list-none divide-y divide-line p-0">
         {ascending(list, (account) => account.label).map((account, index) => (
@@ -694,7 +698,7 @@ function SwitchingSection({
   return (
     <Section
       title="Account switching"
-      sub="How the console moves sessions between each agent's own accounts: a Session stays on its agent. The active account, Auto-switch at the threshold and Smart usage apply to every agent's accounts."
+      sub="How the console moves sessions between accounts: a Session moves to another agent once its own has no account with room, and keeps its program where the Console relay can carry the new agent. The active account, Auto-switch at the threshold and Smart usage apply to every agent's accounts."
     >
       <Switches setting={setting} onChange={(next) => patch.mutate({ agent_accounts: next })} />
       {pick && (

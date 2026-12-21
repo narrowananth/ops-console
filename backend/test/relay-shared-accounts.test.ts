@@ -388,6 +388,35 @@ describe('the relay reconnects', () => {
   });
 });
 
+describe('a handoff to another program', () => {
+  it('fits Handoff size: the first request kept, the rest named for read_session, and the step says how much', async () => {
+    const { daemon, codex } = await start();
+    await api(daemon).patch('/settings', { handoff_tokens: 1_024 });
+    const id = daemon.createSession({ model: Model.Opus, access_mode: AccessMode.Full });
+    for (const [ask, said] of [
+      ['FIRST request', `long answer ${'a'.repeat(6_000)}`],
+      ['second request', `another ${'b'.repeat(6_000)}`],
+    ]) {
+      daemon.sdk.script({ text: said ?? '' });
+      await converse(daemon, id, ask ?? '');
+    }
+    await api(daemon).patch(`/sessions/${id}`, { harness: Agent.Codex });
+    await codex.script([[{ relay: {} }]]);
+    const socket = await listen(daemon);
+
+    await converse(daemon, id, 'NEWEST request');
+    const [opening] = await codex.sent('turn/start');
+    const text = (opening?.params?.input as { text: string }[] | undefined)?.[0]?.text ?? '';
+    expect(text).toMatch(/^This Session moved from Claude Code to Codex/);
+    expect(text).toContain('FIRST request');
+    expect(text).toContain('read_session');
+    expect(text).not.toContain('a'.repeat(6_000));
+    expect(text.endsWith('NEWEST request')).toBe(true);
+    const moved = steps(socket.events, id).find((one) => one.text === 'Moved from Claude Code to Codex');
+    expect(moved?.tip).toMatch(/^Handed over \d+ items, left out 2$/);
+  });
+});
+
 describe('the Session page after a move', () => {
   it('shows the step with the program, and the operator’s own words', async () => {
     const { daemon, codex } = await start();

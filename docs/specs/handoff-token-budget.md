@@ -1,6 +1,6 @@
 # Handoffs fit a token budget, and the agent can read what was left out
 
-**Status:** ready
+**Status:** shipped
 **Design:** none. Settings › General gains a Handoff section with one field.
 
 ## Problem
@@ -60,8 +60,10 @@ target model has left, and gives the agent a tool to read the items it left out 
 7. The operator's message is never shortened. A message whose own size and attachments pass the window less the
    reserve is refused before the run with 422 `message_too_large`: "This message is larger than <model> can take.
    Shorten it or pick a model with a larger window."
-8. A console tool, `read_session`, lets the agent of any run read its own Session's conversation: every store, in time
-   order, as the Session page shows it. With no arguments it lists items from the oldest, each with id, role, agent,
+8. A console tool, `read_session`, lets the agent read its own Session's conversation: every store, in time order, as the
+   Session page shows it, without the turn going now. It is offered to the operator's own chat runs, and to any run
+   that opened with a handoff; a run the console starts for itself with no handoff (a job, a Verification) gets no
+   console tools for it, as before. With no arguments it lists items from the oldest, each with id, role, agent,
    kind, time and text. `item_id` reads one item; `after` pages (`limit` 1 to 100, default 20); `max_chars` (default
    4,000, at most 20,000) cuts each item's text, and `text_offset` continues a long one, with `next_text_offset` null at
    its end.
@@ -90,6 +92,8 @@ target model has left, and gives the agent a tool to read the items it left out 
 - **Steps stay one line**: ADR 0014 keeps tool output behind; the Session page shows a step as its line, and
   `read_session` gives what the page shows.
 - **Own Session only**: `read_session` takes no Session id. Reading another Session is `context-chips`' to decide.
+- **Who gets `read_session`**: the operator's chats and runs that opened with a handoff, the runs that have earlier
+  turns to look back on; a job's run keeps starting with no console tool server.
 - **Guards**: t3code's: the message is never cut, a message too large for the window is refused, and the lead reserves
   room for its widest id list. No other guard.
 
@@ -124,8 +128,8 @@ ALTER TABLE `sessions` ADD `context_tokens` text;
 
 ### `GET /settings`, `PATCH /settings`
 
-Key `handoff_tokens`: integer 1,024 to 64,000. Outside the range: 422 `validation_failed`, "must be a whole number from
-1024 to 64000".
+Key `handoff_tokens`: integer 1,024 to 64,000. Outside the range, or not a number: 400 `validation_failed`, naming
+the key and "must be a whole number from 1024 to 64000".
 
 ### `POST /sessions/:id/messages`
 
