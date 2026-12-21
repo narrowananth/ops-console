@@ -212,6 +212,17 @@ export const removedClaudeAccounts = sqliteTable('removed_claude_accounts', {
   removedAt: text('removed_at').notNull(),
 });
 
+/** Session groups: Sessions with a shared goal kept together in the inbox, across Repos (t3code's thread groups). */
+export const sessionGroups = sqliteTable('session_groups', {
+  id: text().primaryKey().notNull(),
+  name: text().notNull(),
+  /** An emoji or a short mark the operator or an agent picked; null for none. */
+  icon: text(),
+  /** Where the group lists among groups, lowest first. */
+  position: real().notNull(),
+  createdAt: text('created_at').notNull().default(nowIso),
+});
+
 export const sessions = sqliteTable(
   'sessions',
   {
@@ -288,9 +299,14 @@ export const sessions = sqliteTable(
     archivedAt: text('archived_at'),
     /** False is the per-Session Never. */
     autoSettle: bool('auto_settle').notNull().default(true),
+    /** The Session group it lists in (docs/specs/session-groups.md); null for none. */
+    groupId: text('group_id').references(() => sessionGroups.id, { onDelete: 'set null' }),
+    /** Its place in the group, lowest first: a Session that joins goes last. */
+    groupOrder: real('group_order'),
   },
   (table) => [
     index('sessions_archived_idx').on(table.archivedAt),
+    index('sessions_group_idx').on(table.groupId),
     check('sessions_settled_by', sql`${table.settledBy} IN ('operator', 'inactive', 'pull_request')`),
     index('sessions_spawned_by_idx').on(table.spawnedBySessionId),
     index('sessions_alert_idx').on(table.alertId),

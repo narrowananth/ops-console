@@ -111,6 +111,8 @@ export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[], qu
     snoozed_until: row.snoozedUntil,
     archived_at: row.archivedAt,
     auto_settle: row.autoSettle,
+    group_id: row.groupId,
+    group_order: row.groupOrder,
   };
 }
 

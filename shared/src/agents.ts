@@ -572,6 +572,10 @@ export const sessionSchema = z.object({
   archived_at: z.string().nullable(),
   /** False is the per-Session Never of auto-settle. */
   auto_settle: z.boolean(),
+  /** The Session group it lists in; null for none (docs/specs/session-groups.md). */
+  group_id: z.string().nullable().default(null),
+  /** Its place in the group, lowest first. */
+  group_order: z.number().nullable().default(null),
 });
 
 export type Session = z.infer<typeof sessionSchema>;

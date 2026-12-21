@@ -89,6 +89,8 @@ export const wsEventSchema = z.discriminatedUnion('event', [
       branch: z.string().nullable(),
     }),
   ),
+  /** A Session group was made, edited, moved or removed; its Sessions send `session.updated` for their own changes. */
+  event('session_group.changed', z.object({ group_id: z.string() })),
   event(
     'approval.requested',
     z.object({
