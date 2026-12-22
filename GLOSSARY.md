@@ -534,24 +534,6 @@ Settings › Git hosts; a host may have several. Each Repo picks one, or none fo
 one puts its Repos back on that default.
 _Avoid_: forge account, host token
 
-**Saved view**:
-A named set of the Pull requests list's filters, Whose and grouping included, kept by the console. Picking it puts the
-whole set back.
-
-**Issue tracker**:
-Where a Repo's issues live: the Git host's own issues, or Azure Boards, Forgejo, Jira, Linear or Shortcut. The console
-works it out from the folder's `origin`, or the operator sets its address on the Repo. The Issues page reads and writes
-it as the operator; Bitbucket's issues and any other tracker open on the web.
-_Avoid_: ticket system, board
-
-**Tracker account**:
-A tracker host, organization or workspace the console keeps a token for, set in Settings › Issue trackers. The token is
-in the Keychain; GitHub and GitLab need none, since `gh` and `glab` sign in for them.
-
-**Linked issue**:
-An issue tied to a Session, because the Session started from it or the operator linked it in the Session panel. A pull
-request drafted for the Session ends with a closing line for each.
-
 **Pull request opening**:
 The console's push of a Session's branch from its Session worktree to `origin` and its call to the Git host to open the pull request, run in the daemon as the operator. The Session keeps it in its Session pull requests. The agent writes the title and description and asks for the rest. The operator's click starts it in a Session, as does the agent's `open_pull_request` call, which runs at once, and a confirmed Fix starts it by itself. A branch that moved on `origin` is rebased onto it first, never forced.
 

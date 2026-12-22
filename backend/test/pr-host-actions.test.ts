@@ -345,24 +345,6 @@ describe('files, checks and commits', () => {
   });
 });
 
-describe('saved views', () => {
-  it('keeps named filters, refuses a second view with the same name, and removes one', async () => {
-    const ctx = await start();
-    const created = await ctx.http.post('/pull-request-views', {
-      name: 'Failing',
-      filters: { whose: 'others', checks: 'failed' },
-    });
-    expect(created.status).toBe(201);
-    expect(created.body.data.filters).toMatchObject({ whose: 'others', checks: 'failed', group: 'next', q: '' });
-    expect((await ctx.http.post('/pull-request-views', { name: 'failing', filters: {} })).status).toBe(409);
-    expect((await ctx.http.get('/pull-request-views')).body.data.map((one: { name: string }) => one.name)).toEqual([
-      'Failing',
-    ]);
-    expect((await ctx.http.delete(`/pull-request-views/${created.body.data.id}`)).status).toBe(204);
-    expect((await ctx.http.get('/pull-request-views')).body.data).toEqual([]);
-  });
-});
-
 describe('fix sessions', () => {
   const failing = (name: string, required: boolean): PrCheck => ({
     name,

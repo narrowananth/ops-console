@@ -66,6 +66,7 @@ export function TerminalFindBar({
       className="flex flex-none items-center gap-1 border-b border-line bg-surface px-2 py-1"
     >
       <input
+        data-compact
         ref={field}
         aria-label="Find in terminal"
         placeholder="Find"

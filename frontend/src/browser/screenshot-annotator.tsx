@@ -380,6 +380,7 @@ export function ScreenshotAnnotator({
           )}
           {label && size && (
             <input
+              data-compact
               autoFocus
               aria-label="Label"
               value={label.text}

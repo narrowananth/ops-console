@@ -20,11 +20,9 @@ import { PrHostActionsController } from './pr-host-actions.controller';
 import { PrHostActionsService } from './pr-host-actions.service';
 import { PrHostWrites } from './pr-host-writes';
 import { PrLinksService } from './pr-links.service';
-import { PrSavedViewsService } from './pr-saved-views.service';
 import { PullRequestOpeningService } from './pull-request-opening.service';
 import { PullRequestsService } from './pull-requests.service';
 import { RepoJoinService } from './repo-join.service';
-import { ReviewGuidesService } from './review-guides.service';
 import { SessionAutoSettle } from './session-auto-settle';
 import { SessionDelegationService } from './session-delegation.service';
 import { SessionDiffs } from './session-diffs.service';
@@ -69,7 +67,6 @@ export class WorkspaceModule {
         PrHostWrites,
         PrActionsService,
         PrHostActionsService,
-        PrSavedViewsService,
         PrFixSessionsService,
         PrLinksService,
         WorkspaceSessionsService,
@@ -78,7 +75,6 @@ export class WorkspaceModule {
         GitActionsService,
         AnonymousSessionsService,
         RepoJoinService,
-        ReviewGuidesService,
         SessionSpawnService,
         SessionDelegationService,
         SessionAutoSettle,

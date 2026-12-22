@@ -123,10 +123,3 @@ test('/clear leaves a New session line; the / menu has goal, compact, clear and 
   // The command does not show as a message of its own.
   await expect(page.getByRole('listitem', { name: 'Your message' }).filter({ hasText: '/clear' })).toHaveCount(0);
 });
-
-test('Session actions › Restart agent session', async ({ page }) => {
-  const state = await open(page, fakeSession({}));
-  await page.getByRole('button', { name: 'Session actions' }).click();
-  await page.getByRole('menuitem', { name: /Restart agent session/ }).click();
-  await expect.poll(() => state.calls).toEqual(['restart']);
-});

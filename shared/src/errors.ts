@@ -13,8 +13,6 @@ export enum ErrorCode {
   /** The message and its attachments alone pass what the Session's model can take. */
   MessageTooLarge = 'message_too_large',
   ConnectorNotConnected = 'connector_not_connected',
-  /** The Repo's issue tracker has no sign-in the console can use: no token kept, no Connector, no CLI login. */
-  TrackerNotSignedIn = 'tracker_not_signed_in',
   NotARepo = 'not_a_repo',
   RepoHasSessions = 'repo_has_sessions',
   ServiceUnlinked = 'service_unlinked',

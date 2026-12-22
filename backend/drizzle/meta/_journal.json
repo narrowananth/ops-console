@@ -712,71 +712,64 @@
     {
       "idx": 101,
       "version": "6",
-      "when": 1797923520809,
-      "tag": "0101_issues",
+      "when": 1797923620809,
+      "tag": "0101_mcp_clients",
       "breakpoints": true
     },
     {
       "idx": 102,
       "version": "6",
-      "when": 1797923620809,
-      "tag": "0102_mcp_clients",
+      "when": 1797923720809,
+      "tag": "0102_claude_5_6_default",
       "breakpoints": true
     },
     {
       "idx": 103,
       "version": "6",
-      "when": 1797923720809,
-      "tag": "0103_claude_5_6_default",
+      "when": 1797923820809,
+      "tag": "0103_text_generator_agent_account",
       "breakpoints": true
     },
     {
       "idx": 104,
       "version": "6",
-      "when": 1797923820809,
-      "tag": "0104_text_generator_agent_account",
+      "when": 1797923920809,
+      "tag": "0104_sign_ins_and_pairing_codes",
       "breakpoints": true
     },
     {
       "idx": 105,
       "version": "6",
-      "when": 1797923920809,
-      "tag": "0105_sign_ins_and_pairing_codes",
+      "when": 1797924020809,
+      "tag": "0105_session_read_at",
       "breakpoints": true
     },
     {
       "idx": 106,
       "version": "6",
-      "when": 1797924020809,
-      "tag": "0106_session_read_at",
+      "when": 1797924120809,
+      "tag": "0106_account_read_usage",
       "breakpoints": true
     },
     {
       "idx": 107,
       "version": "6",
-      "when": 1797924120809,
-      "tag": "0107_account_read_usage",
+      "when": 1797924220809,
+      "tag": "0107_delegation_and_history",
       "breakpoints": true
     },
     {
       "idx": 108,
       "version": "6",
-      "when": 1797924220809,
-      "tag": "0108_delegation_and_history",
+      "when": 1797924320809,
+      "tag": "0108_feedback_reports",
       "breakpoints": true
     },
     {
       "idx": 109,
       "version": "6",
-      "when": 1797924320809,
-      "tag": "0109_feedback_reports",
-      "breakpoints": true
-    },
-    {
-      "idx": 110,
-      "version": "6",
       "when": 1797924420809,
-      "tag": "0110_environments",
+      "tag": "0109_environments",
       "breakpoints": true
     }
   ]

@@ -195,6 +195,7 @@ export function FindBar({
       className="absolute top-3 right-6 z-40 flex w-[min(24rem,calc(100%-3rem))] items-center gap-1 rounded-full border border-line bg-popover py-1 pr-1 pl-3 shadow-lg"
     >
       <input
+        data-compact
         ref={field}
         type="search"
         aria-label="Find in the Session"

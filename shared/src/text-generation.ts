@@ -251,45 +251,6 @@ export function textGeneratorName(generator: Pick<TextGenerator, 'label' | 'kind
   }
 }
 
-/** The one call a Review guide stop asks the maintainer to make. */
-export enum ReviewGuideAttention {
-  Tradeoff = 'tradeoff',
-  /** A compatibility or API promise. */
-  Contract = 'contract',
-  /** A product or scope call. */
-  Product = 'product',
-  /** A risk accepted. */
-  Risk = 'risk',
-  Accessibility = 'accessibility',
-}
-
-export const reviewGuideStopSchema = z.object({
-  /** What the stop accomplishes, not a file name. */
-  title: z.string(),
-  /** Before and after, and why it matters for the next stops. */
-  summary: z.string(),
-  attention: z.object({ kind: z.enum(ReviewGuideAttention), note: z.string() }).nullable(),
-  /** Each changed file sits in exactly one stop. */
-  files: z.array(z.object({ path: z.string(), note: z.string() })),
-  /** At most two questions about intent. */
-  questions: z.array(z.string()),
-});
-
-export type ReviewGuideStop = z.infer<typeof reviewGuideStopSchema>;
-
-/**
- * A pull request's Review guide: numbered stops through its diff, written by the text generator that writes pull
- * requests. `stale` once the pull request's head moved past `head_sha`.
- */
-export const reviewGuideSchema = z.object({
-  head_sha: z.string(),
-  generated_at: z.string(),
-  stale: z.boolean(),
-  stops: z.array(reviewGuideStopSchema),
-});
-
-export type ReviewGuide = z.infer<typeof reviewGuideSchema>;
-
 /**
  * `POST /text-generation/transcript-cleanup`: dictated text to tidy. `before` and `after` are the draft around it, read
  * only to settle terms and references; they never come back.

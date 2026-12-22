@@ -132,12 +132,6 @@ export const DOCS = [
     group: 'Repos and code',
     blurb: 'Review PR, Check replies and Address comments, then merge.',
   },
-  {
-    slug: 'issues',
-    title: 'Issues',
-    group: 'Repos and code',
-    blurb: 'Issue trackers next to your Repos.',
-  },
 
   {
     slug: 'monitor',

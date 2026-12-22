@@ -6,8 +6,8 @@ usage, and says which console features the agent supports; the rest of the conso
 below that names Claude Code is how the Claude driver does it.
 
 Every outside system the console reaches is an MCP server or a CLI registered with Claude Code, except New Relic's own
-API when the operator chooses it, the Text generators the operator adds, Git host accounts with a pasted token
-and the Issues page's trackers (all below). To
+API when the operator chooses it, the Text generators the operator adds and Git host accounts with a pasted token
+(all below). To
 connect one, the console hands off to the provider's own browser sign-in: Claude Code's MCP OAuth,
 or the CLI's login (`pup`, `gh`, `glab`, `bkt`, `slashdocs`, `aws`), or the browser sign-in an MCP server runs itself on its first call, as Microsoft's Azure DevOps server does, or the device code sign-in a server's own command runs, as the daemon runs Softeria's Microsoft 365 server with `--login` for Outlook and Teams. The operator types no token and fills no form before
 Connect, the way claude.ai and ChatGPT connect, unless the provider ships no OAuth client a public repo can
@@ -54,12 +54,6 @@ an account or the default sign-in; the adapters read the account's token at each
 takes effect at once. A run in that Repo gets the account's token in the variables its host CLI reads (`GH_TOKEN`,
 `GH_ENTERPRISE_TOKEN`, `GITLAB_TOKEN`), so the agent works as the same account.
 
-Issue trackers are the fourth exception. The Issues page reads and writes a Repo's issues itself, with no model turn:
-GitHub's and GitLab's through `gh` and `glab`, and Azure Boards, Forgejo, Jira, Linear and Shortcut over their own
-APIs with a token the operator pastes into Settings › Issue trackers, one per Tracker account. The token lives in the
-Keychain as `issue-tracker:<kind>:<account>` ([ADR 0004](0004-secrets-in-keychain.md)), goes only to that tracker's
-address and never reaches a run. With no token kept, Jira and Shortcut go through their Connector's hosted server on
-the console's Daemon sign-in, or the sign-in Claude Code holds for it, as Scans do.
 Judgment work runs as agent sessions. The agent writes a pull request's text; the console pushes the branch and opens
 the pull request through the Git host's CLI, as the operator ([ADR 0002](0002-console-pushes-and-opens-pull-requests.md)).
 A run uses those CLIs in its own shell with the operator's sign-in, or asks the console to run one through its `run_integration` tool, which the daemon runs as the operator and records ([ADR 0006](0006-agent-runs-are-not-sandboxed.md)).
@@ -120,10 +114,6 @@ sign-ins alone could not give.
 A Text generator gives the operator a key to create and paste in, and sends a new Session's first message and a
 branch's patch to the API they chose. In return a title, a commit message or a pull request's text arrives in seconds,
 for a fraction of an agent run's cost, and from any agent's Session, where only Claude Code named a conversation before.
-
-A tracker token is one more secret to create and paste in, and the console depends on each tracker's API. In return the
-Issues page reads Linear, Azure Boards and Forgejo, which offer no server the console can sign in to on its own, and
-lists issues in a second with no tokens spent.
 
 The console depends on each MCP server's tools and on the `claude` CLI's output format. A server
 Claude Code cannot run is a server the console cannot use.

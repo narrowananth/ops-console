@@ -86,7 +86,7 @@ import { closeEdit, EditPrompt, openEdit, useEditOpen } from './edit-prompt';
 import { FileTab } from './file-tab';
 import { FilesTab } from './files-tab';
 import { FindBar } from './find-bar';
-import { GitActionsRow, GitCounts, WorkspaceSwitch } from './git-actions';
+import { GitActionsRow } from './git-actions';
 import { alertPath, pullRequestPath, sessionPath } from './links';
 import { OpenPullRequestForm } from './open-pull-request';
 import { PanelTabs, tabLabel } from './panel-tabs';
@@ -641,11 +641,8 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   );
   useCommand('session.pin', session ? () => void act(session, { action: session.pinned_at ? 'unpin' : 'pin' }) : null);
   useCommand('session.restartAgent', hasBrowser && !working ? restart : null);
-  const restartKey = useShortcutLabel('session.restartAgent');
   const environmentMenu = useSessionEnvironmentMenu();
   const panelKey = useShortcutLabel('sessionPanel.toggle');
-  const diffKey = useShortcutLabel('diff.toggle');
-  const browserKey = useShortcutLabel('browser.toggle');
   const popOutKey = useShortcutLabel('session.popOut');
   const copyKey = useShortcutLabel('session.copyReference');
   const numberKey = useShortcutLabel('pullRequest.copyNumber');
@@ -728,34 +725,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
             <StatusPill state={SESSION_STATE[session.state]}>{session.state.replace('_', ' ')}</StatusPill>
           </span>
           <span className="ml-auto flex flex-none items-center gap-1">
-            <SessionMenu
-              session={session}
-              onPopOut={onPopOut}
-              placement="header"
-              face={HEADER_MENU_BUTTON}
-              first={
-                hasBrowser || environmentMenu.on
-                  ? (close) => (
-                      <>
-                        {hasBrowser && (
-                          <MenuItem
-                            hint={restartKey ?? undefined}
-                            disabled={working}
-                            title="The next message starts a new agent process, which reads skills, plugins and MCP servers again"
-                            onClick={() => {
-                              close();
-                              restart();
-                            }}
-                          >
-                            Restart agent session
-                          </MenuItem>
-                        )}
-                        {environmentMenu.items(session, close)}
-                      </>
-                    )
-                  : undefined
-              }
-            />
+            <SessionMenu session={session} onPopOut={onPopOut} placement="header" face={HEADER_MENU_BUTTON} />
             {environmentMenu.dialogs}
             <MenuButton
               label={copyLabel(copied, 'Copy')}
@@ -1090,19 +1060,6 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                     tabs={panelTabs.state.tabs.filter(available)}
                     active={tabKey(shown)}
                     label={(tab) => tabLabel(tab, (chatId) => sideChatOf(chatId)?.title ?? null)}
-                    openable={[
-                      { tab: { kind: 'session' }, label: 'Session', hint: panelKey ?? undefined },
-                      ...(hasBrowser
-                        ? [
-                            { tab: { kind: 'diff' } as const, label: 'Diff', hint: diffKey ?? undefined },
-                            { tab: { kind: 'browser' } as const, label: 'Browser', hint: browserKey ?? undefined },
-                            { tab: { kind: 'files' } as const, label: 'Files' },
-                          ]
-                        : []),
-                      ...(hasBrowser && scopes.holds(Scope.Terminal)
-                        ? [{ tab: { kind: 'terminal' } as const, label: 'Terminals' }]
-                        : []),
-                    ]}
                     menu={(tab) =>
                       tab.kind === 'file'
                         ? fileMenuEntries(
@@ -1115,10 +1072,6 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                     onSelect={panelTabs.select}
                     onClose={panelTabs.close}
                     onCloseOthers={panelTabs.closeOthers}
-                    onOpen={(tab) => {
-                      if (tab.kind === 'terminal') setTerminalsOpen(false);
-                      panelTabs.open(tab);
-                    }}
                   />
                   <div className="flex min-h-0 min-w-0 flex-1">
                     {shown.kind === 'browser' ? (
@@ -1182,7 +1135,6 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                           hasDiff && branch && repo
                             ? {
                                 blocked: busy ? 'Wait for the agent to finish' : null,
-                                counts: openable.data ? <GitCounts status={openable.data} /> : null,
                                 row: openable.data ? (
                                   <GitActionsRow
                                     sessionId={id}
@@ -1197,13 +1149,6 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                                     onCreatePrForm={() => setFormOpen(true)}
                                   />
                                 ) : null,
-                                workspace:
-                                  session.pr_number === null ? (
-                                    <WorkspaceSwitch
-                                      session={session}
-                                      blocked={busy ? 'Wait for the agent to finish' : null}
-                                    />
-                                  ) : null,
                               }
                             : null
                         }
@@ -1265,17 +1210,6 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                         terminalsOpen={terminalsOpen}
                         onOpen={openSurface}
                         onOpenServer={(port) => openInBrowser(serverAddress(port))}
-                        sideChats={
-                          sideChatsAllowed
-                            ? {
-                                starting: startSideChat.isPending,
-                                error: startSideChat.isError ? startSideChat.error.message : null,
-                                onOpen: openSideChat,
-                                onNew: () =>
-                                  startSideChat.mutate(undefined, { onSuccess: (chat) => openSideChat(chat.id) }),
-                              }
-                            : null
-                        }
                         onClose={closeShown}
                       />
                     ) : (

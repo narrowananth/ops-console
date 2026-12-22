@@ -1,9 +1,7 @@
 import {
   type LayoutCommandKind,
-  PROJECT_FILE_NAME,
   projectActionSchema,
   type Repo,
-  type RepoActionInput,
   repoSchema,
   sessionProcessSchema,
   WORKTREE_SUBMODULES_SETTING,
@@ -58,21 +56,6 @@ export function usePatchRepoSubmodules() {
   });
 }
 
-/** Replaces a Repo's own Actions. */
-export function useSetRepoActions() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, actions }: { id: string; actions: RepoActionInput[] }) =>
-      apiSend('PUT', `/repos/${id}/actions`, { actions }, repoResponse).then((body): Repo => body.data),
-    onSuccess: (_repo, { id }) => {
-      void client.invalidateQueries({ queryKey: queryKeys.repos });
-      void client.invalidateQueries({ queryKey: ['session-actions'] });
-      void client.invalidateQueries({ queryKey: ['session-scripts'] });
-      void client.invalidateQueries({ queryKey: ['repo', id] });
-    },
-  });
-}
-
 /** Approves the exact text of a Worktree layout command, or takes the approval back. */
 export function useLayoutApproval() {
   const client = useQueryClient();
@@ -92,19 +75,6 @@ export function useLayoutApproval() {
         ? apiSend('POST', `/repos/${repoId}/layout-approvals`, { kind, command }, z.undefined())
         : apiSend('DELETE', `/repos/${repoId}/layout-approvals/${kind}`, undefined, z.undefined()),
     onSettled: () => void client.invalidateQueries({ queryKey: queryKeys.repos }),
-  });
-}
-
-/** The Repo's `ops-console.json` as text, for the Viewer; read when asked. */
-export function useProjectFileText(repoId: string, enabled: boolean) {
-  return useQuery({
-    queryKey: ['repo', repoId, PROJECT_FILE_NAME],
-    queryFn: () =>
-      apiGet(
-        `/repos/${repoId}/project-file`,
-        z.object({ data: z.object({ name: z.string(), text: z.string() }) }),
-      ).then((body) => body.data),
-    enabled,
   });
 }
 

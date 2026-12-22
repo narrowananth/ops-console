@@ -1,12 +1,8 @@
-import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { fakeSession } from './fixtures';
-import { DAEMON_FILE } from './global-setup';
 import { open, routeInbox, rowOf, section } from './inbox-fixture';
 
-const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 const NOW = new Date().toISOString();
-const IN_TWO_HOURS = new Date(Date.now() + 2 * 3_600_000).toISOString();
 
 test('a group lists its Sessions across Repos under one heading; a running one stays there, a folded one names what waits, and the fold survives a reload', async ({
   page,
@@ -42,48 +38,6 @@ test('a group lists its Sessions across Repos under one heading; a running one s
   await expect(group.getByRole('button', { name: 'Fold group Checkout' })).toContainText('needs you');
   await page.reload();
   await expect(page.getByRole('button', { name: 'Fold group Checkout' })).toHaveAttribute('aria-expanded', 'false');
-});
-
-test('Add to group makes a group by name, Remove from group takes it out, and Ungroup leaves the Sessions on their own', async ({
-  page,
-}) => {
-  const state = await routeInbox(page, [
-    fakeSession({ id: 's1', title: 'Fix the cart' }),
-    fakeSession({ id: 's2', title: 'Round the tax' }),
-  ]);
-  await open(page);
-  await rowOf(page, 'Fix the cart').hover();
-  await page.getByRole('button', { name: 'Actions for Fix the cart' }).click();
-  await page.getByRole('menuitem', { name: 'Add to group…' }).click();
-  const dialog = page.getByRole('alertdialog', { name: 'Add to group' });
-  await dialog.getByRole('textbox').fill('Pricing');
-  await dialog.getByRole('button', { name: 'Create group' }).click();
-  await expect(page.getByRole('listitem', { name: 'Group Pricing' })).toContainText('Fix the cart');
-  expect(state.calls.at(-1)).toEqual({ method: 'PUT', path: '/sessions/s1/group', body: { name: 'Pricing' } });
-
-  // A listed group is offered by name in the dialog.
-  await rowOf(page, 'Round the tax').hover();
-  await page.getByRole('button', { name: 'Actions for Round the tax' }).click();
-  await page.getByRole('menuitem', { name: 'Add to group…' }).click();
-  await page
-    .getByRole('alertdialog', { name: 'Add to group' })
-    .getByRole('button', { name: /Pricing/ })
-    .click();
-  await expect(page.getByRole('listitem', { name: 'Group Pricing' }).locator('li[data-row-id]')).toHaveCount(2);
-
-  await rowOf(page, 'Round the tax').hover();
-  await page.getByRole('button', { name: 'Actions for Round the tax' }).click();
-  await page.getByRole('menuitem', { name: 'Remove from group' }).click();
-  await expect(page.getByRole('listitem', { name: 'Group Pricing' }).locator('li[data-row-id]')).toHaveCount(1);
-
-  await page
-    .getByRole('listitem', { name: 'Group Pricing' })
-    .getByRole('button', { name: 'Fold group Pricing' })
-    .hover();
-  await page.getByRole('button', { name: 'Actions for group Pricing' }).click();
-  await page.getByRole('menuitem', { name: 'Ungroup' }).click();
-  await expect(page.getByRole('listitem', { name: 'Group Pricing' })).toHaveCount(0);
-  await expect(rowOf(page, 'Fix the cart')).toBeVisible();
 });
 
 test('New Session in group starts the Session in that group', async ({ page }) => {
@@ -165,49 +119,4 @@ test('dragging down from a row’s Settle button settles the run of rows it pass
   await expect(toast).toBeVisible();
   await toast.getByRole('button', { name: 'Undo' }).click();
   await expect.poll(() => state.calls.filter((call) => call.path.endsWith('/unsettle')).length).toBe(3);
-});
-
-test('the Session menu regenerates the title, copies its link, and after a usage limit offers Resume', async ({
-  page,
-}) => {
-  const run = {
-    session: fakeSession({ id: 's1', title: 'Fix the cart' }),
-    running: false,
-    outcome: 'rate_limited',
-    started_at: NOW,
-    finished_at: NOW,
-    can_resume: true,
-    can_retry: true,
-    subagents: [],
-    health: 'failed',
-    health_reason: 'Usage limit',
-    activity: null,
-    cost_usd: null,
-    tokens: null,
-    usage: null,
-    limit: { since: NOW, resets_at: IN_TWO_HOURS },
-    resume: null,
-    split: [],
-  };
-  await routeInbox(page, [fakeSession({ id: 's1', title: 'Fix the cart' })], [], [run]);
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-  await open(page);
-  const menu = async () => {
-    await rowOf(page, 'Fix the cart').hover();
-    await page.getByRole('button', { name: 'Actions for Fix the cart' }).click();
-  };
-  await menu();
-  await page.getByRole('menuitem', { name: 'Regenerate title' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Renamed “Coupon rounding”' })).toBeVisible();
-
-  await rowOf(page, 'Coupon rounding').hover();
-  await page.getByRole('button', { name: 'Actions for Coupon rounding' }).click();
-  await page.getByRole('menuitem', { name: 'Copy link' }).click();
-  await expect
-    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-    .toBe(`${daemon.url}/sessions?session=s1`);
-
-  await rowOf(page, 'Coupon rounding').hover();
-  await page.getByRole('button', { name: 'Actions for Coupon rounding' }).click();
-  await expect(page.getByRole('menuitem', { name: 'Resume' })).toBeVisible();
 });

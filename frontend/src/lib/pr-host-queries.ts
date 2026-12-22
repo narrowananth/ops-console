@@ -5,7 +5,6 @@ import {
   gitHostAccountSchema,
   hostSignInSchema,
   openedRevertSchema,
-  type PrListFilters,
   type PrMergeMethod,
   type PrReaction,
   type PullRequestDetail,
@@ -16,7 +15,6 @@ import {
   prOptionsSchema,
   pullRequestDetailSchema,
   pullRequestPreviewSchema,
-  pullRequestViewSchema,
   type Repo,
   repoSchema,
   type Session,
@@ -37,7 +35,6 @@ export const prHostKeys = {
   options: (repoId: string) => ['pull-requests', 'options', repoId] as const,
   checks: (repoId: string, number: number) => ['pull-requests', 'checks', repoId, number] as const,
   artifacts: (repoId: string, number: number) => ['pull-requests', 'artifacts', repoId, number] as const,
-  views: ['pull-request-views'] as const,
   accounts: ['git-host-accounts'] as const,
   star: (repoId: string) => ['repos', repoId, 'star'] as const,
   preview: (url: string) => ['pull-requests', 'preview', url] as const,
@@ -255,34 +252,6 @@ export function useSetRepoStar(repoId: string) {
         (body) => body.data.starred,
       ),
     onSuccess: (starred) => client.setQueryData(prHostKeys.star(repoId), starred),
-  });
-}
-
-/** The Pull requests list's saved views. */
-export function usePullRequestViews() {
-  return useQuery({
-    queryKey: prHostKeys.views,
-    queryFn: () =>
-      apiGet('/pull-request-views', z.object({ data: z.array(pullRequestViewSchema) })).then((body) => body.data),
-  });
-}
-
-export function useSavePullRequestView() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (input: { name: string; filters: PrListFilters }) =>
-      apiSend('POST', '/pull-request-views', input, z.object({ data: pullRequestViewSchema })).then(
-        (body) => body.data,
-      ),
-    onSuccess: () => void client.invalidateQueries({ queryKey: prHostKeys.views }),
-  });
-}
-
-export function useDeletePullRequestView() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => apiSend('DELETE', `/pull-request-views/${id}`, undefined, z.undefined()),
-    onSuccess: () => void client.invalidateQueries({ queryKey: prHostKeys.views }),
   });
 }
 

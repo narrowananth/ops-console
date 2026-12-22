@@ -48,13 +48,25 @@ export function MenuButton({
   const sheet = useRef<HTMLDivElement>(null);
   /** The place above the button, taken when a menu opening down does not fit under it. */
   const above = useRef<CSSProperties | null>(null);
+  /** The button's left edge, where a menu too wide to open leftward starts instead. */
+  const left = useRef<number | null>(null);
   const open = place !== null;
 
   useLayoutEffect(() => {
-    const room = place?.top === undefined ? undefined : Number(place.maxHeight);
+    if (!place || !sheet.current) return;
+    // Wider than the room left of the button's right edge, as under a narrow sidebar button: it opens from the
+    // button's left edge instead, so no part of it runs off the window.
+    const start = left.current;
+    if (place.right !== undefined && start !== null && consoleRect(sheet.current.getBoundingClientRect()).left < 8) {
+      const { right: _right, ...rest } = place;
+      setPlace({ ...rest, left: start });
+      return;
+    }
+    const room = place.top === undefined ? undefined : Number(place.maxHeight);
     const up = above.current;
-    if (room === undefined || !sheet.current || !up) return;
-    if (sheet.current.scrollHeight > room && Number(up.maxHeight) > room) setPlace(up);
+    if (room === undefined || !up) return;
+    if (sheet.current.scrollHeight > room && Number(up.maxHeight) > room)
+      setPlace(place.left === undefined ? up : { ...up, right: undefined, left: place.left });
   }, [place]);
 
   useEffect(() => {
@@ -104,6 +116,7 @@ export function MenuButton({
     if (open || !read) return setPlace(null);
     const box = consoleRect(read);
     const view = consoleWindow();
+    left.current = Math.max(8, box.left);
     const right = Math.max(8, view.width - box.right);
     const up = { bottom: view.height - box.top + 4, right, maxHeight: box.top - 16 };
     // A menu opening down that runs past the foot of the window opens up instead, once drawn and measured.

@@ -150,9 +150,7 @@ test('Ask in side chat quotes the selected passage in a new side chat, unsent', 
   expect(state.sent).toEqual([]);
 });
 
-test('Add to chat puts the side chat in the Session’s next message; closing an unused one deletes it', async ({
-  page,
-}) => {
+test('Add to chat puts the side chat in the Session’s next message, and closing it keeps it', async ({ page }) => {
   const state = await open(page);
   await box(page).first().fill('/btw is the cache warm?');
   await box(page).first().press('Enter');
@@ -166,35 +164,4 @@ test('Add to chat puts the side chat in the Session’s next message; closing an
 
   // Closing the side chat's tab shows the tab beside it: the Session panel.
   await expect(page.getByRole('complementary', { name: 'Session' })).toBeVisible();
-  // A side chat with no message yet goes when its tab closes.
-  await page.getByRole('button', { name: 'New side chat' }).click();
-  await expect.poll(() => state.chats.length).toBe(2);
-  await page
-    .getByRole('region', { name: 'Side chat Side chat' })
-    .getByRole('button', { name: 'Close side chat' })
-    .click();
-  await expect.poll(() => state.deleted).toEqual(['c2']);
-});
-
-test('the Session panel lists side chats, and Settings can open them in the main view', async ({ page }) => {
-  const state = await open(page);
-  await box(page).first().fill('/side first question');
-  await box(page).first().press('Enter');
-  await expect.poll(() => state.chats.length).toBe(1);
-  await page
-    .getByRole('region', { name: 'Side chat Side chat' })
-    .getByRole('button', { name: 'Close side chat' })
-    .click();
-  const panel = page.getByRole('complementary', { name: 'Session' });
-  await expect(panel.getByRole('link', { name: /Side chat/ })).toBeVisible();
-  await panel.getByRole('link', { name: /Side chat/ }).click();
-  await expect(page.getByRole('region', { name: 'Side chat Side chat' })).toBeVisible();
-
-  await page.goto(`${daemon.url}/settings?tab=chat#token=${daemon.token}`);
-  await page.locator('#chat').getByText('Main view', { exact: true }).click();
-  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
-  await box(page).first().fill('/side second question');
-  await box(page).first().press('Enter');
-  await expect(page).toHaveURL(/session=c2|sessions\/c2/);
-  await expect(page.getByRole('link', { name: 'Context from Fix the checkout 500s' })).toBeVisible();
 });

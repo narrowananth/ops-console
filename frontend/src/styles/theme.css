@@ -318,6 +318,22 @@ html[data-theme-id]:not([data-theme-id=""]) {
 }
 
 @layer base {
+  /*
+   * One height for every text field, the 38px of a Button and a Dropdown beside it, whatever padding a field sets.
+   * A toolbar's small field (find bars, the address bar, the palette, inline rename) is marked `data-compact`.
+   */
+  input:where(
+    [type="text"],
+    [type="search"],
+    [type="url"],
+    [type="email"],
+    [type="password"],
+    [type="number"],
+    :not([type])
+  ):not([data-compact]) {
+    min-height: 38px;
+  }
+
   /* The console fills the window by percent: the display size's zoom shrinks `100vh` along with every other length. */
   html,
   body,

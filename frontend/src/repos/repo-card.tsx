@@ -2,13 +2,10 @@ import { GitHost, RemovedRepoSessions, type Repo } from '@ops-console/shared';
 import { useRef, useState } from 'react';
 import { Button } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
-import { BranchIcon, EyeOffIcon, MoreIcon, PinIcon, TrashIcon } from '../components/ui/icons';
+import { BranchIcon, TrashIcon } from '../components/ui/icons';
 import { usePublishRepo } from '../lib/git-queries';
 import { useRemoveRepo } from '../lib/queries';
-import { RepoIssueTracker } from './issue-tracker';
-import { ProjectFileLine, RepoAvatar } from './project-file-panel';
-import { RepoBadge } from './repo-badge';
-import { RepoDefaultModel } from './repo-default-model';
+import { RepoAvatar } from './project-file-panel';
 import { tidyPath } from './tidy-path';
 
 /** A local Repo with no Git host may be published to GitHub; one with an origin elsewhere is refused with why. */
@@ -49,11 +46,8 @@ function PublishDialog({ repo, onClose }: { repo: Repo; onClose: () => void }) {
 
 const sessionsOf = (count: number) => (count === 0 ? 'No Sessions' : count === 1 ? '1 Session' : `${count} Sessions`);
 
-/**
- * One imported Repo as a card: its host, folder and branch, what needs attention, and Remove, which asks first. The
- * settings button calls `onSettings`; the page owns the dialog, since a new Repo group moves the card.
- */
-export function RepoCard({ repo, onSettings }: { repo: Repo; onSettings: () => void }) {
+/** One imported Repo as a card: its host, folder and branch, what needs attention, and Remove, which asks first. */
+export function RepoCard({ repo }: { repo: Repo }) {
   const remove = useRemoveRepo();
   const [confirming, setConfirming] = useState(false);
   const [publishing, setPublishing] = useState(false);
@@ -64,32 +58,11 @@ export function RepoCard({ repo, onSettings }: { repo: Repo; onSettings: () => v
         confirming ? 'border-accent/30 bg-accent-100' : 'border-line bg-card hover:border-divider hover:shadow-sm'
       }`}
     >
-      {repo.icon !== null || repo.color !== null ? <RepoBadge repo={repo} size="lg" /> : <RepoAvatar repo={repo} />}
+      <RepoAvatar repo={repo} />
       <div className="flex min-w-0 flex-1 flex-col gap-2">
-        <div className="flex min-w-0 items-center gap-2.5 pr-16">
+        <div className="flex min-w-0 items-center gap-2.5 pr-8">
           <strong className="truncate font-mono text-[13px]">{repo.name}</strong>
           <span className="flex-none rounded-full bg-neutral-200 px-2 py-px text-xs text-neutral-700">{repo.host}</span>
-          {repo.pinned_at !== null && (
-            <span className="flex-none text-neutral-700" title="Pinned: listed first">
-              <PinIcon filled />
-            </span>
-          )}
-          {repo.hidden_at !== null && (
-            <span
-              className="flex flex-none items-center gap-1 rounded-full bg-neutral-200 px-2 py-px text-xs text-neutral-700"
-              title="Hidden from New Session and the Repo filter"
-            >
-              <EyeOffIcon /> hidden
-            </span>
-          )}
-          {repo.auto_pull && (
-            <span
-              className="flex-none rounded-full bg-neutral-200 px-2 py-px text-xs text-neutral-700"
-              title="Auto-pull is on"
-            >
-              auto-pull
-            </span>
-          )}
         </div>
         <div className="truncate font-mono text-xs text-neutral-700" title={repo.path}>
           {tidyPath(repo.path)}
@@ -172,9 +145,6 @@ export function RepoCard({ repo, onSettings }: { repo: Repo; onSettings: () => v
             </button>
           </div>
         )}
-        {!confirming && <RepoIssueTracker repo={repo} />}
-        {!confirming && !repo.missing && <RepoDefaultModel repo={repo} />}
-        {!repo.missing && !confirming && <ProjectFileLine repo={repo} />}
         {repo.missing && !confirming && (
           <div className="text-xs text-accent-700">This folder is gone from the machine.</div>
         )}
@@ -191,17 +161,6 @@ export function RepoCard({ repo, onSettings }: { repo: Repo; onSettings: () => v
         )}
       </div>
       {publishing && <PublishDialog repo={repo} onClose={() => setPublishing(false)} />}
-      {!confirming && (
-        <button
-          type="button"
-          aria-label={`${repo.name} settings`}
-          title="Name, colour, icon, pin, hide, Repo group, Auto-pull and New Session defaults"
-          onClick={onSettings}
-          className="absolute top-3 right-11 inline-flex size-7 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent text-neutral-700 hover:bg-neutral-200 hover:text-text"
-        >
-          <MoreIcon />
-        </button>
-      )}
       {!confirming && (
         <button
           type="button"

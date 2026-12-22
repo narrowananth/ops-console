@@ -30,11 +30,11 @@ export class HostedServers {
 
   constructor(
     @Inject(GRAFANA_AUTH) private readonly grafanaAuth: GrafanaAuth,
-    @Inject(CLAUDE_CREDENTIALS) private readonly credentials: ClaudeCredentials,
-    @Inject(McpServersService) private readonly mcp: McpServersService,
+    @Inject(CLAUDE_CREDENTIALS) credentials: ClaudeCredentials,
+    @Inject(McpServersService) mcp: McpServersService,
     @Inject(KEYCHAIN) private readonly keychain: Keychain,
     @Inject(HOSTED_HOSTS) private readonly hosts: HostedHosts,
-    @Optional() @Inject(ConsoleRelay) private readonly relay?: ConsoleRelay,
+    @Optional() @Inject(ConsoleRelay) relay?: ConsoleRelay,
   ) {
     this.newRelicApi = new NewRelicApi(() => keychain.get(NEW_RELIC_KEY), hosts.newRelicApi);
     this.newRelicMcp = new NewRelicMcp(
@@ -89,19 +89,6 @@ export class HostedServers {
   /** The accounts a User API key not yet stored can read. */
   newRelicAccountsOf(region: NewRelicRegion, key: string): Promise<NewRelicAccount[]> {
     return this.newRelicApi.accountsOf(region, key);
-  }
-
-  /**
-   * The hosted server of the Jira or Shortcut Connector, for the Issues page: on the console's own Daemon sign-in, else on
-   * the token Claude Code stored for it, read and never refreshed (ADR 0005). Null when neither is held.
-   */
-  async issueTrackerServer(id: ConnectorId.Jira | ConnectorId.Shortcut): Promise<HostedOpen | null> {
-    const { name, target } = CONNECTOR_SERVERS[id] as { name: string; target: string };
-    const own = await this.mcp.daemonSignedIn(name, target);
-    if (own !== null) return own;
-    const stored = await this.credentials.mcpToken(name, target, this.relay?.on() ? this.relay.home : null);
-    if (stored === null || (stored.expiresAt !== null && stored.expiresAt <= Date.now())) return null;
-    return hostedMcp(target, { bearer: stored.accessToken });
   }
 
   /** Grafana's sign-in, for Connect. */

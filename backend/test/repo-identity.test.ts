@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmod, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { otherProtocolUrl, parseCloneAddress } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';

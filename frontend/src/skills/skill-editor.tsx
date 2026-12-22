@@ -43,7 +43,7 @@ export function SkillEditor(props: {
 
   return (
     <section aria-label="Skill" className="flex min-w-0 flex-1 flex-col overflow-y-auto">
-      <div className="flex w-full max-w-180 flex-col gap-5 px-7 py-6">
+      <div className="flex w-full flex-col gap-5 px-8 py-6">
         <div className="flex flex-wrap items-center gap-2">
           <input
             aria-label="Name"

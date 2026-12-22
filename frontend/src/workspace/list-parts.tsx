@@ -29,6 +29,7 @@ export function SearchField({
         <path d="M10.5 10.5 14 14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
       </svg>
       <input
+        data-compact
         type="search"
         aria-label={label}
         title={title}

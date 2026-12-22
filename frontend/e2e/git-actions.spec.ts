@@ -303,31 +303,6 @@ test('a push that would run an unapproved pre-push hook shows the hook, and Appr
   expect(sent[1]).toEqual({ action: 'push', new_branch: false, expected_branch: 'fix/total' });
 });
 
-test('the counts show against origin, and Pull is the next step when the branch is behind (13)', async ({ page }) => {
-  const { sent } = await session(page, { status: { ahead: 0, behind: 3 } });
-  await open(page);
-  await expect(card(page).getByText('3 behind')).toBeAttached();
-  await card(page).getByRole('button', { name: 'Pull', exact: true }).click();
-  await expect.poll(() => sent).toEqual([{ action: 'pull', new_branch: false, expected_branch: 'fix/total' }]);
-});
-
-test('the Session moves to the Repo folder, and says why when it cannot (17)', async ({ page }) => {
-  await session(page);
-  const moved: unknown[] = [];
-  await page.route('**/api/sessions/s1/workspace', (route) => {
-    moved.push(route.request().postDataJSON());
-    return route.fulfill({
-      status: 409,
-      json: { error: { code: 'invalid_state', message: 'The Repo folder has changes: commit or stash them first' } },
-    });
-  });
-  await open(page);
-  const workspace = card(page).getByRole('group', { name: /Workspace/ });
-  await workspace.getByText('Repo folder').click();
-  await expect(card(page).getByRole('alert')).toContainText('The Repo folder has changes');
-  expect(moved).toEqual([{ mode: 'folder' }]);
-});
-
 test('an Opened Repo has its own Git section, and its actions name it (19)', async ({ page }) => {
   const { sent } = await session(page, {
     session: { extra_repo_ids: ['r2'] },
@@ -395,40 +370,6 @@ test('New Session starts in the Repo’s default workspace and leaves hidden Rep
   );
   await page.getByRole('button', { name: 'Start', exact: true }).click();
   await expect.poll(() => created).toEqual([{ repo_id: 'r1', branch: 'main', workspace_mode: 'folder' }]);
-});
-
-test('a Repo’s settings pin, colour and group it, and the Repos page lists the group as a heading (21, 22)', async ({
-  page,
-}) => {
-  let repos = [repo(), repo({ id: 'r2', name: 'admin-panel', path: '/work/admin-panel', group_name: 'Back office' })];
-  const patches: unknown[] = [];
-  await page.route('**/api/repos', (route) => route.fulfill({ json: { data: repos, meta: { next_cursor: null } } }));
-  await page.route(/\/api\/repos\/r[12]$/, (route) => {
-    if (route.request().method() !== 'PATCH') return route.fallback();
-    const id = route.request().url().split('/').at(-1);
-    const body = route.request().postDataJSON() as Record<string, unknown>;
-    patches.push(body);
-    const change = {
-      ...('pinned' in body ? { pinned_at: body.pinned ? NOW : null } : {}),
-      ...('color' in body ? { color: body.color } : {}),
-      ...('group_name' in body ? { group_name: body.group_name } : {}),
-    };
-    repos = repos.map((one) => (one.id === id ? { ...one, ...change } : one));
-    return route.fulfill({ json: { data: repos.find((one) => one.id === id) } });
-  });
-  await open(page, '/repos');
-  await expect(page.getByRole('region', { name: 'Repo group Back office' })).toContainText('admin-panel');
-
-  await page.getByRole('button', { name: 'orders-api settings' }).click();
-  const dialog = page.getByRole('dialog', { name: 'orders-api settings' });
-  await dialog.getByRole('switch', { name: 'Pin' }).click();
-  await dialog.getByRole('button', { name: '#30a46c' }).click();
-  await dialog.getByRole('button', { name: 'Repo group' }).click();
-  await page.getByRole('option', { name: 'Back office' }).click();
-  await dialog.getByRole('button', { name: 'Done' }).click();
-  expect(patches).toEqual([{ pinned: true }, { color: '#30a46c' }, { group_name: 'Back office' }]);
-  const group = page.getByRole('region', { name: 'Repo group Back office' });
-  await expect(group.getByRole('listitem')).toHaveText([/orders-api/, /admin-panel/]);
 });
 
 test('a clone shows git’s progress, Cancel stops it, and Retry clones again (26)', async ({ page }) => {

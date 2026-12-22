@@ -20,7 +20,6 @@ import { DiagnosticsPane } from './diagnostics-pane';
 import { DiffsPane } from './diffs-pane';
 import { GeneralPane } from './general-pane';
 import { GitHostsPane } from './git-hosts-pane';
-import { IssueTrackersPane } from './issue-trackers-pane';
 import { KeybindingsPane } from './keybindings-pane';
 import { LicensesPane } from './licenses-pane';
 import { ManagedBanner } from './managed-setting';
@@ -50,7 +49,6 @@ const SETTINGS_SCOPED: SettingsTab[] = [
   'keybindings',
   'worktrees',
   'git-hosts',
-  'trackers',
   'devices',
 ];
 
@@ -272,7 +270,6 @@ function SettingsTabs() {
             {tab === 'sessions' && (shownRepo ? <RepoAutoSettleSection repo={shownRepo} /> : <SessionsSettingsPane />)}
             {tab === 'worktrees' && <WorktreesPane />}
             {tab === 'git-hosts' && <GitHostsPane />}
-            {tab === 'trackers' && <IssueTrackersPane />}
             {tab === 'browser' && <BrowserPane />}
             {tab === 'devices' && <DevicesPane />}
             {tab === 'secrets' && <SecretsPane />}

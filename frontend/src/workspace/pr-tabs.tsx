@@ -131,12 +131,3 @@ export function CommitsIcon() {
     </Icon>
   );
 }
-
-export function GuideIcon() {
-  return (
-    <Icon>
-      <path d="M4 19V5l8 3 8-3v14l-8 3z" />
-      <path d="M12 8v14" />
-    </Icon>
-  );
-}

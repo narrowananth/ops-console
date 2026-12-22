@@ -163,6 +163,7 @@ function PaletteInput({
     <div className="flex items-center gap-2 border-b border-line px-3">
       {before}
       <input
+        data-compact
         // biome-ignore lint/a11y/noAutofocus: the palette opens to type in
         autoFocus
         role="combobox"

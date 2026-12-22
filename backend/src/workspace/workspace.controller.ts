@@ -39,7 +39,6 @@ import {
   pullRequestDraftRequestSchema,
   pullRequestQuerySchema,
   pushHookApprovalSchema,
-  type ReviewGuide,
   refreshPullRequestsSchema,
   resolveCommentSchema,
   reviewPullRequestSchema,
@@ -64,7 +63,6 @@ import { GitActionsService } from './git-actions.service';
 import { PrActionsService } from './pr-actions.service';
 import { PullRequestOpeningService } from './pull-request-opening.service';
 import { PullRequestsService } from './pull-requests.service';
-import { ReviewGuidesService } from './review-guides.service';
 import { SessionDiffs } from './session-diffs.service';
 import { WorkspaceSessionsService } from './workspace-sessions.service';
 import { WorktreeSetups } from './worktree-setups';
@@ -281,7 +279,6 @@ export class PullRequestsController {
     @Inject(AgentReviewsService) private readonly reviews: AgentReviewsService,
     @Inject(PrActionsService) private readonly actions: PrActionsService,
     @Inject(GitActionsService) private readonly gitActions: GitActionsService,
-    @Inject(ReviewGuidesService) private readonly guides: ReviewGuidesService,
   ) {}
 
   @Get('pull-requests')
@@ -368,21 +365,6 @@ export class PullRequestsController {
     const { repo, number } = parseInput(pullParams, params, 'params');
     const input = parseInput(startPrActionSchema, body, 'body');
     return { data: await this.actions.start(repo, number, input) };
-  }
-
-  /** The pull request's kept Review guide, or null before one was written. */
-  @Get('repos/:repo/pull-requests/:number/review-guide')
-  async reviewGuide(@Param() params: unknown): Promise<{ data: ReviewGuide | null }> {
-    const { repo, number } = parseInput(pullParams, params, 'params');
-    return { data: await this.guides.get(repo, number) };
-  }
-
-  /** Writes the Review guide for the pull request's head with the text generator that writes pull requests. */
-  @Post('repos/:repo/pull-requests/:number/review-guide')
-  @HttpCode(200)
-  async writeReviewGuide(@Param() params: unknown): Promise<{ data: ReviewGuide }> {
-    const { repo, number } = parseInput(pullParams, params, 'params');
-    return { data: await this.guides.generate(repo, number) };
   }
 
   @Get('repos/:repo/pull-requests/:number/agent-reviews')

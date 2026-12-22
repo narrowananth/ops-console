@@ -19,10 +19,3 @@ CREATE TABLE `pr_viewed_files` (
 	PRIMARY KEY(`repo_id`, `pr_number`, `path`),
 	FOREIGN KEY (`repo_id`) REFERENCES `repos`(`id`) ON UPDATE no action ON DELETE cascade
 );
---> statement-breakpoint
-CREATE TABLE `pr_saved_views` (
-	`id` text PRIMARY KEY NOT NULL,
-	`name` text NOT NULL,
-	`filters` text NOT NULL,
-	`created_at` text DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) NOT NULL
-);

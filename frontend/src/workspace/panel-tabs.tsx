@@ -1,16 +1,6 @@
 import type { ReactNode } from 'react';
-import { MenuButton, MenuItem } from '../browser/menu-button';
 import { type ContextMenuEntry, contextMenuHandlers } from '../components/ui/context-menu';
-import {
-  CloseIcon,
-  DiffIcon,
-  FolderIcon,
-  GlobeIcon,
-  PanelIcon,
-  PlusIcon,
-  SplitIcon,
-  TerminalIcon,
-} from '../components/ui/icons';
+import { CloseIcon, DiffIcon, FolderIcon, GlobeIcon, PanelIcon, SplitIcon, TerminalIcon } from '../components/ui/icons';
 import { type PanelKind, type PanelTab, tabKey } from './right-panel';
 
 /** A surface the strip's + menu can open: one of each, and only those the Session has. */
@@ -51,32 +41,26 @@ export function tabLabel(tab: PanelTab, sideTitle: (id: string) => string | null
 
 /**
  * The right panel's tabs (t3code's right panel strip): one per surface, file and side chat, the one on show marked. A
- * click shows a tab, its × or a middle click closes it, a right click offers Close others and Close to the right, and
- * + opens a surface the strip does not hold yet.
+ * click shows a tab, its × or a middle click closes it, and a right click offers Close others and Close to the right.
  */
 export function PanelTabs({
   tabs,
   active,
   label,
-  openable,
   menu,
   onSelect,
   onClose,
   onCloseOthers,
-  onOpen,
 }: {
   tabs: PanelTab[];
   active: string | null;
   label: (tab: PanelTab) => string;
-  openable: Openable[];
   /** Rows a tab adds to its right-click menu, as a file's Open in editor. */
   menu?: (tab: PanelTab) => ContextMenuEntry[];
   onSelect: (key: string) => void;
   onClose: (key: string) => void;
   onCloseOthers: (key: string, which: 'others' | 'right') => void;
-  onOpen: (tab: PanelTab) => void;
 }) {
-  const missing = openable.filter((one) => !tabs.some((tab) => tabKey(tab) === tabKey(one.tab)));
   return (
     <div className="flex flex-none items-end gap-0.5 border-b border-line bg-surface px-1.5 pt-1.5">
       <div role="tablist" aria-label="Panel tabs" className="flex min-w-0 flex-1 items-end gap-0.5 overflow-x-auto">
@@ -136,30 +120,6 @@ export function PanelTabs({
           );
         })}
       </div>
-      {missing.length > 0 && (
-        <MenuButton
-          label="Open in the panel"
-          icon
-          width="w-56"
-          title="Open another surface in the panel"
-          menuChildren={(close) =>
-            missing.map((one) => (
-              <MenuItem
-                key={tabKey(one.tab)}
-                hint={one.hint}
-                onClick={() => {
-                  close();
-                  onOpen(one.tab);
-                }}
-              >
-                {one.label}
-              </MenuItem>
-            ))
-          }
-        >
-          <PlusIcon />
-        </MenuButton>
-      )}
     </div>
   );
 }

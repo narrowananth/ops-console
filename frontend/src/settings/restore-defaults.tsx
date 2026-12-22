@@ -22,7 +22,7 @@ export function RestoreDefaults({ tab }: { tab: SettingsTab | null }) {
   return (
     <>
       <Button
-        className="px-3 py-1.25 text-xs"
+        className="text-xs leading-5"
         disabled={entries.length === 0 || restore.isPending}
         title={entries.length === 0 ? `Every setting on ${where} is at its default` : undefined}
         onClick={() => setAsking(true)}

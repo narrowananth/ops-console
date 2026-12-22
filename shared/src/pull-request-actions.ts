@@ -236,52 +236,6 @@ export type PullRequestPreview = z.infer<typeof pullRequestPreviewSchema>;
 
 export const pullRequestPreviewQuerySchema = z.object({ url: z.string().trim().min(1).max(2000) });
 
-/** How the Pull requests list groups its rows. */
-export enum PrListGroup {
-  /** By what the operator does next: the default. */
-  Next = 'next',
-  Repo = 'repo',
-  None = 'none',
-}
-
-/** Whose pull requests the list shows: the operator's, other people's to review, or every one. */
-export enum PrWhose {
-  Mine = 'mine',
-  Others = 'others',
-  All = 'all',
-}
-
-/** The Pull requests list's filters; null and empty leave a filter off. */
-export const prListFiltersSchema = z.object({
-  whose: z.enum(PrWhose).default(PrWhose.Mine),
-  q: z.string().max(200).default(''),
-  /** The repository, as `<host>:<owner/name>`. */
-  repo: z.string().nullable().default(null),
-  author: z.string().nullable().default(null),
-  label: z.string().nullable().default(null),
-  review: z.enum(['none', 'approved', 'changes_requested']).nullable().default(null),
-  checks: z.enum(['none', 'running', 'passed', 'failed']).nullable().default(null),
-  draft: z.boolean().nullable().default(null),
-  base_branch: z.string().nullable().default(null),
-  group: z.enum(PrListGroup).default(PrListGroup.Next),
-});
-
-export type PrListFilters = z.infer<typeof prListFiltersSchema>;
-
-export const pullRequestViewSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  filters: prListFiltersSchema,
-  created_at: z.string(),
-});
-
-export type PullRequestView = z.infer<typeof pullRequestViewSchema>;
-
-export const createPullRequestViewSchema = z.strictObject({
-  name: z.string().trim().min(1).max(60),
-  filters: prListFiltersSchema,
-});
-
 /** Agents' `Co-Authored-By` trailers: a squash with Remove agent credit leaves these lines out. */
 const AGENT_CREDIT = /^co-authored-by:.*\b(claude|anthropic|codex|openai|chatgpt|cursor|copilot|gemini|devin)\b.*$/i;
 

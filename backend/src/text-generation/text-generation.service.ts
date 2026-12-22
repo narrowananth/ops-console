@@ -13,8 +13,6 @@ import {
   type PutRepoTextGeneration,
   type RepoSettingId,
   type RepoTextGeneration,
-  ReviewGuideAttention,
-  type ReviewGuideStop,
   type TextGeneration,
   type TextGenerationSetting,
   type TextGenerator,
@@ -49,8 +47,6 @@ import {
   pullRequestPrompt,
   pullRequestTitle,
   REPO_CONVENTIONS,
-  type ReviewGuideInput,
-  reviewGuidePrompt,
   sessionTitlePrompt,
   sessionTitleText,
   type TitleMessage,
@@ -107,26 +103,6 @@ const branchReply = z.object({ branch: z.string() });
 const pullRequestReply = z.object({ title: z.string(), body: z.string().default('') });
 const suggestionReply = z.object({ suggestion: z.string() });
 const transcriptReply = z.object({ transcription: z.string() });
-const reviewGuideReply = z.object({
-  stops: z
-    .array(
-      z.object({
-        title: z.string(),
-        summary: z.string().default(''),
-        attention: z
-          .object({ kind: z.enum(ReviewGuideAttention), note: z.string() })
-          .nullable()
-          .catch(null)
-          .default(null),
-        files: z.array(z.object({ path: z.string(), note: z.string().default('') })).default([]),
-        questions: z.array(z.string()).default([]),
-      }),
-    )
-    .min(1),
-});
-/** t3code's bounds on a guide: at most 8 stops, 2 questions a stop. */
-const REVIEW_GUIDE_STOPS = 8;
-const REVIEW_GUIDE_QUESTIONS = 2;
 
 /**
  * Text generators: model APIs the daemon calls to write Session titles, branch names, commit messages and pull request
@@ -521,27 +497,6 @@ export class TextGenerationService {
     return text === '' ? input.transcript : text;
   }
 
-  /**
-   * A pull request's Review guide, by the generator that writes pull requests for the Repo: one try. Every changed file
-   * ends up in exactly one stop; a file the reply left out joins the last. Refused with Default chosen.
-   */
-  async reviewGuide(repoId: string, input: ReviewGuideInput): Promise<ReviewGuideStop[]> {
-    const chosen = this.chosen(repoId);
-    if (chosen === null) {
-      throw new ApiError(
-        409,
-        ErrorCode.InvalidState,
-        'A Review guide needs a text generator. Choose one in Settings › Text generation.',
-      );
-    }
-    const outcome = await this.attempt(chosen, reviewGuidePrompt(input), reviewGuideReply);
-    if (!outcome.ok) {
-      this.failed(chosen, 'Review guide', outcome.why);
-      throw new ApiError(502, ErrorCode.UpstreamFailed, cutFailure(outcome.why));
-    }
-    return placeEveryFile(outcome.value.stops.slice(0, REVIEW_GUIDE_STOPS), input.files);
-  }
-
   /** Runs the generator that writes `kind` for the Repo; null for Default, or when it is off, has no model or fails. */
   private async generate<T>(
     task: string,
@@ -686,32 +641,6 @@ export class TextGenerationService {
       last_error: this.failures.get(row.id) ?? null,
     };
   }
-}
-
-/**
- * The reply's stops, masked, with each changed file in exactly one of them: a path the pull request does not change is
- * dropped, a second mention too, and a file no stop owns joins the last.
- */
-function placeEveryFile(stops: z.infer<typeof reviewGuideReply>['stops'], files: readonly string[]): ReviewGuideStop[] {
-  const changed = new Set(files);
-  const placed = new Set<string>();
-  const out = stops.map((stop) => ({
-    title: maskSecrets(stop.title).trim(),
-    summary: maskSecrets(stop.summary).trim(),
-    attention: stop.attention && { kind: stop.attention.kind, note: maskSecrets(stop.attention.note).trim() },
-    files: stop.files.flatMap((file) => {
-      if (!changed.has(file.path) || placed.has(file.path)) return [];
-      placed.add(file.path);
-      return [{ path: file.path, note: maskSecrets(file.note).trim() }];
-    }),
-    questions: stop.questions
-      .map((question) => maskSecrets(question).trim())
-      .filter(Boolean)
-      .slice(0, REVIEW_GUIDE_QUESTIONS),
-  }));
-  const last = out.at(-1);
-  if (last) for (const file of files) if (!placed.has(file)) last.files.push({ path: file, note: '' });
-  return out;
 }
 
 /** A failure's last line, at most 300 characters, never through half an emoji (t3code's rule). */

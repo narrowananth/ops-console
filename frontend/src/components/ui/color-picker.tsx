@@ -134,6 +134,7 @@ export function ColorPicker({
         style={{ background: value }}
       />
       <input
+        data-compact
         aria-label={label}
         spellCheck={false}
         value={typed}
@@ -200,6 +201,7 @@ export function ColorPicker({
               <label key={channel} className="flex min-w-0 flex-1 items-center gap-1 text-[11px] text-neutral-700">
                 {channel.toUpperCase()}
                 <input
+                  data-compact
                   aria-label={`${label} ${channel.toUpperCase()}`}
                   inputMode="numeric"
                   value={Math.round(rgb[channel])}

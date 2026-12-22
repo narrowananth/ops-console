@@ -59,13 +59,6 @@ async function sessionWithFiles(request: APIRequestContext): Promise<string> {
   return id;
 }
 
-const fileOnDisk = async (request: APIRequestContext, id: string, path: string) =>
-  (
-    (await (
-      await request.get(api(`/sessions/${id}/file?${new URLSearchParams({ path })}`), { headers: auth })
-    ).json()) as { data: { text: string | null; version: string | null } }
-  ).data;
-
 const openSession = async (page: Page, id: string) => {
   await page.goto(`${daemon.url}/sessions?session=${id}#token=${daemon.token}`);
   await page.getByRole('button', { name: 'Session', exact: true }).waitFor();
@@ -73,12 +66,6 @@ const openSession = async (page: Page, id: string) => {
 
 const strip = (page: Page) => page.getByRole('tablist', { name: 'Panel tabs' });
 const tabNames = (page: Page) => strip(page).getByRole('tab');
-
-/** Opens a surface the strip does not hold yet, from its + menu. */
-async function openFromPlus(page: Page, name: string) {
-  await page.getByRole('button', { name: 'Open in the panel' }).click();
-  await page.getByRole('menuitem', { name: new RegExp(`^${name}`) }).click();
-}
 
 test('the right panel is a strip of tabs that close, stay through a reload and reopen in turn (1, 2, 3)', async ({
   page,
@@ -89,118 +76,30 @@ test('the right panel is a strip of tabs that close, stay through a reload and r
   // A Session with no panel kept yet opens on the Session panel.
   await expect(tabNames(page)).toHaveText(['Session']);
 
-  await openFromPlus(page, 'Diff');
-  await openFromPlus(page, 'Files');
-  await expect(tabNames(page)).toHaveText(['Session', 'Diff', 'Files']);
-  await expect(strip(page).getByRole('tab', { name: 'Files' })).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('region', { name: 'Files' })).toBeVisible();
+  await page.locator('body').click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press('ControlOrMeta+d');
+  await expect(tabNames(page)).toHaveText(['Session', 'Diff']);
+  await expect(strip(page).getByRole('tab', { name: 'Diff' })).toHaveAttribute('aria-selected', 'true');
 
   // A click shows a tab; its × closes it, and the strip shows its neighbour.
-  await strip(page).getByRole('tab', { name: 'Diff' }).click();
-  await expect(strip(page).getByRole('tab', { name: 'Diff' })).toHaveAttribute('aria-selected', 'true');
+  await strip(page).getByRole('tab', { name: 'Session' }).click();
+  await expect(strip(page).getByRole('tab', { name: 'Session' })).toHaveAttribute('aria-selected', 'true');
   await page.getByRole('button', { name: 'Close tab Diff' }).click();
-  await expect(tabNames(page)).toHaveText(['Session', 'Files']);
+  await expect(tabNames(page)).toHaveText(['Session']);
 
-  // A middle click closes a tab too.
-  await strip(page).getByRole('tab', { name: 'Session' }).click({ button: 'middle' });
-  await expect(tabNames(page)).toHaveText(['Files']);
-
-  // The strip and the tab on show are kept per Session through a reload.
+  // The strip is kept per Session through a reload.
   await page.reload();
-  await expect(tabNames(page)).toHaveText(['Files']);
-  await expect(page.getByRole('region', { name: 'Files' })).toBeVisible();
+  await expect(tabNames(page)).toHaveText(['Session']);
 
-  // Reopen closed view brings back the newest closed tab first.
+  // Reopen closed view brings back the newest closed tab.
   await page.locator('body').click({ position: { x: 5, y: 5 } });
   await page.keyboard.press('ControlOrMeta+Shift+T');
-  await expect(tabNames(page)).toHaveText(['Files', 'Session']);
-  await page.keyboard.press('ControlOrMeta+Shift+T');
-  await expect(tabNames(page)).toHaveText(['Files', 'Session', 'Diff']);
+  await expect(tabNames(page)).toHaveText(['Session', 'Diff']);
 
   // Close others, from the tab's right-click menu.
   await strip(page).getByRole('tab', { name: 'Session' }).click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Close others' }).click();
   await expect(tabNames(page)).toHaveText(['Session']);
-});
-
-test('the Files tab narrows by name and opens a File tab that edits, saves and says when the file changed on disk (5, 6, 7)', async ({
-  page,
-  request,
-}) => {
-  const id = await sessionWithFiles(request);
-  await openSession(page, id);
-  await openFromPlus(page, 'Files');
-  const files = page.getByRole('region', { name: 'Files' });
-  const list = files.getByRole('list', { name: 'Session files' });
-  await expect(list.getByRole('button', { name: /app\.ts/ })).toBeVisible();
-  await files.getByRole('textbox', { name: 'Find a file' }).fill('ipynb');
-  await expect(list.getByRole('button')).toHaveCount(1);
-  await expect(list.getByRole('button', { name: /notes\.ipynb/ })).toBeVisible();
-  await files.getByRole('textbox', { name: 'Find a file' }).fill('app');
-  await list.getByRole('button', { name: /app\.ts/ }).click();
-
-  await expect(strip(page).getByRole('tab', { name: 'app.ts' })).toHaveAttribute('aria-selected', 'true');
-  const tab = page.getByRole('region', { name: 'File src/app.ts' });
-  await expect(tab.locator('tr[data-line]')).toHaveCount(3);
-  await expect(tab.locator('tr[data-line="3"]')).toContainText('export const sum = a + b;');
-
-  // Edit and Save write the file.
-  await tab.getByRole('button', { name: 'Edit' }).click();
-  const box = tab.getByRole('textbox', { name: 'Edit src/app.ts' });
-  await box.fill(APP.replace('const b = 2;', 'const b = 3;'));
-  await tab.getByRole('button', { name: 'Save' }).click();
-  await expect(tab.getByRole('button', { name: 'Edit' })).toBeVisible();
-  expect((await fileOnDisk(request, id, 'src/app.ts')).text).toContain('const b = 3;');
-  await expect(tab.locator('tr[data-line="2"]')).toContainText('const b = 3;');
-
-  // The file changes on disk while the operator edits: Save says so instead of writing over it.
-  await tab.getByRole('button', { name: 'Edit' }).click();
-  await box.fill(APP.replace('const a = 1;', 'const a = 10;'));
-  const behind = await fileOnDisk(request, id, 'src/app.ts');
-  const agent = await request.put(api(`/sessions/${id}/file`), {
-    headers: auth,
-    data: { path: 'src/app.ts', text: 'agent wrote this\n', base_version: behind.version, force: false },
-  });
-  expect(agent.ok()).toBe(true);
-  await tab.getByRole('button', { name: 'Save' }).click();
-  const notice = tab.getByRole('alert').filter({ hasText: 'changed on disk' });
-  await expect(notice).toBeVisible();
-  expect((await fileOnDisk(request, id, 'src/app.ts')).text).toBe('agent wrote this\n');
-  // The operator's text is still in the box until they pick.
-  await expect(box).toHaveValue(/const a = 10;/);
-
-  // Overwrite writes the operator's text.
-  await notice.getByRole('button', { name: 'Overwrite' }).click();
-  await expect(tab.getByRole('button', { name: 'Edit' })).toBeVisible();
-  expect((await fileOnDisk(request, id, 'src/app.ts')).text).toContain('const a = 10;');
-
-  // Reload takes the disk's version into the box instead.
-  await tab.getByRole('button', { name: 'Edit' }).click();
-  await box.fill('the operator typed this\n');
-  const now = await fileOnDisk(request, id, 'src/app.ts');
-  await request.put(api(`/sessions/${id}/file`), {
-    headers: auth,
-    data: { path: 'src/app.ts', text: 'agent again\n', base_version: now.version, force: false },
-  });
-  await tab.getByRole('button', { name: 'Save' }).click();
-  await notice.getByRole('button', { name: 'Reload' }).click();
-  await expect(box).toHaveValue('agent again\n');
-  await expect(notice).toHaveCount(0);
-  expect((await fileOnDisk(request, id, 'src/app.ts')).text).toBe('agent again\n');
-});
-
-test("Preview draws a notebook's cells and outputs from the file's own bytes (8)", async ({ page, request }) => {
-  const id = await sessionWithFiles(request);
-  await openSession(page, id);
-  await openFromPlus(page, 'Files');
-  await page.getByRole('button', { name: /notes\.ipynb/ }).click();
-  const tab = page.getByRole('region', { name: 'File notes.ipynb' });
-  await tab.getByRole('button', { name: 'Preview notes.ipynb' }).click();
-  const viewer = page.getByRole('dialog', { name: 'notes.ipynb' });
-  const cells = viewer.getByRole('list', { name: 'Cells' });
-  await expect(cells.getByRole('heading', { name: 'Cart totals' })).toBeVisible();
-  await expect(cells).toContainText('print(6 * 7)');
-  await expect(cells).toContainText('42-from-the-notebook');
 });
 
 test('a path:line in a reply opens the editor on a click and a File tab at that line on Cmd or Ctrl-click (6, 9)', async ({

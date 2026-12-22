@@ -2,7 +2,6 @@ import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Pu
 import {
   approveRunsSchema,
   autoMergeSchema,
-  createPullRequestViewSchema,
   editCommentSchema,
   editPullRequestSchema,
   linkPullRequestSchema,
@@ -14,7 +13,6 @@ import {
   type PrOptions,
   type PullRequestDetail,
   type PullRequestPreview,
-  type PullRequestView,
   pullRequestPreviewQuerySchema,
   reactSchema,
   Scope,
@@ -32,7 +30,6 @@ import { RequiresScope } from '../remote/route-scope';
 import { PrFixSessionsService } from './pr-fix-sessions.service';
 import { PrHostActionsService } from './pr-host-actions.service';
 import { PrLinksService } from './pr-links.service';
-import { PrSavedViewsService } from './pr-saved-views.service';
 
 const repoParams = z.object({ repo: z.string().min(1) });
 const pullParams = repoParams.extend({ number: z.coerce.number().int().min(1) });
@@ -54,7 +51,6 @@ const viewParams = z.object({ id: z.string().min(1) });
 export class PrHostActionsController {
   constructor(
     @Inject(PrHostActionsService) private readonly actions: PrHostActionsService,
-    @Inject(PrSavedViewsService) private readonly views: PrSavedViewsService,
     @Inject(PrFixSessionsService) private readonly fixes: PrFixSessionsService,
     @Inject(PrLinksService) private readonly links: PrLinksService,
   ) {}
@@ -195,24 +191,6 @@ export class PrHostActionsController {
     const { repo } = parseInput(repoParams, params, 'params');
     const { starred } = parseInput(setStarSchema, body, 'body');
     return { data: { starred: await this.actions.star(repo, starred) } };
-  }
-
-  @Get('pull-request-views')
-  listViews(): { data: PullRequestView[]; meta: { next_cursor: null } } {
-    return { data: this.views.list(), meta: { next_cursor: null } };
-  }
-
-  @Post('pull-request-views')
-  @HttpCode(201)
-  createView(@Body() body: unknown): { data: PullRequestView } {
-    const { name, filters } = parseInput(createPullRequestViewSchema, body, 'body');
-    return { data: this.views.create(name, filters) };
-  }
-
-  @Delete('pull-request-views/:id')
-  @HttpCode(204)
-  removeView(@Param() params: unknown): void {
-    this.views.remove(parseInput(viewParams, params, 'params').id);
   }
 
   /** A pull request a chat link names, for its hover card. */

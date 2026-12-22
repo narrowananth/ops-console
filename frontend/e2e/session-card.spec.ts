@@ -207,7 +207,6 @@ test('Push sends the branch, and Commit is off when nothing is uncommitted', asy
     status: { host_supported: true, has_upstream: true, ahead: 1, branch: 'perf/audit' },
   });
   const card = page.getByRole('complementary', { name: 'Session' });
-  await expect(card.getByText('↑1 ahead,')).toBeVisible();
   await card.getByRole('button', { name: 'Git actions for orders-api' }).click();
   await expect(card.getByRole('menuitem', { name: 'Commit', exact: true })).toBeDisabled();
   await expect(card.getByRole('menuitem', { name: 'Create PR' })).toBeDisabled();

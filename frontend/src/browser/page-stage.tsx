@@ -791,6 +791,7 @@ function DialogPrompt({
         )}
         {dialog.kind === 'prompt' && (
           <input
+            data-compact
             ref={field}
             aria-label="Answer"
             value={text}

@@ -8,7 +8,6 @@ import {
   type RemoteOpenTarget,
   type Session,
   type SessionDiff,
-  SessionKind,
   SessionState,
   type Subagent,
   SubagentStatus,
@@ -18,7 +17,7 @@ import { Link } from 'react-router-dom';
 import { isRunning, SUBAGENT_WORD, SubagentAvatar, WithSubagentCard } from '../agents/subagent-look';
 import { ActionIcon } from '../components/ui/action-icon';
 import { AttachmentViewer, outputAddress, size, type Viewed } from '../components/ui/attachment-viewer';
-import { Button, Spinner } from '../components/ui/button';
+import { Spinner } from '../components/ui/button';
 import { Elapsed } from '../components/ui/elapsed';
 import { FileKindIcon, kindOf } from '../components/ui/file-kind';
 import {
@@ -31,22 +30,17 @@ import {
   DotCircleIcon,
   FolderIcon,
   GlobeIcon,
-  PlusIcon,
   PullRequestIcon,
   TerminalIcon,
   TrashIcon,
   VsCodeIcon,
 } from '../components/ui/icons';
-import { useIssuesReachable } from '../issues/issue-parts';
-import { SessionIssues } from '../issues/session-issues';
 import { ApiError } from '../lib/api';
 import { EditorMark } from '../lib/editors';
-import { useLinkPullRequest } from '../lib/pr-host-queries';
 import { useRunAction, useSessionActions } from '../lib/project-file-queries';
 import { useOutputFiles, useRepos, useUpdateSession } from '../lib/queries';
 import { OpenedRepoGit } from './git-actions';
 import { sessionPath } from './links';
-import { wantsMainView } from './side-chats';
 
 const STATUS_DOT: Record<SubagentStatus, string> = {
   [SubagentStatus.Working]: 'bg-info',
@@ -383,75 +377,6 @@ function PullRequestList({ rows, noun }: { rows: PullRequestRow[]; noun: Noun })
   );
 }
 
-/** Link pull request: adds a pull request of the Session's Repo to its list by the address the operator pastes. */
-function LinkPullRequest({ sessionId, noun }: { sessionId: string; noun: Noun }) {
-  const [open, setOpen] = useState(false);
-  const [url, setUrl] = useState('');
-  const link = useLinkPullRequest(sessionId);
-  const close = () => {
-    setOpen(false);
-    setUrl('');
-    link.reset();
-  };
-  if (!open) {
-    return (
-      <Row
-        icon={<PullRequestIcon />}
-        onClick={() => setOpen(true)}
-        title={`Add a ${noun.long} of this Repo to the Session by its address`}
-      >
-        Link {noun.long}
-      </Row>
-    );
-  }
-  return (
-    <form
-      aria-label={`Link ${noun.long}`}
-      className="flex flex-col gap-1.5 px-3 py-2"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (url.trim() !== '') link.mutate(url.trim(), { onSuccess: close });
-      }}
-    >
-      <input
-        aria-label={`${noun.title} address`}
-        // biome-ignore lint/a11y/noAutofocus: the field opens because the operator asked to paste here
-        autoFocus
-        value={url}
-        placeholder={
-          noun.short === 'MR'
-            ? 'https://gitlab.com/owner/name/-/merge_requests/12'
-            : 'https://github.com/owner/name/pull/12'
-        }
-        onChange={(event) => setUrl(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') close();
-        }}
-        className="w-full rounded-md border border-line bg-card px-2 py-1 font-mono text-xs text-text focus-visible:outline-2 focus-visible:outline-accent"
-      />
-      {link.error && (
-        <span role="alert" className="text-xs text-accent-700">
-          {link.error.message}
-        </span>
-      )}
-      <span className="flex justify-end gap-1.5">
-        <Button className="px-2.5 py-1 text-xs" onClick={close}>
-          Cancel
-        </Button>
-        <Button
-          type="submit"
-          variant="primary"
-          className="px-2.5 py-1 text-xs"
-          disabled={link.isPending || url.trim() === ''}
-        >
-          {link.isPending && <Spinner />}
-          Link
-        </Button>
-      </span>
-    </form>
-  );
-}
-
 /**
  * The Session's context in one card, as the thread panel of T3 Code: the surfaces to open beside the conversation, the
  * branch and its pull request, the changes, the servers its processes started, the lineage (the Session that started
@@ -474,7 +399,6 @@ export function SessionPanel({
   remove,
   onOpen,
   onOpenServer,
-  sideChats = null,
   onClose,
 }: {
   session: Session;
@@ -482,10 +406,10 @@ export function SessionPanel({
   /** The pull requests to list, newest first. */
   pullRequests: PullRequestRow[];
   /**
-   * The Session's own checkout: its ahead and behind counts, Git actions row and workspace switch; null when the
-   * Session has no branch of its own. `blocked` says why the Opened Repos' rows cannot run either.
+   * The Session's own checkout: its Git actions row; null when the Session has no branch of its own. `blocked` says
+   * why the Opened Repos' rows cannot run either.
    */
-  git: { counts: ReactNode; row: ReactNode; workspace: ReactNode; blocked: string | null } | null;
+  git: { row: ReactNode; blocked: string | null } | null;
   /** The branch picker, drawn where the branch name goes. */
   branchControl: ReactNode;
   /**
@@ -512,17 +436,9 @@ export function SessionPanel({
   remove: { disabled: boolean; title: string; error: string | null; onDelete: () => void };
   onOpen: (surface: Surface) => void;
   onOpenServer: (port: number) => void;
-  /** Side chats: open one beside the Session (in the main view with `main`), or start one; null where none can ask. */
-  sideChats?: {
-    starting: boolean;
-    error: string | null;
-    onOpen: (chatId: string, main: boolean) => void;
-    onNew: () => void;
-  } | null;
   onClose: () => void;
 }) {
   const own = servers.filter((server) => server.session_id === session.id);
-  const issuesReachable = useIssuesReachable(session.repo_id);
   const remoteLinks = folder?.remote ?? [];
   const update = useUpdateSession(session.id);
   const allRepos = useRepos().data?.data ?? [];
@@ -662,23 +578,12 @@ export function SessionPanel({
         {(branch || git) && (
           <Section>
             {branch && (
-              <div
-                className="flex items-center gap-1 px-1 py-1 pr-3"
-                title="The branch this Session works on. Pick another to switch."
-              >
-                <div className="min-w-0 flex-1">{branchControl}</div>
-                {git?.counts}
+              <div className="px-1 py-1" title="The branch this Session works on. Pick another to switch.">
+                {branchControl}
               </div>
             )}
             <PullRequestList rows={pullRequests} noun={noun} />
-            {session.kind === SessionKind.Repo && <LinkPullRequest sessionId={session.id} noun={noun} />}
             {git?.row}
-            {git?.workspace}
-          </Section>
-        )}
-        {session.repo_id !== null && issuesReachable && (
-          <Section label="Issues">
-            <SessionIssues sessionId={session.id} repoId={session.repo_id} />
           </Section>
         )}
         {own.length > 0 && (
@@ -730,46 +635,6 @@ export function SessionPanel({
                 </OpenedRepoGit>
               ))}
             </ul>
-          </Section>
-        )}
-        {sideChats && (
-          <Section label="Side chats">
-            {session.side_chats.map((chat) => (
-              <Link
-                key={chat.id}
-                to={sessionPath(chat.id)}
-                title="Open beside this Session. Cmd or Ctrl click opens it in the main view."
-                onClick={(event) => {
-                  if (wantsMainView(event)) return;
-                  event.preventDefault();
-                  sideChats.onOpen(chat.id, false);
-                }}
-                className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm text-text no-underline hover:bg-neutral-200"
-              >
-                <span className="flex w-4 flex-none justify-center text-neutral-700">
-                  <AgentIcon />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate">{chat.title}</span>
-                  <span className="block text-xs text-neutral-600">
-                    {chat.used ? chat.state.replace('_', ' ') : 'not used yet'}
-                  </span>
-                </span>
-              </Link>
-            ))}
-            <Row
-              icon={<PlusIcon />}
-              disabled={sideChats.starting}
-              onClick={sideChats.onNew}
-              title="Ask a side question with this Session's context, folder, model and Access mode while it keeps working"
-            >
-              New side chat
-            </Row>
-            {sideChats.error && (
-              <p role="alert" className="m-0 px-3 pb-1 text-xs text-accent-700">
-                {sideChats.error}
-              </p>
-            )}
           </Section>
         )}
         <OutputFileList sessionId={session.id} />

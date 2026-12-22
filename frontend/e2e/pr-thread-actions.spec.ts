@@ -386,13 +386,11 @@ test('Collapse all folds every file to its name and Expand all opens them again'
     await expect(files.getByText(`export const ${name} = 1;`)).toBeVisible();
 });
 
-test('Request changes sits under More actions; Merge waits for an approval and asks before it merges', async ({
-  page,
-}) => {
+test('Merge waits for an approval and asks before it merges', async ({ page }) => {
   const detail = { current: pullRequest({ is_mine: false, author: 'someone' }) };
   await routePullRequest(page, detail);
   const sent: { path: string; body: unknown }[] = [];
-  await page.route(/\/api\/repos\/r1\/pull-requests\/7\/(reviews|merge)$/, (route) => {
+  await page.route(/\/api\/repos\/r1\/pull-requests\/7\/merge$/, (route) => {
     sent.push({ path: new URL(route.request().url()).pathname, body: route.request().postDataJSON() });
     return route.fulfill({ json: { data: {} } });
   });
@@ -400,22 +398,6 @@ test('Request changes sits under More actions; Merge waits for an approval and a
 
   await expect(page.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('button', { name: 'Merge', exact: true })).toBeDisabled();
-  await page.getByRole('button', { name: 'More actions' }).click();
-  await page.getByRole('menuitem', { name: 'Request changes' }).click();
-  await page.getByRole('textbox', { name: 'What needs to change' }).fill('Guard the null cart too');
-  await page.getByRole('button', { name: 'Send' }).click();
-  await expect
-    .poll(() => sent)
-    .toEqual([
-      {
-        path: '/api/repos/r1/pull-requests/7/reviews',
-        body: {
-          event: 'request_changes',
-          body: 'Guard the null cart too',
-          expected_head_sha: '9c1e4b7d00000000000000000000000000000000',
-        },
-      },
-    ]);
 
   detail.current = pullRequest({ is_mine: false, author: 'someone', review_state: 'approved', approved_by: ['lead'] });
   await page.reload();
@@ -425,7 +407,7 @@ test('Request changes sits under More actions; Merge waits for an approval and a
   await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await expect(dialog).toHaveCount(0);
-  expect(sent).toHaveLength(1);
+  expect(sent).toHaveLength(0);
 });
 
 test('Commits lists the branch’s commits newest first; conflicts show which files and hold Merge back', async ({

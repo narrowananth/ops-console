@@ -28,29 +28,17 @@ test('an unread row is bold with a dot, and opening it marks it read', async ({ 
   await expect(row.getByRole('img', { name: 'Unread' })).toHaveCount(0);
 });
 
-test('right-click and Shift+F10 open the row menu; Mark unread needs a finished turn', async ({ page }) => {
-  const state = await routeInbox(page, [
-    fakeSession({ id: 's1', title: 'Fix the cart', can_mark_unread: true }),
-    fakeSession({ id: 's2', title: 'Fresh one' }),
-  ]);
+test('right-click and Shift+F10 open the row menu: Pin, Settle and Archive', async ({ page }) => {
+  await routeInbox(page, [fakeSession({ id: 's1', title: 'Fix the cart' })]);
   await open(page);
 
-  await rowOf(page, 'Fresh one').click({ button: 'right' });
-  const fresh = page.getByRole('menuitem', { name: 'Mark unread' });
-  await expect(fresh).toBeDisabled();
-  await page.keyboard.press('Escape');
-
   await rowOf(page, 'Fix the cart').click({ button: 'right' });
-  for (const name of ['Pin', 'Settle', 'Copy link', 'Copy Session ID', 'Archive'])
-    await expect(page.getByRole('menuitem', { name, exact: true })).toBeVisible();
-  await page.getByRole('menuitem', { name: 'Mark unread' }).click();
-  await expect.poll(() => posted(state, '/sessions/s1/unread')).toBe(1);
-  await expect(rowOf(page, 'Fix the cart')).toHaveAttribute('data-unread', 'true');
+  await expect(page.getByRole('menuitem')).toHaveText(['Pin', 'Settle', 'Archive']);
+  await page.keyboard.press('Escape');
 
   await rowOf(page, 'Fix the cart').getByRole('button').first().focus();
   await page.keyboard.press('Shift+F10');
-  await page.getByRole('menuitem', { name: 'Mark read' }).click();
-  await expect.poll(() => posted(state, '/sessions/s1/read')).toBeGreaterThan(0);
+  await expect(page.getByRole('menuitem')).toHaveText(['Pin', 'Settle', 'Archive']);
 });
 
 test('Mod+click and Shift+click build a Selection; its bar settles them all, and Escape clears it', async ({

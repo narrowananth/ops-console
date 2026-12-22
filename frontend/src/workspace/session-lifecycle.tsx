@@ -14,14 +14,9 @@ import { Button } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import type { ContextMenuEntry } from '../components/ui/context-menu';
 import { useCommand, useShortcutLabel } from '../keybindings/commands';
-import { COPY_FAILED, copyText } from '../lib/clipboard';
-import { useAgentRuns, useRunControls } from '../lib/queries';
 import { useSessionGroupActions, useSessionGroups } from '../lib/session-groups-queries';
 import { type LifecycleCall, sendLifecycle, useApplySession, useLifecycle } from '../lib/session-lifecycle-queries';
-import { useRegenerateTitle } from '../lib/text-generation-queries';
-import { openSessionId } from '../notifications/coordinator';
 import { readConfirmations } from '../settings/general-preferences';
-import { sessionPath } from './links';
 
 /** How long the undo toast shows. */
 const NOTICE_MS = 5000;
@@ -212,14 +207,6 @@ export function settleBlocker(session: Session): string | null {
   return null;
 }
 
-/** Run a copy from a menu that closes on click: the toast says whether it took. */
-function copyNoticed(what: string, text: string) {
-  copyText(text).then(
-    () => showNotice(`Copied ${what}`, null),
-    () => showNotice(COPY_FAILED, null, true),
-  );
-}
-
 /** When the usage limit a Session's last run ended on resets; null when it did not end on one or no reset is known. */
 export function limitResetOf(run: AgentRun | undefined): string | null {
   if (!run || run.running) return null;
@@ -249,29 +236,14 @@ export const heldUnread = new Set<string>();
  */
 export function useSessionActions(
   session: Session,
-  onPopOut?: () => void,
+  _onPopOut?: () => void,
 ): { entries: () => ContextMenuEntry[]; dialog: ReactNode } {
   const act = useLifecycleAct();
-  const regenerate = useRegenerateTitle();
-  const groups = useSessionGroups();
-  const groupActions = useSessionGroupActions();
-  const run = useAgentRuns().data?.find((one) => one.session.id === session.id);
-  const controls = useRunControls(session.id);
-  const [grouping, setGrouping] = useState(false);
-  const readKey = useShortcutLabel('session.toggleRead');
+  // Pin, Settle and Archive: the three a Session's menu holds.
   const entries = (): ContextMenuEntry[] => {
     const settleWhy = settleBlocker(session);
-    const unreadWhy = unreadBlocker(session);
-    const reset = limitResetOf(run);
-    const groupsOn = groups.data?.enabled ?? false;
-    const grouped = session.group_id !== null;
-    const perform = (call: LifecycleCall) => () => {
-      if (call.action === 'unread' && openSessionId() === session.id) heldUnread.add(session.id);
-      void act(session, call);
-    };
-    const failed = (error: Error) => showNotice(error.message, null, true);
-    const link = `${window.location.origin}${sessionPath(session.id)}`;
-    const list: ContextMenuEntry[] = [
+    const perform = (call: LifecycleCall) => () => void act(session, call);
+    return [
       {
         label: session.pinned_at ? 'Unpin' : 'Pin',
         onSelect: perform({ action: session.pinned_at ? 'unpin' : 'pin' }),
@@ -284,88 +256,15 @@ export function useSessionActions(
             title: settleWhy ?? 'Mark it done: it moves to Settled and stays searchable',
             onSelect: perform({ action: 'settle' }),
           },
-      session.unread
-        ? { label: 'Mark read', hint: readKey ?? undefined, onSelect: perform({ action: 'read' }) }
-        : {
-            label: 'Mark unread',
-            hint: readKey ?? undefined,
-            disabled: unreadWhy !== null,
-            title: unreadWhy ?? 'Bold in the list again until you next open it',
-            onSelect: perform({ action: 'unread' }),
-          },
-    ];
-    if (reset !== null) {
-      list.push(
-        { heading: 'Usage limit' },
-        {
-          label: 'Resume',
-          disabled: controls.resume.isPending,
-          title: 'Start the run again now, on an account with room',
-          onSelect: () => controls.resume.mutate(undefined, { onError: failed }),
-        },
-      );
-      if (run?.resume?.at) {
-        list.push({
-          label: 'Cancel auto-resume',
-          title: 'It stays ended when the account frees up',
-          onSelect: () => controls.cancelResume.mutate(undefined, { onError: failed }),
-        });
-      }
-    }
-    list.push({ separator: true });
-    if (groupsOn) {
-      list.push({ label: grouped ? 'Move to group…' : 'Add to group…', onSelect: () => setGrouping(true) });
-      if (grouped) {
-        list.push({
-          label: 'Remove from group',
-          onSelect: () => groupActions.leave.mutate(session.id, { onError: failed }),
-        });
-      }
-    }
-    list.push(
-      {
-        label: regenerate.isPending ? 'Regenerating…' : 'Regenerate title',
-        disabled: regenerate.isPending,
-        title: 'Write the title again from the whole conversation, with the text generator',
-        onSelect: () =>
-          regenerate.mutate(session.id, {
-            onSuccess: (done) =>
-              showNotice(done.outcome === 'renamed' ? `Renamed “${done.title}”` : `Kept “${done.title}”`, null),
-            onError: failed,
-          }),
-      },
-      { label: 'Copy link', title: 'A link that opens this Session', onSelect: () => copyNoticed('the link', link) },
-      {
-        label: 'Copy Session ID',
-        title: "The Session's ID, for scripts and the CLI",
-        onSelect: () => copyNoticed('the Session ID', session.id),
-      },
-    );
-    const branch = session.branch;
-    if (branch) list.push({ label: 'Copy branch', onSelect: () => copyNoticed('the branch', branch) });
-    if (onPopOut) list.push({ label: 'Open in a window', title: 'Show it in a window of its own', onSelect: onPopOut });
-    list.push(
-      { heading: 'Auto-settle' },
-      { label: 'On', selected: session.auto_settle, onSelect: perform({ action: 'auto_settle', on: true }) },
-      {
-        label: 'Never',
-        selected: !session.auto_settle,
-        title: 'Auto-settle leaves this Session alone',
-        onSelect: perform({ action: 'auto_settle', on: false }),
-      },
       { separator: true },
       {
         label: 'Archive',
         title: 'Out of the inbox and the search, into Settings › Archive. A run going stops.',
         onSelect: perform({ action: 'archive' }),
       },
-    );
-    return list;
+    ];
   };
-  return {
-    entries,
-    dialog: grouping ? <GroupDialog sessions={[session]} onClose={() => setGrouping(false)} /> : null,
-  };
+  return { entries, dialog: null };
 }
 
 /** Draws menu rows in a `MenuButton`'s menu; a click closes it first. */
@@ -432,7 +331,7 @@ export function SessionMenu({
       >
         <MenuButton
           label={placement === 'row' ? `Actions for ${session.title}` : 'Session actions'}
-          title="Pin, settle, mark read, group, title, copy or archive"
+          title="Pin, settle or archive"
           face={placement === 'row' ? `${ROW_BUTTON} w-7 p-0` : face}
           width="w-64"
           menuChildren={(close) => (
@@ -508,6 +407,7 @@ export function GroupDialog({ sessions, onClose }: { sessions: Session[]; onClos
         <label className="flex flex-col gap-1 text-xs font-semibold">
           {listed.length > 0 ? 'Or a new group' : 'Group name'}
           <input
+            data-compact
             ref={first}
             value={name}
             maxLength={80}
