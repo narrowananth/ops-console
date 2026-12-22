@@ -290,6 +290,29 @@
     background-color: color-mix(in srgb, var(--color-accent) 55%, transparent);
   }
 
+  /* The rich text composer's Markdown, styled as it is typed. */
+  ::highlight(composer-fence),
+  ::highlight(composer-code) {
+    background-color: var(--color-neutral-200);
+    color: var(--color-neutral-900);
+  }
+
+  ::highlight(composer-math) {
+    color: var(--color-skill);
+  }
+
+  ::highlight(composer-mark) {
+    color: var(--color-neutral-600);
+  }
+
+  ::highlight(composer-heading) {
+    color: var(--color-accent-700);
+  }
+
+  ::highlight(composer-quote) {
+    color: var(--color-neutral-700);
+  }
+
   code {
     font-family: var(--font-mono);
   }
