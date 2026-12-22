@@ -18,6 +18,7 @@ import { sessionPath } from '../workspace/links';
 import { RecentSessionSwitcher } from '../workspace/recent-sessions';
 import { useSessionNavigation } from '../workspace/session-navigation';
 import { AdminAccessBanner } from './admin-access';
+import { useFirstRun } from './first-run';
 import { KeychainWaitBanner } from './keychain-wait';
 import { lastPage, useKeepAddress } from './last-address';
 import { useOpenRequests } from './open-requests';
@@ -45,6 +46,7 @@ const SkillsView = load(() => import('../skills/skills-view'), 'SkillsView');
 const PullRequestsPage = load(() => import('../workspace/pull-requests-page'), 'PullRequestsPage');
 const SessionsPage = load(() => import('../workspace/sessions-page'), 'SessionsPage');
 const SettingsPage = load(() => import('../settings/settings-page'), 'SettingsPage');
+const WelcomePage = load(() => import('../welcome/welcome-page'), 'WelcomePage');
 
 /** A page's body while its code loads; the header's own buttons simply appear when theirs does. */
 function Loading({ children }: { children: ReactNode }) {
@@ -73,6 +75,7 @@ export function Shell() {
   useRememberAreaFocus();
   useOpenRequests();
   useWebLinks();
+  useFirstRun();
   const navigate = useNavigate();
   const toggleTheme = useUi((state) => state.toggleTheme);
   useCommand('workspace.focusNext', () => cycleFocusArea(1));
@@ -198,7 +201,17 @@ export function Shell() {
                 </Page>
               }
             />
-            <Route path="/setup" element={<Navigate to="/sessions" replace />} />
+            <Route
+              path="/welcome"
+              element={
+                <Page title="Welcome" sub="Sign in to an agent and bring in your projects and past work">
+                  <Loading>
+                    <WelcomePage />
+                  </Loading>
+                </Page>
+              }
+            />
+            <Route path="/setup" element={<Navigate to="/welcome" replace />} />
             <Route path="/permissions" element={<Navigate to="/sessions" replace />} />
             <Route path="/agents" element={<OldAccountsAddress />} />
             <Route

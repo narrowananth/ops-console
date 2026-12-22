@@ -34,6 +34,15 @@ async function adminOff(url: string, token: string): Promise<void> {
   if (!answer.ok) throw new Error(`turning Administrator access off answered ${answer.status}`);
 }
 
+/** A fresh console opens on Welcome; the suite's specs start past it, and the Welcome spec opens it itself. */
+async function welcomeDone(url: string, token: string): Promise<void> {
+  const answer = await fetch(`${url}/api/welcome/complete`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}` },
+  });
+  if (!answer.ok) throw new Error(`finishing Welcome answered ${answer.status}`);
+}
+
 /**
  * Whether the daemon found a Chrome to run, by its own rule for this OS: the browser specs skip without one, or fail on
  * CI. Asked through a Session made for the question and deleted after.
@@ -100,6 +109,7 @@ export default async function setup(): Promise<() => Promise<void>> {
   }
   const url = `http://127.0.0.1:${runtime.port}`;
   await adminOff(url, runtime.token);
+  await welcomeDone(url, runtime.token);
   await writeFile(
     DAEMON_FILE,
     JSON.stringify({ url, token: runtime.token, chrome: await daemonHasChrome(url, runtime.token) }),
