@@ -29,6 +29,7 @@ import { installedDesktop, openTarget, rememberBrowser, rememberedBrowser } from
 import { runningDaemon } from './daemon';
 import { daemonSpec } from './daemon-spec';
 import { runDoctor } from './doctor';
+import { feedback, triage } from './feedback';
 import { followLog } from './follow-log';
 import { launchd } from './launchd';
 import {
@@ -134,6 +135,12 @@ const USAGE = `Usage: ops-console <command>
   devices [approve|deny|revoke <code-or-id>]
               List Paired devices with their verification codes. approve lets in the waiting device
               that shows the code, deny turns it away, revoke ends a device at once.
+  feedback [--kind bug|confusing|missing|other] [--about <what>] [--expected <text>] <what happened>
+              Keep a report about Ops Console on this machine and print a GitHub issue link filled in
+              with it. Nothing is sent. feedback list shows the kept reports (--json for scripts)
+  triage [<what went wrong>]
+              Start a Triage Session: an agent looks into an Ops Console problem with this install's
+              facts and drafts an issue for you to file
   --version   Print the installed version
 
 service.env in the data folder holds KEY=VALUE lines the daemon reads at each start (not PATH or the
@@ -994,6 +1001,22 @@ const commands: Record<string, () => Promise<number> | number> = {
   remote: withDaemon(remote),
   pair: withDaemon(pair),
   devices: withDaemon(devices),
+  feedback: withDaemon((running, args) =>
+    feedback(
+      running,
+      args,
+      (text) => console.log(text),
+      (text) => console.error(text),
+    ),
+  ),
+  triage: withDaemon((running, args) =>
+    triage(
+      running,
+      args,
+      (text) => console.log(text),
+      (text) => console.error(text),
+    ),
+  ),
   '--version': version,
 };
 

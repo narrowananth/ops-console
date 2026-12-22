@@ -30,6 +30,9 @@ Every `ops-console` command, the environment variables it reads, and where the c
 | `ops-console admin on --password-stdin` | The same, reading the password from a pipe |
 | `ops-console admin off` | Turn Administrator access off |
 | `ops-console admin status` | Print `on` or `off` and how it works (exit code 3 while off) |
+| `ops-console feedback "<what happened>"` | Keep a report about Ops Console on this machine and print a GitHub issue link filled in with it. Nothing is sent. `--kind bug\|confusing\|missing\|other`, `--about <what>`, `--expected <text>` and `--workaround <text>` fill in the rest |
+| `ops-console feedback list [--json]` | List the kept reports with their issue links |
+| `ops-console triage ["<what went wrong>"]` | Start a Triage Session: an agent looks into an Ops Console problem with this install's facts and drafts an issue for you to file |
 | `ops-console --version` | Print the installed version |
 
 Any other command prints the usage and exits with code 2.
