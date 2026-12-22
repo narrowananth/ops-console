@@ -32,6 +32,7 @@ export * from './published-themes';
 export * from './quit-shortcut';
 export * from './release-channels';
 export * from './remote-access';
+export * from './repo-settings';
 export * from './repos';
 export * from './run-time';
 export * from './service-env';

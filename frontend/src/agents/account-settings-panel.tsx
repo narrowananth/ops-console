@@ -18,6 +18,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { AccountBadge, accountName } from '../components/ui/account-badge';
 import { AgentBadge } from '../components/ui/agent-badge';
 import { Button, Spinner } from '../components/ui/button';
+import { Dropdown } from '../components/ui/dropdown';
 import { CloseIcon } from '../components/ui/icons';
 import { Toggle } from '../components/ui/toggle';
 import { useAccountSettings } from '../lib/queries';
@@ -272,15 +273,16 @@ function EndpointPart({ account, settings }: { account: ClaudeAccount; settings:
         onChange={(event) => setBase(event.target.value)}
       />
       <div className="flex flex-wrap items-center gap-2">
-        <select
-          aria-label="How the endpoint takes its key"
-          className={FIELD}
+        <Dropdown
+          label="How the endpoint takes its key"
+          className="w-52"
           value={auth}
-          onChange={(event) => setAuth(event.target.value as EndpointAuth)}
-        >
-          <option value={EndpointAuth.ApiKey}>x-api-key header</option>
-          <option value={EndpointAuth.Bearer}>Authorization: Bearer</option>
-        </select>
+          onChange={setAuth}
+          options={[
+            { value: EndpointAuth.ApiKey, label: 'x-api-key header' },
+            { value: EndpointAuth.Bearer, label: 'Authorization: Bearer' },
+          ]}
+        />
         <input
           aria-label="Endpoint key"
           type="password"

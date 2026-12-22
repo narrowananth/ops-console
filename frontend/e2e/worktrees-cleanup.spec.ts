@@ -19,6 +19,7 @@ import {
   type WorktreeCleanupRules,
 } from '@ops-console/shared';
 import { expect, type Page, test } from '@playwright/test';
+import { dropdown, pick } from './dropdown';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -186,9 +187,9 @@ test('Settings › Worktrees saves each cleanup rule, and Advanced holds settled
   await cleanup.getByRole('switch', { name: 'Delete unchanged worktrees' }).click();
   await expect.poll(() => state.settings.worktree_cleanup.unchanged).toBe(true);
 
-  const keep = cleanup.getByRole('combobox', { name: 'Keep worktrees with local changes' });
+  const keep = dropdown(cleanup, 'Keep worktrees with local changes');
   await expect(cleanup).toContainText('Keeps edits and untracked files. Deletes ignored files, including .env.');
-  await keep.selectOption(KeepWhen.AnyLocalFiles);
+  await pick(keep, /^Any local files/);
   await expect.poll(() => state.settings.worktree_cleanup.keep_when).toBe(KeepWhen.AnyLocalFiles);
   await expect(cleanup).toContainText('Includes ignored files, except node_modules.');
 
@@ -206,14 +207,14 @@ test('a Repo inherits, turns cleanup off, or keeps rules of its own that start a
   const repos = page.getByRole('region', { name: 'Repos' });
   // A→Z.
   await expect(repos.getByRole('listitem').first()).toHaveAccessibleName('Worktree cleanup for checkout-api');
-  const select = repos.getByRole('combobox', { name: 'Automatic worktree cleanup for checkout-api' });
-  await expect(select).toHaveValue('inherit');
+  const select = dropdown(repos, 'Automatic worktree cleanup for checkout-api');
+  await expect(select).toHaveText('Inherit');
 
-  await select.selectOption('off');
+  await pick(select, /^Off/);
   await expect.poll(() => state.repoPatches.at(-1)).toEqual({ id: 'r1', body: { worktree_cleanup: { mode: 'off' } } });
   await expect(repos).toContainText("Keep this Repo's worktrees until you delete them manually.");
 
-  await select.selectOption('custom');
+  await pick(select, /^Custom/);
   await expect
     .poll(() => state.repoPatches.at(-1))
     .toEqual({ id: 'r1', body: { worktree_cleanup: { mode: 'custom', rules: {} } } });
@@ -304,7 +305,7 @@ test('Background activity picks a profile, overrides it under Advanced, and says
     .toEqual({ profile: BackgroundProfile.BatterySaver, overrides: {} });
 
   await section.getByRole('button', { name: 'Fold Background activity advanced' }).click();
-  await section.getByRole('combobox', { name: 'Git fetch interval' }).selectOption('60');
+  await pick(dropdown(section, 'Git fetch interval'), '1 min');
   await expect
     .poll(() => state.settings.background_activity)
     .toEqual({ profile: BackgroundProfile.BatterySaver, overrides: { git_fetch_interval_seconds: 60 } });

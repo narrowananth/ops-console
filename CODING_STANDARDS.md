@@ -84,6 +84,11 @@ spacing come from the theme tokens in `frontend/src/styles/theme.css`, never har
 
 Every panel has loading, empty and error states.
 
+No native form controls: a pick-list is a `Dropdown`, a date a `DatePicker`, a time a `TimePicker`, a tick box a
+`Checkbox`, a slider a `Slider`, all from `frontend/src/components/ui`. The OS draws `<select>`, `<datalist>` and checkbox,
+date, time and range inputs in its own style. A Biome plugin in `tools/biome` fails `pnpm check` on them outside
+`components/ui`.
+
 A list of named things (Repos, projects, Services, envs, branches, Connections, servers, tools)
 renders A→Z through `ascending` in `frontend/src/lib/sort.ts`. A list ordered by time or severity
 (Sessions, Alerts, logs, messages, pull requests in a project) keeps that order.

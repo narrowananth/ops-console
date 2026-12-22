@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
+import { dropdown, pick } from './dropdown';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -18,7 +19,7 @@ test('the console starts in English; picking Deutsch redraws it in German at onc
   expect(await lang(page)).toBe('en');
   await expect(page.getByTestId('machine-translated')).toHaveCount(0);
 
-  await page.getByRole('combobox', { name: 'Language' }).selectOption('de');
+  await pick(dropdown(page, 'Language'), 'Deutsch');
   await expect(page.getByRole('heading', { name: 'Sprache und Zeit' })).toBeVisible();
   expect(await lang(page)).toBe('de');
   // A machine-translated catalog says so.
@@ -34,9 +35,23 @@ test('the console starts in English; picking Deutsch redraws it in German at onc
   expect(await lang(page)).toBe('en');
 });
 
+/** Each locale's name in its own words, as the Language picker lists it. */
+const NAMES: Record<string, string> = {
+  es: 'Español',
+  fr: 'Français',
+  ja: '日本語',
+  ko: '한국어',
+  pl: 'Polski',
+  'pt-BR': 'Português (Brasil)',
+  ru: 'Русский',
+  sv: 'Svenska',
+  zh: '中文（简体）',
+};
+
 test('every language loads, each named in its own words', async ({ page }) => {
   await general(page);
-  const picker = page.getByRole('combobox', { name: 'Language' });
+  // The picker's own name changes with the language, so it is found by its place.
+  const picker = page.locator('#language [aria-haspopup=listbox]').first();
   const headings: Record<string, string> = {
     es: 'Idioma y hora',
     fr: 'Langue et heure',
@@ -48,7 +63,8 @@ test('every language loads, each named in its own words', async ({ page }) => {
     sv: 'Språk och tid',
     zh: '语言和时间',
   };
-  await expect(picker.locator('option')).toHaveText([
+  await picker.click();
+  await expect(page.getByRole('listbox').getByRole('option')).toContainText([
     'System default',
     'English',
     'Deutsch',
@@ -62,8 +78,9 @@ test('every language loads, each named in its own words', async ({ page }) => {
     'Svenska',
     '中文（简体）',
   ]);
+  await picker.press('Escape');
   for (const [locale, heading] of Object.entries(headings)) {
-    await page.getByRole('combobox').first().selectOption(locale);
+    await pick(picker, NAMES[locale] ?? locale);
     await expect(page.getByRole('heading', { name: heading })).toBeVisible();
     expect(await lang(page)).toBe(locale);
   }
@@ -74,7 +91,7 @@ test.describe('System default', () => {
 
   test('follows the browser language', async ({ page }) => {
     await general(page);
-    await page.getByRole('combobox', { name: 'Language' }).selectOption('system');
+    await pick(dropdown(page, 'Language'), 'System default');
     await expect(page.getByRole('heading', { name: 'Langue et heure' })).toBeVisible();
     expect(await lang(page)).toBe('fr');
   });
@@ -85,7 +102,7 @@ test.describe('a browser language no catalog has', () => {
 
   test('falls back to English', async ({ page }) => {
     await general(page);
-    await page.getByRole('combobox', { name: 'Language' }).selectOption('system');
+    await pick(dropdown(page, 'Language'), 'System default');
     await expect(page.getByRole('heading', { name: 'Language and time' })).toBeVisible();
     expect(await lang(page)).toBe('en');
   });
@@ -96,18 +113,18 @@ test('Time format shows times on the 12- or 24-hour clock, and Reset brings back
 }) => {
   await page.clock.setFixedTime(new Date(2026, 11, 21, 14, 5));
   await general(page);
-  const format = page.getByRole('combobox', { name: 'Time format' });
-  await expect(format).toHaveValue('locale');
+  const format = dropdown(page, 'Time format');
+  await expect(format).toHaveText('System default');
 
-  await format.selectOption('24-hour');
+  await pick(format, '24-hour');
   await expect(page.getByText('Now: 14:05')).toBeVisible();
-  await format.selectOption('12-hour');
+  await pick(format, '12-hour');
   await expect(page.getByText(/^Now: 2:05\sPM$/)).toBeVisible();
 
   await page.reload();
-  await expect(page.getByRole('combobox', { name: 'Time format' })).toHaveValue('12-hour');
+  await expect(dropdown(page, 'Time format')).toHaveText('12-hour');
   await page.getByRole('button', { name: 'Reset time format to default' }).click();
-  await expect(page.getByRole('combobox', { name: 'Time format' })).toHaveValue('locale');
+  await expect(dropdown(page, 'Time format')).toHaveText('System default');
 });
 
 test('a catalog that fails to load leaves the console in English', async ({ page }) => {
@@ -117,7 +134,7 @@ test('a catalog that fails to load leaves the console in English', async ({ page
   await page.route(/\/assets\/.*\.js$/, (route) =>
     route.request().url().includes('/assets/index-') ? route.continue() : route.abort(),
   );
-  await page.getByRole('combobox', { name: 'Language' }).selectOption('ko');
+  await pick(dropdown(page, 'Language'), '한국어');
   await expect(page.getByRole('heading', { name: 'Language and time' })).toBeVisible();
   expect(await lang(page)).toBe('en');
 });

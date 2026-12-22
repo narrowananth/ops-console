@@ -1,5 +1,6 @@
 import { KeepWhen, type WorktreeCleanupRules } from '@ops-console/shared';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { Dropdown } from '../components/ui/dropdown';
 import { FoldTitle } from '../components/ui/fold';
 import { Toggle } from '../components/ui/toggle';
 
@@ -186,19 +187,19 @@ export function CleanupRules({
             />
           </RuleRow>
           <RuleRow title="Keep worktrees with local changes" text={keep?.help ?? ''}>
-            <select
-              aria-label="Keep worktrees with local changes"
+            <Dropdown
+              label="Keep worktrees with local changes"
+              compact
+              className="w-48"
               value={rules.keep_when}
               disabled={disabled}
-              onChange={(event) => set({ keep_when: event.target.value as KeepWhen })}
-              className="rounded-md border border-line bg-surface px-2 py-1 text-xs text-text"
-            >
-              {KEEP_WHEN_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
+              onChange={(keep_when) => set({ keep_when })}
+              options={KEEP_WHEN_OPTIONS.map((option) => ({
+                value: option.value,
+                label: option.label,
+                description: option.help,
+              }))}
+            />
           </RuleRow>
         </>
       )}

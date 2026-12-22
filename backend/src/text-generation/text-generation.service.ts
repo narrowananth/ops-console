@@ -3,11 +3,13 @@ import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
+  applyRepoOverrides,
   type CreateTextGenerator,
   DEFAULT_GENERATOR,
   ErrorCode,
   type ListTextGeneratorModels,
   type PutRepoTextGeneration,
+  type RepoSettingId,
   type RepoTextGeneration,
   type TextGeneration,
   type TextGenerationSetting,
@@ -20,13 +22,14 @@ import {
   type UpdateTextGenerator,
   WritingStyle,
 } from '@ops-console/shared';
-import { and, asc, eq, isNull } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { ApiError } from '../common/errors';
-import { repos, repoTextGeneration, textGenerators } from '../db/schema';
+import { repos, textGenerators } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
 import { maskSecrets } from '../secrets/secret-values';
+import { RepoSettingsService } from '../settings/repo-settings.service';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 import {
@@ -67,7 +70,6 @@ const FAILURE_MESSAGE_LIMIT = 300;
 export const textGeneratorKey = (id: string) => `text-generator:${id}`;
 
 type Row = typeof textGenerators.$inferSelect;
-type RepoRow = typeof repoTextGeneration.$inferSelect;
 
 /** What writes for a task: Session titles, or commit messages, branch names and pull request text. */
 type Task = 'title' | 'source_control';
@@ -111,8 +113,11 @@ export class TextGenerationService {
     @Inject(KEYCHAIN) private readonly keychain: Keychain,
     @Inject(SettingsService) private readonly settings: SettingsService,
     @Inject(SettingsRegistry) registry: SettingsRegistry,
+    @Inject(RepoSettingsService) private readonly repoSettings: RepoSettingsService,
   ) {
     registry.register({ key: SETTING, schema: textGenerationSettingSchema, default: DEFAULT_SETTING });
+    for (const id of ['text_generation.generator_id', 'text_generation.source_control_generator_id'] as const)
+      repoSettings.check(id, (value) => this.generatorOrThrow(String(value)));
   }
 
   useRepoReader(reader: RepoReader): void {
@@ -125,71 +130,53 @@ export class TextGenerationService {
   }
 
   view(): TextGeneration {
+    const byRepo = new Map<string, Partial<Record<RepoSettingId, unknown>>>();
+    for (const one of this.repoSettings.list()) {
+      if (!REPO_FIELDS.some((field) => field.id === one.setting_id)) continue;
+      byRepo.set(one.repo_id, { ...byRepo.get(one.repo_id), [one.setting_id]: one.value });
+    }
     return {
       ...this.setting(),
       generators: this.rows().map((row) => this.toView(row)),
-      repos: this.store.db
-        .select()
-        .from(repoTextGeneration)
-        .all()
-        .map((row) => repoView(row)),
+      repos: [...byRepo].map(([repoId, own]) => repoView(repoId, own)),
     };
   }
 
   /** A Repo's own settings; every field null while it inherits them all. */
   repo(repoId: string): RepoTextGeneration {
     this.repoOrThrow(repoId);
-    const row = this.store.db.select().from(repoTextGeneration).where(eq(repoTextGeneration.repoId, repoId)).get();
-    return row
-      ? repoView(row)
-      : {
-          repo_id: repoId,
-          generator_id: null,
-          source_control_generator_id: null,
-          style: null,
-          custom_instructions: null,
-          title_instructions: null,
-        };
+    return repoView(repoId, this.repoSettings.overrides(repoId));
   }
 
-  /** Replaces a Repo's own settings; with every field inheriting, the Repo has none left. */
+  /** Replaces a Repo's own settings: a field left out or null inherits. */
   putRepo(repoId: string, input: PutRepoTextGeneration): RepoTextGeneration {
     this.repoOrThrow(repoId);
-    for (const id of [input.generator_id, input.source_control_generator_id]) {
-      if (id == null || id === DEFAULT_GENERATOR) continue;
-      if (!this.store.db.select({ id: textGenerators.id }).from(textGenerators).where(eq(textGenerators.id, id)).get())
-        throw new ApiError(400, ErrorCode.ValidationFailed, `no text generator ${id}`);
-    }
-    const values = {
-      generatorId: input.generator_id ?? null,
-      sourceControlGeneratorId: input.source_control_generator_id ?? null,
-      style: input.style ?? null,
-      customInstructions: input.custom_instructions ?? null,
-      titleInstructions: input.title_instructions ?? null,
-    };
-    const inherits = Object.values(values).every((value) => value === null);
-    this.store.write((tx) => {
-      if (inherits) {
-        tx.delete(repoTextGeneration).where(eq(repoTextGeneration.repoId, repoId)).run();
-        return;
-      }
-      tx.insert(repoTextGeneration)
-        .values({ repoId, ...values })
-        .onConflictDoUpdate({
-          target: repoTextGeneration.repoId,
-          set: { ...values, updatedAt: new Date().toISOString() },
-        })
-        .run();
-    });
-    return repoView({ repoId, ...values, updatedAt: '' });
+    for (const id of [input.generator_id, input.source_control_generator_id]) if (id != null) this.generatorOrThrow(id);
+    const values = Object.fromEntries(REPO_FIELDS.map(({ id, field }) => [id, input[field] ?? undefined]));
+    this.repoSettings.update(
+      repoId,
+      REPO_FIELDS.map((one) => one.id),
+      (tx) => this.repoSettings.write(tx, repoId, values),
+    );
+    return this.repo(repoId);
   }
 
-  /** Reset all: the Repo inherits every setting again. */
+  /** Reset all: the Repo inherits every text generation setting again. */
   resetRepo(repoId: string): void {
     this.repoOrThrow(repoId);
-    this.store.write((tx) => {
-      tx.delete(repoTextGeneration).where(eq(repoTextGeneration.repoId, repoId)).run();
-    });
+    const values = Object.fromEntries(REPO_FIELDS.map(({ id }) => [id, undefined]));
+    this.repoSettings.update(
+      repoId,
+      REPO_FIELDS.map((one) => one.id),
+      (tx) => this.repoSettings.write(tx, repoId, values),
+    );
+  }
+
+  /** A generator id a choice may name: `default`, or a generator that exists. */
+  private generatorOrThrow(id: string): void {
+    if (id === DEFAULT_GENERATOR) return;
+    if (!this.store.db.select({ id: textGenerators.id }).from(textGenerators).where(eq(textGenerators.id, id)).get())
+      throw new ApiError(400, ErrorCode.ValidationFailed, `no text generator ${id}`);
   }
 
   private repoOrThrow(repoId: string): void {
@@ -265,22 +252,8 @@ export class TextGenerationService {
         },
       });
     this.store.write((tx) => {
-      tx.update(repoTextGeneration).set({ generatorId: null }).where(eq(repoTextGeneration.generatorId, id)).run();
-      tx.update(repoTextGeneration)
-        .set({ sourceControlGeneratorId: null })
-        .where(eq(repoTextGeneration.sourceControlGeneratorId, id))
-        .run();
-      tx.delete(repoTextGeneration)
-        .where(
-          and(
-            isNull(repoTextGeneration.generatorId),
-            isNull(repoTextGeneration.sourceControlGeneratorId),
-            isNull(repoTextGeneration.style),
-            isNull(repoTextGeneration.customInstructions),
-            isNull(repoTextGeneration.titleInstructions),
-          ),
-        )
-        .run();
+      for (const field of ['text_generation.generator_id', 'text_generation.source_control_generator_id'] as const)
+        this.repoSettings.resetWhere(tx, field, (value) => value === id);
     });
   }
 
@@ -511,19 +484,7 @@ export class TextGenerationService {
 
   /** The console's setting with the Repo's own fields over it: a Repo field that is null inherits. */
   private effective(repoId: string | null): TextGenerationSetting {
-    const base = this.setting();
-    const own =
-      repoId === null
-        ? undefined
-        : this.store.db.select().from(repoTextGeneration).where(eq(repoTextGeneration.repoId, repoId)).get();
-    if (!own) return base;
-    return {
-      generator_id: own.generatorId ?? base.generator_id,
-      source_control_generator_id: own.sourceControlGeneratorId ?? base.source_control_generator_id,
-      style: own.style ?? base.style,
-      custom_instructions: own.customInstructions ?? base.custom_instructions,
-      title_instructions: own.titleInstructions ?? base.title_instructions,
-    };
+    return applyRepoOverrides(SETTING, this.setting(), this.repoSettings.overrides(repoId));
   }
 
   /**
@@ -587,14 +548,24 @@ function cutFailure(why: string): string {
   return `${detail.slice(0, keep - (last >= 0xd800 && last <= 0xdbff ? 1 : 0))}…`;
 }
 
-function repoView(row: RepoRow): RepoTextGeneration {
+/** The Repo settings that make up a Repo's text generation override, by the field of `PUT /text-generation/repos`. */
+const REPO_FIELDS = [
+  { id: 'text_generation.generator_id', field: 'generator_id' },
+  { id: 'text_generation.source_control_generator_id', field: 'source_control_generator_id' },
+  { id: 'text_generation.style', field: 'style' },
+  { id: 'text_generation.custom_instructions', field: 'custom_instructions' },
+  { id: 'text_generation.title_instructions', field: 'title_instructions' },
+] as const satisfies readonly { id: RepoSettingId; field: keyof PutRepoTextGeneration }[];
+
+function repoView(repoId: string, own: Partial<Record<RepoSettingId, unknown>>): RepoTextGeneration {
+  const field = <T>(id: RepoSettingId) => (own[id] as T | undefined) ?? null;
   return {
-    repo_id: row.repoId,
-    generator_id: row.generatorId,
-    source_control_generator_id: row.sourceControlGeneratorId,
-    style: row.style,
-    custom_instructions: row.customInstructions,
-    title_instructions: row.titleInstructions,
+    repo_id: repoId,
+    generator_id: field('text_generation.generator_id'),
+    source_control_generator_id: field('text_generation.source_control_generator_id'),
+    style: field('text_generation.style'),
+    custom_instructions: field('text_generation.custom_instructions'),
+    title_instructions: field('text_generation.title_instructions'),
   };
 }
 

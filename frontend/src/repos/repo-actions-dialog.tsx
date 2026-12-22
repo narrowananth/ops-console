@@ -9,6 +9,7 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { ActionIcon } from '../components/ui/action-icon';
 import { Button } from '../components/ui/button';
+import { Dropdown } from '../components/ui/dropdown';
 import { PencilIcon, PlusIcon, TrashIcon } from '../components/ui/icons';
 import { Toggle } from '../components/ui/toggle';
 import { useSetRepoActions } from '../lib/project-file-queries';
@@ -234,20 +235,16 @@ function ActionForm({
           Name
           <input className={field} value={value.name} onChange={(event) => set('name', event.target.value)} />
         </label>
-        <label className="flex flex-col gap-1 text-xs">
-          Icon
-          <select
-            className={field}
+        <div className="flex flex-col gap-1 text-xs">
+          <span aria-hidden>Icon</span>
+          <Dropdown
+            label="Icon"
+            className="w-32"
             value={value.icon}
-            onChange={(event) => set('icon', event.target.value as ScriptIcon)}
-          >
-            {ICONS.map((icon) => (
-              <option key={icon} value={icon}>
-                {icon}
-              </option>
-            ))}
-          </select>
-        </label>
+            onChange={(icon) => set('icon', icon)}
+            options={ICONS.map((icon) => ({ value: icon, label: icon }))}
+          />
+        </div>
       </div>
       <label className="flex flex-col gap-1 text-xs">
         Command

@@ -89,6 +89,7 @@ async function routeMonitor(page: Page) {
     route.fulfill(
       list([
         { code: 400, count: 10 },
+        { code: 401, count: 2 },
         { code: 500, count: 20 },
       ]),
     ),
@@ -482,6 +483,11 @@ test('the HTTP status codes group by class, and a class folds and opens from its
   await expect(codes.getByText('Internal Server Error')).toBeVisible();
   await codes.getByRole('button', { name: /^Show 4xx/ }).click();
   await expect(codes.getByText('Bad Request')).toBeVisible();
+  // A class with some of its codes picked shows a dash and reads as mixed.
+  const clientErrors = codes.getByRole('checkbox', { name: '4xx · client errors' });
+  await expect(clientErrors).toBeChecked();
+  await codes.getByRole('checkbox', { name: /Bad Request/ }).uncheck();
+  await expect(clientErrors).toBeChecked({ indeterminate: true });
 });
 
 test('a source that is down shows a notice naming it, and the other source keeps its Alerts', async ({ page }) => {

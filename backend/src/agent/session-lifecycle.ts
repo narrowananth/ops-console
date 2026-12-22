@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  applyRepoOverrides,
   ErrorCode,
   isSnoozed,
   orderBetween,
@@ -16,6 +17,7 @@ import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import { ApiError, validationFailed } from '../common/errors';
 import { sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
+import { RepoSettingsService } from '../settings/repo-settings.service';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 import { RunRegistry } from './runs';
@@ -39,6 +41,7 @@ export class SessionLifecycle {
     @Inject(AgentRuntime) private readonly runtime: AgentRuntime,
     @Inject(SettingsService) private readonly settings: SettingsService,
     @Inject(SettingsRegistry) registry: SettingsRegistry,
+    @Inject(RepoSettingsService) private readonly repoSettings: RepoSettingsService,
   ) {
     registry.register({
       key: SESSION_LIFECYCLE_KEY,
@@ -47,8 +50,10 @@ export class SessionLifecycle {
     });
   }
 
-  rules(): SessionLifecycleSetting {
-    return this.settings.get(SESSION_LIFECYCLE_KEY, sessionLifecycleSettingSchema);
+  /** The daemon's rules, or with a Repo's own auto-settle rules over them for its Sessions. */
+  rules(repoId: string | null = null): SessionLifecycleSetting {
+    const rules = this.settings.get(SESSION_LIFECYCLE_KEY, sessionLifecycleSettingSchema);
+    return applyRepoOverrides(SESSION_LIFECYCLE_KEY, rules, this.repoSettings.overrides(repoId));
   }
 
   /** To the top of Pinned, or to `order` for Undo. A settled Session reopens and a snoozed one wakes. */

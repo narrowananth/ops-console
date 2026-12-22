@@ -2,7 +2,9 @@ import type { AgentQuestion, QuestionAnswers, QuestionRequest } from '@ops-conso
 import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { Button, Spinner } from '../components/ui/button';
+import { Checkbox } from '../components/ui/checkbox';
 import { Markdown } from '../components/ui/markdown';
+import { Radio } from '../components/ui/radio';
 import { useAnswerQuestion } from '../lib/queries';
 import { dropStored, useStored } from '../lib/remember';
 import { carryDisplacedAnswer, withdrawDisplacedAnswer } from './displaced-answer';
@@ -170,20 +172,24 @@ export function QuestionPanel({
         {question.options.map((option, index) => {
           const selected = answer.custom.trim() === '' && answer.picked.includes(option.label);
           return (
+            // biome-ignore lint/a11y/noLabelWithoutControl: the control is the Checkbox or Radio the ternary below picks.
             <label
               key={option.label}
               className={`flex cursor-pointer items-start gap-2.5 rounded-md border px-2.5 py-1.5 transition-colors ${
                 selected ? 'border-accent-400 bg-card' : 'border-transparent hover:bg-card/70'
               }`}
             >
-              <input
-                type={question.multi_select ? 'checkbox' : 'radio'}
-                name={`question-${request.request_id}-${at}`}
-                checked={selected}
-                disabled={pending}
-                onChange={() => pick(option.label)}
-                className="mt-1 accent-accent"
-              />
+              {question.multi_select ? (
+                <Checkbox checked={selected} disabled={pending} onChange={() => pick(option.label)} className="mt-1" />
+              ) : (
+                <Radio
+                  name={`question-${request.request_id}-${at}`}
+                  checked={selected}
+                  disabled={pending}
+                  onChange={() => pick(option.label)}
+                  className="mt-1"
+                />
+              )}
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="text-sm font-semibold">{option.label}</span>
                 {option.description && <span className="text-xs text-neutral-700">{option.description}</span>}

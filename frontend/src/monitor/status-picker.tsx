@@ -1,5 +1,6 @@
 import type { StatusCodeCount } from '@ops-console/shared';
 import { useEffect, useState } from 'react';
+import { Checkbox } from '../components/ui/checkbox';
 import { item, menu } from '../components/ui/item';
 import type { ScanScope } from './scan-scope';
 
@@ -124,12 +125,7 @@ export function StatusPicker({ known, scope, from }: { known: StatusCodeCount[];
         <fieldset className={`absolute top-full right-0 z-51 m-0 mt-1 max-h-96 w-72 overflow-auto ${menu}`}>
           <legend className="sr-only">HTTP status codes to read</legend>
           <label className={`flex items-center gap-2.5 px-2.5 py-1.5 ${item(every)}`}>
-            <input
-              type="checkbox"
-              checked={every}
-              onChange={() => scope.pickCodes([])}
-              className="size-3.5 flex-none cursor-pointer accent-accent"
-            />
+            <Checkbox checked={every} onChange={() => scope.pickCodes([])} />
             <span className="flex-1 text-xs font-semibold">Every code from 400 up</span>
           </label>
           {known.length === 0 && (
@@ -139,21 +135,21 @@ export function StatusPicker({ known, scope, from }: { known: StatusCodeCount[];
             const codes = known.filter((entry) => kindOf(entry.code) === kind);
             if (codes.length === 0) return null;
             const ticked = codes.every((entry) => isOn(entry.code));
+            const some = !ticked && codes.some((entry) => isOn(entry.code));
             const isFolded = folded.includes(kind);
             return (
               <div key={kind} className="border-t border-line pt-1">
                 <div className="flex items-center gap-1 pr-1">
                   <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 px-2.5 py-1 text-xs font-semibold tracking-[0.04em] text-neutral-700 uppercase">
-                    <input
-                      type="checkbox"
+                    <Checkbox
                       checked={ticked}
+                      indeterminate={some}
                       onChange={() =>
                         toggle(
                           codes.map((entry) => entry.code),
                           !ticked,
                         )
                       }
-                      className="size-3.5 flex-none cursor-pointer accent-accent"
                     />
                     {label}
                   </label>
@@ -176,12 +172,7 @@ export function StatusPicker({ known, scope, from }: { known: StatusCodeCount[];
                       key={entry.code}
                       className={`flex items-center gap-2.5 py-1.5 pr-2.5 pl-6 ${item(!every && isOn(entry.code))}`}
                     >
-                      <input
-                        type="checkbox"
-                        checked={isOn(entry.code)}
-                        onChange={() => toggle([entry.code], !isOn(entry.code))}
-                        className="size-3.5 flex-none cursor-pointer accent-accent"
-                      />
+                      <Checkbox checked={isOn(entry.code)} onChange={() => toggle([entry.code], !isOn(entry.code))} />
                       <StatusBadge code={entry.code} />
                       <span className="min-w-0 flex-1 truncate text-xs">{REASON[entry.code] ?? 'Other'}</span>
                       <span className="flex-none font-mono text-xs text-neutral-700">

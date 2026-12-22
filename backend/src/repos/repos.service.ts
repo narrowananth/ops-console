@@ -17,10 +17,10 @@ import {
   REPOS_SETTING_DEFAULT,
   RemovedRepoSessions,
   type Repo,
+  type RepoSettingId,
   type RepoWorktreeCleanup,
   type RepoWorktreeCleanupPatch,
   reposSettingSchema,
-  repoWorktreeCleanupSchema,
   SessionState,
   WORKTREE_CLEANUP_DEFAULT,
   WORKTREE_CLEANUP_SETTING,
@@ -35,6 +35,7 @@ import { mapLimit } from '../common/map-limit';
 import { asBackground } from '../common/spawn-pool';
 import { repos, services, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
+import { RepoSettingsService } from '../settings/repo-settings.service';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 import { GIT, Git, GitFailed, parseRemote } from './git';
@@ -72,6 +73,7 @@ export class ReposService implements OnApplicationBootstrap {
     @Inject(SettingsService) private readonly settings: SettingsService,
     @Inject(SettingsRegistry) registry: SettingsRegistry,
     @Inject(ProjectFileService) private readonly projectFile: ProjectFileService,
+    @Inject(RepoSettingsService) private readonly repoSettings: RepoSettingsService,
     /** Deletes a removed Repo's Sessions the way one is deleted; absent where no agent runs. */
     @Optional() @Inject(SessionsService) private readonly sessions?: SessionsService,
   ) {
@@ -82,6 +84,14 @@ export class ReposService implements OnApplicationBootstrap {
       default: WORKTREE_CLEANUP_DEFAULT,
       onChange: () => this.cleanupChanged(),
     });
+    repoSettings.onChange((ids) => {
+      if (ids.includes('worktree_cleanup')) this.cleanupChanged();
+    });
+  }
+
+  /** A Repo's own Worktree cleanup; null while it inherits the global rules. */
+  cleanupOf(repoId: string): RepoWorktreeCleanup {
+    return this.repoSettings.override<NonNullable<RepoWorktreeCleanup>>(repoId, 'worktree_cleanup') ?? null;
   }
 
   private readonly cleanupListeners: (() => void)[] = [];
@@ -294,7 +304,7 @@ export class ReposService implements OnApplicationBootstrap {
     };
   }
 
-  /** Changes the display name, the Repo's own Worktree cleanup, or both. */
+  /** Changes the display name, the Issue tracker address, and the Repo's own Worktree cleanup and Submodules. */
   async update(
     id: string,
     patch: {
@@ -304,25 +314,29 @@ export class ReposService implements OnApplicationBootstrap {
       issue_tracker_url?: string | null;
     },
   ): Promise<Repo> {
-    const row = this.row(id);
+    this.row(id);
     const cleanup =
       patch.worktree_cleanup === undefined
         ? undefined
-        : applyRepoWorktreeCleanup(this.worktreeCleanupRules(), cleanupOf(row), patch.worktree_cleanup);
-    this.store.write((tx) => {
-      tx.update(repos)
-        .set({
-          ...(patch.name === undefined ? {} : { name: patch.name }),
-          ...(cleanup === undefined ? {} : { worktreeCleanup: cleanup === null ? null : JSON.stringify(cleanup) }),
-          ...(patch.issue_tracker_url === undefined ? {} : { issueTrackerUrl: patch.issue_tracker_url || null }),
-          ...(patch.worktree_submodules === undefined
-            ? {}
-            : { worktreeSubmodules: patch.worktree_submodules === 'inherit' ? null : patch.worktree_submodules }),
-        })
-        .where(eq(repos.id, id))
-        .run();
-    });
-    if (cleanup !== undefined) this.cleanupChanged();
+        : applyRepoWorktreeCleanup(this.worktreeCleanupRules(), this.cleanupOf(id), patch.worktree_cleanup);
+    if (patch.name !== undefined || patch.issue_tracker_url !== undefined) {
+      this.store.write((tx) => {
+        tx.update(repos)
+          .set({
+            ...(patch.name === undefined ? {} : { name: patch.name }),
+            ...(patch.issue_tracker_url === undefined ? {} : { issueTrackerUrl: patch.issue_tracker_url || null }),
+          })
+          .where(eq(repos.id, id))
+          .run();
+      });
+    }
+    const overrides: Partial<Record<RepoSettingId, unknown>> = {};
+    if (cleanup !== undefined) overrides.worktree_cleanup = cleanup ?? undefined;
+    if (patch.worktree_submodules !== undefined) {
+      overrides.worktree_submodules = patch.worktree_submodules === 'inherit' ? undefined : patch.worktree_submodules;
+    }
+    const ids = Object.keys(overrides) as RepoSettingId[];
+    if (ids.length > 0) this.repoSettings.update(id, ids, (tx) => this.repoSettings.write(tx, id, overrides));
     return this.get(id);
   }
 
@@ -433,11 +447,11 @@ export class ReposService implements OnApplicationBootstrap {
       missing,
       session_count:
         this.store.db.select({ n: count() }).from(sessions).where(eq(sessions.repoId, row.id)).get()?.n ?? 0,
-      worktree_cleanup: cleanupOf(row),
+      worktree_cleanup: this.cleanupOf(row.id),
       issue_tracker_url: row.issueTrackerUrl,
       project_file: await this.projectFile.view(row),
       actions: repoActionsOf(row),
-      worktree_submodules: row.worktreeSubmodules ?? null,
+      worktree_submodules: this.repoSettings.override<WorktreeSubmodules>(row.id, 'worktree_submodules') ?? null,
     };
   }
 
@@ -467,19 +481,6 @@ export class ReposService implements OnApplicationBootstrap {
     if (!row) throw new ApiError(404, ErrorCode.NotFound, 'no such Repo');
     return row;
   }
-}
-
-/** A Repo row's own Worktree cleanup; a value that no longer parses inherits. */
-export function cleanupOf(row: { worktreeCleanup: string | null }): RepoWorktreeCleanup {
-  if (row.worktreeCleanup === null) return null;
-  let value: unknown;
-  try {
-    value = JSON.parse(row.worktreeCleanup);
-  } catch {
-    return null;
-  }
-  const parsed = repoWorktreeCleanupSchema.safeParse(value);
-  return parsed.success ? parsed.data : null;
 }
 
 /** A leading `~` is the home folder; a relative path stays relative to the daemon. */

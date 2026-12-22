@@ -41,6 +41,12 @@
       },
       "complexity": {
         "noStaticOnlyClass": "off"
+      },
+      "a11y": {
+        "noLabelWithoutControl": {
+          "level": "error",
+          "options": { "inputComponents": ["Checkbox", "Radio"] }
+        }
       }
     }
   },
@@ -51,7 +57,11 @@
       }
     }
   },
-  "plugins": ["./tools/biome/mutation-callback-returns-invalidate.grit", "./tools/biome/return-invalidate.grit"],
+  "plugins": [
+    "./tools/biome/mutation-callback-returns-invalidate.grit",
+    "./tools/biome/return-invalidate.grit",
+    "./tools/biome/native-form-controls.grit"
+  ],
   "css": {
     "parser": {
       "tailwindDirectives": true

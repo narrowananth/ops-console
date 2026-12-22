@@ -10,7 +10,7 @@ import {
   textGeneratorName,
   WritingStyle,
 } from '@ops-console/shared';
-import { type ReactNode, useId, useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Section } from '../app/page';
 import { Button, Spinner } from '../components/ui/button';
 import { Dropdown } from '../components/ui/dropdown';
@@ -455,26 +455,25 @@ function ModelField({
   models: TextGeneratorModel[];
   label: string;
 }) {
-  const list = useId();
+  // A typed model no list has yet still shows as picked.
+  const options =
+    models.some((model) => model.id === value) || value === '' ? models : [...models, { id: value, name: value }];
   return (
-    <>
-      <input
-        aria-label={label}
-        list={list}
-        value={value}
-        spellCheck={false}
-        placeholder="Model, such as gpt-5-mini"
-        onChange={(event) => onChange(event.target.value)}
-        className={INPUT}
-      />
-      <datalist id={list}>
-        {models.map((model) => (
-          <option key={model.id} value={model.id}>
-            {model.name}
-          </option>
-        ))}
-      </datalist>
-    </>
+    <Dropdown
+      label={label}
+      className="min-w-0 flex-1"
+      listClassName="w-80"
+      searchable
+      placeholder="Model, such as gpt-5-mini"
+      value={value}
+      onChange={onChange}
+      options={options.map((model) => ({
+        value: model.id,
+        label: model.id,
+        description: model.name === model.id ? undefined : model.name,
+      }))}
+      create={{ label: (name) => `Use “${name}”`, describe: 'A model the list does not show', onCreate: onChange }}
+    />
   );
 }
 

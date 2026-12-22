@@ -392,7 +392,7 @@ async function startWorkspace() {
     return id;
   };
   const settle = () => daemon.app.get(SessionAutoSettle).run();
-  return { daemon, host, session, settle, store };
+  return { daemon, host, session, settle, store, repoId };
 }
 
 describe('auto-settle', () => {
@@ -475,6 +475,26 @@ describe('auto-settle', () => {
     expect((await read(daemon, snoozedMerged)).settled_by).toBe('pull_request');
     expect((await read(daemon, snoozedOld)).settled_at).toBeNull();
     expect((await read(daemon, wokeRecently)).settled_at).toBeNull();
+  });
+
+  it("follows a Repo's own auto-settle rules for its Sessions, and the daemon's again once reset", async () => {
+    const { daemon, host, session, settle, repoId } = await startWorkspace();
+    const quiet = session(4);
+    const merged = session(1, [41]);
+    host.closed = [hostPr(41, { state: PrState.Merged, merged_at: ago(0.5), closed_at: ago(0.5) })];
+    expect(
+      (await api(daemon).put(`/repos/${repoId}/settings/session_lifecycle.auto_settle_on_merge`, { value: false }))
+        .status,
+    ).toBe(200);
+    expect(await settle()).toBe(0);
+
+    await api(daemon).put(`/repos/${repoId}/settings/session_lifecycle.auto_settle_after_days`, { value: 3 });
+    expect(await settle()).toBe(1);
+    expect((await read(daemon, quiet)).settled_by).toBe('inactive');
+
+    expect((await api(daemon).delete(`/repos/${repoId}/settings`)).status).toBe(204);
+    expect(await settle()).toBe(1);
+    expect((await read(daemon, merged)).settled_by).toBe('pull_request');
   });
 
   it('leaves a Session whose pull request the host did not answer for to inactivity alone (26)', async () => {

@@ -1,5 +1,6 @@
 import type { PullRequestDetail } from '@ops-console/shared';
 import { useState } from 'react';
+import { Checkbox } from '../components/ui/checkbox';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { firstLine, openThreads, threadPlace } from './pr-jobs';
 
@@ -38,12 +39,7 @@ export function AddressCommentsDialog({
         {threads.map((thread) => (
           <li key={thread.id}>
             <label className="flex cursor-pointer items-start gap-2 rounded-md px-1.5 py-1 hover:bg-neutral-200">
-              <input
-                type="checkbox"
-                className="m-0 mt-0.5 size-3.5 flex-none cursor-pointer accent-[var(--color-accent)]"
-                checked={ticked.has(thread.id)}
-                onChange={(event) => toggle(thread.id, event.target.checked)}
-              />
+              <Checkbox className="mt-0.5" checked={ticked.has(thread.id)} onChange={(on) => toggle(thread.id, on)} />
               <span className="flex min-w-0 flex-col">
                 <span className="flex gap-2 text-xs">
                   <span className="min-w-0 truncate font-mono text-text">{threadPlace(thread)}</span>

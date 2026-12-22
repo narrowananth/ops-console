@@ -6,6 +6,7 @@ import {
 } from '@ops-console/shared';
 import { Link } from 'react-router-dom';
 import { Section } from '../app/page';
+import { Dropdown } from '../components/ui/dropdown';
 import { Empty } from '../components/ui/empty';
 import { useRepos } from '../lib/queries';
 import { ascending } from '../lib/sort';
@@ -99,25 +100,20 @@ function RepoCleanup({ repo, global }: { repo: Repo; global: WorktreeCleanupRule
   return (
     <li aria-label={`Worktree cleanup for ${repo.name}`}>
       <RuleRow title={repo.name} text={help}>
-        <select
-          aria-label={`Automatic worktree cleanup for ${repo.name}`}
+        <Dropdown
+          label={`Automatic worktree cleanup for ${repo.name}`}
+          compact
+          className="w-32"
           value={mode}
           disabled={patch.isPending}
-          onChange={(event) => {
-            const next = event.target.value as RepoMode;
+          onChange={(next) =>
             patch.mutate({
               id: repo.id,
               worktree_cleanup: next === 'custom' ? { mode: 'custom', rules: {} } : { mode: next },
-            });
-          }}
-          className="rounded-md border border-line bg-surface px-2 py-1 text-xs text-text"
-        >
-          {REPO_MODES.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
+            })
+          }
+          options={REPO_MODES.map((option) => ({ value: option.value, label: option.label, description: option.help }))}
+        />
       </RuleRow>
       {patch.isError && (
         <p role="alert" className="m-0 px-5 pb-3 text-xs text-warn">

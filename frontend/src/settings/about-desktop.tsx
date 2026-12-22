@@ -1,8 +1,7 @@
-import type { DesktopUpdateState } from '@ops-console/shared';
+import { type DesktopUpdateState, RELEASE_REPO } from '@ops-console/shared';
 import { useState } from 'react';
 import { Section } from '../app/page';
 import { Button } from '../components/ui/button';
-import { Toggle } from '../components/ui/toggle';
 import { desktopBridge } from '../lib/desktop';
 import { useDesktopCli, useDesktopFrontend, useDesktopUpdates } from '../lib/desktop-state';
 import { Row } from './about-updates';
@@ -48,124 +47,136 @@ export function AboutDesktop() {
   const active = frontend.state?.active;
   const saved = frontend.state?.saved;
   return (
-    <Section title="Desktop app" sub="This app's own version, the ops-console command, and the frontend it shows.">
-      <div className="divide-y divide-line rounded-lg border border-line bg-card">
-        {updates && (
-          <Row title={`Version ${updates.version} (${updates.channel})`} text={updateText(updates)}>
-            {updates.status === 'downloaded' ? (
-              <Button variant="primary" className="px-3 py-1.25 text-xs" onClick={() => bridge.updates?.install()}>
-                Restart
-              </Button>
-            ) : updates.status === 'available' ? (
-              <Button className="px-3 py-1.25 text-xs" onClick={() => void bridge.updates?.download()}>
-                Download
-              </Button>
-            ) : updates.status !== 'disabled' ? (
+    // The app's Check for Updates… menu item opens Settings › About here and runs the check.
+    <div id="desktop-app" className="scroll-mt-6">
+      <Section title="Desktop app" sub="This app's own version, the ops-console command, and the frontend it shows.">
+        <div className="divide-y divide-line rounded-lg border border-line bg-card">
+          {updates && (
+            <Row title={`Version ${updates.version} (${updates.channel})`} text={updateText(updates)}>
+              {updates.status === 'downloaded' ? (
+                <Button variant="primary" className="px-3 py-1.25 text-xs" onClick={() => bridge.updates?.install()}>
+                  Restart
+                </Button>
+              ) : updates.status === 'available' ? (
+                <Button className="px-3 py-1.25 text-xs" onClick={() => void bridge.updates?.download()}>
+                  Download
+                </Button>
+              ) : updates.status === 'disabled' ? (
+                <a
+                  href={`https://github.com/${RELEASE_REPO}/releases`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="rounded-md border border-divider bg-card px-3 py-1.25 text-xs text-text no-underline hover:bg-neutral-200"
+                >
+                  Releases
+                </a>
+              ) : (
+                <Button
+                  className="px-3 py-1.25 text-xs"
+                  disabled={updates.status === 'checking' || updates.status === 'downloading'}
+                  onClick={() => void bridge.updates?.check()}
+                >
+                  {updates.status === 'checking'
+                    ? 'Checking…'
+                    : updates.status === 'downloading'
+                      ? 'Downloading…'
+                      : 'Check for Updates'}
+                </Button>
+              )}
+            </Row>
+          )}
+          {bridge.cli && cliState && (
+            <Row
+              title="ops-console command"
+              text={
+                <>
+                  {cliState.command === null
+                    ? 'Install the console to use the ops-console command.'
+                    : cliState.shadowed_by
+                      ? `Another ops-console at ${cliState.shadowed_by} runs first in a new terminal; Ops Console leaves it in place.`
+                      : cliState.on_path
+                        ? 'Run the console from any terminal as ops-console.'
+                        : cliState.link
+                          ? `Installed at ${cliState.link}, which is not on your PATH yet.`
+                          : 'Run the console from any terminal as ops-console.'}
+                  {cliState.path_setup?.added && (
+                    <span className="block">Added to {cliState.path_setup.file}. Open a new terminal to use it.</span>
+                  )}
+                  {(cliState.problem ?? cli.error) && (
+                    <span role="alert" className="block text-warn">
+                      {cliState.problem ?? cli.error}
+                    </span>
+                  )}
+                </>
+              }
+            >
+              <div className="flex gap-1.5">
+                {cliState.path_setup && !cliState.path_setup.added && (
+                  <Button className="px-3 py-1.25 text-xs" onClick={() => void cli.run(bridge.cli?.addToPath)}>
+                    Add to PATH
+                  </Button>
+                )}
+                {cliState.command !== null &&
+                  (cliState.link ? (
+                    <Button className="px-3 py-1.25 text-xs" onClick={() => void cli.run(bridge.cli?.remove)}>
+                      Remove
+                    </Button>
+                  ) : (
+                    <Button
+                      className="px-3 py-1.25 text-xs"
+                      disabled={cliState.shadowed_by !== null}
+                      onClick={() => void cli.run(bridge.cli?.install)}
+                    >
+                      Install
+                    </Button>
+                  ))}
+              </div>
+            </Row>
+          )}
+          {bridge.frontend && frontend.state && (
+            <Row
+              title="Frontend"
+              text={
+                active?.kind === 'server'
+                  ? `A Custom frontend from the development server at ${active.url}.`
+                  : active?.kind === 'folder'
+                    ? `A Custom frontend from the build folder ${active.path}.`
+                    : saved
+                      ? `The daemon's own UI: the saved Custom frontend (${saved.kind === 'server' ? saved.url : saved.path}) is unavailable.`
+                      : "The daemon's own UI. A Custom frontend runs with your permissions: use only code you trust."
+              }
+            >
+              <div className="flex gap-1.5">
+                <Button className="px-3 py-1.25 text-xs" onClick={() => bridge.frontend?.choose()}>
+                  Use Custom Frontend…
+                </Button>
+                {saved && (
+                  <Button className="px-3 py-1.25 text-xs" onClick={() => bridge.frontend?.restoreBundled()}>
+                    Restore Bundled Frontend
+                  </Button>
+                )}
+              </div>
+            </Row>
+          )}
+          {bridge.restartDaemon && (
+            <Row
+              title="Daemon"
+              text="Stops and starts the daemon through the installed command. Runs going carry on after it."
+            >
               <Button
                 className="px-3 py-1.25 text-xs"
-                disabled={updates.status === 'checking' || updates.status === 'downloading'}
-                onClick={() => void bridge.updates?.check()}
+                disabled={restarting}
+                onClick={() => {
+                  setRestarting(true);
+                  void bridge.restartDaemon?.().finally(() => setRestarting(false));
+                }}
               >
-                {updates.status === 'checking'
-                  ? 'Checking…'
-                  : updates.status === 'downloading'
-                    ? 'Downloading…'
-                    : 'Check for Updates'}
+                {restarting ? 'Restarting…' : 'Restart the Daemon'}
               </Button>
-            ) : null}
-          </Row>
-        )}
-        {bridge.cli && cliState && (
-          <Row
-            title="ops-console command"
-            text={
-              <>
-                {cliState.command === null
-                  ? 'Install the console to use the ops-console command.'
-                  : cliState.shadowed_by
-                    ? `Another ops-console at ${cliState.shadowed_by} runs first in a new terminal; Ops Console leaves it in place.`
-                    : cliState.on_path
-                      ? 'Run the console from any terminal as ops-console.'
-                      : cliState.link
-                        ? `Installed at ${cliState.link}, which is not on your PATH yet.`
-                        : 'Run the console from any terminal as ops-console.'}
-                {cliState.path_setup?.added && (
-                  <span className="block">Added to {cliState.path_setup.file}. Open a new terminal to use it.</span>
-                )}
-                {(cliState.problem ?? cli.error) && (
-                  <span role="alert" className="block text-warn">
-                    {cliState.problem ?? cli.error}
-                  </span>
-                )}
-              </>
-            }
-          >
-            <div className="flex gap-1.5">
-              {cliState.path_setup && !cliState.path_setup.added && (
-                <Button className="px-3 py-1.25 text-xs" onClick={() => void cli.run(bridge.cli?.addToPath)}>
-                  Add to PATH
-                </Button>
-              )}
-              {cliState.command !== null &&
-                (cliState.link ? (
-                  <Button className="px-3 py-1.25 text-xs" onClick={() => void cli.run(bridge.cli?.remove)}>
-                    Remove
-                  </Button>
-                ) : (
-                  <Button
-                    className="px-3 py-1.25 text-xs"
-                    disabled={cliState.shadowed_by !== null}
-                    onClick={() => void cli.run(bridge.cli?.install)}
-                  >
-                    Install
-                  </Button>
-                ))}
-            </div>
-          </Row>
-        )}
-        {bridge.frontend && frontend.state && (
-          <Row
-            title="Frontend"
-            text={
-              active?.kind === 'server'
-                ? `A Custom frontend from the development server at ${active.url}.`
-                : active?.kind === 'folder'
-                  ? `A Custom frontend from the build folder ${active.path}.`
-                  : saved
-                    ? `The daemon's own UI: the saved Custom frontend (${saved.kind === 'server' ? saved.url : saved.path}) is unavailable.`
-                    : "The daemon's own UI. A Custom frontend runs with your permissions: use only code you trust."
-            }
-          >
-            <div className="flex gap-1.5">
-              <Button className="px-3 py-1.25 text-xs" onClick={() => bridge.frontend?.choose()}>
-                Use Custom Frontend…
-              </Button>
-              {saved && (
-                <Button className="px-3 py-1.25 text-xs" onClick={() => bridge.frontend?.restoreBundled()}>
-                  Restore Bundled Frontend
-                </Button>
-              )}
-            </div>
-          </Row>
-        )}
-        {bridge.restartDaemon && (
-          <Row
-            title="Daemon"
-            text="Stops and starts the daemon through the installed command. Runs going carry on after it."
-          >
-            <Button
-              className="px-3 py-1.25 text-xs"
-              disabled={restarting}
-              onClick={() => {
-                setRestarting(true);
-                void bridge.restartDaemon?.().finally(() => setRestarting(false));
-              }}
-            >
-              {restarting ? 'Restarting…' : 'Restart the Daemon'}
-            </Button>
-          </Row>
-        )}
-      </div>
-    </Section>
+            </Row>
+          )}
+        </div>
+      </Section>
+    </div>
   );
 }

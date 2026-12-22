@@ -1,6 +1,6 @@
-import { type CSSProperties, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { consoleRect, consoleWindow } from '../../app/ui-store';
+import { type KeyboardEvent, useEffect, useState } from 'react';
 import { item, menu } from './item';
+import { usePopover } from './popover';
 
 /** `group`: options in a row with the same group draw under its name, as the model picker's agents. */
 export type DropdownOption<T extends string> = {
@@ -54,6 +54,7 @@ export function Dropdown<T extends string>({
   disabled = false,
   compact = false,
   create,
+  placeholder,
 }: {
   label: string;
   /** The text a chip shows before its value; empty for none. */
@@ -82,14 +83,12 @@ export function Dropdown<T extends string>({
    * `describe` is the row's second line.
    */
   create?: { label: (name: string) => string; describe?: string; onCreate: (name: string) => void };
+  /** Shown, dimmed, while the value is empty. */
+  placeholder?: string;
 }) {
-  const [place, setPlace] = useState<CSSProperties | null>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const list = useRef<HTMLDivElement>(null);
-  // The list renders hidden first, so its height is known before it picks a side.
-  const [measured, setMeasured] = useState(false);
+  const popover = usePopover({ opens, align, matchWidth: variant === 'field' });
+  const { trigger, panel: list, open } = popover;
   const [query, setQuery] = useState('');
-  const open = place !== null;
   const current = options.find((option) => option.value === value);
   const chip = variant === 'chip';
   const needle = query.trim().toLowerCase();
@@ -110,77 +109,14 @@ export function Dropdown<T extends string>({
   const offerCreate =
     create !== undefined && searchable && typed !== '' && !options.some((option) => option.label === typed);
 
-  useEffect(() => {
-    if (!open) return;
-    const close = () => setPlace(null);
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      close();
-      trigger.current?.focus();
-    };
-    // A scroll anywhere but inside the list would leave it floating away from its button. One that leaves the button
-    // where it was does not, such as the late event of a scroll that brought the button into view before the click.
-    const opened = trigger.current?.getBoundingClientRect();
-    const scroll = (event: Event) => {
-      if (event.target instanceof Element && event.target.closest('[role=listbox]')) return;
-      const now = trigger.current?.getBoundingClientRect();
-      if (!opened || !now || Math.abs(now.top - opened.top) > 0.5 || Math.abs(now.left - opened.left) > 0.5) close();
-    };
-    window.addEventListener('keydown', onKey);
-    window.addEventListener('scroll', scroll, true);
-    window.addEventListener('resize', close);
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      window.removeEventListener('scroll', scroll, true);
-      window.removeEventListener('resize', close);
-    };
-  }, [open]);
-
-  // `opens` is the preferred side. A list taller than the room there opens on the other side when that has more
-  // room, and scrolls inside whatever room it gets.
-  useLayoutEffect(() => {
-    if (!open || measured) return;
-    const read = trigger.current?.getBoundingClientRect();
-    const height = list.current?.scrollHeight;
-    if (!read || height === undefined) return;
-    const box = consoleRect(read);
-    const view = consoleWindow();
-    const margin = 8;
-    const below = view.height - box.bottom - 4 - margin;
-    const above = box.top - 6 - margin;
-    const preferred = opens === 'up' ? above : below;
-    const other = opens === 'up' ? below : above;
-    const side = height <= preferred || preferred >= other ? opens : opens === 'up' ? 'down' : 'up';
-    const room = side === 'up' ? above : below;
-    setPlace((now) => {
-      if (now === null) return now;
-      const { top: _top, bottom: _bottom, ...rest } = now;
-      // A list that would run past the window's edge lines up with the button's other edge.
-      const width = list.current?.offsetWidth ?? 0;
-      const sideways =
-        rest.left !== undefined && box.left + width > view.width - margin
-          ? { left: undefined, right: Math.max(margin, view.width - box.right) }
-          : rest.right !== undefined && box.right - width < margin
-            ? { right: undefined, left: Math.max(margin, box.left) }
-            : {};
-      return {
-        ...rest,
-        ...sideways,
-        ...(side === 'up' ? { bottom: view.height - box.top + 6 } : { top: box.bottom + 4 }),
-        maxHeight: Math.min(320, room),
-      };
-    });
-    setMeasured(true);
-  }, [open, measured, opens]);
-
   // The list takes the keyboard when it opens: the current option is focused, and the arrow keys move between options.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs once the list is measured and shown
   useEffect(() => {
-    if (!open || !measured || searchable) return;
+    if (!popover.ready || searchable) return;
     const options = list.current?.querySelectorAll<HTMLElement>('[role=option]:not(:disabled)');
     const at = options && [...options].find((option) => option.getAttribute('aria-selected') === 'true');
     (at ?? options?.[0])?.focus({ preventScroll: true });
-  }, [open, measured]);
+  }, [popover.ready]);
 
   const onListKey = (event: KeyboardEvent<HTMLDivElement>) => {
     const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End'];
@@ -201,17 +137,9 @@ export function Dropdown<T extends string>({
   };
 
   const toggle = () => {
-    const read = trigger.current?.getBoundingClientRect();
-    if (open || !read) return setPlace(null);
-    const box = consoleRect(read);
-    const view = consoleWindow();
-    setMeasured(false);
+    if (open) return popover.close();
     setQuery('');
-    setPlace({
-      ...(opens === 'up' ? { bottom: view.height - box.top + 6 } : { top: box.bottom + 4 }),
-      ...(align === 'left' ? { left: box.left } : { right: view.width - box.right }),
-      minWidth: variant === 'field' ? box.width : undefined,
-    });
+    popover.show();
   };
 
   const drawOption = (option: DropdownOption<T>) => {
@@ -226,7 +154,7 @@ export function Dropdown<T extends string>({
         disabled={option.disabled}
         title={option.disabled ? option.description : undefined}
         onClick={() => {
-          setPlace(null);
+          popover.close();
           trigger.current?.focus();
           if (!selected) onChange(option.value);
         }}
@@ -255,7 +183,7 @@ export function Dropdown<T extends string>({
           aria-hidden
           tabIndex={-1}
           className="fixed inset-0 z-50 cursor-default"
-          onClick={() => setPlace(null)}
+          onClick={popover.close}
         />
       )}
       <button
@@ -284,8 +212,10 @@ export function Dropdown<T extends string>({
         }
       >
         {chip && caption && <span className="flex-none text-neutral-700">{caption}</span>}
-        <span className={chip ? 'min-w-0 truncate font-semibold' : 'min-w-0 flex-1 truncate'}>
-          {current?.label ?? value}
+        <span
+          className={`${chip ? 'min-w-0 truncate font-semibold' : 'min-w-0 flex-1 truncate'} ${value === '' && placeholder ? 'text-neutral-600' : ''}`}
+        >
+          {current?.label ?? (value === '' && placeholder ? placeholder : value)}
         </span>
         <svg
           width="10"
@@ -297,13 +227,13 @@ export function Dropdown<T extends string>({
           <path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
         </svg>
       </button>
-      {place && (
+      {open && (
         <div
           role="listbox"
           aria-label={label}
           ref={list}
           onKeyDown={onListKey}
-          style={{ ...place, visibility: measured ? undefined : 'hidden' }}
+          style={popover.style}
           className={`fixed z-51 max-h-80 max-w-[calc(100vw-16px)] overflow-auto ${menu} ${listClassName}`}
         >
           {heading && (
@@ -329,7 +259,7 @@ export function Dropdown<T extends string>({
               role="option"
               aria-selected={false}
               onClick={() => {
-                setPlace(null);
+                popover.close();
                 trigger.current?.focus();
                 create.onCreate(typed);
               }}

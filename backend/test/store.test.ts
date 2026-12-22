@@ -778,3 +778,53 @@ describe('migration that links a subagent to the call that started it', () => {
     db.close();
   });
 });
+
+describe('migration that moves Repo overrides into one table', () => {
+  it("keeps each Repo's text generation fields, Worktree cleanup and Submodules as overrides, and drops the old stores", async () => {
+    const before = await tempDir('migrations-');
+    await cp(MIGRATIONS_DIR, before, { recursive: true });
+    const journalFile = path.join(before, 'meta', '_journal.json');
+    const journal = JSON.parse(await readFile(journalFile, 'utf8')) as { entries: { tag: string }[] };
+    journal.entries.length = journal.entries.findIndex((entry) => entry.tag === '0096_repo_setting_overrides');
+    await writeFile(journalFile, JSON.stringify(journal));
+    const db = openSqlite(await tempDir());
+    applyMigrations(db, before, () => {});
+    const repo = (id: string, cleanup: string | null, submodules: string | null) =>
+      insert(db, 'repos', {
+        id,
+        name: id,
+        path: `/work/${id}`,
+        host: 'local',
+        default_branch: 'main',
+        worktree_cleanup: cleanup,
+        worktree_submodules: submodules,
+      });
+    repo('shop', '{"mode":"off"}', null);
+    repo('api', null, 'none');
+    insert(db, 'repo_text_generation', {
+      repo_id: 'api',
+      generator_id: 'default',
+      source_control_generator_id: null,
+      style: 'custom',
+      custom_instructions: 'Say "why".',
+      title_instructions: null,
+    });
+
+    applyMigrations(db, MIGRATIONS_DIR, () => {});
+
+    expect(
+      db.prepare('SELECT repo_id, setting_id, value FROM repo_setting_overrides ORDER BY repo_id, setting_id').all(),
+    ).toEqual([
+      { repo_id: 'api', setting_id: 'text_generation.custom_instructions', value: '"Say \\"why\\"."' },
+      { repo_id: 'api', setting_id: 'text_generation.generator_id', value: '"default"' },
+      { repo_id: 'api', setting_id: 'text_generation.style', value: '"custom"' },
+      { repo_id: 'api', setting_id: 'worktree_submodules', value: '"none"' },
+      { repo_id: 'shop', setting_id: 'worktree_cleanup', value: '{"mode":"off"}' },
+    ]);
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'repo_text_generation'").all()).toEqual([]);
+    const columns = (db.pragma('table_info(repos)') as { name: string }[]).map((column) => column.name);
+    expect(columns).not.toContain('worktree_cleanup');
+    expect(columns).not.toContain('worktree_submodules');
+    db.close();
+  });
+});

@@ -10,6 +10,8 @@ import {
 } from '../agent-runs/alerts';
 import { Section } from '../app/page';
 import { Button } from '../components/ui/button';
+import { Dropdown } from '../components/ui/dropdown';
+import { Slider } from '../components/ui/slider';
 import { Toggle } from '../components/ui/toggle';
 import { DEFAULT_VOLUME, playChime, unlockChime, VOLUME_KEY, volumeSchema } from '../lib/chime';
 import { useStartAtLogin } from '../lib/queries';
@@ -20,18 +22,13 @@ import {
   NOTIFICATION_MODE_LABELS,
   NOTIFICATION_MODES,
   type NotificationMode,
-  notificationModeSchema,
   SCREEN_READER_LABELS,
   SCREEN_READER_LEVELS,
-  screenReaderLevelSchema,
   useInAppNotifications,
   useNotificationMode,
   useScreenReaderLevel,
   useScreenReaderWindowTitle,
 } from './settings';
-
-const FIELD =
-  'rounded-md border border-divider bg-card px-2 py-1 text-xs text-text outline-none focus:border-accent-400 disabled:opacity-50';
 
 type DaemonOs = StartAtLogin['os'];
 
@@ -123,10 +120,7 @@ export function NotificationsSection() {
   const [refusal, setRefusal] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const sound = hasNotificationSound(mode);
-  const choose = async (raw: string) => {
-    const value = notificationModeSchema.safeParse(raw);
-    if (!value.success) return;
-    const next: NotificationMode = value.data;
+  const choose = async (next: NotificationMode) => {
     setRefusal(null);
     if (hasNotificationSound(next)) unlockChime();
     if (hasDesktopNotifications(next)) {
@@ -152,19 +146,15 @@ export function NotificationsSection() {
               'System alerts when a Session finishes, fails, or needs input or approval. Applies to this browser while the console is open.'
             }
           >
-            <select
-              aria-label="Session notifications"
+            <Dropdown
+              label="Session notifications"
+              compact
+              className="w-56"
               value={mode}
               disabled={asking}
-              onChange={(event) => void choose(event.target.value)}
-              className={`${FIELD} w-56`}
-            >
-              {NOTIFICATION_MODES.map((one) => (
-                <option key={one} value={one}>
-                  {NOTIFICATION_MODE_LABELS[one]}
-                </option>
-              ))}
-            </select>
+              onChange={(next) => void choose(next)}
+              options={NOTIFICATION_MODES.map((one) => ({ value: one, label: NOTIFICATION_MODE_LABELS[one] }))}
+            />
           </Row>
           <Row
             title="In-app notifications"
@@ -179,19 +169,15 @@ export function NotificationsSection() {
             <Button className="px-3 py-1.25 text-xs" title="Hear the sound" onClick={hear}>
               Play
             </Button>
-            <input
-              type="range"
-              min={0}
-              max={100}
+            <Slider
+              label="Volume"
+              className="w-44"
               step={5}
               value={volume}
               disabled={!sound}
-              aria-label="Volume"
               title={sound ? `${volume}%` : 'Choose a mode with sound to set the volume'}
-              onChange={(event) => setVolume(Number(event.target.value))}
-              onPointerUp={hear}
-              onKeyUp={hear}
-              className="w-44 accent-accent disabled:cursor-default disabled:opacity-40"
+              onChange={setVolume}
+              onRelease={hear}
             />
             <span className={`w-10 text-right font-mono text-xs ${sound ? '' : 'opacity-40'}`}>{volume}%</span>
           </Row>
@@ -250,21 +236,14 @@ export function ScreenReaderSection() {
             title="Screen reader announcements"
             text="What a screen reader hears from the open Session: a turn starting, needing you, and ending. Status and messages adds what the agent writes before its last message. Everything adds each step."
           >
-            <select
-              aria-label="Screen reader announcements"
+            <Dropdown
+              label="Screen reader announcements"
+              compact
+              className="w-48"
               value={level}
-              onChange={(event) => {
-                const next = screenReaderLevelSchema.safeParse(event.target.value);
-                if (next.success) setLevel(next.data);
-              }}
-              className={`${FIELD} w-48`}
-            >
-              {SCREEN_READER_LEVELS.map((one) => (
-                <option key={one} value={one}>
-                  {SCREEN_READER_LABELS[one]}
-                </option>
-              ))}
-            </select>
+              onChange={setLevel}
+              options={SCREEN_READER_LEVELS.map((one) => ({ value: one, label: SCREEN_READER_LABELS[one] }))}
+            />
           </Row>
           <Row
             title="Screen reader window title"

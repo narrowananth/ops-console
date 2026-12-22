@@ -576,11 +576,11 @@ export class AgentRuntime implements OnModuleDestroy {
     cut: { id: string; runStartedAt: string | null }[],
     planned: boolean,
   ): Promise<void> {
-    if (!this.continuation.enabled()) return;
     for (const { id, runStartedAt } of cut) {
       const session = this.store.db.select().from(sessions).where(eq(sessions.id, id)).get();
       if (
         !session ||
+        !this.continuation.enabled(session.repoId) ||
         session.runOutcome !== RunOutcome.Interrupted ||
         session.runStartedAt !== runStartedAt ||
         this.runs.get(id) ||

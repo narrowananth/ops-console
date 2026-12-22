@@ -2,6 +2,7 @@ import { GitHost, type PrFile, type PullRequestDetail } from '@ops-console/share
 import { memo, useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { MenuButton, MenuItem } from '../browser/menu-button';
+import { Checkbox } from '../components/ui/checkbox';
 import { DiffLines, DiffStat, FullFileDiff, type LineComments, SplitDiff } from '../components/ui/diff';
 import { item } from '../components/ui/item';
 import { usePostComment, usePrFile } from '../lib/queries';
@@ -310,12 +311,7 @@ function ChangedFile({
           title="Tick when you have read this file. It folds, and stays ticked in this browser until its change changes."
           className={`flex flex-none cursor-pointer items-center gap-1.5 rounded-md border px-2 py-0.5 font-body text-xs ${viewed ? 'border-ok/40 bg-ok/10 text-ok' : 'border-divider bg-card text-neutral-700 hover:text-text'}`}
         >
-          <input
-            type="checkbox"
-            checked={viewed}
-            onChange={(event) => mark(event.target.checked)}
-            className="m-0 size-3.5 cursor-pointer accent-[var(--color-ok)]"
-          />
+          <Checkbox tone="ok" checked={viewed} onChange={mark} />
           Viewed
         </label>
         <FileMenu

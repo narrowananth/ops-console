@@ -12,11 +12,14 @@ import { type ReactNode, useState } from 'react';
 import { z } from 'zod';
 import { Section } from '../app/page';
 import { Button } from '../components/ui/button';
+import { Dropdown } from '../components/ui/dropdown';
 import { Empty } from '../components/ui/empty';
+import { TimePicker } from '../components/ui/time-picker';
 import { Toggle } from '../components/ui/toggle';
 import { useStored } from '../lib/remember';
 import { useSessionGroups, useSetSessionGroupsEnabled } from '../lib/session-groups-queries';
 import { usePatchSessionLifecycle, useSessionLifecycleSetting } from '../lib/session-lifecycle-queries';
+import { SNOOZE_UNITS } from '../workspace/session-lifecycle';
 import { WORKING_SECTION_KEY } from '../workspace/sessions-pane';
 
 const FIELD =
@@ -220,15 +223,17 @@ function SnoozeSection({ presets, save }: { presets: SnoozePreset[]; save: (pres
         {presets.length === 0 && <li className="px-5 py-3 text-xs text-neutral-700">No presets.</li>}
       </ul>
       <div className="flex flex-wrap items-center gap-2 border-t border-line px-5 py-3">
-        <select
-          aria-label="Preset kind"
+        <Dropdown
+          label="Preset kind"
+          compact
+          className="w-32"
           value={kind}
-          onChange={(event) => setKind(event.target.value as 'after' | 'at')}
-          className={FIELD}
-        >
-          <option value="after">In</option>
-          <option value="at">On a day at</option>
-        </select>
+          onChange={setKind}
+          options={[
+            { value: 'after', label: 'In' },
+            { value: 'at', label: 'On a day at' },
+          ]}
+        />
         {kind === 'after' ? (
           <>
             <input
@@ -239,38 +244,26 @@ function SnoozeSection({ presets, save }: { presets: SnoozePreset[]; save: (pres
               onChange={(event) => setAmount(event.target.value)}
               className={`${FIELD} w-16`}
             />
-            <select
-              aria-label="Preset unit"
+            <Dropdown
+              label="Preset unit"
+              compact
+              className="w-28"
               value={unit}
-              onChange={(event) => setUnit(event.target.value as 'minutes' | 'hours' | 'days')}
-              className={FIELD}
-            >
-              <option value="minutes">minutes</option>
-              <option value="hours">hours</option>
-              <option value="days">days</option>
-            </select>
+              onChange={setUnit}
+              options={SNOOZE_UNITS}
+            />
           </>
         ) : (
           <>
-            <select
-              aria-label="Preset day"
+            <Dropdown
+              label="Preset day"
+              compact
+              className="w-32"
               value={day}
-              onChange={(event) => setDay(event.target.value as (typeof DAYS)[number])}
-              className={FIELD}
-            >
-              {DAYS.map((one) => (
-                <option key={one} value={one}>
-                  {one.charAt(0).toUpperCase() + one.slice(1)}
-                </option>
-              ))}
-            </select>
-            <input
-              type="time"
-              aria-label="Preset time"
-              value={time}
-              onChange={(event) => setTime(event.target.value)}
-              className={FIELD}
+              onChange={setDay}
+              options={DAYS.map((one) => ({ value: one, label: one.charAt(0).toUpperCase() + one.slice(1) }))}
             />
+            <TimePicker label="Preset time" className="w-24" value={time} onChange={setTime} />
           </>
         )}
         <Button
