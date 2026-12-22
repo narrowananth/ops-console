@@ -75,6 +75,7 @@ export function PageStage({
   const [framePage, setFramePage] = useState<Size | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [agentPointer, setAgentPointer] = useState<AgentPointer | null>(null);
+  const [selectMenu, setSelectMenu] = useState<OpenSelect | null>(null);
   const fill = isFill(tab.viewport);
   const choose = useChooseFiles();
   const picker = useRef<HTMLInputElement>(null);
@@ -113,6 +114,12 @@ export function PageStage({
         void Promise.resolve()
           .then(() => navigator.clipboard.writeText(message.text))
           .catch(() => setNotice('The browser did not allow copying to the clipboard.'));
+      } else if (message.type === 'select_menu') {
+        const place = toStage(message.box);
+        if (place) setSelectMenu({ ...message, place });
+        else send({ type: 'select_choose', id: message.id, index: -1 });
+      } else if (message.type === 'select_closed') {
+        setSelectMenu((open) => (open?.id === message.id ? null : open));
       } else if (message.type === 'agent_cursor') {
         const target = canvas.current;
         const holder = stage.current;
@@ -221,6 +228,24 @@ export function PageStage({
       : null);
   const pageRef = useRef(page);
   pageRef.current = page;
+
+  /** A box on the page, in its CSS pixels, as a box on the stage. */
+  const toStage = (box: { x: number; y: number; width: number; height: number }) => {
+    const target = canvas.current;
+    const holder = stage.current;
+    const size = pageRef.current;
+    if (!target || !holder || !size || size.width <= 0 || size.height <= 0) return null;
+    const drawnBox = target.getBoundingClientRect();
+    const stageBox = holder.getBoundingClientRect();
+    const kx = drawnBox.width / size.width;
+    const ky = drawnBox.height / size.height;
+    return {
+      left: drawnBox.left - stageBox.left + box.x * kx,
+      top: drawnBox.top - stageBox.top + box.y * ky,
+      width: box.width * kx,
+      height: box.height * ky,
+    };
+  };
 
   const pickAt = (action: 'hover' | 'click', event: Pointer) => {
     const target = canvas.current;
@@ -506,6 +531,18 @@ export function PageStage({
           </span>
         )}
       </div>
+      {selectMenu && (
+        <SelectMenu
+          key={selectMenu.id}
+          menu={selectMenu}
+          stageHeight={box.height}
+          onChoose={(index) => {
+            send({ type: 'select_choose', id: selectMenu.id, index });
+            setSelectMenu(null);
+            keys.current?.focus({ preventScroll: true });
+          }}
+        />
+      )}
       {tab.dialog && (
         <DialogPrompt key={`${tab.dialog.kind}:${tab.dialog.message}`} dialog={tab.dialog} onAnswer={onDialog} />
       )}
@@ -603,6 +640,102 @@ function AgentCursor({ pointer }: { pointer: AgentPointer }) {
         Agent · {pointer.action}
       </span>
     </div>
+  );
+}
+
+type SelectMessage = Extract<BrowserServerMessage, { type: 'select_menu' }>;
+type OpenSelect = SelectMessage & { place: { left: number; top: number; width: number; height: number } };
+
+/**
+ * A page's `<select>` menu, which headless Chrome does not draw: the options under the select, its group names as
+ * headings. The arrows, Home and End move, Enter or a click chooses, and Escape or a click outside closes it unchanged.
+ */
+function SelectMenu({
+  menu,
+  stageHeight,
+  onChoose,
+}: {
+  menu: OpenSelect;
+  stageHeight: number;
+  onChoose: (index: number) => void;
+}) {
+  const [cursor, setCursor] = useState(menu.selected);
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    list.current?.focus({ preventScroll: true });
+    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, []);
+  const usable = menu.options.flatMap((option, index) => (option.disabled ? [] : [index]));
+  const step = (to: number | undefined) => {
+    if (to === undefined) return;
+    setCursor(to);
+    list.current?.querySelector(`[data-index="${to}"]`)?.scrollIntoView({ block: 'nearest' });
+  };
+  const below = stageHeight - (menu.place.top + menu.place.height);
+  const up = below < 160 && menu.place.top > below;
+  let group: string | null = null;
+  return (
+    <>
+      <button
+        type="button"
+        aria-hidden
+        tabIndex={-1}
+        className="absolute inset-0 z-30 cursor-default border-0 bg-transparent"
+        onClick={() => onChoose(-1)}
+      />
+      <div
+        ref={list}
+        role="listbox"
+        aria-label="Options"
+        tabIndex={-1}
+        aria-activedescendant={cursor >= 0 ? `${menu.id}-${cursor}` : undefined}
+        onKeyDown={(event) => {
+          const at = usable.indexOf(cursor);
+          if (event.key === 'ArrowDown') step(usable[Math.min(usable.length - 1, at + 1)]);
+          else if (event.key === 'ArrowUp') step(usable[Math.max(0, at - 1)]);
+          else if (event.key === 'Home') step(usable[0]);
+          else if (event.key === 'End') step(usable[usable.length - 1]);
+          else if (event.key === 'Enter' || event.key === ' ') onChoose(cursor);
+          else if (event.key === 'Escape' || event.key === 'Tab') onChoose(-1);
+          else return;
+          event.preventDefault();
+          event.stopPropagation();
+        }}
+        style={{
+          left: menu.place.left,
+          minWidth: Math.max(120, menu.place.width),
+          maxHeight: Math.max(120, up ? menu.place.top - 8 : below - 8),
+          ...(up ? { bottom: stageHeight - menu.place.top + 2 } : { top: menu.place.top + menu.place.height + 2 }),
+        }}
+        className="absolute z-40 overflow-auto rounded-lg border border-line bg-popover py-1 text-[13px] shadow-lg outline-none"
+      >
+        {menu.options.map((option, index) => {
+          const heading = option.group !== null && option.group !== group ? option.group : null;
+          group = option.group;
+          return (
+            // A menu's options are fixed while it is open; the index is the option's place, which the page answers by.
+            // biome-ignore lint/suspicious/noArrayIndexKey: see above
+            <div key={index}>
+              {heading && <div className="px-2.5 pt-1.5 pb-0.5 text-xs font-semibold text-neutral-600">{heading}</div>}
+              {/* biome-ignore lint/a11y/useKeyWithClickEvents: the list takes the keys, as a select's does */}
+              <div
+                id={`${menu.id}-${index}`}
+                data-index={index}
+                role="option"
+                tabIndex={-1}
+                aria-selected={index === cursor}
+                aria-disabled={option.disabled}
+                onMouseEnter={() => !option.disabled && setCursor(index)}
+                onClick={() => !option.disabled && onChoose(index)}
+                className={`cursor-pointer px-2.5 py-1 whitespace-nowrap ${option.group !== null ? 'pl-5' : ''} ${option.disabled ? 'cursor-default text-neutral-500' : ''} ${index === cursor ? 'bg-neutral-200' : ''} ${index === menu.selected ? 'font-semibold' : ''}`}
+              >
+                {option.label || '\u00a0'}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </>
   );
 }
 
