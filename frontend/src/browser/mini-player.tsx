@@ -76,6 +76,7 @@ function PageFrames({ tab, onTab }: { tab: Tab; onTab: (tab: Tab) => void }) {
   return (
     <canvas
       ref={canvas}
+      role="img"
       aria-label={`${tab.title || 'Page'} (picture)`}
       className="min-h-0 w-full flex-1 bg-neutral-300 object-contain"
     />

@@ -105,14 +105,12 @@ const visited = new Map<string, string>();
 export function useRecordVisits(tabs: Tab[], profile: string | undefined): void {
   const shown = tabs
     .filter((tab) => !isBlank(tab) && !tab.loading && tab.error === null && /^https?:/.test(tab.url))
-    .map((tab) => `${tab.url}\n${tab.title}\n${tab.favicon ?? ''}`)
-    .join('\n\n');
+    .map((tab) => ({ url: tab.url, title: tab.title, favicon: tab.favicon ?? '' }));
+  // A string, so the effect runs only when a page changes, not on every new tabs array.
+  const shownKey = shown.length === 0 ? '' : JSON.stringify(shown);
   useEffect(() => {
-    if (profile === undefined || profile === INCOGNITO_PROFILE || shown === '') return;
-    const pages = shown.split('\n\n').map((page) => {
-      const [url = '', title = '', favicon = ''] = page.split('\n');
-      return { url, title, favicon };
-    });
+    if (profile === undefined || profile === INCOGNITO_PROFILE || shownKey === '') return;
+    const pages = JSON.parse(shownKey) as { url: string; title: string; favicon: string }[];
     for (const { url, title, favicon } of pages) {
       const last = visited.get(url);
       if (last === undefined) recordVisit(url, title);
@@ -123,7 +121,7 @@ export function useRecordVisits(tabs: Tab[], profile: string | undefined): void 
     // A page left and come back to later counts again.
     const now = new Set(pages.map((page) => page.url));
     for (const url of [...visited.keys()]) if (!now.has(url)) visited.delete(url);
-  }, [shown, profile]);
+  }, [shownKey, profile]);
 }
 
 /**

@@ -37,7 +37,8 @@ export function ProfileMenu({ sessionId, profile }: { sessionId: string; profile
   const current = profileName(profile, list);
   const named = profile !== SESSION_PROFILE && profile !== INCOGNITO_PROFILE;
   const clearing = named ? clearProfile : clearSession;
-  const ask = (choice: string) => setAsked({ kind: 'choose', profile: choice, name: profileName(choice, list) });
+  // A profile made a moment ago is not in the list yet, so its name comes with it.
+  const ask = (choice: string, name = profileName(choice, list)) => setAsked({ kind: 'choose', profile: choice, name });
   const done = () => {
     choose.reset();
     clearing.reset();
@@ -98,7 +99,7 @@ export function ProfileMenu({ sessionId, profile }: { sessionId: string; profile
                       setName('');
                       setNaming(false);
                       close();
-                      ask(made.id);
+                      ask(made.id, made.name);
                     },
                   });
                 }}
