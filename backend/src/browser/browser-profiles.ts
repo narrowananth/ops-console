@@ -22,6 +22,10 @@ import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 import { type ImportedCookie, readJar } from './cookie-import';
 
+/** A cookie's name, domain and path: a jar holds one cookie per key. */
+export const cookieKey = (cookie: Pick<ImportedCookie, 'name' | 'domain' | 'path'>): string =>
+  `${cookie.name}\n${cookie.domain}\n${cookie.path}`;
+
 /** The named profiles, by id. */
 const PROFILES_SETTING = 'browser_profiles';
 /** Each Session's choice: `session`, `incognito` or a profile id. */
@@ -37,6 +41,8 @@ const choicesSchema = z.record(z.string(), z.string());
  */
 @Injectable()
 export class BrowserProfiles {
+  private readonly jarTurns = new Map<string, Promise<void>>();
+
   constructor(
     @Inject(DATA_DIR) private readonly dataDir: string,
     @Inject(STORE) private readonly store: Store,
@@ -168,11 +174,32 @@ export class BrowserProfiles {
   }
 
   /** Adds cookies to a jar; one of the same name, domain and path is replaced. */
-  async addToJar(profileId: string, cookies: ImportedCookie[]): Promise<void> {
-    const key = (cookie: ImportedCookie) => `${cookie.name}\n${cookie.domain}\n${cookie.path}`;
-    const merged = new Map((await readJar(this.jarFile(profileId))).map((cookie) => [key(cookie), cookie]));
-    for (const cookie of cookies) merged.set(key(cookie), cookie);
-    await this.saveJar(profileId, [...merged.values()]);
+  addToJar(profileId: string, cookies: ImportedCookie[]): Promise<void> {
+    return this.changeJar(profileId, [], cookies);
+  }
+
+  /**
+   * Applies what one Session's Chrome changed since it last looked: cookies it dropped and cookies it set. Sessions
+   * that share the profile change it in turn, so none writes over another's change.
+   */
+  changeJar(profileId: string, removed: string[], changed: ImportedCookie[]): Promise<void> {
+    const before = this.jarTurns.get(profileId) ?? Promise.resolve();
+    const turn = before.then(async () => {
+      const merged = new Map((await readJar(this.jarFile(profileId))).map((cookie) => [cookieKey(cookie), cookie]));
+      for (const key of removed) merged.delete(key);
+      for (const cookie of changed) merged.set(cookieKey(cookie), cookie);
+      await this.saveJar(profileId, [...merged.values()]);
+    });
+    const settled = turn.catch(() => {});
+    this.jarTurns.set(profileId, settled);
+    void settled.then(() => {
+      if (this.jarTurns.get(profileId) === settled) this.jarTurns.delete(profileId);
+    });
+    return turn;
+  }
+
+  async readJar(profileId: string): Promise<ImportedCookie[]> {
+    return readJar(this.jarFile(profileId));
   }
 
   require(profileId: string): void {

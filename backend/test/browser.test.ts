@@ -125,6 +125,11 @@ class DevServer {
           'text/html',
           '<title>start</title><script>alert("hi"); document.title = confirm("sure?") ? "yes" : "no";</script>',
         );
+      case '/prompt':
+        return send(
+          'text/html',
+          '<title>start</title><script>document.title = prompt("name?", "ada") ?? "none";</script>',
+        );
       case '/download':
         return send('text/html', '<title>Download</title><script>location = "/file.bin";</script>');
       case '/file.bin':
@@ -974,13 +979,36 @@ describe.skipIf(!chromePath)('Session browser in a real Chrome', () => {
       expect(status).toBe(404);
     });
 
-    it('reports a dialog, declines a confirm and refuses a download', async () => {
+    it('holds the page on a dialog until it is answered, and refuses a download', async () => {
       const created = await openTab(h, session);
       const viewer = await watch(h.daemon, created.id);
+      const dialogOf = async () => (await state(h, session)).tabs.find((t) => t.id === created.id)?.dialog ?? null;
       await h.http.patch(`/browser/tabs/${created.id}`, { url: `${dev.url}/dialogs` });
-      await settled(h, session, created.id, (t) => t.title === 'no');
+      expect(await until(dialogOf, (d) => d !== null, 'the alert')).toMatchObject({ kind: 'alert', message: 'hi' });
+      // The page's script waits: nothing past the alert has run.
+      expect((await state(h, session)).tabs[0]?.title).not.toBe('yes');
+      await h.http.patch(`/browser/tabs/${created.id}`, { dialog: { accept: true } });
+      expect(await until(dialogOf, (d) => d?.kind === 'confirm', 'the confirm')).toMatchObject({ message: 'sure?' });
+      await h.http.patch(`/browser/tabs/${created.id}`, { dialog: { accept: true } });
+      expect(await settled(h, session, created.id, (t) => t.title === 'yes')).toMatchObject({ dialog: null });
+      const none = await h.http.patch(`/browser/tabs/${created.id}`, { dialog: { accept: true } });
+      expect(none.status).toBe(409);
+
+      await h.http.patch(`/browser/tabs/${created.id}`, { url: `${dev.url}/prompt` });
+      expect(await until(dialogOf, (d) => d !== null, 'the prompt')).toMatchObject({
+        kind: 'prompt',
+        default_value: 'ada',
+      });
+      await h.http.patch(`/browser/tabs/${created.id}`, { dialog: { accept: true, prompt_text: 'grace' } });
+      await settled(h, session, created.id, (t) => t.title === 'grace');
+
+      // A navigation drops the dialog it would wait on.
+      await h.http.patch(`/browser/tabs/${created.id}`, { url: `${dev.url}/dialogs` });
+      await until(dialogOf, (d) => d !== null, 'the next alert');
+      await h.http.patch(`/browser/tabs/${created.id}`, { url: `${dev.url}/blank` });
+      expect(await settled(h, session, created.id, (t) => t.title === 'Blank')).toMatchObject({ dialog: null });
+
       const kinds = () => viewer.messages.flatMap((m) => (m.type === 'dialog' ? [m.kind] : []));
-      expect(kinds()).toEqual(['alert', 'confirm']);
       await h.http.patch(`/browser/tabs/${created.id}`, { url: `${dev.url}/download` });
       await until(kinds, (all) => all.includes('download'), 'the download notice');
       const notice = viewer.messages.find((m) => m.type === 'dialog' && m.kind === 'download');

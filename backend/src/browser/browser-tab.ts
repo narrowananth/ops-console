@@ -343,6 +343,11 @@ export class BrowserTab {
     page.on('dialog', (dialog) => {
       // The page's script waits on it, as in a browser, until the operator or the agent answers.
       const kind = dialog.type();
+      // The page being left may raise more as its script runs on: the navigation would wait on them.
+      if (this.leaving) {
+        void dialog.dismiss().catch(() => {});
+        return;
+      }
       if (kind !== 'alert' && kind !== 'confirm' && kind !== 'prompt' && kind !== 'beforeunload') {
         void dialog.dismiss().catch(() => {});
         return;
@@ -481,6 +486,8 @@ export class BrowserTab {
   private pendingDialog: Dialog | null = null;
   /** Loads that end when the page shows a dialog: the page's script waits on it, and so would the load. */
   private dialogWaiters: (() => void)[] = [];
+  /** True from a load's start until its page commits: the old page's dialogs are dismissed meanwhile. */
+  private leaving = false;
 
   /** Answers the dialog the page shows: OK, with a prompt's text, or Cancel. */
   async answerDialog(accept: boolean, promptText?: string): Promise<void> {
@@ -491,6 +498,20 @@ export class BrowserTab {
     await (accept ? dialog.accept(dialog.type() === 'prompt' ? promptText : undefined) : dialog.dismiss()).catch(
       () => {},
     );
+  }
+
+  /**
+   * Resolves when the page shows a dialog, or at once when it shows one now: an agent action the dialog holds ends with
+   * it. `cancel` stops waiting.
+   */
+  whenDialog(): { shown: Promise<void>; cancel: () => void } {
+    if (this.pendingDialog) return { shown: Promise.resolve(), cancel: () => {} };
+    let waiter = () => {};
+    const shown = new Promise<void>((resolve) => {
+      waiter = resolve;
+      this.dialogWaiters.push(waiter);
+    });
+    return { shown, cancel: () => (this.dialogWaiters = this.dialogWaiters.filter((one) => one !== waiter)) };
   }
 
   /** A dialog the page no longer shows, after a crash or a navigation the operator started. */
@@ -504,6 +525,7 @@ export class BrowserTab {
   /** Navigates and answers the failure the operator reads, or null. Never throws. */
   async load(url: string, timeout = 30_000): Promise<string | null> {
     // A dialog holds the page's script, and a navigation under it would wait for its answer.
+    this.leaving = this.pendingDialog !== null;
     this.dropDialog();
     this.set({ url, error: null, loading: true });
     let shown = false;
@@ -517,6 +539,16 @@ export class BrowserTab {
     });
     try {
       // The page is usable once its document is parsed; `loading` ends at the `load` event, which a slow image can hold.
+      if (this.leaving) {
+        const committed = this.page.waitForEvent('framenavigated', {
+          predicate: (frame) => frame === this.page.mainFrame(),
+          timeout,
+        });
+        const left = () => {
+          this.leaving = false;
+        };
+        void committed.then(left, left);
+      }
       const loaded = this.page.goto(url, { waitUntil: 'domcontentloaded', timeout });
       loaded.catch(() => {});
       await Promise.race([loaded, dialog]);
@@ -528,6 +560,7 @@ export class BrowserTab {
       this.set({ loading: false, ...(message ? { error: message } : {}) });
       return message;
     } finally {
+      this.leaving = false;
       this.dialogWaiters = this.dialogWaiters.filter((one) => one !== waiter);
     }
   }

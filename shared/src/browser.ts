@@ -87,7 +87,12 @@ export const tabSchema = z.object({
 });
 export type Tab = z.infer<typeof tabSchema>;
 
-export const browserStateSchema = z.object({ chrome: z.enum(ChromeState), tabs: z.array(tabSchema) });
+export const browserStateSchema = z.object({
+  chrome: z.enum(ChromeState),
+  tabs: z.array(tabSchema),
+  /** The cookie jar the Session's Chrome uses: `session`, `incognito` or a named profile's id. */
+  profile: z.string().default('session'),
+});
 export type BrowserState = z.infer<typeof browserStateSchema>;
 
 export const chooseFilesBodySchema = z.object({ ids: z.array(z.string().min(1)).max(50) });
