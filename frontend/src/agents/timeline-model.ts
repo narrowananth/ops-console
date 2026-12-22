@@ -1,5 +1,5 @@
 import { type Message, type Part, type ToolCall, ToolCallKind, ToolCallStatus } from '@ops-console/shared';
-import { ToolCallVisibility } from '../lib/composer-settings';
+import { ToolCallVisibility } from '../lib/chat-choices';
 
 /** A tool step or a file change: one row of the work log. */
 export type WorkPart = Extract<Part, { kind: 'step' | 'diff' }>;

@@ -78,9 +78,9 @@ test('Session title instructions save for every Repo, and a Repo overrides them 
   await titles.fill('Titles in French.');
   await page.getByRole('button', { name: 'Save session title instructions' }).click();
   await expect.poll(() => fake.state.setting.title_instructions).toBe('Titles in French.');
-  await expect(page.getByRole('button', { name: 'Reset' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Reset', exact: true })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Applying settings for' }).click();
+  await page.getByRole('button', { name: 'Settings for' }).click();
   await page.getByRole('option', { name: /orders-api/ }).click();
   await expect(page.getByText("orders-api's own settings")).toBeVisible();
   await expect(page.getByText("Inherits the console's.").last()).toBeVisible();
@@ -99,7 +99,7 @@ test('Session title instructions save for every Repo, and a Repo overrides them 
     .poll(() => fake.puts.at(-1))
     .toMatchObject({ generator_id: 'default', title_instructions: 'Titles in German.' });
 
-  await page.getByRole('button', { name: 'Reset all' }).click();
+  await page.getByRole('button', { name: 'Reset all', exact: true }).click();
   await expect.poll(() => fake.state.repos).toEqual([]);
   await expect(page.getByRole('textbox', { name: /Session title instructions/ })).toHaveValue('Titles in French.');
 });
