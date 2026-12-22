@@ -1,6 +1,7 @@
 import { once } from 'node:events';
 import type { ServerResponse } from 'node:http';
 import { AGENT_MODELS, AGENT_NAME, type Agent } from '@ops-console/shared';
+import { openEventStream } from '../../common/event-stream';
 import type { AccountSettingsStore } from '../account-settings';
 import type { AccountRow, AccountsService } from '../accounts.service';
 import { isNetwork } from '../network-error';
@@ -99,7 +100,7 @@ export class HarnessRelay {
       response.end(JSON.stringify(collectMessage(collected)));
       return;
     }
-    response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+    openEventStream(response, true);
     for await (const event of events) {
       if (!response.write(frame(event))) await once(response, 'drain', { signal });
     }

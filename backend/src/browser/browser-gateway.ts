@@ -1,6 +1,6 @@
 import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { browserClientMessageSchema, Scope, WS_PROTOCOL } from '@ops-console/shared';
-import { WebSocketServer } from 'ws';
+import { socketServer } from '../common/socket-heartbeat';
 import { WsHub } from '../common/ws-hub';
 import { holds } from '../remote/principal';
 import { BrowserService } from './browser.service';
@@ -10,9 +10,8 @@ const REFUSALS = { 404: 'Not Found', 409: 'Conflict', 429: 'Too Many Requests' }
 /** `/browser/:tabId`: the page's frames to the panel and the panel's input back, behind the same token as `/ws`. */
 @Injectable()
 export class BrowserGateway implements OnModuleInit, OnModuleDestroy {
-  private readonly server = new WebSocketServer({
-    noServer: true,
-    handleProtocols: (protocols) => (protocols.has(WS_PROTOCOL) ? WS_PROTOCOL : false),
+  private readonly server = socketServer((protocols) => (protocols.has(WS_PROTOCOL) ? WS_PROTOCOL : false), {
+    compress: false,
   });
 
   constructor(
@@ -21,10 +20,7 @@ export class BrowserGateway implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   /** The Inspector windows' sockets: DevTools' protocol to a tab, not the page stream. */
-  private readonly inspectors = new WebSocketServer({
-    noServer: true,
-    handleProtocols: (protocols) => (protocols.has(WS_PROTOCOL) ? WS_PROTOCOL : false),
-  });
+  private readonly inspectors = socketServer((protocols) => (protocols.has(WS_PROTOCOL) ? WS_PROTOCOL : false));
 
   onModuleInit(): void {
     this.hub.route(/^\/browser\/([^/]+)\/devtools$/, Scope.Terminal, (match, request, socket, head) => {

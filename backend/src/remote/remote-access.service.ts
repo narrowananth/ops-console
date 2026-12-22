@@ -25,13 +25,15 @@ import { ActionLogService } from '../action-log/action-log.service';
 import { DAEMON_ADDRESS, type DaemonAddress } from '../common/daemon-address';
 import { DATA_DIR } from '../common/data-dir';
 import { ApiError } from '../common/errors';
+import { tuneListener } from '../common/http-guard';
 import { WsHub } from '../common/ws-hub';
 import { nowIso, settings } from '../db/schema';
 import { STORE, type Store } from '../db/store';
+import { isPrivateAddress, lanAddresses } from './networks';
 import { PairedDevices } from './paired-devices';
 import { SocketTickets } from './pairing-codes';
 import { markRemote } from './principal';
-import { TAILSCALE, type Tailscale, TailscaleUnavailable } from './tailscale';
+import { TAILSCALE, type Tailscale, type TailscaleStatus, TailscaleUnavailable } from './tailscale';
 
 /**
  * Not in the settings registry, so `PATCH /settings` cannot change it: only a Loopback client sets Remote access, through
@@ -50,6 +52,9 @@ const storedSchema = z.object({
 });
 type Stored = z.infer<typeof storedSchema>;
 
+/** Tailscale's state is read again when a client looks after this long; the client gets the last read meanwhile. */
+const TAILNET_STALE_MS = 60_000;
+
 const HTTPS_OFF =
   "Tailscale Serve needs HTTPS enabled on the tailnet. Enable HTTPS certificates in the Tailscale admin console's DNS page.";
 
@@ -65,6 +70,10 @@ export class RemoteAccess {
   private stored: Stored = { mode: RemoteAccessMode.Off, port: null, require_approval: false };
   private error: string | null = null;
   private tailscaleAddress: string | null = null;
+  /** What the last read of Tailscale found: the MagicDNS name, its exit node and SSH; null when it is not up. */
+  private tailnet: { dnsName: string | null; exitNode: TailscaleStatus['exitNode']; ssh: boolean } | null = null;
+  private tailnetReadAt = 0;
+  private tailnetReading: Promise<void> | null = null;
   /** Changes run one at a time: each opens and closes listeners and may run `tailscale serve`. */
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -126,11 +135,13 @@ export class RemoteAccess {
 
   /** What a client reads; a Paired device gets no device count, and the machine named by the `host` it reached. */
   view(device: PairedDevice | null, host: string | null = null): RemoteAccessView {
+    if (this.server !== null && Date.now() - this.tailnetReadAt > TAILNET_STALE_MS) void this.readTailnet();
     return {
       mode: this.stored.mode,
       port: this.port(),
       addresses: this.addresses(),
       error: this.error,
+      tailnet: this.tailnetView(),
       active_devices: device === null ? this.devices.count(PairedDeviceState.Active) : null,
       pending_devices: device === null ? this.devices.count(PairedDeviceState.Pending) : null,
       require_approval: this.stored.require_approval,
@@ -299,6 +310,13 @@ export class RemoteAccess {
       markRemote(request);
       handler(request, response);
     });
+    tuneListener(server);
+    if (mode === RemoteAccessMode.Lan) {
+      // Before any byte is read: a peer outside the private networks gets neither the page nor a socket.
+      server.on('connection', (socket) => {
+        if (!isPrivateAddress(socket.remoteAddress ?? '')) socket.destroy();
+      });
+    }
     this.hub.attach(server, true);
     const host = mode === RemoteAccessMode.Lan ? '0.0.0.0' : '127.0.0.1';
     return new Promise((resolve, reject) => {
@@ -311,6 +329,7 @@ export class RemoteAccess {
       });
       server.listen(port, host, () => {
         this.server = server;
+        void this.readTailnet();
         this.log.log(`Remote access ${mode} on ${host}:${(server.address() as AddressInfo).port}`);
         resolve();
       });
@@ -335,10 +354,43 @@ export class RemoteAccess {
       return this.tailscaleAddress === null ? [] : [this.tailscaleAddress];
     }
     const port = this.port();
-    return Object.values(networkInterfaces())
-      .flat()
-      .filter((entry) => entry !== undefined && entry.family === 'IPv4' && !entry.internal)
-      .map((entry) => `http://${entry?.address}:${port}`);
+    const lan = lanAddresses(networkInterfaces()).map((address) => `http://${address}:${port}`);
+    // The `lan` listener answers on the tailnet address too; MagicDNS names it for devices on the tailnet.
+    const dnsName = this.tailnet?.dnsName;
+    return dnsName ? [...lan, `http://${dnsName}:${port}`] : lan;
+  }
+
+  /**
+   * Reads Tailscale's state in the background. A slow or missing `tailscale` only drops the tailnet entry; the LAN
+   * addresses never wait for it.
+   */
+  private readTailnet(): Promise<void> {
+    this.tailnetReading ??= (async () => {
+      const before = JSON.stringify(this.tailnet);
+      try {
+        const status = await this.tailscale.status();
+        const ssh = status.running ? await this.tailscale.sshEnabled().catch(() => false) : false;
+        this.tailnet = status.running ? { dnsName: status.dnsName, exitNode: status.exitNode, ssh } : null;
+      } catch {
+        this.tailnet = null;
+      }
+      this.tailnetReadAt = Date.now();
+      if (JSON.stringify(this.tailnet) !== before) this.announce();
+    })().finally(() => {
+      this.tailnetReading = null;
+    });
+    return this.tailnetReading;
+  }
+
+  private tailnetView(): RemoteAccessView['tailnet'] {
+    if (this.tailnet === null || this.server === null) return null;
+    return {
+      exit_node:
+        this.tailnet.exitNode === null
+          ? null
+          : { name: this.tailnet.exitNode.name, online: this.tailnet.exitNode.online },
+      ssh: this.tailnet.ssh,
+    };
   }
 
   private announce(): void {

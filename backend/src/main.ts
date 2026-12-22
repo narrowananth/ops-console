@@ -9,6 +9,7 @@ import { ClaudeAgentSdk } from './agent/agent-sdk';
 import { quietShadowedPrompt } from './agent/sdk-warnings';
 import { BrowserModule } from './browser/browser.module';
 import { DaemonStop } from './common/daemon-stop';
+import { configureOutboundHttp } from './common/outbound-http';
 import { machinePaths } from './common/platform';
 import { McpConnectionTester } from './connections/connection-tester';
 import { ConnectionsModule } from './connections/connections.module';
@@ -71,6 +72,7 @@ function loadServiceEnv(): string[] {
   return ignored;
 }
 const ignoredServiceEnv = loadServiceEnv();
+configureOutboundHttp();
 
 const env = z
   .object({

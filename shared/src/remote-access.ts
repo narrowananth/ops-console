@@ -65,6 +65,15 @@ export const remoteAccessSchema = z.object({
   addresses: z.array(z.string()),
   /** Why the last change or start check failed, else null. */
   error: z.string().nullable(),
+  /** Tailscale on the console's machine while Remote access is on and Tailscale runs; null otherwise. */
+  tailnet: z
+    .object({
+      /** The exit node this machine routes through: LAN addresses may not reach it. Name null when unknown. */
+      exit_node: z.object({ name: z.string().nullable(), online: z.boolean() }).nullable(),
+      /** Tailscale SSH is on: the tailnet policy, not the console, decides who gets a shell here. */
+      ssh: z.boolean(),
+    })
+    .nullable(),
   /** Null for a Paired device. */
   active_devices: z.number().int().nullable(),
   /** Devices waiting for approval; null for a Paired device. */

@@ -1,4 +1,4 @@
-import { createReadStream, createWriteStream, existsSync, type ReadStream, statSync } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync, statSync } from 'node:fs';
 import { mkdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
@@ -7,6 +7,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { type Attachment, ErrorCode } from '@ops-console/shared';
 import { DATA_DIR } from '../common/data-dir';
 import { ApiError } from '../common/errors';
+import type { ServedFile } from '../common/serve-file';
 
 /** A saved file's name: the id it was saved under and the operator's extension. */
 const SAVED = /^[0-9a-f-]{36}(\.[A-Za-z0-9]{1,16})?$/;
@@ -140,9 +141,15 @@ export class Attachments {
   }
 
   /** A saved file of the Session's, to show the operator; a name not saved here is `not_found`. */
-  read(sessionId: string, file: string): { stream: ReadStream; type: string; size: number } {
+  read(sessionId: string, file: string): ServedFile {
     const full = path.join(this.folder(sessionId), file);
     if (!SAVED.test(file) || !existsSync(full)) throw new ApiError(404, ErrorCode.NotFound, 'No such attached file');
-    return { stream: createReadStream(full), type: fileType(file), size: statSync(full).size };
+    const info = statSync(full);
+    return {
+      type: fileType(file),
+      size: info.size,
+      modifiedMs: info.mtimeMs,
+      read: (range) => createReadStream(full, range),
+    };
   }
 }
