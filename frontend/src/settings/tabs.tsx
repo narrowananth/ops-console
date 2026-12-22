@@ -15,7 +15,8 @@ export type SettingsTab =
   | 'storage'
   | 'diagnostics'
   | 'archive'
-  | 'about';
+  | 'about'
+  | 'licenses';
 
 const icon = (path: ReactNode) => (
   <svg
@@ -212,6 +213,18 @@ export const TABS: { id: SettingsTab; group: SettingsGroup; label: string; sub: 
       <>
         <circle cx="12" cy="12" r="9" />
         <path d="M12 11v5M12 8h.01" />
+      </>,
+    ),
+  },
+  {
+    id: 'licenses',
+    group: MORE,
+    label: 'Open-source licenses',
+    sub: 'the packages the console ships and their notices',
+    icon: icon(
+      <>
+        <path d="M4 4h12l4 4v12H4z" />
+        <path d="M8 10h8M8 14h8M8 18h5" />
       </>,
     ),
   },

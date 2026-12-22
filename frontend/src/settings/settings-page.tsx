@@ -17,6 +17,7 @@ import { DiagnosticsPane } from './diagnostics-pane';
 import { DiffsPane } from './diffs-pane';
 import { GeneralPane } from './general-pane';
 import { KeybindingsPane } from './keybindings-pane';
+import { LicensesPane } from './licenses-pane';
 import { RemoteAccessPane } from './remote-access-pane';
 import { SessionsSettingsPane } from './sessions-settings-pane';
 import { StoragePane } from './storage-pane';
@@ -178,6 +179,7 @@ function SettingsTabs() {
           {tab === 'remote' && <RemoteAccessPane />}
           {tab === 'diagnostics' && <DiagnosticsPane />}
           {tab === 'about' && <AboutPane />}
+          {tab === 'licenses' && <LicensesPane />}
         </section>
       </div>
     </ListPage>
