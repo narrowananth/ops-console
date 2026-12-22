@@ -7,12 +7,14 @@ import {
   type LocalToolId,
   SignInVia,
 } from '@ops-console/shared';
+import { useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { MenuButton, MenuItem } from '../browser/menu-button';
 import { AGENT_BRAND, BrandIcon } from '../components/ui/brand-icon';
 import { Button, Spinner } from '../components/ui/button';
 import { ApiError } from '../lib/api';
 import {
+  queryKeys,
   useAddAccount,
   useCancelLogin,
   useInstallLocalTools,
@@ -591,7 +593,11 @@ export function ProviderSignInDialog({
   // The account was in the list once: gone now, its sign-in ended without it.
   const seen = useRef(false);
   if (account) seen.current = true;
-  const gone = state.accountId !== null && seen.current && !account;
+  // A key the daemon refuses at once can take the account away before the list ever showed it; a read of the list
+  // made after the daemon took the key counts as having seen it.
+  const [readAfterKey, setReadAfterKey] = useState(false);
+  const gone = state.accountId !== null && (seen.current || readAfterKey) && !account;
+  const client = useQueryClient();
 
   useEffect(() => {
     const box = dialog.current;
@@ -617,6 +623,7 @@ export function ProviderSignInDialog({
         {
           onSuccess: () => {
             waited.current = true;
+            void client.refetchQueries({ queryKey: queryKeys.accounts }).then(() => setReadAfterKey(true));
           },
           onSettled: () => login.reset(),
         },
@@ -625,6 +632,7 @@ export function ProviderSignInDialog({
     add.mutate(agent, {
       onSuccess: ({ data }) => {
         seen.current = false;
+        setReadAfterKey(false);
         onState({ ...state, accountId: data.account.id });
         send(data.account.id);
       },
