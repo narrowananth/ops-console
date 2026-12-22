@@ -86,7 +86,16 @@ function JsonView({ text, lines }: { text: string; lines: boolean }) {
  * drawn, with a Source toggle; an image, PDF, HTML or SVG file as itself, in a frame that runs no script and reaches no
  * network; text as text; anything else to download. Escape, Close and a click on the dimmed page close it.
  */
-export function AttachmentViewer({ viewed, onClose }: { viewed: Viewed; onClose: () => void }) {
+export function AttachmentViewer({
+  viewed,
+  onClose,
+  onAnnotate,
+}: {
+  viewed: Viewed;
+  onClose: () => void;
+  /** An image in a message being written: Annotate opens it to draw on. */
+  onAnnotate?: (image: Blob) => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [blob, setBlob] = useState<Blob | null>(() => initialBlob(viewed));
   const [error, setError] = useState<string | null>(null);
@@ -189,6 +198,15 @@ export function AttachmentViewer({ viewed, onClose }: { viewed: Viewed; onClose:
             className="cursor-pointer rounded-md border-0 bg-transparent px-2 py-1 text-xs text-neutral-700 hover:bg-neutral-200 hover:text-text"
           >
             {copyLabel(copied, 'Copy')}
+          </button>
+        )}
+        {onAnnotate && blob && kind === 'image' && (
+          <button
+            type="button"
+            onClick={() => onAnnotate(blob)}
+            className="cursor-pointer rounded-md border-0 bg-transparent px-2 py-1 text-xs text-neutral-700 hover:bg-neutral-200 hover:text-text"
+          >
+            Annotate
           </button>
         )}
         {url && (

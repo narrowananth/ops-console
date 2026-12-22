@@ -3,8 +3,10 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { z } from 'zod';
 import { attachmentAddress, PaperClip } from '../components/ui/attachment-viewer';
 import { apiBlob, apiUpload } from '../lib/api';
+import { RESIZE_IMAGES_KEY } from '../lib/composer-settings';
 import { readStored, setStored, useStored, writeStored } from '../lib/remember';
 import { onSessionsForgotten, sessionOfKey } from '../lib/session-storage';
+import { resizeImage } from './image-resize';
 import { sessionDraftKey } from './links';
 
 /** A file in the message being written: uploading, saved, or refused. Its name is unique in the message. */
@@ -98,17 +100,24 @@ function upload(sessionId: string, list: string, name: string, file: File, previ
     update(list, name, ticket, { error: `${name} is empty: nothing to attach` });
     return ticket;
   }
-  apiUpload(`/sessions/${sessionId}/attachments?name=${encodeURIComponent(name)}`, file, savedBody).then(
-    (body) => {
-      // Removed, sent or replaced while it uploaded: the file is not the message's any more.
-      if (!(liveLists.get(list) ?? NONE).some((item) => item.name === name && item.ticket === ticket)) return;
-      const saved = { ...body.data, name };
-      update(list, name, ticket, { saved });
-      setStored(list, keptSchema, [], (now) => [...now.filter((item) => item.name !== name), saved]);
-    },
-    (failure: unknown) =>
-      update(list, name, ticket, { error: failure instanceof Error ? failure.message : String(failure) }),
-  );
+  // Settings › Chat › Resize image attachments: an image over 2000px on its long edge goes scaled down.
+  const ready = readStored(RESIZE_IMAGES_KEY, z.boolean(), true) ? resizeImage(file) : Promise.resolve(file);
+  ready
+    .then((sent) => {
+      if (sent !== file) update(list, name, ticket, { file: sent });
+      return apiUpload(`/sessions/${sessionId}/attachments?name=${encodeURIComponent(name)}`, sent, savedBody);
+    })
+    .then(
+      (body) => {
+        // Removed, sent or replaced while it uploaded: the file is not the message's any more.
+        if (!(liveLists.get(list) ?? NONE).some((item) => item.name === name && item.ticket === ticket)) return;
+        const saved = { ...body.data, name };
+        update(list, name, ticket, { saved });
+        setStored(list, keptSchema, [], (now) => [...now.filter((item) => item.name !== name), saved]);
+      },
+      (failure: unknown) =>
+        update(list, name, ticket, { error: failure instanceof Error ? failure.message : String(failure) }),
+    );
   return ticket;
 }
 
@@ -225,6 +234,13 @@ export function useAttachments(sessionId: string, list = draftFilesKey(sessionId
     upload(sessionId, list, name, new File([text], name, { type: 'text/plain' }), null);
   };
 
+  /** Puts `file` in place of the attached file `name`, as Save on an annotated image does; it uploads again. */
+  const replace = (name: string, file: File) => {
+    const preview = file.type.startsWith('image/') ? URL.createObjectURL(file) : null;
+    if (preview) urls.current.add(preview);
+    upload(sessionId, list, name, file, preview);
+  };
+
   /** Puts files the daemon already holds back among the message's files, as a message taken back had them. */
   const restore = (files: Attachment[]) => {
     const names = files.map((file) => file.name);
@@ -251,6 +267,7 @@ export function useAttachments(sessionId: string, list = draftFilesKey(sessionId
       items.some((item) => names.includes(item.name) && item.saved === null && item.error === null),
     add,
     rewrite,
+    replace,
     restore,
     remove,
   };

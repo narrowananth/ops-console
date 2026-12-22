@@ -54,7 +54,8 @@ export function rememberPasted(sessionId: string, placeholder: string, kind: str
 }
 
 /** The kind and value of a placeholder this page made; null after a reload or for one from elsewhere. */
-export const pastedSecret = (sessionId: string, placeholder: string) => known.get(keyOf(sessionId, placeholder)) ?? null;
+export const pastedSecret = (sessionId: string, placeholder: string) =>
+  known.get(keyOf(sessionId, placeholder)) ?? null;
 
 /** The kind a chip names for a placeholder, from any Session this page pasted it in. */
 export function pastedKind(placeholder: string): string | null {

@@ -13,7 +13,11 @@ export const COMPOSER_RICH_TEXT_KEY = 'chat.composer-rich-text';
  * message has a line break, Enter adds a line and mod+Enter sends. `mod-enter`: Enter always adds a line and mod+Enter
  * sends.
  */
-export const SendShortcut = { Enter: 'enter', ModEnterMultiline: 'mod-enter-multiline', ModEnter: 'mod-enter' } as const;
+export const SendShortcut = {
+  Enter: 'enter',
+  ModEnterMultiline: 'mod-enter-multiline',
+  ModEnter: 'mod-enter',
+} as const;
 export type SendShortcut = (typeof SendShortcut)[keyof typeof SendShortcut];
 const sendShortcutSchema = z.enum(['enter', 'mod-enter-multiline', 'mod-enter']);
 

@@ -145,9 +145,7 @@ export function codeFences(text: string): CodeFence[] {
 /** The code block the cursor is in: on its opening line or inside it, not on or after its closing line. */
 export function fenceAt(text: string, caret: number): CodeFence | null {
   return (
-    codeFences(text).find(
-      (fence) => caret >= fence.open && (fence.close === null ? true : caret < fence.close),
-    ) ?? null
+    codeFences(text).find((fence) => caret >= fence.open && (fence.close === null ? true : caret < fence.close)) ?? null
   );
 }
 
@@ -188,7 +186,10 @@ export const setFenceLanguage = (fence: CodeFence, language: string, caret: numb
   start: fence.infoStart,
   end: fence.infoEnd,
   replacement: language,
-  caret: caret > fence.infoEnd ? caret + language.length - (fence.infoEnd - fence.infoStart) : fence.infoStart + language.length,
+  caret:
+    caret > fence.infoEnd
+      ? caret + language.length - (fence.infoEnd - fence.infoStart)
+      : fence.infoStart + language.length,
 });
 
 /**
@@ -214,7 +215,10 @@ export type DecorationKind = (typeof DECORATION_KINDS)[number];
  * Inline math: `$…$` on one line, with no space just inside either `$`, and no digit right after the closing one (so
  * prices stay text); `$$…$$` may run over lines. A `$` mention inside one is math, not a skill.
  */
-export function mathSpans(text: string, skip: { start: number; end: number }[] = []): { start: number; end: number; display: boolean }[] {
+export function mathSpans(
+  text: string,
+  skip: { start: number; end: number }[] = [],
+): { start: number; end: number; display: boolean }[] {
   const spans: { start: number; end: number; display: boolean }[] = [];
   const inSkip = (at: number) => skip.some((one) => at >= one.start && at < one.end);
   const pattern = /\$\$([\s\S]+?)\$\$|\$(?![\s$])([^\n$]*?[^\s$\\])\$(?!\d)/g;
@@ -230,7 +234,10 @@ export function mathSpans(text: string, skip: { start: number; end: number }[] =
 /** The spans of `text` the rich composer styles: code blocks and inline code, math, emphasis, headings and quotes. */
 export function decorations(text: string): Decoration[] {
   const out: Decoration[] = [];
-  const blocks = codeFences(text).map((fence) => ({ start: fence.open, end: fence.close === null ? text.length : lineEndAt(text, fence.close) }));
+  const blocks = codeFences(text).map((fence) => ({
+    start: fence.open,
+    end: fence.close === null ? text.length : lineEndAt(text, fence.close),
+  }));
   for (const block of blocks) out.push({ kind: 'fence', ...block });
   const inBlock = (at: number) => blocks.some((block) => at >= block.start && at < block.end);
   const code: { start: number; end: number }[] = [];
@@ -257,7 +264,8 @@ export function decorations(text: string): Decoration[] {
       const quote = QUOTE.exec(line)?.[1];
       if (quote) out.push({ kind: 'quote', start: at, end: at + line.length });
       const item = listLine(line);
-      if (item) out.push({ kind: 'mark', start: at + item.indent.length, end: at + item.indent.length + item.marker.length });
+      if (item)
+        out.push({ kind: 'mark', start: at + item.indent.length, end: at + item.indent.length + item.marker.length });
     }
     at += line.length + 1;
   }

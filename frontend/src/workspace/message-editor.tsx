@@ -4,7 +4,16 @@ import { consolePx } from '../app/ui-store';
 import { isMacPlatform } from '../keybindings/match';
 import { SendShortcut, sendNeedsModifier } from '../lib/composer-settings';
 import { filesIn } from './attachments';
-import { type EditKind, emptyHistory, type History, kindOfInput, record, redo, type Snapshot, undo } from './composer-history';
+import {
+  type EditKind,
+  emptyHistory,
+  type History,
+  kindOfInput,
+  record,
+  redo,
+  type Snapshot,
+  undo,
+} from './composer-history';
 import {
   applyTextEdit,
   codeBlockEnter,
@@ -91,6 +100,11 @@ type Props = {
   onFence?: (fence: { language: string } | null) => void;
   /** A click on a pasted secret's chip. */
   onSecretChip?: (raw: string) => void;
+  /**
+   * Pasted text with the secrets in it swapped for their placeholders, once the daemon keeps them; null when it holds
+   * none, so the paste goes in at once.
+   */
+  maskSecrets?: (text: string) => Promise<string> | null;
 };
 
 const MENTION_ATTR = 'data-mention';
@@ -125,6 +139,7 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
     sendShortcut = SendShortcut.Enter,
     onFence,
     onSecretChip,
+    maskSecrets,
   },
   handle,
 ) {
@@ -155,7 +170,8 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
     if (!node) return { text: '', caret: 0 };
     const text = serialize(node);
     const caret =
-      caretIn(node) ?? (lastCaret.current && node.contains(lastCaret.current.startContainer) ? lastCaret.current : null);
+      caretIn(node) ??
+      (lastCaret.current && node.contains(lastCaret.current.startContainer) ? lastCaret.current : null);
     return { text, caret: caret ? offsetOf(node, caret.startContainer, caret.startOffset) : text.length };
   }, []);
   /** Marks the state before a change as a step to undo back to. */
@@ -175,7 +191,8 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
     }
     const found = tokenAtCaret(node);
     const key = found?.token.key ?? null;
-    if (fenceRef.current) {
+    // The focus out of the box (on the language picker, say) keeps the block it was in.
+    if (fenceRef.current && (document.activeElement === node || caretIn(node))) {
       const caret = caretIn(node);
       const fence =
         richRef.current && caret
@@ -276,7 +293,7 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
     emitted.current = value;
     paint(node, richRef.current ? value : null);
     if (document.activeElement === node) placeCaret(endOf(node));
-  }, [value]);
+  }, [value, checkpoint]);
 
   // Back from another tab or window with the box still focused: the browser may have dropped the cursor.
   useEffect(() => {
@@ -413,6 +430,22 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
       onPasteFiles([new File([text], 'pasted-text.txt', { type: 'text/plain' })]);
       return;
     }
+    const masked = maskSecrets?.(text) ?? null;
+    if (masked !== null) {
+      // The cursor may move while the daemon answers: the masked text goes where the paste was made.
+      const selection = document.getSelection();
+      const at = selection && selection.rangeCount > 0 ? selection.getRangeAt(0).cloneRange() : null;
+      void masked.then((safe) => {
+        if (safe === '') return;
+        node.focus();
+        placeCaret(at && node.contains(at.startContainer) ? at : endOf(node));
+        checkpoint();
+        insertChips(node, safe, namesRef.current);
+        revealCaret(node);
+        emit();
+      });
+      return;
+    }
     checkpoint();
     document.execCommand('insertText', false, text);
     revealCaret(node);
@@ -447,7 +480,8 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
               : null;
       if (mark) edit = toggleWrap(text, from, to, mark);
     } else if (event.key === 'Tab' && !mod && !event.altKey) {
-      edit = (from === to ? codeBlockTab(text, from, event.shiftKey) : null) ?? indentList(text, from, to, event.shiftKey);
+      edit =
+        (from === to ? codeBlockTab(text, from, event.shiftKey) : null) ?? indentList(text, from, to, event.shiftKey);
     }
     if (edit === null) return false;
     applyEdit(edit);

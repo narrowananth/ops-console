@@ -1,9 +1,11 @@
 import { FollowUpBehavior } from '@ops-console/shared';
 import { useState } from 'react';
 import { Section } from '../app/page';
+import { Dropdown, type DropdownOption } from '../components/ui/dropdown';
 import { Segmented } from '../components/ui/segmented';
 import { Toggle } from '../components/ui/toggle';
 import { useRenderMathSetting, useWrapCodeSetting } from '../lib/chat-display';
+import { SendShortcut, useComposerRichText, useResizeImages, useSendShortcut } from '../lib/composer-settings';
 import { useFollowUpBehavior } from '../lib/follow-up';
 import { useAgentSettings, usePatchSettings } from '../lib/queries';
 import { SideChatOpenIn, useSideChatOpenIn } from '../workspace/side-chats';
@@ -32,6 +34,16 @@ const FOLLOW_UPS: { value: FollowUpBehavior; label: string; title: string }[] = 
   },
 ];
 
+const SEND_SHORTCUTS: DropdownOption<SendShortcut>[] = [
+  { value: SendShortcut.Enter, label: 'Enter', description: 'Enter sends. Shift+Enter adds a line.' },
+  {
+    value: SendShortcut.ModEnterMultiline,
+    label: 'mod+Enter once multiline',
+    description: 'Enter sends a one-line message. Once it has a line break, Enter adds a line and mod+Enter sends.',
+  },
+  { value: SendShortcut.ModEnter, label: 'mod+Enter', description: 'Enter always adds a line. mod+Enter sends.' },
+];
+
 const SIDE_CHAT_PLACES: { value: SideChatOpenIn; label: string; title: string }[] = [
   {
     value: SideChatOpenIn.Panel,
@@ -49,6 +61,9 @@ function ChatSection() {
   const [sideChatsIn, setSideChatsIn] = useSideChatOpenIn();
   const [renderMath, setRenderMath] = useRenderMathSetting();
   const [wrapCode, setWrapCode] = useWrapCodeSetting();
+  const [sendShortcut, setSendShortcut] = useSendShortcut();
+  const [richText, setRichText] = useComposerRichText();
+  const [resizeImages, setResizeImages] = useResizeImages();
   return (
     <div id="chat" className="mb-8 scroll-mt-6">
       <Section title="Chat" sub="How the composer sends while the agent works, and how its replies draw.">
@@ -63,6 +78,27 @@ function ChatSection() {
             onChange={setFollowUp}
             options={FOLLOW_UPS}
           />
+        </NotifyRow>
+        <NotifyRow title="Send shortcut" text="Which key sends a message. The composer's hints follow this choice.">
+          <Dropdown
+            label="Send shortcut"
+            value={sendShortcut}
+            options={SEND_SHORTCUTS}
+            onChange={setSendShortcut}
+            listClassName="w-80"
+          />
+        </NotifyRow>
+        <NotifyRow
+          title="Rich text composer"
+          text="Style Markdown as you type. Shift+Enter continues a list, Tab nests it, a ``` fence gets a language picker, and mod+B, mod+I and mod+E wrap the selection."
+        >
+          <Toggle label="Rich text composer" checked={richText} onChange={setRichText} />
+        </NotifyRow>
+        <NotifyRow
+          title="Resize image attachments"
+          text="Scale an attached image down to 2000 pixels on its long edge before it uploads. Smaller images go as they are."
+        >
+          <Toggle label="Resize image attachments" checked={resizeImages} onChange={setResizeImages} />
         </NotifyRow>
         <NotifyRow
           title="Open side chats in"
