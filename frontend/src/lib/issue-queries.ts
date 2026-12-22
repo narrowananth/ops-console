@@ -9,6 +9,7 @@ import {
   issueCommentSchema,
   issueDetailSchema,
   issueListSchema,
+  issueLookupSchema,
   issueSchema,
   issueTemplateSchema,
   issueTrackerAccountSchema,
@@ -75,6 +76,13 @@ export function useIssue(repoId: string | null, key: string | null) {
         (body): IssueDetail => body.data,
       ),
   });
+}
+
+/** The Repo whose Jira, Linear or Shortcut tracker holds `ref` (`ENG-7`, `sc-12`), and the issue. */
+export function lookupIssue(ref: string) {
+  return apiGet(`/issues/lookup?${new URLSearchParams({ ref })}`, z.object({ data: issueLookupSchema })).then(
+    (body) => body.data,
+  );
 }
 
 /** The labels the Repo's tracker offers, for the filter and the label picker. */

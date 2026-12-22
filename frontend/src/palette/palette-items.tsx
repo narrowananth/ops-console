@@ -5,6 +5,7 @@ import {
   KEYBINDING_COMMANDS,
   type KeybindingCommand,
   MODEL_PICKER_JUMP_COMMANDS,
+  parseIssueRef,
   RELEASE_REPO,
   type Repo,
   SESSION_JUMP_COMMANDS,
@@ -29,6 +30,7 @@ import {
 import { hasHandler, runCommand } from '../keybindings/commands';
 import { copyText } from '../lib/clipboard';
 import { desktopBridge } from '../lib/desktop';
+import { lookupIssue } from '../lib/issue-queries';
 import { useIssueTracker } from '../lib/palette-queries';
 import {
   useAgentRuns,
@@ -536,6 +538,25 @@ export function usePaletteSources(query: string, open: boolean): PaletteSources 
       searchTerms: ['issues', 'issue', 'tracker', 'web', found.kind],
       icon: <ExternalIcon />,
       run: () => void window.open(found.url, '_blank', 'noopener'),
+    });
+  }
+  const typedRef = parseIssueRef(query);
+  if (typedRef !== null && (typedRef.prefix !== null || typedRef.shortcut)) {
+    const ref = typedRef.shortcut ? `sc-${typedRef.key}` : typedRef.key;
+    actions.push({
+      kind: 'action',
+      value: `action:issue-ref:${ref}`,
+      title: `Open issue ${ref}`,
+      description: 'Finds the Repo whose Jira, Linear or Shortcut tracker has it',
+      searchTerms: [query.trim(), ref, 'issue'],
+      run: async () => {
+        try {
+          const found = await lookupIssue(ref);
+          navigate(`/issues?${new URLSearchParams({ repo: found.repo_id, issue: found.issue.key })}`);
+        } catch (error) {
+          showPaletteNotice(error instanceof Error ? error.message : `Couldn't find ${ref}`, true);
+        }
+      },
     });
   }
   actions.push(

@@ -242,6 +242,34 @@ test('Mod+Shift+Y opens the Issues page from anywhere', async ({ page }) => {
   await expect(list(page).getByText('Totals are off, part 12')).toBeVisible();
 });
 
+test('a Jira key typed in the palette opens that issue on the Repo whose tracker has it', async ({ page }) => {
+  await serve(page);
+  const looked: string[] = [];
+  const jira = {
+    ...issue('OPS-7'),
+    ref: 'OPS-7',
+    url: 'https://example.atlassian.net/browse/OPS-7',
+    title: 'Refunds count twice',
+  };
+  await page.route(/\/api\/issues\/lookup\?/, (route) => {
+    looked.push(new URL(route.request().url()).searchParams.get('ref') ?? '');
+    return route.fulfill({ json: { data: { repo_id: 'r1', issue: jira } } });
+  });
+  await page.route('**/api/repos/r1/issues/OPS-7', (route) =>
+    route.fulfill({ json: { data: { ...detail('OPS-7'), ...jira } } }),
+  );
+  await page.route(/\/api\/sessions(\?.*)?$/, (route) => route.fulfill({ json: { data: [] } }));
+  await page.goto(`${daemon.url}/sessions#token=${daemon.token}`);
+  await expect(page.getByRole('heading', { name: 'Sessions', exact: true }).first()).toBeVisible();
+  await page.keyboard.press('ControlOrMeta+k');
+  const palette = page.getByTestId('command-palette');
+  await palette.getByRole('combobox').fill('ops-7');
+  await palette.getByRole('option', { name: /Open issue OPS-7/ }).click();
+  await expect(page).toHaveURL(/\/issues\?.*issue=OPS-7/);
+  expect(looked).toEqual(['OPS-7']);
+  await expect(page.getByRole('heading', { name: /Refunds count twice/ })).toBeVisible();
+});
+
 test('a pull request shows a chip for each issue it names, which opens the issue', async ({ page }) => {
   await serve(page);
   await page.route('**/api/sessions', (route) => route.fulfill({ json: { data: [] } }));
