@@ -9,10 +9,24 @@ const SERVE_TIMEOUT_MS = 10_000;
 
 export const TAILSCALE = Symbol('TAILSCALE');
 
-export class TailscaleUnavailable extends Error {}
+/** Why the CLI could not answer: not installed, its service not running, signed out, or anything else. */
+export type TailscaleProblem = 'missing' | 'stopped' | 'signed_out' | 'failed';
+
+export class TailscaleUnavailable extends Error {
+  constructor(
+    message: string,
+    readonly problem: TailscaleProblem = 'failed',
+  ) {
+    super(message);
+  }
+}
+
+export const TAILSCALE_MISSING = 'Tailscale is not installed on this machine. Install Tailscale, then try again.';
 
 export type TailscaleStatus = {
   running: boolean;
+  /** Up, but no one is signed in (or the tailnet's admin has yet to approve this machine). */
+  signedOut: boolean;
   /** `devbox.example-tailnet.ts.net`, or null without MagicDNS. */
   dnsName: string | null;
   ipv4: string[];
@@ -34,6 +48,8 @@ export interface Tailscale {
   off(): Promise<void>;
   /** Whether Tailscale SSH is on for this machine: anyone the tailnet policy lets in gets a shell. */
   sshEnabled(): Promise<boolean>;
+  /** Opens Tailscale's app, where the operator signs in and connects; macOS only. */
+  openApp(): Promise<void>;
 }
 
 const statusJson = z.object({
@@ -80,6 +96,7 @@ export function parseStatus(stdout: string): TailscaleStatus {
   const caps = parsed.Self?.CapMap;
   return {
     running: parsed.BackendState === 'Running',
+    signedOut: parsed.BackendState === 'NeedsLogin' || parsed.BackendState === 'NeedsMachineAuth',
     dnsName: dns.length > 0 ? dns : null,
     ipv4: (parsed.Self?.TailscaleIPs ?? []).filter(isTailnetIpv4),
     https: caps === undefined || caps === null ? null : Object.hasOwn(caps, 'https'),
@@ -125,22 +142,25 @@ export function parseHolder(stdout: string, localPort: number): ServeHolder {
   return roots.every(ours) ? 'ours' : 'other';
 }
 
-/** The words the operator reads for a CLI failure; stderr can hold auth keys, so it is never quoted. */
-function reason(stderr: string): string {
+/** The CLI failure the operator reads; stderr can hold auth keys, so it is never quoted. */
+function failure(stderr: string): TailscaleUnavailable {
   if (/not logged in|logged out|needs? login/i.test(stderr))
-    return 'Tailscale is signed out. Sign in to Tailscale, then try again.';
+    return new TailscaleUnavailable('Tailscale is signed out. Sign in to Tailscale, then try again.', 'signed_out');
   if (/doesn't appear to be running|tailscale is stopped|failed to connect to local tailscale/i.test(stderr)) {
-    return 'Tailscale is not running. Start Tailscale, then try again.';
+    return new TailscaleUnavailable('Tailscale is not running. Start Tailscale, then try again.', 'stopped');
   }
   if (/permission denied|access denied|operation not permitted/i.test(stderr)) {
-    return 'Tailscale refused the change: permission denied.';
+    return new TailscaleUnavailable('Tailscale refused the change: permission denied.');
   }
-  return 'The tailscale command failed.';
+  return new TailscaleUnavailable('The tailscale command failed.');
 }
 
-/** The `tailscale` CLI found on the operator's login PATH. */
+/** The `tailscale` CLI: on the operator's login PATH, or inside Tailscale's app. */
 export class TailscaleCli implements Tailscale {
-  constructor(private readonly bin: () => Promise<string | null>) {}
+  constructor(
+    private readonly bin: () => Promise<string | null>,
+    private readonly platform: string = process.platform,
+  ) {}
 
   async status(): Promise<TailscaleStatus> {
     const out = await this.run(['status', '--json'], STATUS_TIMEOUT_MS);
@@ -180,11 +200,15 @@ export class TailscaleCli implements Tailscale {
     }
   }
 
+  async openApp(): Promise<void> {
+    if (this.platform !== 'darwin') throw new TailscaleUnavailable('Only macOS has an app to open from here.');
+    if ((await this.bin()) === null) throw new TailscaleUnavailable(TAILSCALE_MISSING, 'missing');
+    await runBounded('open', ['-a', 'Tailscale'], STATUS_TIMEOUT_MS);
+  }
+
   private async run(args: string[], timeout: number): Promise<string> {
     const bin = await this.bin();
-    if (bin === null) {
-      throw new TailscaleUnavailable('No `tailscale` command on the login PATH. Install Tailscale, then try again.');
-    }
+    if (bin === null) throw new TailscaleUnavailable(TAILSCALE_MISSING, 'missing');
     return runBounded(bin, args, timeout);
   }
 }
@@ -212,8 +236,7 @@ export function runBounded(bin: string, args: string[], timeout: number): Promis
       args,
       // `detached` reaches spawn, though execFile's types leave it out.
       { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, detached: group } as ExecFileOptionsWithStringEncoding,
-      (error, stdout, stderr) =>
-        settle(() => (error ? reject(new TailscaleUnavailable(reason(stderr))) : resolve(stdout))),
+      (error, stdout, stderr) => settle(() => (error ? reject(failure(stderr)) : resolve(stdout))),
     );
     const signal = (name: NodeJS.Signals) => {
       try {

@@ -87,6 +87,26 @@ export const remoteAccessSchema = z.object({
 });
 export type RemoteAccess = z.infer<typeof remoteAccessSchema>;
 
+/** Where Tailscale stands on the console's machine, for the setup card on the Remote access tab. */
+export enum TailscaleState {
+  /** No `tailscale` CLI on the login PATH, nor in the app or Tailscale's usual folders. */
+  Missing = 'missing',
+  /** Installed, but its service or app is not running, or the CLI could not reach it. */
+  Stopped = 'stopped',
+  /** Running, but signed out, or waiting for the tailnet's admin to approve this machine. */
+  SignedOut = 'signed_out',
+  Running = 'running',
+}
+
+export const tailscaleCheckSchema = z.object({
+  state: z.enum(TailscaleState),
+  /** Why the CLI failed, when it gave no clearer state; null otherwise. */
+  detail: z.string().nullable(),
+  /** The console machine's OS, which decides how to start Tailscale and sign in. */
+  platform: z.enum(['darwin', 'linux', 'win32']),
+});
+export type TailscaleCheck = z.infer<typeof tailscaleCheckSchema>;
+
 export const putRemoteAccessSchema = z.object({
   mode: z.enum(RemoteAccessMode),
   port: z.number().int().min(1).max(65535).optional(),

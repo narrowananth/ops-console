@@ -89,6 +89,14 @@ describe('the tailscale CLI', () => {
     );
     expect(status.exitNode).toEqual({ name: 'exit-box', online: false });
     expect(parseStatus(JSON.stringify({ BackendState: 'Running' })).exitNode).toBeNull();
+    expect(parseStatus(JSON.stringify({ BackendState: 'NeedsLogin' }))).toMatchObject({
+      running: false,
+      signedOut: true,
+    });
+    expect(parseStatus(JSON.stringify({ BackendState: 'Stopped' }))).toMatchObject({
+      running: false,
+      signedOut: false,
+    });
     expect(parseSshEnabled('{"RunSSH":true,"WantRunning":true}')).toBe(true);
     expect(parseSshEnabled('{"RunSSH":true,"WantRunning":false}')).toBe(false);
   });

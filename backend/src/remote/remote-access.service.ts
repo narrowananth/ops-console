@@ -8,6 +8,7 @@ import {
   ActionActor,
   ActionKind,
   ActionOutcome,
+  consolePlatform,
   ErrorCode,
   LAN_ENV,
   machineFromHost,
@@ -17,6 +18,8 @@ import {
   RemoteAccessMode,
   type RemoteAccess as RemoteAccessView,
   SERVICE_ENV_FILE,
+  type TailscaleCheck,
+  TailscaleState,
   upsertServiceEnv,
 } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
@@ -248,10 +251,47 @@ export class RemoteAccess {
     });
   }
 
+  /** Whether Tailscale is installed, running and signed in on this machine, read now. */
+  async tailscaleCheck(): Promise<TailscaleCheck> {
+    const platform = consolePlatform(process.platform) ?? 'linux';
+    try {
+      const status = await this.tailscale.status();
+      const state = status.running
+        ? TailscaleState.Running
+        : status.signedOut
+          ? TailscaleState.SignedOut
+          : TailscaleState.Stopped;
+      return { state, detail: null, platform };
+    } catch (error) {
+      if (!(error instanceof TailscaleUnavailable)) throw error;
+      const state = {
+        missing: TailscaleState.Missing,
+        signed_out: TailscaleState.SignedOut,
+        stopped: TailscaleState.Stopped,
+        // A CLI that is there but cannot answer has nothing running behind it, as the macOS app before its first start.
+        failed: TailscaleState.Stopped,
+      }[error.problem];
+      return { state, detail: error.problem === 'failed' ? error.message : null, platform };
+    }
+  }
+
+  /** Opens Tailscale's app on macOS, where the operator signs in. */
+  async openTailscale(): Promise<void> {
+    try {
+      await this.tailscale.openApp();
+    } catch (error) {
+      if (error instanceof TailscaleUnavailable) throw new ApiError(424, ErrorCode.TailscaleUnavailable, error.message);
+      throw error;
+    }
+  }
+
   /** Fails at once, before anything changes, when Tailscale cannot serve. */
   private async checkTailscale(localPort: number): Promise<void> {
     try {
       const status = await this.tailscale.status();
+      if (status.signedOut) {
+        throw new TailscaleUnavailable('Tailscale is signed out. Sign in to Tailscale, then try again.', 'signed_out');
+      }
       if (!status.running) throw new TailscaleUnavailable('Tailscale is not running. Start Tailscale, then try again.');
       if (status.https === false) throw new TailscaleUnavailable(HTTPS_OFF);
       if (status.dnsName === null) {
@@ -278,6 +318,8 @@ export class RemoteAccess {
     try {
       const status = await this.tailscale.status();
       if (!checked) {
+        if (status.signedOut)
+          throw new TailscaleUnavailable('Tailscale is signed out. Sign in to Tailscale, then Try again.');
         if (!status.running)
           throw new TailscaleUnavailable('Tailscale is not running. Start Tailscale, then Try again.');
         if (status.https === false) throw new TailscaleUnavailable(HTTPS_OFF);
