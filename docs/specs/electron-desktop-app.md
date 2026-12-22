@@ -54,7 +54,7 @@ Updates
 
 Builds
 
-24. `pnpm desktop:package` builds this OS's installers into `desktop/out`: a dmg and a zip for Apple silicon and Intel Macs, an NSIS installer for 64-bit Windows, and an AppImage for Linux x64 and arm64. A tag's release workflow builds them on each OS and attaches them, with electron-updater's `latest*.yml` feed, to the release. Signing comes from the environment. With none set the build is unsigned: ad hoc on macOS, so Apple silicon runs it.
+24. `pnpm desktop:package` builds this OS's installers into `desktop/out`: a dmg and a zip for Apple silicon and Intel Macs, an NSIS installer each for x64 and arm64 Windows, and an AppImage for Linux x64 and arm64. A tag's release workflow builds them on each OS and attaches them, with electron-updater's `latest*.yml` feed, to the release. Signing comes from the environment. With none set the build is unsigned: ad hoc on macOS, so Apple silicon runs it.
 25. `pnpm install` and `pnpm check` never download Electron or build the app. `pnpm desktop` runs it from source against the installed console. `pnpm desktop --dev` runs it against `pnpm dev`. Either one downloads the Electron runtime the first time.
 
 What must not regress

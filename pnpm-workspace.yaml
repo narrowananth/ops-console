@@ -27,3 +27,7 @@ supportedArchitectures:
 networkConcurrency: 4
 fetchTimeout: 120000
 fetchRetries: 4
+# The Windows installer's fix for an uninstaller that dies at exit (0xC0000374) and empties the install folder on
+# update, and for ARM64 PowerShell hanging the running-app check. Re-make the patch when electron-builder moves.
+patchedDependencies:
+  app-builder-lib@26.18.0: patches/app-builder-lib@26.18.0.patch

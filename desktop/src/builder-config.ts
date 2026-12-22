@@ -25,7 +25,8 @@ export function signing(env: Env, platform: NodeJS.Platform): { signed: boolean;
 // biome-ignore lint/suspicious/noTemplateCurlyInString: electron-builder expands these, not JavaScript
 const artifact = 'ops-console-desktop-${os}-${arch}.${ext}';
 
-/** electron-builder's configuration for this OS's installers: a dmg and zip on macOS, NSIS on Windows, an AppImage on Linux. */
+/** electron-builder's configuration for this OS's installers: a dmg and zip on macOS, NSIS for x64 and arm64 on
+ * Windows, an AppImage on Linux. */
 export function builderConfig(env: Env, platform: NodeJS.Platform, version: string): Configuration {
   const { signed, notarize } = signing(env, platform);
   return {
@@ -71,10 +72,11 @@ export function builderConfig(env: Env, platform: NodeJS.Platform, version: stri
     },
     win: {
       icon: 'resources/icon.png',
-      target: [{ target: 'nsis', arch: ['x64'] }],
+      target: [{ target: 'nsis', arch: ['x64', 'arm64'] }],
       artifactName: artifact,
     },
-    nsis: { oneClick: true, perMachine: false, artifactName: artifact },
+    // One installer per architecture, each named after it, so electron-updater picks the one matching the machine.
+    nsis: { oneClick: true, perMachine: false, artifactName: artifact, buildUniversalInstaller: false },
     linux: {
       icon: 'resources/icon.png',
       category: 'Development',

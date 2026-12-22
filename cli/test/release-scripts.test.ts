@@ -14,7 +14,7 @@ const cask = async () =>
   };
 const scoop = async () =>
   (await import(path.join(REPO, 'scripts/scoop/render-desktop.mjs'))) as {
-    renderDesktopManifest(input: { version: string; sha256: string }): string;
+    renderDesktopManifest(input: { version: string; sha256: string; arm64Sha256?: string }): string;
   };
 
 describe('the nightly job', () => {
@@ -59,5 +59,17 @@ describe('the Desktop app in Homebrew and Scoop', () => {
     );
     expect(manifest.depends).toBe('ops-console');
     expect(manifest.shortcuts).toEqual([['ops-console-desktop.exe', 'Ops Console']]);
+    expect(manifest.architecture['64bit'].installer.script[0]).toContain('app-64.7z');
+    expect(manifest.architecture.arm64).toBeUndefined();
+  });
+
+  it('adds the ARM64 installer, which unpacks its own archive', async () => {
+    const { renderDesktopManifest } = await scoop();
+    const manifest = JSON.parse(renderDesktopManifest({ version: '2.3.0', sha256: sum, arm64Sha256: 'c'.repeat(64) }));
+    expect(manifest.architecture.arm64.url).toBe(
+      'https://github.com/narrowananth/ops-console/releases/download/v2.3.0/ops-console-desktop-win-arm64.exe#/dl.7z',
+    );
+    expect(manifest.architecture.arm64.hash).toBe('c'.repeat(64));
+    expect(manifest.architecture.arm64.installer.script[0]).toContain('app-arm64.7z');
   });
 });
