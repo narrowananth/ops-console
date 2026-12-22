@@ -18,6 +18,7 @@ import { DiffsPane } from './diffs-pane';
 import { GeneralPane } from './general-pane';
 import { KeybindingsPane } from './keybindings-pane';
 import { RemoteAccessPane } from './remote-access-pane';
+import { SecretsPane } from './secrets-pane';
 import { SessionsSettingsPane } from './sessions-settings-pane';
 import { StoragePane } from './storage-pane';
 import { FIRST_TAB, movedSettingsAddress, type SettingsTab, TAB_GROUPS, TABS, tabOf } from './tabs';
@@ -172,6 +173,7 @@ function SettingsTabs() {
             {tab === 'text' && <TextGenerationPane />}
             {tab === 'sessions' && <SessionsSettingsPane />}
             {tab === 'worktrees' && <WorktreesPane />}
+            {tab === 'secrets' && <SecretsPane />}
             {tab === 'storage' && <StoragePane />}
             {tab === 'archive' && <ArchivePane />}
           </div>

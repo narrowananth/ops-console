@@ -91,6 +91,8 @@ export async function startTestDaemon(
     lan?: boolean | null;
     /** The version the daemon reports; `1.2.3-test` by default. */
     version?: string;
+    /** Where 1Password's `op` is; none by default, whatever the test machine has. */
+    op?: string | null;
   } = {},
 ): Promise<TestDaemon> {
   const log = options.log ?? [];
@@ -108,6 +110,7 @@ export async function startTestDaemon(
     otlpEnv: options.otlpEnv ?? {},
     lan: options.lan ?? null,
     traceEnv: options.traceEnv ?? {},
+    findOp: async () => options.op ?? null,
     ...(options.keychainWait ? { keychainWait: options.keychainWait } : {}),
     ...(options.keychainHandover ? { keychainHandover: options.keychainHandover } : {}),
   });

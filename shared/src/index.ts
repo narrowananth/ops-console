@@ -39,6 +39,7 @@ export * from './remote-access';
 export * from './repo-settings';
 export * from './repos';
 export * from './run-time';
+export * from './secrets';
 export * from './service-env';
 export * from './session-groups';
 export * from './session-lifecycle';

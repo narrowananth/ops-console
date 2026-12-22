@@ -1,4 +1,4 @@
-import { AccessLevel, CONNECTION_TYPES, ConnectorId, HealthStatus } from '@ops-console/shared';
+import { AccessLevel, CONNECTION_TYPES, ConnectorId, HealthStatus, isSecretReference } from '@ops-console/shared';
 import { REDACTED } from '../action-log/redact';
 
 /** A shorter value would hit ordinary words. */
@@ -56,7 +56,8 @@ class SecretValues {
 
   add(value: string): void {
     const kept = value.trim();
-    if (kept.length < MIN_LENGTH || this.values.has(kept)) return;
+    // A Secret reference names where a secret lives; the operator reads it in Settings › Secrets.
+    if (kept.length < MIN_LENGTH || this.values.has(kept) || isSecretReference(kept)) return;
     this.values.add(kept);
     this.forms = [...new Set([...this.forms, ...formsOf(kept)])].sort((a, b) => b.length - a.length);
     const source = this.forms.map(literal).join('|');

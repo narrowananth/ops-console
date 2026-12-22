@@ -42,6 +42,8 @@ import { RemoteAccess } from './remote/remote-access.service';
 import { type Tailscale, TailscaleCli } from './remote/tailscale';
 import { Scheduler } from './scheduler/scheduler';
 import { maskKeychainValues } from './secrets/keychain-secrets';
+import { findOp } from './secrets/op-bin';
+import { secretParts } from './secrets/secret-parts';
 import { forgetSecrets } from './secrets/secret-values';
 
 const HOST = '127.0.0.1';
@@ -63,6 +65,8 @@ export type DaemonOptions = {
   claudeBin?: string;
   /** The `tailscale` CLI Remote access drives; the one on the login PATH by default. */
   tailscale?: Tailscale;
+  /** Finds 1Password's `op`; tests give a stand-in. */
+  findOp?: () => Promise<string | null>;
   /** When background start-up work begins and how it is paced; none by default, so tests run it at once. */
   startup?: StartupTiming;
   /** The environment the OTLP export reads its variables from; the process's by default. */
@@ -126,9 +130,11 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       startup.stop();
     });
     const keychainWait = options.keychainWait ?? new KeychainWaitTracker();
-    const keychain = options.keychain ?? new LoginKeychain(undefined, undefined, { wait: keychainWait });
+    const storedKeychain = options.keychain ?? new LoginKeychain(undefined, undefined, { wait: keychainWait });
     const keychainHandover = options.keychainHandover ?? new KeychainHandoverTracker();
-    cleanups.push(forgetSecrets, maskKeychainValues(keychain, keychainHandover));
+    cleanups.push(forgetSecrets, maskKeychainValues(storedKeychain, keychainHandover));
+    const secrets = secretParts(storedKeychain, options.findOp ?? loginPathOp());
+    const keychain = secrets.keychain;
     cleanups.push(function closeHub() {
       hub.close();
     });
@@ -144,6 +150,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         keychain,
         keychainWait,
         keychainHandover,
+        secrets,
         // The Claude Code the Agent SDK ships, so signing in needs no Claude Code of the operator's own.
         claudeBin: options.claudeBin ?? bundledClaudeBin() ?? 'claude',
         tailscale: options.tailscale ?? loginPathTailscale(),
@@ -235,6 +242,12 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
 function loginPathTailscale(): Tailscale {
   const host = new MachineHost();
   return new TailscaleCli(async () => findTailscale(await host.loginPath()));
+}
+
+/** 1Password's `op` on the operator's login PATH or in its usual places, looked up again at each use. */
+function loginPathOp(): () => Promise<string | null> {
+  const host = new MachineHost();
+  return async () => findOp(await host.loginPath());
 }
 
 function listen(server: Server, port: number): Promise<void> {
