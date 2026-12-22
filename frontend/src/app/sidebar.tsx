@@ -2,6 +2,7 @@ import { CONNECTOR_SERVERS, HealthArea, HealthStatus, isFailing, RemoteAccessMod
 import { type ReactNode, useRef, useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { item } from '../components/ui/item';
+import { EnvironmentSwitcher } from '../environments/environment-switcher';
 import { useCommand, useShortcutLabel } from '../keybindings/commands';
 import {
   useAgentAccounts,
@@ -409,6 +410,7 @@ export function Sidebar() {
         <Logo />
         {!collapsed && <div className="font-brand text-[17px] font-extrabold tracking-[-0.02em]">Ops Console</div>}
       </div>
+      <EnvironmentSwitcher collapsed={collapsed} />
       <TopActions collapsed={collapsed} />
       <nav aria-label="Ops Console" className="min-h-0 flex-1 overflow-auto px-3 pb-3" onScroll={() => setTip(null)}>
         {groups.map((group) => (

@@ -2,6 +2,7 @@ import { type ComponentType, lazy, type ReactNode, Suspense } from 'react';
 import { Navigate, Route, Routes, useNavigate, useSearchParams } from 'react-router-dom';
 import { useHealthAlerts } from '../agent-runs/alerts';
 import { Empty } from '../components/ui/empty';
+import { EnvironmentLayer } from '../environments/environment-switcher';
 import { useCommand, useKeybindingDispatch } from '../keybindings/commands';
 import { cycleFocusArea, useRememberAreaFocus } from '../keybindings/focus-areas';
 import { useBackgroundLease } from '../lib/background-lease';
@@ -103,6 +104,7 @@ export function Shell() {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <KeychainWaitBanner />
         <AdminAccessBanner />
+        <EnvironmentLayer />
         <main className="flex min-h-0 min-w-0 flex-1">
           <Routes>
             <Route
