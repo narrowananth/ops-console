@@ -523,6 +523,12 @@ _Avoid_: project override
 **Regenerate title**:
 Writing a Session's title again with its text generator, from the whole conversation and the current title.
 
+**Prompt suggestion**:
+The next message the text generator for titles predicts after a turn the operator started, offered as a chip above
+the empty composer. A click or Tab puts it in the box; Escape dismisses it. Set in Settings › Text generation; Default
+writes none.
+_Avoid_: autocomplete, next prompt
+
 **Session pull requests**:
 The pull requests the console opened for a Session, kept as a list that the Session panel shows. It does not hold a pull request that only the conversation names, or one someone else opened.
 
@@ -776,6 +782,21 @@ sidebar, hovering it opens a menu of every tab. An old address goes to its new h
 Insights and Failures to the Activity page, Privacy to Storage & privacy, and a section General held to the tab that
 holds it now.
 _Avoid_: preferences, admin
+
+**Settings search**:
+The box in the Settings header, opened with mod+F or `/`, that finds a single setting by its name, section, tab or a
+word about it, and scrolls to its row, opening a folded part on the way.
+
+**Restore defaults**:
+Putting every changed setting on a Settings tab, or on all of Settings, back to its default after a dialog that lists
+them. A row's own Reset puts back one. A Repo's own settings stay.
+
+**Repo override**:
+A Repo's own value of one of the daemon settings a Repo can set: its default model, effort and Access mode, its text
+generation choices, its auto-settle rules, Carry on runs after a restart, and its worktree cleanup and submodules. It
+wins over the console's value for the Repo's Sessions. Settings shows a Repo's values when it is picked in Settings
+for; each row there is Overridden or Inherited, and Reset makes it inherit again.
+_Avoid_: project setting, scoped setting
 
 **Sidebar**:
 The left bar: New Session and Search at the top, then Work (Sessions, Pull requests, Monitor) and Set up (Repos,

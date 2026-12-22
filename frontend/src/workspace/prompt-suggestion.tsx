@@ -50,9 +50,10 @@ export function SuggestionChip({
   onDismiss: () => void;
 }) {
   return (
-    <div role="group" aria-label="Suggested next message" className="flex items-center gap-1.5 self-start">
+    <div data-prompt-suggestion className="flex items-center gap-1.5 self-start">
       <button
         type="button"
+        aria-label={`Suggested next message: ${text}`}
         title="Tab puts it in the box; edit it before you send"
         onClick={onAccept}
         className="flex max-w-[min(640px,80vw)] cursor-pointer items-center gap-2 rounded-full border border-accent-200 bg-accent-100 px-3 py-1 text-left text-xs text-accent-900 hover:border-accent-300"
