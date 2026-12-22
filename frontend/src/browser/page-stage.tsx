@@ -12,6 +12,11 @@ import { usePageStream } from './use-page-stream';
 /** Room kept around a device-sized page for its bezel. */
 const BEZEL = 20;
 const NOTICE_MS = 8000;
+/** How long the agent's pointer stays after its last action. */
+const AGENT_CURSOR_MS = 2500;
+
+/** Where the agent last acted, in the stage's own pixels, and how; `seq` is new for each action, for its ripple. */
+type AgentPointer = { left: number; top: number; action: string; seq: number };
 
 type Pointer = {
   clientX: number;
@@ -56,6 +61,7 @@ export function PageStage({
   const [box, setBox] = useState<Size>({ width: 0, height: 0 });
   const [framePage, setFramePage] = useState<Size | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [agentPointer, setAgentPointer] = useState<AgentPointer | null>(null);
   const fill = isFill(tab.viewport);
   const choose = useChooseFiles();
   const picker = useRef<HTMLInputElement>(null);
@@ -94,6 +100,19 @@ export function PageStage({
         void Promise.resolve()
           .then(() => navigator.clipboard.writeText(message.text))
           .catch(() => setNotice('The browser did not allow copying to the clipboard.'));
+      } else if (message.type === 'agent_cursor') {
+        const target = canvas.current;
+        const holder = stage.current;
+        const size = pageRef.current;
+        if (!target || !holder || !size || size.width <= 0 || size.height <= 0) return;
+        const drawnBox = target.getBoundingClientRect();
+        const stageBox = holder.getBoundingClientRect();
+        setAgentPointer((last) => ({
+          left: drawnBox.left - stageBox.left + (message.x * drawnBox.width) / size.width,
+          top: drawnBox.top - stageBox.top + (message.y * drawnBox.height) / size.height,
+          action: message.action,
+          seq: (last?.seq ?? 0) + 1,
+        }));
       } else if (message.type === 'recording_saved')
         setNotice(`${message.reason}: the recording is saved to the Output files as ${message.name}.`);
       else if (message.type === 'closed') onClosed();
@@ -141,6 +160,12 @@ export function PageStage({
     setBox({ width: node.clientWidth, height: node.clientHeight });
     return () => observer.disconnect();
   }, []);
+
+  useEffect(() => {
+    if (agentPointer === null) return;
+    const timer = setTimeout(() => setAgentPointer(null), AGENT_CURSOR_MS);
+    return () => clearTimeout(timer);
+  }, [agentPointer]);
 
   useEffect(() => {
     if (notice === null) return;
@@ -435,6 +460,7 @@ export function PageStage({
         }}
       />
       {overlay && <div className="absolute inset-0 overflow-auto bg-card">{overlay}</div>}
+      {agentPointer && <AgentCursor pointer={agentPointer} />}
       {findBar}
       <ZoomIndicator zoom={tab.zoom} below={Boolean(findBar)} />
       <div className="pointer-events-none absolute right-3 bottom-3 left-3 flex items-end justify-between gap-3">
@@ -520,6 +546,37 @@ export function PageStage({
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+/** The agent's pointer where it acts on the page, with a ripple for each click (t3code's AgentBrowserCursor). */
+function AgentCursor({ pointer }: { pointer: AgentPointer }) {
+  return (
+    <div
+      aria-hidden
+      data-agent-cursor={pointer.action}
+      style={{ left: pointer.left, top: pointer.top }}
+      className="pointer-events-none absolute z-10 transition-[left,top] duration-200 ease-out"
+    >
+      {pointer.action === 'click' && (
+        <span
+          key={pointer.seq}
+          className="absolute -top-3 -left-3 size-6 animate-ping rounded-full bg-accent/50 [animation-iteration-count:1]"
+        />
+      )}
+      <svg aria-hidden width="18" height="20" viewBox="0 0 18 20" className="text-accent drop-shadow-md">
+        <path
+          d="M1 1l6.5 17 2.6-7.3L17 8.2z"
+          fill="currentColor"
+          stroke="white"
+          strokeWidth="1.5"
+          strokeLinejoin="round"
+        />
+      </svg>
+      <span className="absolute top-5 left-3 rounded-full bg-neutral-900 px-2 py-0.5 text-[10px] whitespace-nowrap text-bg">
+        Agent · {pointer.action}
+      </span>
     </div>
   );
 }

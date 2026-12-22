@@ -96,6 +96,16 @@ export function BrowserPanel({
   const missing = state.data?.chrome === ChromeState.Missing;
   useRecordVisits(tabs, state.data?.profile);
 
+  // A tab the agent starts on comes forward, so the operator watches what it does; pick mode keeps the operator's tab.
+  const agentTabs = useRef(new Set<string>());
+  // biome-ignore lint/correctness/useExhaustiveDependencies: follows the tabs' agent marks only
+  useEffect(() => {
+    const now = new Set(tabs.filter((tab) => tab.agent_active).map((tab) => tab.id));
+    const started = [...now].find((id) => !agentTabs.current.has(id));
+    agentTabs.current = now;
+    if (started && started !== active?.id && pickTab === null) setPicked(started);
+  }, [tabs]);
+
   /**
    * An address goes in the blank tab, else a new one. A page opened for the operator (a link, a Local servers row,
    * a server that started) goes first in the tab already on that site, which reloads. The daemon's refusal shows
