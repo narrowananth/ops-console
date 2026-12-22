@@ -531,3 +531,21 @@ html[data-theme-id]:not([data-theme-id=""]) .term {
 [data-theme="dark"] .syntax-token {
   color: var(--token-dark, inherit);
 }
+
+/* The colour picker's hue strip: the rainbow is the track, the knob a ring. */
+.hue-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid white;
+  border-radius: 9999px;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.4);
+}
+.hue-slider::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border: 2px solid white;
+  border-radius: 9999px;
+  background: transparent;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.4);
+}

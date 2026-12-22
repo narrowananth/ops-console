@@ -3,6 +3,7 @@ import {
   getThemeColorsForMode,
   getThemeModes,
   type PublishedTheme,
+  type PublishedThemeFile,
   parseThemeFile,
   publishedThemeDefinitions,
   STANDARD_THEME,
@@ -193,4 +194,16 @@ export function setPublishedThemes(themes: readonly PublishedTheme[]): void {
 
 export function setDraftTheme(draft: ThemeDefinition | null): void {
   useThemes.setState({ draft });
+}
+
+/** A theme as the file `PUT /themes/:id` publishes for the whole machine. */
+export function publishedFileOf(theme: ThemeDefinition): PublishedThemeFile {
+  return {
+    version: 1,
+    name: theme.label,
+    appearance: theme.appearance,
+    colors: { ...theme.colors },
+    ...(theme.variants ? { variants: { ...theme.variants } } : {}),
+    ...(theme.css ? { css: theme.css } : {}),
+  };
 }
