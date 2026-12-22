@@ -269,7 +269,8 @@ async function mock(page: Page, answer: (url: URL) => { status?: number; json: u
 const settingsTab = (page: Page, name: string) =>
   page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: new RegExp(`^${name}\\b`) });
 
-const open = (page: Page, query = '') => page.goto(`${daemon.url}/agents?tab=usage${query}#token=${daemon.token}`);
+const open = (page: Page, query = '') =>
+  page.goto(`${daemon.url}/usage${query.replace(/^&/, '?')}#token=${daemon.token}`);
 
 test('Usage shows all accounts: the figures, the daily cost and each account, and links to Insights', async ({
   page,
@@ -299,7 +300,7 @@ test('Usage shows all accounts: the figures, the daily cost and each account, an
   }
   await expect(page.getByRole('link', { name: 'See what the agents did in Insights' })).toHaveAttribute(
     'href',
-    '/settings?tab=insights',
+    '/activity?tab=insights',
   );
 });
 
@@ -317,7 +318,7 @@ test('one account shows its own bars, its state and a trend by work, and links t
   await expect(page.getByRole('region', { name: 'By account' })).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'See what the agents did in Insights' })).toHaveAttribute(
     'href',
-    '/settings?tab=insights&account=a3',
+    '/activity?tab=insights&account=a3',
   );
   await expect(page.getByRole('group', { name: 'Agent' }).getByRole('button', { name: 'All agents' })).toHaveAttribute(
     'aria-pressed',
@@ -374,20 +375,19 @@ test('with every account disabled both tabs say so, and Open Accounts goes back 
   const banner = page.getByRole('alert').filter({ hasText: 'Every agent account is disabled.' });
   await expect(banner).toBeVisible();
   await banner.getByRole('button', { name: 'Open Accounts' }).click();
-  await expect(page).not.toHaveURL(/tab=usage/);
+  await expect(page).not.toHaveURL(/\/usage/);
   await expect(settingsTab(page, 'Accounts')).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('alert').filter({ hasText: 'Every agent account is disabled.' })).toBeVisible();
 });
 
-test('the tabs switch between Accounts and Usage', async ({ page }) => {
+test('the old Accounts and Usage tab addresses open Settings › Accounts and the Usage page', async ({ page }) => {
   await mock(page, () => ({ json: { data: REPORT } }));
   await page.goto(`${daemon.url}/agents#token=${daemon.token}`);
   await expect(settingsTab(page, 'Accounts')).toHaveAttribute('aria-current', 'page');
-  await settingsTab(page, 'Usage').click();
-  await expect(page).toHaveURL(/tab=usage/);
-  await expect(page.getByText('Estimated cost')).toBeVisible();
-  await settingsTab(page, 'Accounts').click();
   await expect(page.getByRole('list', { name: 'Claude Code accounts' })).toBeVisible();
+  await page.goto(`${daemon.url}/agents?tab=usage&range=30d#token=${daemon.token}`);
+  await expect(page).toHaveURL(/\/usage\?range=30d/);
+  await expect(page.getByText('Estimated cost')).toBeVisible();
 });
 
 for (const width of [1440, 1024]) {
@@ -434,7 +434,7 @@ test('All time shows the Usage history, says since when, and links to 90 days of
   }
   await expect(page.getByRole('link', { name: 'See what the agents did in Insights' })).toHaveAttribute(
     'href',
-    '/settings?tab=insights&range=90d',
+    '/activity?tab=insights&range=90d',
   );
   await page.getByRole('button', { name: '90 days' }).click();
   await expect(page).toHaveURL(/range=90d/);
