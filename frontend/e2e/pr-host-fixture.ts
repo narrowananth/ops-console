@@ -18,6 +18,7 @@ const ALL = [
   'edit_comment',
   'reactions',
   'checks',
+  'batch_review',
 ];
 
 // The pull request and every host write are answered here, so each test sees exactly what the page sent.

@@ -240,15 +240,20 @@ function ChangedFile({
               error={post.error}
               autoFocus
               onCancel={() => setDrafting(null)}
-              secondary={{
-                label: pending.comments.length > 0 ? 'Add to review' : 'Start a review',
-                title: 'Keep this comment with your review, and send them all together',
-                onSubmit: (body, done) => {
-                  pending.add({ body: body.trim(), file_path: file.name, line });
-                  done();
-                  setDrafting(null);
-                },
-              }}
+              // A host that takes no line comments with a review gets each comment posted alone.
+              secondary={
+                pr.capabilities.includes(PrCapability.BatchReview)
+                  ? {
+                      label: pending.comments.length > 0 ? 'Add to review' : 'Start a review',
+                      title: 'Keep this comment with your review, and send them all together',
+                      onSubmit: (body, done) => {
+                        pending.add({ body: body.trim(), file_path: file.name, line });
+                        done();
+                        setDrafting(null);
+                      },
+                    }
+                  : undefined
+              }
               onSubmit={(body, done) =>
                 post.mutate(
                   { body, file_path: file.name, line },

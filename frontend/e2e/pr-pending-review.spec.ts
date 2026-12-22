@@ -80,3 +80,15 @@ test('Remove takes one pending comment out, and Discard drops the review', async
   await expect(file.getByRole('note')).toHaveCount(0);
   expect(sent).toEqual([]);
 });
+
+test('A host that takes no line comments with a review offers no Start a review', async ({ page }) => {
+  const base = pullRequest({ files: [CART] });
+  const detail = { current: { ...base, capabilities: base.capabilities.filter((one) => one !== 'batch_review') } };
+  await routeHost(page, detail);
+  await openPullRequest(page);
+  await page.getByRole('tab', { name: 'Files changed' }).click();
+  const file = page.getByRole('region', { name: 'src/cart.ts' });
+  await commentOn(file, 2, 'Return early here?');
+  await expect(file.getByRole('button', { name: 'Add comment' })).toBeVisible();
+  await expect(file.getByRole('button', { name: 'Start a review' })).toHaveCount(0);
+});
