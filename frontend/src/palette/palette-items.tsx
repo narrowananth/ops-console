@@ -260,13 +260,11 @@ export function usePaletteSources(query: string, open: boolean): PaletteSources 
     title: 'Triage an issue',
     description: 'An agent looks into an Ops Console problem and helps file an issue',
     searchTerms: ['triage', 'bug', 'issue', 'report', 'broken', 'debug', 'help', 'support'],
+    // The palette closes as the row runs, so the answer is awaited outside it.
     run: () =>
-      triage.mutate(
-        {},
-        {
-          onSuccess: (started) => navigate(sessionPath(started.session_id)),
-          onError: (error) => showPaletteNotice(error.message, true),
-        },
+      void triage.mutateAsync({}).then(
+        (started) => navigate(sessionPath(started.session_id)),
+        (error: Error) => showPaletteNotice(error.message, true),
       ),
   });
   const frontend = bridge?.frontend;
