@@ -37,6 +37,7 @@ import { ApiError, validationFailed } from '../common/errors';
 import { defaultShell } from '../common/platform';
 import { layoutCommandApprovals, repos } from '../db/schema';
 import { STORE, type Store } from '../db/store';
+import { ManagedPolicy } from '../policy/managed-policy';
 import { RepoSettingsService } from '../settings/repo-settings.service';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
@@ -110,6 +111,7 @@ export class ProjectFileService {
     @Inject(SettingsService) private readonly settings: SettingsService,
     @Inject(SettingsRegistry) registry: SettingsRegistry,
     @Inject(RepoSettingsService) private readonly repoSettings: RepoSettingsService,
+    @Inject(ManagedPolicy) private readonly policy: ManagedPolicy,
     @Optional() @Inject(ActionLogService) private readonly actionLog?: ActionLogService,
   ) {
     registry.register({ key: WORKTREE_SUBMODULES_SETTING, schema: worktreeSubmodulesSettingSchema, default: null });
@@ -157,6 +159,7 @@ export class ProjectFileService {
       sparse_patterns_path: file.worktreeSparsePatternsPath ?? null,
       ignore_repositories: file.ignoreRepositories ?? [],
       layout,
+      layout_denied: layout.length > 0 ? this.policy.denial('worktreeLayoutCommands') : null,
       worktree_copy: file.worktreeCopy ?? [],
     };
   }
@@ -219,6 +222,11 @@ export class ProjectFileService {
     return { file, invalid, sparsePatterns, submodules, layout };
   }
 
+  /** Refuses with 403 `policy_denied` when the Managed policy keeps layout commands from running. */
+  refuseLayout(): void {
+    this.policy.refuse('worktreeLayoutCommands');
+  }
+
   isApproved(repoId: string, kind: LayoutCommandKind, command: string): boolean {
     const row = this.store.db
       .select({ commandHash: layoutCommandApprovals.commandHash })
@@ -233,6 +241,7 @@ export class ProjectFileService {
    * that changed since the page read it is refused, so the operator reads it again.
    */
   async approve(row: RepoRow, kind: LayoutCommandKind, command: string): Promise<void> {
+    this.policy.refuse('worktreeLayoutCommands');
     const view = await this.view(row);
     const current = view.layout.find((entry) => entry.kind === kind);
     if (!current) throw new ApiError(404, ErrorCode.NotFound, `${PROJECT_FILE_NAME} has no worktreeLayout.${kind}`);
@@ -269,6 +278,9 @@ export class ProjectFileService {
    * of what it printed when it fails.
    */
   runLayout(run: LayoutRun): Promise<void> {
+    // The Managed policy can stop layout commands whatever was approved; a Session needing one is refused.
+    const denied = this.policy.denial('worktreeLayoutCommands');
+    if (denied !== null) return Promise.reject(new ApiError(403, ErrorCode.PolicyDenied, denied));
     const previous = this.layoutQueue.get(run.repo.id) ?? Promise.resolve();
     const next = previous.catch(() => undefined).then(() => this.execLayout(run));
     this.layoutQueue.set(run.repo.id, next);

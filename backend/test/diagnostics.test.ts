@@ -287,6 +287,29 @@ describe('resources', () => {
 });
 
 describe('OTLP export', () => {
+  it('sends nothing and refuses a change when the Managed policy turns export off', async () => {
+    const collector = await receiver();
+    const daemon = await startTestDaemon({
+      modules: [{ module: BrokenModule }],
+      otlpEnv: { OPS_CONSOLE_OTLP_TRACES_URL: `${collector.url}/v1/traces` },
+      policy: { schemaVersion: 1, organization: 'Example Corp', limits: { otlpExport: false } },
+    });
+    running.push(daemon);
+    const state = otlpExportSchema.parse((await get(daemon, '/diagnostics/otlp')).body.data);
+    expect(state.traces).toMatchObject({ url: null, source: 'off' });
+    expect(state.policy_denied).toBe("Example Corp's policy does not allow OTLP export.");
+    const put = await request(daemon.url)
+      .put('/api/diagnostics/otlp')
+      .set(auth(daemon))
+      .send({ traces_url: `${collector.url}/v1/traces`, logs_url: null });
+    expect(put.status).toBe(403);
+    const check = await request(daemon.url)
+      .post('/api/diagnostics/otlp/checks')
+      .set(auth(daemon))
+      .send({ signal: 'traces' });
+    expect(check.status).toBe(403);
+  });
+
   it('sends spans to a saved URL with no headers, and counts what went', async () => {
     const collector = await receiver();
     const daemon = await start({ OPS_CONSOLE_OTLP_HEADERS: 'x-api-key=only-for-env-urls' });

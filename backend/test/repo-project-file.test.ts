@@ -53,9 +53,10 @@ async function commitRepo(dir: string, files: Record<string, string>): Promise<v
 }
 
 /** A daemon with Repos, worktrees and Session processes, and a Repo holding `files` on `main`. */
-async function start(files: Record<string, string> = {}) {
+async function start(files: Record<string, string> = {}, policy?: object) {
   const daemon = await startAgentDaemon({
     fixtureKinds: false,
+    ...(policy === undefined ? {} : { policy }),
     modules: [
       McpServersModule.forRoot({ probe: new FakeProbe(), launcher: '/opt/ops-console' }),
       ConnectorsModule.forRoot({ tools: new FakeConnectorTools() }),
@@ -482,6 +483,19 @@ describe('a Worktree layout', () => {
     // One changed character asks again.
     await commitRepo(dir, { 'ops-console.json': file({ worktreeLayout: { create: `${create};`, remove } }) });
     expect((await session()).status).toBe(409);
+  });
+
+  it('runs none, approved or not, when the Managed policy turns layout commands off', async () => {
+    const { http, repo, session } = await start(
+      { 'ops-console.json': file({ worktreeLayout: { create } }) },
+      { schemaVersion: 1, organization: 'Example Corp', limits: { worktreeLayoutCommands: false } },
+    );
+    expect(repo.project_file.layout_denied).toBe("Example Corp's policy does not allow worktree layout commands.");
+    const approve = await http.post(`/repos/${repo.id}/layout-approvals`, { kind: 'create', command: create });
+    expect(approve.status).toBe(403);
+    const refused = await session();
+    expect(refused.status).toBe(403);
+    expect(refused.body.error.code).toBe('policy_denied');
   });
 
   it('rolls back a layout that makes something other than a worktree of the Repo', async () => {

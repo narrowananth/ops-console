@@ -9,6 +9,7 @@ import {
 import { type OtlpExportSetting, otlpExportSettingSchema } from '@ops-console/shared';
 import { SESSION, type Session } from '../common/session';
 import { WsHub } from '../common/ws-hub';
+import { ManagedPolicy } from '../policy/managed-policy';
 import { SessionProcessPids } from '../processes/session-process-pids';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
@@ -85,15 +86,22 @@ export class DiagnosticsModule {
         },
         {
           provide: OtlpExporter,
-          inject: [OTLP_ENVIRONMENT, SettingsRegistry, SettingsService, SESSION],
+          inject: [OTLP_ENVIRONMENT, SettingsRegistry, SettingsService, SESSION, ManagedPolicy],
           useFactory: (
             env: OtlpEnvironment,
             registry: SettingsRegistry,
             settings: SettingsService,
             session: Session,
+            policy: ManagedPolicy,
           ) => {
             registry.register({ key: OTLP_SETTING, schema: otlpExportSettingSchema, default: OTLP_DEFAULT });
-            return new OtlpExporter(env, () => settings.get(OTLP_SETTING, otlpExportSettingSchema), session.version);
+            return new OtlpExporter(
+              env,
+              () => settings.get(OTLP_SETTING, otlpExportSettingSchema),
+              session.version,
+              fetch,
+              policy.denial('otlpExport'),
+            );
           },
         },
         DiagnosticsRunner,

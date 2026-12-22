@@ -94,6 +94,8 @@ export class OtlpExporter {
     private readonly saved: () => OtlpExportSetting,
     private readonly version: string,
     private readonly fetcher: typeof fetch = fetch,
+    /** Why the Managed policy turns export off; null when it allows it. Off sends nothing and tests nothing. */
+    private readonly policyDenied: string | null = null,
   ) {}
 
   start(intervalMs = EXPORT_INTERVAL_MS): void {
@@ -106,6 +108,7 @@ export class OtlpExporter {
   }
 
   endpoint(signal: OtlpSignal): OtlpEndpoint | null {
+    if (this.policyDenied !== null) return null;
     const saved = this.saved();
     return resolveEndpoint(this.env, signal, signal === OtlpSignal.Traces ? saved.traces_url : saved.logs_url);
   }
@@ -191,6 +194,7 @@ export class OtlpExporter {
    * without any.
    */
   async check(signal: OtlpSignal, url?: string): Promise<OtlpCheckResult> {
+    if (this.policyDenied !== null) return { result: 'unreachable', timed_out: false };
     const running = this.endpoint(signal);
     const target = url === undefined ? running : { url, headers: {} };
     if (target === null) return { result: 'unreachable', timed_out: false };
@@ -228,6 +232,10 @@ export class OtlpExporter {
         last_sent_at: queue.lastSentAt,
       };
     };
-    return { traces: one(OtlpSignal.Traces, saved.traces_url), logs: one(OtlpSignal.Logs, saved.logs_url) };
+    return {
+      traces: one(OtlpSignal.Traces, saved.traces_url),
+      logs: one(OtlpSignal.Logs, saved.logs_url),
+      policy_denied: this.policyDenied,
+    };
   }
 }

@@ -39,6 +39,11 @@ export function LayoutApprovalDialog({ repo, onClose }: { repo: Repo; onClose: (
           the Repo's folder, with ten minutes each. Read each one before you approve it: the approval holds for this
           exact text on this machine.
         </p>
+        {repo.project_file.layout_denied !== null && (
+          <p role="note" className="m-0 text-xs text-warn">
+            {repo.project_file.layout_denied} No Session runs these commands, approved or not.
+          </p>
+        )}
         {repo.project_file.layout.length === 0 && (
           <p className="m-0 text-xs text-neutral-700">The file has no worktreeLayout any more.</p>
         )}
@@ -64,7 +69,7 @@ export function LayoutApprovalDialog({ repo, onClose }: { repo: Repo; onClose: (
               <Button
                 variant={command.approved ? 'secondary' : 'primary'}
                 className="px-2.5 py-1 text-xs"
-                disabled={approval.isPending}
+                disabled={approval.isPending || (!command.approved && repo.project_file.layout_denied !== null)}
                 onClick={() =>
                   approval.mutate({
                     repoId: repo.id,

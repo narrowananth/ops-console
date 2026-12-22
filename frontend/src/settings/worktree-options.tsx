@@ -124,7 +124,10 @@ function LayoutRow({ repo }: { repo: Repo }) {
     <li aria-label={`Worktree layout of ${repo.name}`}>
       <RuleRow
         title={repo.name}
-        text={pending === 0 ? 'Every command approved.' : `${pending} command${pending === 1 ? '' : 's'} to approve.`}
+        text={
+          repo.project_file.layout_denied ??
+          (pending === 0 ? 'Every command approved.' : `${pending} command${pending === 1 ? '' : 's'} to approve.`)
+        }
       >
         <Button className="px-2.5 py-1 text-xs" onClick={() => setOpen(true)}>
           Review
