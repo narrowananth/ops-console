@@ -35,8 +35,14 @@ test('Diagnostics shows the daemon log, its spans and processes, and saves an OT
   await otlp.getByRole('button', { name: 'Test' }).first().click();
   await expect(otlp.getByText('Unreachable')).toBeVisible();
 
+  const metrics = otlp.getByLabel('Metrics');
+  await metrics.fill('http://127.0.0.1:1/v1/metrics');
+  await otlp.getByRole('button', { name: 'Save' }).click();
+  await expect(otlp.getByText('saved here')).toHaveCount(2);
+
   // The daemon is shared with the other specs: turn the export off again.
   await traces.fill('');
+  await metrics.fill('');
   await otlp.getByRole('button', { name: 'Save' }).click();
   await expect(otlp.getByText('saved here')).toHaveCount(0);
 });

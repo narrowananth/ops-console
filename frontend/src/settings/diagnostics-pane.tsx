@@ -515,28 +515,30 @@ function OtlpSection({ canChange }: { canChange: boolean }) {
   const save = useSaveOtlp();
   const [traces, setTraces] = useState<string | null>(null);
   const [logs, setLogs] = useState<string | null>(null);
+  const [metrics, setMetrics] = useState<string | null>(null);
   const data = otlp.data;
   if (otlp.isPending) {
     return (
-      <Section title="OTLP export" sub="Send Trace spans and log lines to an OpenTelemetry collector">
+      <Section title="OTLP export" sub="Send Trace spans, log lines and metrics to an OpenTelemetry collector">
         <Empty>Loading the export…</Empty>
       </Section>
     );
   }
   if (otlp.isError || !data) {
     return (
-      <Section title="OTLP export" sub="Send Trace spans and log lines to an OpenTelemetry collector">
+      <Section title="OTLP export" sub="Send Trace spans, log lines and metrics to an OpenTelemetry collector">
         <Empty>Could not read the export: {otlp.error?.message}</Empty>
       </Section>
     );
   }
   const tracesValue = traces ?? data.traces.saved_url ?? '';
   const logsValue = logs ?? data.logs.saved_url ?? '';
+  const metricsValue = metrics ?? data.metrics.saved_url ?? '';
   const blank = (text: string) => (text.trim() === '' ? null : text.trim());
   return (
     <Section
       title="OTLP export"
-      sub="Send Trace spans and log lines to an OpenTelemetry collector, over HTTP as JSON, every 10 seconds. Headers, such as an API key, come only from OPS_CONSOLE_OTLP_HEADERS."
+      sub="Send Trace spans, log lines and metrics (memory, CPU, the event loop, requests and runs by outcome, process groups) to an OpenTelemetry collector you run, over HTTP as JSON, every 10 seconds. Nothing is sent until a URL is set. Headers, such as an API key, come only from OPS_CONSOLE_OTLP_HEADERS."
     >
       <div className="divide-y divide-line">
         <SignalRow
@@ -555,6 +557,14 @@ function OtlpSection({ canChange }: { canChange: boolean }) {
           onChange={setLogs}
           canChange={canChange}
         />
+        <SignalRow
+          label="Metrics"
+          signal={OtlpSignal.Metrics}
+          state={data.metrics}
+          value={metricsValue}
+          onChange={setMetrics}
+          canChange={canChange}
+        />
         <div className="flex items-center justify-end gap-3 px-5 py-3">
           {save.isError && <span className="text-xs text-accent-700">{save.error.message}</span>}
           {save.isPending && <Spinner />}
@@ -564,11 +574,12 @@ function OtlpSection({ canChange }: { canChange: boolean }) {
             disabled={!canChange || save.isPending}
             onClick={() =>
               save.mutate(
-                { traces_url: blank(tracesValue), logs_url: blank(logsValue) },
+                { traces_url: blank(tracesValue), logs_url: blank(logsValue), metrics_url: blank(metricsValue) },
                 {
                   onSuccess: () => {
                     setTraces(null);
                     setLogs(null);
+                    setMetrics(null);
                   },
                 },
               )

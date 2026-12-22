@@ -168,6 +168,7 @@ export type SignalProcess = z.infer<typeof signalProcessSchema>;
 export enum OtlpSignal {
   Traces = 'traces',
   Logs = 'logs',
+  Metrics = 'metrics',
 }
 
 export enum OtlpSource {
@@ -191,6 +192,8 @@ export const savedOtlpUrlSchema = z
 export const otlpExportSettingSchema = z.object({
   traces_url: savedOtlpUrlSchema.nullable(),
   logs_url: savedOtlpUrlSchema.nullable(),
+  /** Off until the operator sets it: the console sends no metrics anywhere on its own. */
+  metrics_url: savedOtlpUrlSchema.nullable().default(null),
 });
 export type OtlpExportSetting = z.infer<typeof otlpExportSettingSchema>;
 
@@ -210,7 +213,11 @@ export const otlpSignalStateSchema = z.object({
 });
 export type OtlpSignalState = z.infer<typeof otlpSignalStateSchema>;
 
-export const otlpExportSchema = z.object({ traces: otlpSignalStateSchema, logs: otlpSignalStateSchema });
+export const otlpExportSchema = z.object({
+  traces: otlpSignalStateSchema,
+  logs: otlpSignalStateSchema,
+  metrics: otlpSignalStateSchema,
+});
 export type OtlpExport = z.infer<typeof otlpExportSchema>;
 
 export const otlpCheckBodySchema = z.object({

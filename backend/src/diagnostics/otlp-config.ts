@@ -17,14 +17,17 @@ const optional = z
 const otlpEnvSchema = z.object({
   OPS_CONSOLE_OTLP_TRACES_URL: optional,
   OPS_CONSOLE_OTLP_LOGS_URL: optional,
+  OPS_CONSOLE_OTLP_METRICS_URL: optional,
   OPS_CONSOLE_OTLP_HEADERS: optional,
   OTEL_SDK_DISABLED: optional,
   OTEL_EXPORTER_OTLP_ENDPOINT: optional,
   OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: optional,
   OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: optional,
+  OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: optional,
   OTEL_EXPORTER_OTLP_HEADERS: optional,
   OTEL_EXPORTER_OTLP_TRACES_HEADERS: optional,
   OTEL_EXPORTER_OTLP_LOGS_HEADERS: optional,
+  OTEL_EXPORTER_OTLP_METRICS_HEADERS: optional,
 });
 
 /** The OTLP variables the daemon started with, parsed once. */
@@ -54,7 +57,11 @@ export function parseHeaders(text: string | undefined): Record<string, string> {
   return headers;
 }
 
-const SIGNAL_NAME: Record<OtlpSignal, 'TRACES' | 'LOGS'> = { [OtlpSignal.Traces]: 'TRACES', [OtlpSignal.Logs]: 'LOGS' };
+const SIGNAL_NAME: Record<OtlpSignal, 'TRACES' | 'LOGS' | 'METRICS'> = {
+  [OtlpSignal.Traces]: 'TRACES',
+  [OtlpSignal.Logs]: 'LOGS',
+  [OtlpSignal.Metrics]: 'METRICS',
+};
 
 /**
  * A signal's endpoint, in t3code's order: `OPS_CONSOLE_OTLP_<SIGNAL>_URL` with `OPS_CONSOLE_OTLP_HEADERS`; then

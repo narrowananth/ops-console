@@ -142,6 +142,11 @@ export class ResourceMonitor {
     clearInterval(this.timer);
   }
 
+  /** The newest reading, if one was taken. */
+  latest(): Sample | undefined {
+    return this.samples.at(-1);
+  }
+
   /** The process table, without the programs the read itself started. */
   private async read(): Promise<{ table: ProcessReading[]; all: Set<number> }> {
     const own = new Set<number>();

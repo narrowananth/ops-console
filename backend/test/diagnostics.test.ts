@@ -369,5 +369,44 @@ describe('OTLP export', () => {
     await exporter.flush();
     const state = exporter.state();
     expect([state.traces.source, state.traces.sent, state.logs.source, state.logs.sent]).toEqual(['off', 0, 'off', 0]);
+    expect([state.metrics.source, state.metrics.sent]).toEqual(['off', 0]);
+  });
+
+  it('sends metrics only to the URL the operator saved: memory, the event loop, requests by status class', async () => {
+    const collector = await receiver();
+    const daemon = await start({});
+    const put = (body: object) => request(daemon.url).put('/api/diagnostics/otlp').set(auth(daemon)).send(body);
+    // A setting saved before metrics existed still reads, with metrics off.
+    expect((await put({ traces_url: null, logs_url: null })).body.data.metrics.source).toBe('off');
+    await put({ traces_url: null, logs_url: null, metrics_url: `${collector.url}/v1/metrics` }).expect(200);
+
+    await get(daemon, '/settings').expect(200);
+    await get(daemon, '/no-such-route').expect(404);
+    await daemon.app.get(OtlpExporter).flush();
+
+    const sent = collector.received.at(-1);
+    expect(sent?.path).toBe('/v1/metrics');
+    const body = sent?.body as {
+      resourceMetrics: { scopeMetrics: { metrics: { name: string; sum?: { dataPoints: unknown[] } }[] }[] }[];
+    };
+    const metrics = body.resourceMetrics[0]?.scopeMetrics[0]?.metrics ?? [];
+    const names = metrics.map((metric) => metric.name);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        'process.memory.rss',
+        'process.cpu.utilization',
+        'nodejs.eventloop.utilization',
+        'nodejs.eventloop.delay.p99',
+        'http.server.requests',
+        'ops_console.otlp.export.failures',
+      ]),
+    );
+    const requests = JSON.stringify(metrics.find((metric) => metric.name === 'http.server.requests'));
+    expect(requests).toContain('2xx');
+    expect(requests).toContain('4xx');
+    expect(requests).not.toContain('/api/settings');
+    const state = otlpExportSchema.parse((await get(daemon, '/diagnostics/otlp')).body.data);
+    expect(state.metrics).toMatchObject({ source: 'settings', failed: 0 });
+    expect(state.metrics.sent).toBeGreaterThan(0);
   });
 });

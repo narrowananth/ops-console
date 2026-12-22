@@ -13,6 +13,7 @@ import { SessionProcessPids } from '../processes/session-process-pids';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 import { DaemonLogs } from './daemon-logs';
+import { DaemonMetrics } from './daemon-metrics';
 import { DiagnosticsController } from './diagnostics.controller';
 import { OTLP_ENVIRONMENT, type OtlpEnvironment } from './otlp-config';
 import { OtlpExporter } from './otlp-exporter';
@@ -31,11 +32,13 @@ export type DiagnosticsParts = {
 };
 
 export const OTLP_SETTING = 'otlp_export';
-const OTLP_DEFAULT: OtlpExportSetting = { traces_url: null, logs_url: null };
+const OTLP_DEFAULT: OtlpExportSetting = { traces_url: null, logs_url: null, metrics_url: null };
 
 /** Starts the resource readings and the OTLP export with the daemon, and feeds them the log, spans and hub events. */
 @Injectable()
 class DiagnosticsRunner implements OnApplicationBootstrap, OnModuleDestroy {
+  private readonly metrics: DaemonMetrics;
+
   constructor(
     @Inject(DaemonLogs) logs: DaemonLogs,
     @Inject(TraceSpans) spans: TraceSpans,
@@ -44,8 +47,14 @@ class DiagnosticsRunner implements OnApplicationBootstrap, OnModuleDestroy {
     @Inject(ResourceMonitor) private readonly monitor: ResourceMonitor,
     @Inject(TraceFile) private readonly traceFile: TraceFile,
   ) {
+    this.metrics = new DaemonMetrics(
+      () => monitor.latest(),
+      () => exporter.failures(),
+    );
+    exporter.useMetrics(this.metrics);
     logs.onLine((line) => exporter.addLog(line));
     spans.onSpan((span) => {
+      this.metrics.onSpan(span);
       exporter.addSpan(span);
       traceFile.add(span);
     });
@@ -60,6 +69,7 @@ class DiagnosticsRunner implements OnApplicationBootstrap, OnModuleDestroy {
   async onModuleDestroy(): Promise<void> {
     this.monitor.stop();
     this.exporter.stop();
+    this.metrics.stop();
     await this.traceFile.flush();
   }
 }
