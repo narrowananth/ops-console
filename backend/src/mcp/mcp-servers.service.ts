@@ -39,7 +39,7 @@ import { ApiError } from '../common/errors';
 import { StartupQueue } from '../common/startup-queue';
 import { WsHub } from '../common/ws-hub';
 import type { ClaudeCredentials } from '../connectors/claude-credentials';
-import { HostedAuthError, HostedUnreachable } from '../connectors/hosted-mcp';
+import { HostedAuthError, type HostedOpen, HostedUnreachable, hostedMcp } from '../connectors/hosted-mcp';
 import { disabledMcpServers, healthChecks, removedMcpServers } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { KEYCHAIN_HANDOVER, type KeychainHandoverTracker } from '../keychain/handover-state';
@@ -546,6 +546,26 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
       void this.answered(name).catch(() => {});
       throw new ApiError(409, ErrorCode.InvalidState, `${error.message}: sign in again in Ops Console`);
     }
+  }
+
+  /**
+   * A session with hosted server `name` at `url` on the console's own Daemon sign-in, for the daemon's calls (the Issues
+   * page's Jira and Shortcut); null when the console holds no sign-in made for that address. A token the server turns
+   * away is refreshed once, here, as a bridge's would be.
+   */
+  async daemonSignedIn(name: string, url: string): Promise<HostedOpen | null> {
+    if (!(await this.hosted.held(name))) return null;
+    const signIn = this.hosted.of(name, labelOf(name));
+    if (!(await signIn.boundTo(url))) return null;
+    return async (use, signal) => {
+      const first = await signIn.accessToken();
+      try {
+        return await hostedMcp(url, { bearer: first })(use, signal);
+      } catch (error) {
+        if (!(error instanceof HostedAuthError)) throw error;
+        return hostedMcp(url, { bearer: await signIn.accessToken(first) })(use, signal);
+      }
+    };
   }
 
   /** The hosted server a registered entry bridges to; `null` for any other entry. */
