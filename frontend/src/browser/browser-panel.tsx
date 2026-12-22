@@ -4,6 +4,7 @@ import { Button } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { Empty } from '../components/ui/empty';
 import { PREVIEW_ATTR, useCommand } from '../keybindings/commands';
+import { useRecordTab } from '../lib/browser-queries';
 import {
   useBrowserState,
   useClearBrowserData,
@@ -85,6 +86,9 @@ export function BrowserPanel({
   // The tab in pick mode: leaving it for another tab ends the mode.
   const [pickTab, setPickTab] = useState<string | null>(null);
   const windows = usePopOuts('ops-console-tab-');
+  const record = useRecordTab();
+  // Where the last recording went, until the next one starts.
+  const [recorded, setRecorded] = useState<string | null>(null);
   const screenshot = useScreenshotMarkup(sessionId, setRefused);
 
   const tabs = state.data?.tabs ?? [];
@@ -299,6 +303,18 @@ export function BrowserPanel({
               void openThroughTunnel(active.url).then((why) => why && setRefused(why));
             else external.mutate(active.id);
           }}
+          onRecord={() => {
+            if (!active) return;
+            setRefused(null);
+            setRecorded(null);
+            record.mutate(
+              { tabId: active.id, on: active.recording === null },
+              {
+                onSuccess: (file) => file && setRecorded(file.name),
+                onError: (error) => setRefused(error.message),
+              },
+            );
+          }}
           onScreenshot={() => {
             if (!active) return;
             setRefused(null);
@@ -321,6 +337,19 @@ export function BrowserPanel({
           {body}
         </div>
       </InspectorLayout>
+      {recorded && (
+        <p role="status" className="m-0 flex items-center gap-2 px-3.5 py-1.5 text-xs text-neutral-700">
+          <span className="min-w-0 flex-1 truncate">Saved {recorded} to the Output files.</span>
+          <button
+            type="button"
+            aria-label="Dismiss"
+            onClick={() => setRecorded(null)}
+            className="cursor-pointer border-0 bg-transparent p-0 text-neutral-600 hover:text-text"
+          >
+            ×
+          </button>
+        </p>
+      )}
       {screenshot.element}
       {clearing && (
         <ConfirmDialog

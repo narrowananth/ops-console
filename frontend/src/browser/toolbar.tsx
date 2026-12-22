@@ -11,7 +11,8 @@ import {
   type Viewport,
 } from '@ops-console/shared';
 import { useId, useState } from 'react';
-import { CameraIcon, CodeIcon, CookieIcon, ExternalIcon, PointerIcon } from '../components/ui/icons';
+import { duration, useNow } from '../components/ui/elapsed';
+import { CameraIcon, CodeIcon, CookieIcon, ExternalIcon, PointerIcon, RecordIcon } from '../components/ui/icons';
 import { useShortcutLabel } from '../keybindings/commands';
 import { clampSide, customViewport, isFill, presetViewport, rotateViewport, viewportLabel } from './geometry';
 import { forgetVisit, suggest, useFavicons, useHistory } from './history';
@@ -26,7 +27,7 @@ const PRESSED = 'aria-pressed:bg-neutral-200 aria-pressed:text-accent-700';
 
 /**
  * Back, forward and reload (stop while loading), the address field, then one icon button per action: the device menu,
- * the window button, Pick an element, Inspect, Screenshot, Open in your browser and Clear cookies. With no tab, only the address
+ * the window button, Pick an element, Inspect, Screenshot, Record, Open in your browser and Clear cookies. With no tab, only the address
  * field works: an address makes the first tab. A tab's own window passes neither `onWindow` nor `onClear`: it has no
  * window button, and clearing the Session's cookies stays the panel's. In a narrow row the address field shrinks to its
  * least first, and then the buttons wrap to a second row together.
@@ -46,6 +47,7 @@ export function Toolbar({
   onInspect,
   onExternal,
   onScreenshot,
+  onRecord,
   onClear,
 }: {
   tab: Tab | undefined;
@@ -66,6 +68,8 @@ export function Toolbar({
   onExternal: () => void;
   /** Takes the page as it is now, to mark up and send. */
   onScreenshot: () => void;
+  /** Starts recording the tab, or ends it while `tab.recording` is set. */
+  onRecord: () => void;
   onClear?: () => void;
 }) {
   const [custom, setCustom] = useState(false);
@@ -212,6 +216,7 @@ export function Toolbar({
           >
             <CameraIcon />
           </button>
+          <RecordButton recording={tab?.recording ?? null} disabled={blank && !tab?.recording} onRecord={onRecord} />
           <button
             type="button"
             aria-label="Open in your browser"
@@ -242,6 +247,44 @@ export function Toolbar({
       )}
       {tab?.loading && <div aria-hidden className="h-0.5 animate-pulse bg-accent" />}
     </div>
+  );
+}
+
+/** Record, and while it records, Stop with the time so far. */
+function RecordButton({
+  recording,
+  disabled,
+  onRecord,
+}: {
+  recording: { started_at: string } | null;
+  disabled: boolean;
+  onRecord: () => void;
+}) {
+  const now = useNow(recording !== null);
+  if (recording === null)
+    return (
+      <button
+        type="button"
+        aria-label="Record"
+        title="Record this tab to a video in the Output files"
+        disabled={disabled}
+        onClick={onRecord}
+        className={ROUND}
+      >
+        <RecordIcon />
+      </button>
+    );
+  return (
+    <button
+      type="button"
+      aria-label="Stop recording"
+      title="Stop recording and keep the video in the Output files"
+      onClick={onRecord}
+      className="flex flex-none cursor-pointer items-center gap-1.5 rounded-full border border-accent-400 bg-card px-2 py-0.5 font-mono text-[11px] text-accent-700 hover:bg-neutral-200"
+    >
+      <span aria-hidden className="size-2 animate-pulse rounded-full bg-accent" />
+      {duration(now - Date.parse(recording.started_at))}
+    </button>
   );
 }
 

@@ -34,3 +34,15 @@ export function useSaveScreenshot() {
       ).then((body) => body.data),
   });
 }
+
+/** Starts recording the tab, or ends it: the video is kept in the Session's Output files. */
+export function useRecordTab() {
+  return useMutation({
+    mutationFn: ({ tabId, on }: { tabId: string; on: boolean }) =>
+      on
+        ? apiSend('POST', `/browser/tabs/${tabId}/recording`, undefined, z.undefined()).then(() => null)
+        : apiSend('DELETE', `/browser/tabs/${tabId}/recording`, undefined, z.object({ data: outputFileSchema })).then(
+            (body) => body.data,
+          ),
+  });
+}

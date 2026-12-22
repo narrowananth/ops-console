@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Empty } from '../components/ui/empty';
 import { PREVIEW_ATTR, useKeybindingDispatch } from '../keybindings/commands';
 import { ApiError } from '../lib/api';
+import { useRecordTab } from '../lib/browser-queries';
 import { useBrowserState, useOpenExternal, usePatchTab, useStoreTab } from '../lib/queries';
 import { deliverPick, usePickEnds } from './element-picks';
 import { InspectorLayout } from './inspector-dock';
@@ -34,6 +35,9 @@ export function BrowserWindow({ sessionId, tabId }: { sessionId: string; tabId: 
   const [sent, setSent] = useState(false);
   usePickEnds(sessionId, () => setPicking(false));
   const root = useRef<HTMLElement>(null);
+  const record = useRecordTab();
+  // Where the last recording went, until the next one starts.
+  const [recorded, setRecorded] = useState<string | null>(null);
   const screenshot = useScreenshotMarkup(sessionId, setRefused, () => setSent(true));
   // The window is a page of its own: it runs the console's shortcuts itself.
   useKeybindingDispatch();
@@ -93,12 +97,37 @@ export function BrowserWindow({ sessionId, tabId }: { sessionId: string; tabId: 
           if (tunnelPort(tab.url) !== null) void openThroughTunnel(tab.url).then((why) => why && setRefused(why));
           else external.mutate(tabId);
         }}
+        onRecord={() => {
+          if (!tab) return;
+          setRefused(null);
+          setRecorded(null);
+          record.mutate(
+            { tabId: tab.id, on: tab.recording === null },
+            {
+              onSuccess: (file) => file && setRecorded(file.name),
+              onError: (error) => setRefused(error.message),
+            },
+          );
+        }}
         onScreenshot={() => {
           setRefused(null);
           setSent(false);
           screenshot.start(tabId);
         }}
       />
+      {recorded && (
+        <p role="status" className="m-0 flex items-center gap-2 px-3.5 py-1.5 text-xs text-neutral-700">
+          <span className="min-w-0 flex-1 truncate">Saved {recorded} to the Output files.</span>
+          <button
+            type="button"
+            aria-label="Dismiss"
+            onClick={() => setRecorded(null)}
+            className="cursor-pointer border-0 bg-transparent p-0 text-neutral-600 hover:text-text"
+          >
+            ×
+          </button>
+        </p>
+      )}
       {screenshot.element}
       {sent && (
         <p role="status" className="m-0 px-3.5 py-1.5 text-xs text-neutral-700">

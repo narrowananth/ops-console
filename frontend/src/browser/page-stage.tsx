@@ -94,7 +94,9 @@ export function PageStage({
         void Promise.resolve()
           .then(() => navigator.clipboard.writeText(message.text))
           .catch(() => setNotice('The browser did not allow copying to the clipboard.'));
-      } else onClosed();
+      } else if (message.type === 'recording_saved')
+        setNotice(`${message.reason}: the recording is saved to the Output files as ${message.name}.`);
+      else if (message.type === 'closed') onClosed();
     },
     (frame) => {
       frameCache.remember(tab.id, frame);
