@@ -68,7 +68,6 @@ import {
   launcherArgv,
   parseEnv,
   secretsKey,
-  shellFree,
   unwrapLauncher,
   withoutCmd,
 } from './launcher';
@@ -686,7 +685,9 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     try {
       // The launcher hands a server the values of its Keychain item: wait until the items are this app's.
       await this.handover.idle();
-      return Object.keys(await this.storedEnv(name)).length > 0 ? { ...pick, replaces } : null;
+      const held =
+        Object.keys(await this.storedEnv(name)).length > 0 || (await this.keychain.get(argvKey(name))) !== null;
+      return held ? { ...pick, replaces } : null;
     } catch {
       return null;
     }
@@ -1362,8 +1363,9 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     await this.homeReady();
     try {
       // A launcher server's values are bound to the command registered here, word for word.
-      if (Object.keys(env).length > 0)
-        await this.saveEnv(name, env, spec.transport === 'stdio' ? spec.args.slice(3) : []);
+      const launched = spec.transport === 'stdio' && unwrapLauncher(this.config.launcher, spec.command, spec.args);
+      if (Object.keys(env).length > 0) await this.saveEnv(name, env, launched ? spec.args.slice(3) : []);
+      else if (launched) await this.bindArgv(name, spec.args.slice(3));
       else await this.dropEnv(name);
       // Project scope is one `.mcp.json` in the Repo, written once. Otherwise the active account registers through
       // `claude mcp`, and the others get the entry it wrote copied into their config files.
@@ -1456,10 +1458,9 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
       const [command, args] = helper
         ? helperArgv(this.config.launcher, helper, words.slice(1))
         : [own ? this.config.launcher : first, words];
-      if (Object.keys(env).length === 0) {
-        const [direct, directArgs] = own ? [command, args] : shellFree(command, args);
-        return { name, scope, transport: 'stdio', command: direct, args: directArgs };
-      }
+      // The console's own helpers start as they are; every other command goes through the launcher, which hands it
+      // its Keychain values and starts it on demand (`on-demand.ts`).
+      if (own && Object.keys(env).length === 0) return { name, scope, transport: 'stdio', command, args };
       const [launcher, launcherArgs] = launcherArgv(this.config.launcher, name, command, args);
       return { name, scope, transport: 'stdio', command: launcher, args: launcherArgs };
     }
@@ -1483,6 +1484,13 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
 
   private async dropEnv(name: string): Promise<void> {
     await this.keychain.delete(secretsKey(name));
+  /** A launcher server with no values: only its command is kept, so `canonical` copies it into every folder. */
+  private async bindArgv(name: string, argv: string[]): Promise<void> {
+    await this.keychain.delete(secretsKey(name));
+    await this.keychain.set(argvKey(name), JSON.stringify(argv));
+    this.envs.set(name, {});
+  }
+
     await this.keychain.delete(argvKey(name));
     this.envs.set(name, {});
   }

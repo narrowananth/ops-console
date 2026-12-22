@@ -4,7 +4,7 @@ import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough, type Readable, type Writable } from 'node:stream';
 import { z } from 'zod';
-import { findOnPath, machinePaths, spawnProgram } from '../common/platform';
+import { machinePaths, spawnProgram } from '../common/platform';
 import { HANDOVER_FLAG, waitForHandover } from '../keychain/handover';
 import { HANDOVER_LIMIT_MS, type Keychain } from '../keychain/keychain';
 import { discardBroken, isModuleMissing, NpmPackages, type Prepared, QUICK_FAIL_MS } from './npm-packages';
@@ -110,21 +110,6 @@ function helperOf(launcher: string, command: string, args: string[]): { helper: 
 
 /** A helper's name as `ops-console <helper>` takes it, or null for a word that names none. */
 export const helperNamed = (word: string): Helper | null => HELPERS.find((name) => name === word) ?? null;
-
-/**
- * A registered stdio command as Claude Code starts it with no shell. On Windows a `.cmd` or `.bat` command, such as
- * `npx`, goes through `cmd /c`, as Claude Code's docs advise; elsewhere it is as given.
- */
-export function shellFree(
-  command: string,
-  args: string[],
-  platform: string = process.platform,
-  env: NodeJS.ProcessEnv = process.env,
-): [string, string[]] {
-  if (platform !== 'win32') return [command, args];
-  const found = /[\\/]/.test(command) ? command : findOnPath(command, platform, env);
-  return found !== null && /\.(cmd|bat)$/i.test(found) ? ['cmd', ['/c', command, ...args]] : [command, args];
-}
 
 /** The command a `cmd /c` registration runs; any other command as it is. */
 export function withoutCmd(command: string, args: string[]): { command: string; args: string[] } {

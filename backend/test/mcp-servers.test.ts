@@ -9,7 +9,7 @@ import { McpServersService } from '../src/mcp/mcp-servers.service';
 import { type AgentDaemon, api, converse, listen, signIn, startAgentDaemon, until } from './agent-fixtures';
 import { FakeKeychain } from './fakes/keychain';
 import { FakeProbe } from './fakes/probe';
-import { tempDir } from './helpers';
+import { launched, tempDir } from './helpers';
 
 const LAUNCHER = '/opt/ops-console/bin/ops-console';
 
@@ -609,7 +609,7 @@ describe('authenticating and reconnecting', () => {
     expect((await registered(ctx.dirs[1] ?? '')).tools).toBeUndefined();
     const reconnected = await api(ctx.daemon).post('/mcp-servers/tools/checks');
     expect(reconnected.status).toBe(200);
-    expect((await registered(ctx.dirs[1] ?? '')).tools).toMatchObject({ command: 'node', args: ['a.js'] });
+    expect((await registered(ctx.dirs[1] ?? '')).tools).toMatchObject(launched(LAUNCHER, 'tools', 'node', 'a.js'));
   });
 });
 

@@ -52,12 +52,11 @@ export async function writeProgram(file: string, script: string): Promise<string
   return `${file}.cmd`;
 }
 
-/**
- * An `npx` server as the console registers it with Claude Code: through `cmd /c` on Windows, which can't start a
- * `.cmd` (linux-and-windows, Settled), and as given elsewhere.
- */
-export const registeredNpx = (...args: string[]): { command: string; args: string[] } =>
-  WINDOWS ? { command: 'cmd', args: ['/c', 'npx', ...args] } : { command: 'npx', args };
+/** A stdio server as the console registers it with Claude Code: through the launcher, which starts it on demand. */
+export const launched = (launcher: string, name: string, command: string, ...args: string[]) => ({
+  command: launcher,
+  args: ['mcp-exec', name, '--', command, ...args],
+});
 
 export const FAKE_CLAUDE = fakeProgram(path.resolve(import.meta.dirname, 'fakes/claude.mjs'));
 export const MIGRATIONS_DIR = path.resolve(import.meta.dirname, '../drizzle');
