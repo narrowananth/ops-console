@@ -97,7 +97,7 @@ test('a pull request links the Sessions on its branch, and New Session waits whi
   await page.goto(`${daemon.url}/pull-requests?pr=r1%2F7#token=${daemon.token}`);
 
   await expect(page.getByText('Sessions on this pull request:')).toBeVisible();
-  const newSession = page.getByRole('button', { name: 'New Session' });
+  const newSession = page.getByRole('main').getByRole('button', { name: 'New Session' });
   await expect(newSession).toBeDisabled();
   await expect(newSession).toHaveAttribute('title', 'A Session is already linked to this pull request');
   await page.getByRole('link', { name: 'Session s1 · idle' }).click();
@@ -110,7 +110,7 @@ test('New Session opens one on the branch with the PR in its draft when no Sessi
   const created = await routeWorkspace(page, [], false);
   await page.goto(`${daemon.url}/pull-requests?pr=r1%2F7#token=${daemon.token}`);
 
-  const newSession = page.getByRole('button', { name: 'New Session' });
+  const newSession = page.getByRole('main').getByRole('button', { name: 'New Session' });
   await expect(newSession).toBeEnabled();
   await newSession.click();
   await expect(page).toHaveURL(/\/sessions\?session=s2$/);
@@ -189,9 +189,12 @@ test('the sidebar tray lists every agent run going, says which wait on the opera
   );
   await page.goto(`${daemon.url}/repos#token=${daemon.token}`);
 
+  const card = page.getByRole('link', { name: /^Activity: / });
   const tray = page.getByRole('button', { name: 'Running agents' });
-  await expect(tray).toHaveText(/3 running/);
-  await expect(tray).toHaveAttribute('title', '3 agent runs going, 1 waiting on you');
+  await expect(card).toContainText(/3 running/);
+  await expect(card).toContainText('1 needs you');
+  await expect(card).toHaveAttribute('title', 'Open Activity. 3 agent runs going, 1 waiting on you');
+  await expect(tray).toHaveAttribute('title', 'Agent runs beside the sidebar. 3 agent runs going, 1 waiting on you');
   await tray.click();
   const dialog = page.getByRole('dialog', { name: 'Agent runs' });
   await expect(dialog).toContainText('3 agent runs');
@@ -281,7 +284,7 @@ test('the tray shows how long a run took, nests its subagents, says when it retr
   await page.goto(`${daemon.url}/repos#token=${daemon.token}`);
 
   const tray = page.getByRole('button', { name: 'Running agents' });
-  await expect(tray).toHaveAttribute('title', '1 agent run going, 2 ended');
+  await expect(tray).toHaveAttribute('title', 'Agent runs beside the sidebar. 1 agent run going, 2 ended');
   await tray.click();
   const runs = page.getByRole('dialog', { name: 'Agent runs' }).getByRole('listitem');
   const main = runs.filter({ hasText: 'Add a retry' }).first();
