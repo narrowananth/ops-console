@@ -3,6 +3,7 @@ import { Button } from '../components/ui/button';
 import { CodeBlock } from '../components/ui/code-block';
 import { Empty } from '../components/ui/empty';
 import { useDecideApproval, usePendingApprovals } from '../lib/queries';
+import { useHeldApprovals } from '../workspace/typing-guard';
 
 const EDIT_ICON = 'M10.5 2.5l3 3L6 13l-3.5.5L3 10l7.5-7.5Z';
 const COMMAND_ICON = 'M3 4.5l3.5 3.5L3 11.5M8 12h5';
@@ -28,13 +29,17 @@ type Answer = {
  */
 function ApprovalCard({
   approval,
-  busy,
+  busy: deciding,
+  held,
   onDecide,
 }: {
   approval: Approval;
   busy: boolean;
+  /** Came in while the operator typed: its buttons wait for a pause (the typing guard). */
+  held: boolean;
   onDecide: (a: Answer) => void;
 }) {
+  const busy = deciding || held;
   const edit = approval.kind === ApprovalKind.Edit;
   const remembers = APPROVAL_REMEMBERS[approval.kind];
   const what = edit ? 'file edits' : 'this command';
@@ -42,6 +47,7 @@ function ApprovalCard({
     <li
       aria-label={`Approval needed: ${approval.summary}`}
       data-approval-id={approval.id}
+      data-held={held ? '' : undefined}
       tabIndex={-1}
       className="overflow-hidden rounded-xl border border-divider bg-card shadow-sm"
     >
@@ -72,6 +78,11 @@ function ApprovalCard({
           )}
         </div>
       </div>
+      {held && (
+        <p role="status" className="m-0 border-t border-line px-4 py-2 text-xs text-neutral-700">
+          Held while you type, so a key meant for your message does not answer it. It unlocks when you pause.
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-2 border-t border-line bg-surface/60 px-4 py-2.5">
         <Button
           variant="primary"
@@ -140,6 +151,10 @@ function ApprovalCard({
 export function ApprovalPrompts({ sessionId }: { sessionId?: string }) {
   const approvals = usePendingApprovals();
   const decide = useDecideApproval();
+  const ids = (approvals.data ?? [])
+    .filter((approval) => sessionId === undefined || approval.session_id === sessionId)
+    .map((approval) => approval.id);
+  const held = useHeldApprovals(sessionId, ids);
   if (approvals.isPending) return <Empty>Loading approvals…</Empty>;
   if (approvals.isError) return <Empty>Could not load approvals.</Empty>;
   const pending = approvals.data.filter((approval) => sessionId === undefined || approval.session_id === sessionId);
@@ -151,6 +166,7 @@ export function ApprovalPrompts({ sessionId }: { sessionId?: string }) {
           key={approval.id}
           approval={approval}
           busy={decide.isPending}
+          held={held.has(approval.id)}
           onDecide={(answer) => decide.mutate({ id: approval.id, ...answer })}
         />
       ))}

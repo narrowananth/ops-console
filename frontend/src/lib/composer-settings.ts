@@ -33,3 +33,20 @@ export const useComposerRichTextValue = () => useStoredValue(COMPOSER_RICH_TEXT_
 /** Whether Enter adds a line rather than sending `text`, so mod+Enter is what sends. */
 export const sendNeedsModifier = (shortcut: SendShortcut, text: string) =>
   shortcut === SendShortcut.ModEnter || (shortcut === SendShortcut.ModEnterMultiline && /[\r\n]/.test(text));
+
+/** The keys the composer's hints name for sending `text` and for a new line, as this platform writes them. */
+export function sendKeys(shortcut: SendShortcut, text: string, mac: boolean): { send: string; newLine: string } {
+  const modEnter = mac ? '⌘Enter' : 'Ctrl+Enter';
+  return sendNeedsModifier(shortcut, text)
+    ? { send: modEnter, newLine: 'Enter' }
+    : { send: 'Enter', newLine: 'Shift+Enter' };
+}
+
+/** The send button's hint for a message with nothing running: which key sends and which adds a line. */
+export function sendHint(shortcut: SendShortcut, text: string, mac: boolean): string {
+  const keys = sendKeys(shortcut, text, mac);
+  const base = `${keys.send} sends. ${keys.newLine} adds a new line.`;
+  return shortcut === SendShortcut.ModEnterMultiline && keys.send === 'Enter'
+    ? `${base} Once the message has more than one line, ${mac ? '⌘Enter' : 'Ctrl+Enter'} sends.`
+    : base;
+}
