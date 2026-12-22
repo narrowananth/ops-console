@@ -18,6 +18,8 @@ import { useAgentAccounts, useAgentModels } from '../lib/queries';
 const MODEL_USE: Partial<Record<string, string>> = {
   [Model.Opus]: 'Most capable for complex, multi-step work',
   [Model.Sonnet]: 'Balanced speed and capability for everyday coding',
+  [Model.Opus55]: 'The previous Opus',
+  [Model.Sonnet55]: 'The previous Sonnet',
   [Model.Haiku]: 'Fastest, for quick edits and lookups',
   [Model.Fable]: 'Mythos-tier model, for the hardest problems',
 };

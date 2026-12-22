@@ -23,8 +23,11 @@ export enum PrAction {
 }
 
 export enum Model {
-  Opus = 'claude-opus-5-5',
-  Sonnet = 'claude-sonnet-5-5',
+  /** The newest Opus and Sonnet carry the plain names: the default and the `opus`/`sonnet` aliases follow them. */
+  Opus = 'claude-opus-5-6',
+  Sonnet = 'claude-sonnet-5-6',
+  Opus55 = 'claude-opus-5-5',
+  Sonnet55 = 'claude-sonnet-5-5',
   Haiku = 'claude-haiku-5-5',
   Fable = 'claude-fable-5-1',
   GptAstra = 'gpt-6.3-astra',
@@ -142,8 +145,10 @@ export const harnessOf = (kept: Harness | null, agent: Agent): Harness =>
 
 /** Each model the console offers, with its agent and the name the pickers show. */
 export const AGENT_MODELS: readonly { id: Model; agent: Agent; name: string }[] = [
-  { id: Model.Opus, agent: Agent.Claude, name: 'Claude Opus 5.5' },
-  { id: Model.Sonnet, agent: Agent.Claude, name: 'Claude Sonnet 5.5' },
+  { id: Model.Opus, agent: Agent.Claude, name: 'Claude Opus 5.6' },
+  { id: Model.Sonnet, agent: Agent.Claude, name: 'Claude Sonnet 5.6' },
+  { id: Model.Opus55, agent: Agent.Claude, name: 'Claude Opus 5.5' },
+  { id: Model.Sonnet55, agent: Agent.Claude, name: 'Claude Sonnet 5.5' },
   { id: Model.Haiku, agent: Agent.Claude, name: 'Claude Haiku 5.5' },
   { id: Model.Fable, agent: Agent.Claude, name: 'Claude Fable 5.1' },
   { id: Model.GptAstra, agent: Agent.Codex, name: 'GPT 6.3 Astra' },
