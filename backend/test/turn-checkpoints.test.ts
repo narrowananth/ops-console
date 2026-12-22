@@ -374,5 +374,12 @@ describe('Diff panel sources', () => {
     expect((await save({ path: '../x.txt', text: 'x', base_version: null })).status).toBe(400);
     await symlink(ctx.dir, path.join(worktree(ctx, id), 'out'));
     expect((await save({ path: 'out/b.txt', text: 'x', base_version: null })).status).toBe(400);
+
+    // The Viewer reads a file's bytes; a link out of the folder is refused there too.
+    const raw = await ctx.http.get(`/sessions/${id}/file/raw?path=notes/new.md`);
+    expect(raw.status).toBe(200);
+    expect(raw.text).toBe('# hi\n');
+    expect((await ctx.http.get(`/sessions/${id}/file/raw?path=out/a.txt`)).status).toBe(400);
+    expect((await ctx.http.get(`/sessions/${id}/file/raw?path=gone.bin`)).status).toBe(404);
   });
 });

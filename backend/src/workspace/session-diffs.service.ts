@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Inject, Injectable } from '@nestjs/common';
 import {
@@ -17,10 +17,12 @@ import {
   SessionKind,
 } from '@ops-console/shared';
 import { and, eq, isNull } from 'drizzle-orm';
+import { fileType } from '../agent/attachments';
 import { SessionKinds } from '../agent/session-kinds';
 import { extraRepoIds, type SessionRow, SessionsService } from '../agent/sessions.service';
 import { TurnCheckpoints } from '../agent/turn-checkpoints';
 import { ApiError } from '../common/errors';
+import type { ServedFile } from '../common/serve-file';
 import { repos } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { diffOf, GIT, Git, GitFailed } from '../repos/git';
@@ -167,6 +169,38 @@ export class SessionDiffs {
     await mkdir(path.dirname(file), { recursive: true });
     await writeFile(file, body.text);
     return this.file(sessionId, { path: body.path, repo_id: body.repo_id, source: DiffSource.Uncommitted });
+  }
+
+  /**
+   * A file of the Session's folder, or an Opened Repo's, as bytes for the Viewer: a notebook, a font, an Office file or a
+   * book the File tab previews. A link that leads out of the folder is refused as a read is.
+   */
+  async raw(sessionId: string, query: { path: string; repo_id?: string }): Promise<ServedFile> {
+    const session = this.sessions.get(sessionId);
+    const where = await this.target(session, query.repo_id, false);
+    if (where === null) throw new ApiError(409, ErrorCode.InvalidState, 'The Session has no folder yet');
+    const [root, real] = await Promise.all([
+      realpath(where.dir),
+      realpath(insideFolder(where.dir, query.path)).catch(() => null),
+    ]);
+    if (real === null) throw new ApiError(404, ErrorCode.NotFound, `No such file: ${query.path}`);
+    const relative = path.relative(root, real);
+    if (relative.startsWith('..') || path.isAbsolute(relative)) {
+      throw new ApiError(400, ErrorCode.ValidationFailed, 'path: a file inside the folder');
+    }
+    const handle = await open(real, 'r');
+    const info = await handle.stat();
+    if (!info.isFile()) {
+      await handle.close();
+      throw new ApiError(404, ErrorCode.NotFound, `No such file: ${query.path}`);
+    }
+    return {
+      type: fileType(real),
+      size: info.size,
+      modifiedMs: info.mtimeMs,
+      read: (range) => handle.createReadStream(range),
+      close: () => void handle.close(),
+    };
   }
 
   /** A new file's nearest folder that exists is inside the Session's folder, not behind a link out of it. */

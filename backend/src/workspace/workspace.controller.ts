@@ -1,4 +1,18 @@
-import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Put, Query, Res } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Inject,
+  Param,
+  Patch,
+  Post,
+  Put,
+  Query,
+  Req,
+  Res,
+} from '@nestjs/common';
 import {
   type CommittedSession,
   checkoutSchema,
@@ -38,9 +52,10 @@ import {
   startPrActionSchema,
   type WorktreeSetup,
 } from '@ops-console/shared';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { ApiError, parseInput } from '../common/errors';
+import { serveFile } from '../common/serve-file';
 import { RequiresScope } from '../remote/route-scope';
 import { AgentReviewsService } from './agent-reviews.service';
 import { GitActionsService } from './git-actions.service';
@@ -59,6 +74,8 @@ const diffTargetQuery = z.object({
 const repoParams = z.object({ repo: z.string().min(1) });
 const pullParams = z.object({ repo: z.string().min(1), number: z.coerce.number().int().min(1) });
 const commentParams = pullParams.extend({ comment_id: z.string().min(1) });
+
+const rawFileQuery = z.object({ path: z.string().trim().min(1).max(4096), repo_id: z.string().optional() });
 
 /** Moving a `repo` Session's branch, and what its branch changes. */
 @RequiresScope(Scope.Sessions)
@@ -165,6 +182,18 @@ export class WorkspaceSessionsController {
   async file(@Param() params: unknown, @Query() query: unknown): Promise<{ data: SessionFile }> {
     const { id } = parseInput(sessionParams, params, 'params');
     return { data: await this.diffs.file(id, parseInput(sessionFileQuerySchema, query ?? {}, 'query')) };
+  }
+
+  /** A file of the Session's folder as bytes, for the Viewer's previews. */
+  @Get(':id/file/raw')
+  async rawFile(
+    @Param() params: unknown,
+    @Query() query: unknown,
+    @Req() request: Request,
+    @Res() response: Response,
+  ): Promise<void> {
+    const { id } = parseInput(sessionParams, params, 'params');
+    serveFile(request, response, await this.diffs.raw(id, parseInput(rawFileQuery, query ?? {}, 'query')));
   }
 
   /** The operator's edit of a file of the Session's folder, saved from its File tab; 409 when it changed on disk since. */
