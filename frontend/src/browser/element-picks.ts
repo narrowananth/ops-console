@@ -90,3 +90,32 @@ export function usePickEnds(sessionId: string, onEnd: () => void): void {
     };
   }, [sessionId]);
 }
+
+const FILES_CHANNEL = 'ops-console:browser-files';
+
+/**
+ * Hands files made in the Browser panel or a tab's window (an annotated screenshot) to the Session's message box, in
+ * this page or another window of this browser.
+ */
+export function deliverFiles(sessionId: string, files: File[]): void {
+  const channel = new BroadcastChannel(FILES_CHANNEL);
+  channel.postMessage({ sessionId, files });
+  channel.close();
+}
+
+/** Calls `onFiles` with each batch of files delivered for the Session while `enabled`. */
+export function useIncomingFiles(sessionId: string, onFiles: (files: File[]) => void, enabled = true): void {
+  const latest = useRef(onFiles);
+  latest.current = onFiles;
+  useEffect(() => {
+    if (!enabled) return;
+    const channel = new BroadcastChannel(FILES_CHANNEL);
+    channel.onmessage = (event: MessageEvent<{ sessionId?: unknown; files?: unknown }>) => {
+      const { sessionId: to, files } = event.data ?? {};
+      if (to !== sessionId || !Array.isArray(files)) return;
+      const kept = files.filter((file): file is File => file instanceof File);
+      if (kept.length > 0) latest.current(kept);
+    };
+    return () => channel.close();
+  }, [sessionId, enabled]);
+}

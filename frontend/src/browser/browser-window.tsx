@@ -10,6 +10,7 @@ import { openInspector } from './inspector-window';
 import { PageFindBar } from './page-find-bar';
 import { PageStage } from './page-stage';
 import { openThroughTunnel, tunnelPort } from './preview-tunnel';
+import { useScreenshotMarkup } from './screenshot-annotator';
 import { useTabShortcuts } from './tab-shortcuts';
 import { Toolbar } from './toolbar';
 
@@ -33,6 +34,7 @@ export function BrowserWindow({ sessionId, tabId }: { sessionId: string; tabId: 
   const [sent, setSent] = useState(false);
   usePickEnds(sessionId, () => setPicking(false));
   const root = useRef<HTMLElement>(null);
+  const screenshot = useScreenshotMarkup(sessionId, setRefused, () => setSent(true));
   // The window is a page of its own: it runs the console's shortcuts itself.
   useKeybindingDispatch();
   const change = (body: PatchTabBody) => {
@@ -91,7 +93,13 @@ export function BrowserWindow({ sessionId, tabId }: { sessionId: string; tabId: 
           if (tunnelPort(tab.url) !== null) void openThroughTunnel(tab.url).then((why) => why && setRefused(why));
           else external.mutate(tabId);
         }}
+        onScreenshot={() => {
+          setRefused(null);
+          setSent(false);
+          screenshot.start(tabId);
+        }}
       />
+      {screenshot.element}
       {sent && (
         <p role="status" className="m-0 px-3.5 py-1.5 text-xs text-neutral-700">
           Added to the message box in the console.

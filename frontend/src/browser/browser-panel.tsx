@@ -26,6 +26,7 @@ import { PageFindBar } from './page-find-bar';
 import { PageStage } from './page-stage';
 import { openThroughTunnel, tunnelPort } from './preview-tunnel';
 import { RecentPages } from './recent-pages';
+import { useScreenshotMarkup } from './screenshot-annotator';
 import { useTabShortcuts } from './tab-shortcuts';
 import { TabStrip } from './tab-strip';
 import { blankTabFor, isBlank, tabOnSite } from './tabs';
@@ -84,6 +85,7 @@ export function BrowserPanel({
   // The tab in pick mode: leaving it for another tab ends the mode.
   const [pickTab, setPickTab] = useState<string | null>(null);
   const windows = usePopOuts('ops-console-tab-');
+  const screenshot = useScreenshotMarkup(sessionId, setRefused);
 
   const tabs = state.data?.tabs ?? [];
   const active = tabs.find((tab) => tab.id === picked) ?? tabs[0];
@@ -297,6 +299,11 @@ export function BrowserPanel({
               void openThroughTunnel(active.url).then((why) => why && setRefused(why));
             else external.mutate(active.id);
           }}
+          onScreenshot={() => {
+            if (!active) return;
+            setRefused(null);
+            screenshot.start(active.id);
+          }}
           onClear={() => setClearing(true)}
         />
       )}
@@ -314,6 +321,7 @@ export function BrowserPanel({
           {body}
         </div>
       </InspectorLayout>
+      {screenshot.element}
       {clearing && (
         <ConfirmDialog
           title="Clear this Session's cookies?"

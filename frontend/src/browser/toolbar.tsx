@@ -11,7 +11,7 @@ import {
   type Viewport,
 } from '@ops-console/shared';
 import { useId, useState } from 'react';
-import { CodeIcon, CookieIcon, ExternalIcon, PointerIcon } from '../components/ui/icons';
+import { CameraIcon, CodeIcon, CookieIcon, ExternalIcon, PointerIcon } from '../components/ui/icons';
 import { useShortcutLabel } from '../keybindings/commands';
 import { clampSide, customViewport, isFill, presetViewport, rotateViewport, viewportLabel } from './geometry';
 import { forgetVisit, suggest, useFavicons, useHistory } from './history';
@@ -26,7 +26,7 @@ const PRESSED = 'aria-pressed:bg-neutral-200 aria-pressed:text-accent-700';
 
 /**
  * Back, forward and reload (stop while loading), the address field, then one icon button per action: the device menu,
- * the window button, Pick an element, Inspect, Open in your browser and Clear cookies. With no tab, only the address
+ * the window button, Pick an element, Inspect, Screenshot, Open in your browser and Clear cookies. With no tab, only the address
  * field works: an address makes the first tab. A tab's own window passes neither `onWindow` nor `onClear`: it has no
  * window button, and clearing the Session's cookies stays the panel's. In a narrow row the address field shrinks to its
  * least first, and then the buttons wrap to a second row together.
@@ -45,6 +45,7 @@ export function Toolbar({
   inspecting,
   onInspect,
   onExternal,
+  onScreenshot,
   onClear,
 }: {
   tab: Tab | undefined;
@@ -63,6 +64,8 @@ export function Toolbar({
   inspecting: boolean;
   onInspect: () => void;
   onExternal: () => void;
+  /** Takes the page as it is now, to mark up and send. */
+  onScreenshot: () => void;
   onClear?: () => void;
 }) {
   const [custom, setCustom] = useState(false);
@@ -198,6 +201,16 @@ export function Toolbar({
             className={`${ROUND} ${PRESSED}`}
           >
             <CodeIcon />
+          </button>
+          <button
+            type="button"
+            aria-label="Screenshot"
+            title="Take a screenshot to mark up and add to your message"
+            disabled={blank}
+            onClick={onScreenshot}
+            className={ROUND}
+          >
+            <CameraIcon />
           </button>
           <button
             type="button"

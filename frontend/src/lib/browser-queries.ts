@@ -1,7 +1,7 @@
-import { type FindBody, findResultSchema } from '@ops-console/shared';
+import { type FindBody, findResultSchema, outputFileSchema } from '@ops-console/shared';
 import { useMutation } from '@tanstack/react-query';
 import { z } from 'zod';
-import { apiSend } from './api';
+import { apiBlob, apiSend, apiUpload } from './api';
 
 /** Finds text in the tab's page; the daemon marks every match and scrolls to the current one. */
 export function useFindInPage(tabId: string) {
@@ -17,4 +17,20 @@ export function useFindInPage(tabId: string) {
 /** Takes the Find marks off the page. */
 export function endFind(tabId: string): Promise<void> {
   return apiSend('DELETE', `/browser/tabs/${tabId}/find`, undefined, z.undefined());
+}
+
+/** The tab's page now, as a JPEG, for the operator to mark up. */
+export function useTakeScreenshot() {
+  return useMutation({ mutationFn: (tabId: string) => apiBlob(`/browser/tabs/${tabId}/screenshot`) });
+}
+
+/** Keeps a picture in the Session's Output files: the PNG given, else the page as it is now. */
+export function useSaveScreenshot() {
+  return useMutation({
+    mutationFn: ({ tabId, png }: { tabId: string; png?: Blob }) =>
+      (png
+        ? apiUpload(`/browser/tabs/${tabId}/screenshots`, png, z.object({ data: outputFileSchema }), 'image/png')
+        : apiSend('POST', `/browser/tabs/${tabId}/screenshots`, undefined, z.object({ data: outputFileSchema }))
+      ).then((body) => body.data),
+  });
 }
