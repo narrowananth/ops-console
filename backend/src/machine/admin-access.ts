@@ -85,6 +85,8 @@ export function sudoAccepts(password: string, sudo: string = realSudo()): Promis
     });
     child.once('error', () => resolve(false));
     child.once('close', (code) => resolve(code === 0));
+    // A sudo that exits before reading the password closes the pipe; the exit code answers, not the write.
+    child.stdin.on('error', () => undefined);
     child.stdin.end(`${password}\n`);
   });
 }
