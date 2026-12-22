@@ -216,6 +216,10 @@ describe('The / menu (Behavior 8 to 12)', () => {
     const pr = await match('pr');
     expect(pr.slice(0, 2)).toEqual(['project:pr', 'project:improve-architecture']);
     expect(await match('zzz-nothing')).toEqual([]);
+    // Letters in order find a name with gaps between them, after every closer match.
+    expect(await match('cvcm')).toEqual(['project:caveman-commit', 'builtin:caveman-commit']);
+    // A word nearer the start of a name ranks first.
+    expect((await match('review')).slice(0, 2)).toEqual(['project:code-review', 'builtin:caveman-review']);
   });
 });
 

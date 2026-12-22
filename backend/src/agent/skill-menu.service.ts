@@ -17,6 +17,7 @@ import { type ProjectSkill, readProjectSkills, readProjectSkillsAsync } from './
 import { SessionKinds } from './session-kinds';
 import { type SessionRow, SessionsService } from './sessions.service';
 import { SKILL_PLUGIN } from './skill-plugin';
+import { searchSkills } from './skill-search';
 
 /** A message that names a skill, resolved: what the agent is told, and the copy a console skill hands to the run. */
 export type ResolvedSkill = {
@@ -70,15 +71,7 @@ export class SkillMenuService {
     const all = await this.entries(folder);
     const q = (query.q ?? '').replace(/^[$/]/, '').trim().toLowerCase();
     if (q === '') return { items: all.sort(byName) };
-    // A name that starts with the text comes first, then names that hold it, then descriptions that do; each A to Z.
-    const starts = all.filter((item) => item.name.toLowerCase().startsWith(q)).sort(byName);
-    const holds = all
-      .filter((item) => !item.name.toLowerCase().startsWith(q) && item.name.toLowerCase().includes(q))
-      .sort(byName);
-    const described = all
-      .filter((item) => !item.name.toLowerCase().includes(q) && item.description.toLowerCase().includes(q))
-      .sort(byName);
-    return { items: [...starts, ...holds, ...described] };
+    return { items: searchSkills(all, q, byName) };
   }
 
   /**
