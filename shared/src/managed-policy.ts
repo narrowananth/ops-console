@@ -1,8 +1,10 @@
 import { z } from 'zod';
+import { AccessMode } from './agents';
 
 /**
- * The Managed policy file an administrator deploys for every user of a machine, as t3code's. Only its `limits.updates`
- * keys are read here (Update policy); the rest of the document belongs to the managed-policy feature and is let through.
+ * The Managed policy file an administrator deploys for every user of a machine, as t3code's. Its `limits.updates` keys
+ * are read here (Update policy), and `limits.maxAccessMode` (Access ceiling); the rest of the document belongs to the
+ * managed-policy feature and is let through.
  */
 export function managedPolicyPath(platform: 'darwin' | 'linux' | 'win32'): string {
   switch (platform) {
@@ -39,7 +41,9 @@ const policyDocumentSchema = z.looseObject({
   schemaVersion: z.literal(1),
   organization: z.string().trim().min(1),
   supportUrl: z.string().trim().min(1).optional(),
-  limits: z.looseObject({ updates: updatesLimitSchema.optional() }).optional(),
+  limits: z
+    .looseObject({ updates: updatesLimitSchema.optional(), maxAccessMode: z.enum(AccessMode).optional() })
+    .optional(),
 });
 
 /** What the Managed policy lets the updaters do. */
@@ -103,3 +107,61 @@ export function unusablePolicy(path: string, reason: string): UpdatePolicy {
     message: `Updates are off because Ops Console cannot use the managed policy at ${path} (${reason}). Contact your administrator.`,
   };
 }
+
+/** Access modes from the one that asks most to the one that asks least (t3code `RUNTIME_MODE_RANK`). */
+export const ACCESS_MODE_RANK: readonly AccessMode[] = [
+  AccessMode.Supervised,
+  AccessMode.AcceptEdits,
+  AccessMode.Auto,
+  AccessMode.Full,
+];
+
+/** What the pickers call each Access mode. */
+export const ACCESS_MODE_LABEL: Record<AccessMode, string> = {
+  [AccessMode.Supervised]: 'Supervised',
+  [AccessMode.AcceptEdits]: 'Accept edits',
+  [AccessMode.Auto]: 'Auto',
+  [AccessMode.Full]: 'Full access',
+};
+
+/** Whether `mode` asks less than `ceiling` allows. */
+export const aboveCeiling = (mode: AccessMode, ceiling: AccessMode): boolean =>
+  ACCESS_MODE_RANK.indexOf(mode) > ACCESS_MODE_RANK.indexOf(ceiling);
+
+/**
+ * The Access ceiling: the Managed policy's `limits.maxAccessMode`, the most a Session's Access mode may allow. `null`
+ * when there is none.
+ */
+export type AccessCeiling = { max: AccessMode; message: string } | null;
+
+export function accessCeilingMessage(organization: string, max: AccessMode): string {
+  return `${organization} limits Sessions to ${ACCESS_MODE_LABEL[max]}.`;
+}
+
+/**
+ * The Access ceiling from the policy file's text: no file is none. A file that cannot be read or parsed fails closed to
+ * Supervised, as the Update policy turns updates off.
+ */
+export function accessCeilingFrom(text: string | null, path: string): AccessCeiling {
+  if (text === null) return null;
+  let parsed: z.infer<typeof policyDocumentSchema>;
+  try {
+    parsed = policyDocumentSchema.parse(JSON.parse(text));
+  } catch (error) {
+    const reason = error instanceof z.ZodError ? (error.issues[0]?.message ?? 'invalid') : 'not JSON';
+    return {
+      max: AccessMode.Supervised,
+      message: `Sessions ask before every edit and command because Ops Console cannot use the managed policy at ${path} (${reason}).`,
+    };
+  }
+  const max = parsed.limits?.maxAccessMode;
+  return max === undefined ? null : { max, message: accessCeilingMessage(parsed.organization, max) };
+}
+
+/** `GET /access-ceiling`: the Access ceiling the pickers grey out above; both null when there is none. */
+export const accessCeilingViewSchema = z.object({
+  max_access_mode: z.enum(AccessMode).nullable(),
+  message: z.string().nullable(),
+});
+
+export type AccessCeilingView = z.infer<typeof accessCeilingViewSchema>;

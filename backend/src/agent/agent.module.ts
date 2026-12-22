@@ -17,14 +17,20 @@ import { SkillsService } from '../skills/skills.service';
 import { TextGenerationController } from '../text-generation/text-generation.controller';
 import { TextGenerationService } from '../text-generation/text-generation.service';
 import { TriggersService } from '../triggers/triggers.service';
+import { AccessCeilingController } from './access-ceiling.controller';
 import { AccountUsage } from './account-usage';
 import { AGENT_CONFIG, type AgentConfig } from './agent-config';
 import { AgentPagesController } from './agent-pages.controller';
+import { AgentRuntimeSettings } from './agent-runtime-settings';
 import { Attachments } from './attachments';
+import { CommandReceipts } from './command-receipts';
+import { CompactedCopies } from './compacted-copies';
+import { Compaction } from './compaction';
 import { ConnectionLookup } from './connection-lookup';
 import { ConsoleToolsBridgeController, ConsoleToolsBridges } from './console-tools-bridges';
 import { AgentDrivers } from './drivers/agent-drivers';
 import { ClaudeDriver } from './drivers/claude-driver';
+import { ClaudeModels } from './drivers/claude-models';
 import { CodexDriver } from './drivers/codex-driver';
 import { CodexModels } from './drivers/codex-models';
 import { ConsoleTools } from './drivers/console-tools';
@@ -40,6 +46,7 @@ import { MessageInterceptors } from './message-interceptors';
 import { MessageSearchController, MessageSearchService } from './message-search';
 import { OutputFiles } from './output-files';
 import { ReachableConnections } from './reachable-connections';
+import { RepoSessionDefaultsController } from './repo-session-defaults.controller';
 import { ResumeAtReset } from './resume-at-reset';
 import { Retention } from './retention';
 import { RunAnalytics } from './run-analytics';
@@ -91,6 +98,8 @@ export class AgentModule {
         SessionGroupsController,
         AgentPagesController,
         MessageSearchController,
+        AccessCeilingController,
+        RepoSessionDefaultsController,
       ],
       providers: [
         { provide: AGENT_CONFIG, useValue: config },
@@ -101,6 +110,11 @@ export class AgentModule {
         HarnessRoutes,
         ConsoleRelay,
         RunRegistry,
+        CommandReceipts,
+        AgentRuntimeSettings,
+        CompactedCopies,
+        Compaction,
+        ClaudeModels,
         SessionKinds,
         MessageInterceptors,
         ConnectionLookup,

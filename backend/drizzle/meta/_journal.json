@@ -687,6 +687,13 @@
       "when": 1797921300000,
       "tag": "0097_session_workspaces_and_repo_identity",
       "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "6",
+      "when": 1797921300000,
+      "tag": "0098_agent_runtime",
+      "breakpoints": true
     }
   ]
 }

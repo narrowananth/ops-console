@@ -11,6 +11,7 @@ import {
   type AlertSource,
   type AlertStatus,
   type ApprovalKind,
+  type ApprovalRemember,
   ApprovalStatus,
   type CheckInterval,
   type ConnectionType,
@@ -325,6 +326,14 @@ export const sessions = sqliteTable(
     goal: text(),
     /** Where a Session in a Repo works: its Session worktree or the Repo folder (docs/specs/git-actions.md). */
     workspaceMode: text('workspace_mode').$type<WorkspaceMode>().notNull().default(WorkspaceMode.Worktree),
+    /** JSON `ModelOptions`: fast mode, thinking, the 1M window and ultracode; null for the defaults. */
+    modelOptions: text('model_options'),
+    /**
+     * Background compaction: the Claude Code conversation a compacted copy was prepared from, and the copy's id. The next
+     * run starts on the copy while the Session's conversation is still the one it was made from.
+     */
+    preparedFrom: text('prepared_from'),
+    preparedCopy: text('prepared_copy'),
   },
   (table) => [
     index('sessions_archived_idx').on(table.archivedAt),
@@ -611,6 +620,8 @@ export const approvals = sqliteTable(
     /** The integration CLI the operator may stop being asked about for the Session; null when the Approval offers no such choice. */
     trustCli: text('trust_cli'),
     status: text().$type<ApprovalStatus>().notNull().default(ApprovalStatus.Pending),
+    /** How long the operator's yes lasts: `session` or `always` added an Approval grant; null for once, or a no. */
+    remember: text().$type<ApprovalRemember>(),
     requestedAt: text('requested_at').notNull().default(nowIso),
     decidedAt: text('decided_at'),
   },
@@ -1345,4 +1356,53 @@ export const mcpApps = sqliteTable(
     createdAt: text('created_at').notNull().default(nowIso),
   },
   (table) => [index('mcp_apps_session_idx').on(table.sessionId)],
+);
+
+/**
+ * A Command receipt: the answer the console gave a Session command that carried a client's Command id, so the same
+ * request sent again gets that answer instead of starting the work twice. Kept 24 hours.
+ */
+export const commandReceipts = sqliteTable(
+  'command_receipts',
+  {
+    /** The client's Command id. */
+    id: text().primaryKey().notNull(),
+    /** What the id was used for: the route and the Session or Approval it named. A repeat for anything else is refused. */
+    command: text().notNull(),
+    /** JSON of the `data` the command answered with; `null` for a command that answers 204. */
+    response: text().notNull(),
+    createdAt: text('created_at').notNull().default(nowIso),
+  },
+  (table) => [
+    index('command_receipts_created_idx').on(table.createdAt),
+    check('command_receipts_response_json', sql`json_valid(${table.response})`),
+  ],
+);
+
+/** A Repo's own model for new Sessions (t3code's project default model); a null column inherits the Session defaults. */
+export const repoSessionDefaults = sqliteTable('repo_session_defaults', {
+  repoId: text('repo_id')
+    .primaryKey()
+    .notNull()
+    .references(() => repos.id, { onDelete: 'cascade' }),
+  model: text().$type<ModelId>(),
+  effort: text().$type<Effort>(),
+  updatedAt: text('updated_at').notNull().default(nowIso),
+});
+
+/**
+ * An Approval grant: a yes the operator chose to remember. The same request in its Session, or in every Session when
+ * `session_id` is null, runs without asking until the Session is deleted or the operator removes the grant.
+ */
+export const approvalGrants = sqliteTable(
+  'approval_grants',
+  {
+    id: text().primaryKey().notNull(),
+    sessionId: text('session_id').references(() => sessions.id, { onDelete: 'cascade' }),
+    kind: text().$type<ApprovalKind>().notNull(),
+    /** The command or write as its Approval showed it, secrets hidden; `*` for every file edit. */
+    match: text().notNull(),
+    createdAt: text('created_at').notNull().default(nowIso),
+  },
+  (table) => [index('approval_grants_match_idx').on(table.kind, table.match)],
 );

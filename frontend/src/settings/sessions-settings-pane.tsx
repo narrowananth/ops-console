@@ -21,6 +21,7 @@ import { useSessionGroups, useSetSessionGroupsEnabled } from '../lib/session-gro
 import { usePatchSessionLifecycle, useSessionLifecycleSetting } from '../lib/session-lifecycle-queries';
 import { SNOOZE_UNITS } from '../workspace/session-lifecycle';
 import { WORKING_SECTION_KEY } from '../workspace/sessions-pane';
+import { ApprovalGrantsSection, CompactionSection, UsageLimitsSection } from './agent-runtime-sections';
 
 const FIELD =
   'rounded-md border border-divider bg-card px-2 py-1 text-xs text-text outline-none focus:border-accent-400 disabled:opacity-50';
@@ -98,6 +99,9 @@ export function SessionsSettingsPane() {
         </Row>
         <GroupsRow />
       </Section>
+      <UsageLimitsSection />
+      <CompactionSection />
+      <ApprovalGrantsSection />
     </div>
   );
 }

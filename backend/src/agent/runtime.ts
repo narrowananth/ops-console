@@ -55,6 +55,7 @@ import { RestartContinuation } from '../settings/restart-continuation';
 import type { TitleMessage } from '../text-generation/prompts';
 import { TextGenerationService, type TitleRepo } from '../text-generation/text-generation.service';
 import { TriggersService } from '../triggers/triggers.service';
+import { refuseAboveCeiling } from './access-ceiling';
 import { AGENT_CONFIG, type AgentConfig } from './agent-config';
 import {
   AGENT_EFFORTS,
@@ -857,6 +858,7 @@ export class AgentRuntime implements OnModuleDestroy {
     refuseArchived(session, 'messages');
     if (this.runs.get(sessionId)) throw new ApiError(409, ErrorCode.SessionBusy, "the session's run is still going");
     if (this.held !== null) throw new ApiError(409, ErrorCode.InvalidState, this.held);
+    refuseAboveCeiling(session.accessMode, true);
     // The Session's agent has no account that can take the run: it moves to the agent the switching rules hold first.
     const carrier = this.accounts.carrierFor(this.agentOfSession(session), this.relay.refusedNow(), session.model);
     if (carrier !== null) {
@@ -1226,6 +1228,13 @@ export class AgentRuntime implements OnModuleDestroy {
   }
 
   /** The console's slash commands (`/goal`, `/compact`, `/clear`); set once by `SessionCommands`. */
+  /** Called once each run has ended and its Session row is written: compaction and prompt suggestions follow it. */
+  private readonly ended: ((session: SessionRow, done: boolean, run: Run) => void)[] = [];
+
+  afterRuns(listener: (session: SessionRow, done: boolean, run: Run) => void): void {
+    this.ended.push(listener);
+  }
+
   private commands: SessionCommandHandler | null = null;
 
   useCommands(handler: SessionCommandHandler): void {
@@ -1399,6 +1408,11 @@ export class AgentRuntime implements OnModuleDestroy {
   restartAgent(sessionId: string): void {
     this.takingMessages(this.sessions.get(sessionId));
     if (this.runs.get(sessionId)) throw new ApiError(409, ErrorCode.SessionBusy, "the session's run is still going");
+    for (const driver of this.drivers.all()) driver.dropWarm?.(sessionId);
+  }
+
+  /** Closes the Session's spare agent processes: the next message starts one with the options it needs then. */
+  dropSpares(sessionId: string): void {
     for (const driver of this.drivers.all()) driver.dropWarm?.(sessionId);
   }
 
@@ -1986,6 +2000,7 @@ export class AgentRuntime implements OnModuleDestroy {
         )
         .catch(() => {});
     }
+    if (session) for (const listener of this.ended) listener(session, result === 'done', run);
     const after = session ? this.kinds.get(session.kind)?.afterRun : undefined;
     if (session && after) void after(session, { startedAt: run.createdAt, workingDir: run.workingDir }).catch(() => {});
     run.onFinish?.({

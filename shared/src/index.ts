@@ -1,4 +1,5 @@
 export * from './account-identity';
+export * from './agent-runtime';
 export * from './agents';
 export * from './api';
 export * from './appearance';
@@ -24,6 +25,7 @@ export * from './maintenance';
 export * from './managed-policy';
 export * from './mcp';
 export * from './mcp-app';
+export * from './model-options';
 export * from './monitor';
 export * from './plan';
 export * from './platform-paths';

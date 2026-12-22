@@ -251,6 +251,7 @@ describe('Antigravity through the Claude Code harness', () => {
         efforts: ['low', 'medium', 'high'],
         custom: false,
         account_ids: null,
+        capabilities: { fast: false, thinking: false, context_1m: false, ultracode: false },
       },
       {
         id: 'antigravity-claude-opus-5-5-high',
@@ -259,6 +260,7 @@ describe('Antigravity through the Claude Code harness', () => {
         efforts: ['low', 'medium', 'high'],
         custom: false,
         account_ids: null,
+        capabilities: { fast: false, thinking: false, context_1m: false, ultracode: false },
       },
     ]);
     expect(google.calls('fetchAvailableModels').map((one) => one.body)).toEqual([{ project: 'project-ag-one' }]);

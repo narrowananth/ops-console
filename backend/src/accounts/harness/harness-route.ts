@@ -41,6 +41,11 @@ export interface HarnessRoute {
   countTokens(request: Json): number;
   /** The models the account may run, from the provider's own list. Throws when the provider does not answer. */
   models(tokens: ProviderTokens, signal: AbortSignal): Promise<AgentModel[]>;
+  /**
+   * The account's usage windows read outside any run, for a provider that names them (Antigravity's quota); null when
+   * it names none. Throws when the provider does not answer.
+   */
+  limits?(tokens: ProviderTokens, signal: AbortSignal): Promise<Omit<UsageReading, 'email'> | null>;
 }
 
 /** A provider that names no wait for a rate limit is tried again after this long. */

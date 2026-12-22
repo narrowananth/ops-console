@@ -1,0 +1,23 @@
+import { type AccessMode, aboveCeiling, ErrorCode } from '@ops-console/shared';
+import { ApiError } from '../common/errors';
+import { readAccessCeiling } from '../updates/policy';
+
+/**
+ * Refuses an Access mode above the Managed policy's Access ceiling (t3code `maxRuntimeMode`): a Session set to it, and a
+ * run of a Session left on it from before the policy. Lowering is always allowed. `run` adds how to carry on.
+ */
+export function refuseAboveCeiling(mode: AccessMode, run = false): void {
+  const ceiling = readAccessCeiling();
+  if (ceiling === null || !aboveCeiling(mode, ceiling.max)) return;
+  throw new ApiError(
+    409,
+    ErrorCode.AccessModeAboveCeiling,
+    run ? `${ceiling.message} Switch this Session's Access mode to continue.` : ceiling.message,
+  );
+}
+
+/** `mode`, lowered to the Access ceiling when it is above it: the defaults a new Session starts with. */
+export function withinCeiling(mode: AccessMode): AccessMode {
+  const ceiling = readAccessCeiling();
+  return ceiling !== null && aboveCeiling(mode, ceiling.max) ? ceiling.max : mode;
+}

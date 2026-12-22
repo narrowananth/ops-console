@@ -39,6 +39,7 @@ export function fakeSession(change: SessionChange = {}): FakeSession {
     effort: 'medium',
     access_mode: 'auto',
     interaction_mode: 'default',
+    model_options: { fast: false, thinking: true, context_1m: false, ultracode: false },
     account_id: null,
     agent: 'claude',
     harness: 'claude',

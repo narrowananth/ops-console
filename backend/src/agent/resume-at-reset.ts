@@ -8,13 +8,14 @@ import { claudeAccounts, sessions, settings as settingRows } from '../db/schema'
 import { STORE, type Store } from '../db/store';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
+import { AgentRuntimeSettings } from './agent-runtime-settings';
 import { RunRegistry } from './runs';
-import type { SessionRow } from './sessions.service';
+import { emitSessionUpdated, type SessionRow } from './sessions.service';
 
 /** The agent the Session runs on: its run waits for an account of that agent. */
 const agentOfRow = (row: SessionRow): Agent => row.agent ?? agentOf(row.model);
 
-/** A switch of its own that Resume at reset once had; it now follows Auto-switch and Smart usage. */
+/** A switch of its own that Resume at reset once had; `agent_runtime.auto_resume_limited` replaced it. */
 const OLD_SWITCH = 'resume_at_reset';
 /** The Sessions waiting to resume at a reset, kept in settings so a restart keeps them. */
 export const PENDING_RESUMES = 'pending_resumes';
@@ -63,6 +64,7 @@ export class ResumeAtReset implements OnApplicationBootstrap, OnModuleDestroy {
     @Inject(AccountsService) private readonly accounts: AccountsService,
     @Inject(CliProxyService) private readonly cliProxy: CliProxyService,
     @Inject(RunRegistry) private readonly runs: RunRegistry,
+    @Inject(AgentRuntimeSettings) private readonly runtimeSettings: AgentRuntimeSettings,
     @Inject(SettingsRegistry) registry: SettingsRegistry,
   ) {
     store.write((tx) => tx.delete(settingRows).where(eq(settingRows.key, OLD_SWITCH)).run());
@@ -83,9 +85,25 @@ export class ResumeAtReset implements OnApplicationBootstrap, OnModuleDestroy {
     this.resume = resume;
   }
 
-  /** The run of `row` ended with every account used up, its limit resetting at `row.runLimitResetsAt`. */
+  /**
+   * The run of `row` ended with every account used up, its limit resetting at `row.runLimitResetsAt`. With Snooze until
+   * the reset on, the Session is snoozed until a minute past it; with Auto-resume on, the run is armed to start then.
+   */
   arm(row: SessionRow): void {
-    if (!this.enabled() || this.cliProxy.enabled() || row.runLimitResetsAt === null) return;
+    if (this.cliProxy.enabled() || row.runLimitResetsAt === null) return;
+    if (this.runtimeSettings.read().snooze_limited && Date.parse(row.runLimitResetsAt) > Date.now()) {
+      const until = new Date(Date.parse(row.runLimitResetsAt) + RESUME_AFTER_MS).toISOString();
+      this.store.write((tx, emit) => {
+        const snoozed = tx
+          .update(sessions)
+          .set({ snoozedAt: new Date().toISOString(), snoozedUntil: until })
+          .where(eq(sessions.id, row.id))
+          .returning()
+          .get();
+        if (snoozed) emitSessionUpdated(emit, snoozed);
+      });
+    }
+    if (!this.enabled()) return;
     const first = this.accounts.firstFree(new Date(), agentOfRow(row));
     const account_id = first !== null && first.at <= row.runLimitResetsAt ? first.accountId : null;
     this.write({
@@ -164,9 +182,9 @@ export class ResumeAtReset implements OnApplicationBootstrap, OnModuleDestroy {
     }
   }
 
-  /** On while Auto-switch or Smart usage is: both move runs between accounts. */
+  /** Auto-resume, the operator's switch in Settings › Sessions › Usage limits. */
   private enabled(): boolean {
-    return this.accounts.switching();
+    return this.runtimeSettings.read().auto_resume_limited;
   }
 
   private pending(): Pending {

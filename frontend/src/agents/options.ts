@@ -4,8 +4,10 @@ import {
   AGENT_NAME,
   AGENT_ORDER,
   Agent,
+  capabilitiesOf,
   Effort,
   Model,
+  type ModelCapabilities,
   RUNNABLE_AGENTS,
 } from '@ops-console/shared';
 import type { DropdownOption } from '../components/ui/dropdown';
@@ -43,9 +45,18 @@ export type ModelOption = DropdownOption<string> & {
   disabled?: boolean;
   /** A Custom model an Agent account lists: the ids of the accounts that list it, which alone run a Session on it. */
   custom?: string[];
+  /** The Model options it takes. */
+  capabilities: ModelCapabilities;
 };
 
-type Served = { id: string; agent: Agent; name: string; efforts?: readonly Effort[]; account_ids?: string[] | null };
+type Served = {
+  id: string;
+  agent: Agent;
+  name: string;
+  efforts?: readonly Effort[];
+  account_ids?: string[] | null;
+  capabilities?: ModelCapabilities;
+};
 
 const option = (model: Served): ModelOption => ({
   value: model.id,
@@ -55,6 +66,7 @@ const option = (model: Served): ModelOption => ({
   agent: model.agent,
   group: AGENT_NAME[model.agent],
   efforts: model.efforts && model.efforts.length > 0 ? model.efforts : FALLBACK_EFFORTS[model.agent],
+  capabilities: model.capabilities ?? capabilitiesOf(model.id),
   ...(model.account_ids ? { custom: model.account_ids } : {}),
 });
 
@@ -84,6 +96,7 @@ const waitingRow = (agent: Agent): ModelOption => {
     agent,
     group: AGENT_NAME[agent],
     efforts: [],
+    capabilities: capabilitiesOf(''),
     disabled: true,
     value: `${agent}:waiting`,
     label: why,

@@ -573,8 +573,28 @@ export type QueuedMessage = z.infer<typeof queuedMessageSchema>;
 /** The longest message the operator may send, its files' list, cited passages and review comments included (t3code). */
 export const MESSAGE_MAX_CHARS = 120_000;
 
+/**
+ * A Command id: the id the client gives one Session command that starts work, so a retry of the same request lands
+ * once. The server answers a repeat with the first answer (t3code `CommandReceiptStore`).
+ */
+export const commandIdSchema = z
+  .string()
+  .trim()
+  .min(8)
+  .max(100)
+  .regex(/^[A-Za-z0-9_-]+$/, 'letters, digits, - and _');
+
+/** The Command id field every work-starting Session command takes; left out, a repeat runs again. */
+export const commandIdField = { command_id: commandIdSchema.optional() };
+
 /** A follow-up's text, for Queue, Steer and the edit of a Queued message. */
-export const followUpBodySchema = z.object({ text: z.string().trim().min(1).max(MESSAGE_MAX_CHARS) });
+export const followUpBodySchema = z.object({
+  text: z.string().trim().min(1).max(MESSAGE_MAX_CHARS),
+  ...commandIdField,
+});
+
+/** `POST /sessions/:id/resume` and Send now on a Queued message: only the Command id. */
+export const commandBodySchema = z.object(commandIdField);
 
 /** Moves a Queued message before another, or to the end with `before_id` null (t3code `reorderQueuedRun`). */
 export const queueMoveBodySchema = z.object({ before_id: z.string().min(1).nullable() });
@@ -679,6 +699,46 @@ export function sideChatCommand(text: string): string | null {
   return match === null ? null : (match[1] ?? '').trim();
 }
 
+/**
+ * Model options: the switches a Session's model may take beside its effort (t3code's model option descriptors). Each
+ * applies from the Session's next run, and only where the model takes it.
+ *
+ * - `fast`: Claude Code's fast mode (`fastMode`), Codex's fast service tier (`serviceTier: "fast"`).
+ * - `thinking`: extended thinking on (the default) or off.
+ * - `context_1m`: the 1M-token context window, as the model's `[1m]` id.
+ * - `ultracode`: Claude Code's standing dynamic-workflow orchestration.
+ */
+export const modelOptionsSchema = z.object({
+  fast: z.boolean().default(false),
+  thinking: z.boolean().default(true),
+  context_1m: z.boolean().default(false),
+  ultracode: z.boolean().default(false),
+});
+
+export type ModelOptions = z.infer<typeof modelOptionsSchema>;
+
+export const DEFAULT_MODEL_OPTIONS: ModelOptions = { fast: false, thinking: true, context_1m: false, ultracode: false };
+
+/** `PATCH /sessions/:id` key `model_options`: the switches to change; the rest stay. */
+export const modelOptionsPatchSchema = z
+  .object({
+    fast: z.boolean().optional(),
+    thinking: z.boolean().optional(),
+    context_1m: z.boolean().optional(),
+    ultracode: z.boolean().optional(),
+  })
+  .strict();
+
+/** Which Model options a model takes. */
+export const modelCapabilitiesSchema = z.object({
+  fast: z.boolean(),
+  thinking: z.boolean(),
+  context_1m: z.boolean(),
+  ultracode: z.boolean(),
+});
+
+export type ModelCapabilities = z.infer<typeof modelCapabilitiesSchema>;
+
 export const sessionSchema = z.object({
   id: z.string(),
   kind: z.enum(SessionKind),
@@ -688,6 +748,8 @@ export const sessionSchema = z.object({
   access_mode: z.enum(AccessMode),
   /** Plan or default; applies from the Session's next run, on an agent whose driver has plan mode. */
   interaction_mode: z.enum(InteractionMode).default(InteractionMode.Default),
+  /** Fast mode, thinking, the 1M window and ultracode, as the operator set them; a run uses those its model takes. */
+  model_options: modelOptionsSchema.default(DEFAULT_MODEL_OPTIONS),
   account_id: z.string().nullable(),
   /** The agent the Session runs on, fixed at its first run; null before it. */
   agent: z.enum(Agent).nullable(),
@@ -1007,6 +1069,7 @@ export const sessionPatchSchema = z
     effort: z.enum(Effort).optional(),
     access_mode: z.enum(AccessMode).optional(),
     interaction_mode: z.enum(InteractionMode).optional(),
+    model_options: modelOptionsPatchSchema.optional(),
     /** The agent program the Session's next runs go through; one that cannot carry its agent is refused. */
     harness: harnessSchema.optional(),
     /** The other Repos this Session's agent may write in; replaces the list. */
@@ -1019,7 +1082,7 @@ export const sessionPatchSchema = z
 export type SessionPatch = z.infer<typeof sessionPatchSchema>;
 
 /** `POST /sessions/:id/plan/approve` and `POST /sessions/:id/plan/save`: the plan as the card holds it, edits included. */
-export const planBodySchema = z.object({ markdown: z.string().trim().min(1) }).strict();
+export const planBodySchema = z.object({ markdown: z.string().trim().min(1), ...commandIdField }).strict();
 
 export type PlanBody = z.infer<typeof planBodySchema>;
 
@@ -1034,6 +1097,7 @@ export const sendMessageSchema = z.object({
     .min(1)
     .max(MESSAGE_MAX_CHARS, `A message holds at most ${MESSAGE_MAX_CHARS.toLocaleString('en-US')} characters`),
   skill: skillRefSchema.optional(),
+  ...commandIdField,
 });
 
 /**
@@ -1083,7 +1147,10 @@ export type QuestionRequest = z.infer<typeof questionRequestSchema>;
  * `POST /sessions/:id/questions/:request_id`: one answer per question id. A single choice, a typed answer and a secret
  * hold one value; a multi-select question holds the labels picked, or none.
  */
-export const answerQuestionsSchema = z.object({ answers: z.record(z.string(), z.array(z.string())) });
+export const answerQuestionsSchema = z.object({
+  answers: z.record(z.string(), z.array(z.string())),
+  ...commandIdField,
+});
 
 export type QuestionAnswers = z.infer<typeof answerQuestionsSchema>['answers'];
 
@@ -1324,6 +1391,16 @@ export const actionLogQuerySchema = pageQuerySchema.extend({
   outcome: z.enum(ActionOutcome).optional(),
 });
 
+/**
+ * How long a yes lasts (t3code `acceptForSession`, `acceptAlways`): this one call, the rest of the Session, or every
+ * Session until the operator removes it from Settings › Sessions.
+ */
+export enum ApprovalRemember {
+  Once = 'once',
+  Session = 'session',
+  Always = 'always',
+}
+
 /** An edit Approval has no Action Log row: edits are not logged, so `target` and `command` are null. */
 export const approvalSchema = z.object({
   id: z.string(),
@@ -1340,17 +1417,60 @@ export const approvalSchema = z.object({
   subagent_id: z.string().nullable(),
   /** The integration CLI a yes may also cover for the rest of the Session; null when the Approval offers no such choice. */
   trust_cli: z.string().nullable(),
+  /** How long the yes lasts, when the operator remembered it for the Session or always; null otherwise. */
+  remember: z.enum(ApprovalRemember).nullable().default(null),
 });
 
 export type Approval = z.infer<typeof approvalSchema>;
 
 export const approvalListQuerySchema = pageQuerySchema.extend({ status: z.enum(ApprovalStatus).optional() });
 
-export const approvalDecisionSchema = z.object({
-  decision: z.enum([ApprovalStatus.Approved, ApprovalStatus.Denied]),
-  /** With a yes: stop asking for this Approval's `trust_cli` in its Session, until the Session is deleted. */
-  trust_session: z.boolean().optional(),
+/**
+ * What a yes may be remembered for, by kind. A Crucial operation asks every time; a write to a PROD Connection is
+ * remembered for its Session at most.
+ */
+export const APPROVAL_REMEMBERS: Record<ApprovalKind, readonly ApprovalRemember[]> = {
+  [ApprovalKind.Command]: [ApprovalRemember.Once, ApprovalRemember.Session, ApprovalRemember.Always],
+  [ApprovalKind.Edit]: [ApprovalRemember.Once, ApprovalRemember.Session, ApprovalRemember.Always],
+  [ApprovalKind.ProdWrite]: [ApprovalRemember.Once, ApprovalRemember.Session],
+  [ApprovalKind.Crucial]: [ApprovalRemember.Once],
+};
+
+/**
+ * `POST /approvals/:id/decision`. `remember` goes with a yes; `cancel` with a no also stops the agent's turn (t3code
+ * `cancel`).
+ */
+export const approvalDecisionSchema = z
+  .object({
+    decision: z.enum([ApprovalStatus.Approved, ApprovalStatus.Denied]),
+    remember: z.enum(ApprovalRemember).optional(),
+    cancel: z.boolean().optional(),
+    ...commandIdField,
+  })
+  .refine((body) => body.remember === undefined || body.decision === ApprovalStatus.Approved, {
+    message: 'only a yes is remembered',
+    path: ['remember'],
+  })
+  .refine((body) => body.cancel !== true || body.decision === ApprovalStatus.Denied, {
+    message: 'only a no cancels the turn',
+    path: ['cancel'],
+  });
+
+export type ApprovalDecisionBody = z.infer<typeof approvalDecisionSchema>;
+
+/** A remembered yes: the same request in its Session, or in every Session with `session_id` null, runs without asking. */
+export const approvalGrantSchema = z.object({
+  id: z.string(),
+  session_id: z.string().nullable(),
+  /** The Session's title; null for every Session. */
+  session_title: z.string().nullable(),
+  kind: z.enum(ApprovalKind),
+  /** The command or write it covers, as its Approval showed it; `*` for every file edit. */
+  match: z.string(),
+  created_at: z.string(),
 });
+
+export type ApprovalGrant = z.infer<typeof approvalGrantSchema>;
 
 /** Why the last read of an account's usage failed. `auth`: its saved sign-in no longer works, so signing in again fixes it. */
 const usageErrorSchema = z.object({
@@ -1598,9 +1718,22 @@ export const agentModelSchema = z.object({
   custom: z.boolean().optional(),
   /** For a Custom model, the accounts that list it; a Session on it runs only on those. */
   account_ids: z.array(z.string()).nullable().optional(),
+  /** The Model options it takes. */
+  capabilities: modelCapabilitiesSchema.optional(),
 });
 
 export type AgentModel = z.infer<typeof agentModelSchema>;
+
+/**
+ * `GET` and `PUT /repos/:id/session-defaults`: the model and effort a new Session in the Repo starts with (t3code's
+ * project default model). Null inherits the Session defaults.
+ */
+export const repoSessionDefaultsSchema = z.object({
+  model: modelIdSchema.nullable(),
+  effort: z.enum(Effort).nullable(),
+});
+
+export type RepoSessionDefaults = z.infer<typeof repoSessionDefaultsSchema>;
 
 /** `PATCH /settings` key `session_defaults`. */
 export const sessionDefaultsSchema = z.object({

@@ -46,7 +46,7 @@ import { type McpSources, runMcpServers } from '../run-mcp-servers';
 import { RunStepsLog } from '../run-steps';
 import { type GoalControl, isOperatorChat, type Run, RunRegistry } from '../runs';
 import { SessionKinds } from '../session-kinds';
-import { type SessionRow, SessionsService } from '../sessions.service';
+import { modelOptionsOf, type SessionRow, SessionsService } from '../sessions.service';
 import { SETUP_INSTRUCTIONS } from '../setup-tools';
 import {
   defaultSkillsFolder,
@@ -592,6 +592,8 @@ export class CodexDriver implements AgentDriver {
             input: [{ type: 'text', text: prompt, text_elements: [] }],
             model: model.id,
             effort,
+            // Fast mode: Codex's fast service tier, for a Codex model on the Session's own ChatGPT account.
+            ...(modelOptionsOf(session).fast && agent === Agent.Codex ? { serviceTier: 'fast' } : {}),
             // Codex keeps its own plan-mode instructions; every turn names its mode, so a `default` turn leaves plan.
             collaborationMode: { mode: run.interactionMode, settings: { model: model.id, reasoning_effort: effort } },
           }),

@@ -71,6 +71,8 @@ export enum ErrorCode {
   PushHooksUnapproved = 'push_hooks_unapproved',
   /** A Repo hook, or the package install it needs, refused a Git action; the message holds its last lines. */
   HookFailed = 'hook_failed',
+  /** The Session's Access mode allows more than the Managed policy's Access ceiling. */
+  AccessModeAboveCeiling = 'access_mode_above_ceiling',
 }
 
 export const errorBodySchema = z.object({

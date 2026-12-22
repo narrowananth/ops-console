@@ -5,8 +5,11 @@ import {
   type Agent,
   type AgentAccountsSetting,
   type AgentCliId,
+  type AgentRuntimeSetting,
+  type ApprovalRemember,
   ApprovalStatus,
   type AwsSsoProfile,
+  accessCeilingViewSchema,
   accountListSchema,
   accountUsageSchema,
   addedAccountSchema,
@@ -15,10 +18,12 @@ import {
   agentClisSchema,
   agentModelSchema,
   agentRunSchema,
+  agentRuntimeSettingSchema,
   alertDetailSchema,
   alertEventSchema,
   alertListItemSchema,
   alertSummarySchema,
+  approvalGrantSchema,
   approvalSchema,
   awsProfileListSchema,
   type BrowserState,
@@ -82,9 +87,11 @@ import {
   localToolListSchema,
   logGroupListSchema,
   type Message,
+  type ModelPreferences,
   mcpServerListSchema,
   mcpServerSchema,
   messageSchema,
+  modelPreferencesSchema,
   type OpenPullRequest,
   openedPullRequestSchema,
   outputFileSchema,
@@ -110,11 +117,13 @@ import {
   type ReleaseChannel,
   RemovedRepoSessions,
   type Repo,
+  type RepoSessionDefaults,
   type ReposSetting,
   type ReviewAlert,
   repoListSchema,
   reportSchema,
   repoSchema,
+  repoSessionDefaultsSchema,
   reposSettingSchema,
   reviewSchema,
   rewoundMessageSchema,
@@ -159,7 +168,7 @@ import {
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { z } from 'zod';
-import { ApiError, apiGet, apiGetTrustedList, apiSend, apiUpload } from './api';
+import { ApiError, apiCommand, apiGet, apiGetTrustedList, apiSend, apiUpload } from './api';
 import { randomId } from './random-id';
 import { sessionToken } from './session';
 import { forgetSessions } from './session-storage';
@@ -179,6 +188,9 @@ export const queryKeys = {
   cliProxy: ['cliproxy'] as const,
   relay: ['relay'] as const,
   approvals: ['approvals'] as const,
+  approvalGrants: ['approvals', 'grants'] as const,
+  accessCeiling: ['access-ceiling'] as const,
+  repoSessionDefaults: (repoId: string) => ['repos', repoId, 'session-defaults'] as const,
   mcpServers: ['mcp-servers'] as const,
   connectors: ['connectors'] as const,
   connections: ['connections'] as const,
@@ -351,6 +363,8 @@ const agentSettingsSchema = z.object({
       health_checks: healthChecksSettingSchema.optional(),
       /** Handoff size, in tokens; optional so a daemon that does not send it yet still parses. */
       handoff_tokens: z.number().optional(),
+      agent_runtime: agentRuntimeSettingSchema.optional(),
+      model_preferences: modelPreferencesSchema.optional(),
     })
     .loose(),
 });
@@ -379,6 +393,8 @@ export function usePatchSettings() {
       repos?: ReposSetting;
       privacy?: PrivacySetting;
       handoff_tokens?: number;
+      agent_runtime?: AgentRuntimeSetting;
+      model_preferences?: ModelPreferences;
     }) => apiSend('PATCH', '/settings', patch, agentSettingsSchema),
     onMutate: async (patch) => {
       await client.cancelQueries({ queryKey: queryKeys.settings });
@@ -745,7 +761,11 @@ export function useUpdateSession(id: string) {
       apiSend('PATCH', `/sessions/${id}`, patch, z.object({ data: sessionSchema })).then((body) => body.data),
     onMutate: async (patch) => {
       await client.cancelQueries({ queryKey: queryKeys.sessions });
-      apply((session) => ({ ...session, ...patch }));
+      apply((session) => ({
+        ...session,
+        ...patch,
+        model_options: { ...session.model_options, ...patch.model_options },
+      }));
     },
     onSuccess: (saved) => apply(() => saved),
     onError: () => void client.invalidateQueries({ queryKey: queryKeys.sessions }),
@@ -760,10 +780,71 @@ export function usePendingApprovals() {
   });
 }
 
+/** Yes or no on an Approval; a yes may be remembered for the Session or always, a no may cancel the turn. */
 export function useDecideApproval() {
+  const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, decision }: { id: string; decision: ApprovalStatus.Approved | ApprovalStatus.Denied }) =>
-      apiSend('POST', `/approvals/${id}/decision`, { decision }, z.object({ data: approvalSchema })),
+    mutationFn: ({
+      id,
+      ...body
+    }: {
+      id: string;
+      decision: ApprovalStatus.Approved | ApprovalStatus.Denied;
+      remember?: ApprovalRemember;
+      cancel?: boolean;
+    }) => apiCommand(`/approvals/${id}/decision`, body, z.object({ data: approvalSchema })),
+    onSuccess: (_answer, { remember }) => {
+      if (remember !== undefined) void client.invalidateQueries({ queryKey: queryKeys.approvalGrants });
+    },
+  });
+}
+
+/** The remembered yeses, for Settings › Sessions. */
+export function useApprovalGrants() {
+  return useQuery({
+    queryKey: queryKeys.approvalGrants,
+    queryFn: () =>
+      apiGet('/approvals/grants', z.object({ data: z.array(approvalGrantSchema) })).then((body) => body.data),
+  });
+}
+
+/** Forgets a remembered yes: the next such request asks again. */
+export function useRemoveApprovalGrant() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiSend('DELETE', `/approvals/grants/${id}`, undefined, z.undefined()),
+    onSettled: () => void client.invalidateQueries({ queryKey: queryKeys.approvalGrants }),
+  });
+}
+
+/** A Repo's own model and effort for new Sessions; both null inherit the Session defaults. */
+export function useRepoSessionDefaults(repoId: string) {
+  return useQuery({
+    queryKey: queryKeys.repoSessionDefaults(repoId),
+    queryFn: () =>
+      apiGet(`/repos/${repoId}/session-defaults`, z.object({ data: repoSessionDefaultsSchema })).then(
+        (body) => body.data,
+      ),
+  });
+}
+
+export function useSetRepoSessionDefaults(repoId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (defaults: RepoSessionDefaults) =>
+      apiSend('PUT', `/repos/${repoId}/session-defaults`, defaults, z.object({ data: repoSessionDefaultsSchema })).then(
+        (body) => body.data,
+      ),
+    onSuccess: (saved) => client.setQueryData(queryKeys.repoSessionDefaults(repoId), saved),
+  });
+}
+
+/** The Managed policy's Access ceiling: the Access modes above it are greyed out in the pickers. */
+export function useAccessCeiling() {
+  return useQuery({
+    queryKey: queryKeys.accessCeiling,
+    queryFn: () => apiGet('/access-ceiling', z.object({ data: accessCeilingViewSchema })).then((body) => body.data),
+    staleTime: 60_000,
   });
 }
 
@@ -1130,7 +1211,7 @@ export function useAnswerQuestion(sessionId: string) {
     mutationFn: ({ requestId, answers }: { requestId: string; answers: QuestionAnswers | null }) =>
       answers === null
         ? apiSend('DELETE', `/sessions/${sessionId}/questions/${requestId}`, undefined, z.undefined())
-        : apiSend('POST', `/sessions/${sessionId}/questions/${requestId}`, { answers }, z.undefined()),
+        : apiCommand(`/sessions/${sessionId}/questions/${requestId}`, { answers }, z.undefined()),
     onSettled: () => void client.invalidateQueries({ queryKey: queryKeys.questions(sessionId) }),
   });
 }
@@ -1392,12 +1473,7 @@ export function useRetryRuns() {
     mutationFn: (sessionIds: string[]) =>
       Promise.allSettled(
         sessionIds.map((id) =>
-          apiSend(
-            'POST',
-            `/sessions/${id}/resume`,
-            undefined,
-            z.object({ data: z.object({ message_id: z.string() }) }),
-          ),
+          apiCommand(`/sessions/${id}/resume`, undefined, z.object({ data: z.object({ message_id: z.string() }) })),
         ),
       ),
     onSettled: () => void client.invalidateQueries({ queryKey: queryKeys.sessions }),
@@ -1415,18 +1491,18 @@ export function useRunQueue(sessionId: string) {
   return {
     /** Queue: the message waits at the end of the Session's queue; with no run going the oldest starts. */
     queue: useMutation({
-      mutationFn: (text: string) => apiSend('POST', `/sessions/${sessionId}/queue`, { text }, followUp),
+      mutationFn: (text: string) => apiCommand(`/sessions/${sessionId}/queue`, { text }, followUp),
       onSettled: settled,
     }),
     /** Steer: into the running turn, or queued with the reason when the turn cannot take it. */
     steer: useMutation({
-      mutationFn: (text: string) => apiSend('POST', `/sessions/${sessionId}/steer`, { text }, followUp),
+      mutationFn: (text: string) => apiCommand(`/sessions/${sessionId}/steer`, { text }, followUp),
       onSettled: settled,
     }),
     /** Send now on one Queued message: steered into the running turn, or started when no run goes. */
     sendNow: useMutation({
       mutationFn: (messageId: string) =>
-        apiSend('POST', `/sessions/${sessionId}/queue/${messageId}/send`, undefined, followUp),
+        apiCommand(`/sessions/${sessionId}/queue/${messageId}/send`, undefined, followUp),
       onSettled: settled,
     }),
     /** Removes one Queued message. */
@@ -1470,8 +1546,7 @@ export function useRunControls(sessionId: string) {
     }),
     resume: useMutation({
       mutationFn: () =>
-        apiSend(
-          'POST',
+        apiCommand(
           `/sessions/${sessionId}/resume`,
           undefined,
           z.object({ data: z.object({ message_id: z.string() }) }),
@@ -1621,8 +1696,7 @@ export function useApprovePlan(sessionId: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (markdown: string) =>
-      apiSend(
-        'POST',
+      apiCommand(
         `/sessions/${sessionId}/plan/approve`,
         { markdown },
         z.object({ data: z.object({ message_id: z.string() }) }),
@@ -1729,8 +1803,7 @@ export function useSendMessage(sessionId: string) {
   const key = queryKeys.messages(sessionId);
   return useMutation({
     mutationFn: (message: string | { text: string; skill?: SkillRef }) =>
-      apiSend(
-        'POST',
+      apiCommand(
         `/sessions/${sessionId}/messages`,
         typeof message === 'string' ? { text: message } : message,
         z.object({ data: z.object({ message_id: z.string() }) }),
@@ -1786,8 +1859,7 @@ export function useFanOut(sessionId: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (input: { text: string; models: string[]; skill?: SkillRef }) =>
-      apiSend(
-        'POST',
+      apiCommand(
         `/sessions/${sessionId}/fan-out`,
         input,
         z.object({
@@ -1822,8 +1894,7 @@ export function useEditMessage(sessionId: string) {
   const key = queryKeys.messages(sessionId);
   return useMutation({
     mutationFn: ({ messageId, text, skill }: { messageId: string; text: string; skill?: SkillRef }) =>
-      apiSend(
-        'POST',
+      apiCommand(
         `/sessions/${sessionId}/messages/${messageId}/edit`,
         { text, ...(skill ? { skill } : {}) },
         z.object({ data: editedMessageSchema }),

@@ -4,12 +4,15 @@ import {
   AGENT_NAME,
   agentOf,
   applyRepoOverrides,
+  DEFAULT_MODEL_OPTIONS,
   type Effort,
   ErrorCode,
   type Harness,
   harnessesFor,
   harnessOf,
   type ModelId,
+  type ModelOptions,
+  modelOptionsSchema,
   type Page,
   type PrAction,
   type QueuedMessage,
@@ -30,11 +33,19 @@ import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, max, min, or, type 
 import { z } from 'zod';
 import { ApiError, validationFailed } from '../common/errors';
 import { afterCursor, toPage } from '../common/pagination';
-import { clearedConversations, queuedMessages, repos, sessionPullRequests, sessions } from '../db/schema';
+import {
+  clearedConversations,
+  queuedMessages,
+  repoSessionDefaults,
+  repos,
+  sessionPullRequests,
+  sessions,
+} from '../db/schema';
 import { type Emit, STORE, type Store } from '../db/store';
 import { RepoSettingsService } from '../settings/repo-settings.service';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
+import { refuseAboveCeiling, withinCeiling } from './access-ceiling';
 import { supportsOf } from './drivers/agent-driver';
 import { goalOf } from './goals';
 import { mentionedRepoNames } from './repo-mentions';
@@ -99,6 +110,7 @@ export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[], qu
     effort: row.effort,
     access_mode: row.accessMode,
     interaction_mode: row.interactionMode,
+    model_options: modelOptionsOf(row),
     account_id: row.accountId,
     agent: row.agent,
     harness: harnessOf(row.harness, row.agent ?? agentOf(row.model)),
@@ -139,6 +151,16 @@ export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[], qu
     side_chats: [],
     goal: goalOf(row.goal),
   };
+}
+
+/** The Session's Model options as the operator set them; the defaults for a row with none or one that cannot be read. */
+export function modelOptionsOf(row: Pick<SessionRow, 'modelOptions'>): ModelOptions {
+  if (row.modelOptions === null) return DEFAULT_MODEL_OPTIONS;
+  try {
+    return modelOptionsSchema.parse(JSON.parse(row.modelOptions));
+  } catch {
+    return DEFAULT_MODEL_OPTIONS;
+  }
 }
 
 /** The states that wake a snoozed Session early: a new question, Approval or failure for the operator. */
@@ -248,8 +270,14 @@ export class SessionsService {
    */
   create(input: NewSession): SessionRow {
     checkKindFields(input);
+    if (input.access_mode !== undefined) refuseAboveCeiling(input.access_mode);
     const repoId = input.repoId ?? null;
     const defaults = this.defaultsFor(repoId);
+    // A Repo's own default model and effort come before the console's (t3code's project default model).
+    const own =
+      repoId === null
+        ? undefined
+        : this.store.db.select().from(repoSessionDefaults).where(eq(repoSessionDefaults.repoId, repoId)).get();
     return this.store.write((tx) =>
       tx
         .insert(sessions)
@@ -257,9 +285,9 @@ export class SessionsService {
           id: crypto.randomUUID(),
           kind: input.kind,
           title: NEW_SESSION_TITLE,
-          model: input.model ?? this.defaultModel(defaults.model),
-          effort: input.effort ?? defaults.effort,
-          accessMode: input.access_mode ?? defaults.access_mode,
+          model: input.model ?? own?.model ?? this.defaultModel(defaults.model),
+          effort: input.effort ?? own?.effort ?? defaults.effort,
+          accessMode: input.access_mode ?? withinCeiling(defaults.access_mode),
           repoId: input.repoId ?? null,
           branch: input.branch ?? null,
           prNumber: input.prNumber ?? null,
@@ -623,6 +651,7 @@ export class SessionsService {
   update(id: string, patch: SessionPatch): SessionRow {
     const row = this.get(id);
     // Every field is checked before any is written.
+    if (patch.access_mode !== undefined) refuseAboveCeiling(patch.access_mode);
     const extraRepos =
       patch.extra_repo_ids === undefined ? {} : { extraRepoIds: this.checkedExtraRepos(row, patch.extra_repo_ids) };
     // A run keeps its agent to its end: another agent's model waits for the run to end.
@@ -660,6 +689,9 @@ export class SessionsService {
         ? {}
         : { model: patch.model, ...(row.agent === null ? {} : { agent: agentOf(patch.model) }) }),
       ...(patch.effort === undefined ? {} : { effort: patch.effort }),
+      ...(patch.model_options === undefined
+        ? {}
+        : { modelOptions: JSON.stringify({ ...modelOptionsOf(row), ...patch.model_options }) }),
       ...(patch.access_mode === undefined ? {} : { accessMode: patch.access_mode }),
       ...(patch.auto_settle === undefined ? {} : { autoSettle: patch.auto_settle }),
       ...(patch.interaction_mode === undefined ? {} : { interactionMode: patch.interaction_mode }),
