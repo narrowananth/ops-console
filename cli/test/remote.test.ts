@@ -53,6 +53,7 @@ async function fakeDaemon(listed: () => unknown[] = () => [DEVICE, WAITING()]) {
     require_approval: requireApproval,
     machine: 'devbox',
     device: null,
+    tailnet: null,
   });
   const server: Server = createServer((request, response) => {
     let raw = '';
