@@ -88,6 +88,7 @@ import {
   useSideChatOpenIn,
 } from './side-chats';
 import { SubagentApprovals, SyncingMessages } from './subagent-approval';
+import { WorktreeSetupCard } from './worktree-setup-card';
 
 // xterm is a third of the page's code, and only an open dock needs it.
 const TerminalsDock = lazy(async () => ({ default: (await import('../browser/terminals-dock')).TerminalsDock }));
@@ -922,6 +923,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                 <ScrollToEnd show={!latest.atEnd} onClick={latest.scrollToEnd} />
                 <SelectionActions container={latest.scroller} actions={selectionActions} />
               </div>
+              {hasDiff && <WorktreeSetupCard sessionId={id} />}
               <SubagentApprovals session={session} />
               <SubagentWait subagents={session.subagents} stopping={stop.isPending} onStop={() => stop.mutate()} />
               {messages.isPending && <SyncingMessages />}
