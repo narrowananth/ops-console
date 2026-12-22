@@ -87,3 +87,13 @@ test('A conflicted pull request resolves its conflicts in a Session', async ({ p
   await expect(page).toHaveURL(/s-merge/);
   expect(sent).toEqual([{ method: 'POST', path: `${PULL}/fix-sessions`, body: { kind: 'conflicts' } }]);
 });
+
+test('A branch behind its base says by how many commits under Ready to merge?', async ({ page }) => {
+  const detail = {
+    current: pullRequest({ conflicts: { state: 'clean', files: [], checked_at: null, behind_by: 3 } }),
+  };
+  await routeHost(page, detail);
+  await openPullRequest(page);
+  const chip = page.getByRole('region', { name: 'Merge readiness' }).getByRole('button', { name: /^Conflicts:/ });
+  await expect(chip).toHaveAttribute('title', /3 behind main.*fix\/empty-cart is 3 commits behind main/);
+});

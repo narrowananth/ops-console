@@ -95,6 +95,40 @@ test('the agent drafts the text, the operator edits it, and confirming has the c
   ]);
 });
 
+test('the pull request opens as a draft with the labels typed, each once', async ({ page }) => {
+  await route(page, { can_open: true });
+  const opened: unknown[] = [];
+  await page.route('**/api/sessions/s1/pull-request-draft', (route) =>
+    route.fulfill({ json: { data: { title: 'Guard the empty cart', description: 'Carts can be empty.' } } }),
+  );
+  await page.route('**/api/sessions/s1/pull-request', (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    opened.push(route.request().postDataJSON());
+    return route.fulfill({
+      status: 201,
+      json: { data: { number: 12, url: 'https://bitbucket.org/example/checkout-api/pull-requests/12' } },
+    });
+  });
+  await open(page);
+
+  await createPr(page);
+  const form = page.getByRole('form', { name: 'Open pull request' });
+  await expect(form.getByLabel('Title')).toHaveValue('Guard the empty cart');
+  await form.getByLabel('Labels').fill('bug, checkout ,bug,');
+  await form.getByText('Open as a draft').click();
+  await form.getByRole('button', { name: 'Open pull request' }).click();
+  await expect(form).toHaveCount(0);
+  expect(opened).toEqual([
+    {
+      title: 'Guard the empty cart',
+      description: 'Carts can be empty.',
+      base_branch: 'main',
+      draft: true,
+      labels: ['bug', 'checkout'],
+    },
+  ]);
+});
+
 test('a draft that failed leaves the fields empty to write by hand, and Open stays off until there is a title', async ({
   page,
 }) => {

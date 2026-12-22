@@ -189,6 +189,23 @@ describe('Pull request opening', () => {
     expect((await ctx.http.get(`/sessions/${id}`)).body.data.pull_request).toEqual(link);
   });
 
+  it('opens it as a draft with labels when the operator asks', async () => {
+    const ctx = await start();
+    const id = await session(ctx);
+    const opened = await ctx.http.post(`/sessions/${id}/pull-request`, { ...BODY, draft: true, labels: ['bug'] });
+    expect(opened.status).toBe(201);
+    expect(ctx.host.opened).toEqual([
+      {
+        title: 'Fix the total',
+        body: 'Defaults it to zero.',
+        head: 'work',
+        base: 'main',
+        draft: true,
+        labels: ['bug'],
+      },
+    ]);
+  });
+
   describe('Session pull requests', () => {
     const first = { number: 41, url: 'https://github.com/acme/orders-api/pull/41', branch: 'work' };
     const second = { number: 42, url: 'https://github.com/acme/orders-api/pull/42', branch: 'other' };

@@ -584,6 +584,7 @@ export class PullRequestsService implements OpenPrBranches {
         const changed =
           before?.head !== pr.head_sha ||
           before.value.state !== value.state ||
+          before.value.behind_by !== value.behind_by ||
           `${before.value.files}` !== `${value.files}`;
         try {
           if (changed) this.announce(repo.id, [{ repo_id: repo.id, number: pr.number }]);
@@ -592,7 +593,7 @@ export class PullRequestsService implements OpenPrBranches {
         }
       });
     }
-    return same && hit ? hit.value : { state: PrMergeState.Checking, files: [], checked_at: null };
+    return same && hit ? hit.value : { state: PrMergeState.Checking, files: [], checked_at: null, behind_by: null };
   }
 
   /** Fetches the base and the head from origin into the Repo's folder, then asks `git merge-tree`. */
@@ -604,10 +605,16 @@ export class PullRequestsService implements OpenPrBranches {
         await this.git.fetchRef(repo.path, this.adapter(repo).headRef(pr.number, pr.branch), true);
       }
       const files = await this.git.mergeConflicts(repo.path, base, pr.head_sha);
-      if (files === null) return { state: PrMergeState.Unknown, files: [], checked_at: checkedAt };
-      return { state: files.length > 0 ? PrMergeState.Conflict : PrMergeState.Clean, files, checked_at: checkedAt };
+      const behind = await this.git.commitsBetween(repo.path, pr.head_sha, base);
+      if (files === null) return { state: PrMergeState.Unknown, files: [], checked_at: checkedAt, behind_by: behind };
+      return {
+        state: files.length > 0 ? PrMergeState.Conflict : PrMergeState.Clean,
+        files,
+        checked_at: checkedAt,
+        behind_by: behind,
+      };
     } catch {
-      return { state: PrMergeState.Unknown, files: [], checked_at: checkedAt };
+      return { state: PrMergeState.Unknown, files: [], checked_at: checkedAt, behind_by: null };
     }
   }
 

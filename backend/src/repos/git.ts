@@ -881,6 +881,13 @@ export class Git {
     }
   }
 
+  /** How many commits `to` has that `from` does not: a branch's distance behind its base. Null when git cannot tell. */
+  async commitsBetween(dir: string, from: string, to: string): Promise<number | null> {
+    const out = await this.try(dir, ['rev-list', '--count', `${from}..${to}`]);
+    const count = out === null ? Number.NaN : Number.parseInt(out.trim(), 10);
+    return Number.isInteger(count) ? count : null;
+  }
+
   /** Fetches `branch` from `origin`, so its commits are in the repository. Throws with git's first line. */
   async fetchBranch(dir: string, branch: string, reuse = false): Promise<void> {
     await this.fetchOnce(dir, `head:${branch}`, [`refs/heads/${branch}`], reuse);

@@ -189,6 +189,8 @@ const prConflictsSchema = z.object({
   state: z.enum(PrMergeState),
   files: z.array(z.string()),
   checked_at: z.string().nullable(),
+  /** Commits on the base the branch does not have yet; null when not known. */
+  behind_by: z.number().int().nullable().default(null),
 });
 
 export type PrConflicts = z.infer<typeof prConflictsSchema>;

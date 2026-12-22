@@ -2,6 +2,7 @@ import { ErrorCode } from '@ops-console/shared';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button, Spinner } from '../components/ui/button';
+import { Checkbox } from '../components/ui/checkbox';
 import { ApiError } from '../lib/api';
 import { useDraftPullRequest, useOpenPullRequest } from '../lib/queries';
 
@@ -28,6 +29,8 @@ export function OpenPullRequestForm({
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [base, setBase] = useState(baseBranch);
+  const [asDraft, setAsDraft] = useState(false);
+  const [labels, setLabels] = useState('');
   const asked = useRef(false);
   const { mutate: ask } = draft;
   // One draft turn per opening of the form.
@@ -45,7 +48,19 @@ export function OpenPullRequestForm({
   // The form is read-only from the first render until the draft ends, so a typed word is never overwritten by it.
   const drafting = draft.isIdle || draft.isPending;
   const error = open.error ?? draft.error;
-  const confirm = () => open.mutate({ title, description, base_branch: base }, { onSuccess: onClose });
+  const confirm = () => {
+    const named = [...new Set(labels.split(',').map((one) => one.trim()))].filter(Boolean);
+    open.mutate(
+      {
+        title,
+        description,
+        base_branch: base,
+        ...(asDraft ? { draft: true } : {}),
+        ...(named.length > 0 ? { labels: named } : {}),
+      },
+      { onSuccess: onClose },
+    );
+  };
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const box = dialog.current;
@@ -110,6 +125,19 @@ export function OpenPullRequestForm({
             value={base}
             onChange={(event) => setBase(event.target.value)}
           />
+        </label>
+        <label className="flex flex-col gap-1 text-xs text-neutral-700">
+          Labels
+          <input
+            className={`${FIELD} max-w-80`}
+            value={labels}
+            placeholder="Comma between labels"
+            onChange={(event) => setLabels(event.target.value)}
+          />
+        </label>
+        <label className="flex w-max cursor-pointer items-center gap-2 text-xs text-text">
+          <Checkbox checked={asDraft} onChange={setAsDraft} />
+          Open as a draft
         </label>
         {uncommittedFiles > 0 && (
           <p className="m-0 text-xs text-neutral-700">

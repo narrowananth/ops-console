@@ -747,7 +747,7 @@ describe('Session diff', () => {
 });
 
 describe('pull requests', () => {
-  it('lists the commits and, checked with git against origin, the files that conflict with the base', async () => {
+  it('lists the commits and, checked with git against origin, the files that conflict with the base and how far behind it is', async () => {
     const ctx = await start();
     const bare = path.join(await tempDir('ops-console-origin-'), 'origin.git');
     git(path.dirname(bare), 'clone', '-q', '--bare', ctx.dir, bare);
@@ -789,7 +789,8 @@ describe('pull requests', () => {
         `the merge check of #${number}`,
       );
     expect(await conflicts(7)).toMatchObject({ state: 'conflict', files: ['README.md'] });
-    expect(await conflicts(8)).toMatchObject({ state: 'clean', files: [] });
+    // main moved on by one commit after #8 branched off it.
+    expect(await conflicts(8)).toMatchObject({ state: 'clean', files: [], behind_by: 1 });
 
     // A closed pull request has nothing to merge.
     ctx.host.prs = [hostPr(9, { state: PrState.Closed })];

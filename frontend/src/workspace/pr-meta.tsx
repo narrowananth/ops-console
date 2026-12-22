@@ -179,7 +179,11 @@ function conflicts(pr: PullRequestDetail): Item | null {
   const tip = `Whether ${pr.branch} merges into ${pr.base_branch} as they stand on origin, checked with git`;
   const shown: Record<PrMergeState, Omit<Item, 'tip'>> = {
     [PrMergeState.Checking]: { tone: 'run', title: 'Checking for conflicts' },
-    [PrMergeState.Clean]: { tone: 'ok', title: 'No conflicts' },
+    [PrMergeState.Clean]: {
+      tone: 'ok',
+      title: 'No conflicts',
+      ...(check.behind_by ? { detail: `${check.behind_by} behind ${pr.base_branch}` } : {}),
+    },
     [PrMergeState.Conflict]: {
       tone: 'bad',
       title: `${check.files.length} ${check.files.length === 1 ? 'file conflicts' : 'files conflict'}`,
@@ -191,7 +195,10 @@ function conflicts(pr: PullRequestDetail): Item | null {
       detail: 'git could not fetch the branch from origin',
     },
   };
-  return { ...shown[check.state], tip };
+  const behind = check.behind_by
+    ? ` ${pr.branch} is ${check.behind_by} ${check.behind_by === 1 ? 'commit' : 'commits'} behind ${pr.base_branch}: Update branch in ⋯ brings them in.`
+    : '';
+  return { ...shown[check.state], tip: `${tip}.${behind}` };
 }
 
 /** The five merge checks as Ready to merge? shows them, in the order a change meets them, each with where it is told. */
