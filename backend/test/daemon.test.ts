@@ -1,8 +1,9 @@
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import request from 'supertest';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { RemoteAccess } from '../src/remote/remote-access.service';
 import { startAgentDaemon } from './agent-fixtures';
 import { removeDir, startTestDaemon, type TestDaemon, tempDir } from './helpers';
 
@@ -107,6 +108,23 @@ describe('daemon', () => {
     await expect(startTestDaemon({ port, log })).rejects.toThrow(String(port));
     expect(log.join('\n')).toMatch(new RegExp(`port ${port}.*in use`));
     blocker.close();
+  });
+
+  it('logs why a start failed and frees the data folder even when a cleanup throws', async () => {
+    const dataDir = await tempDir();
+    // A folder where the runtime file goes fails the start after every part is up.
+    await mkdir(path.join(dataDir, 'runtime.json'));
+    const stop = vi.spyOn(RemoteAccess.prototype, 'stop').mockRejectedValue(new Error('close went wrong'));
+    const log: string[] = [];
+
+    await expect(startTestDaemon({ dataDir, log })).rejects.toThrow(/runtime\.json/);
+    stop.mockRestore();
+
+    expect(log.join('\n')).toContain('close went wrong');
+    expect(log.at(-1)).toMatch(/failed to start: .*runtime\.json/);
+    await expect(stat(path.join(dataDir, 'daemon.lock'))).rejects.toThrow(/ENOENT/);
+    await rm(path.join(dataDir, 'runtime.json'), { recursive: true });
+    await start({ dataDir });
   });
 
   it('refuses to start on a data folder another running daemon holds, and names it', async () => {
