@@ -295,3 +295,17 @@ export function withoutAgentCredit(text: string): string {
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
+
+/** `POST .../comments/:id/reactions`: the operator's own reaction on or off. */
+export const reactSchema = z.strictObject({ reaction: z.enum(PrReaction), on: z.boolean() });
+
+/** `POST .../approve-runs`: CI runs from a fork a maintainer lets run. */
+export const approveRunsSchema = z.strictObject({ run_ids: z.array(z.string().min(1)).min(1).max(50) });
+
+/** `PUT /repos/:repo/star`. */
+export const setStarSchema = z.strictObject({ starred: z.boolean() });
+
+/** A pull request the console opened for the operator: a revert's. */
+export const openedRevertSchema = z.object({ number: z.number().int(), url: z.string(), branch: z.string() });
+
+export type OpenedRevert = z.infer<typeof openedRevertSchema>;

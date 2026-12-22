@@ -52,11 +52,6 @@ export class CliGitHosts implements GitHosts {
     }
     return adapter;
   }
-
-  /** Drops the adapters of an account that changed or went. */
-  forget(accountId: string): void {
-    for (const key of [...this.byTarget.keys()]) if (key.endsWith(`|${accountId}`)) this.byTarget.delete(key);
-  }
 }
 
 function make(host: GitHost, access: HostAccess): GitHostAdapter {

@@ -52,6 +52,9 @@ export type PublishInput = {
   pushed?: boolean;
   /** Runs the Repo's approved `pre-push` hook on the push. */
   hooks?: PushHooks;
+  /** Opens it as a draft. */
+  draft?: boolean;
+  labels?: string[];
 };
 
 export type Published = { number: number; url: string; created: boolean };
@@ -220,6 +223,8 @@ export class PullRequestOpeningService implements PullRequestOpener {
       base: input.base_branch,
       title: input.title,
       body: input.description,
+      ...(input.draft ? { draft: true } : {}),
+      ...(input.labels?.length ? { labels: input.labels } : {}),
     });
   }
 
@@ -247,7 +252,8 @@ export class PullRequestOpeningService implements PullRequestOpener {
     }
     const connector = CONNECTORS[remote.host];
     if (connector) this.connectors.require(connector);
-    const adapter = this.hosts.for(remote.host);
+    // A Repo goes through its own server and Git host account; an anonymous Session's clone through the CLI's sign-in.
+    const adapter = input.repoId ? this.pulls.adapter(this.pulls.repoRow(input.repoId)) : this.hosts.for(remote.host);
     // The base check and the push each take a round trip to origin, so they run side by side. A missing base is
     // reported after the push: the branch is on origin by then, and nothing was forced.
     const [baseError, pushError] = await Promise.all([
@@ -276,6 +282,8 @@ export class PullRequestOpeningService implements PullRequestOpener {
             body: input.body,
             head: input.branch,
             base: input.base,
+            ...(input.draft ? { draft: true } : {}),
+            ...(input.labels?.length ? { labels: input.labels } : {}),
           });
         } catch (error) {
           // The host's own refusal or rate limit says what happened; anything else is a failed host call.

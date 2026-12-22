@@ -14,6 +14,7 @@ import { backgroundActivitySchema } from './background-activity';
 import { sessionProcessSchema } from './browser';
 import { connectionTypeStateSchema, keychainWaitSchema } from './connections';
 import { gitActionProgressSchema, worktreeSetupSchema } from './git-actions';
+import { gitHostAccountSchema } from './git-host-accounts';
 import { HealthArea } from './health-watch';
 import { localToolSchema } from './local-tools';
 import { maintenanceSchema } from './maintenance';
@@ -94,6 +95,8 @@ export const wsEventSchema = z.discriminatedUnion('event', [
   event('session.git_changed', z.object({ session_id: z.string() })),
   /** A clone from the Repos page moved on: git's phase and its percentage. */
   event('repo.clone_progressed', cloneProgressSchema),
+  /** A Git host account was added, checked, signed in or removed. */
+  event('git_host_account.changed', z.object({ account: gitHostAccountSchema.nullable(), id: z.string() })),
   /** A Session worktree is being made, or its Setup script runs, ends or was cancelled. */
   event('worktree_setup.changed', worktreeSetupSchema),
   event(
