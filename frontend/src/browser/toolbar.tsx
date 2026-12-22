@@ -10,12 +10,11 @@ import {
   VIEWPORT_PRESETS,
   type Viewport,
 } from '@ops-console/shared';
-import { useId, useState } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 import { duration, useNow } from '../components/ui/elapsed';
 import {
   CameraIcon,
   CodeIcon,
-  CookieIcon,
   ExternalIcon,
   PictureInPictureIcon,
   PointerIcon,
@@ -35,9 +34,9 @@ const PRESSED = 'aria-pressed:bg-neutral-200 aria-pressed:text-accent-700';
 
 /**
  * Back, forward and reload (stop while loading), the address field, then one icon button per action: the device menu,
- * the window button, Picture in picture, Pick an element, Inspect, Screenshot, Record, Open in your browser and Clear cookies. With no tab, only the address
- * field works: an address makes the first tab. A tab's own window passes neither `onWindow` nor `onClear`: it has no
- * window button, and clearing the Session's cookies stays the panel's. In a narrow row the address field shrinks to its
+ * the window button, Picture in picture, Pick an element, Inspect, Screenshot, Record, Open in your browser and the cookie profile menu. With no tab, only the address
+ * field works: an address makes the first tab. A tab's own window passes neither `onWindow` nor `cookies`: it has no
+ * window button, and the Session's cookies stay the panel's. In a narrow row the address field shrinks to its
  * least first, and then the buttons wrap to a second row together.
  */
 export function Toolbar({
@@ -57,7 +56,7 @@ export function Toolbar({
   onScreenshot,
   onRecord,
   onPictureInPicture,
-  onClear,
+  cookies,
 }: {
   tab: Tab | undefined;
   chromeMissing: boolean;
@@ -81,7 +80,8 @@ export function Toolbar({
   onRecord: () => void;
   /** Floats the tab in a picture-in-picture window; a tab's own window has none. */
   onPictureInPicture?: () => void;
-  onClear?: () => void;
+  /** The cookie profile menu; a tab's own window has none, as the Session's cookies stay the panel's. */
+  cookies?: ReactNode;
 }) {
   const [custom, setCustom] = useState(false);
   const reloadKey = useShortcutLabel('browser.refresh');
@@ -250,17 +250,7 @@ export function Toolbar({
           >
             <ExternalIcon />
           </button>
-          {onClear && (
-            <button
-              type="button"
-              aria-label="Clear this Session's cookies"
-              title="Clear this Session's cookies"
-              onClick={onClear}
-              className={ROUND}
-            >
-              <CookieIcon />
-            </button>
-          )}
+          {cookies}
         </div>
       </div>
       {error !== null && (

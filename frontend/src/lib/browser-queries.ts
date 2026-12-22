@@ -2,9 +2,12 @@ import {
   BROWSER_SETTING,
   BROWSER_SETTING_DEFAULT,
   type BrowserSetting,
+  browserProfileSchema,
   browserSettingSchema,
+  cookieSourceSchema,
   type FindBody,
   findResultSchema,
+  type ImportCookiesBody,
   outputFileSchema,
 } from '@ops-console/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -86,5 +89,95 @@ export function useRecordTab() {
         : apiSend('DELETE', `/browser/tabs/${tabId}/recording`, undefined, z.object({ data: outputFileSchema })).then(
             (body) => body.data,
           ),
+  });
+}
+
+const PROFILES_KEY = ['browser-profiles'] as const;
+
+/** The named cookie profiles, with how many cookies each holds and how many Sessions use it. */
+export function useBrowserProfiles(enabled = true) {
+  return useQuery({
+    queryKey: PROFILES_KEY,
+    queryFn: () => apiGet('/browser/profiles', z.object({ data: z.array(browserProfileSchema) })).then((b) => b.data),
+    enabled,
+  });
+}
+
+/** Re-reads the profiles, and the Session's browser whose jar changed. */
+function useProfilesChanged(sessionId?: string) {
+  const client = useQueryClient();
+  return () => {
+    void client.invalidateQueries({ queryKey: PROFILES_KEY });
+    if (sessionId) void client.invalidateQueries({ queryKey: queryKeys.browser(sessionId) });
+  };
+}
+
+/** Moves the Session to `session`, `incognito` or a profile's id: its Chrome closes with its tabs. */
+export function useChooseProfile(sessionId: string) {
+  const changed = useProfilesChanged(sessionId);
+  return useMutation({
+    mutationFn: (profile: string) =>
+      apiSend('PUT', `/sessions/${sessionId}/browser/profile`, { profile }, z.undefined()),
+    onSettled: changed,
+  });
+}
+
+export function useCreateProfile() {
+  const changed = useProfilesChanged();
+  return useMutation({
+    mutationFn: (name: string) =>
+      apiSend('POST', '/browser/profiles', { name }, z.object({ data: browserProfileSchema })).then((b) => b.data),
+    onSettled: changed,
+  });
+}
+
+export function useRenameProfile() {
+  const changed = useProfilesChanged();
+  return useMutation({
+    mutationFn: ({ id, name }: { id: string; name: string }) =>
+      apiSend('PATCH', `/browser/profiles/${id}`, { name }, z.undefined()),
+    onSettled: changed,
+  });
+}
+
+/** Deletes a profile and its jar; the Sessions on it go back to their own. */
+export function useRemoveProfile() {
+  const changed = useProfilesChanged();
+  return useMutation({
+    mutationFn: (id: string) => apiSend('DELETE', `/browser/profiles/${id}`, undefined, z.undefined()),
+    onSettled: changed,
+  });
+}
+
+/** Empties a profile's cookie jar. */
+export function useClearProfile() {
+  const changed = useProfilesChanged();
+  return useMutation({
+    mutationFn: (id: string) => apiSend('POST', `/browser/profiles/${id}/clear`, undefined, z.undefined()),
+    onSettled: changed,
+  });
+}
+
+/** The browsers on this machine whose cookies can be imported. */
+export function useCookieSources(enabled: boolean) {
+  return useQuery({
+    queryKey: ['cookie-sources'],
+    queryFn: () =>
+      apiGet('/browser/cookie-sources', z.object({ data: z.array(cookieSourceSchema) })).then((b) => b.data),
+    enabled,
+  });
+}
+
+export function useImportCookies() {
+  const changed = useProfilesChanged();
+  return useMutation({
+    mutationFn: ({ profileId, body }: { profileId: string; body: ImportCookiesBody }) =>
+      apiSend(
+        'POST',
+        `/browser/profiles/${profileId}/import`,
+        body,
+        z.object({ data: z.object({ imported: z.number() }) }),
+      ).then((b) => b.data.imported),
+    onSettled: changed,
   });
 }

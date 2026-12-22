@@ -1,13 +1,11 @@
-import { ChromeState, type PatchTabBody, Scope, type Tab, TabAction } from '@ops-console/shared';
+import { ChromeState, type PatchTabBody, Scope, SESSION_PROFILE, type Tab, TabAction } from '@ops-console/shared';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Button } from '../components/ui/button';
-import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { Empty } from '../components/ui/empty';
 import { PREVIEW_ATTR, useCommand } from '../keybindings/commands';
 import { useRecordTab } from '../lib/browser-queries';
 import {
   useBrowserState,
-  useClearBrowserData,
   useCloseTab,
   useCreateTab,
   useLocalServers,
@@ -27,6 +25,7 @@ import { openPictureInPicture, type PictureInPicture } from './mini-player';
 import { PageFindBar } from './page-find-bar';
 import { PageStage } from './page-stage';
 import { openThroughTunnel, tunnelPort } from './preview-tunnel';
+import { ProfileMenu } from './profile-menu';
 import { RecentPages } from './recent-pages';
 import { useScreenshotMarkup } from './screenshot-annotator';
 import { useTabShortcuts } from './tab-shortcuts';
@@ -79,11 +78,9 @@ export function BrowserPanel({
   const patch = usePatchTab(sessionId);
   const close = useCloseTab(sessionId);
   const external = useOpenExternal();
-  const clear = useClearBrowserData(sessionId);
   const storeTab = useStoreTab(sessionId);
   const [picked, setPicked] = useState<string | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
-  const [clearing, setClearing] = useState(false);
   // Find in the page, and a count that moves the focus back to its field on each `mod+f`.
   const [finding, setFinding] = useState(false);
   const [findRequest, setFindRequest] = useState(0);
@@ -346,7 +343,7 @@ export function BrowserPanel({
               );
             })
           }
-          onClear={() => setClearing(true)}
+          cookies={<ProfileMenu sessionId={sessionId} profile={state.data?.profile ?? SESSION_PROFILE} />}
         />
       )}
       {external.isError && (
@@ -377,22 +374,6 @@ export function BrowserPanel({
         </p>
       )}
       {screenshot.element}
-      {clearing && (
-        <ConfirmDialog
-          title="Clear this Session's cookies?"
-          action="Clear"
-          pending={clear.isPending}
-          error={clear.error?.message}
-          onConfirm={() => clear.mutate(undefined, { onSuccess: () => setClearing(false) })}
-          onCancel={() => {
-            clear.reset();
-            setClearing(false);
-          }}
-        >
-          Every site this Session signed in to forgets it, and the pages' stored data and cache go. Other Sessions are
-          not touched.
-        </ConfirmDialog>
-      )}
     </aside>
   );
 }
