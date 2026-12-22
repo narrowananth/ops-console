@@ -49,8 +49,9 @@ export function TipLayer() {
       }, delay);
     };
 
+    // A frame's title is its name, and the pointer inside it never leaves to give the title back.
     const titled = (node: EventTarget | null) =>
-      node instanceof Element ? (node.closest('[title], [data-tip-text]') as HTMLElement | null) : null;
+      node instanceof Element ? (node.closest('[title]:not(iframe), [data-tip-text]') as HTMLElement | null) : null;
 
     const onOver = (event: PointerEvent) => {
       const target = titled(event.target);
