@@ -106,7 +106,8 @@ const FILES: Record<string, Served> = {
   'later.txt': { body: 'later', modified_at: T2 },
 };
 
-async function open(page: Page, extraMessageText = '') {
+/** `mermaidInChat` false leaves the Mermaid block out of the conversation, which draws it, and its code, at once. */
+async function open(page: Page, extraMessageText = '', mermaidInChat = true) {
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.route('**/api/repos', (route) =>
     route.fulfill({
@@ -177,7 +178,7 @@ async function open(page: Page, extraMessageText = '') {
               { kind: 'text', text: 'Here you go.' },
               { kind: 'code', lang: 'json', text: '{"a": [1, 2]}' },
               { kind: 'code', lang: 'ts', text: 'const a = 1;' },
-              { kind: 'code', lang: 'mermaid', text: 'flowchart LR\n  X --> Y' },
+              ...(mermaidInChat ? [{ kind: 'code', lang: 'mermaid', text: 'flowchart LR\n  X --> Y' }] : []),
               {
                 kind: 'result',
                 connection: 'orders-db',
@@ -537,8 +538,8 @@ test('a Mermaid block in a Markdown file has Expand, which opens the diagram ove
   await open(page);
   await chip(page, 'diagram.md').click();
   const file = page.getByRole('dialog', { name: 'diagram.md' });
-  const block = file.locator('pre', { hasText: 'flowchart LR' }).locator('xpath=..');
-  await block.hover();
+  // The block draws its diagram; Expand sits in its header.
+  const block = file.locator('[data-code-block="mermaid"]');
   await block.getByRole('button', { name: 'Expand' }).click();
   const diagram = page.getByRole('dialog', { name: 'block.mmd' });
   await expect(diagram.getByRole('img', { name: 'block.mmd' })).toBeVisible();
@@ -627,7 +628,7 @@ test('the drawing code loads only when a Mermaid or Graphviz file opens, each wi
   page.on('request', (request) => {
     if (request.resourceType() === 'script' || request.url().endsWith('.wasm')) loaded.push(request.url());
   });
-  await open(page);
+  await open(page, '', false);
   await page.waitForLoadState('networkidle');
   const initial = loaded.length;
   // A Markdown, JSON and CSV file open with no code beyond the page's own.
@@ -742,8 +743,8 @@ test('a code block of a drawn language has Expand beside Copy and opens the View
   await expect(viewer.getByRole('link', { name: 'Download' })).toHaveAttribute('download', 'block.json');
   await page.keyboard.press('Escape');
 
-  const diagram = page.locator('pre', { hasText: 'flowchart LR' });
-  await diagram.locator('xpath=..').getByRole('button', { name: 'Expand' }).click();
+  const diagram = page.locator('[data-code-block="mermaid"]');
+  await diagram.getByRole('button', { name: 'Expand' }).click();
   await expect(page.getByRole('dialog', { name: 'block.mmd' }).getByRole('img')).toBeVisible();
   await page.keyboard.press('Escape');
 
