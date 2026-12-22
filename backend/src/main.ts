@@ -19,6 +19,7 @@ import { ConnectorsModule } from './connectors/connectors.module';
 import { LoopbackGoogleAuth } from './connectors/google-auth';
 import { readGoogleClient } from './connectors/google-client';
 import { startDaemon } from './daemon';
+import { DevicesModule } from './devices/devices.module';
 import { DevtoolsModule } from './devtools/devtools.module';
 import { HealthWatchModule } from './health-watch/health-watch.module';
 import { KeybindingsModule } from './keybindings/keybindings.module';
@@ -200,6 +201,7 @@ const daemon = await startDaemon({
     MachineModule.forRoot(),
     PrivacyModule.forRoot(),
     WelcomeModule.forRoot(),
+    DevicesModule.forRoot(),
     KeybindingsModule.forRoot(),
     SetupToolsModule.forRoot(),
     BrowserModule.forRoot(),

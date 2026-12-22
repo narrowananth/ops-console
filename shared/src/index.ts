@@ -11,6 +11,7 @@ export * from './connectors';
 export * from './css-color';
 export * from './desktop-bridge';
 export * from './desktop-links';
+export * from './devices';
 export * from './diagnostics';
 export * from './editors';
 export * from './errors';

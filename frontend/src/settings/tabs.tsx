@@ -11,6 +11,7 @@ export type SettingsTab =
   | 'text'
   | 'sessions'
   | 'worktrees'
+  | 'devices'
   | 'remote'
   | 'storage'
   | 'diagnostics'
@@ -152,6 +153,18 @@ export const TABS: { id: SettingsTab; group: SettingsGroup; label: string; sub: 
         <circle cx="6" cy="19" r="2" />
         <circle cx="18" cy="9" r="2" />
         <path d="M6 7v10M18 11c0 4-6 3-12 6" />
+      </>,
+    ),
+  },
+  {
+    id: 'devices',
+    group: CODE,
+    label: 'Devices',
+    sub: 'simulators, emulators, Device sources, agent access',
+    icon: icon(
+      <>
+        <rect x="7" y="2" width="10" height="20" rx="2" />
+        <path d="M11 18h2" />
       </>,
     ),
   },

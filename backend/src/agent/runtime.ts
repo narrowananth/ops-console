@@ -57,6 +57,7 @@ import { TextGenerationService, type TitleRepo } from '../text-generation/text-g
 import { TriggersService } from '../triggers/triggers.service';
 import { refuseAboveCeiling } from './access-ceiling';
 import { AGENT_CONFIG, type AgentConfig } from './agent-config';
+import type { DeviceTools } from './device-tools';
 import {
   AGENT_EFFORTS,
   type AgentDriver,
@@ -423,6 +424,11 @@ export class AgentRuntime implements OnModuleDestroy {
   /** Who starts Sessions in several Repos when the agent asks. Set once by the Workspace. */
   setSessionSpawner(spawner: SessionSpawner): void {
     this.tools.spawner = spawner;
+  }
+
+  /** Who runs the device tools. Set once by the Devices module. */
+  setDeviceTools(tools: DeviceTools): void {
+    this.tools.deviceTools = tools;
   }
 
   /** Who runs the browser tools. Set once by the Browser module. */

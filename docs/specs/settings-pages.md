@@ -6,7 +6,7 @@
 ## Problem
 
 Settings covers what the console does day to day, but t3code's Settings has pages and rows the console lacks: a full
-Archive, open-source licenses, a first-run Welcome, and depth on About, Diagnostics, Storage, Remote access, Accounts
+Archive, open-source licenses, a first-run Welcome, Devices, and depth on About, Diagnostics, Storage, Remote access, Accounts
 and Usage. The operator wants each of those rows built the console's way.
 
 ## Behavior
@@ -132,6 +132,20 @@ and Usage. The operator wants each of those rows built the console's way.
 51. The header names the range's days and has Refresh.
 
 
+### Devices
+
+52. Settings › Devices has the Device hub switch, off at first, with the version of each device tool found (Xcode's
+    simctl, adb, the Android emulator) and Check tools to read them again.
+53. With the hub on, On this machine lists each simulator and emulator with its OS and whether it runs; Start opens it,
+    Stop shuts it down. With no tool found it says what to install.
+54. Agent device access, only while the hub is on, gives the agent in the operator's chat `list_devices`,
+    `boot_device`, `shutdown_device`, `device_open_url` and `device_screenshot`; each call lands in the Action log.
+    Turning the hub off turns it off.
+55. Add source offers a Mac over SSH, Expo Simulators and a Simlock pool. Each has its editor; Save checks the source
+    and the row shows what it answered. An SSH target starting with `-` is refused.
+56. A token typed for Expo or Simlock goes to the Keychain and never comes back to the page; Remove token clears it.
+    Check, Check all, Edit and Remove (which asks first) sit on the rows.
+
 - **All kinds in the Archive**: PR Sessions archived from the inbox show there too.
 - **Welcome imports from Claude Code and Codex only**: the two agents whose CLIs keep conversations as files here.
 - **Welcome done is one daemon setting**, `welcome_completed_at`, not per browser.
@@ -144,7 +158,9 @@ and Usage. The operator wants each of those rows built the console's way.
 
 ## Safety
 
-No change. Every action here was already the operator's own.
+Every action here is the operator's own, except the device tools, which the agent gets only while the operator has
+turned on both the Device hub and Agent device access. Device source tokens live in the Keychain and never reach the
+page (ADR 0004). An SSH target can't start with `-`, so ssh never reads it as an option.
 
 ## API
 
@@ -163,4 +179,7 @@ No change. Every action here was already the operator's own.
 - `POST /agent-accounts/checks` checks every signed-in account. `DELETE /agent-accounts/:id/settings` resets one.
 - `GET /agent-accounts/usage` adds `hours` (Today), `models`, `days[].by_model`, `cost_by_type`, `cache_savings_usd`
   and `unpriced_tokens`. Prices are the `usage_prices` and `usage_model_aliases` settings, through `PATCH /settings`.
+- `GET /devices[?fresh=true]`, `PATCH /devices/settings`, `POST /devices/local/:id/actions` `{ action }`,
+  `POST|PUT|DELETE /devices/sources[/:id]` `{ source, token? }`, `POST /devices/sources/:id/check`,
+  `POST /devices/sources/checks` (Settings scope).
 - `PATCH /agent-accounts/:id` takes `read_usage`. `DELETE /updates/agent-clis/:id` removes a CLI.

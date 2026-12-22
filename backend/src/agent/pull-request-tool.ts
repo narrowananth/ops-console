@@ -9,6 +9,7 @@ import {
 } from '@ops-console/shared';
 import { z } from 'zod';
 import { ApiError } from '../common/errors';
+import { type DeviceTools, deviceTools } from './device-tools';
 import { type HtmlRenderTools, htmlRenderTools } from './html-render-tool';
 import { type IntegrationRunner, integrationInputSchema } from './integration-cli';
 import { type NewRelicQuery, newRelicQueryInputSchema, runNewRelicQuery } from './new-relic-tool';
@@ -257,6 +258,8 @@ export function consoleToolsServer(
     groups?: SessionGroupToolsDeps | null;
     /** `html_preview` and `html_render`; `localImages` in Full access, `callId` the `html_render` call being run. */
     html?: { tools: HtmlRenderTools; localImages: boolean; callId: () => string } | null;
+    /** Simulators and emulators, while Agent device access is on. */
+    devices?: DeviceTools | null;
     /** Aborts when the operator stops the run. */
     signal?: AbortSignal;
   },
@@ -277,6 +280,7 @@ export function consoleToolsServer(
     reader = null,
     groups = null,
     html = null,
+    devices = null,
     signal,
   } = tools;
   return createSdkMcpServer({
@@ -351,6 +355,7 @@ export function consoleToolsServer(
       ...sessionTools(browser, processes, sessionId, signal),
       ...(reader ? [readSessionTool(reader, sessionId)] : []),
       ...(html ? htmlRenderTools(html.tools, sessionId, html.localImages, html.callId) : []),
+      ...(devices ? deviceTools(devices, signal) : []),
     ],
   });
 }

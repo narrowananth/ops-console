@@ -13,6 +13,7 @@ import { AgentClisSection } from './agent-clis';
 import { AppearancePane } from './appearance-pane';
 import { ArchivePane } from './archive-pane';
 import { ChatPane } from './chat-pane';
+import { DevicesPane } from './devices-pane';
 import { DiagnosticsPane } from './diagnostics-pane';
 import { DiffsPane } from './diffs-pane';
 import { GeneralPane } from './general-pane';
@@ -29,7 +30,7 @@ import { WorktreesPane } from './worktrees-pane';
  * Tabs whose changes need the `settings` Scope on a Paired device. Appearance, Chat's composer choices, Notifications
  * and General stay open: they are this browser's own.
  */
-const SETTINGS_SCOPED: SettingsTab[] = ['accounts', 'storage', 'text', 'keybindings', 'worktrees'];
+const SETTINGS_SCOPED: SettingsTab[] = ['accounts', 'storage', 'text', 'keybindings', 'worktrees', 'devices'];
 
 /** What a Paired device without the `settings` Scope can't do on a tab, said in the tab's own terms. */
 const READ_ONLY_NOTE: Partial<Record<SettingsTab, string>> = {
@@ -180,6 +181,7 @@ function SettingsTabs() {
             {tab === 'text' && <TextGenerationPane />}
             {tab === 'sessions' && <SessionsSettingsPane />}
             {tab === 'worktrees' && <WorktreesPane />}
+            {tab === 'devices' && <DevicesPane />}
             {tab === 'storage' && <StoragePane />}
             {tab === 'archive' && <ArchivePane />}
           </div>

@@ -1263,3 +1263,17 @@ _Avoid_: strings file, dictionary
 **Time format**:
 The clock times show on: System default follows the host's own, or 12-hour or 24-hour whatever the host says. Kept per
 browser. Times use the host's regional settings even when the Interface language is another.
+
+**Device hub**:
+The Settings › Devices switch, off by default, under which the console lists the iOS simulators and Android emulators
+on its machine and starts and stops them. In this sense a device is a simulator or emulator, never a Paired device.
+_Avoid_: simulator panel
+
+**Agent device access**:
+The Settings › Devices switch, off by default and only on while the Device hub is, that gives the agent in the
+operator's chat the device tools: list, start and stop devices, open a link on one, picture its screen.
+
+**Device source**:
+A place devices come from other than the console's machine: a Mac over SSH, Expo Simulators, or a Simlock pool. Saved
+with a name; its token is in the Keychain. Save and Check ask it what devices it has.
+_Avoid_: device host
