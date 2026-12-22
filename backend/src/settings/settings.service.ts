@@ -45,8 +45,13 @@ export class SettingsService implements OnApplicationBootstrap {
    * enforced and the daemon does not start.
    */
   onApplicationBootstrap(): void {
-    const source = this.policy.loaded?.source ?? '';
-    for (const [path, entry] of Object.entries(this.policy.settings())) {
+    this.checkManaged(this.policy.settings(), this.policy.loaded?.source ?? '');
+    this.cached = null;
+  }
+
+  /** Throws `ManagedPolicyError` for the first managed setting no key takes, or whose value its schema refuses. */
+  checkManaged(managed: Record<string, { value: unknown }>, source: string): void {
+    for (const [path, entry] of Object.entries(managed)) {
       const { key, inner } = splitPath(path);
       const definition = this.registry.get(key);
       if (!definition) throw new ManagedPolicyError(source, `settings.${path} is not an Ops Console setting`);
@@ -55,7 +60,14 @@ export class SettingsService implements OnApplicationBootstrap {
         throw new ManagedPolicyError(source, `settings.${path} is not a value that setting takes`);
       }
     }
-    this.cached = null;
+  }
+
+  /** Every key a policy may manage, with its default, sorted, for `ops-console policy settings`. */
+  manageable(): { key: string; default: unknown }[] {
+    return this.registry
+      .all()
+      .map((definition) => ({ key: definition.key, default: definition.default }))
+      .sort((a, b) => a.key.localeCompare(b.key));
   }
 
   /** The parsed values, kept until a write or a newly registered key. */

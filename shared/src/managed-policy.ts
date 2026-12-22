@@ -615,3 +615,16 @@ export function agentDeniedBy(summary: PolicySummary | undefined, agent: Agent):
   if (!summary?.organization || allowed == null || allowed.includes(agent)) return null;
   return policyDeniedMessage(summary.organization, AGENT_NAME[agent]);
 }
+
+/** `POST /policy/check`: a draft policy's text, checked as the daemon would at start, managed settings included. */
+export const policyCheckRequestSchema = z.object({ text: z.string().max(1_000_000) });
+export const policyCheckResultSchema = z.object({
+  ok: z.boolean(),
+  /** Why the daemon would not start with it; null when it would. */
+  reason: z.string().nullable(),
+});
+export type PolicyCheckResult = z.infer<typeof policyCheckResultSchema>;
+
+/** `GET /policy/settings`: every Settings key a policy may manage, with its default. */
+export const manageableSettingSchema = z.object({ key: z.string(), default: z.unknown() });
+export type ManageableSetting = z.infer<typeof manageableSettingSchema>;

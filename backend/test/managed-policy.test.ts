@@ -83,6 +83,23 @@ describe('Managed policy limits', () => {
     expect(effort.status).toBe(200);
   });
 
+  it('checks a draft as a start would, managed settings included, without applying it', async () => {
+    const daemon = await start(policy({}));
+    const check = async (draft: object) =>
+      (await api(daemon).post('/policy/check', { text: JSON.stringify(policy(draft)) })).body.data;
+    expect(
+      await check({ settings: { 'session_defaults.access_mode': { value: 'supervised', locked: true } } }),
+    ).toEqual({ ok: true, reason: null });
+    expect(await check({ settings: { no_such_setting: { value: 1, locked: true } } })).toEqual({
+      ok: false,
+      reason: 'settings.no_such_setting is not an Ops Console setting',
+    });
+    expect((await check({ limits: { telemetry: false } })).reason).toMatch(/unknown key telemetry/);
+    expect((await api(daemon).get('/policy')).body.data.locked_settings).toEqual([]);
+    const manageable = (await api(daemon).get('/policy/settings')).body.data as { key: string }[];
+    expect(manageable.map((setting) => setting.key)).toContain('session_defaults');
+  });
+
   it('refuses a move on an agent the policy leaves out', async () => {
     const daemon = await start(policy({ limits: { agents: { allowed: ['codex'] } } }));
     const id = daemon.createSession({ model: Model.GptSol });

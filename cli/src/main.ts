@@ -17,6 +17,7 @@ import {
   ReleaseChannel,
   RemoteAccessMode,
   type Runtime,
+  readManagedPolicy,
   remoteAccessSchema,
   rolledBackMessage,
   schemaRefused,
@@ -41,6 +42,8 @@ import {
   SERVICE_NAME,
   VERSION_ROOT,
 } from './paths';
+import { policyCommand } from './policy';
+import { policyIo } from './policy-io';
 import { powershellEnv } from './powershell';
 import { machineProtectHost, protect, protectedService, unprotect } from './protect';
 import { newestVersion, readUpdatePolicy } from './releases';
@@ -129,6 +132,11 @@ const USAGE = `Usage: ops-console <command>
   devices [approve|deny|revoke <code-or-id>]
               List Paired devices with their verification codes. approve lets in the waiting device
               that shows the code, deny turns it away, revoke ends a device at once.
+  policy show | check <file> | settings | templates <folder> [--policy <file>]
+              The Managed policy an administrator deployed: show prints it and whether the running
+              daemon loaded it; check validates a draft before deploying it (exit 1 when the daemon
+              would refuse it); settings lists the Settings keys a policy may manage; templates
+              writes the Group Policy ADMX and ADML and a macOS configuration profile
   --version   Print the installed version
 
 service.env in the data folder holds KEY=VALUE lines the daemon reads at each start (not PATH or the
@@ -982,6 +990,13 @@ const commands: Record<string, () => Promise<number> | number> = {
   remote: withDaemon(remote),
   pair: withDaemon(pair),
   devices: withDaemon(devices),
+  policy: () =>
+    policyCommand(process.argv.slice(3), {
+      installed: () => readManagedPolicy(policyIo()),
+      daemon: () => runningDaemon(BUSY_MS),
+      log: (text) => console.log(text),
+      error: (text) => console.error(text),
+    }),
   '--version': version,
 };
 
