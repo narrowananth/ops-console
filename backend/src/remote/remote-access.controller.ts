@@ -112,6 +112,7 @@ export class RemoteAccessController {
       userAgent: request.headers['user-agent'] ?? null,
       address: request.socket.remoteAddress ?? null,
       pending: this.remote.requiresApproval(),
+      ...(input.kind ? { kind: input.kind } : {}),
     });
     return { data: paired };
   }

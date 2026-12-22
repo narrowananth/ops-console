@@ -1,8 +1,15 @@
 import type { IncomingMessage } from 'node:http';
-import type { PairedDeviceRoute, Scope } from '@ops-console/shared';
+import type { PairedDeviceKind, PairedDeviceRoute, Scope } from '@ops-console/shared';
 
 /** A Paired device as a request carries it, read once per request. */
-export type DeviceIdentity = { id: string; name: string; scopes: readonly Scope[]; route: PairedDeviceRoute };
+export type DeviceIdentity = {
+  id: string;
+  name: string;
+  scopes: readonly Scope[];
+  route: PairedDeviceRoute;
+  /** `console` for another console's Link. */
+  kind: PairedDeviceKind;
+};
 
 /**
  * Who a request comes from. Trust follows the listener the request reached, never its address (ADR 0003): a request on

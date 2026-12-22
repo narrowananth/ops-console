@@ -13,6 +13,7 @@ import {
 import { backgroundActivitySchema } from './background-activity';
 import { sessionProcessSchema } from './browser';
 import { connectionTypeStateSchema, keychainWaitSchema } from './connections';
+import { DelegatedTaskState, LinkRequestState, LinkState } from './environments';
 import { gitActionProgressSchema, worktreeSetupSchema } from './git-actions';
 import { HealthArea } from './health-watch';
 import { localToolSchema } from './local-tools';
@@ -289,6 +290,17 @@ export const wsEventSchema = z.discriminatedUnion('event', [
       name: z.string(),
     }),
   ),
+  /** To Loopback clients only: a Linked environment was added, changed state, renamed or removed. */
+  event('environment.changed', z.object({ id: z.string(), state: z.union([z.enum(LinkState), z.literal('removed')]) })),
+  /** This console's own Environment label changed. */
+  event('environment.renamed', z.object({ id: z.string(), label: z.string() })),
+  event('link_request.changed', z.object({ id: z.string(), session_id: z.string(), state: z.enum(LinkRequestState) })),
+  event(
+    'delegated_task.changed',
+    z.object({ id: z.string(), session_id: z.string(), state: z.enum(DelegatedTaskState) }),
+  ),
+  /** To Loopback clients only: a guest proposed a message, or one was sent or dismissed. */
+  event('guest_proposal.changed', z.object({ id: z.string(), session_id: z.string() })),
 ]);
 
 export type WsEvent = z.infer<typeof wsEventSchema>;
