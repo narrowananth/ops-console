@@ -322,7 +322,9 @@ describe('Diff panel sources', () => {
 
     const now = await read('path=a.txt');
     expect(now.status).toBe(200);
-    expect(now.body.data).toEqual({ path: 'a.txt', text: 'one\nturn two\n', binary: false, truncated: false });
+    expect(now.body.data).toMatchObject({ path: 'a.txt', text: 'one\nturn two\n', binary: false, truncated: false });
+    expect(now.body.data.version).toMatch(/^[0-9a-f]{32}$/);
+    expect((await read('path=a.txt&source=turn&turn=1')).body.data.version).toBeNull();
     expect((await read('path=a.txt&source=turn&turn=1')).body.data.text).toBe('one\nturn one\n');
     expect((await read('path=a.txt&source=turn&turn=9')).status).toBe(404);
 
@@ -335,11 +337,42 @@ describe('Diff panel sources', () => {
       text: null,
       binary: false,
       truncated: false,
+      version: null,
     });
     await writeFile(path.join(worktree(ctx, id), 'bin.dat'), Buffer.from([1, 0, 2]));
     expect((await read('path=bin.dat')).body.data).toMatchObject({ text: null, binary: true });
     expect((await read('path=../x.txt')).status).toBe(400);
     await symlink(ctx.dir, path.join(worktree(ctx, id), 'out'));
     expect((await read('path=out/a.txt')).status).toBe(400);
+  });
+
+  it('saves an edit of a file, refuses one made over a change on disk unless forced, and stays in the folder', async () => {
+    const ctx = await start();
+    const id = (await ctx.http.post('/sessions', { repo_id: ctx.repoId, branch: 'main' })).body.data.id as string;
+    const save = (body: Record<string, unknown>) => ctx.http.put(`/sessions/${id}/file`, body);
+    const opened = (await ctx.http.get(`/sessions/${id}/file?path=a.txt`)).body.data;
+
+    const saved = await save({ path: 'a.txt', text: 'one\ntwo\n', base_version: opened.version });
+    expect(saved.status).toBe(200);
+    expect(saved.body.data).toMatchObject({ path: 'a.txt', text: 'one\ntwo\n' });
+    expect(await readFile(path.join(worktree(ctx, id), 'a.txt'), 'utf8')).toBe('one\ntwo\n');
+
+    // The agent wrote the file after the operator opened it: the stale edit is refused, and goes in only when forced.
+    await writeFile(path.join(worktree(ctx, id), 'a.txt'), 'agent\n');
+    const stale = await save({ path: 'a.txt', text: 'mine\n', base_version: saved.body.data.version });
+    expect(stale.status).toBe(409);
+    expect(stale.body.error.code).toBe('file_changed');
+    expect(await readFile(path.join(worktree(ctx, id), 'a.txt'), 'utf8')).toBe('agent\n');
+    expect(
+      (await save({ path: 'a.txt', text: 'mine\n', base_version: saved.body.data.version, force: true })).status,
+    ).toBe(200);
+    expect(await readFile(path.join(worktree(ctx, id), 'a.txt'), 'utf8')).toBe('mine\n');
+
+    // A new file in a new folder; a path out of the folder, or through a link out of it, is refused.
+    expect((await save({ path: 'notes/new.md', text: '# hi\n', base_version: null })).status).toBe(200);
+    expect(await readFile(path.join(worktree(ctx, id), 'notes/new.md'), 'utf8')).toBe('# hi\n');
+    expect((await save({ path: '../x.txt', text: 'x', base_version: null })).status).toBe(400);
+    await symlink(ctx.dir, path.join(worktree(ctx, id), 'out'));
+    expect((await save({ path: 'out/b.txt', text: 'x', base_version: null })).status).toBe(400);
   });
 });

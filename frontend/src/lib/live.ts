@@ -150,6 +150,8 @@ export function useLiveEvents(): void {
         // A tool step or an edit is what moves the run list and the Session's diff; neither has an event of its own.
         if (part.kind === 'step' || part.kind === 'diff') {
           refetchEvery(queryKeys.sessionDiff(session_id), DIFF_MS);
+          // An open File tab reads its file again, so an edit open over it learns the file changed on disk.
+          refetchEvery(['session-file', session_id], DIFF_MS);
           refetchEvery(queryKeys.agentRuns, RUNS_MS);
         }
       }

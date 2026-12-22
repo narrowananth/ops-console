@@ -7,10 +7,11 @@ import {
   editorsSchema,
   FolderTarget,
   remoteEditorUrl,
+  type SaveSessionFileBody,
   type SessionFile,
   sessionFileSchema,
 } from '@ops-console/shared';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { BrandIcon } from '../components/ui/brand-icon';
 import type { ContextMenuEntry } from '../components/ui/context-menu';
@@ -209,5 +210,20 @@ export function useSessionFile(
       apiGet(`/sessions/${sessionId}/file?${params}`, z.object({ data: sessionFileSchema })).then((body) => body.data),
     enabled,
     staleTime: 10_000,
+  });
+}
+
+/** Saves the operator's edit of a file of the Session's folder; the File tab and the Diff panel read it again. */
+export function useSaveSessionFile(sessionId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: SaveSessionFileBody) =>
+      apiSend('PUT', `/sessions/${sessionId}/file`, body, z.object({ data: sessionFileSchema })).then(
+        (answer) => answer.data,
+      ),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['session-file', sessionId] });
+      void client.invalidateQueries({ queryKey: ['session-diff', sessionId] });
+    },
   });
 }

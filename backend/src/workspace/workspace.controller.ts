@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Query, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Put, Query, Res } from '@nestjs/common';
 import {
   type CommittedSession,
   checkoutSchema,
@@ -32,6 +32,7 @@ import {
   type SessionDiff,
   type SessionFile,
   type SessionPullRequest,
+  saveSessionFileBodySchema,
   sessionDiffQuerySchema,
   sessionFileQuerySchema,
   startPrActionSchema,
@@ -164,6 +165,13 @@ export class WorkspaceSessionsController {
   async file(@Param() params: unknown, @Query() query: unknown): Promise<{ data: SessionFile }> {
     const { id } = parseInput(sessionParams, params, 'params');
     return { data: await this.diffs.file(id, parseInput(sessionFileQuerySchema, query ?? {}, 'query')) };
+  }
+
+  /** The operator's edit of a file of the Session's folder, saved from its File tab; 409 when it changed on disk since. */
+  @Put(':id/file')
+  async saveFile(@Param() params: unknown, @Body() body: unknown): Promise<{ data: SessionFile }> {
+    const { id } = parseInput(sessionParams, params, 'params');
+    return { data: await this.diffs.save(id, parseInput(saveSessionFileBodySchema, body, 'body')) };
   }
 
   /** The Diff panel's changes: Changes (the default), Uncommitted, one commit, or one turn. */
