@@ -44,7 +44,17 @@ export class WsHub {
   private readonly remoteSockets = new Map<Duplex, string>();
   private redeemTicket: (ticket: string) => DeviceIdentity | null = () => null;
 
-  private readonly server = socketServer((protocols) => (protocols.has(WS_PROTOCOL) ? WS_PROTOCOL : false));
+  private readonly protocol = (protocols: Set<string>) => (protocols.has(WS_PROTOCOL) ? WS_PROTOCOL : false);
+  /**
+   * Browsers on this machine get each event as it is published; compressing it would only delay it behind the deflate
+   * queue. Paired devices, on slower links, get it compressed.
+   */
+  private readonly localServer = socketServer(this.protocol, { compress: false });
+  private readonly remoteServer = socketServer(this.protocol);
+
+  private clients(): WebSocket[] {
+    return [...this.localServer.clients, ...this.remoteServer.clients];
+  }
 
   constructor(private readonly session: Session) {}
 
@@ -92,12 +102,13 @@ export class WsHub {
         routed.route.handle(routed.match, request, socket, head, principal);
         return;
       }
-      this.server.handleUpgrade(request, socket, head, (client) => {
+      const server = principal.kind === 'device' ? this.remoteServer : this.localServer;
+      server.handleUpgrade(request, socket, head, (client) => {
         if (principal.kind === 'device') {
           this.devices.add(client);
           client.once('close', () => this.devices.delete(client));
         }
-        this.server.emit('connection', client, request);
+        server.emit('connection', client, request);
       });
     });
   }
@@ -129,7 +140,7 @@ export class WsHub {
     // Listeners keep the event as it happened; browsers, local or paired, get it with the secret values masked.
     const message = maskJsonText(JSON.stringify(event));
     const key = replaceKey(event);
-    for (const client of this.server.clients) {
+    for (const client of this.clients()) {
       if (client.readyState !== WebSocket.OPEN) continue;
       if (audience !== 'all' && this.devices.has(client) !== (audience === 'remote')) continue;
       if (key !== null && client.bufferedAmount > SLOW_CLIENT_BYTES) {
@@ -172,7 +183,8 @@ export class WsHub {
   close(): void {
     if (this.heldTimer) clearInterval(this.heldTimer);
     this.held.clear();
-    for (const client of this.server.clients) client.terminate();
-    this.server.close();
+    for (const client of this.clients()) client.terminate();
+    this.localServer.close();
+    this.remoteServer.close();
   }
 }
