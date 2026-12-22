@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { AccessMode, Effort, SessionKind, splitAttachments, withAttachments } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
@@ -701,6 +701,63 @@ describe('editing the last message', () => {
     expect(daemon.sdk.calls[2]?.options.resume).toEqual(expect.any(String));
     expect(daemon.sdk.calls[2]?.options.resume).not.toBe(sdkSessionId);
     expect(daemon.sdk.calls[2]?.options.resumeSessionAt).toBeUndefined();
+  });
+
+  it('undoes the Claude auto-memory notes the rewound turns wrote, and keeps one another Session changed since', async () => {
+    const daemon = await start();
+    const id = daemon.createSession();
+    await converse(daemon, id, 'first');
+    await converse(daemon, id, 'second');
+    const call = daemon.sdk.calls[1];
+    const projects = path.join(call?.configDir ?? '', 'projects');
+    // The folder Claude Code writes to; a copy under the cwd's real path (macOS's /private/var) is never read.
+    const folder = (call?.options.cwd ?? '').replace(/[^A-Za-z0-9]/g, '-');
+    const transcript = path.join(projects, folder, `${call?.sessionId}.jsonl`);
+    const memory = path.join(projects, folder, 'memory');
+    await mkdir(memory, { recursive: true });
+    const index = path.join(memory, 'MEMORY.md');
+    const made = path.join(memory, 'checkout.md');
+    const other = path.join(memory, 'other.md');
+    await writeFile(index, '- [Checkout](checkout.md)\n- [Deploys](deploys.md)\n');
+    await writeFile(made, 'Totals round half-up.\n');
+    await writeFile(other, 'changed by another Session\n');
+    // The second turn's memory writes, as Claude Code records them after its reply.
+    const lines = (await readFile(transcript, 'utf8')).trim().split('\n');
+    let parent = JSON.parse(lines.at(-1) ?? '{}').uuid as string;
+    const recorded = async (toolUseResult: object) => {
+      const uuid = crypto.randomUUID();
+      const entry = {
+        parentUuid: parent,
+        isSidechain: false,
+        type: 'user',
+        uuid,
+        toolUseResult,
+        sessionId: call?.sessionId,
+      };
+      await writeFile(transcript, `${JSON.stringify(entry)}\n`, { flag: 'a' });
+      parent = uuid;
+    };
+    await recorded({ type: 'create', filePath: made, content: 'Totals round half-up.\n', originalFile: null });
+    await recorded({
+      filePath: index,
+      oldString: '- [Deploys](deploys.md)\n',
+      newString: '- [Checkout](checkout.md)\n- [Deploys](deploys.md)\n',
+      originalFile: '- [Deploys](deploys.md)\n',
+    });
+    await recorded({ type: 'create', filePath: other, content: 'written by the rewound turn\n', originalFile: null });
+    const outside = path.join(daemon.dataDir, 'notes.md');
+    await writeFile(outside, 'kept\n');
+    await recorded({ type: 'create', filePath: outside, content: 'kept\n', originalFile: null });
+
+    const second = (await said(daemon, id)).filter((message) => message.role === 'user').at(-1);
+    const rewound = await api(daemon).post(`/sessions/${id}/messages/${second?.id}/rewind`, { restore_files: false });
+    expect(rewound.status).toBe(200);
+    expect(await readFile(index, 'utf8')).toBe('- [Deploys](deploys.md)\n');
+    await expect(readFile(made, 'utf8')).rejects.toThrow();
+    // Not what the rewound turn left, so another Session wrote it since: it stays.
+    expect(await readFile(other, 'utf8')).toBe('changed by another Session\n');
+    // Outside the memory folder: no note of Claude's, left alone.
+    expect(await readFile(outside, 'utf8')).toBe('kept\n');
   });
 
   it('refuses Revert files too with no checkpoint before the prompt, and changes nothing', async () => {

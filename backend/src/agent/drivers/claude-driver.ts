@@ -357,19 +357,18 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
 
   /**
    * Rewinds the Session's transcript to just before the prompt `messageId`: the Session goes on from a copy cut there,
-   * or anew when nothing comes before it.
+   * or anew when nothing comes before it. The auto-memory writes of the rewound turns are undone.
    */
   async rewind(session: SessionRow, messageId: string): Promise<void> {
     const kind = this.kinds.get(session.kind);
     if (session.sdkSessionId === null || session.accountId === null || !kind) {
       throw new Error('the Session has no Claude Code conversation to rewind');
     }
-    const cut = await this.transcripts.cutBefore(
-      session.sdkSessionId,
-      kind.workingDir(session),
-      this.relay.runDir(session.accountId),
-      messageId,
-    );
+    const workingDir = kind.workingDir(session);
+    const configDir = this.relay.runDir(session.accountId);
+    // Notes the rewound turns wrote to Claude's auto-memory go too, as t3code's rollback does.
+    await this.transcripts.undoAutoMemory(session.sdkSessionId, workingDir, configDir, messageId);
+    const cut = await this.transcripts.cutBefore(session.sdkSessionId, workingDir, configDir, messageId);
     this.sessions.write(session.id, { sdkSessionId: cut });
   }
 

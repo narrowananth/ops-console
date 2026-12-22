@@ -3,6 +3,7 @@ import path from 'node:path';
 import { getSessionMessages, type SessionStore, type SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk';
 import { Logger } from '@nestjs/common';
 import type { Message } from '@ops-console/shared';
+import { autoMemoryRestores, isAutoMemoryPath, undoAutoMemoryWrites } from './claude-auto-memory';
 import { type ServerLabel, toMessages } from './parts';
 
 /** The folder name Claude Code files a working directory's transcripts under. */
@@ -303,6 +304,26 @@ export class Transcripts {
     const kept = linesLeadingTo(lines, uuid);
     if (!kept.some((line) => typeof entryOf(line)?.uuid === 'string')) return null;
     return writeCopy(folder, kept);
+  }
+
+  /**
+   * Undoes the Claude auto-memory writes of the turns a rewind to just before `uuid` takes away: memory lives outside
+   * the Session's folder and every later Session reads it. A file another Session changed since is left alone. Gives
+   * the files put back; a failure is logged, never thrown, so the rewind goes on.
+   */
+  async undoAutoMemory(sdkSessionId: string, workingDir: string, configDir: string, uuid: string): Promise<string[]> {
+    try {
+      const projectKey = await this.find(sdkSessionId, configDir, workingDir);
+      if (projectKey === null) return [];
+      const projects = path.join(configDir, 'projects');
+      const lines = (await readFile(path.join(projects, projectKey, `${sdkSessionId}.jsonl`), 'utf8'))
+        .split('\n')
+        .filter(Boolean);
+      return await undoAutoMemoryWrites(autoMemoryRestores(lines, uuid, (file) => isAutoMemoryPath(projects, file)));
+    } catch (error) {
+      this.logger.warn(`auto-memory was not rolled back: ${error instanceof Error ? error.message : String(error)}`);
+      return [];
+    }
   }
 
   /** The uuid of the transcript's newest entry; null when it is not there or holds none. */
