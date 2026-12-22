@@ -7,8 +7,9 @@ const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FI
 test('Secrets shows whether 1Password can be read on this machine', async ({ page }) => {
   await page.goto(`${daemon.url}/settings?tab=secrets#token=${daemon.token}`);
   const status = page.getByTestId('onepassword-status');
-  // The test machine may or may not have op; either way the pane says which.
-  await expect(status.getByText(/^(Not installed|Not signed in|Signed in as .+)$/)).toBeVisible();
+  // The test machine may or may not have op; either way the pane says which. Finding it reads the login shell's PATH,
+  // which can take seconds on a first read.
+  await expect(status.getByText(/^(Not installed|Not signed in|Signed in as .+)$/)).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole('heading', { name: 'Where references are used' })).toBeVisible();
 });
 

@@ -17,17 +17,22 @@ import { activityTabPath } from '../activity/activity-tabs';
 import { Section } from '../app/page';
 import { Button, Spinner } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
+import { Dropdown } from '../components/ui/dropdown';
 import { Empty } from '../components/ui/empty';
 import { Segmented } from '../components/ui/segmented';
+import { Toggle } from '../components/ui/toggle';
 import { formatBytes } from '../lib/bytes';
 import {
   useCheckOtlp,
   useChildProcesses,
   useDaemonLog,
+  useDaemonLogSetting,
   useOtlpExport,
   useResourceHistory,
+  useSaveDaemonLogSetting,
   useSaveOtlp,
   useSignalProcess,
+  useTakeHeapSnapshot,
   useTraceSummary,
 } from '../lib/diagnostics-queries';
 import { useScopes } from '../lib/remote-queries';
@@ -41,6 +46,7 @@ const HEAD = 'border-b border-line text-[11px] font-semibold text-neutral-700';
 
 const when = (iso: string) => new Date(iso).toLocaleTimeString();
 const ms = (value: number) => (value >= 1000 ? `${(value / 1000).toFixed(1)} s` : `${Math.round(value)} ms`);
+const signedBytes = (value: number) => (value < 0 ? `−${formatBytes(-value)}` : formatBytes(value));
 const percent = (value: number) => `${value.toFixed(value < 10 ? 1 : 0)}%`;
 
 const KIND_LABEL: Record<ProcessKind, string> = {
@@ -70,9 +76,10 @@ export function DiagnosticsPane() {
           ' This device reads this tab; pair it with the settings scope to stop processes or change the export.'}
       </p>
       <LogSection />
+      <LogSettingSection canChange={canChange} />
       <FailuresSection />
       <SpansSection />
-      <ResourcesSection />
+      <ResourcesSection canChange={canChange} />
       <ProcessesSection canChange={canChange} />
       <OtlpSection canChange={canChange} />
     </div>
@@ -137,6 +144,61 @@ function LogSection() {
               {line.message}
             </div>
           ))}
+        </div>
+      )}
+    </Section>
+  );
+}
+
+const WRITTEN: { value: LogLevel; label: string; description: string }[] = [
+  { value: LogLevel.Info, label: 'Info', description: 'Everything the daemon says' },
+  { value: LogLevel.Warn, label: 'Warnings', description: 'Warnings and errors only' },
+  { value: LogLevel.Error, label: 'Errors', description: 'Errors only' },
+];
+
+/** What the daemon writes to its log, saved for every start. */
+function LogSettingSection({ canChange }: { canChange: boolean }) {
+  const setting = useDaemonLogSetting();
+  const save = useSaveDaemonLogSetting();
+  const data = setting.data;
+  return (
+    <Section title="Logging" sub="What the daemon writes to its log and to this tab, from now on and at every start">
+      {setting.isPending ? (
+        <Empty>Loading…</Empty>
+      ) : setting.isError || !data ? (
+        <Empty>Could not read the log setting: {setting.error?.message}</Empty>
+      ) : (
+        <div className="divide-y divide-line">
+          <div className="flex flex-wrap items-center gap-4 px-5 py-3">
+            <div className="min-w-0 flex-1">
+              <div className="font-semibold">Lowest level written</div>
+              <div className="text-xs text-neutral-700">Lines below it are left out of the log file and this tab.</div>
+            </div>
+            <Dropdown
+              label="Lowest level written"
+              className="min-w-40"
+              value={data.level}
+              options={WRITTEN}
+              disabled={!canChange || save.isPending}
+              onChange={(level) => save.mutate({ ...data, level })}
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-4 px-5 py-3">
+            <div className="min-w-0 flex-1">
+              <div className="font-semibold">Log pushed events</div>
+              <div className="text-xs text-neutral-700">
+                A line for each WebSocket event the daemon pushes to a tab, by name and size. Busy; turn it off when
+                done.
+              </div>
+            </div>
+            <Toggle
+              label="Log pushed events"
+              checked={data.websocket_events}
+              disabled={!canChange || save.isPending}
+              onChange={(websocket_events) => save.mutate({ ...data, websocket_events })}
+            />
+          </div>
+          {save.isError && <p className="m-0 px-5 py-2 text-xs text-accent-700">{save.error.message}</p>}
         </div>
       )}
     </Section>
@@ -217,7 +279,7 @@ function SpansSection() {
   return (
     <Section
       title="Trace spans"
-      sub="Each API request, agent run and Scan since the daemon started, the latest 5,000. The tab's own reads are left out."
+      sub="Each API request, agent run and Scan since the daemon started, and the page views and requests each browser timed, the latest 5,000. The tab's own reads are left out."
     >
       {traces.isPending ? (
         <Empty>Loading spans…</Empty>
@@ -243,6 +305,7 @@ function SpansSection() {
                 <th>Failed</th>
                 <th>Average</th>
                 <th>Longest</th>
+                <th title="How much the daemon's heap grew while one ran, on average">Heap growth</th>
               </tr>
             </thead>
             <tbody>
@@ -253,6 +316,7 @@ function SpansSection() {
                   <td className={span.failure_count > 0 ? 'text-accent-700' : ''}>{span.failure_count}</td>
                   <td>{ms(span.average_ms)}</td>
                   <td>{ms(span.max_ms)}</td>
+                  <td>{span.average_heap_delta_bytes === null ? '–' : signedBytes(span.average_heap_delta_bytes)}</td>
                 </tr>
               ))}
             </tbody>
@@ -287,16 +351,45 @@ const WINDOWS: { value: string; label: string }[] = [
   { value: String(60 * 60_000), label: '1 h' },
 ];
 
-function ResourcesSection() {
+function ResourcesSection({ canChange }: { canChange: boolean }) {
   const [windowMs, setWindowMs] = useState(String(15 * 60_000));
   const history = useResourceHistory(Number(windowMs));
+  const snapshot = useTakeHeapSnapshot();
   const data = history.data;
   return (
     <Section
       title="Resources"
       sub="CPU and memory of the daemon and every process it started, with the 20 busiest processes in the window"
-      aside={<Segmented label="Window" hideLabel options={WINDOWS} value={windowMs} onChange={setWindowMs} />}
+      aside={
+        <div className="flex items-end gap-2">
+          <Segmented label="Window" hideLabel options={WINDOWS} value={windowMs} onChange={setWindowMs} />
+          {canChange && (
+            <Button
+              className={SMALL}
+              disabled={snapshot.isPending}
+              title="Write the daemon's memory to a .heapsnapshot file, to open in Chrome DevTools' Memory tab"
+              onClick={() => snapshot.mutate()}
+            >
+              {snapshot.isPending && <Spinner />}
+              Heap snapshot
+            </Button>
+          )}
+        </div>
+      }
     >
+      {(snapshot.data || snapshot.isError) && (
+        <p className="m-0 border-b border-line px-5 py-2 text-xs" data-testid="heap-snapshot">
+          {snapshot.data ? (
+            <>
+              Wrote {formatBytes(snapshot.data.bytes)} to <code className="break-all">{snapshot.data.path}</code>. Open
+              it in Chrome DevTools › Memory › Load. It holds what the daemon had in memory, secrets included: keep it
+              to yourself.
+            </>
+          ) : (
+            <span className="text-accent-700">Could not write a heap snapshot: {snapshot.error?.message}</span>
+          )}
+        </p>
+      )}
       {history.isPending ? (
         <Empty>Loading readings…</Empty>
       ) : history.isError ? (
