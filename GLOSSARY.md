@@ -752,7 +752,7 @@ The Right panel tab that lists the Session folder's files, narrowed by typing a 
 **File tab**:
 One file of the Session's folder or an Opened Repo in the Right panel, its lines numbered and highlighted. The operator
 edits and saves it there; a save that finds the file changed on disk since asks to Overwrite or Reload. Preview opens it
-in the Viewer. A `path:line` link in a reply opens one at that line.
+in the Viewer. Cmd or Ctrl-click on a `path:line` link in a reply opens one at that line.
 _Avoid_: editor, file viewer
 
 **Element pick**:

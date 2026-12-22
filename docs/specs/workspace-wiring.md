@@ -41,8 +41,8 @@ diff opened slowly because every file drew at once.
 ### Links in replies and terminals
 
 9. A `path:line` or `path:line:column` in an agent reply that names a file of the Session's folder is a link: a click
-   opens it in a File tab at that line, and a right click offers the editor, Reveal and Copy path. A path that names no
-   file stays text.
+   opens it in the editor at that line, Cmd-click (Ctrl-click off a Mac) opens it in a File tab, and a right click offers
+   the other editors, Reveal and Copy path. A path that names no file stays text.
 10. In a terminal, Cmd-click (Ctrl-click off a Mac) on an address opens it in the Browser panel, and on a file position
     opens it in the editor. File positions are found by one generic matcher over the shapes tools print (`path:line:col`,
     `path(line,col)`, `path line N`, quoted and escaped paths), not a rule per tool.
