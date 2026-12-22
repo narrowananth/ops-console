@@ -134,7 +134,11 @@ describe.runIf(onWindows).each(['powershell', 'pwsh'])('install.ps1 under %s', (
     await cp(path.join(release100, ZIP), path.join(dir, 'ops-console.download'));
     const installer = await run(
       shell,
-      ['-NoProfile', '-Command', `$dir = $env:SCOOP_DIR\n${manifest.installer.script.join('\n')}`],
+      [
+        '-NoProfile',
+        '-Command',
+        `$dir = $env:SCOOP_DIR\n${manifest.architecture['64bit'].installer.script.join('\n')}`,
+      ],
       { ...process.env, SCOOP_DIR: dir },
     );
     expect(installer.code, installer.stderr).toBe(0);
