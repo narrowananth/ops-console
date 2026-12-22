@@ -280,6 +280,8 @@ test('removing a Repo with Sessions asks whether to keep or delete them', async 
     route.fulfill({ json: { data: [repo('r1', 'analytics', 2), repo('r2', 'apis')], meta: { next_cursor: null } } }),
   );
   await page.route(/\/api\/repos\/r\d/, (route) => {
+    // The list also reads each Repo's icon and issue tracker.
+    if (route.request().method() !== 'DELETE') return route.fallback();
     removed.push(new URL(route.request().url()).pathname + new URL(route.request().url()).search);
     return route.fulfill({ status: 204 });
   });
@@ -336,7 +338,8 @@ test('deleting a Session forgets its Draft, files, picks and edits in this brows
     [session('s1', 'r1', 'engage platform'), session('s2', 'r1', 'other')],
   );
   await page.route('**/api/sessions/s1/messages', (route) => route.fulfill({ json: { data: [] } }));
-  await page.route('**/api/sessions/s1', (route) =>
+  // Delete carries what happens to the worktree in its query.
+  await page.route(/\/api\/sessions\/s1(\?|$)/, (route) =>
     route.request().method() === 'DELETE' ? route.fulfill({ status: 204 }) : route.fallback(),
   );
   const file = [{ name: 'shot.png', path: '/data/attachments/s1/a.png', size: 3, type: 'image/png' }];
@@ -360,7 +363,10 @@ test('deleting a Session forgets its Draft, files, picks and edits in this brows
 
   const card = page.getByRole('complementary', { name: 'Session' });
   await card.getByRole('button', { name: 'Delete' }).click();
-  await page.getByRole('alertdialog', { name: 'Delete this Session?' }).getByRole('button', { name: 'Delete' }).click();
+  await page
+    .getByRole('alertdialog', { name: 'Delete this Session?' })
+    .getByRole('button', { name: 'Keep worktree' })
+    .click();
   await expect
     .poll(() =>
       page.evaluate(() => Object.keys(localStorage).filter((key) => /^ops-console:.*\.s[12](\.|$)/.test(key))),
@@ -976,7 +982,8 @@ test('a pasted text card edits in a dialog, saves under the same name, and clear
   await box.evaluate((element) => {
     element.focus();
     const data = new DataTransfer();
-    data.setData('text/plain', 'old text '.repeat(500));
+    // Past 32 KB a paste attaches as a file.
+    data.setData('text/plain', 'old text '.repeat(4000));
     element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
   });
   const card = page.locator('[data-file="pasted-text.txt"]');
@@ -995,7 +1002,7 @@ test('a pasted text card edits in a dialog, saves under the same name, and clear
   // The corner × clears it too.
   await box.evaluate((element) => {
     const data = new DataTransfer();
-    data.setData('text/plain', 'again '.repeat(700));
+    data.setData('text/plain', 'again '.repeat(6000));
     element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
   });
   await card.getByRole('button', { name: 'Remove pasted-text.txt' }).click();
@@ -1478,7 +1485,7 @@ test('a Session row keeps its Repo chip and state apart, even for a long Repo na
   expect((a?.x ?? 0) + (a?.width ?? 0)).toBeLessThanOrEqual(b?.x ?? 0);
 });
 
-test("the agent's tool steps fold to a count and the latest, and open as short lines", async ({ page }) => {
+test("the agent's tool steps fold to one row that says what runs now, and open as the work log", async ({ page }) => {
   await page.route('**/api/repos', (route) =>
     route.fulfill({ json: { data: [repo('r1', 'apis', 1)], meta: { next_cursor: null } } }),
   );
@@ -1502,8 +1509,16 @@ test("the agent's tool steps fold to a count and the latest, and open as short l
             status: 'streaming',
             parts: [
               { kind: 'text', text: 'Looking.' },
-              { kind: 'step', text: '$ ls scripts/platforms' },
-              { kind: 'step', text: 'Read scripts/platforms/engage.ts' },
+              {
+                kind: 'step',
+                text: '$ ls scripts/platforms',
+                tool: { id: 'c1', name: 'Bash', kind: 'command', command: 'ls scripts/platforms', status: 'completed' },
+              },
+              {
+                kind: 'step',
+                text: 'Read scripts/platforms/engage.ts',
+                tool: { id: 'c2', name: 'Read', kind: 'read', path: 'scripts/platforms/engage.ts', status: 'running' },
+              },
             ],
             created_at: NOW,
           },
@@ -1513,16 +1528,18 @@ test("the agent's tool steps fold to a count and the latest, and open as short l
   );
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
 
-  // The run folds to one line: how many steps and the latest, not the commands.
-  const toggle = page.getByRole('button', { name: 'Show 2 steps' });
-  await expect(toggle).toContainText('2 steps');
-  await expect(toggle).toContainText('Read scripts/platforms/engage.ts');
-  await expect(page.getByRole('list', { name: 'Agent steps' })).toHaveCount(0);
+  // The run folds to one line that says what runs now, not every command.
+  const group = page.locator('[data-work-group="2"]').getByRole('button').first();
+  await expect(group).toHaveAttribute('aria-expanded', 'false');
+  await expect(group).toContainText('scripts/platforms/engage.ts');
+  await expect(page.getByRole('list', { name: 'Work log' })).toHaveCount(0);
 
-  await toggle.click();
-  const steps = page.getByRole('list', { name: 'Agent steps' }).getByRole('listitem');
-  await expect(steps).toHaveText([/Ran ls.*done/, /Read scripts\/platforms\/engage\.ts.*in progress/]);
-  await expect(steps.last()).toHaveAttribute('aria-current', 'step');
+  await group.click();
+  const steps = page.getByRole('list', { name: 'Work log' }).getByRole('listitem');
+  await expect(steps).toHaveCount(2);
+  await expect(steps.first()).toHaveAttribute('data-status', 'completed');
+  await expect(steps.first()).toContainText('ls scripts/platforms');
+  await expect(steps.last()).toHaveAttribute('data-status', 'running');
 });
 
 test('a file the agent writes or edits is one collapsed row that opens to its diff', async ({ page }) => {
@@ -1566,6 +1583,9 @@ test('a file the agent writes or edits is one collapsed row that opens to its di
     }),
   );
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
+  // A finished turn folds its work under Worked, and three changes fold under one summary row.
+  await page.getByRole('button', { name: /^Worked/ }).click();
+  await page.locator('[data-work-group="3"]').getByRole('button').first().click();
 
   const created = page.getByRole('button', { name: /dashboard\.html/ });
   const edited = page.getByRole('button', { name: /server\.ts/ });
@@ -1627,7 +1647,10 @@ test('an open file row stays open while the message streams on', async ({ page }
             id: 'a1',
             role: 'agent',
             status: 'streaming',
-            parts: [{ kind: 'diff', file: '/work/apis/src/a.ts', lines: [{ sign: '+', text: 'export const a = 1;' }] }],
+            parts: [
+              { kind: 'diff', file: '/work/apis/src/a.ts', lines: [{ sign: '+', text: 'export const a = 1;' }] },
+              { kind: 'diff', file: '/work/apis/src/b.ts', lines: [{ sign: '+', text: 'export const b = 2;' }] },
+            ],
             created_at: NOW,
           },
         ],
@@ -1635,6 +1658,8 @@ test('an open file row stays open while the message streams on', async ({ page }
     }),
   );
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
+  const group = page.locator('[data-work-group]').getByRole('button').first();
+  await group.click();
   await page.getByRole('button', { name: /a\.ts/ }).click();
   await expect(page.getByText('export const a = 1;')).toBeVisible();
   await expect.poll(() => socket !== undefined).toBe(true);
@@ -1645,15 +1670,16 @@ test('an open file row stays open while the message streams on', async ({ page }
       data: {
         session_id: 's1',
         message_id: 'a1',
-        part_index: 1,
-        part: { kind: 'diff', file: '/work/apis/src/b.ts', lines: [{ sign: '+', text: 'export const b = 2;' }] },
+        part_index: 2,
+        part: { kind: 'diff', file: '/work/apis/src/c.ts', lines: [{ sign: '+', text: 'export const c = 3;' }] },
       },
     }),
   );
-  await expect(page.getByRole('button', { name: /b\.ts/ })).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('button', { name: /c\.ts/ })).toHaveAttribute('aria-expanded', 'false');
+  await expect(group).toHaveAttribute('aria-expanded', 'true');
   await expect(page.getByRole('button', { name: /a\.ts/ })).toHaveAttribute('aria-expanded', 'true');
   await expect(page.getByText('export const a = 1;')).toBeVisible();
-  await expect(page.getByText('export const b = 2;')).toHaveCount(0);
+  await expect(page.getByText('export const c = 3;')).toHaveCount(0);
 });
 
 test('each page folds its list to a rail of its own, and the Sessions rail counts those waiting on you', async ({
