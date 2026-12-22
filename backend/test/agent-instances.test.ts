@@ -331,7 +331,8 @@ describe('the Environment reaches the processes the console starts for the accou
     const session = daemon.createSession({ model: Model.CursorAuto, access_mode: AccessMode.Full });
     const ended = await converse(daemon, session, 'hi');
     expect(ended.state).toBe('failed');
-    expect(JSON.stringify(ended)).toContain(program);
+    // JSON escapes a Windows path's backslashes, so the path is looked for as JSON writes it.
+    expect(JSON.stringify(ended)).toContain(JSON.stringify(program).slice(1, -1));
 
     const signIn = await api(daemon).post(`/agent-accounts/${id}/logins`, { via: 'link' });
     expect([signIn.status, signIn.body.error.code]).toEqual([409, 'tool_missing']);
