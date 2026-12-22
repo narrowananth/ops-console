@@ -91,14 +91,25 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     log.warn(`service.env may not set ${options.ignoredServiceEnv.join(', ')}; those lines are ignored`);
   }
   const cleanups: (() => Promise<void> | void)[] = [];
-  /** Runs the cleanups newest first, logging each one that takes a noticeable time. */
+  /**
+   * Runs the cleanups newest first, logging each one that takes a noticeable time. One that throws is logged and the
+   * rest still run, so the database closes and the data folder's lock goes; the first error is rethrown at the end.
+   */
   const undo = async () => {
+    let failure: unknown = null;
     for (const cleanup of cleanups.splice(0).reverse()) {
+      const name = cleanup.name || 'a cleanup';
       const started = Date.now();
-      await cleanup();
+      try {
+        await cleanup();
+      } catch (error) {
+        log.error(`${name} failed: ${errorText(error)}`);
+        failure ??= error;
+      }
       const took = Date.now() - started;
-      if (took >= 200) log.log(`${cleanup.name || 'a cleanup'} finished in ${took} ms`);
+      if (took >= 200) log.log(`${name} finished in ${took} ms`);
     }
+    if (failure !== null) throw failure;
   };
 
   try {
@@ -213,11 +224,16 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       },
     };
   } catch (error) {
-    // After the cleanups, so the cause is the last line `ops-console start` prints from the log.
-    await undo();
-    log.error(`failed to start: ${error instanceof Error ? error.message : String(error)}`);
+    // After the cleanups, so the cause is the last line `ops-console start` prints from the log. A cleanup that throws
+    // is logged by `undo`; the start's own error is the one to report.
+    await undo().catch(() => {});
+    log.error(`failed to start: ${errorText(error)}`);
     throw error;
   }
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 /**

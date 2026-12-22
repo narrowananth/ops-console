@@ -149,6 +149,11 @@ export function useLiveEvents(): void {
       }
       if (event.event === 'local_tool.changed') patchLocalTool(client, event.data.tool);
       if (event.event === 'repo.branches_changed') refetch(queryKeys.branches(event.data.repo_id));
+      // A Git action, a run's end or a background fetch moved the checkout: its counts and changes read again.
+      if (event.event === 'session.git_changed') {
+        refetch(queryKeys.sessionPullRequest(event.data.session_id));
+        refetchEvery(queryKeys.sessionDiff(event.data.session_id), SESSION_MS);
+      }
       if (event.event === 'browser.tabs_changed') refetch(queryKeys.browser(event.data.session_id));
       if (event.event === 'browser.servers_changed') refetch(queryKeys.localServers(event.data.session_id));
       if (event.event === 'process.changed' || event.event === 'process.removed') {

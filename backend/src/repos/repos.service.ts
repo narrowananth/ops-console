@@ -123,7 +123,13 @@ export class ReposService implements OnApplicationBootstrap {
   async list(): Promise<{ data: Repo[]; meta: { next_cursor: null } }> {
     this.syncInBackground();
     const rows = this.store.db.select().from(repos).where(isNull(repos.removedAt)).all();
-    rows.sort((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path));
+    // Pinned Repos first, then A to Z.
+    rows.sort(
+      (a, b) =>
+        Number(b.pinnedAt !== null) - Number(a.pinnedAt !== null) ||
+        a.name.localeCompare(b.name) ||
+        a.path.localeCompare(b.path),
+    );
     return { data: await mapLimit(rows, FACTS_PARALLEL, (row) => this.view(row)), meta: { next_cursor: null } };
   }
 

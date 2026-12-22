@@ -341,3 +341,31 @@ export const BookmarkIcon = () => (
     <path d="M17 3H7a2 2 0 0 0-2 2v16l7-4 7 4V5a2 2 0 0 0-2-2Z" />
   </Icon>
 );
+
+/** A cloud with an arrow down, for Pull. */
+export const PullIcon = () => (
+  <Icon>
+    <path d="M7 17.5H6a4 4 0 0 1-.6-7.96A6 6 0 0 1 17 8.5a4.5 4.5 0 0 1 .5 9H17M12 11.5v8M9 17l3 3 3-3" />
+  </Icon>
+);
+
+/** A push pin, for a pinned Repo. */
+export const PinIcon = ({ filled = false }: { filled?: boolean }) => (
+  <Icon fill={filled ? 'currentColor' : 'none'}>
+    <path d="M9 4h6l-1 6 3 3H7l3-3-1-6ZM12 13v7" />
+  </Icon>
+);
+
+/** An eye struck through, for a hidden Repo. */
+export const EyeOffIcon = () => (
+  <Icon>
+    <path d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.1A9.8 9.8 0 0 1 12 5c5 0 9 4.5 10 7a12.6 12.6 0 0 1-3 4.2M6.2 6.2A12.4 12.4 0 0 0 2 12c1 2.5 5 7 10 7a9.6 9.6 0 0 0 4.3-1" />
+  </Icon>
+);
+
+/** Three dots in a row, for a menu of more actions. */
+export const MoreIcon = () => (
+  <Icon weight={2.4}>
+    <path d="M5 12h.01M12 12h.01M19 12h.01" />
+  </Icon>
+);

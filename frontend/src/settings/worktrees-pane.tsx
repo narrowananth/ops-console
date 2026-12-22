@@ -12,6 +12,7 @@ import { useRepos } from '../lib/queries';
 import { ascending } from '../lib/sort';
 import { useCleanupSettings, usePatchCleanupSettings, usePatchRepoCleanup } from '../lib/storage-cleanup-queries';
 import { CleanupRules, RuleRow } from './cleanup-rules';
+import { NewSessionOptions } from './new-session-options';
 import { useSettingsRepo } from './settings-scope';
 import { settingsTabPath } from './tabs';
 import { WorktreeOptions } from './worktree-options';
@@ -56,6 +57,7 @@ export function WorktreesPane() {
     );
   return (
     <div>
+      <NewSessionOptions />
       <Section
         title="Cleanup"
         sub={

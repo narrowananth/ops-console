@@ -1,13 +1,15 @@
 import type { Repo } from '@ops-console/shared';
 import { type ReactNode, useState } from 'react';
 import { useUi } from '../app/ui-store';
+import { groupRuns } from '../components/ui/dropdown';
 import { Empty } from '../components/ui/empty';
 import { Segmented } from '../components/ui/segmented';
 import { cardColumns } from '../lib/card-columns';
 import { useRepos } from '../lib/queries';
-import { ascending } from '../lib/sort';
 import { AddRepo } from './add-repo';
 import { RepoCard } from './repo-card';
+import { groupHeading, inRepoOrder } from './repo-order';
+import { RepoSettingsDialog } from './repo-settings-dialog';
 
 type Show = 'all' | 'attention';
 
@@ -25,10 +27,14 @@ export function ReposTab() {
   const repos = useRepos();
   const [query, setQuery] = useState('');
   const [show, setShow] = useState<Show>('all');
+  // Held here, not in the card: a new Repo group remounts the card under another heading.
+  const [settingsOf, setSettingsOf] = useState<string | null>(null);
   const all = repos.data?.data ?? [];
+  const settingsRepo = all.find((repo) => repo.id === settingsOf) ?? null;
   const attention = all.filter(needsAttention).length;
   const needle = query.trim().toLowerCase();
-  const listed = ascending(all, (repo) => repo.name).filter(
+  // Repo groups as headings, pinned Repos first in each.
+  const listed = inRepoOrder(all).filter(
     (repo) => (show === 'all' || needsAttention(repo)) && (needle === '' || matches(repo, needle)),
   );
 
@@ -84,15 +90,27 @@ export function ReposTab() {
         ) : listed.length === 0 ? (
           <Note>{needle !== '' ? `No repos match “${query.trim()}”.` : 'No repo needs attention.'}</Note>
         ) : (
-          <div className="@container">
-            <ul className={`m-0 grid list-none grid-cols-1 gap-3 p-0 ${cardColumns(collapsed)}`}>
-              {listed.map((repo) => (
-                <RepoCard key={repo.id} repo={repo} />
-              ))}
-            </ul>
+          <div className="@container flex flex-col gap-5">
+            {groupRuns(listed.map((repo) => ({ repo, group: groupHeading(repo, all) }))).map((run) => (
+              <section
+                key={run.group ?? 'all'}
+                aria-label={run.group ? `Repo group ${run.group}` : undefined}
+                className="flex flex-col gap-2"
+              >
+                {run.group && (
+                  <h3 className="m-0 text-xs font-semibold tracking-wide text-neutral-700 uppercase">{run.group}</h3>
+                )}
+                <ul className={`m-0 grid list-none grid-cols-1 gap-3 p-0 ${cardColumns(collapsed)}`}>
+                  {run.options.map(({ repo }) => (
+                    <RepoCard key={repo.id} repo={repo} onSettings={() => setSettingsOf(repo.id)} />
+                  ))}
+                </ul>
+              </section>
+            ))}
           </div>
         )}
       </section>
+      {settingsRepo && <RepoSettingsDialog repo={settingsRepo} onClose={() => setSettingsOf(null)} />}
     </div>
   );
 }

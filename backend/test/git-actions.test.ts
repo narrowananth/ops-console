@@ -168,6 +168,32 @@ describe('Git actions', () => {
     expect(again.body.error.code).toBe('push_hooks_unapproved');
   });
 
+  it('runs the same pre-push hook approval when Create PR’s form opens the pull request (7)', async () => {
+    const ctx = await start();
+    const marker = path.join(await tempDir('ops-console-marker-'), 'pushed');
+    await hook(ctx.dir, 'pre-push', `echo checked > ${marker}`);
+    const form = { title: 'Fix the total', description: 'Rounds the total.', base_branch: 'main' };
+    const refused = await ctx.http.post(`/sessions/${ctx.id}/pull-request`, form);
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.code).toBe('push_hooks_unapproved');
+    expect(await exists(marker)).toBe(false);
+    expect(ctx.host.opened).toHaveLength(0);
+
+    const hooks = (await ctx.http.get(`/sessions/${ctx.id}/push-hooks`)).body.data;
+    await ctx.http.post(`/repos/${ctx.repoId}/push-hook-approvals`, { digest: hooks.digest });
+    const socket = await listen(ctx.daemon);
+    const opened = await ctx.http.post(`/sessions/${ctx.id}/pull-request`, form);
+    expect(opened.status).toBe(201);
+    expect(await readFile(marker, 'utf8')).toBe('checked\n');
+    expect(ctx.host.opened.at(-1)).toMatchObject({ head: 'work', title: 'Fix the total' });
+    await until(
+      () => progress(socket.events).find((event) => event.kind === 'finished'),
+      (found) => found?.action === 'create_pr',
+      'create_pr finished',
+    );
+    socket.close();
+  });
+
   it('commits, pushes and opens the pull request in one step with written text (4)', async () => {
     const ctx = await start();
     await writeFile(path.join(ctx.tree, 'a.txt'), 'a\n');
@@ -274,6 +300,17 @@ describe('Workspace mode', () => {
     await writeFile(path.join(tree, 'dirty.txt'), 'd\n');
     const refused = await ctx.http.post(`/sessions/${id}/workspace`, { mode: 'folder' });
     expect(refused.status).toBe(409);
+  });
+
+  it('starts in the Repo’s default workspace, else the one Settings sets (15, 23)', async () => {
+    const ctx = await start();
+    expect((await ctx.http.patch('/settings', { default_workspace_mode: 'folder' })).status).toBe(200);
+    const inFolder = await ctx.http.post('/sessions', { repo_id: ctx.repoId, branch: 'work' });
+    expect(inFolder.body.data.workspace_mode).toBe('folder');
+    await ctx.http.post(`/sessions/${inFolder.body.data.id}/workspace`, { mode: 'worktree' });
+    await ctx.http.patch(`/repos/${ctx.repoId}`, { default_workspace_mode: 'worktree' });
+    const inTree = await ctx.http.post('/sessions', { repo_id: ctx.repoId, branch: 'main' });
+    expect(inTree.body.data.workspace_mode).toBe('worktree');
   });
 
   it('refuses the Repo folder when it has changes on another branch (16)', async () => {

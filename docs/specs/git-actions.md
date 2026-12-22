@@ -1,6 +1,6 @@
 # Git actions, workspaces and Repo identity
 
-**Status:** draft
+**Status:** shipped
 **Design:** Session panel (`design/ops-console-sidebar.html`): the Commit, push & PR row becomes the Git actions row,
 with a progress card under it. Repos page: the Repo card gains Look and Defaults. Sessions list: a Group by Repo choice.
 
@@ -258,9 +258,9 @@ Server to client: `{ session_id, state: "making" | "setup" | "done" | "failed" |
 ## Seams
 
 - **Daemon** (`backend/test/git-actions.test.ts`, `backend/test/session-commit-push.test.ts`): 1, 3-11, 13, 14.
-- **Daemon** (`backend/test/workspace-mode.test.ts`): 15-20.
-- **Daemon** (`backend/test/repo-identity.test.ts`): 21-28.
-- **Browser** (`frontend/e2e/git-actions.spec.ts`): 2, 3, 7, 8, 12, 17, 21, 22, 29.
+- **Daemon** (`backend/test/git-actions.test.ts`, Workspace mode and Opened Repos): 15-20.
+- **Daemon** (`backend/test/repo-identity.test.ts`): 21-25.
+- **Browser** (`frontend/e2e/git-actions.spec.ts`): 2, 3, 7, 8, 12-15, 17, 19, 21, 22, 26, 29.
 
 ## Out of scope
 

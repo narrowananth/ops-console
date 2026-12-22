@@ -9,6 +9,8 @@ import {
   ActionOutcome,
   type CreateRepoSession,
   createRepoSessionSchema,
+  DEFAULT_WORKSPACE_MODE_SETTING,
+  defaultWorkspaceModeSchema,
   ErrorCode,
   type FolderTarget,
   LayoutCommandKind,
@@ -34,6 +36,8 @@ import { STORE, type Store } from '../db/store';
 import { GIT, Git, GitFailed } from '../repos/git';
 import { ProjectFileService } from '../repos/project-file.service';
 import { ReposService } from '../repos/repos.service';
+import { SettingsRegistry } from '../settings/settings.registry';
+import { SettingsService } from '../settings/settings.service';
 import { TextGenerationService } from '../text-generation/text-generation.service';
 import { FOLDER_OPENER, type FolderOpener, type OpenAt } from './folder-opener';
 import { WorktreeSetups } from './worktree-setups';
@@ -74,7 +78,14 @@ export class WorkspaceSessionsService {
     @Optional() @Inject(ReposService) private readonly reposService?: ReposService,
     @Optional() @Inject(ProjectFileService) private readonly projectFile?: ProjectFileService,
     @Optional() @Inject(WorktreeSetups) private readonly setups?: WorktreeSetups,
+    @Optional() @Inject(SettingsService) private readonly settings?: SettingsService,
+    @Optional() @Inject(SettingsRegistry) registry?: SettingsRegistry,
   ) {
+    registry?.register({
+      key: DEFAULT_WORKSPACE_MODE_SETTING,
+      schema: defaultWorkspaceModeSchema,
+      default: WorkspaceMode.Worktree,
+    });
     kinds.register(SessionKind.Repo, {
       workingDir: (session) => this.dirOf(session),
       openedRepoFolder: (session, repoId, repoPath) => this.openedRepoFolder(session, repoId, repoPath),
@@ -182,7 +193,11 @@ export class WorkspaceSessionsService {
   async create(input: CreateRepoSession): Promise<Session> {
     const folder = this.folder(input.repo_id);
     const repoRow = this.repoRow(input.repo_id);
-    const mode = input.workspace_mode ?? repoRow?.defaultWorkspaceMode ?? WorkspaceMode.Worktree;
+    const mode =
+      input.workspace_mode ??
+      repoRow?.defaultWorkspaceMode ??
+      this.settings?.get(DEFAULT_WORKSPACE_MODE_SETTING, defaultWorkspaceModeSchema) ??
+      WorkspaceMode.Worktree;
     const branches = await this.git.branches(folder);
     if (!branches.some((branch) => branch.name === input.branch)) {
       if (input.new_branch) {

@@ -123,6 +123,11 @@ export enum WorkspaceMode {
   Folder = 'folder',
 }
 
+/** `PATCH /settings` key `default_workspace_mode`: where a new Session works when its Repo sets nothing. */
+export const DEFAULT_WORKSPACE_MODE_SETTING = 'default_workspace_mode';
+
+export const defaultWorkspaceModeSchema = z.enum(WorkspaceMode);
+
 /** `POST /sessions/:id/workspace`: moves the Session to its worktree or to the Repo folder. */
 export const moveWorkspaceSchema = z.strictObject({ mode: z.enum(WorkspaceMode) });
 

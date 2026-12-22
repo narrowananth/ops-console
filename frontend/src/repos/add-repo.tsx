@@ -1,10 +1,12 @@
-import { GitHost, isCloneFolderName, parseCloneAddress, type Repo } from '@ops-console/shared';
+import { type CloneProgress, GitHost, isCloneFolderName, parseCloneAddress, type Repo } from '@ops-console/shared';
 import { type FormEvent, type ReactNode, useRef, useState } from 'react';
 import { Button, Spinner } from '../components/ui/button';
 import { Elapsed } from '../components/ui/elapsed';
 import { ChevronIcon, FolderIcon, LinkIcon } from '../components/ui/icons';
 import { Hint } from '../components/ui/tip';
+import { useCancelClone, useCloneProgress } from '../lib/git-queries';
 import { useCloneFolder, useCloneRepo, useImportRepo, usePatchSettings, usePickFolder } from '../lib/queries';
+import { randomId } from '../lib/random-id';
 import { cloneAdvice } from './clone-advice';
 import { tidyPath } from './tidy-path';
 
@@ -102,6 +104,13 @@ function GitUrlTile() {
   const [startedAt, setStartedAt] = useState<string | null>(null);
   const [done, setDone] = useState<Repo | null>(null);
   const [movedTo, setMovedTo] = useState<string | null>(null);
+  // The running clone's id, git's progress for it, and the address a Retry clones again.
+  const [cloneId, setCloneId] = useState<string | null>(null);
+  const [progress, setProgress] = useState<CloneProgress | null>(null);
+  const [tried, setTried] = useState<{ url: string; name: string | null } | null>(null);
+  const [cancelled, setCancelled] = useState(false);
+  const cancelClone = useCancelClone();
+  useCloneProgress(cloneId, setProgress);
 
   const typed = url.trim() !== '';
   const address = parseCloneAddress(url);
@@ -125,29 +134,42 @@ function GitUrlTile() {
       },
     );
 
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (!address.ok || !nameOk || folder === null || cloning) return;
+  const start = (target: { url: string; name: string | null }) => {
     const controller = new AbortController();
+    const id = randomId();
     stop.current = controller;
     setDone(null);
     setMovedTo(null);
+    setCancelled(false);
+    setProgress(null);
+    setCloneId(id);
+    setTried(target);
     setStartedAt(new Date().toISOString());
     clone.mutate(
-      { url, name: typedName ?? undefined, signal: controller.signal },
+      { url: target.url, name: target.name ?? undefined, clone_id: id, signal: controller.signal },
       {
         onSuccess: (repo) => {
           setDone(repo);
           setUrl('');
           setTypedName(null);
+          setTried(null);
         },
       },
     );
   };
 
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!address.ok || !nameOk || folder === null || cloning) return;
+    start({ url, name: typedName });
+  };
+
+  // The daemon stops git; the request ends with it.
   const cancel = () => {
+    if (cloneId !== null) cancelClone.mutate(cloneId);
     stop.current?.abort();
     clone.reset();
+    setCancelled(true);
   };
 
   return (
@@ -173,7 +195,10 @@ function GitUrlTile() {
             className="h-11 min-w-0 flex-1 border-0 bg-transparent font-mono text-[13px] text-text outline-none placeholder:text-neutral-500 disabled:text-neutral-700"
           />
           {cloning ? (
+            // Keys keep React from reusing this element as the submit button: the click would otherwise submit the form
+            // once Cancel re-renders, and start the clone again.
             <button
+              key="cancel"
               type="button"
               onClick={cancel}
               className="min-w-32 flex-none cursor-pointer border-0 border-l border-divider bg-card px-5 font-heading text-sm font-semibold text-text hover:bg-neutral-200"
@@ -182,6 +207,7 @@ function GitUrlTile() {
             </button>
           ) : (
             <button
+              key="clone"
               type="submit"
               disabled={!address.ok || !nameOk || folder === null}
               title={folder === null ? 'Choose a clone folder first' : undefined}
@@ -275,11 +301,40 @@ function GitUrlTile() {
       {cloning && (
         <div role="status" className="flex flex-col gap-2.5 text-xs">
           <span className="flex items-center gap-2">
-            <Spinner /> Cloning {address.ok ? address.url : url}…
+            <Spinner /> Cloning {tried?.url ?? url}…
+            {progress && (
+              <span className="ml-auto font-mono text-neutral-700">
+                {progress.phase} {progress.percent}%
+              </span>
+            )}
           </span>
-          <div className="h-1 overflow-hidden rounded-full bg-neutral-300">
-            <div className="h-full w-2/5 animate-pulse rounded-full bg-accent" />
+          <div
+            role="progressbar"
+            aria-label="Clone progress"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={progress?.percent ?? 0}
+            className="h-1 overflow-hidden rounded-full bg-neutral-300"
+          >
+            {progress ? (
+              <div
+                className="h-full rounded-full bg-accent transition-[width]"
+                style={{ width: `${progress.percent}%` }}
+              />
+            ) : (
+              <div className="h-full w-2/5 animate-pulse rounded-full bg-accent" />
+            )}
           </div>
+        </div>
+      )}
+      {cancelled && !cloning && (
+        <div role="status" className="flex items-center gap-2 text-xs text-neutral-700">
+          Clone cancelled. Nothing was imported.
+          {tried && (
+            <Button className="px-2 py-0.5 text-xs" onClick={() => start(tried)}>
+              Retry
+            </Button>
+          )}
         </div>
       )}
       {failure !== null && (
@@ -289,6 +344,13 @@ function GitUrlTile() {
         >
           <span className="font-semibold text-accent-700">{failure}</span>
           {advice && <span className="text-neutral-800">{advice}</span>}
+          {tried && (
+            <span>
+              <Button className="px-2 py-0.5 text-xs" onClick={() => start(tried)}>
+                Retry
+              </Button>
+            </span>
+          )}
         </div>
       )}
       {saveFolder.error && (

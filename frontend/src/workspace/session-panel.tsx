@@ -5,6 +5,7 @@ import {
   type PrState,
   type Session,
   type SessionDiff,
+  SessionState,
   type Subagent,
   SubagentStatus,
 } from '@ops-console/shared';
@@ -21,7 +22,6 @@ import {
   CheckCircleIcon,
   ChevronIcon,
   CloseIcon,
-  CommitIcon,
   CrossCircleIcon,
   DiffIcon,
   DotCircleIcon,
@@ -29,7 +29,6 @@ import {
   GlobeIcon,
   PlusIcon,
   PullRequestIcon,
-  PushIcon,
   TerminalIcon,
   TrashIcon,
   VsCodeIcon,
@@ -37,6 +36,7 @@ import {
 import { ApiError } from '../lib/api';
 import { useRunAction, useSessionActions } from '../lib/project-file-queries';
 import { useOutputFiles, useRepos, useUpdateSession } from '../lib/queries';
+import { OpenedRepoGit } from './git-actions';
 import { sessionPath } from './links';
 import { wantsMainView } from './side-chats';
 
@@ -372,116 +372,6 @@ function PullRequestList({ rows }: { rows: PullRequestRow[] }) {
   );
 }
 
-/** What the Commit, push & PR split button does. */
-export type Publish = {
-  /** Files with changes not committed yet. */
-  uncommitted: number;
-  /** The branch is the default one, or the Session is running: nothing to commit, push or open from here. */
-  blocked: string | null;
-  canOpenPullRequest: boolean;
-  onCommit: () => void;
-  onPush: () => void;
-  onOpenPullRequest: () => void;
-  pushing: boolean;
-  error: string | null;
-};
-
-/**
- * T3's split button: the row does the next step (Commit while files are uncommitted, then Create PR when the branch can
- * open one, else Push), and its chevron lists the three.
- */
-function PublishRow({ publish }: { publish: Publish }) {
-  const [open, setOpen] = useState(false);
-  const { uncommitted, blocked, canOpenPullRequest } = publish;
-  const next =
-    uncommitted > 0
-      ? { label: 'Commit', run: publish.onCommit }
-      : canOpenPullRequest
-        ? { label: 'Create PR', run: publish.onOpenPullRequest }
-        : { label: 'Push', run: publish.onPush };
-  const act = (run: () => void) => {
-    setOpen(false);
-    run();
-  };
-  const item =
-    'flex w-full items-center gap-3 rounded-md border-0 bg-transparent px-2.5 py-2 text-left text-sm text-text enabled:cursor-pointer enabled:hover:bg-neutral-200 disabled:cursor-not-allowed disabled:opacity-45';
-  return (
-    <div className="relative">
-      {open && (
-        <button
-          type="button"
-          aria-hidden
-          tabIndex={-1}
-          className="fixed inset-0 z-40 cursor-default"
-          onClick={() => setOpen(false)}
-        />
-      )}
-      <div className="flex items-center rounded-lg hover:bg-neutral-200/60">
-        <button
-          type="button"
-          title={blocked ?? `${next.label}: the next step for this branch`}
-          disabled={blocked !== null || publish.pushing}
-          onClick={next.run}
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-lg border-0 bg-transparent px-3 py-2 text-left text-sm text-text disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <span className="flex w-4 flex-none justify-center text-neutral-700">
-            {publish.pushing ? <Spinner /> : <PushIcon />}
-          </span>
-          <span className="flex-1 truncate">Commit, push &amp; PR</span>
-        </button>
-        <button
-          type="button"
-          aria-label="Commit, push and PR options"
-          aria-expanded={open}
-          title="Commit, Push or Create PR"
-          disabled={blocked !== null}
-          onClick={() => setOpen((now) => !now)}
-          className="mr-1 flex size-7 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-neutral-700 hover:text-text disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <ChevronIcon open={open} />
-        </button>
-      </div>
-      {open && (
-        <div
-          role="menu"
-          className="absolute right-1 left-1 z-50 mt-1 rounded-lg border border-line bg-popover p-1 shadow-lg"
-        >
-          <button
-            type="button"
-            role="menuitem"
-            disabled={uncommitted === 0}
-            onClick={() => act(publish.onCommit)}
-            className={item}
-          >
-            <CommitIcon />
-            <span className="flex-1">Commit</span>
-            {uncommitted > 0 && <span className="font-mono text-xs text-neutral-600">{uncommitted}</span>}
-          </button>
-          <button type="button" role="menuitem" onClick={() => act(publish.onPush)} className={item}>
-            <PushIcon />
-            Push
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            disabled={!canOpenPullRequest}
-            onClick={() => act(publish.onOpenPullRequest)}
-            className={item}
-          >
-            <PullRequestIcon />
-            Create PR
-          </button>
-        </div>
-      )}
-      {publish.error && (
-        <p role="alert" className="m-0 px-3 pb-1 text-xs text-accent-700">
-          {publish.error}
-        </p>
-      )}
-    </div>
-  );
-}
-
 /**
  * The Session's context in one card, as the thread panel of T3 Code: the surfaces to open beside the conversation, the
  * branch and its pull request, the changes, the servers its processes started, the lineage (the Session that started
@@ -491,7 +381,7 @@ export function SessionPanel({
   session,
   branch,
   pullRequests,
-  publish,
+  git,
   branchControl,
   folder,
   diff,
@@ -511,8 +401,11 @@ export function SessionPanel({
   branch: string | null;
   /** The pull requests to list, newest first. */
   pullRequests: PullRequestRow[];
-  /** Commit, Push and Create PR; null when the Session has no branch of its own. */
-  publish: Publish | null;
+  /**
+   * The Session's own checkout: its ahead and behind counts, Git actions row and workspace switch; null when the
+   * Session has no branch of its own. `blocked` says why the Opened Repos' rows cannot run either.
+   */
+  git: { counts: ReactNode; row: ReactNode; workspace: ReactNode; blocked: string | null } | null;
   /** The branch picker, drawn where the branch name goes. */
   branchControl: ReactNode;
   /** Opens the Session's worktree in the editor or the file manager of this machine. */
@@ -552,6 +445,11 @@ export function SessionPanel({
   );
   const running = ordered.filter(isRunning).length;
   const lineage = session.spawned_by !== null || session.spawned.length > 0 || ordered.length > 0;
+  const gitBlocked =
+    git?.blocked ??
+    (session.state === SessionState.Idle || session.state === SessionState.Failed
+      ? null
+      : 'Wait for the agent to finish');
   return (
     <aside aria-label="Session" className="flex min-h-0 w-full flex-col overflow-y-auto bg-bg p-3">
       <div className="rounded-2xl border border-line bg-card shadow-md">
@@ -652,15 +550,20 @@ export function SessionPanel({
             </Row>
           )}
         </Section>
-        {(branch || publish) && (
+        {(branch || git) && (
           <Section>
             {branch && (
-              <div className="px-1 py-1" title="The branch this Session works on. Pick another to switch.">
-                {branchControl}
+              <div
+                className="flex items-center gap-1 px-1 py-1 pr-3"
+                title="The branch this Session works on. Pick another to switch."
+              >
+                <div className="min-w-0 flex-1">{branchControl}</div>
+                {git?.counts}
               </div>
             )}
             <PullRequestList rows={pullRequests} />
-            {publish && <PublishRow publish={publish} />}
+            {git?.row}
+            {git?.workspace}
           </Section>
         )}
         {own.length > 0 && (
@@ -690,27 +593,26 @@ export function SessionPanel({
         )}
         {openedRepos.length > 0 && (
           <Section label="Repos">
-            <ul aria-label="Repos open to this Session" className="m-0 flex list-none flex-wrap gap-1.5 p-0 px-3 pb-1">
+            <ul aria-label="Repos open to this Session" className="m-0 flex list-none flex-col gap-1 p-0 pb-1">
               {openedRepos.map((repo) => (
-                <li
-                  key={repo.id}
-                  className="flex items-center gap-1.5 rounded-full border border-line bg-card px-2 py-0.5 text-xs"
-                >
-                  <FolderIcon size={14} />
-                  <span className="font-mono">{repo.name}</span>
-                  <button
-                    type="button"
-                    aria-label={`Close ${repo.name} to this Session`}
-                    title="Stop opening this Repo to the Session. Applies from its next run."
-                    disabled={update.isPending}
-                    onClick={() =>
-                      update.mutate({ extra_repo_ids: session.extra_repo_ids.filter((id) => id !== repo.id) })
-                    }
-                    className="flex size-4 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-neutral-600 hover:bg-neutral-200 hover:text-text disabled:cursor-default disabled:opacity-50"
-                  >
-                    <CloseIcon />
-                  </button>
-                </li>
+                <OpenedRepoGit key={repo.id} sessionId={session.id} repo={repo} blocked={gitBlocked}>
+                  <span className="flex flex-none items-center gap-1.5 rounded-full border border-line bg-card px-2 py-0.5 text-xs">
+                    <FolderIcon size={14} />
+                    <span className="font-mono">{repo.name}</span>
+                    <button
+                      type="button"
+                      aria-label={`Close ${repo.name} to this Session`}
+                      title="Stop opening this Repo to the Session. Applies from its next run."
+                      disabled={update.isPending}
+                      onClick={() =>
+                        update.mutate({ extra_repo_ids: session.extra_repo_ids.filter((id) => id !== repo.id) })
+                      }
+                      className="flex size-4 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-neutral-600 hover:bg-neutral-200 hover:text-text disabled:cursor-default disabled:opacity-50"
+                    >
+                      <CloseIcon />
+                    </button>
+                  </span>
+                </OpenedRepoGit>
               ))}
             </ul>
           </Section>
