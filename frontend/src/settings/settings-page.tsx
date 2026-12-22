@@ -18,6 +18,7 @@ import { DiffsPane } from './diffs-pane';
 import { GeneralPane } from './general-pane';
 import { KeybindingsPane } from './keybindings-pane';
 import { ManagedBanner } from './managed-setting';
+import { McpClientsPane } from './mcp-clients-pane';
 import { RemoteAccessPane } from './remote-access-pane';
 import { SessionsSettingsPane } from './sessions-settings-pane';
 import { StoragePane } from './storage-pane';
@@ -178,6 +179,7 @@ function SettingsTabs() {
             {tab === 'archive' && <ArchivePane />}
           </div>
           {tab === 'remote' && <RemoteAccessPane />}
+          {tab === 'mcp' && <McpClientsPane />}
           {tab === 'diagnostics' && <DiagnosticsPane />}
           {tab === 'about' && <AboutPane />}
         </section>

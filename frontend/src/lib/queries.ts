@@ -247,6 +247,8 @@ export const queryKeys = {
   backgroundActivity: ['background-activity'] as const,
   storageCleanup: ['storage-cleanup'] as const,
   pairedDevices: ['paired-devices'] as const,
+  mcpClients: ['mcp-clients'] as const,
+  mcpApprovalRequest: (id: string) => ['mcp-clients', 'requests', id] as const,
 };
 
 /** `poll`: asks every second and a half, while the console restarts on a new version. */

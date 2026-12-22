@@ -98,6 +98,7 @@ export function useLiveEvents(): void {
         refetch(queryKeys.remoteAccess);
         refetch(queryKeys.pairedDevices);
       }
+      if (event.event === 'mcp_clients.changed') refetch(queryKeys.mcpClients);
       if (event.event === 'keychain.wait_changed') refetch(queryKeys.keychainWait);
       if (event.event === 'keychain.handover_refused') refetch(queryKeys.keychainHandover);
       if (event.event === 'secret.requested' || event.event === 'secret.settled') {
