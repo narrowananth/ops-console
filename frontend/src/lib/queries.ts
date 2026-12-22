@@ -2581,9 +2581,9 @@ export function useUninstallPack() {
 }
 
 /** The files the `@` menu lists for a Session, narrowed by `q`, the text after the `@`. */
-export function useFileMenu(sessionId: string, q: string, enabled: boolean) {
+export function useFileMenu(sessionId: string, q: string, enabled: boolean, own = false) {
   return useQuery({
-    queryKey: ['file-menu', sessionId, q],
+    queryKey: ['file-menu', sessionId, q, own],
     enabled,
     staleTime: 0,
     gcTime: 0,
@@ -2591,7 +2591,7 @@ export function useFileMenu(sessionId: string, q: string, enabled: boolean) {
     placeholderData: (previous) => previous,
     queryFn: () =>
       apiGet(
-        `/file-menu?session_id=${encodeURIComponent(sessionId)}&q=${encodeURIComponent(q)}`,
+        `/file-menu?session_id=${encodeURIComponent(sessionId)}&q=${encodeURIComponent(q)}${own ? '&own=true' : ''}`,
         z.object({ data: fileMenuSchema }),
       ).then((b) => b.data),
   });

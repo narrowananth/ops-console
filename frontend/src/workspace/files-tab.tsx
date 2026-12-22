@@ -22,7 +22,7 @@ export function FilesTab({
   onClose: () => void;
 }) {
   const [query, setQuery] = useState('');
-  const files = useFileMenu(sessionId, query.trim(), true);
+  const files = useFileMenu(sessionId, query.trim(), true, true);
   const items = files.data?.items ?? [];
   return (
     <section aria-label="Files" className="flex min-h-0 min-w-0 flex-1 flex-col bg-bg">

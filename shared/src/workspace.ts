@@ -532,6 +532,11 @@ export const PR_HOSTS: GitHost[] = [GitHost.Github, GitHost.Gitlab, GitHost.Bitb
 export const fileMenuQuerySchema = z.object({
   session_id: z.string().min(1),
   q: z.string().optional(),
+  /** The Files tab's list: only the Session's own folder, even for an Anonymous Session. */
+  own: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((value) => value === 'true'),
 });
 
 /** A row of the `@` menu. */
