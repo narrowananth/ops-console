@@ -15,6 +15,7 @@ import { describe, expect, it } from 'vitest';
 import { StaleWhileRevalidate } from '../src/common/stale-while-revalidate';
 import { taskStateOf } from '../src/environments/delegated-tasks';
 import { accessLimitOf, messageText } from '../src/environments/environment-host';
+import { guestFileName, sniffImage } from '../src/environments/guest-links';
 import { parseWslList } from '../src/environments/link-transports';
 import { parsePairingLink } from '../src/environments/linked-environments';
 import { detectedLabelOf, type MachineFacts, machineKindOf } from '../src/environments/machine-facts';
@@ -321,5 +322,28 @@ describe('Machine handoff', () => {
     ]);
     expect(await freeBranch(dir, 'feature')).toBe('feature');
     expect(await freeBranch(dir, 'main')).toBe('main-moved-2');
+  });
+});
+
+describe('guest attachments', () => {
+  const bytes = (...b: number[]) => Uint8Array.from([...b, ...new Array(16).fill(0)]);
+
+  it('reads an image type from its first bytes only', () => {
+    expect(sniffImage(bytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a))).toBe('image/png');
+    expect(sniffImage(bytes(0xff, 0xd8, 0xff, 0xe0))).toBe('image/jpeg');
+    expect(sniffImage(bytes(0x47, 0x49, 0x46, 0x38, 0x39, 0x61))).toBe('image/gif');
+    expect(sniffImage(bytes(0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4, 0x57, 0x45, 0x42, 0x50))).toBe('image/webp');
+    expect(sniffImage(new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>'))).toBeNull();
+    expect(sniffImage(bytes(0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4, 0x57, 0x41, 0x56, 0x45))).toBeNull();
+  });
+
+  it('keeps a file name and refuses paths to other machines or links', () => {
+    expect(guestFileName('shot.png')).toBe('shot.png');
+    expect(guestFileName('C:\\Users\\me\\shot.png')).toBe('shot.png');
+    expect(guestFileName('../../etc/shot.png')).toBe('shot.png');
+    expect(() => guestFileName('\\\\server\\share\\a.png')).toThrow();
+    expect(() => guestFileName('//server/share/a.png')).toThrow();
+    expect(() => guestFileName('https://example.com/a.png')).toThrow();
+    expect(() => guestFileName('..')).toThrow();
   });
 });

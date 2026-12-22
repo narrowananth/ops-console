@@ -60,3 +60,12 @@ export const AllowsPending = () => SetMetadata(ALLOWS_PENDING, true);
 export function allowsPending(handler: Handler): boolean {
   return Reflect.getMetadata(ALLOWS_PENDING, handler) === true;
 }
+
+const GUEST_ROUTE = 'ops-console:guest-route';
+
+/** A route a guest calls with a Guest token, on either port. Every other route refuses a guest. */
+export const GuestRoute = () => SetMetadata(GUEST_ROUTE, true);
+
+export function guestRoute(handler: Handler): boolean {
+  return Reflect.getMetadata(GUEST_ROUTE, handler) === true;
+}

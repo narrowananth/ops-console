@@ -21,7 +21,9 @@ export type Principal =
   | { kind: 'device'; device: DeviceIdentity }
   // Paired while approval is required, not yet approved: it may only learn whether it has been, or cancel.
   | { kind: 'pending'; device: DeviceIdentity }
-  | { kind: 'pairing' };
+  | { kind: 'pairing' }
+  // Holds a live Guest token: it may only read its one Session and propose messages there.
+  | { kind: 'guest'; shareId: string; sessionId: string };
 
 const remoteRequests = new WeakSet<IncomingMessage>();
 const principals = new WeakMap<IncomingMessage, Principal>();

@@ -4,7 +4,7 @@ import type { Request } from 'express';
 import { ApiError } from '../common/errors';
 import { holds, principalOf } from '../remote/principal';
 import { RemoteAccess } from '../remote/remote-access.service';
-import { allowsPending, LOOPBACK_ONLY, scopeOf, takesSecret } from '../remote/route-scope';
+import { allowsPending, guestRoute, LOOPBACK_ONLY, scopeOf, takesSecret } from '../remote/route-scope';
 
 /**
  * Holds a Paired device to the Scope each route names (ADR 0003). Loopback clients hold every Scope. A route that names
@@ -17,8 +17,13 @@ export class ScopeGuard implements CanActivate {
   canActivate(context: ExecutionContext): boolean {
     const request = context.switchToHttp().getRequest<Request>();
     const principal = principalOf(request);
-    if (principal.kind === 'loopback') return true;
     const handler = context.getHandler();
+    if (principal.kind === 'guest' || guestRoute(handler)) {
+      // Guest routes take a Guest token only; a guest reaches nothing else.
+      if (principal.kind === 'guest' && guestRoute(handler)) return true;
+      throw new ApiError(403, ErrorCode.GuestLinkInvalid, 'A Guest link reaches only its own Session.');
+    }
+    if (principal.kind === 'loopback') return true;
     const scope = scopeOf(context.getClass(), handler, request.method === 'GET' || request.method === 'HEAD');
     if (principal.kind === 'pairing') {
       // The auth middleware lets only the pairing route through without a credential; that route checks the code.

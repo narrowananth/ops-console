@@ -1,5 +1,6 @@
 import { type DynamicModule, Module } from '@nestjs/common';
 import { ActionLogService } from '../action-log/action-log.service';
+import { GuestTokens } from './guest-tokens';
 import { PairedDevices } from './paired-devices';
 import { PairingCodes, SocketTickets } from './pairing-codes';
 import { RemoteAccessController } from './remote-access.controller';
@@ -16,6 +17,7 @@ export class RemoteModule {
       controllers: [RemoteAccessController],
       providers: [
         PairedDevices,
+        GuestTokens,
         RemoteAccess,
         ActionLogService,
         { provide: PairingCodes, useValue: new PairingCodes() },
@@ -23,7 +25,7 @@ export class RemoteModule {
         { provide: TAILSCALE, useValue: tailscale },
         { provide: REMOTE_LAN, useValue: lan },
       ],
-      exports: [PairedDevices, RemoteAccess],
+      exports: [PairedDevices, GuestTokens, RemoteAccess],
     };
   }
 }
