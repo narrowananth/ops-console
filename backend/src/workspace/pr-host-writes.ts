@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { ActionKind, ActionOutcome } from '@ops-console/shared';
+import { ActionKind, ActionOutcome, GitAction, GitActionProgressKind } from '@ops-console/shared';
 import { and, eq } from 'drizzle-orm';
 import { ActionLogService } from '../action-log/action-log.service';
 import { agentComments, type repos } from '../db/schema';
@@ -7,6 +7,7 @@ import { STORE, type Store } from '../db/store';
 import { GIT, Git } from '../repos/git';
 import { maskSecrets } from '../secrets/secret-values';
 import { GIT_HOSTS, type GitHosts, type HostComment } from './git-host';
+import { HookCommits } from './hook-commits';
 
 type RepoRow = typeof repos.$inferSelect;
 
@@ -38,6 +39,7 @@ export class PrHostWrites {
     @Inject(GIT) private readonly git: Git,
     @Inject(ActionLogService) private readonly actionLog: ActionLogService,
     @Inject(GIT_HOSTS) private readonly hosts: GitHosts,
+    @Inject(HookCommits) private readonly hookCommits: HookCommits,
   ) {}
 
   /** Posts the agent's reply in a thread, with an Action Log row, and records it as the agent's. */
@@ -67,20 +69,37 @@ export class PrHostWrites {
     }
   }
 
-  /** Commits every change in the worktree as the operator, with an Action Log row first; null when nothing changed. */
+  /**
+   * Commits every change in the worktree as the operator, running the Repo's commit hooks (installing the packages they
+   * need first) with their output on the PR Session's page, with an Action Log row before each step; null when nothing
+   * changed. A hook that refuses throws `HookFailed` and nothing is committed.
+   */
   async commit(repo: RepoRow, number: number, sessionId: string, dir: string, message: string): Promise<string | null> {
-    const row = this.actionLog.start({
-      sessionId,
-      kind: ActionKind.Git,
-      target: `${repo.remoteSlug}#${number}`,
-      command: `git commit -m ${JSON.stringify(message.split('\n')[0])}`,
-    });
+    const run = { sessionId, actionId: `address-comments-${sessionId}`, repoId: null, action: GitAction.Commit };
+    this.hookCommits.progress(run, GitActionProgressKind.Started, {});
     try {
-      const commit = await this.git.commitAll(dir, maskSecrets(message));
-      this.actionLog.finish(row, ActionOutcome.Ok);
-      return commit;
+      const sha = await this.hookCommits.commit(run, dir, maskSecrets(message), null, async (command, work) => {
+        const row = this.actionLog.start({
+          sessionId,
+          kind: ActionKind.Git,
+          target: `${repo.remoteSlug}#${number}`,
+          command,
+        });
+        try {
+          const result = await work();
+          this.actionLog.finish(row, ActionOutcome.Ok);
+          return result;
+        } catch (error) {
+          this.actionLog.finish(row, ActionOutcome.Failed, error instanceof Error ? error.message : 'commit failed');
+          throw error;
+        }
+      });
+      this.hookCommits.progress(run, GitActionProgressKind.Finished, {});
+      return sha;
     } catch (error) {
-      this.actionLog.finish(row, ActionOutcome.Failed, error instanceof Error ? error.message : 'commit failed');
+      this.hookCommits.progress(run, GitActionProgressKind.Failed, {
+        label: error instanceof Error ? error.message : 'commit failed',
+      });
       throw error;
     }
   }

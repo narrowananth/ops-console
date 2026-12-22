@@ -214,6 +214,7 @@ describe('migration that drops the connector CHECK', () => {
         group_id: null,
         group_order: null,
         side_chat_of: null,
+        workspace_mode: 'worktree',
       }),
     );
     // The Trigger skills migration drops a Report's Playbook id and branches and adds `skill`. The Playbook leftovers
@@ -314,6 +315,7 @@ describe('migration that moves the opened pull request into a list', () => {
         group_id: null,
         group_order: null,
         side_chat_of: null,
+        workspace_mode: 'worktree',
       })),
     );
     expect(db.pragma('foreign_key_check')).toEqual([]);

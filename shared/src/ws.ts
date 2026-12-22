@@ -13,12 +13,14 @@ import {
 import { backgroundActivitySchema } from './background-activity';
 import { sessionProcessSchema } from './browser';
 import { connectionTypeStateSchema, keychainWaitSchema } from './connections';
+import { gitActionProgressSchema, worktreeSetupSchema } from './git-actions';
 import { HealthArea } from './health-watch';
 import { localToolSchema } from './local-tools';
 import { maintenanceSchema } from './maintenance';
 import { CheckTarget, HealthStatus } from './mcp';
 import { FixStage, FixStatus, ReviewDecision, ScanStatus, Severity } from './monitor';
 import { PairedDeviceChange, PairedDeviceState, remoteAccessSchema } from './remote-access';
+import { cloneProgressSchema } from './repos';
 import { UpdateStatus } from './updates';
 import { PrActionState, prRefreshStatus } from './workspace';
 
@@ -84,6 +86,14 @@ export const wsEventSchema = z.discriminatedUnion('event', [
       outcome: z.enum(RunOutcome).nullable().default(null),
     }),
   ),
+  /** A Git action's step, hook or install line, end or failure (docs/specs/git-actions.md). */
+  event('git_action.progressed', gitActionProgressSchema),
+  /** A Session's checkout may have new commits, a new branch or new counts against origin: read its status again. */
+  event('session.git_changed', z.object({ session_id: z.string() })),
+  /** A clone from the Repos page moved on: git's phase and its percentage. */
+  event('repo.clone_progressed', cloneProgressSchema),
+  /** A Session worktree is being made, or its Setup script runs, ends or was cancelled. */
+  event('worktree_setup.changed', worktreeSetupSchema),
   event(
     'session.updated',
     z.object({

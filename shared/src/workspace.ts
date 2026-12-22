@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AccessMode, Effort, modelIdSchema, PrAction, SessionKind, sessionSchema } from './agents';
+import { WorkspaceMode } from './git-actions';
 import { GitHost } from './repos';
 import { Trigger } from './triggers';
 
@@ -276,6 +277,8 @@ export const createRepoSessionSchema = z.strictObject({
   model: modelIdSchema.optional(),
   effort: z.enum(Effort).optional(),
   access_mode: z.enum(AccessMode).optional(),
+  /** Its Session worktree or the Repo folder; the Repo's default when omitted. */
+  workspace_mode: z.enum(WorkspaceMode).optional(),
 });
 
 export type CreateRepoSession = z.infer<typeof createRepoSessionSchema>;
@@ -301,6 +304,16 @@ export const sessionPullRequestSchema = z.object({
   base_branch: z.string().nullable(),
   /** Files with changes not committed yet. The pull request leaves them out. */
   uncommitted_files: z.number().int(),
+  /** The branch the checkout is on; null before it has one. */
+  branch: z.string().nullable().default(null),
+  /** Commits the checkout has that its branch on origin lacks, and the other way, as last fetched. */
+  ahead: z.number().int().default(0),
+  behind: z.number().int().default(0),
+  /** Origin has the branch, as last fetched. */
+  has_upstream: z.boolean().default(false),
+  on_default_branch: z.boolean().default(false),
+  /** The checkout's Repo is on a Git host the console pushes to and opens pull requests on. */
+  host_supported: z.boolean().default(false),
 });
 
 export type SessionPullRequest = z.infer<typeof sessionPullRequestSchema>;

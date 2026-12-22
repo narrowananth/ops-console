@@ -31,6 +31,7 @@ import {
   newRepoSchema,
   PROJECT_FILE_NAME,
   pickFolderSchema,
+  publishRepoSchema,
   type Repo,
   removeRepoQuerySchema,
   renameRepoSchema,
@@ -47,6 +48,7 @@ import { checkActionNames, ProjectFileService } from './project-file.service';
 import { ReposService } from './repos.service';
 
 const idParams = z.object({ id: z.string().min(1) });
+const cloneParams = z.object({ clone_id: z.string().min(1) });
 const layoutParams = z.object({ id: z.string().min(1), kind: z.enum(LayoutCommandKind) });
 
 @RequiresScope(Scope.Settings)
@@ -84,6 +86,22 @@ export class ReposController {
       if (!res.writableFinished) stop.abort();
     });
     return { data: await this.repos.clone(input, stop.signal) };
+  }
+
+  /** Stops a clone the Repos page started with this id. */
+  @Delete('clones/:clone_id')
+  @HttpCode(204)
+  cancelClone(@Param() params: unknown): void {
+    const { clone_id } = parseInput(cloneParams, params, 'params');
+    if (!this.repos.cancelClone(clone_id)) throw new ApiError(404, ErrorCode.NotFound, 'no clone of that id runs');
+  }
+
+  /** Publishes a Repo with no `origin` as a private GitHub repository and pushes it. */
+  @Post(':id/publish')
+  @HttpCode(200)
+  async publish(@Param() params: unknown, @Body() body: unknown): Promise<{ data: Repo }> {
+    const { id } = parseInput(idParams, params, 'params');
+    return { data: await this.repos.publish(id, parseInput(publishRepoSchema, body, 'body').name) };
   }
 
   @Post()

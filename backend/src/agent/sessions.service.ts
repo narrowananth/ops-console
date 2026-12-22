@@ -24,6 +24,7 @@ import {
   sessionDefaultsSchema,
   type sessionListQuerySchema,
   subagentSchema,
+  type WorkspaceMode,
 } from '@ops-console/shared';
 import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, max, min, or, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -76,6 +77,8 @@ export type NewSession = {
   spawnedBy?: { sessionId: string; callId: string };
   /** A side chat: the Session it asks beside. */
   sideChatOf?: string;
+  /** A `repo` Session: its Session worktree (the default) or the Repo folder. */
+  workspaceMode?: WorkspaceMode;
 };
 
 /** The Sessions a Session links to: the one that spawned it and those it spawned, its side chats' Session and its own. */
@@ -109,6 +112,7 @@ export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[], qu
     pull_requests: pullRequests,
     alert_id: row.alertId,
     extra_repo_ids: extraRepoIds(row),
+    workspace_mode: row.workspaceMode,
     folder: null,
     state: row.state,
     last_message_preview: row.lastMessagePreview,
@@ -265,6 +269,7 @@ export class SessionsService {
           spawnedBySessionId: input.spawnedBy?.sessionId ?? null,
           spawnCallId: input.spawnedBy?.callId ?? null,
           sideChatOf: input.sideChatOf ?? null,
+          ...(input.workspaceMode ? { workspaceMode: input.workspaceMode } : {}),
         })
         .returning()
         .get(),

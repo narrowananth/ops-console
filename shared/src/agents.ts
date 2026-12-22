@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { ACCENT_COLOR } from './account-identity';
 import { pageQuerySchema } from './api';
 import type { ElementCapture } from './browser';
+import { WorkspaceMode } from './git-actions';
 import { SettledBy } from './session-lifecycle';
 import { skillRefSchema } from './skills';
 import { textGeneratorBaseUrlSchema } from './text-generation';
@@ -732,6 +733,8 @@ export const sessionSchema = z.object({
   alert_id: z.string().nullable(),
   /** Other Repos the operator opened to the agent in this Session: it reads and writes their checkouts. */
   extra_repo_ids: z.array(z.string()),
+  /** Where a `repo` Session works: its Session worktree or the Repo folder. */
+  workspace_mode: z.enum(WorkspaceMode).default(WorkspaceMode.Worktree),
   /**
    * The folder the agent works in on the daemon's machine: a Repo Session's worktree, a PR review's Repo folder, an
    * Anonymous Session's own folder. The transcript shows paths inside it from there. Null where the console does not say.

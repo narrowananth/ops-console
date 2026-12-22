@@ -1,5 +1,7 @@
 import { execFile } from 'node:child_process';
-import { lstat, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import { access, lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import {
@@ -14,6 +16,7 @@ import {
   SessionDiffStatus,
 } from '@ops-console/shared';
 import { gitPool } from '../common/spawn-pool';
+import { type OutputLine, streamProcess } from './stream-process';
 
 const exec = promisify(execFile);
 
@@ -29,6 +32,18 @@ const run = (
  * agent run wrote in, so it turns both off on every call; `-c` outranks the repository's own config.
  */
 export const NO_PROGRAMS = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
+
+/** A Git action's commit and push run the Repo's own hooks; `core.fsmonitor` stays off. */
+const WITH_HOOKS = ['-c', 'core.fsmonitor=false'];
+
+/** A commit or push whose hooks run longer is given up. */
+const HOOK_TIMEOUT_MS = 15 * 60_000;
+
+/** The commit hooks git starts on `git commit`, in the order it starts them. */
+export const COMMIT_HOOKS = ['pre-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit'] as const;
+
+/** How a push runs the Repo's `pre-push` hook: its environment and where its lines go. */
+export type PushHooks = { env: NodeJS.ProcessEnv; onLine?: (line: OutputLine) => void };
 
 /** Lines a file's diff keeps; a lockfile's thousands are cut, with the file marked truncated. */
 const DIFF_LINES = 3000;
@@ -60,6 +75,9 @@ export class BranchMoved extends GitFailed {
     super(`${branch} moved on the remote`);
   }
 }
+
+/** A Repo hook, or git itself on a Git action's commit or push, refused; the message is its last lines. */
+export class HookFailed extends GitFailed {}
 
 /** The branch moved on the remote and rebasing onto it conflicts. The rebase was aborted and the branch is as it was. */
 export class RebaseConflict extends BranchMoved {}
@@ -448,25 +466,41 @@ export class Git {
    * Clones `url` into `dir`, which must be empty or missing, and makes any missing folder above it. Throws with git's
    * first line when it refuses, and with "Cancelled" when `signal` aborts: git then removes the folder it made.
    */
-  async clone(url: string, dir: string, signal?: AbortSignal): Promise<void> {
-    try {
-      await run(this.bin, [...NO_PROGRAMS, 'clone', '--quiet', '--', url, dir], {
-        maxBuffer: 10 * 1024 * 1024,
-        timeout: CLONE_TIMEOUT_MS,
-        signal,
-        env: {
-          ...process.env,
-          // No prompt for a password: a clone the operator's git cannot do alone fails instead of hanging.
-          GIT_TERMINAL_PROMPT: '0',
-          // Nor for an ssh passphrase or an unknown host key, unless the operator set their own ssh command.
-          GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND ?? 'ssh -o BatchMode=yes',
-        },
-      });
-    } catch (error) {
-      if (signal?.aborted) throw new GitFailed('Cancelled');
-      const { stderr } = error as { stderr?: unknown };
-      throw new GitFailed(typeof stderr === 'string' ? (stderr.trim().split('\n').at(-1) ?? '') : '');
+  async clone(
+    url: string,
+    dir: string,
+    signal?: AbortSignal,
+    progress?: (phase: string, percent: number) => void,
+  ): Promise<void> {
+    const done = await streamProcess(this.bin, [...NO_PROGRAMS, 'clone', '--progress', '--', url, dir], {
+      cwd: process.cwd(),
+      env: {
+        ...process.env,
+        // No prompt for a password: a clone the operator's git cannot do alone fails instead of hanging.
+        GIT_TERMINAL_PROMPT: '0',
+        // Nor for an ssh passphrase or an unknown host key, unless the operator set their own ssh command.
+        GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND ?? 'ssh -o BatchMode=yes',
+      },
+      timeout: CLONE_TIMEOUT_MS,
+      signal,
+      onLine: ({ text }) => {
+        const step = /^(?:remote: )?([A-Za-z ]+):\s+(\d{1,3})%/.exec(text);
+        if (step && progress) progress(step[1] ?? '', Math.min(100, Number(step[2])));
+      },
+    });
+    if (signal?.aborted) {
+      await rm(dir, { recursive: true, force: true });
+      throw new GitFailed('Cancelled');
     }
+    if (done.code !== 0) {
+      const last = done.tail.filter((line) => !/^(?:remote: )?[A-Za-z ]+:\s+\d{1,3}%/.test(line)).at(-1);
+      throw new GitFailed(done.timedOut ? 'git clone timed out' : (last ?? ''));
+    }
+  }
+
+  /** Moves the checkout's branch forward to `ref` when that is a fast-forward. Throws with git's first line. */
+  async fastForwardTo(dir: string, ref: string): Promise<void> {
+    await this.must(dir, ['merge', '--ff-only', '--quiet', ref]);
   }
 
   /**
@@ -679,11 +713,16 @@ export class Git {
     }
   }
 
-  /** Removes a worktree folder and the record its repository keeps of it. */
+  /**
+   * Removes a worktree folder and the record its repository keeps of it. The folder is first renamed aside, so a
+   * removal cut short leaves a hidden folder to sweep rather than a half-deleted worktree in place.
+   */
   async removeWorktree(dir: string): Promise<void> {
     const common = (await this.try(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir']))?.trim();
-    await rm(dir, { recursive: true, force: true });
-    if (common) await this.try(common, ['worktree', 'prune']);
+    const aside = await moveAside(dir);
+    if (aside !== null && common) await this.try(common, ['worktree', 'prune']);
+    await rm(aside ?? dir, { recursive: true, force: true });
+    if (aside === null && common) await this.try(common, ['worktree', 'prune']);
   }
 
   /** Whether `origin` has `branch`: null when origin could not be asked (offline, refused, timed out). */
@@ -769,7 +808,7 @@ export class Git {
 
   /**
    * Commits every change in `dir` with `message`; the new commit, or null when nothing changed. The Repo's git hooks
-   * are skipped: a scratch copy has no installed packages for them, and the host's CI still checks the push.
+   * are skipped: a PR Session's commit is the agent's, whose Round already ran the checks.
    */
   async commitAll(dir: string, message: string): Promise<string | null> {
     await this.must(dir, ['add', '--all']);
@@ -778,12 +817,120 @@ export class Git {
     return (await this.try(dir, ['rev-parse', 'HEAD']))?.trim() ?? null;
   }
 
-  /** Stages every change in `dir` and reads what the commit would hold: the file summary and the patch. */
-  async stagedChanges(dir: string): Promise<{ summary: string; patch: string }> {
-    await this.must(dir, ['add', '--all']);
+  /**
+   * Commits the changes in `dir`, every one or only `paths`, with `message`, running the Repo's own commit hooks with
+   * `env`; each line they print goes to `onLine`. The new commit, or null when nothing was staged. Throws `HookFailed`
+   * with the last lines when git or a hook refuses: nothing is committed then.
+   */
+  async commitWithHooks(
+    dir: string,
+    message: string,
+    paths: string[] | null,
+    options: { env: NodeJS.ProcessEnv; onLine?: (line: OutputLine) => void },
+  ): Promise<string | null> {
+    const only = paths === null ? [] : ['--', ...paths];
+    await this.must(dir, ['add', '--all', ...only]);
+    if ((await this.try(dir, ['diff', '--cached', '--quiet', ...only])) !== null) return null;
+    const done = await streamProcess(
+      this.bin,
+      [...WITH_HOOKS, '-C', dir, 'commit', '--quiet', '-m', message, ...only],
+      {
+        cwd: dir,
+        env: { ...options.env, GIT_TERMINAL_PROMPT: '0' },
+        onLine: options.onLine,
+        timeout: HOOK_TIMEOUT_MS,
+      },
+    );
+    if (done.code !== 0) {
+      throw new HookFailed(done.timedOut ? 'git commit timed out' : lastWords(done.tail, 'git commit failed'));
+    }
+    return (await this.try(dir, ['rev-parse', 'HEAD']))?.trim() ?? null;
+  }
+
+  /** The folder git starts `dir`'s hooks from: `core.hooksPath` when set, else the repository's `hooks`. */
+  async hooksFolder(dir: string): Promise<string | null> {
+    try {
+      const { stdout } = await run(this.bin, [...WITH_HOOKS, '-C', dir, 'rev-parse', '--git-path', 'hooks']);
+      const answer = stdout.replace(/\r?\n$/, '');
+      return answer === '' ? null : path.resolve(dir, answer);
+    } catch {
+      return null;
+    }
+  }
+
+  /** Which of `names` git would start in `dir`: a file in the hooks folder it may execute. */
+  async hooksPresent(dir: string, names: readonly string[]): Promise<string[]> {
+    const folder = await this.hooksFolder(dir);
+    if (folder === null) return [];
+    const found = await Promise.all(
+      names.map(async (name) => ((await runnable(path.join(folder, name))) ? name : null)),
+    );
+    return found.filter((name): name is string => name !== null);
+  }
+
+  /**
+   * What a push from `dir` would run: the `pre-push` hook's files, a husky shim's own script included, with their text
+   * and a SHA-256 over their names and text. Names are relative to `dir`, or to the repository's git folder, so every
+   * worktree of one Repo gets the same digest. Null when no `pre-push` hook would run.
+   */
+  async pushHooks(dir: string): Promise<{ digest: string; files: { path: string; text: string }[] } | null> {
+    const folder = await this.hooksFolder(dir);
+    if (folder === null) return null;
+    const hook = path.join(folder, 'pre-push');
+    if (!(await runnable(hook))) return null;
+    const common = await this.commonDir(dir);
+    const top = await realpath(dir).catch(() => dir);
+    const name = (file: string) => {
+      const relative = path.relative(top, file);
+      if (!relative.startsWith('..') && !path.isAbsolute(relative)) return relative;
+      if (common) {
+        const inGit = path.relative(common, file);
+        if (!inGit.startsWith('..') && !path.isAbsolute(inGit)) return path.join('$GIT_DIR', inGit);
+      }
+      return file;
+    };
+    const files: { path: string; text: string }[] = [];
+    // husky 9 starts `.husky/pre-push` through a shim and its `h` runner in `.husky/_`.
+    for (const file of [hook, path.join(folder, 'h'), path.join(path.dirname(folder), 'pre-push')]) {
+      const real = await realpath(file).catch(() => null);
+      if (real === null || files.some((seen) => seen.path === name(real))) continue;
+      const text = await readFile(real, 'utf8').catch(() => null);
+      if (text !== null) files.push({ path: name(real), text });
+    }
+    const hash = createHash('sha256');
+    for (const file of files) hash.update(`${file.path}\0${createHash('sha256').update(file.text).digest('hex')}\n`);
+    return { digest: hash.digest('hex'), files };
+  }
+
+  /**
+   * How many commits the checkout's HEAD has that `origin/<branch>` lacks, and the other way, as last fetched; null
+   * when origin has no such branch fetched.
+   */
+  async aheadBehind(dir: string, branch: string): Promise<{ ahead: number; behind: number } | null> {
+    if ((await this.commitOf(dir, `refs/remotes/origin/${branch}`)) === null) return null;
+    const out = await this.try(dir, ['rev-list', '--left-right', '--count', `HEAD...refs/remotes/origin/${branch}`]);
+    const [ahead = 0, behind = 0] = (out ?? '').trim().split(/\s+/).map(Number);
+    return { ahead: ahead || 0, behind: behind || 0 };
+  }
+
+  /**
+   * Fetches `branch` from origin and moves the checkout forward to it when that is a fast-forward. Throws with git's
+   * first line when origin cannot be read, the branch diverged, or a change in the checkout would be overwritten.
+   */
+  async pullFastForward(dir: string, branch: string): Promise<{ from: string | null; to: string | null }> {
+    await this.remoteHead(dir, branch);
+    const from = await this.head(dir);
+    await this.must(dir, ['merge', '--ff-only', '--quiet', `refs/remotes/origin/${branch}`]);
+    return { from, to: await this.head(dir) };
+  }
+
+  /** Stages every change in `dir`, or only `paths`, and reads what the commit would hold: the file summary and the patch. */
+  async stagedChanges(dir: string, paths: string[] | null = null): Promise<{ summary: string; patch: string }> {
+    const only = paths === null ? [] : ['--', ...paths];
+    await this.must(dir, ['add', '--all', ...only]);
     const [summary, patch] = await Promise.all([
-      this.try(dir, ['diff', '--cached', '--stat']),
-      this.try(dir, ['diff', '--cached', '--no-color']),
+      this.try(dir, ['diff', '--cached', '--stat', ...only]),
+      this.try(dir, ['diff', '--cached', '--no-color', ...only]),
     ]);
     return { summary: summary?.trim() ?? '', patch: patch ?? '' };
   }
@@ -885,11 +1032,32 @@ export class Git {
 
   /**
    * Pushes the commit `dir` is at to `branch` on `origin`, never with force. A branch that moved on the remote throws
-   * `BranchMoved`.
+   * `BranchMoved`. With `hooks`, the Repo's `pre-push` hook runs with `hooks.env`, each line it prints going to
+   * `hooks.onLine`, and a hook that refuses throws `HookFailed`.
    */
-  async pushHead(dir: string, branch: string, source = 'HEAD'): Promise<void> {
+  async pushHead(dir: string, branch: string, source = 'HEAD', hooks?: PushHooks): Promise<void> {
+    const args = ['-C', dir, 'push', '--quiet', 'origin', `${source}:refs/heads/${branch}`];
+    if (hooks) {
+      const done = await streamProcess(this.bin, [...WITH_HOOKS, ...args], {
+        cwd: dir,
+        env: { ...hooks.env, GIT_TERMINAL_PROMPT: '0' },
+        onLine: hooks.onLine,
+        timeout: HOOK_TIMEOUT_MS,
+      });
+      if (done.code === 0) return;
+      const text = done.tail.join('\n');
+      if (/\[rejected\]|non-fast-forward|fetch first/.test(text)) throw new BranchMoved(branch);
+      if (done.timedOut) throw new GitFailed('git push timed out');
+      // git says only "failed to push some refs" when the pre-push hook refused.
+      if (/failed to push some refs/.test(text) && !/^fatal:/m.test(text)) {
+        throw new HookFailed(lastWords(done.tail, 'the pre-push hook failed'));
+      }
+      throw new GitFailed(
+        done.tail.find((line) => /^(fatal|error):/.test(line)) ?? lastWords(done.tail, 'git push failed'),
+      );
+    }
     try {
-      await run(this.bin, [...NO_PROGRAMS, '-C', dir, 'push', '--quiet', 'origin', `${source}:refs/heads/${branch}`], {
+      await run(this.bin, [...NO_PROGRAMS, ...args], {
         maxBuffer: 10 * 1024 * 1024,
         env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
       });
@@ -906,10 +1074,10 @@ export class Git {
    * again, never with force; up to `tries` times, since the branch can move again. A rebase that conflicts is undone
    * and throws `RebaseConflict`: only a person can settle that.
    */
-  async pushHeadRebasing(dir: string, branch: string, tries = 3): Promise<void> {
+  async pushHeadRebasing(dir: string, branch: string, tries = 3, hooks?: PushHooks): Promise<void> {
     for (let attempt = 0; ; attempt++) {
       try {
-        await this.pushHead(dir, branch);
+        await this.pushHead(dir, branch, 'HEAD', hooks);
         return;
       } catch (error) {
         if (!(error instanceof BranchMoved) || attempt >= tries) throw error;
@@ -990,6 +1158,35 @@ export class Git {
       return null;
     }
   }
+}
+
+/**
+ * Renames `dir` to a hidden sibling, `.<name>.removing-<id>`, ready to delete; null when it is not there or cannot be
+ * renamed.
+ */
+export async function moveAside(dir: string): Promise<string | null> {
+  const aside = path.join(path.dirname(dir), `.${path.basename(dir)}.removing-${randomUUID().slice(0, 8)}`);
+  return rename(dir, aside).then(
+    () => aside,
+    () => null,
+  );
+}
+
+/** Whether git would start `file` as a hook: a file it may execute (Windows has no such bit). */
+async function runnable(file: string): Promise<boolean> {
+  const info = await stat(file).catch(() => null);
+  if (info === null || !info.isFile()) return false;
+  if (process.platform === 'win32') return true;
+  return access(file, constants.X_OK).then(
+    () => true,
+    () => false,
+  );
+}
+
+/** The last lines a process printed, as one message; `fallback` when it printed none. */
+function lastWords(tail: string[], fallback: string): string {
+  const text = tail.slice(-12).join('\n').trim();
+  return text === '' ? fallback : text;
 }
 
 const branchKey = (branch: string) => `branch:${branch}`;

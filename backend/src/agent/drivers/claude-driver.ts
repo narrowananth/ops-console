@@ -388,7 +388,12 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
         .all()
         .map((repo) => [repo.id, repo.path]),
     );
-    return ids.flatMap((id) => folders.get(id) ?? []).filter((folder) => folder !== workingDir);
+    return ids
+      .flatMap((id) => {
+        const folder = folders.get(id);
+        return folder === undefined ? [] : [this.kinds.openedRepoFolder(session, id, folder)];
+      })
+      .filter((folder) => folder !== workingDir);
   }
 
   /** The MCP servers of the Connectors that are connected. */

@@ -158,4 +158,15 @@ export class LoginEnv {
   warm(shell: string, folder: string): void {
     void this.get(shell, folder);
   }
+
+  /**
+   * The environment for a program the daemon runs in `folder` itself, such as a Repo's git hooks: waits for the read,
+   * and falls back to the daemon's own environment, less what is its own, when the login shell cannot be read.
+   */
+  async ready(shell: string, folder: string): Promise<Env> {
+    const now = await this.get(shell, folder);
+    if (now) return now;
+    await this.reading.get(`${shell}\0${folder}`);
+    return (await this.get(shell, folder)) ?? plainEnv();
+  }
 }

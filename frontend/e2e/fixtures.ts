@@ -52,6 +52,7 @@ export function fakeSession(change: SessionChange = {}): FakeSession {
     pull_requests: [],
     alert_id: null,
     extra_repo_ids: [],
+    workspace_mode: 'worktree',
     folder: null,
     state: 'idle',
     last_message_preview: null,

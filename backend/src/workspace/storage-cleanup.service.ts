@@ -42,7 +42,7 @@ import {
 } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { ProcessesService } from '../processes/processes.service';
-import { GIT, Git } from '../repos/git';
+import { GIT, Git, moveAside } from '../repos/git';
 import { ReposService } from '../repos/repos.service';
 import { everyMinutes, Scheduler } from '../scheduler/scheduler';
 import { maskSecrets } from '../secrets/secret-values';
@@ -658,12 +658,19 @@ export class StorageCleanupService implements OnApplicationBootstrap {
     if (repo === null) throw new Error('Repo is unavailable');
     const sessionId = candidate.session?.id ?? candidate.deleted?.sessionId ?? null;
     if (sessionId !== null) await this.workspace.layoutRemove(repo.id, sessionId, candidate.dir, candidate.branch);
-    await gitRead(repo.path, [
-      'worktree',
-      'remove',
-      ...(candidate.rules.keep_when === KeepWhen.TrackedChanges ? ['--force'] : []),
-      candidate.dir,
-    ]);
+    // Renamed aside first: a removal cut short leaves a hidden folder for the next sweep, not a half-deleted worktree.
+    const aside = await moveAside(candidate.dir);
+    if (aside === null) {
+      await gitRead(repo.path, [
+        'worktree',
+        'remove',
+        ...(candidate.rules.keep_when === KeepWhen.TrackedChanges ? ['--force'] : []),
+        candidate.dir,
+      ]);
+    } else {
+      await gitRead(repo.path, ['worktree', 'prune']).catch(() => undefined);
+      await rm(aside, { recursive: true, force: true });
+    }
     await gitRead(repo.path, ['worktree', 'prune']).catch(() => undefined);
     if (candidate.deleted !== null) {
       this.store.write((tx) =>

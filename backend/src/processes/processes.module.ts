@@ -22,7 +22,7 @@ export class ProcessesModule {
         LoginEnv,
         { provide: LOCAL_SERVER_SCANNER, useValue: options.scanner ?? new LsofScanner() },
       ],
-      exports: [ProcessesService, ProjectScriptsService],
+      exports: [ProcessesService, ProjectScriptsService, LoginEnv],
     };
   }
 }

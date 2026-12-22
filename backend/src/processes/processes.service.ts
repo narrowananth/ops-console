@@ -574,11 +574,11 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
     const ids = extraRepoIds(session);
     if (ids.length === 0) return [];
     const found = this.store.db
-      .select({ path: repos.path })
+      .select({ id: repos.id, path: repos.path })
       .from(repos)
       .where(and(inArray(repos.id, ids), isNull(repos.removedAt)))
       .all();
-    return found.map((repo) => repo.path);
+    return found.map((repo) => this.kinds.openedRepoFolder(session, repo.id, repo.path));
   }
 
   /** `folder` when it is the working folder or an Opened Repo's; the working folder without one. */
