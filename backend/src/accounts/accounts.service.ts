@@ -16,6 +16,7 @@ import {
   Model,
   type ModelId,
   type RemovedClaudeAccount,
+  type ResetCreditOption,
   RUNNABLE_AGENTS,
   SignInVia,
   type SmartPick,
@@ -211,6 +212,10 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   private readonly limitedUntil = new Map<string, number>();
   /** How the usage of an agent other than Claude Code is read outside its runs (`readUsageWith`), by agent. */
   private readonly usageReaders = new Map<Agent, UsageReader>();
+  /** Reads a Claude account's reset credits after its usage (`readResetCreditsWith`); none until one is set. */
+  private resetCreditsReader: ((configDir: string) => Promise<ResetCreditOption[]>) | null = null;
+  /** Each Claude account's reset credits from its last usage read. */
+  private readonly resetCredits = new Map<string, ResetCreditOption[]>();
 
   constructor(
     @Inject(STORE) private readonly store: Store,
@@ -1043,6 +1048,11 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     this.usageReaders.set(agent, reader);
   }
 
+  /** Reads a Claude account's reset credits with `reader` after each usage read of it that worked. */
+  readResetCreditsWith(reader: (configDir: string) => Promise<ResetCreditOption[]>): void {
+    this.resetCreditsReader = reader;
+  }
+
   /**
    * The timer's read (`scheduled`) and a read that ignores both waits, for tests and the read after a sign-in. Both leave
    * the read going alone. The timer's also leaves an account alone for longer after each failure, and for 30 seconds
@@ -1068,6 +1078,12 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       read_at: readAt > 0 ? new Date(readAt).toISOString() : null,
       throttled: asked === 0 && held > 0,
     };
+  }
+
+  /** Reads one account's usage (and its reset credits) now, past the read gap: after a claimed reset changed both. */
+  async readUsageNow(id: string): Promise<void> {
+    this.get(id);
+    await this.enqueueRead(() => this.readUsage(id, 'forced'));
   }
 
   private enqueueRead<T>(read: () => Promise<T>): Promise<T> {
@@ -1123,6 +1139,12 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
         }
         this.usageFailures.delete(row.id);
         this.usageErrors.delete(row.id);
+        if (row.agent === Agent.Claude && this.resetCreditsReader) {
+          const credits = await this.resetCreditsReader(this.configDir(row)).catch(() => []);
+          const had = JSON.stringify(this.resetCredits.get(row.id) ?? []);
+          this.resetCredits.set(row.id, credits);
+          if (had !== JSON.stringify(credits)) this.emitCurrent(row.id);
+        }
         this.writeUsage(row.id, reading);
       } catch (error) {
         const count = (this.usageFailures.get(row.id)?.count ?? 0) + 1;
@@ -1592,6 +1614,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       weekly_resets_at: row.weeklyResetsAt,
       usage_seen_at: row.usageSeenAt,
       usage_error: this.usageErrors.get(row.id) ?? null,
+      reset_credits: this.resetCredits.get(row.id) ?? [],
       last_checked_at: row.lastCheckedAt,
       created_at: row.createdAt,
     };

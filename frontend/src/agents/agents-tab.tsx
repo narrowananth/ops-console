@@ -55,6 +55,7 @@ import {
 import { CliProxyHub } from './cliproxy-hub';
 import { ModelPreferencesSection } from './model-preferences-section';
 import { ACCESS_MODES, AGENTS, EFFORTS, MODELS, NO_WINDOWS, useModelOptions } from './options';
+import { ResetCredits } from './reset-credits';
 import { SignInLinkDialog } from './sign-in-link-dialog';
 import { ago, FIVE_HOUR_HOT, UsageBar, WEEKLY_HOT } from './usage-bar';
 
@@ -260,6 +261,7 @@ function AccountRow({
         ) : (
           <div className="text-xs text-neutral-700">Signed in. Sessions on {name} arrive with its agent driver.</div>
         )}
+        {claude && account.signed_in && <ResetCredits account={account} />}
         {error && (
           <div role="alert" className="text-xs text-accent-700">
             {error.message}

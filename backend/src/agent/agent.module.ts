@@ -3,6 +3,7 @@ import { AccountSettingsStore } from '../accounts/account-settings';
 import { AccountsController } from '../accounts/accounts.controller';
 import { AccountsService } from '../accounts/accounts.service';
 import { CliProxyController } from '../accounts/cliproxy.controller';
+import { ClaudeResetCredits } from '../accounts/claude-reset-credits';
 import { CliProxyService } from '../accounts/cliproxy.service';
 import { ConsoleRelay, RELAY_CONFIG } from '../accounts/console-relay';
 import { HarnessRoutes } from '../accounts/harness/harness-routes';
@@ -111,6 +112,7 @@ export class AgentModule {
         AgentSignIns,
         HarnessRoutes,
         ConsoleRelay,
+        ClaudeResetCredits,
         RunRegistry,
         CommandReceipts,
         AgentRuntimeSettings,

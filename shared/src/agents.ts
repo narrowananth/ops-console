@@ -1587,6 +1587,29 @@ export const EMPTY_ACCOUNT_SETTINGS: AccountSettings = {
   models: [],
 };
 
+/** One kind of Claude usage reset the account may claim: the grant claimed first, how many are left, when it ends. */
+export const resetCreditOptionSchema = z.object({
+  credit_id: z.string(),
+  /** `5-hour reset`, `Weekly reset`, `Fable reset` or `Full reset`. */
+  label: z.string(),
+  description: z.string(),
+  available: z.number().int().nonnegative(),
+  expires_at: z.string().nullable(),
+});
+
+export type ResetCreditOption = z.infer<typeof resetCreditOptionSchema>;
+
+/** `POST /agent-accounts/:id/reset-credits`: claims the grant `credit_id`. */
+export const claimResetCreditSchema = z.object({ credit_id: z.string().regex(/^[a-z0-9_-]{1,40}$/) });
+
+/** What a claim did: the limits reset, nothing was limited, the grant was used already, or the account has none. */
+export enum ResetCreditOutcome {
+  Reset = 'reset',
+  NothingToReset = 'nothing_to_reset',
+  AlreadyUsed = 'already_used',
+  NoCredit = 'no_credit',
+}
+
 export const claudeAccountSchema = z.object({
   /** Program, Check timeout, Custom models and Environment. */
   settings: accountSettingsSchema.default(EMPTY_ACCOUNT_SETTINGS),
@@ -1608,6 +1631,8 @@ export const claudeAccountSchema = z.object({
   usage_seen_at: z.string().nullable(),
   /** The last read's failure and when it happened; `null` once a read works. Held in memory. */
   usage_error: usageErrorSchema.extend({ at: z.string() }).nullable().default(null),
+  /** Claude usage resets the account may claim, by kind, from its last usage read; empty when it has none. In memory. */
+  reset_credits: z.array(resetCreditOptionSchema).default([]),
   last_checked_at: z.string().nullable(),
   created_at: z.string(),
   is_active: z.boolean(),

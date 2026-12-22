@@ -120,6 +120,7 @@ import {
   type Repo,
   type RepoSessionDefaults,
   type ReposSetting,
+  ResetCreditOutcome,
   type ReviewAlert,
   repoListSchema,
   reportSchema,
@@ -567,6 +568,21 @@ export function useReadUsage() {
         id === undefined ? '/agent-accounts/usage-reads' : `/agent-accounts/${id}/usage-reads`,
         undefined,
         z.object({ data: usageReadSchema }),
+      ),
+    onSuccess: () => void client.invalidateQueries({ queryKey: queryKeys.accounts }),
+  });
+}
+
+/** Claims one of a Claude account's reset credits. The account's usage and credits arrive again over `/ws`. */
+export function useClaimResetCredit() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, creditId }: { id: string; creditId: string }) =>
+      apiSend(
+        'POST',
+        `/agent-accounts/${id}/reset-credits`,
+        { credit_id: creditId },
+        z.object({ data: z.object({ outcome: z.enum(ResetCreditOutcome) }) }),
       ),
     onSuccess: () => void client.invalidateQueries({ queryKey: queryKeys.accounts }),
   });

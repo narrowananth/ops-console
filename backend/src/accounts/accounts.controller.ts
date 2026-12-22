@@ -12,8 +12,10 @@ import {
   agentOf,
   type ClaudeAccount,
   capabilitiesOf,
+  claimResetCreditSchema,
   Effort,
   HARNESS_AGENTS,
+  type ResetCreditOutcome,
   Scope,
   signInCodeSchema,
   startLoginSchema,
@@ -28,6 +30,7 @@ import { parseInput } from '../common/errors';
 import { RequiresScope, TakesSecret } from '../remote/route-scope';
 import { AccountSettingsStore } from './account-settings';
 import { AccountsService } from './accounts.service';
+import { ClaudeResetCredits } from './claude-reset-credits';
 import { CliProxyService } from './cliproxy.service';
 
 const idParams = z.object({ id: z.string().min(1) });
@@ -64,6 +67,7 @@ export class AccountsController {
     @Inject(HarnessModels) private readonly harnessModels: HarnessModels,
     @Inject(CliProxyService) private readonly cliProxy: CliProxyService,
     @Inject(AccountSettingsStore) private readonly settings: AccountSettingsStore,
+    @Inject(ClaudeResetCredits) private readonly resetCredits: ClaudeResetCredits,
   ) {}
 
   @Get()
@@ -210,6 +214,18 @@ export class AccountsController {
     this.codexModels.forget(id);
     this.harnessModels.forget(id);
     return { data: await this.accounts.refreshUsage(id) };
+  }
+
+  /** Claims one of a Claude account's reset credits; the account's usage is read again after a claim. */
+  @Post(':id/reset-credits')
+  @HttpCode(200)
+  async claimResetCredit(
+    @Param() params: unknown,
+    @Body() body: unknown,
+  ): Promise<{ data: { outcome: ResetCreditOutcome } }> {
+    const { id } = parseInput(idParams, params, 'params');
+    const { credit_id } = parseInput(claimResetCreditSchema, body, 'body');
+    return { data: { outcome: await this.resetCredits.claim(id, credit_id) } };
   }
 
   @Post(':id/logout')
