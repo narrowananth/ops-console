@@ -107,6 +107,27 @@ describe('daemon log', () => {
 
     expect((await get(daemon, '/diagnostics/logs?level=loud')).status).toBe(400);
   });
+
+  it('leaves out lines below the level the operator set, and logs pushed events while asked to', async () => {
+    const daemon = await start();
+    expect((await get(daemon, '/diagnostics/daemon-log')).body.data).toEqual({
+      level: 'info',
+      websocket_events: false,
+    });
+    const put = (body: object) => request(daemon.url).put('/api/diagnostics/daemon-log').set(auth(daemon)).send(body);
+    await put({ level: 'warn', websocket_events: false }).expect(200);
+    const logger = new Logger('diagnostics-test');
+    logger.log('quiet info line');
+    logger.warn('loud warning line');
+    expect(daemon.log.some((line) => line.includes('quiet info line'))).toBe(false);
+    expect(daemon.log.some((line) => line.includes('loud warning line'))).toBe(true);
+
+    await put({ level: 'info', websocket_events: true }).expect(200);
+    // Saving a setting pushes settings.updated, which is now logged by name and size.
+    await put({ level: 'info', websocket_events: true }).expect(200);
+    expect(daemon.log.some((line) => /\[WsHub\] pushed settings\.updated \(\d+ bytes\)/.test(line))).toBe(true);
+    await put({ level: 'loud', websocket_events: true }).expect(400);
+  });
 });
 
 describe('trace spans', () => {
@@ -126,6 +147,42 @@ describe('trace spans', () => {
       expect.objectContaining({ name: 'GET /api/broken', cause: 'internal', count: 1 }),
     ]);
     expect(summary.failure_count).toBe(1);
+  });
+
+  it('keeps the heap growth of each request and the mean per name', async () => {
+    const daemon = await start();
+    await get(daemon, '/settings').expect(200);
+    const summary = traceSummarySchema.parse((await get(daemon, '/diagnostics/traces')).body.data);
+    expect(typeof summary.top_spans.find((span) => span.name === 'GET /api/settings')?.average_heap_delta_bytes).toBe(
+      'number',
+    );
+  });
+
+  it('keeps spans the web client sends as browser spans', async () => {
+    const daemon = await start();
+    const now = Date.now();
+    await request(daemon.url)
+      .post('/api/diagnostics/browser-spans')
+      .set(auth(daemon))
+      .send({
+        spans: [
+          { name: 'view /settings', start_ms: now - 40, end_ms: now, attributes: { 'page.route': '/settings' } },
+          { name: 'fetch GET /api/sessions', start_ms: now - 900, end_ms: now - 10, failure: 'HTTP 500' },
+        ],
+      })
+      .expect(204);
+    const summary = traceSummarySchema.parse((await get(daemon, '/diagnostics/traces')).body.data);
+    expect(summary.top_spans.map((span) => span.name)).toEqual(
+      expect.arrayContaining(['view /settings', 'fetch GET /api/sessions']),
+    );
+    expect(summary.latest_failures).toEqual([
+      expect.objectContaining({ name: 'fetch GET /api/sessions', cause: 'HTTP 500' }),
+    ]);
+    await request(daemon.url)
+      .post('/api/diagnostics/browser-spans')
+      .set(auth(daemon))
+      .send({ spans: [{ name: '', start_ms: 0, end_ms: 1 }] })
+      .expect(400);
   });
 
   it('names a request by its pattern, never its ids', async () => {

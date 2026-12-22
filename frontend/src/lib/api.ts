@@ -1,5 +1,6 @@
 import { errorBodySchema } from '@ops-console/shared';
 import { z } from 'zod';
+import { recordRequest } from './browser-spans';
 import { randomId } from './random-id';
 import { sessionToken } from './session';
 
@@ -108,6 +109,7 @@ async function request<T extends z.ZodType>(
   signal?: AbortSignal,
 ): Promise<z.infer<T>> {
   let response: Response;
+  const startMs = Date.now();
   try {
     response = await fetch(`/api${path}`, {
       method,
@@ -125,8 +127,10 @@ async function request<T extends z.ZodType>(
   } catch (error) {
     // A request the caller stopped is theirs to read, not a daemon that went quiet.
     if (signal?.aborted) throw error;
+    recordRequest(method, path, startMs, 'no answer');
     throw new DaemonUnreachableError('no answer from the daemon');
   }
+  recordRequest(method, path, startMs, response.status >= 500 ? `HTTP ${response.status}` : null);
   if (response.status === 204) return schema.parse(undefined);
   const body: unknown = await response.json().catch(() => undefined);
   if (response.ok) return schema.parse(body);

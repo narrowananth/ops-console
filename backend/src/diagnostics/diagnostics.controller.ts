@@ -1,7 +1,10 @@
 import { stat } from 'node:fs/promises';
 import { Body, Controller, Get, HttpCode, Inject, Param, Post, Put, Query } from '@nestjs/common';
 import {
+  browserSpansBodySchema,
   type ChildProcesses,
+  type DaemonLogSetting,
+  daemonLogSettingSchema,
   type HeapSnapshot,
   type LogLine,
   logsQuerySchema,
@@ -22,10 +25,10 @@ import { parseInput, validationFailed } from '../common/errors';
 import { SESSION, type Session } from '../common/session';
 import { RequiresScope } from '../remote/route-scope';
 import { SettingsService } from '../settings/settings.service';
-import { DaemonLogs } from './daemon-logs';
+import { DAEMON_LOG_SETTING, DaemonLogs } from './daemon-logs';
 import { OtlpExporter } from './otlp-exporter';
 import { ResourceMonitor } from './resource-monitor';
-import { summarize, TraceSpans } from './trace-spans';
+import { SpanKind, summarize, TraceSpans } from './trace-spans';
 
 /** Buckets in a window when the client names no size: about 60, never under a second. */
 const BUCKETS = 60;
@@ -51,6 +54,42 @@ export class DiagnosticsController {
   async heapSnapshot(): Promise<{ data: HeapSnapshot }> {
     const file = await takeHeapSnapshot(heapSnapshotDir(this.dataDir));
     return { data: { path: file, bytes: (await stat(file)).size } };
+  }
+
+  @Get('daemon-log')
+  daemonLog(): { data: DaemonLogSetting } {
+    return { data: this.settings.get(DAEMON_LOG_SETTING, daemonLogSettingSchema) };
+  }
+
+  @Put('daemon-log')
+  saveDaemonLog(@Body() body: unknown): { data: DaemonLogSetting } {
+    const input = parseInput(daemonLogSettingSchema, body, 'body');
+    this.settings.update({ [DAEMON_LOG_SETTING]: input });
+    return { data: input };
+  }
+
+  /**
+   * Spans the web client timed, kept with the daemon's own as `browser` spans. Any device that reads the console sends
+   * its own; a span from a clock far off is kept with its length, ending now.
+   */
+  @Post('browser-spans')
+  @HttpCode(204)
+  @RequiresScope(Scope.Read)
+  browserSpans(@Body() body: unknown): void {
+    const { spans } = parseInput(browserSpansBodySchema, body, 'body');
+    const now = Date.now();
+    for (const span of spans) {
+      const took = Math.max(0, span.end_ms - span.start_ms);
+      const endMs = Math.abs(span.end_ms - now) > 5 * 60_000 ? now : span.end_ms;
+      this.spans.record({
+        name: span.name,
+        kind: SpanKind.Browser,
+        startMs: endMs - took,
+        endMs,
+        attributes: span.attributes,
+        failure: span.failure,
+      });
+    }
   }
 
   @Get('logs')

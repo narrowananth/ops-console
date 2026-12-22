@@ -151,6 +151,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         diagnostics: {
           logs,
           spans,
+          logger,
           otlpEnv: otlpEnvironment(options.otlpEnv ?? process.env),
           traceFile: new TraceFile(traceFileConfig(options.dataDir, options.traceEnv ?? process.env), (message) =>
             log.warn(message),

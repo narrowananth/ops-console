@@ -6,6 +6,7 @@ import { ContextMenuLayer } from '../components/ui/context-menu';
 import { Empty } from '../components/ui/empty';
 import { TipLayer } from '../components/ui/tip';
 import { ApiError } from '../lib/api';
+import { flushBrowserSpans, recordPageView } from '../lib/browser-spans';
 import { desktopBridge, openMessage } from '../lib/desktop';
 import { useHealth, useUpdates } from '../lib/queries';
 import { useRemoteAccess } from '../lib/remote-queries';
@@ -74,6 +75,7 @@ function Gate() {
   const sendingAway = useSendAwayFromSessionWindow();
   const remote = useRemoteAccess();
   useReloadOnNewVersion(health.data?.data.version);
+  usePageTimings();
   // A page from the Remote port without a Device token pairs; it never signs in with the session token (ADR 0003).
   if (remoteOrigin() && (pairing || sessionToken() === null)) return <PairPage />;
   if (sessionToken() === null) {
@@ -132,6 +134,23 @@ function Gate() {
 }
 
 /** The daemon serves this page: once it answers on a new version, the page loads that version's UI. */
+/** Times each page from the address changing to the next painted frame, and sends held timings when the tab hides. */
+function usePageTimings() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    const startMs = Date.now();
+    const frame = requestAnimationFrame(() => recordPageView(pathname, startMs));
+    return () => cancelAnimationFrame(frame);
+  }, [pathname]);
+  useEffect(() => {
+    const hidden = () => {
+      if (document.visibilityState === 'hidden') void flushBrowserSpans();
+    };
+    document.addEventListener('visibilitychange', hidden);
+    return () => document.removeEventListener('visibilitychange', hidden);
+  }, []);
+}
+
 function useReloadOnNewVersion(version: string | undefined) {
   const first = useRef<string | null>(null);
   useEffect(() => {

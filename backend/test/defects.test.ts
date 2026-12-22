@@ -29,7 +29,11 @@ describe('watchDefects', () => {
   it('logs an uncaught exception before Node stops the process', () => {
     const logged: string[] = [];
     stops.push(watchDefects((message) => logged.push(message)));
-    process.emit('uncaughtExceptionMonitor', new Error('thrown'), 'uncaughtException');
+    (process.emit as (event: string, ...args: unknown[]) => boolean)(
+      'uncaughtExceptionMonitor',
+      new Error('thrown'),
+      'uncaughtException',
+    );
     expect(logged[0]).toMatch(/^uncaught exception, stopping: Error: thrown/);
   });
 });
