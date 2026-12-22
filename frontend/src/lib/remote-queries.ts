@@ -1,5 +1,8 @@
 import {
   type CreatePairingCode,
+  type CreateScriptToken,
+  type DesktopAppAction,
+  desktopAppSchema,
   ErrorCode,
   type PairedDevice,
   PairedDeviceState,
@@ -11,7 +14,12 @@ import {
   type RemoteAccess,
   remoteAccessSchema,
   Scope,
+  scriptTokenMadeSchema,
+  scriptTokenSchema,
+  signInSchema,
+  signOutsSchema,
   tailscaleCheckSchema,
+  unusedPairingCodeSchema,
 } from '@ops-console/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
@@ -83,11 +91,103 @@ export function useSetRequireApproval() {
   });
 }
 
-/** Makes a Pairing code; shown once, never listed again. */
+/** Makes a Pairing code; its link and code show once, and the Unused codes list shows the rest. */
 export function useMakePairingCode() {
+  const client = useQueryClient();
   return useMutation({
     mutationFn: (input: CreatePairingCode) =>
       apiSend('POST', '/pairing-codes', input, z.object({ data: pairingCodeSchema })).then((body) => body.data),
+    onSettled: () => void client.invalidateQueries({ queryKey: queryKeys.pairingCodes }),
+  });
+}
+
+/** Pairing codes not yet used, cancelled or expired. Loopback clients only. */
+export function useUnusedPairingCodes() {
+  return useQuery({
+    queryKey: queryKeys.pairingCodes,
+    queryFn: () =>
+      apiGet('/pairing-codes', z.object({ data: z.array(unusedPairingCodeSchema) })).then((body) => body.data),
+    enabled: !remoteOrigin(),
+  });
+}
+
+export function useCancelPairingCode() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiSend('DELETE', `/pairing-codes/${encodeURIComponent(id)}`, undefined, z.unknown()),
+    onSettled: () => void client.invalidateQueries({ queryKey: queryKeys.pairingCodes }),
+  });
+}
+
+/** Browsers on this machine signed in through `ops-console open`. */
+export function useSignIns() {
+  return useQuery({
+    queryKey: queryKeys.signIns,
+    queryFn: () => apiGet('/sign-ins', z.object({ data: z.array(signInSchema) })).then((body) => body.data),
+    enabled: !remoteOrigin(),
+  });
+}
+
+export function useEndSignIn() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiSend('DELETE', `/sign-ins/${encodeURIComponent(id)}`, undefined, z.unknown()),
+    onSettled: () => void client.invalidateQueries({ queryKey: queryKeys.signIns }),
+  });
+}
+
+/** Sign out all other devices: every Paired device and every Sign-in but this browser's. */
+export function useSignOutOthers() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => apiSend('POST', '/sign-outs', undefined, z.object({ data: signOutsSchema })).then((b) => b.data),
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: queryKeys.signIns });
+      void client.invalidateQueries({ queryKey: queryKeys.pairedDevices });
+      void client.invalidateQueries({ queryKey: queryKeys.remoteAccess });
+    },
+  });
+}
+
+export function useScriptTokens() {
+  return useQuery({
+    queryKey: queryKeys.scriptTokens,
+    queryFn: () => apiGet('/script-tokens', z.object({ data: z.array(scriptTokenSchema) })).then((body) => body.data),
+    enabled: !remoteOrigin(),
+  });
+}
+
+/** Issues a Script token; the token itself shows once. */
+export function useIssueScriptToken() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateScriptToken) =>
+      apiSend('POST', '/script-tokens', input, z.object({ data: scriptTokenMadeSchema })).then((body) => body.data),
+    onSettled: () => void client.invalidateQueries({ queryKey: queryKeys.scriptTokens }),
+  });
+}
+
+export function useRevokeScriptToken() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiSend('DELETE', `/script-tokens/${encodeURIComponent(id)}`, undefined, z.unknown()),
+    onSettled: () => void client.invalidateQueries({ queryKey: queryKeys.scriptTokens }),
+  });
+}
+
+/** The Desktop app on the console's machine as it last reported, or null when none reported lately. */
+export function useDesktopApp() {
+  return useQuery({
+    queryKey: queryKeys.desktopApp,
+    queryFn: () => apiGet('/desktop-app', z.object({ data: desktopAppSchema.nullable() })).then((body) => body.data),
+    enabled: sessionToken() !== null,
+  });
+}
+
+/** Asks the Desktop app on the console's machine to check, download or restart to update; it acts within 5 s. */
+export function useAskDesktopApp() {
+  return useMutation({
+    mutationFn: (action: DesktopAppAction) => apiSend('POST', '/desktop-app/requests', { action }, z.unknown()),
   });
 }
 

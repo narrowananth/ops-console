@@ -245,6 +245,10 @@ export const queryKeys = {
   backgroundActivity: ['background-activity'] as const,
   storageCleanup: ['storage-cleanup'] as const,
   pairedDevices: ['paired-devices'] as const,
+  pairingCodes: ['pairing-codes'] as const,
+  signIns: ['sign-ins'] as const,
+  scriptTokens: ['script-tokens'] as const,
+  desktopApp: ['desktop-app'] as const,
 };
 
 /** `poll`: asks every second and a half, while the console restarts on a new version. */

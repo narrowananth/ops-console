@@ -13,7 +13,7 @@ import qrcode from 'qrcode-generator';
 import { type ReactNode, useCallback, useEffect, useId, useState } from 'react';
 import { Section } from '../app/page';
 import { Button, Spinner } from '../components/ui/button';
-import { Checkbox } from '../components/ui/checkbox';
+import { Dropdown } from '../components/ui/dropdown';
 import { Empty } from '../components/ui/empty';
 import { Segmented } from '../components/ui/segmented';
 import { Toggle } from '../components/ui/toggle';
@@ -31,11 +31,16 @@ import {
 } from '../lib/remote-queries';
 import { remoteOrigin } from '../lib/session';
 import { PendingDeviceRow } from '../remote/device-approval';
+import {
+  INPUT,
+  ScopePicker,
+  ScriptTokensSection,
+  SignInsSection,
+  SignOutOthers,
+  SMALL,
+  UnusedCodes,
+} from './remote-access-sign-ins';
 import { TailscaleSetup } from './tailscale-setup';
-
-const SMALL = 'px-3 py-1.25 text-xs';
-const INPUT =
-  'rounded-md border border-divider bg-card px-2.5 py-1.5 font-mono text-xs text-text outline-none focus:border-accent-400';
 
 const MODES: { value: RemoteAccessMode; label: string; title: string }[] = [
   { value: RemoteAccessMode.Off, label: 'Off', title: 'Only this machine reaches the console' },
@@ -49,26 +54,6 @@ const MODE_LINES: Record<RemoteAccessMode, string> = {
     'Anyone on this network can reach the Remote port. Pairing codes and device tokens cross the network unencrypted; Tailscale is safer.',
   [RemoteAccessMode.Tailscale]: 'Only devices on your tailnet reach it, over HTTPS with a certificate from Tailscale.',
 };
-
-const SCOPES: { scope: Scope; label: string; line: string }[] = [
-  { scope: Scope.Read, label: 'Read', line: 'Everything the console shows, with stored secrets masked. Always on.' },
-  {
-    scope: Scope.Sessions,
-    label: 'Sessions',
-    line: 'Start, message and stop Sessions, answer Approvals, git and PRs.',
-  },
-  {
-    scope: Scope.Connections,
-    label: 'Connections',
-    line: 'Add, edit, check, sign in and delete Connections and servers.',
-  },
-  {
-    scope: Scope.Terminal,
-    label: 'Terminal',
-    line: 'The Terminals dock, Session processes, the Browser panel and Inspector.',
-  },
-  { scope: Scope.Settings, label: 'Settings', line: 'Settings, agent accounts, updates and Privacy deletes.' },
-];
 
 const STATE_LABEL: Record<PairedDeviceState, string> = {
   [PairedDeviceState.Pending]: 'Waiting for approval',
@@ -89,8 +74,10 @@ export function RemoteAccessPane() {
   return (
     <div>
       <ModeSection access={access} />
-      {access.mode !== RemoteAccessMode.Off && <PairSection machine={access.machine} />}
+      {access.mode !== RemoteAccessMode.Off && <PairSection access={access} />}
       <DevicesSection />
+      <SignInsSection />
+      <ScriptTokensSection />
     </div>
   );
 }
@@ -291,16 +278,16 @@ function Countdown({ until }: { until: string }) {
   );
 }
 
-/** Pair a device: pick Scopes, then the QR, the link and the typed code. */
-function PairSection({ machine }: { machine: string }) {
+/** Pair a device: pick Scopes and the Pairing address, then the QR, the link and the typed code; then unused codes. */
+function PairSection({ access }: { access: RemoteAccess }) {
+  const machine = access.machine;
   const make = useMakePairingCode();
+  const setAddress = useSetRequireApproval();
   const [open, setOpen] = useState(false);
   const [scopes, setScopes] = useState<Scope[]>([]);
   const [label, setLabel] = useState('');
   const [made, setMade] = useState<PairingCode | null>(null);
   const labelId = useId();
-  const toggle = (scope: Scope) =>
-    setScopes((now) => (now.includes(scope) ? now.filter((one) => one !== scope) : [...now, scope]));
   const reset = () => {
     setOpen(false);
     setMade(null);
@@ -322,28 +309,34 @@ function PairSection({ machine }: { machine: string }) {
     >
       {open && made === null && (
         <div className="flex flex-col gap-3 px-5 py-4">
-          <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
-            <legend className="mb-1 p-0 text-xs font-semibold">Scopes</legend>
-            {SCOPES.map((one) => (
-              <label key={one.scope} className="flex items-start gap-2 text-[13px]">
-                <Checkbox
-                  checked={one.scope === Scope.Read || scopes.includes(one.scope)}
-                  disabled={one.scope === Scope.Read}
-                  onChange={() => toggle(one.scope)}
-                  className="mt-0.5"
-                />
-                <span>
-                  <span className="font-semibold">{one.label}</span>{' '}
-                  <span className="text-xs text-neutral-700">{one.line}</span>
-                  {one.scope === Scope.Sessions && scopes.includes(Scope.Sessions) && (
-                    <span className="block text-xs text-accent-700">
-                      The agent can run commands on {machine} for this device.
-                    </span>
-                  )}
+          <ScopePicker
+            scopes={scopes}
+            onChange={setScopes}
+            note={(scope) =>
+              scope === Scope.Sessions && (
+                <span className="block text-xs text-accent-700">
+                  The agent can run commands on {machine} for this device.
                 </span>
-              </label>
-            ))}
-          </fieldset>
+              )
+            }
+          />
+          {access.addresses.length > 0 && (
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="min-w-0 flex-1 text-xs">
+                <div className="font-semibold">Pairing address</div>
+                <div className="text-neutral-700">The address the link and QR code use. Kept for the next code.</div>
+              </div>
+              {setAddress.isPending && <Spinner />}
+              <Dropdown
+                label="Pairing address"
+                compact
+                listClassName="w-80"
+                value={access.pairing_address ?? access.addresses[0] ?? ''}
+                options={access.addresses.map((address) => ({ value: address, label: address }))}
+                onChange={(address) => setAddress.mutate({ pairing_address: address })}
+              />
+            </div>
+          )}
           <label htmlFor={labelId} className="flex flex-col gap-1 text-xs font-semibold">
             Name (optional; the device names itself otherwise)
             <input
@@ -409,6 +402,7 @@ function PairSection({ machine }: { machine: string }) {
           </div>
         </div>
       )}
+      <UnusedCodes />
     </Section>
   );
 }
@@ -446,6 +440,7 @@ function DevicesSection() {
             ))}
           </ul>
         )}
+        <SignOutOthers />
       </Section>
     </>
   );
