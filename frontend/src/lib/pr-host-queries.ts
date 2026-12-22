@@ -12,6 +12,7 @@ import {
   prArtifactSchema,
   prCheckSchema,
   prCommentSchema,
+  prCommitDiffSchema,
   prOptionsSchema,
   pullRequestDetailSchema,
   pullRequestViewSchema,
@@ -364,5 +365,18 @@ export function useSetRepoHostAccount() {
       void client.invalidateQueries({ queryKey: prHostKeys.accounts });
       void client.invalidateQueries({ queryKey: queryKeys.pulls });
     },
+  });
+}
+
+/** What one commit of the pull request changed; read when the operator opens it. */
+export function useCommitDiff(repoId: string, number: number, sha: string, enabled: boolean) {
+  return useQuery({
+    enabled,
+    queryKey: ['pull-requests', 'commit-diff', repoId, number, sha] as const,
+    queryFn: () =>
+      apiGet(`${pullPath(repoId, number)}/commits/${sha}/diff`, z.object({ data: prCommitDiffSchema })).then(
+        (body) => body.data,
+      ),
+    staleTime: Number.POSITIVE_INFINITY,
   });
 }

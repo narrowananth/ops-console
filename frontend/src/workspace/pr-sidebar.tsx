@@ -9,7 +9,16 @@ import {
 import { type ReactNode, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Button, Spinner } from '../components/ui/button';
-import { useApproveRuns, usePrArtifacts, usePrChecks, useStartPrFix } from '../lib/pr-host-queries';
+import { Dropdown } from '../components/ui/dropdown';
+import {
+  useApproveRuns,
+  usePrArtifacts,
+  usePrChecks,
+  usePrOptions,
+  useSetLabels,
+  useSetReviewers,
+  useStartPrFix,
+} from '../lib/pr-host-queries';
 import { pullRequestPath, sessionPath } from './links';
 import { Avatar, checksItem, type Tone, ToneMark } from './pr-meta';
 
@@ -269,8 +278,127 @@ export function PeopleCard({ pr, flash }: { pr: PullRequestDetail; flash: boolea
             <span className="ml-auto rounded-full bg-ok/15 px-2 py-px text-xs font-semibold text-ok">approved</span>
           </li>
         ))}
+        {pr.reviewers.map((name) => (
+          <li key={name} className="flex items-center gap-2">
+            <Avatar name={name} size="sm" />
+            <span className="min-w-0 truncate">{name}</span>
+            <span className="ml-auto text-xs text-neutral-700">asked</span>
+          </li>
+        ))}
         {approvals === 0 && <li className="text-xs text-neutral-700">Merge unlocks once a reviewer approves.</li>}
       </ul>
+      {pr.capabilities.includes(PrCapability.Reviewers) && pr.state === PrState.Open && <ReviewersEditor pr={pr} />}
+    </SideCard>
+  );
+}
+
+/**
+ * Names on a pull request the operator adds and removes, reviewers or labels: each with its remove button, then a
+ * searchable list of what the Repo offers, read when it opens. A name the host does not list can be typed in.
+ */
+function NamesEditor({
+  what,
+  names,
+  offered,
+  onOpen,
+  pending,
+  error,
+  onChange,
+}: {
+  what: string;
+  names: string[];
+  offered: string[];
+  onOpen: () => void;
+  pending: boolean;
+  error: Error | null;
+  onChange: (names: string[]) => void;
+}) {
+  const options = offered.filter((one) => !names.includes(one)).map((one) => ({ value: one, label: one }));
+  return (
+    <div className="mt-2 flex flex-col gap-1.5" onPointerDownCapture={onOpen} onFocusCapture={onOpen}>
+      {names.length > 0 && (
+        <ul aria-label={`${what}s`} className="m-0 flex list-none flex-wrap gap-1 p-0">
+          {names.map((name) => (
+            <li key={name} className="flex items-center gap-1 rounded-full bg-neutral-200 py-px pr-1 pl-2 text-xs">
+              {name}
+              <button
+                type="button"
+                aria-label={`Remove ${what.toLowerCase()} ${name}`}
+                disabled={pending}
+                onClick={() => onChange(names.filter((one) => one !== name))}
+                className="cursor-pointer rounded-full border-0 bg-transparent px-1 text-neutral-700 hover:bg-neutral-300"
+              >
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <Dropdown
+        label={`Add ${what.toLowerCase()}`}
+        compact
+        searchable
+        disabled={pending}
+        value=""
+        placeholder={`Add ${what.toLowerCase()}`}
+        options={options}
+        onChange={(name) => onChange([...names, name])}
+        create={{ label: (name) => `Add “${name}”`, onCreate: (name) => onChange([...names, name]) }}
+      />
+      {error && (
+        <p role="alert" className="m-0 text-xs text-warn">
+          {error.message}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function ReviewersEditor({ pr }: { pr: PullRequestDetail }) {
+  const [asked, setAsked] = useState(false);
+  const options = usePrOptions(pr.repo_id, asked);
+  const set = useSetReviewers(pr.repo_id, pr.number);
+  return (
+    <NamesEditor
+      what="Reviewer"
+      names={pr.reviewers}
+      offered={(options.data?.people ?? []).filter((one) => one !== pr.author)}
+      onOpen={() => setAsked(true)}
+      pending={set.isPending}
+      error={set.error}
+      onChange={(names) => set.mutate(names)}
+    />
+  );
+}
+
+/** The pull request's labels, added and removed where the host allows it. */
+export function LabelsCard({ pr }: { pr: PullRequestDetail }) {
+  const editable = pr.capabilities.includes(PrCapability.Labels);
+  const [asked, setAsked] = useState(false);
+  const options = usePrOptions(pr.repo_id, asked);
+  const set = useSetLabels(pr.repo_id, pr.number);
+  if (!editable && pr.labels.length === 0) return null;
+  return (
+    <SideCard id="pr-labels" label="Labels" title={pr.labels.length === 0 ? 'No labels' : 'Labels'}>
+      {editable ? (
+        <NamesEditor
+          what="Label"
+          names={pr.labels}
+          offered={(options.data?.labels ?? []).map((one) => one.name)}
+          onOpen={() => setAsked(true)}
+          pending={set.isPending}
+          error={set.error}
+          onChange={(names) => set.mutate(names)}
+        />
+      ) : (
+        <ul aria-label="Labels" className="m-0 flex list-none flex-wrap gap-1 p-0">
+          {pr.labels.map((name) => (
+            <li key={name} className="rounded-full bg-neutral-200 px-2 py-px text-xs">
+              {name}
+            </li>
+          ))}
+        </ul>
+      )}
     </SideCard>
   );
 }

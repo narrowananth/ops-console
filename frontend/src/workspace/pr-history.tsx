@@ -2,7 +2,8 @@ import { PrFixKind, PrMergeState, type PullRequestDetail } from '@ops-console/sh
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button, Spinner } from '../components/ui/button';
-import { useStartPrFix } from '../lib/pr-host-queries';
+import { DiffLines, DiffStat } from '../components/ui/diff';
+import { useCommitDiff, useStartPrFix } from '../lib/pr-host-queries';
 import { ago } from '../monitor/scan-scope';
 import { sessionPath } from './links';
 import { Avatar } from './pr-meta';
@@ -11,10 +12,14 @@ import { Avatar } from './pr-meta';
 const fromBase = (message: string, base: string) =>
   /^merged? (remote-tracking )?(branch )?/i.test(message) && message.includes(base);
 
-/** The branch's commits, newest first, on a timeline: a hash copies, its arrow opens it on the host. */
+/**
+ * The branch's commits, newest first, on a timeline: Changes opens what one commit changed under it, a hash copies, its
+ * arrow opens it on the host.
+ */
 export function PrCommits({ pr }: { pr: PullRequestDetail }) {
   const newest = [...pr.commits].reverse();
   const [copied, setCopied] = useState<string | null>(null);
+  const [opened, setOpened] = useState<string | null>(null);
   useEffect(() => {
     if (copied === null) return;
     const timer = setTimeout(() => setCopied(null), 1400);
@@ -38,7 +43,7 @@ export function PrCommits({ pr }: { pr: PullRequestDetail }) {
           return (
             <li
               key={commit.sha}
-              className={`relative flex items-center gap-3 rounded-xl border border-line bg-card px-3.5 py-2.5 shadow-sm before:absolute before:top-1/2 before:-left-5.25 before:size-2.5 before:-translate-y-1/2 before:rounded-full before:border-2 before:bg-card hover:shadow-md motion-safe:transition-[box-shadow,transform] motion-safe:hover:translate-x-0.5 ${
+              className={`relative flex flex-wrap items-center gap-3 rounded-xl border border-line bg-card px-3.5 py-2.5 shadow-sm before:absolute before:top-1/2 before:-left-5.25 before:size-2.5 before:-translate-y-1/2 before:rounded-full before:border-2 before:bg-card hover:shadow-md motion-safe:transition-[box-shadow,transform] motion-safe:hover:translate-x-0.5 ${
                 merge ? 'opacity-70 before:border-dashed before:border-neutral-500' : 'before:border-neutral-600'
               }`}
             >
@@ -53,6 +58,16 @@ export function PrCommits({ pr }: { pr: PullRequestDetail }) {
                   {merge && ` · merge from ${pr.base_branch}`}
                 </span>
               </span>
+              <button
+                type="button"
+                aria-expanded={opened === commit.sha}
+                aria-label={`Changes in ${commit.sha.slice(0, 7)}`}
+                title="What this commit alone changed"
+                onClick={() => setOpened(opened === commit.sha ? null : commit.sha)}
+                className="flex-none cursor-pointer rounded-md border border-divider bg-card px-2 py-0.5 text-xs text-text hover:bg-neutral-200"
+              >
+                Changes
+              </button>
               <button
                 type="button"
                 title={`Copy ${commit.sha}`}
@@ -73,6 +88,7 @@ export function PrCommits({ pr }: { pr: PullRequestDetail }) {
                   ↗
                 </a>
               )}
+              {opened === commit.sha && <CommitChanges pr={pr} sha={commit.sha} />}
             </li>
           );
         })}
@@ -80,6 +96,31 @@ export function PrCommits({ pr }: { pr: PullRequestDetail }) {
       <output aria-live="polite" className="sr-only">
         {copied ? `Copied ${copied.slice(0, 7)}` : ''}
       </output>
+    </section>
+  );
+}
+
+/** One commit's files and their diffs, under its row on the timeline. */
+function CommitChanges({ pr, sha }: { pr: PullRequestDetail; sha: string }) {
+  const diff = useCommitDiff(pr.repo_id, pr.number, sha, true);
+  return (
+    <section aria-label={`Changes in ${sha.slice(0, 7)}`} className="flex w-full flex-col gap-2">
+      {diff.isPending && <p className="m-0 text-xs text-neutral-700">Reading the commit…</p>}
+      {diff.isError && (
+        <p role="alert" className="m-0 text-xs text-warn">
+          Could not read the commit: {diff.error.message}
+        </p>
+      )}
+      {diff.data?.files.length === 0 && <p className="m-0 text-xs text-neutral-700">This commit changed no files.</p>}
+      {diff.data?.files.map((file) => (
+        <div key={file.name} className="overflow-hidden rounded-lg border border-line">
+          <div className="flex items-center gap-2 border-b border-line bg-neutral-100 px-3 py-1.5 font-mono text-xs">
+            <span className="min-w-0 flex-1 truncate">{file.name}</span>
+            <DiffStat additions={file.additions} deletions={file.deletions} />
+          </div>
+          <DiffLines lines={file.lines} path={file.name} />
+        </div>
+      ))}
     </section>
   );
 }

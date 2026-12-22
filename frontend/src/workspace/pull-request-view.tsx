@@ -36,7 +36,7 @@ import { METHOD_LABEL, MergeDialog, writeError } from './pr-merge';
 import { Avatar, PrMeta, ToneMark } from './pr-meta';
 import { ReadinessStrip, type ReadinessTarget } from './pr-readiness';
 import { PrSessions } from './pr-sessions';
-import { ChecksCard, PeopleCard, SideCard, StackCard } from './pr-sidebar';
+import { ChecksCard, LabelsCard, PeopleCard, SideCard, StackCard } from './pr-sidebar';
 import { CommitsIcon, FilesIcon, OverviewIcon, PrTabs } from './pr-tabs';
 import { type ThreadActions, ThreadActionsContext } from './pr-thread';
 
@@ -285,6 +285,7 @@ function Loaded(props: {
         <StackCard pr={pr} />
         <ChecksCard pr={pr} flash={flash === 'checks'} />
         <PeopleCard pr={pr} flash={flash === 'people'} />
+        <LabelsCard pr={pr} />
         <SideCard id="pr-sessions" label="Sessions" title="Sessions">
           <PrSessions pr={pr} />
         </SideCard>
