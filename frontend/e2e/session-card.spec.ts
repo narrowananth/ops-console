@@ -79,8 +79,9 @@ const pull = (checks: string) => ({
 });
 
 async function open(page: Page, uncommitted: number, extra: Record<string, unknown> = {}) {
-  await route(page, [session({ state: 'idle', ...extra })]);
-  await page.route(/\/api\/sessions\/s1\/diff$/, (route) =>
+  const { status, ...change } = extra as { status?: Record<string, unknown> };
+  await route(page, [session({ state: 'idle', ...change })]);
+  await page.route(/\/api\/sessions\/s1\/diff(\?.*)?$/, (route) =>
     route.fulfill({
       json: {
         data: {
@@ -89,9 +90,20 @@ async function open(page: Page, uncommitted: number, extra: Record<string, unkno
           files: [
             {
               name: 'a.ts',
+              old_name: null,
               status: 'modified',
               additions: 3,
               deletions: 1,
+              binary: false,
+              truncated: false,
+              lines: [],
+            },
+            {
+              name: 'b.ts',
+              old_name: null,
+              status: 'added',
+              additions: 1,
+              deletions: 0,
               binary: false,
               truncated: false,
               lines: [],
@@ -112,6 +124,7 @@ async function open(page: Page, uncommitted: number, extra: Record<string, unkno
           pull_request: extra.pull_request ?? null,
           base_branch: 'main',
           uncommitted_files: uncommitted,
+          ...status,
         },
       },
     });
@@ -138,49 +151,68 @@ test('the card opens the folder in VS Code and the file manager', async ({ page 
   await expect.poll(() => targets).toEqual([{ target: 'editor' }, { target: 'folder' }]);
 });
 
-test('Commit asks for a message, may leave it blank, and may commit on a new branch', async ({ page }) => {
-  const sent: unknown[] = [];
-  await page.route(/\/api\/sessions\/s1\/commit$/, (route) => {
-    sent.push(route.request().postDataJSON());
+/** The Git actions the card sent, without the id each gets. */
+async function gitActions(page: Page): Promise<Record<string, unknown>[]> {
+  const sent: Record<string, unknown>[] = [];
+  await page.route(/\/api\/sessions\/s1\/git-actions$/, (route) => {
+    const { action_id: _id, ...body } = route.request().postDataJSON();
+    sent.push(body);
     return route.fulfill({
-      status: 201,
-      json: { data: { sha: 'abc', branch: 'perf/audit', message: 'Update a.ts', files: 2 } },
+      json: {
+        data: {
+          action: body.action,
+          branch: 'perf/audit',
+          commit: null,
+          pushed: false,
+          pull_request: null,
+          pulled: null,
+        },
+      },
     });
   });
+  return sent;
+}
+
+test('Commit lists the files ticked, may leave the message blank, and commits only the ticked ones on a new branch', async ({
+  page,
+}) => {
+  const sent = await gitActions(page);
   await open(page, 2);
   const card = page.getByRole('complementary', { name: 'Session' });
-  // Files are uncommitted, so the row itself is Commit.
-  await card.getByRole('button', { name: 'Commit, push & PR' }).click();
+  // Files are uncommitted and origin is on no Git host the console pushes to, so the row itself is Commit.
+  await card.getByRole('button', { name: 'Commit', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Commit changes' });
-  await expect(dialog).toContainText('2 files not committed yet');
+  await expect(dialog).toContainText('2 of 2 files');
   await dialog.getByRole('button', { name: 'Commit', exact: true }).click();
   await expect(dialog).toHaveCount(0);
 
-  await card.getByRole('button', { name: 'Commit, push and PR options' }).click();
-  await card.getByRole('menuitem', { name: /^Commit/ }).click();
+  await card.getByRole('button', { name: 'Git actions for orders-api' }).click();
+  await card.getByRole('menuitem', { name: 'Commit', exact: true }).click();
+  await dialog.getByRole('checkbox').nth(2).uncheck();
+  await expect(dialog).toContainText('1 of 2 files');
   await page.getByRole('textbox', { name: /Commit message/ }).fill('Add a');
   await page.getByRole('button', { name: 'Commit on new branch' }).click();
   await expect
     .poll(() => sent)
     .toEqual([
-      { message: '', new_branch: false },
-      { message: 'Add a', new_branch: true },
+      { action: 'commit', message: '', new_branch: false },
+      { action: 'commit', message: 'Add a', new_branch: true, file_paths: ['a.ts'] },
     ]);
 });
 
 test('Push sends the branch, and Commit is off when nothing is uncommitted', async ({ page }) => {
-  let pushed = 0;
-  await page.route(/\/api\/sessions\/s1\/push$/, (route) => {
-    pushed += 1;
-    return route.fulfill({ json: { data: { branch: 'perf/audit' } } });
+  const sent = await gitActions(page);
+  await open(page, 0, {
+    pull_request: { number: 106, url: 'https://github.com/example/orders-api/pull/106' },
+    status: { host_supported: true, has_upstream: true, ahead: 1, branch: 'perf/audit' },
   });
-  await open(page, 0, { pull_request: { number: 106, url: 'https://github.com/example/orders-api/pull/106' } });
   const card = page.getByRole('complementary', { name: 'Session' });
-  await card.getByRole('button', { name: 'Commit, push and PR options' }).click();
-  await expect(card.getByRole('menuitem', { name: /^Commit/ })).toBeDisabled();
+  await expect(card.getByText('↑1 ahead,')).toBeVisible();
+  await card.getByRole('button', { name: 'Git actions for orders-api' }).click();
+  await expect(card.getByRole('menuitem', { name: 'Commit', exact: true })).toBeDisabled();
   await expect(card.getByRole('menuitem', { name: 'Create PR' })).toBeDisabled();
-  await card.getByRole('menuitem', { name: 'Push' }).click();
-  await expect.poll(() => pushed).toBe(1);
+  await card.getByRole('menuitem', { name: 'Push', exact: true }).click();
+  await expect.poll(() => sent).toEqual([{ action: 'push', new_branch: false, expected_branch: 'perf/audit' }]);
 });
 
 test('the card shows the pull request title with its CI state', async ({ page }) => {

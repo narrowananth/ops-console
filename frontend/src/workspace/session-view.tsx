@@ -29,6 +29,7 @@ import { ResizeHandle, usePanelWidth } from '../components/ui/resize-handle';
 import { useCommand, useKeybindingContext, useShortcutLabel } from '../keybindings/commands';
 import { useShowsRepo } from '../lib/background-lease';
 import { copyLabel, useCopy } from '../lib/clipboard';
+import { useCheckoutStatus } from '../lib/git-queries';
 import {
   useAlert,
   useBrowserTabCount,
@@ -41,7 +42,6 @@ import {
   useOpenFolder,
   useOutputFiles,
   useProcesses,
-  usePushSession,
   useRepoPullRequests,
   useRepoSessions,
   useRepos,
@@ -49,7 +49,6 @@ import {
   useRewindMessage,
   useRunningProcessCount,
   useSessionDiff,
-  useSessionPullRequest,
   useStartProcess,
   useStartSideChat,
   useStopSession,
@@ -62,13 +61,13 @@ import { Followed, lastJob } from '../triggers/job-steps';
 import { ActionCommands } from './action-commands';
 import { BranchSwitcher } from './branch-switcher';
 import { addCite } from './cites';
-import { CommitDialog } from './commit-dialog';
 import type { ComposerCommand } from './composer-menus';
 import { ConversationMap, ScrollToEnd, useFollowLatest } from './conversation';
 import { DeleteSessionDialog } from './delete-session-dialog';
 import { PROACTIVE_FILES, PROACTIVE_LINES, proactiveDiffs } from './diff-settings';
 import { closeEdit, EditPrompt, openEdit, useEditOpen } from './edit-prompt';
 import { FindBar } from './find-bar';
+import { GitActionsRow, GitCounts, WorkspaceSwitch } from './git-actions';
 import { alertPath, pullRequestPath, sessionPath } from './links';
 import { OpenPullRequestForm } from './open-pull-request';
 import { fileRestore, RewindDialog } from './rewind-dialog';
@@ -261,13 +260,10 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   const working = sessionState === SessionState.Working || sessionState === SessionState.WaitingApproval;
   // Read again as the agent works, so the Diff button shows once it has edited a file.
   const diff = useSessionDiff(id, hasDiff);
-  const openable = useSessionPullRequest(id, hasDiff);
+  const openable = useCheckoutStatus(id, null, hasDiff);
   // The form that opens the pull request, while the operator has it open.
   const [formOpen, setFormOpen] = useState(false);
-  // The commit dialog, while the operator has it open.
-  const [commitOpen, setCommitOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const push = usePushSession(id);
   const openFolder = useOpenFolder(id);
   // The branch in the Session's own worktree. While the agent works it may make one for its fix; after the run the
   // Session follows it.
@@ -834,19 +830,10 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
             }}
           />
         )}
-        {commitOpen && (
-          <CommitDialog
-            sessionId={id}
-            branch={branch ?? ''}
-            files={openable.data?.uncommitted_files ?? 0}
-            additions={diff.data?.additions ?? null}
-            deletions={diff.data?.deletions ?? null}
-            onClose={() => setCommitOpen(false)}
-          />
-        )}
         {formOpen && openable.data?.can_open && openable.data.base_branch !== null && (
           <OpenPullRequestForm
             sessionId={id}
+            repoName={repo?.name ?? 'the Repo'}
             baseBranch={openable.data.base_branch}
             uncommittedFiles={openable.data.uncommitted_files}
             onClose={() => setFormOpen(false)}
@@ -1001,21 +988,31 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                       session={session}
                       branch={branch}
                       pullRequests={pullRows}
-                      publish={
-                        hasDiff && branch
+                      git={
+                        hasDiff && branch && repo
                           ? {
-                              uncommitted: openable.data?.uncommitted_files ?? 0,
-                              blocked: busy
-                                ? 'Wait for the agent to finish'
-                                : branch === repo?.default_branch
-                                  ? `${branch} is the default branch: change it from your own folder`
-                                  : null,
-                              canOpenPullRequest: Boolean(openable.data?.can_open && !externalPull) && !busy,
-                              onCommit: () => setCommitOpen(true),
-                              onPush: () => push.mutate(),
-                              onOpenPullRequest: () => setFormOpen(true),
-                              pushing: push.isPending,
-                              error: push.isError ? push.error.message : null,
+                              blocked: busy ? 'Wait for the agent to finish' : null,
+                              counts: openable.data ? <GitCounts status={openable.data} /> : null,
+                              row: openable.data ? (
+                                <GitActionsRow
+                                  sessionId={id}
+                                  repoId={null}
+                                  repoName={repo.name}
+                                  status={{
+                                    ...openable.data,
+                                    can_open: openable.data.can_open && !externalPull,
+                                  }}
+                                  blocked={busy ? 'Wait for the agent to finish' : null}
+                                  onCreatePrForm={() => setFormOpen(true)}
+                                />
+                              ) : null,
+                              workspace:
+                                session.pr_number === null ? (
+                                  <WorkspaceSwitch
+                                    session={session}
+                                    blocked={busy ? 'Wait for the agent to finish' : null}
+                                  />
+                                ) : null,
                             }
                           : null
                       }

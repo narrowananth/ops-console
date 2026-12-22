@@ -49,9 +49,10 @@ export function useCheckoutStatus(sessionId: string, repoId: string | null, enab
   return useQuery({
     queryKey: gitKeys.status(sessionId, repoId),
     queryFn: () =>
-      apiGet(`/sessions/${sessionId}/pull-request${repoQuery(repoId)}`, z.object({ data: sessionPullRequestSchema })).then(
-        (body) => body.data,
-      ),
+      apiGet(
+        `/sessions/${sessionId}/pull-request${repoQuery(repoId)}`,
+        z.object({ data: sessionPullRequestSchema }),
+      ).then((body) => body.data),
     enabled,
   });
 }
@@ -181,7 +182,9 @@ export function useDefaultWorkspaceMode() {
     queryFn: () =>
       apiGet(
         '/settings',
-        z.object({ data: z.object({ [DEFAULT_WORKSPACE_MODE_SETTING]: defaultWorkspaceModeSchema.optional() }).loose() }),
+        z.object({
+          data: z.object({ [DEFAULT_WORKSPACE_MODE_SETTING]: defaultWorkspaceModeSchema.optional() }).loose(),
+        }),
       ).then((body) => body.data[DEFAULT_WORKSPACE_MODE_SETTING] ?? null),
     enabled: sessionToken() !== null,
   });

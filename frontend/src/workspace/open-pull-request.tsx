@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { Button, Spinner } from '../components/ui/button';
 import { ApiError } from '../lib/api';
 import { useDraftPullRequest, useOpenPullRequest } from '../lib/queries';
+import { PushHookDialog } from './git-actions';
 
 const FIELD =
   'w-full rounded-md border border-line bg-card px-2.5 py-1.5 text-sm text-text read-only:bg-neutral-200 focus-visible:outline-2 focus-visible:outline-accent';
@@ -14,11 +15,13 @@ const FIELD =
  */
 export function OpenPullRequestForm({
   sessionId,
+  repoName,
   baseBranch,
   uncommittedFiles,
   onClose,
 }: {
   sessionId: string;
+  repoName: string;
   baseBranch: string;
   uncommittedFiles: number;
   onClose: () => void;
@@ -28,6 +31,8 @@ export function OpenPullRequestForm({
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [base, setBase] = useState(baseBranch);
+  // The push runs the Repo's pre-push hook, which the operator approves first.
+  const [hookOpen, setHookOpen] = useState(false);
   const asked = useRef(false);
   const { mutate: ask } = draft;
   // One draft turn per opening of the form.
@@ -125,6 +130,15 @@ export function OpenPullRequestForm({
                 Connect it in Integrations
               </Link>
             )}
+            {error instanceof ApiError && error.code === ErrorCode.PushHooksUnapproved && (
+              <button
+                type="button"
+                className="cursor-pointer border-0 bg-transparent p-0 text-xs text-accent-700 underline"
+                onClick={() => setHookOpen(true)}
+              >
+                Review the hook
+              </button>
+            )}
           </p>
         )}
         <div className="flex items-center justify-end gap-2 border-t border-line pt-3">
@@ -153,6 +167,19 @@ export function OpenPullRequestForm({
           </Button>
         </div>
       </form>
+      {hookOpen && (
+        <PushHookDialog
+          sessionId={sessionId}
+          repoId={null}
+          repoName={repoName}
+          action="Open pull request"
+          onApproved={() => {
+            setHookOpen(false);
+            confirm();
+          }}
+          onClose={() => setHookOpen(false)}
+        />
+      )}
     </dialog>
   );
 }

@@ -46,14 +46,16 @@ async function route(page: Page, status: Status) {
   await page.route('**/api/sessions/s1/pull-request', (route) => {
     if (route.request().method() !== 'GET') return route.fallback();
     return route.fulfill({
-      json: { data: { pull_request: null, base_branch: 'main', uncommitted_files: 0, ...status } },
+      json: {
+        data: { pull_request: null, base_branch: 'main', uncommitted_files: 0, host_supported: true, ...status },
+      },
     });
   });
 }
 
 /** Create PR, from the Session card's Commit, push & PR menu. */
 const createPr = async (page: Page) => {
-  await page.getByRole('button', { name: 'Commit, push and PR options' }).click();
+  await page.getByRole('button', { name: 'Git actions for checkout-api' }).click();
   await page.getByRole('menuitem', { name: 'Create PR' }).click();
 };
 
@@ -158,4 +160,54 @@ test('a long description keeps every character, with no error', async ({ page })
   await description.fill('x'.repeat(5000));
   await expect(description).toHaveValue('x'.repeat(5000));
   await expect(form.getByRole('alert')).toHaveCount(0);
+});
+
+test('a pre-push hook not yet approved is shown from the form, and approving it opens the pull request', async ({
+  page,
+}) => {
+  await route(page, { can_open: true });
+  await page.route('**/api/sessions/s1/pull-request-draft', (route) =>
+    route.fulfill({ json: { data: { title: 'Guard empty carts', description: 'Body' } } }),
+  );
+  let tries = 0;
+  await page.route('**/api/sessions/s1/pull-request', (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    tries += 1;
+    if (tries === 1) {
+      return route.fulfill({
+        status: 409,
+        json: { error: { code: 'push_hooks_unapproved', message: "checkout-api's pre-push hook runs on this push" } },
+      });
+    }
+    return route.fulfill({
+      status: 201,
+      json: { data: { number: 12, url: 'https://bitbucket.org/example/checkout-api/pull-requests/12' } },
+    });
+  });
+  const digest = 'a'.repeat(64);
+  await page.route('**/api/sessions/s1/push-hooks', (route) =>
+    route.fulfill({
+      json: {
+        data: { repo_id: 'r1', digest, approved: false, files: [{ path: '.husky/pre-push', text: 'pnpm test' }] },
+      },
+    }),
+  );
+  const approved: unknown[] = [];
+  await page.route('**/api/repos/r1/push-hook-approvals', (route) => {
+    approved.push(route.request().postDataJSON());
+    return route.fulfill({ status: 204, body: '' });
+  });
+  await open(page);
+
+  await createPr(page);
+  const form = page.getByRole('form', { name: 'Open pull request' });
+  await form.getByRole('button', { name: 'Open pull request' }).click();
+  await page.getByRole('button', { name: 'Review the hook' }).click();
+  const hook = page.getByRole('dialog', { name: "Approve checkout-api's pre-push hook" });
+  await expect(hook).toContainText('.husky/pre-push');
+  await expect(hook).toContainText('pnpm test');
+  await hook.getByRole('button', { name: 'Approve and open pull request' }).click();
+  await expect(form).toHaveCount(0);
+  expect(approved).toEqual([{ digest }]);
+  expect(tries).toBe(2);
 });

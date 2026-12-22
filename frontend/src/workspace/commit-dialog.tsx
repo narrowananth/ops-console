@@ -37,7 +37,7 @@ export function CommitDialog({
   const field = useRef<HTMLTextAreaElement>(null);
   const [message, setMessage] = useState('');
   const changes = useSessionDiff(sessionId, true, { source: DiffSource.Uncommitted, repo_id: repoId });
-  const files = changes.data?.source === DiffSource.Uncommitted ? changes.data.files : [];
+  const files = changes.data?.files ?? [];
   // Unticked files, by path: a file that appears later is ticked.
   const [left, setLeft] = useState<Set<string>>(new Set());
   const kept = files.filter((file) => !left.has(file.name));
