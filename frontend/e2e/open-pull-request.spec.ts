@@ -31,8 +31,10 @@ const SESSION = fakeSession({
 type Status = { can_open: boolean; uncommitted_files?: number };
 
 /** One Session on a branch with no pull request. The daemon's answers for opening one are scripted per test. */
-async function route(page: Page, status: Status) {
-  await page.route('**/api/repos', (route) => route.fulfill({ json: { data: [REPO], meta: { next_cursor: null } } }));
+async function route(page: Page, status: Status, repo: Record<string, unknown> = {}) {
+  await page.route('**/api/repos', (route) =>
+    route.fulfill({ json: { data: [{ ...REPO, ...repo }], meta: { next_cursor: null } } }),
+  );
   await page.route(/\/api\/sessions(\?.*)?$/, (route) => route.fulfill({ json: { data: [SESSION] } }));
   await page.route('**/api/sessions/s1/messages', (route) => route.fulfill({ json: { data: [] } }));
   await page.route(/\/api\/pull-requests\?/, (route) =>
@@ -94,6 +96,40 @@ test('the agent drafts the text, the operator edits it, and confirming has the c
   await expect(form).toHaveCount(0);
   expect(opened).toEqual([
     { title: 'Guard empty carts at checkout', description: 'Checkout threw on an empty cart.', base_branch: 'release' },
+  ]);
+});
+
+test('the pull request opens as a draft with the labels typed, each once', async ({ page }) => {
+  await route(page, { can_open: true });
+  const opened: unknown[] = [];
+  await page.route('**/api/sessions/s1/pull-request-draft', (route) =>
+    route.fulfill({ json: { data: { title: 'Guard the empty cart', description: 'Carts can be empty.' } } }),
+  );
+  await page.route('**/api/sessions/s1/pull-request', (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    opened.push(route.request().postDataJSON());
+    return route.fulfill({
+      status: 201,
+      json: { data: { number: 12, url: 'https://bitbucket.org/example/checkout-api/pull-requests/12' } },
+    });
+  });
+  await open(page);
+
+  await createPr(page);
+  const form = page.getByRole('form', { name: 'Open pull request' });
+  await expect(form.getByLabel('Title')).toHaveValue('Guard the empty cart');
+  await form.getByLabel('Labels').fill('bug, checkout ,bug,');
+  await form.getByText('Open as a draft').click();
+  await form.getByRole('button', { name: 'Open pull request' }).click();
+  await expect(form).toHaveCount(0);
+  expect(opened).toEqual([
+    {
+      title: 'Guard the empty cart',
+      description: 'Carts can be empty.',
+      base_branch: 'main',
+      draft: true,
+      labels: ['bug', 'checkout'],
+    },
   ]);
 });
 
@@ -210,4 +246,20 @@ test('a pre-push hook not yet approved is shown from the form, and approving it 
   await expect(form).toHaveCount(0);
   expect(approved).toEqual([{ digest }]);
   expect(tries).toBe(2);
+});
+
+test('on a GitLab Repo the button and form say merge request', async ({ page }) => {
+  await route(page, { can_open: true }, { host: 'gitlab' });
+  await page.route('**/api/sessions/s1/pull-request-draft', (route) =>
+    route.fulfill({ json: { data: { title: 'Guard empty carts', description: 'Body' } } }),
+  );
+  await open(page);
+
+  await expect(page.getByRole('button', { name: 'Commit, push & MR' })).toBeVisible();
+  await page.getByRole('button', { name: 'Git actions for checkout-api' }).click();
+  await page.getByRole('menuitem', { name: 'Create MR' }).click();
+  const form = page.getByRole('form', { name: 'Open merge request' });
+  await expect(form.getByRole('heading', { name: 'Open merge request' })).toBeVisible();
+  await expect(form.getByRole('button', { name: 'Open merge request' })).toBeEnabled();
+  await expect(form.getByText(/pull request/)).toHaveCount(0);
 });

@@ -13,6 +13,7 @@ import {
   issueTrackerKindOf,
   type NewRepoResult,
   otherProtocolUrl,
+  PUBLIC_SERVER,
   parseCloneAddress,
   REPOS_SETTING,
   REPOS_SETTING_DEFAULT,
@@ -34,12 +35,13 @@ import { SessionsService } from '../agent/sessions.service';
 import { ApiError, validationFailed } from '../common/errors';
 import { mapLimit } from '../common/map-limit';
 import { asBackground } from '../common/spawn-pool';
-import { repos, services, sessions } from '../db/schema';
+import { gitHostAccounts, repos, services, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { RepoSettingsService } from '../settings/repo-settings.service';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 import { GIT, Git, GitFailed, parseRemote } from './git';
+import { hostServers } from './host-servers';
 import { ProjectFileService, repoActionsOf } from './project-file.service';
 
 type Row = typeof repos.$inferSelect;
@@ -163,10 +165,13 @@ export class ReposService implements OnApplicationBootstrap {
       const why = error instanceof GitFailed && error.message ? `: ${error.message}` : '';
       throw new ApiError(502, ErrorCode.UpstreamFailed, `Not published to GitHub${why}`);
     }
-    const { host, slug } = parseRemote(await this.git.originUrl(row.path));
+    const { host, slug, server } = parseRemote(await this.git.originUrl(row.path), hostServers(this.store.db));
     const defaultBranch = (await this.git.branchName(row.path)) ?? row.defaultBranch;
     this.store.write((tx) => {
-      tx.update(repos).set({ host, remoteSlug: slug, originSlug: slug, defaultBranch }).where(eq(repos.id, id)).run();
+      tx.update(repos)
+        .set({ host, hostServer: server, remoteSlug: slug, originSlug: slug, defaultBranch })
+        .where(eq(repos.id, id))
+        .run();
     });
     return this.get(id);
   }
@@ -195,13 +200,18 @@ export class ReposService implements OnApplicationBootstrap {
    */
   async syncRemotes(): Promise<void> {
     const rows = this.store.db.select().from(repos).where(isNull(repos.removedAt)).all();
+    const servers = hostServers(this.store.db);
     await Promise.all(
       rows.map(async (row) => {
         if ((await this.git.topFolder(row.path)) === null) return;
-        const { host, slug } = parseRemote(await this.git.originUrl(row.path));
-        if (slug === null || slug === row.originSlug) return;
+        const { host, slug, server } = parseRemote(await this.git.originUrl(row.path), servers);
+        // A self-hosted server the operator just added an account for turns a local Repo into one on that host.
+        if (slug === null || (slug === row.originSlug && host === row.host && server === row.hostServer)) return;
         this.store.write((tx) => {
-          tx.update(repos).set({ host, remoteSlug: slug, originSlug: slug }).where(eq(repos.id, row.id)).run();
+          tx.update(repos)
+            .set({ host, hostServer: server, remoteSlug: slug, originSlug: slug })
+            .where(eq(repos.id, row.id))
+            .run();
         });
       }),
     );
@@ -215,14 +225,14 @@ export class ReposService implements OnApplicationBootstrap {
     if (existing && existing.removedAt === null) {
       throw new ApiError(409, ErrorCode.Duplicate, `${existing.name} is already imported`);
     }
-    const { host, slug } = parseRemote(await this.git.originUrl(folder));
+    const { host, slug, server } = parseRemote(await this.git.originUrl(folder), hostServers(this.store.db));
     const defaultBranch = (await this.git.defaultBranch(folder)) ?? 'main';
     // A Repo removed with its Sessions kept comes back under its old id, so they come back with it.
     const id = existing?.id ?? crypto.randomUUID();
     this.store.write((tx) => {
       if (existing) {
         tx.update(repos)
-          .set({ host, remoteSlug: slug, originSlug: slug, defaultBranch, removedAt: null })
+          .set({ host, hostServer: server, remoteSlug: slug, originSlug: slug, defaultBranch, removedAt: null })
           .where(eq(repos.id, id))
           .run();
       } else {
@@ -232,6 +242,7 @@ export class ReposService implements OnApplicationBootstrap {
             name: path.basename(folder),
             path: folder,
             host,
+            hostServer: server,
             remoteSlug: slug,
             originSlug: slug,
             defaultBranch,
@@ -381,6 +392,17 @@ export class ReposService implements OnApplicationBootstrap {
     };
   }
 
+  /** A Git host account the Repo may use: one on its host and server. */
+  private accountFor(row: Row, accountId: string | null): string | null {
+    if (accountId === null) return null;
+    const account = this.store.db.select().from(gitHostAccounts).where(eq(gitHostAccounts.id, accountId)).get();
+    const server = row.hostServer ?? PUBLIC_SERVER[row.host];
+    if (!account || account.host !== row.host || account.server !== server) {
+      throw new ApiError(400, ErrorCode.ValidationFailed, `That account is not on ${server ?? "this Repo's host"}`);
+    }
+    return account.id;
+  }
+
   /**
    * Changes what the operator sets on a Repo: its display name, Worktree cleanup, Submodules, Issue tracker, its look
    * (colour, icon), pin, hide, Repo group, Auto-pull and New Session defaults. Worktree cleanup and Submodules are the
@@ -404,6 +426,7 @@ export class ReposService implements OnApplicationBootstrap {
       ...(patch.auto_pull === undefined ? {} : { autoPull: patch.auto_pull }),
       ...(patch.default_workspace_mode === undefined ? {} : { defaultWorkspaceMode: patch.default_workspace_mode }),
       ...(patch.default_access_mode === undefined ? {} : { defaultAccessMode: patch.default_access_mode }),
+      ...(patch.host_account_id === undefined ? {} : { hostAccountId: this.accountFor(row, patch.host_account_id) }),
     };
     if (Object.keys(columns).length > 0) {
       this.store.write((tx) => {
@@ -515,6 +538,8 @@ export class ReposService implements OnApplicationBootstrap {
       name: row.name,
       path: row.path,
       host: row.host,
+      host_server: row.hostServer,
+      host_account_id: row.hostAccountId,
       remote_slug: row.remoteSlug,
       origin_slug:
         row.originSlug !== null && row.originSlug.toLowerCase() !== row.remoteSlug?.toLowerCase()

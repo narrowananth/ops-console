@@ -1,4 +1,5 @@
 import {
+  changeRequestNoun,
   ErrorCode,
   GIT_ACTION_LABELS,
   GitAction,
@@ -134,6 +135,13 @@ export function GitCounts({ status }: { status: SessionPullRequest }) {
   );
 }
 
+/** What the Git host calls a pull request: GitLab's merge request, or a pull request elsewhere. */
+type Noun = { long: string; short: string };
+const PULL_REQUEST: Noun = { long: 'pull request', short: 'PR' };
+
+/** `text` with "PR" and "pull request" in the host's own words. */
+const inNoun = (text: string, noun: Noun) => text.replace(/\bPR\b/g, noun.short).replace(/pull request/g, noun.long);
+
 /** The menu's actions, in order, with why each is off when it is. */
 function menuOf(status: SessionPullRequest): { action: GitAction; off: string | null }[] {
   const nothing = status.uncommitted_files === 0 ? 'Nothing to commit' : null;
@@ -162,6 +170,7 @@ export function GitActionsRow({
   status,
   blocked,
   onCreatePrForm,
+  noun = PULL_REQUEST,
 }: {
   sessionId: string;
   /** An Opened Repo; null for the Session's own checkout. */
@@ -171,6 +180,8 @@ export function GitActionsRow({
   /** Why nothing can run now, such as the agent working; null when it can. */
   blocked: string | null;
   onCreatePrForm?: () => void;
+  /** What the Repo's host calls a pull request. */
+  noun?: Noun;
 }) {
   const git = useGitAction(sessionId);
   const progress = useGitProgress(sessionId, repoId);
@@ -179,6 +190,7 @@ export function GitActionsRow({
   const [onDefault, setOnDefault] = useState<GitAction | null>(null);
   const [hookFor, setHookFor] = useState<Omit<GitActionRequest, 'action_id'> | null>(null);
   const branch = status.branch ?? '';
+  const say = (text: string) => inNoun(text, noun);
   const quick = quickGitAction({
     uncommitted: status.uncommitted_files,
     ahead: status.ahead,
@@ -247,8 +259,8 @@ export function GitActionsRow({
       <div className="flex items-center rounded-lg hover:bg-neutral-200/60">
         <button
           type="button"
-          aria-label={quick.label}
-          title={off ?? (quick.action === null ? quick.hint : `${quick.label}: the next step for ${branch}`)}
+          aria-label={say(quick.label)}
+          title={off ?? (quick.action === null ? quick.hint : `${say(quick.label)}: the next step for ${branch}`)}
           disabled={off !== null || quick.action === null}
           onClick={() => quick.action !== null && begin(quick.action, false)}
           className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-lg border-0 bg-transparent px-3 py-2 text-left text-sm text-text disabled:cursor-not-allowed disabled:opacity-50"
@@ -256,7 +268,7 @@ export function GitActionsRow({
           <span className="flex w-4 flex-none justify-center text-neutral-700">
             {pending ? <Spinner /> : quick.action === null ? <CommitIcon /> : ICONS[quick.action]}
           </span>
-          <span className="flex-1 truncate">{quick.label}</span>
+          <span className="flex-1 truncate">{say(quick.label)}</span>
           {status.uncommitted_files > 0 && (
             <span className="font-mono text-xs text-neutral-600" title="Files with changes not committed yet">
               {status.uncommitted_files}
@@ -267,7 +279,7 @@ export function GitActionsRow({
           type="button"
           aria-label={`Git actions for ${repoName}`}
           aria-expanded={menuOpen}
-          title="Commit, push, pull or open a pull request"
+          title={say('Commit, push, pull or open a pull request')}
           disabled={off !== null}
           onClick={() => setMenuOpen((now) => !now)}
           className="mr-1 flex size-7 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent text-neutral-700 hover:text-text disabled:cursor-not-allowed disabled:opacity-50"
@@ -287,12 +299,12 @@ export function GitActionsRow({
               type="button"
               role="menuitem"
               disabled={why !== null}
-              title={why ?? undefined}
+              title={why === null ? undefined : say(why)}
               onClick={() => begin(action, true)}
               className={item}
             >
               {ICONS[action]}
-              <span className="flex-1">{GIT_ACTION_LABELS[action]}</span>
+              <span className="flex-1">{say(GIT_ACTION_LABELS[action])}</span>
             </button>
           ))}
         </div>
@@ -308,6 +320,7 @@ export function GitActionsRow({
           canOpenPullRequest={status.can_open && status.pull_request === null}
           onNext={(action) => begin(action, false)}
           onClose={progress.close}
+          noun={noun}
         />
       )}
       {committing && (
@@ -331,8 +344,8 @@ export function GitActionsRow({
           }}
           onCancel={() => setOnDefault(null)}
         >
-          The console does not push to {branch}. {GIT_ACTION_LABELS[onDefault]} moves the work to a new branch first,
-          named by Settings › Worktrees › Branch naming, and runs there.
+          The console does not push to {branch}. {say(GIT_ACTION_LABELS[onDefault])} moves the work to a new branch
+          first, named by Settings › Worktrees › Branch naming, and runs there.
         </ConfirmDialog>
       )}
       {hookFor && (
@@ -340,7 +353,7 @@ export function GitActionsRow({
           sessionId={sessionId}
           repoId={repoId}
           repoName={repoName}
-          action={GIT_ACTION_LABELS[hookFor.action]}
+          action={say(GIT_ACTION_LABELS[hookFor.action])}
           onApproved={() => {
             const request = hookFor;
             setHookFor(null);
@@ -359,11 +372,13 @@ function ProgressCard({
   canOpenPullRequest,
   onNext,
   onClose,
+  noun,
 }: {
   running: Running;
   canOpenPullRequest: boolean;
   onNext: (action: GitAction) => void;
   onClose: () => void;
+  noun: Noun;
 }) {
   const done = running.endedAt !== null;
   const output = useRef<HTMLPreElement>(null);
@@ -372,7 +387,7 @@ function ProgressCard({
     output.current?.scrollTo({ top: output.current.scrollHeight });
   }, [running.lines.length]);
   const result = running.result;
-  const name = GIT_ACTION_LABELS[running.action];
+  const name = inNoun(GIT_ACTION_LABELS[running.action], noun);
   return (
     <section
       aria-label="Git action progress"
@@ -439,7 +454,7 @@ function ProgressCard({
               rel="noreferrer"
               className="inline-flex items-center gap-1 font-semibold text-accent-700"
             >
-              Open PR #{result.pull_request.number} <ExternalIcon />
+              Open {noun.short} #{result.pull_request.number} <ExternalIcon />
             </a>
           ) : result.commit && !result.pushed ? (
             <Button className="px-2 py-0.5 text-xs" onClick={() => onNext(GitAction.Push)}>
@@ -447,7 +462,7 @@ function ProgressCard({
             </Button>
           ) : result.pushed && canOpenPullRequest ? (
             <Button className="px-2 py-0.5 text-xs" onClick={() => onNext(GitAction.CreatePr)}>
-              Create PR
+              Create {noun.short}
             </Button>
           ) : null}
         </div>
@@ -629,6 +644,7 @@ export function OpenedRepoGit({
           sessionId={sessionId}
           repoId={repo.id}
           repoName={repo.name}
+          noun={changeRequestNoun(repo.host)}
           status={status.data}
           blocked={blocked}
         />

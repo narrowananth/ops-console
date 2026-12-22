@@ -1,4 +1,5 @@
 import {
+  changeRequestNoun,
   FolderTarget,
   type Message,
   PrState,
@@ -887,6 +888,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
             repoName={repo?.name ?? 'the Repo'}
             baseBranch={openable.data.base_branch}
             uncommittedFiles={openable.data.uncommitted_files}
+            host={repo?.host}
             onClose={() => setFormOpen(false)}
           />
         )}
@@ -1136,6 +1138,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                                     sessionId={id}
                                     repoId={null}
                                     repoName={repo.name}
+                                    noun={changeRequestNoun(repo.host)}
                                     status={{
                                       ...openable.data,
                                       can_open: openable.data.can_open && !externalPull,

@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
   ActionActor,
   ActionKind,
@@ -9,22 +9,29 @@ import {
   FindingSeverity,
   GitHost,
   HealthStatus,
+  type MergePullRequest,
+  type PendingComment,
   PR_HOSTS,
   type PrAction,
   type PrActionSession,
   PrActionState,
   type PrAgentReview,
+  PrCapability,
   PrChecks,
   type PrComment,
   type PrConflicts,
   type PrFileContent,
+  PrMergeMethod,
   PrMergeState,
   PrReviewEvent,
   PrReviewState,
+  type PrStackEntry,
   PrState,
   type PullRequestDetail,
   type PullRequestSummary,
+  pullRequestInUrl,
   SessionKind,
+  withoutAgentCredit,
 } from '@ops-console/shared';
 import { and, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { ActionLogService } from '../action-log/action-log.service';
@@ -32,7 +39,15 @@ import { turnRunning } from '../agent/sessions.service';
 import { ApiError, validationFailed } from '../common/errors';
 import { asBackground } from '../common/spawn-pool';
 import { ConnectorsService } from '../connectors/connectors.service';
-import { agentComments, connectors, prAgentReviews, repos, sessionPullRequests, sessions } from '../db/schema';
+import {
+  agentComments,
+  connectors,
+  prAgentReviews,
+  prViewedFiles,
+  repos,
+  sessionPullRequests,
+  sessions,
+} from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { GIT, Git } from '../repos/git';
 import type { OpenPrBranches } from '../repos/open-pr-branches';
@@ -44,6 +59,8 @@ import {
   type HostPullRequest,
   type OwnedPullRequest,
 } from './git-host';
+import { GitHostAccountsService } from './git-host-accounts.service';
+import { headMoved } from './host-access';
 
 type RepoRow = typeof repos.$inferSelect;
 type ReviewRow = typeof prAgentReviews.$inferSelect;
@@ -202,6 +219,52 @@ const detailChanged = (before: HostDetail, after: HostDetail) =>
     return other === undefined || other.id !== comment.id || other.resolved !== comment.resolved;
   });
 
+/**
+ * The stack a pull request sits in, bottom first: the open pull requests below it, each the base of the next, and those
+ * above it while exactly one builds on each. Empty when nothing stacks with it.
+ */
+export function stackOf(pr: HostPullRequest, open: HostPullRequest[]): PrStackEntry[] {
+  const entry = (one: HostPullRequest): PrStackEntry => ({
+    number: one.number,
+    title: one.title,
+    branch: one.branch,
+    base_branch: one.base_branch,
+  });
+  const others = open.filter((one) => one.number !== pr.number);
+  const below: HostPullRequest[] = [];
+  const seen = new Set<number>([pr.number]);
+  for (let at = pr; ; ) {
+    const under = others.find((one) => one.branch === at.base_branch && !seen.has(one.number));
+    if (!under) break;
+    seen.add(under.number);
+    below.unshift(under);
+    at = under;
+  }
+  const above: HostPullRequest[] = [];
+  for (let at = pr; ; ) {
+    const over = others.filter((one) => one.base_branch === at.branch && !seen.has(one.number));
+    if (over.length !== 1) break;
+    const [next] = over as [HostPullRequest];
+    seen.add(next.number);
+    above.push(next);
+    at = next;
+  }
+  if (below.length === 0 && above.length === 0) return [];
+  return [...below, pr, ...above].map(entry);
+}
+
+/** The merge as the route parsed it. */
+export type MergeInput = Required<
+  Pick<MergePullRequest, 'expected_head_sha' | 'delete_branch' | 'remove_agent_credit'>
+> &
+  Pick<MergePullRequest, 'method'>;
+
+/** Whether a full commit id and one the operator gave, perhaps short, name the same commit. */
+export const sameCommit = (full: string, given: string) => full.toLowerCase().startsWith(given.toLowerCase());
+
+/** A Repo read through its own server or Git host account rather than the host CLI's public sign-in. */
+const ownSignIn = (repo: RepoRow) => repo.hostServer !== null || repo.hostAccountId !== null;
+
 /** Pull requests live on the Git host. This keeps list reads in memory for 30 minutes and adds what only the console knows. */
 /** A pull request's state, when it finished, and its head and base as the host last reported them. */
 export type FinishState = {
@@ -233,6 +296,7 @@ export class PullRequestsService implements OpenPrBranches {
     @Inject(ConnectorsService) private readonly connectors: ConnectorsService,
     @Inject(ActionLogService) private readonly actionLog: ActionLogService,
     @Inject(GIT) private readonly git: Git,
+    @Optional() @Inject(GitHostAccountsService) private readonly accounts?: GitHostAccountsService,
   ) {}
 
   async list(query: {
@@ -295,7 +359,9 @@ export class PullRequestsService implements OpenPrBranches {
         const bySlug = new Map<string, OwnedPullRequest[]>();
         for (const pr of read.prs) bySlug.set(pr.slug, [...(bySlug.get(pr.slug) ?? []), pr]);
         for (const [slug, prs] of bySlug) {
-          const repo = imported.find((one) => one.host === host && sameSlug(one.remoteSlug ?? '', slug)) ?? null;
+          const repo =
+            imported.find((one) => !ownSignIn(one) && one.host === host && sameSlug(one.remoteSlug ?? '', slug)) ??
+            null;
           // The Repo's own list is this read too, so a Refresh compares against it.
           if (repo && !read.stale) this.cache.set(this.key(repo.id, query.state), { at: read.at, prs });
           data.push(...this.decorate(repo, host, slug, prs));
@@ -304,7 +370,8 @@ export class PullRequestsService implements OpenPrBranches {
       // An imported Repo under an owner no list covered is read on its own.
       const alone = imported.filter((repo) => {
         const owner = (repo.remoteSlug ?? '').split('/')[0]?.toLowerCase() ?? '';
-        return this.connected(repo.host) && !covered.has(`${repo.host}:${owner}`);
+        // A Repo on its own server or account is never in an owner's read, which goes to the public server as the CLI.
+        return this.repoConnected(repo) && (ownSignIn(repo) || !covered.has(`${repo.host}:${owner}`));
       });
       const own = await Promise.all(alone.map((repo) => this.read(repo, query.state).catch(() => null)));
       for (const [index, repo] of alone.entries()) {
@@ -326,16 +393,17 @@ export class PullRequestsService implements OpenPrBranches {
       data.push(...looked.found.filter((pr) => pr.state === query.state));
     }
     const mine = query.mine === true;
-    const logins = new Map<GitHost, string | null>();
-    const loginOf = (host: GitHost) => {
-      if (!logins.has(host)) logins.set(host, this.login(host));
-      return logins.get(host) ?? null;
+    const logins = new Map<string, string | null>();
+    const loginOf = (pr: PullRequestSummary) => {
+      const repo = pr.repo_id === null ? null : this.hostedRepos().find((one) => one.id === pr.repo_id);
+      const key = repo?.hostAccountId ?? pr.host;
+      if (!logins.has(key)) logins.set(key, repo ? this.loginFor(repo) : this.login(pr.host));
+      return logins.get(key) ?? null;
     };
     const shown = data
       .filter((pr) => !mine || pr.is_mine)
       .filter(
-        (pr) =>
-          q === '' || (number === null ? matches(pr, q, mine ? loginOf(pr.host) : pr.author) : pr.number === number),
+        (pr) => q === '' || (number === null ? matches(pr, q, mine ? loginOf(pr) : pr.author) : pr.number === number),
       )
       .sort((a, b) => b.opened_at.localeCompare(a.opened_at));
     return {
@@ -364,7 +432,7 @@ export class PullRequestsService implements OpenPrBranches {
     }
     for (const repo of imported) {
       const slug = repo.remoteSlug ?? '';
-      if (this.connected(repo.host)) places.set(`${repo.host}:${slug.toLowerCase()}`, { host: repo.host, slug, repo });
+      if (this.repoConnected(repo)) places.set(`${repo.host}:${slug.toLowerCase()}`, { host: repo.host, slug, repo });
     }
     let failed = false;
     const out: PullRequestSummary[] = [];
@@ -374,7 +442,8 @@ export class PullRequestsService implements OpenPrBranches {
         let hit = this.found.get(key);
         if (!hit || Date.now() - hit.at >= LOOKUP_TTL_MS) {
           try {
-            const pr = await this.asking(place.host, () => this.hosts.for(place.host).find(place.slug, number));
+            const adapter = place.repo ? this.adapter(place.repo) : this.hosts.for(place.host);
+            const pr = await this.asking(place.host, () => adapter.find(place.slug, number));
             hit = { at: Date.now(), pr };
             this.found.set(key, hit);
           } catch (error) {
@@ -392,6 +461,25 @@ export class PullRequestsService implements OpenPrBranches {
     const have = new Set(listed.map((pr) => `${pr.host}:${pr.slug.toLowerCase()}#${pr.number}`));
     const fresh = out.filter((pr) => !have.has(`${pr.host}:${pr.slug.toLowerCase()}#${pr.number}`));
     return { found: fresh, failed };
+  }
+
+  /** The imported Repo and number a pull request's web address names; null for an address of no imported Repo. */
+  repoOfUrl(url: string): { repo: RepoRow; number: number } | null {
+    for (const repo of this.hostedRepos()) {
+      const found = pullRequestInUrl(repo.host, repo.hostServer, url);
+      if (found && sameSlug(repo.remoteSlug ?? '', found.slug)) return { repo, number: found.number };
+    }
+    return null;
+  }
+
+  /** One pull request of a Repo read alone, kept a minute as a looked-up number is; null when there is none. */
+  async one(repo: RepoRow, number: number): Promise<HostPullRequest | null> {
+    const key = `${repo.host}:${(repo.remoteSlug ?? '').toLowerCase()}#${number}`;
+    const hit = this.found.get(key);
+    if (hit && Date.now() - hit.at < LOOKUP_TTL_MS) return hit.pr;
+    const pr = await this.asking(repo.host, () => this.adapter(repo).find(repo.remoteSlug as string, number));
+    this.found.set(key, { at: Date.now(), pr });
+    return pr;
   }
 
   /** Drops the memory and reads again in the background; `pull_request.refreshed` reports it. */
@@ -420,7 +508,7 @@ export class PullRequestsService implements OpenPrBranches {
   /** Branches with an open pull request; empty when the host cannot be read. */
   async forRepo(repoId: string): Promise<Set<string>> {
     const repo = this.repoRow(repoId);
-    if (!PR_HOSTS.includes(repo.host) || repo.remoteSlug === null || !this.connected(repo.host)) return new Set();
+    if (!PR_HOSTS.includes(repo.host) || repo.remoteSlug === null || !this.repoConnected(repo)) return new Set();
     try {
       return new Set((await this.read(repo, PrState.Open)).prs.map((pr) => pr.branch));
     } catch {
@@ -453,7 +541,50 @@ export class PullRequestsService implements OpenPrBranches {
       action_sessions: actions.map((row) => toPrActionSession(row, pr.head_sha)),
       commits,
       conflicts: this.conflictsOf(repo, pr),
+      ...(await this.extras(repo, pr)),
     };
+  }
+
+  /** What the host lets the operator do to the pull request, the files ticked Viewed, and its stack. */
+  private async extras(
+    repo: RepoRow,
+    pr: HostPullRequest,
+  ): Promise<Pick<PullRequestDetail, 'capabilities' | 'merge_methods' | 'viewed_files' | 'stack'>> {
+    const adapter = this.adapter(repo);
+    const slug = repo.remoteSlug as string;
+    const [methods, viewed, open] = await Promise.all([
+      adapter.mergeMethods(slug).catch(() => [] as PrMergeMethod[]),
+      this.viewedFiles(repo, pr.number),
+      pr.state === PrState.Open
+        ? this.read(repo, PrState.Open)
+            .then((read) => read.prs)
+            .catch(() => [] as HostPullRequest[])
+        : Promise.resolve([] as HostPullRequest[]),
+    ]);
+    return {
+      capabilities: [...adapter.capabilities],
+      merge_methods: methods,
+      viewed_files: viewed,
+      stack: stackOf(pr, open),
+    };
+  }
+
+  /** Files ticked Viewed: on the host where it keeps them, else kept by the console. */
+  async viewedFiles(repo: RepoRow, number: number): Promise<string[]> {
+    const adapter = this.adapter(repo);
+    if (adapter.capabilities.includes(PrCapability.ViewedOnHost) && adapter.viewedFiles) {
+      return adapter.viewedFiles(repo.remoteSlug as string, number).catch(() => this.keptViewed(repo.id, number));
+    }
+    return this.keptViewed(repo.id, number);
+  }
+
+  private keptViewed(repoId: string, number: number): string[] {
+    return this.store.db
+      .select({ path: prViewedFiles.path })
+      .from(prViewedFiles)
+      .where(and(eq(prViewedFiles.repoId, repoId), eq(prViewedFiles.prNumber, number)))
+      .all()
+      .map((row) => row.path);
   }
 
   /**
@@ -473,6 +604,7 @@ export class PullRequestsService implements OpenPrBranches {
         const changed =
           before?.head !== pr.head_sha ||
           before.value.state !== value.state ||
+          before.value.behind_by !== value.behind_by ||
           `${before.value.files}` !== `${value.files}`;
         try {
           if (changed) this.announce(repo.id, [{ repo_id: repo.id, number: pr.number }]);
@@ -481,7 +613,7 @@ export class PullRequestsService implements OpenPrBranches {
         }
       });
     }
-    return same && hit ? hit.value : { state: PrMergeState.Checking, files: [], checked_at: null };
+    return same && hit ? hit.value : { state: PrMergeState.Checking, files: [], checked_at: null, behind_by: null };
   }
 
   /** Fetches the base and the head from origin into the Repo's folder, then asks `git merge-tree`. */
@@ -493,10 +625,16 @@ export class PullRequestsService implements OpenPrBranches {
         await this.git.fetchRef(repo.path, this.adapter(repo).headRef(pr.number, pr.branch), true);
       }
       const files = await this.git.mergeConflicts(repo.path, base, pr.head_sha);
-      if (files === null) return { state: PrMergeState.Unknown, files: [], checked_at: checkedAt };
-      return { state: files.length > 0 ? PrMergeState.Conflict : PrMergeState.Clean, files, checked_at: checkedAt };
+      const behind = await this.git.commitsBetween(repo.path, pr.head_sha, base);
+      if (files === null) return { state: PrMergeState.Unknown, files: [], checked_at: checkedAt, behind_by: behind };
+      return {
+        state: files.length > 0 ? PrMergeState.Conflict : PrMergeState.Clean,
+        files,
+        checked_at: checkedAt,
+        behind_by: behind,
+      };
     } catch {
-      return { state: PrMergeState.Unknown, files: [], checked_at: checkedAt };
+      return { state: PrMergeState.Unknown, files: [], checked_at: checkedAt, behind_by: null };
     }
   }
 
@@ -585,31 +723,54 @@ export class PullRequestsService implements OpenPrBranches {
     );
   }
 
-  /** Approve and request changes are refused on the operator's own pull request. */
+  /**
+   * Approve and request changes are refused on the operator's own pull request. With `expected_head_sha`, a review of a
+   * pull request that moved on since is refused; `comments` go out with it as one batch where the host can.
+   */
   async review(
     repoId: string,
     number: number,
     event: PrReviewEvent,
     body: string | undefined,
+    extra: { comments?: PendingComment[]; expected_head_sha?: string } = {},
   ): Promise<PullRequestDetail> {
-    if (event !== PrReviewEvent.Approve && !body) throw validationFailed('invalid body: body');
+    const comments = extra.comments ?? [];
+    if (event !== PrReviewEvent.Approve && !body && comments.length === 0) throw validationFailed('invalid body: body');
     const repo = this.hosted(repoId);
     const adapter = this.adapter(repo);
     const slug = repo.remoteSlug as string;
-    if (event !== PrReviewEvent.Comment) {
-      const { pr } = await this.detail(repo, number);
-      const login = this.login(repo.host);
-      if (login !== null && pr.author === login) {
+    let head: string | null = null;
+    if (event !== PrReviewEvent.Comment || extra.expected_head_sha !== undefined || comments.length > 0) {
+      const { pr } =
+        extra.expected_head_sha === undefined ? await this.detail(repo, number) : await this.recent(repo, number);
+      head = pr.head_sha;
+      if (extra.expected_head_sha !== undefined && !sameCommit(pr.head_sha, extra.expected_head_sha)) throw headMoved();
+      const login = this.loginFor(repo);
+      if (event !== PrReviewEvent.Comment && login !== null && pr.author === login) {
         throw new ApiError(409, ErrorCode.InvalidState, 'You cannot review your own pull request');
       }
     }
-    await adapter.review(slug, number, event, body ?? '');
+    if (comments.length > 0 && !adapter.capabilities.includes(PrCapability.BatchReview)) {
+      // The host takes line comments one by one: they go first, then the review.
+      for (const comment of comments) {
+        await adapter.postComment(slug, number, { ...comment, head_sha: head ?? '' });
+      }
+      await adapter.review(slug, number, event, body ?? '');
+    } else {
+      await adapter.review(slug, number, event, body ?? '', {
+        ...(comments.length > 0 ? { comments } : {}),
+        ...(head !== null ? { head_sha: head } : {}),
+      });
+    }
     await this.reload(repo, number);
     return this.get(repoId, number);
   }
 
-  /** The operator's merge: the host's review state must read `approved`. The agent has no such path (ADR 0002). */
-  async merge(repoId: string, number: number): Promise<PullRequestDetail> {
+  /**
+   * The operator's merge, at the commit they read: the host's review state must read `approved`, and the head must not
+   * have moved since. The agent has no such path (ADR 0002).
+   */
+  async merge(repoId: string, number: number, input: MergeInput): Promise<PullRequestDetail> {
     const repo = this.hosted(repoId);
     const adapter = this.adapter(repo);
     const slug = repo.remoteSlug as string;
@@ -617,24 +778,68 @@ export class PullRequestsService implements OpenPrBranches {
     if (pr.state !== PrState.Open || pr.review_state !== PrReviewState.Approved) {
       throw new ApiError(409, ErrorCode.InvalidState, 'Only an open, approved pull request can be merged');
     }
+    if (!sameCommit(pr.head_sha, input.expected_head_sha)) throw headMoved();
+    const method = input.method ?? null;
+    if (method !== null && !(await adapter.mergeMethods(slug)).includes(method)) {
+      throw new ApiError(400, ErrorCode.ValidationFailed, `${repo.name} does not allow a ${method} merge`);
+    }
+    const message =
+      input.remove_agent_credit && method === PrMergeMethod.Squash ? await this.squashMessage(repo, pr) : null;
     const row = this.actionLog.start({
       sessionId: null,
       kind: ActionKind.Pr,
       target: `${slug}#${number}`,
-      command: `merge ${slug}#${number}`,
+      command: `merge ${slug}#${number}${method ? ` (${method})` : ''} at ${pr.head_sha.slice(0, 7)}`,
       actor: ActionActor.Operator,
     });
     try {
-      await adapter.merge(slug, number);
+      await adapter.merge(slug, number, { method, expected_head_sha: pr.head_sha, message });
     } catch (error) {
       this.actionLog.finish(row, ActionOutcome.Failed, error instanceof Error ? error.message : 'merge failed');
-      throw error instanceof ApiError && error.code === ErrorCode.RateLimited
+      throw error instanceof ApiError && (error.code === ErrorCode.RateLimited || error.code === ErrorCode.HeadMoved)
         ? error
         : new ApiError(502, ErrorCode.UpstreamFailed, 'The host rejected the merge');
     }
     this.actionLog.finish(row, ActionOutcome.Ok);
+    if (input.delete_branch && adapter.capabilities.includes(PrCapability.DeleteBranch) && adapter.deleteBranch) {
+      // The merge stands either way; a branch the host keeps can be deleted from the pull request later.
+      await adapter.deleteBranch(slug, pr.branch).catch((error: unknown) => {
+        this.logger.warn(`delete ${pr.branch} after merging ${slug}#${number}: ${String(error)}`);
+      });
+    }
     await this.reload(repo, number);
     return this.get(repoId, number);
+  }
+
+  /** The squash commit's message without the lines that credit an agent: the branch's commit messages, else the body. */
+  private async squashMessage(repo: RepoRow, pr: HostPullRequest): Promise<string> {
+    let messages: string[] = [];
+    try {
+      const base = await this.git.remoteHead(repo.path, pr.base_branch, true);
+      if (!(await this.git.hasCommit(repo.path, pr.head_sha))) {
+        await this.git.fetchRef(repo.path, this.adapter(repo).headRef(pr.number, pr.branch), true);
+      }
+      messages = await this.git.messagesBetween(repo.path, base, pr.head_sha);
+    } catch {
+      // The Repo's folder cannot reach origin: the description stands in.
+    }
+    const text = messages.length > 0 ? messages.map((message) => `* ${message}`).join('\n\n') : pr.body;
+    return withoutAgentCredit(text);
+  }
+
+  /** Who the console reads a Repo's pull requests as: its Git host account's login, else the host's Connector's. */
+  loginFor(repo: RepoRow): string | null {
+    if (repo.hostAccountId !== null && this.accounts) return this.accounts.login(repo.hostAccountId);
+    return this.login(repo.host);
+  }
+
+  /**
+   * Whether a Repo's pull requests can be read now: through its Git host account when it names one, else the host's
+   * Connector; Azure DevOps and Forgejo have no Connector and go through `az` and the public API.
+   */
+  private repoConnected(repo: RepoRow): boolean {
+    if (repo.hostAccountId !== null) return this.accounts?.usable(repo.hostAccountId) ?? false;
+    return CONNECTOR_OF[repo.host] === undefined ? true : this.connected(repo.host);
   }
 
   /** The signed-in login on the host's Connector. */
@@ -663,12 +868,24 @@ export class PullRequestsService implements OpenPrBranches {
     if (!PR_HOSTS.includes(repo.host) || repo.remoteSlug === null) {
       throw new ApiError(409, ErrorCode.InvalidState, `${repo.name} has no Git host with pull requests`);
     }
-    this.connectors.require(CONNECTOR_OF[repo.host] as ConnectorId);
+    if (repo.hostAccountId !== null) {
+      if (this.accounts && !this.accounts.usable(repo.hostAccountId)) {
+        throw new ApiError(
+          409,
+          ErrorCode.InvalidState,
+          `${repo.name}'s Git host account is signed out: check it in Settings › Git hosts`,
+        );
+      }
+      return repo;
+    }
+    const connector = CONNECTOR_OF[repo.host];
+    if (connector !== undefined) this.connectors.require(connector);
     return repo;
   }
 
-  adapter(repo: RepoRow) {
-    return this.hosts.for(repo.host);
+  /** The Repo's host adapter, through its Git host account and on its server when it has them. */
+  adapter(repo: RepoRow): GitHostAdapter {
+    return this.hosts.forRepo({ host: repo.host, hostServer: repo.hostServer, hostAccountId: repo.hostAccountId });
   }
 
   /** The host's adapter when it has landed; null for a host the console cannot read yet. */
@@ -783,7 +1000,7 @@ export class PullRequestsService implements OpenPrBranches {
       number: opened.number,
       url: opened.url,
       title: opened.title,
-      author: this.login(repo.host) ?? 'unknown',
+      author: this.loginFor(repo) ?? 'unknown',
       branch: opened.branch,
       base_branch: opened.base,
       head_sha: opened.head,
@@ -803,7 +1020,7 @@ export class PullRequestsService implements OpenPrBranches {
   }
 
   /** The pull request as the host has it now: replaces the kept detail and updates the kept lists. */
-  private async reload(repo: RepoRow, number: number): Promise<HostDetail> {
+  async reload(repo: RepoRow, number: number): Promise<HostDetail> {
     const value = await this.asking(repo.host, () => this.adapter(repo).get(repo.remoteSlug as string, number));
     this.details.set(`${repo.id}:#${number}`, { at: Date.now(), value });
     this.place(repo, value.pr);
@@ -934,7 +1151,7 @@ export class PullRequestsService implements OpenPrBranches {
   }
 
   markComments(repoId: string, number: number, comments: HostComment[]): PrComment[] {
-    const login = this.login(this.repoRow(repoId).host);
+    const login = this.loginFor(this.repoRow(repoId));
     const mine = new Set(
       this.store.db
         .select({ id: agentComments.commentId })
@@ -945,6 +1162,7 @@ export class PullRequestsService implements OpenPrBranches {
     );
     return comments.map((comment) => ({
       ...comment,
+      reactions: comment.reactions ?? [],
       by_agent: mine.has(comment.id),
       is_mine: mine.has(comment.id) || (login !== null && comment.author === login),
       reply_count: comments.filter((other) => other.parent_id === comment.id).length,
@@ -1158,10 +1376,16 @@ export class PullRequestsService implements OpenPrBranches {
    * description and only the brief of its newest Agent Review.
    */
   private decorate(repo: RepoRow | null, host: GitHost, slug: string, prs: HostPullRequest[]): PullRequestSummary[] {
-    const login = this.login(host);
+    const login = repo ? this.loginFor(repo) : this.login(host);
     const listed = (pr: HostPullRequest) => {
-      const { slug: _slug, body: _body, ...fields } = pr as OwnedPullRequest;
-      return fields;
+      const { slug: _slug, body: _body, merge_commit_sha: _merge, ...fields } = pr as OwnedPullRequest;
+      return {
+        ...fields,
+        draft: pr.draft ?? false,
+        labels: pr.labels ?? [],
+        reviewers: pr.reviewers ?? [],
+        auto_merge: pr.auto_merge ?? null,
+      };
     };
     if (repo === null) {
       return prs.map((pr) => ({

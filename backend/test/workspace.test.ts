@@ -755,7 +755,7 @@ describe('Session diff', () => {
 });
 
 describe('pull requests', () => {
-  it('lists the commits and, checked with git against origin, the files that conflict with the base', async () => {
+  it('lists the commits and, checked with git against origin, the files that conflict with the base and how far behind it is', async () => {
     const ctx = await start();
     const bare = path.join(await tempDir('ops-console-origin-'), 'origin.git');
     git(path.dirname(bare), 'clone', '-q', '--bare', ctx.dir, bare);
@@ -797,7 +797,8 @@ describe('pull requests', () => {
         `the merge check of #${number}`,
       );
     expect(await conflicts(7)).toMatchObject({ state: 'conflict', files: ['README.md'] });
-    expect(await conflicts(8)).toMatchObject({ state: 'clean', files: [] });
+    // main moved on by one commit after #8 branched off it.
+    expect(await conflicts(8)).toMatchObject({ state: 'clean', files: [], behind_by: 1 });
 
     // A closed pull request has nothing to merge.
     ctx.host.prs = [hostPr(9, { state: PrState.Closed })];
@@ -1172,19 +1173,20 @@ describe('pull requests', () => {
   it('merges only an approved open pull request, logs it first, and keeps it open when the host refuses', async () => {
     const ctx = await start();
     ctx.host.prs = [hostPr(1), hostPr(2, { review_state: PrReviewState.Approved })];
-    const early = await ctx.http.post(`/repos/${ctx.repoId}/pull-requests/1/merge`);
+    const at = { expected_head_sha: 'sha-2-a' };
+    const early = await ctx.http.post(`/repos/${ctx.repoId}/pull-requests/1/merge`, { expected_head_sha: 'sha-1-a' });
     expect(early.status).toBe(409);
     expect(early.body.error.code).toBe('invalid_state');
     expect(ctx.host.merged).toEqual([]);
 
     ctx.host.rejectMerge = true;
-    const rejected = await ctx.http.post(`/repos/${ctx.repoId}/pull-requests/2/merge`);
+    const rejected = await ctx.http.post(`/repos/${ctx.repoId}/pull-requests/2/merge`, at);
     expect(rejected.status).toBe(502);
     expect(rejected.body.error.code).toBe('upstream_failed');
     expect((await ctx.http.get(`/repos/${ctx.repoId}/pull-requests/2`)).body.data.state).toBe('open');
 
     ctx.host.rejectMerge = false;
-    const merged = await ctx.http.post(`/repos/${ctx.repoId}/pull-requests/2/merge`);
+    const merged = await ctx.http.post(`/repos/${ctx.repoId}/pull-requests/2/merge`, at);
     expect(merged.body.data.state).toBe('merged');
     const rows = (await ctx.http.get('/action-log?kind=pr')).body.data;
     expect(rows.map((row: { outcome: string }) => row.outcome).sort()).toEqual(['failed', 'ok']);

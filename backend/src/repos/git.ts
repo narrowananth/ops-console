@@ -11,6 +11,7 @@ import {
   DiffSource,
   GitHost,
   gitHostOf,
+  type HostServer,
   type SessionDiff,
   type SessionDiffFile,
   SessionDiffStatus,
@@ -81,6 +82,9 @@ export class HookFailed extends GitFailed {}
 
 /** The branch moved on the remote and rebasing onto it conflicts. The rebase was aborted and the branch is as it was. */
 export class RebaseConflict extends BranchMoved {}
+
+/** Reverting a commit conflicts with what came after it on the branch. The revert was undone. */
+export class RevertConflict extends GitFailed {}
 
 /**
  * Where a job reads the code: a branch at a commit. `fetched` is false when origin could not be reached and the
@@ -773,6 +777,82 @@ export class Git {
     await this.fetchOnce(dir, `ref:${ref}`, [ref], reuse);
   }
 
+  /**
+   * What commit `to` changes against `from`, both in `dir`; `from` null compares with `to`'s first parent (a root commit
+   * with the empty tree). For a pull request's one commit, or its head against the commit the operator last reviewed.
+   */
+  async rangeDiff(
+    dir: string,
+    from: string | null,
+    to: string,
+    options: { ignoreWhitespace?: boolean } = {},
+  ): Promise<SessionDiffFile[]> {
+    const end = await this.commitOf(dir, to);
+    if (end === null) throw new GitFailed(`no commit ${to} in this repository`);
+    const start =
+      from === null ? ((await this.commitOf(dir, `${end}^1`)) ?? EMPTY_TREE) : await this.commitOf(dir, from);
+    if (start === null) throw new GitFailed(`no commit ${from} in this repository`);
+    const diff = await this.read(dir, [
+      '-c',
+      'core.quotePath=false',
+      'diff',
+      '--no-color',
+      '--no-ext-diff',
+      '-M',
+      ...(options.ignoreWhitespace ? ['-w'] : []),
+      start,
+      end,
+    ]);
+    return parseDiff(diff);
+  }
+
+  /**
+   * Commits, in the worktree `dir`, a revert of `sha`: a merge commit against its first parent. A revert that conflicts
+   * is undone and throws `RevertConflict`. Returns the new commit.
+   */
+  async revert(dir: string, sha: string, message: string): Promise<string> {
+    const parents = (await this.read(dir, ['rev-list', '--parents', '-n', '1', sha])).trim().split(' ').length - 1;
+    const identity = await this.identityArgs(dir);
+    try {
+      await this.must(dir, [
+        ...identity,
+        'revert',
+        '--no-edit',
+        '--no-commit',
+        ...(parents > 1 ? ['-m', '1'] : []),
+        sha,
+      ]);
+    } catch (error) {
+      await this.try(dir, ['revert', '--abort']);
+      if (error instanceof GitFailed && /could not revert|conflict/i.test(error.message))
+        throw new RevertConflict(`reverting ${sha.slice(0, 7)} conflicts with later commits`);
+      throw error;
+    }
+    await this.must(dir, [...identity, 'commit', '--quiet', '-m', message]);
+    return (await this.read(dir, ['rev-parse', 'HEAD'])).trim();
+  }
+
+  /** The full message of every commit `to` has that `from` lacks, oldest first, at most 100; empty when git cannot tell. */
+  async messagesBetween(dir: string, from: string, to: string): Promise<string[]> {
+    const out = await this.try(dir, ['log', '--reverse', '--max-count=100', '--format=%B%x1e', `${from}..${to}`]);
+    return (out ?? '')
+      .split('\x1e')
+      .map((entry) => entry.trim())
+      .filter((entry) => entry !== '');
+  }
+
+  /** `-c user.name=… -c user.email=…` when the repository names nobody, so a commit the console makes still lands. */
+  private async identityArgs(dir: string): Promise<string[]> {
+    const [name, email] = await Promise.all([
+      this.try(dir, ['config', 'user.name']),
+      this.try(dir, ['config', 'user.email']),
+    ]);
+    return [
+      ...(name?.trim() ? [] : ['-c', 'user.name=Ops Console']),
+      ...(email?.trim() ? [] : ['-c', 'user.email=ops-console@localhost']),
+    ];
+  }
+
   /** Whether `sha` is a commit the repository has. */
   async hasCommit(dir: string, sha: string): Promise<boolean> {
     return (await this.commitOf(dir, sha)) !== null;
@@ -799,6 +879,13 @@ export class Git {
       const [, ...paths] = stdout.split('\n');
       return [...new Set(paths.map((path) => path.trim()).filter(Boolean))];
     }
+  }
+
+  /** How many commits `to` has that `from` does not: a branch's distance behind its base. Null when git cannot tell. */
+  async commitsBetween(dir: string, from: string, to: string): Promise<number | null> {
+    const out = await this.try(dir, ['rev-list', '--count', `${from}..${to}`]);
+    const count = out === null ? Number.NaN : Number.parseInt(out.trim(), 10);
+    return Number.isInteger(count) ? count : null;
   }
 
   /** Fetches `branch` from `origin`, so its commits are in the repository. Throws with git's first line. */
@@ -1207,12 +1294,42 @@ function splitRemote(url: string | null): { hostname: string | null; slug: strin
   return { hostname: match?.[1]?.toLowerCase() ?? null, slug: match?.[2] ?? null };
 }
 
-/** The host and `owner/name` an `origin` URL points at; any other host is `local`. */
-export function parseRemote(url: string | null): { host: GitHost; slug: string | null } {
-  if (url === null) return { host: GitHost.Local, slug: null };
+/**
+ * Azure DevOps names a repository `organization/project/repository` across its address forms:
+ * `dev.azure.com/org/project/_git/name`, `org.visualstudio.com/project/_git/name` and `ssh.dev.azure.com:v3/org/project/name`.
+ */
+function azureSlug(hostname: string, path: string): string | null {
+  const parts = path.split('/').filter((part) => part !== '');
+  if (parts[0] === 'v3') parts.shift();
+  const git = parts.indexOf('_git');
+  if (git >= 0) parts.splice(git, 1);
+  if (hostname.endsWith('.visualstudio.com') && !hostname.startsWith('vs-ssh')) {
+    parts.unshift(hostname.slice(0, -'.visualstudio.com'.length));
+  }
+  if (parts.length !== 3) return null;
+  return parts.map((part) => decodeURIComponent(part)).join('/');
+}
+
+/**
+ * The host, `owner/name` and self-hosted server an `origin` URL points at. `servers` are the self-hosted servers the
+ * operator added a Git host account for; any other host is `local`. `server` is null on a host's public server.
+ */
+export function parseRemote(
+  url: string | null,
+  servers: readonly HostServer[] = [],
+): { host: GitHost; slug: string | null; server: string | null } {
+  if (url === null) return { host: GitHost.Local, slug: null, server: null };
   const { hostname, slug } = splitRemote(url);
-  const host = hostname === null ? GitHost.Local : gitHostOf(hostname);
-  return host === GitHost.Local ? { host, slug: null } : { host, slug };
+  const host = hostname === null ? GitHost.Local : gitHostOf(hostname, servers);
+  if (host === GitHost.Local || hostname === null || slug === null)
+    return { host: GitHost.Local, slug: null, server: null };
+  const own = servers.some((one) => one.server === hostname);
+  const server = own ? hostname : null;
+  if (host === GitHost.AzureDevops) {
+    const azure = azureSlug(hostname, slug);
+    return azure === null ? { host: GitHost.Local, slug: null, server: null } : { host, slug: azure, server };
+  }
+  return { host, slug, server };
 }
 
 /** The files with their totals, as the Diff panel shows them. */

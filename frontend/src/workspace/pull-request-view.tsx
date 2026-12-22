@@ -1,4 +1,5 @@
 import {
+  changeRequestNoun,
   PrAction,
   PrMergeState,
   PrReviewEvent,
@@ -11,13 +12,13 @@ import { useNavigate } from 'react-router-dom';
 import { z } from 'zod';
 import { Button, Spinner } from '../components/ui/button';
 import { Empty } from '../components/ui/empty';
-import { item, menu } from '../components/ui/item';
 import { Markdown } from '../components/ui/markdown';
-import { useMergePullRequest, usePullRequest, useReviewPullRequest, useStartPrAction } from '../lib/queries';
+import { usePullRequest, useReviewPullRequest, useStartPrAction } from '../lib/queries';
 import { useStored } from '../lib/remember';
 import { AddressCommentsDialog } from './address-comments';
 import { AgentReviewDialog } from './agent-review-dialog';
 import { pullRequestRefs, sessionPath } from './links';
+import { PrActionsMenu } from './pr-actions-menu';
 import { PrActivity } from './pr-activity';
 import { useViewed } from './pr-file';
 import { PrFiles } from './pr-files';
@@ -32,31 +33,31 @@ import {
   roundWorking,
   sessionWorking,
 } from './pr-jobs';
+import { METHOD_LABEL, MergeDialog, writeError } from './pr-merge';
 import { Avatar, PrMeta, ToneMark } from './pr-meta';
+import { PendingReviewBar } from './pr-pending';
 import { ReadinessStrip, type ReadinessTarget } from './pr-readiness';
 import { PrSessions } from './pr-sessions';
-import { ChecksCard, PeopleCard, SideCard } from './pr-sidebar';
+import { ChecksCard, LabelsCard, PeopleCard, SideCard, StackCard } from './pr-sidebar';
 import { CommitsIcon, FilesIcon, OverviewIcon, PrTabs } from './pr-tabs';
 import { type ThreadActions, ThreadActionsContext } from './pr-thread';
 
 export function PullRequestView({ repoId, number }: { repoId: string; number: number }) {
   const pull = usePullRequest(repoId, number);
   const review = useReviewPullRequest(repoId, number);
-  const merge = useMergePullRequest(repoId, number);
   const start = useStartPrAction(repoId, number);
 
   if (pull.isPending) return <Empty>Reading the pull request…</Empty>;
   if (pull.isError) return <Empty>Could not read the pull request: {pull.error.message}</Empty>;
-  return <Loaded pr={pull.data} review={review} merge={merge} start={start} />;
+  return <Loaded pr={pull.data} review={review} start={start} />;
 }
 
 function Loaded(props: {
   pr: PullRequestDetail;
   review: ReturnType<typeof useReviewPullRequest>;
-  merge: ReturnType<typeof useMergePullRequest>;
   start: ReturnType<typeof useStartPrAction>;
 }) {
-  const { pr, review, merge, start } = props;
+  const { pr, review, start } = props;
   const navigate = useNavigate();
   // Starting opens the new Session, as New Session does.
   const startAction = (input: Parameters<typeof start.mutate>[0]) =>
@@ -69,7 +70,6 @@ function Loaded(props: {
   const [confirmMerge, setConfirmMerge] = useState(false);
   const [picking, setPicking] = useState(false);
   const [noting, setNoting] = useState(false);
-  const [more, setMore] = useState(false);
   const [tab, setTab] = useStored('workspace.pr-tab', z.enum(['overview', 'files', 'commits']), 'overview');
   const [descriptionOpen, setDescriptionOpen] = useState(false);
   // The section a Ready to merge? card sent the operator to, ringed for a moment.
@@ -104,7 +104,7 @@ function Loaded(props: {
   const open = pr.state === PrState.Open;
   const canAddress = open && openThreads(pr).length > 0;
   const replied = open ? repliedThreads(pr).length : 0;
-  const error = review.error ?? merge.error ?? start.error;
+  const error = writeError(review.error ?? start.error);
 
   // A thread's own buttons start a Round for that thread; they wait while the PR Session's turn runs.
   const threadActions: ThreadActions = {
@@ -114,6 +114,7 @@ function Loaded(props: {
   };
 
   const BTN = 'px-3 py-1.5 text-xs';
+  const noun = changeRequestNoun(pr.host);
   const approved = pr.review_state === PrReviewState.Approved;
   const conflicted = pr.conflicts?.state === PrMergeState.Conflict;
   // Files changed renders on the next paint; then the file scrolls into view.
@@ -123,113 +124,81 @@ function Loaded(props: {
       document.querySelector(`section[aria-label="${CSS.escape(name)}"]`)?.scrollIntoView({ block: 'start' }),
     );
   };
-  const actions = open && (
+  const actions = (
     <div className="flex flex-none flex-wrap items-center justify-end gap-1.5">
-      <Button
-        className={BTN}
-        disabled={start.isPending || working || reviewed}
-        title={
-          working
-            ? BUSY_TITLE
-            : reviewed
-              ? 'The agent already reviewed this commit. Push a change to review again.'
-              : AGENT_REVIEW_TIP
-        }
-        onClick={() => setNoting(true)}
-      >
-        {reviewing && <Spinner />}
-        {reviewing
-          ? 'Agent reviewing…'
-          : start.isPending && start.variables?.action === PrAction.Review
-            ? 'Starting…'
-            : reviewed
-              ? 'Reviewed at this commit'
-              : 'Review PR'}
-      </Button>
-      {!pr.is_mine && (
-        <Button
-          className={BTN}
-          disabled={review.isPending}
-          title={`Approve this pull request on the Git host as you. ${viewed.count} of ${pr.files.length} files viewed.`}
-          onClick={() => review.mutate({ event: PrReviewEvent.Approve })}
-        >
-          <span aria-hidden className="text-ok">
-            ✓
-          </span>
-          Approve
-        </Button>
-      )}
-      <span className="group relative">
-        <Button
-          variant="primary"
-          className={BTN}
-          disabled={!approved || conflicted || confirmMerge}
-          title={
-            conflicted
-              ? `Merge waits until the conflicts with ${pr.base_branch} are resolved on ${pr.branch}`
-              : approved
-                ? 'Merge this pull request on the Git host. You confirm first.'
-                : 'Merge needs an approved review. Approve it here or on the Git host first.'
-          }
-          onClick={() => setConfirmMerge(true)}
-        >
-          Merge
-        </Button>
-        {(!approved || conflicted) && (
-          <span
-            aria-hidden
-            className="pointer-events-none invisible absolute top-full right-0 z-40 mt-2 w-64 rounded-lg bg-neutral-900 px-3 py-2 text-xs text-neutral-100 opacity-0 shadow-lg group-focus-within:visible group-focus-within:opacity-100 group-hover:visible group-hover:opacity-100 motion-safe:transition-opacity"
+      {open && (
+        <>
+          <Button
+            className={BTN}
+            disabled={start.isPending || working || reviewed}
+            title={
+              working
+                ? BUSY_TITLE
+                : reviewed
+                  ? 'The agent already reviewed this commit. Push a change to review again.'
+                  : AGENT_REVIEW_TIP
+            }
+            onClick={() => setNoting(true)}
           >
-            <strong className="block">Merge waits on</strong>
-            {!approved && <span className="block">an approved review, here or on the Git host</span>}
-            {conflicted && (
-              <span className="block">
-                the conflicts with {pr.base_branch}, resolved on {pr.branch}
+            {reviewing && <Spinner />}
+            {reviewing
+              ? 'Agent reviewing…'
+              : start.isPending && start.variables?.action === PrAction.Review
+                ? 'Starting…'
+                : reviewed
+                  ? 'Reviewed at this commit'
+                  : `Review ${noun.short}`}
+          </Button>
+          {!pr.is_mine && (
+            <Button
+              className={BTN}
+              disabled={review.isPending}
+              title={`Approve this ${noun.long} on the Git host as you. ${viewed.count} of ${pr.files.length} files viewed.`}
+              onClick={() => review.mutate({ event: PrReviewEvent.Approve, expected_head_sha: pr.head_sha })}
+            >
+              <span aria-hidden className="text-ok">
+                ✓
+              </span>
+              Approve
+            </Button>
+          )}
+          <span className="group relative">
+            <Button
+              variant="primary"
+              className={BTN}
+              disabled={!approved || conflicted || pr.draft || confirmMerge}
+              title={
+                pr.draft
+                  ? 'A draft does not merge. Mark it ready for review in the ⋯ menu first.'
+                  : conflicted
+                    ? `Merge waits until the conflicts with ${pr.base_branch} are resolved on ${pr.branch}`
+                    : approved
+                      ? `Merge this ${noun.long} on the Git host. You confirm first.`
+                      : 'Merge needs an approved review. Approve it here or on the Git host first.'
+              }
+              onClick={() => setConfirmMerge(true)}
+            >
+              Merge
+            </Button>
+            {(!approved || conflicted || pr.draft) && (
+              <span
+                aria-hidden
+                className="pointer-events-none invisible absolute top-full right-0 z-40 mt-2 w-64 rounded-lg bg-neutral-900 px-3 py-2 text-xs text-neutral-100 opacity-0 shadow-lg group-focus-within:visible group-focus-within:opacity-100 group-hover:visible group-hover:opacity-100 motion-safe:transition-opacity"
+              >
+                <strong className="block">Merge waits on</strong>
+                {pr.draft && <span className="block">the draft marked ready for review</span>}
+                {!approved && <span className="block">an approved review, here or on the Git host</span>}
+                {conflicted && (
+                  <span className="block">
+                    the conflicts with {pr.base_branch}, resolved on {pr.branch}
+                  </span>
+                )}
               </span>
             )}
           </span>
-        )}
-      </span>
-      {!pr.is_mine && (
-        <div className="relative">
-          <Button
-            icon
-            className="size-7.5"
-            aria-label="More actions"
-            aria-expanded={more}
-            title="More actions"
-            onClick={() => setMore(!more)}
-          >
-            <span aria-hidden className="text-base leading-none">
-              ⋯
-            </span>
-          </Button>
-          {more && (
-            <>
-              <button
-                type="button"
-                aria-label="Close the menu"
-                tabIndex={-1}
-                className="fixed inset-0 z-40 cursor-default border-0 bg-transparent"
-                onClick={() => setMore(false)}
-              />
-              <div className={`absolute top-full right-0 z-41 mt-1 flex w-52 flex-col ${menu}`}>
-                <button
-                  type="button"
-                  title="Say what needs to change. It posts a review on the Git host that asks the author for changes."
-                  className={`px-2.5 py-1.5 text-[13px] ${item(false)}`}
-                  onClick={() => {
-                    setMore(false);
-                    setChanges(changes === null ? '' : null);
-                  }}
-                >
-                  Request changes
-                </button>
-              </div>
-            </>
-          )}
-        </div>
+        </>
       )}
+      <PrActionsMenu pr={pr} onRequestChanges={() => setChanges(changes === null ? '' : null)} />
     </div>
   );
 
@@ -316,8 +285,10 @@ function Loaded(props: {
             )}
           </div>
         </SideCard>
+        <StackCard pr={pr} />
         <ChecksCard pr={pr} flash={flash === 'checks'} />
         <PeopleCard pr={pr} flash={flash === 'people'} />
+        <LabelsCard pr={pr} />
         <SideCard id="pr-sessions" label="Sessions" title="Sessions">
           <PrSessions pr={pr} />
         </SideCard>
@@ -338,21 +309,11 @@ function Loaded(props: {
           </div>
           {actions}
         </div>
-        {confirmMerge && (
-          <div className="flex items-center gap-2 self-end rounded-md border border-line bg-card px-3 py-2 text-xs shadow-sm">
-            Merge #{pr.number} on the host?
-            <Button
-              variant="primary"
-              className="px-2.5 py-1 text-xs"
-              disabled={merge.isPending}
-              title={`Merge ${pr.branch} into ${pr.base_branch} on the Git host now`}
-              onClick={() => merge.mutate(undefined, { onSettled: () => setConfirmMerge(false) })}
-            >
-              Merge
-            </Button>
-            <Button className="px-2.5 py-1 text-xs" onClick={() => setConfirmMerge(false)}>
-              Keep open
-            </Button>
+        {confirmMerge && <MergeDialog pr={pr} onClose={() => setConfirmMerge(false)} />}
+        {pr.auto_merge && open && (
+          <div role="status" className="self-end rounded-md bg-ok/10 px-3 py-1.5 text-xs text-ok">
+            Auto-merge is on: the host merges it by {METHOD_LABEL[pr.auto_merge].toLowerCase()} once checks and reviews
+            pass.
           </div>
         )}
         {changes !== null && (
@@ -375,7 +336,7 @@ function Loaded(props: {
                 disabled={changes.trim() === '' || review.isPending}
                 onClick={() =>
                   review.mutate(
-                    { event: PrReviewEvent.RequestChanges, body: changes },
+                    { event: PrReviewEvent.RequestChanges, body: changes, expected_head_sha: pr.head_sha },
                     { onSuccess: () => setChanges(null) },
                   )
                 }
@@ -385,9 +346,10 @@ function Loaded(props: {
             </div>
           </div>
         )}
+        {open && <PendingReviewBar pr={pr} />}
         {error && (
           <div role="alert" className="self-end text-xs text-accent-700">
-            {error.message}
+            {error}
           </div>
         )}
         <div className="pb-3">

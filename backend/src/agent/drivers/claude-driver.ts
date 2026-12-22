@@ -57,6 +57,7 @@ import { storedEnvVar } from '../../mcp/launcher';
 import { SIGN_IN_CHECKS, type SignInChecks } from '../../mcp/sign-in-checks';
 import { lokiLogsConfig } from '../../monitor/log-source-config';
 import { TriggersService } from '../../triggers/triggers.service';
+import { RUN_HOST_ENV, type RunHostEnv } from '../../workspace/host-access';
 import { AGENT_CONFIG, type AgentConfig } from '../agent-config';
 import { AgentRuntimeSettings } from '../agent-runtime-settings';
 import { Attachments } from '../attachments';
@@ -253,6 +254,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     @Inject(CompactedCopies) private readonly copies: CompactedCopies,
     @Inject(AgentRuntimeSettings) private readonly runtimeSettings: AgentRuntimeSettings,
     @Optional() @Inject(SIGN_IN_CHECKS) private readonly signInChecks?: SignInChecks,
+    @Optional() @Inject(RUN_HOST_ENV) private readonly hostEnv?: RunHostEnv,
   ) {}
 
   models(): AgentModel[] {
@@ -784,6 +786,8 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
                   ...harnessModels(session.model, harness.smallModel),
                 }),
         ...(await this.githubEnv()),
+        // The Repo's Git host account, when it has one, wins over the GitHub Connector's token.
+        ...(session.repoId === null ? {} : ((await this.hostEnv?.forRepo(session.repoId)) ?? {})),
         CLAUDE_CODE_MCP_STARTUP_WAIT_MS: scope.none ? '0' : MCP_STARTUP_WAIT_MS,
         ...(compactWindow === null ? {} : { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(compactWindow) }),
         ...(run.resumeTurn ? { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: '1' } : {}),

@@ -1,8 +1,12 @@
 import {
   ErrorCode,
+  PrCapability,
+  type PrCheck,
+  PrCheckState,
   PrChecks,
   type PrCommit,
   type PrFile,
+  PrMergeMethod,
   PrReviewEvent,
   PrReviewState,
   PrState,
@@ -15,13 +19,29 @@ import type {
   GitHostAdapter,
   HostComment,
   HostPullRequest,
+  MergeOptions,
   NewHostComment,
   NewPullRequest,
   OwnedPullRequest,
+  PullRequestEdit,
 } from './git-host';
 import { encodePath } from './github-host';
+import { unsupportedByHost } from './host-access';
 
 const run = execProgram;
+
+const STRATEGY: Record<PrMergeMethod, string> = {
+  [PrMergeMethod.Merge]: 'merge_commit',
+  [PrMergeMethod.Squash]: 'squash',
+  [PrMergeMethod.Rebase]: 'fast_forward',
+};
+
+const BUILD_STATE: Record<string, PrCheckState> = {
+  SUCCESSFUL: PrCheckState.Passed,
+  FAILED: PrCheckState.Failed,
+  STOPPED: PrCheckState.Cancelled,
+  INPROGRESS: PrCheckState.Running,
+};
 
 const STATES: Record<PrState, string> = {
   [PrState.Open]: 'OPEN',
@@ -54,6 +74,8 @@ const LIST_FIELDS = [
   'values.participants.user.display_name',
   'values.participants.user.nickname',
   'values.links.html.href',
+  'values.draft',
+  'values.participants.role',
 ].join(',');
 /**
  * A repository with no open pull request, and nothing pushed since the last read, is not read again for this long.
@@ -86,11 +108,14 @@ const prSchema = z.object({
       z.object({
         approved: z.boolean().nullish(),
         state: z.string().nullish(),
+        role: z.string().nullish(),
         user: z.object({ display_name: z.string().nullish(), nickname: z.string().nullish() }).nullish(),
       }),
     )
     .nullish(),
   links: z.object({ html: z.object({ href: z.string() }) }),
+  draft: z.boolean().nullish(),
+  merge_commit: z.object({ hash: z.string() }).nullish(),
 });
 
 const commentSchema = z.object({
@@ -200,6 +225,11 @@ function toPullRequest(pr: BitbucketPr): HostPullRequest {
     closed_at: pr.state === 'OPEN' ? null : (pr.updated_on ?? null),
     comment_count: pr.comment_count ?? 0,
     resolved_count: 0,
+    draft: pr.draft ?? false,
+    reviewers: (pr.participants ?? [])
+      .filter((participant) => participant.role === 'REVIEWER' && !participant.approved && !participant.state)
+      .map((participant) => who(participant.user)),
+    merge_commit_sha: pr.merge_commit?.hash ?? null,
   };
 }
 
@@ -251,6 +281,16 @@ export function diffFiles(diff: string, stats: z.infer<typeof diffstatSchema>[])
  * the call only: output may hold tokens.
  */
 export class BitbucketHost implements GitHostAdapter {
+  readonly capabilities = [
+    PrCapability.Edit,
+    PrCapability.Close,
+    PrCapability.Draft,
+    PrCapability.Reviewers,
+    PrCapability.DeleteBranch,
+    PrCapability.EditComment,
+    PrCapability.Checks,
+  ] as const;
+
   /** Per workspace and state: what the last read of each repository found. */
   private readonly seen = new Map<string, Map<string, Seen>>();
 
@@ -422,8 +462,88 @@ export class BitbucketHost implements GitHostAdapter {
     if (body.trim() !== '') await this.postComment(slug, number, { body, head_sha: '' });
   }
 
-  async merge(slug: string, number: number): Promise<void> {
-    await this.json(`/repositories/${slug}/pullrequests/${number}/merge`, {}, 'POST', {});
+  async mergeMethods(): Promise<PrMergeMethod[]> {
+    return [PrMergeMethod.Merge, PrMergeMethod.Squash, PrMergeMethod.Rebase];
+  }
+
+  async merge(slug: string, number: number, options?: MergeOptions): Promise<void> {
+    await this.json(`/repositories/${slug}/pullrequests/${number}/merge`, {}, 'POST', {
+      ...(options?.method ? { merge_strategy: STRATEGY[options.method] } : {}),
+      ...(options?.message ? { message: options.message } : {}),
+    });
+  }
+
+  async edit(slug: string, number: number, edit: PullRequestEdit): Promise<void> {
+    const base = `/repositories/${slug}/pullrequests/${number}`;
+    if (edit.state === 'open') throw unsupportedByHost('reopen a declined pull request');
+    const patch = {
+      ...(edit.title !== undefined ? { title: edit.title } : {}),
+      ...(edit.body !== undefined ? { description: edit.body } : {}),
+      ...(edit.draft !== undefined ? { draft: edit.draft } : {}),
+    };
+    if (Object.keys(patch).length > 0) await this.json(base, {}, 'PUT', patch);
+    if (edit.state === 'closed') await this.json(`${base}/decline`, {}, 'POST', {});
+  }
+
+  async setReviewers(slug: string, number: number, reviewers: string[]): Promise<void> {
+    const workspace = slug.split('/')[0] ?? '';
+    const members = page(
+      z.object({
+        user: z.object({ uuid: z.string(), nickname: z.string().nullish(), display_name: z.string().nullish() }),
+      }),
+    ).parse(await this.json(`/workspaces/${workspace}/members`, { pagelen: '100' }));
+    const uuids = reviewers.map((name) => {
+      const found = members.values.find((one) => who(one.user) === name || one.user.display_name === name);
+      if (!found) throw new ApiError(404, ErrorCode.NotFound, `${name} is not in the workspace`);
+      return { uuid: found.user.uuid };
+    });
+    await this.json(`/repositories/${slug}/pullrequests/${number}`, {}, 'PUT', { reviewers: uuids });
+  }
+
+  async people(slug: string): Promise<string[]> {
+    const workspace = slug.split('/')[0] ?? '';
+    const members = await this.pages(
+      `/workspaces/${workspace}/members`,
+      { pagelen: '100' },
+      z.object({ user: z.object({ nickname: z.string().nullish(), display_name: z.string().nullish() }) }),
+      5,
+    );
+    return members.map((one) => who(one.user));
+  }
+
+  async deleteBranch(slug: string, branch: string): Promise<void> {
+    await this.exec(
+      ['api', `/repositories/${slug}/refs/branches/${encodeURIComponent(branch)}`, '-X', 'DELETE'],
+      'bkt api delete branch',
+    );
+  }
+
+  async editComment(slug: string, number: number, commentId: string, body: string): Promise<void> {
+    await this.json(`/repositories/${slug}/pullrequests/${number}/comments/${commentId}`, {}, 'PUT', {
+      content: { raw: body },
+    });
+  }
+
+  async checks(slug: string, number: number): Promise<PrCheck[]> {
+    const statuses = await this.pages(
+      `/repositories/${slug}/pullrequests/${number}/statuses`,
+      { pagelen: '100' },
+      z.object({
+        key: z.string().nullish(),
+        name: z.string().nullish(),
+        state: z.string(),
+        url: z.string().nullish(),
+        description: z.string().nullish(),
+      }),
+    );
+    return statuses.map((status) => ({
+      name: status.name ?? status.key ?? 'build',
+      state: BUILD_STATE[status.state] ?? PrCheckState.Running,
+      url: status.url ?? null,
+      required: false,
+      description: status.description ?? null,
+      run_id: null,
+    }));
   }
 
   async open(slug: string, pull: NewPullRequest): Promise<{ number: number; url: string }> {
@@ -433,6 +553,7 @@ export class BitbucketHost implements GitHostAdapter {
         description: pull.body,
         source: { branch: { name: pull.head } },
         destination: { branch: { name: pull.base } },
+        ...(pull.draft ? { draft: true } : {}),
       }),
     );
     return { number: made.id, url: made.links.html.href };

@@ -1,10 +1,13 @@
 import {
+  changeRequestNoun,
   ErrorCode,
+  GitHost,
   type LocalServer,
   PrChecks,
   type PrState,
   type Session,
   type SessionDiff,
+  SessionKind,
   SessionState,
   type Subagent,
   SubagentStatus,
@@ -14,7 +17,7 @@ import { Link } from 'react-router-dom';
 import { isRunning, SUBAGENT_WORD, SubagentAvatar, WithSubagentCard } from '../agents/subagent-look';
 import { ActionIcon } from '../components/ui/action-icon';
 import { AttachmentViewer, outputAddress, size, type Viewed } from '../components/ui/attachment-viewer';
-import { Spinner } from '../components/ui/button';
+import { Button, Spinner } from '../components/ui/button';
 import { Elapsed } from '../components/ui/elapsed';
 import { FileKindIcon, kindOf } from '../components/ui/file-kind';
 import {
@@ -34,6 +37,7 @@ import {
   VsCodeIcon,
 } from '../components/ui/icons';
 import { ApiError } from '../lib/api';
+import { useLinkPullRequest } from '../lib/pr-host-queries';
 import { useRunAction, useSessionActions } from '../lib/project-file-queries';
 import { useOutputFiles, useRepos, useUpdateSession } from '../lib/queries';
 import { OpenedRepoGit } from './git-actions';
@@ -235,6 +239,9 @@ function ActionList({ sessionId, onRan }: { sessionId: string; onRan: () => void
   );
 }
 
+/** What the Session's Git host calls a pull request. */
+type Noun = ReturnType<typeof changeRequestNoun>;
+
 /** Rows shown before "Show N more". */
 const OUTPUT_FILES_SHOWN = 5;
 
@@ -316,7 +323,7 @@ export type PullRequestRow = {
 /** Rows shown before "Show N more". */
 const PULL_REQUESTS_SHOWN = 3;
 
-function PullRequestItem({ row }: { row: PullRequestRow }) {
+function PullRequestItem({ row, noun }: { row: PullRequestRow; noun: Noun }) {
   const { number, to, href, info } = row;
   return (
     <div className="flex flex-col gap-1 px-3 py-2 text-sm">
@@ -324,23 +331,23 @@ function PullRequestItem({ row }: { row: PullRequestRow }) {
         <span className="mt-0.5 flex w-4 flex-none justify-center text-accent-2-600">
           <PullRequestIcon />
         </span>
-        <span className="min-w-0 flex-1 leading-snug break-words">{info?.title ?? `Pull request #${number}`}</span>
+        <span className="min-w-0 flex-1 leading-snug break-words">{info?.title ?? `${noun.title} #${number}`}</span>
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pl-7 text-xs">
         {to && (
           <Link
             to={to}
-            title={`Open pull request #${number} on the Pull requests page`}
+            title={`Open ${noun.long} #${number} on the Pull requests page`}
             className="text-neutral-700 no-underline hover:underline"
           >
-            PR #{number} →
+            {noun.short} #{number} →
           </Link>
         )}
         <a
           href={href}
           target="_blank"
           rel="noreferrer"
-          title={`Open pull request #${number} on the Git host`}
+          title={`Open ${noun.long} #${number} on the Git host`}
           className="text-neutral-700 no-underline hover:underline"
         >
           #{number} on host ↗
@@ -353,7 +360,7 @@ function PullRequestItem({ row }: { row: PullRequestRow }) {
 }
 
 /** The pull requests of the Session, the first few with the rest behind "Show N more". */
-function PullRequestList({ rows }: { rows: PullRequestRow[] }) {
+function PullRequestList({ rows, noun }: { rows: PullRequestRow[]; noun: Noun }) {
   const [all, setAll] = useState(false);
   if (rows.length === 0) return null;
   const hidden = rows.length - PULL_REQUESTS_SHOWN;
@@ -361,7 +368,7 @@ function PullRequestList({ rows }: { rows: PullRequestRow[] }) {
   return (
     <>
       {shown.map((row) => (
-        <PullRequestItem key={row.number} row={row} />
+        <PullRequestItem key={row.number} row={row} noun={noun} />
       ))}
       {hidden > 0 && (
         <Row icon={<ChevronIcon open={all} />} expanded={all} onClick={() => setAll((now) => !now)}>
@@ -369,6 +376,75 @@ function PullRequestList({ rows }: { rows: PullRequestRow[] }) {
         </Row>
       )}
     </>
+  );
+}
+
+/** Link pull request: adds a pull request of the Session's Repo to its list by the address the operator pastes. */
+function LinkPullRequest({ sessionId, noun }: { sessionId: string; noun: Noun }) {
+  const [open, setOpen] = useState(false);
+  const [url, setUrl] = useState('');
+  const link = useLinkPullRequest(sessionId);
+  const close = () => {
+    setOpen(false);
+    setUrl('');
+    link.reset();
+  };
+  if (!open) {
+    return (
+      <Row
+        icon={<PullRequestIcon />}
+        onClick={() => setOpen(true)}
+        title={`Add a ${noun.long} of this Repo to the Session by its address`}
+      >
+        Link {noun.long}
+      </Row>
+    );
+  }
+  return (
+    <form
+      aria-label={`Link ${noun.long}`}
+      className="flex flex-col gap-1.5 px-3 py-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (url.trim() !== '') link.mutate(url.trim(), { onSuccess: close });
+      }}
+    >
+      <input
+        aria-label={`${noun.title} address`}
+        // biome-ignore lint/a11y/noAutofocus: the field opens because the operator asked to paste here
+        autoFocus
+        value={url}
+        placeholder={
+          noun.short === 'MR'
+            ? 'https://gitlab.com/owner/name/-/merge_requests/12'
+            : 'https://github.com/owner/name/pull/12'
+        }
+        onChange={(event) => setUrl(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') close();
+        }}
+        className="w-full rounded-md border border-line bg-card px-2 py-1 font-mono text-xs text-text focus-visible:outline-2 focus-visible:outline-accent"
+      />
+      {link.error && (
+        <span role="alert" className="text-xs text-accent-700">
+          {link.error.message}
+        </span>
+      )}
+      <span className="flex justify-end gap-1.5">
+        <Button className="px-2.5 py-1 text-xs" onClick={close}>
+          Cancel
+        </Button>
+        <Button
+          type="submit"
+          variant="primary"
+          className="px-2.5 py-1 text-xs"
+          disabled={link.isPending || url.trim() === ''}
+        >
+          {link.isPending && <Spinner />}
+          Link
+        </Button>
+      </span>
+    </form>
   );
 }
 
@@ -435,6 +511,7 @@ export function SessionPanel({
   const own = servers.filter((server) => server.session_id === session.id);
   const update = useUpdateSession(session.id);
   const allRepos = useRepos().data?.data ?? [];
+  const noun = changeRequestNoun(allRepos.find((repo) => repo.id === session.repo_id)?.host ?? GitHost.Github);
   // The other Repos tagged with `&name`, A to Z; a Repo that is gone or removed is not listed.
   const openedRepos = allRepos
     .filter((repo) => session.extra_repo_ids.includes(repo.id))
@@ -561,7 +638,8 @@ export function SessionPanel({
                 {git?.counts}
               </div>
             )}
-            <PullRequestList rows={pullRequests} />
+            <PullRequestList rows={pullRequests} noun={noun} />
+            {session.kind === SessionKind.Repo && <LinkPullRequest sessionId={session.id} noun={noun} />}
             {git?.row}
             {git?.workspace}
           </Section>

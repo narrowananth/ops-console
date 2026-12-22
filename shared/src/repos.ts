@@ -10,26 +10,97 @@ export enum GitHost {
   Github = 'github',
   Bitbucket = 'bitbucket',
   Gitlab = 'gitlab',
+  /** Azure DevOps Repos; its `slug` is `organization/project/repository`. */
+  AzureDevops = 'azure_devops',
+  /** Forgejo and Gitea, Codeberg among them. */
+  Forgejo = 'forgejo',
   Local = 'local',
 }
 
 /** Bitbucket Cloud's website host and its two SSH hosts: `git@ssh.bitbucket.org:owner/name.git` is a Bitbucket remote. */
 const BITBUCKET_HOSTNAMES = ['bitbucket.org', 'ssh.bitbucket.org', 'altssh.bitbucket.org'];
 
-/** The Git host a lowercase hostname belongs to; any other host is `local`. */
-export function gitHostOf(hostname: string): GitHost {
+/** Azure DevOps' website and SSH hosts; `<organization>.visualstudio.com` is its older address. */
+const AZURE_HOSTNAMES = ['dev.azure.com', 'ssh.dev.azure.com', 'vs-ssh.visualstudio.com'];
+
+/** The public server of each host: a Repo there keeps `host_server` null. */
+export const PUBLIC_SERVER: Partial<Record<GitHost, string>> = {
+  [GitHost.Github]: 'github.com',
+  [GitHost.Gitlab]: 'gitlab.com',
+  [GitHost.Bitbucket]: 'bitbucket.org',
+  [GitHost.AzureDevops]: 'dev.azure.com',
+  [GitHost.Forgejo]: 'codeberg.org',
+};
+
+/** A self-hosted server the operator added a Git host account for: GitHub Enterprise, GitLab, Forgejo or Gitea. */
+export type HostServer = { server: string; host: GitHost };
+
+/** The Git host a lowercase hostname belongs to: a public one, or a server of `servers`. Any other host is `local`. */
+export function gitHostOf(hostname: string, servers: readonly HostServer[] = []): GitHost {
+  const own = servers.find((one) => one.server === hostname);
+  if (own) return own.host;
   if (hostname === 'github.com') return GitHost.Github;
   if (hostname === 'gitlab.com') return GitHost.Gitlab;
+  if (hostname === 'codeberg.org') return GitHost.Forgejo;
+  if (AZURE_HOSTNAMES.includes(hostname) || hostname.endsWith('.visualstudio.com')) return GitHost.AzureDevops;
   return BITBUCKET_HOSTNAMES.includes(hostname) ? GitHost.Bitbucket : GitHost.Local;
 }
 
+/** The website of a Repo's server: its own for a self-hosted one, else the host's public one. */
+export function serverUrl(host: GitHost, server: string | null): string | null {
+  const name = server ?? PUBLIC_SERVER[host];
+  return name ? `https://${name}` : null;
+}
+
 /** A commit's page on the Repo's Git host; null for a local Repo. */
-export function commitPageUrl(host: GitHost, slug: string | null, sha: string): string | null {
-  if (slug === null) return null;
-  if (host === GitHost.Github) return `https://github.com/${slug}/commit/${sha}`;
-  if (host === GitHost.Gitlab) return `https://gitlab.com/${slug}/-/commit/${sha}`;
-  if (host === GitHost.Bitbucket) return `https://bitbucket.org/${slug}/commits/${sha}`;
-  return null;
+export function commitPageUrl(
+  host: GitHost,
+  slug: string | null,
+  sha: string,
+  server: string | null = null,
+): string | null {
+  const site = serverUrl(host, server);
+  if (slug === null || site === null) return null;
+  if (host === GitHost.Github || host === GitHost.Forgejo) return `${site}/${slug}/commit/${sha}`;
+  if (host === GitHost.Gitlab) return `${site}/${slug}/-/commit/${sha}`;
+  if (host === GitHost.Bitbucket) return `${site}/${slug}/commits/${sha}`;
+  const [org, project, name] = slug.split('/');
+  return `${site}/${org}/${project}/_git/${name}/commit/${sha}`;
+}
+
+const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** The repository and number a pull request's web address names on a Repo's server; null for another address. */
+export function pullRequestInUrl(
+  host: GitHost,
+  server: string | null,
+  url: string,
+): { slug: string; number: number } | null {
+  const site = serverUrl(host, server);
+  if (site === null) return null;
+  const at = escapeRe(site);
+  const pattern =
+    host === GitHost.Github || host === GitHost.Forgejo
+      ? new RegExp(`^${at}/([^/]+/[^/]+)/pulls?/(\\d+)`, 'i')
+      : host === GitHost.Gitlab
+        ? new RegExp(`^${at}/(.+?)/-/merge_requests/(\\d+)`, 'i')
+        : host === GitHost.Bitbucket
+          ? new RegExp(`^${at}/([^/]+/[^/]+)/pull-requests/(\\d+)`, 'i')
+          : new RegExp(`^${at}/([^/]+)/([^/]+)/_git/([^/]+)/pullrequest/(\\d+)`, 'i');
+  const match = pattern.exec(url);
+  if (!match) return null;
+  if (host === GitHost.AzureDevops) {
+    const [, org, project, name, number] = match as unknown as [string, string, string, string, string];
+    return { slug: [org, project, name].map((part) => decodeURIComponent(part)).join('/'), number: Number(number) };
+  }
+  return { slug: match[1] as string, number: Number(match[2]) };
+}
+
+/** What a host calls a pull request: GitLab says merge request. `title` starts a sentence or a heading. */
+export function changeRequestNoun(host: GitHost): { long: string; short: string; title: string } {
+  return host === GitHost.Gitlab
+    ? { long: 'merge request', short: 'MR', title: 'Merge request' }
+    : { long: 'pull request', short: 'PR', title: 'Pull request' };
 }
 
 export const repoSchema = z.object({
@@ -38,6 +109,10 @@ export const repoSchema = z.object({
   /** The top folder of the repository on this machine. */
   path: z.string(),
   host: z.enum(GitHost),
+  /** The self-hosted server the Repo lives on, such as `git.example.com`; null on the host's public server. */
+  host_server: z.string().nullable().default(null),
+  /** The Git host account its pull requests are read and written with; null for the host's default sign-in. */
+  host_account_id: z.string().nullable().default(null),
   /** `owner/name` on the host; null for a local Repo. */
   remote_slug: z.string().nullable(),
   /** The `owner/name` the folder's `origin` names, when it differs from `remote_slug`: the host moved the Repo and git was not told. */
@@ -243,7 +318,8 @@ export function parseCloneAddress(input: string): CloneAddress {
  * address and `https://host/owner/name.git` for an ssh one. Null for any other host, which may serve only one.
  */
 export function otherProtocolUrl(address: Extract<CloneAddress, { ok: true }>): string | null {
-  if (address.host === GitHost.Local) return null;
+  // Azure DevOps names a repository by another path over SSH (`v3/org/project/name`).
+  if (address.host === GitHost.Local || address.host === GitHost.AzureDevops) return null;
   const match = /^(?:[a-z]+:\/\/(?:[^/@]*@)?[^/]+\/|[^@/\s]+@[^:]+:)(.+?)(?:\.git)?$/i.exec(address.url);
   const slug = match?.[1];
   if (!slug) return null;
@@ -268,6 +344,8 @@ export const renameRepoSchema = z
     auto_pull: z.boolean().optional(),
     default_workspace_mode: z.enum(WorkspaceMode).nullable().optional(),
     default_access_mode: z.enum(AccessMode).nullable().optional(),
+    /** A Git host account on the Repo's host and server; null goes back to the default sign-in. */
+    host_account_id: z.string().min(1).nullable().optional(),
   })
   .refine((body) => Object.values(body).some((value) => value !== undefined), 'at least one field');
 

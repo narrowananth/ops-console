@@ -16,6 +16,7 @@ import { ChatPane } from './chat-pane';
 import { DiagnosticsPane } from './diagnostics-pane';
 import { DiffsPane } from './diffs-pane';
 import { GeneralPane } from './general-pane';
+import { GitHostsPane } from './git-hosts-pane';
 import { KeybindingsPane } from './keybindings-pane';
 import { REPO_SCOPED_TABS, type SettingEntry, settingEntry } from './registry';
 import { RemoteAccessPane } from './remote-access-pane';
@@ -34,7 +35,7 @@ import { WorktreesPane } from './worktrees-pane';
  * Tabs whose changes need the `settings` Scope on a Paired device. Appearance, Chat's composer choices, Notifications
  * and General stay open: they are this browser's own.
  */
-const SETTINGS_SCOPED: SettingsTab[] = ['accounts', 'storage', 'text', 'keybindings', 'worktrees'];
+const SETTINGS_SCOPED: SettingsTab[] = ['accounts', 'storage', 'text', 'keybindings', 'worktrees', 'git-hosts'];
 
 /** How long a section or row a link names may take to draw, its tab's data still loading, before the page stops looking. */
 const REVEAL_WAIT_MS = 3000;
@@ -244,6 +245,7 @@ function SettingsTabs() {
             {tab === 'text' && <TextGenerationPane />}
             {tab === 'sessions' && (shownRepo ? <RepoAutoSettleSection repo={shownRepo} /> : <SessionsSettingsPane />)}
             {tab === 'worktrees' && <WorktreesPane />}
+            {tab === 'git-hosts' && <GitHostsPane />}
             {tab === 'storage' && <StoragePane />}
             {tab === 'archive' && <ArchivePane />}
           </div>

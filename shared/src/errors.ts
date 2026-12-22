@@ -77,6 +77,10 @@ export enum ErrorCode {
   BranchChanged = 'branch_changed',
   /** A push would run a `pre-push` hook the operator has not approved as it is now. */
   PushHooksUnapproved = 'push_hooks_unapproved',
+  /** A pull request write named the head commit the operator read, and the pull request has moved past it. */
+  HeadMoved = 'head_moved',
+  /** The Repo's Git host does not offer this pull request action. */
+  UnsupportedByHost = 'unsupported_by_host',
   /** A Repo hook, or the package install it needs, refused a Git action; the message holds its last lines. */
   HookFailed = 'hook_failed',
   /** The Session's Access mode allows more than the Managed policy's Access ceiling. */

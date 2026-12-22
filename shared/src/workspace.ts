@@ -2,6 +2,13 @@ import { z } from 'zod';
 import { AccessMode, Effort, modelIdSchema, PrAction, SessionKind, sessionSchema } from './agents';
 import { editorIdSchema } from './editors';
 import { WorkspaceMode } from './git-actions';
+import {
+  PrCapability,
+  PrMergeMethod,
+  pendingCommentSchema,
+  prReactionCountSchema,
+  prStackEntrySchema,
+} from './pull-request-actions';
 import { GitHost } from './repos';
 import { Trigger } from './triggers';
 
@@ -140,6 +147,8 @@ export const prCommentSchema = z.object({
   hunk: z.string().nullable(),
   created_at: z.string(),
   reply_count: z.number().int(),
+  /** Reactions under it, as the host counts them; empty on a host without reactions. */
+  reactions: z.array(prReactionCountSchema).default([]),
 });
 
 export type PrComment = z.infer<typeof prCommentSchema>;
@@ -180,6 +189,8 @@ const prConflictsSchema = z.object({
   state: z.enum(PrMergeState),
   files: z.array(z.string()),
   checked_at: z.string().nullable(),
+  /** Commits on the base the branch does not have yet; null when not known. */
+  behind_by: z.number().int().nullable().default(null),
 });
 
 export type PrConflicts = z.infer<typeof prConflictsSchema>;
@@ -214,6 +225,13 @@ const pullRequestSchema = z.object({
   /** The `pr_review` Session, or null before the agent first speaks on this pull request. */
   agent_session_id: z.string().nullable(),
   latest_agent_review: prAgentReviewSchema.nullable(),
+  /** Opened as a draft, not ready for review yet. */
+  draft: z.boolean().default(false),
+  labels: z.array(z.string()).default([]),
+  /** People asked to review it who have not yet. */
+  reviewers: z.array(z.string()).default([]),
+  /** Set to merge on its own, by this method, once it may; null when not. */
+  auto_merge: z.enum(PrMergeMethod).nullable().default(null),
 });
 
 export type PullRequest = z.infer<typeof pullRequestSchema>;
@@ -257,6 +275,14 @@ export const pullRequestDetailSchema = pullRequestSchema.extend({
   commits: z.array(prCommitSchema),
   /** Null for a pull request that is not open. */
   conflicts: prConflictsSchema.nullable(),
+  /** What the host lets the console do to it. */
+  capabilities: z.array(z.enum(PrCapability)).default([]),
+  /** The merge methods the repository allows, the host's default first. */
+  merge_methods: z.array(z.enum(PrMergeMethod)).default([]),
+  /** Files the operator ticked Viewed, on the host or kept by the console. */
+  viewed_files: z.array(z.string()).default([]),
+  /** Its stack, bottom first, itself included; empty when no other open pull request stacks with it. */
+  stack: z.array(prStackEntrySchema).default([]),
 });
 
 export type PullRequestDetail = z.infer<typeof pullRequestDetailSchema>;
@@ -330,6 +356,9 @@ export const openPullRequestSchema = z.strictObject({
   title: z.string().trim().min(1),
   description: z.string(),
   base_branch: z.string().trim().min(1),
+  /** Opens it as a draft. */
+  draft: z.boolean().optional(),
+  labels: z.array(z.string().trim().min(1)).max(100).optional(),
 });
 
 export type OpenPullRequest = z.infer<typeof openPullRequestSchema>;
@@ -521,12 +550,22 @@ export const resolveCommentSchema = z.object({ resolved: z.boolean() });
 export const reviewPullRequestSchema = z.object({
   event: z.enum(PrReviewEvent),
   body: z.string().trim().optional(),
+  /** Line comments posted with the review, as one batch. */
+  comments: z.array(pendingCommentSchema).max(100).optional(),
+  /** The commit the operator reviewed: the review is refused with `head_moved` when the head moved since. */
+  expected_head_sha: z.string().trim().min(7).max(64).optional(),
 });
 
 export const prRefreshStatus = z.enum(['ok', 'rate_limited', 'failed']);
 
 /** Hosts that serve pull requests; `local` has none. */
-export const PR_HOSTS: GitHost[] = [GitHost.Github, GitHost.Gitlab, GitHost.Bitbucket];
+export const PR_HOSTS: GitHost[] = [
+  GitHost.Github,
+  GitHost.Gitlab,
+  GitHost.Bitbucket,
+  GitHost.AzureDevops,
+  GitHost.Forgejo,
+];
 
 /** The `@` menu above a Session's composer: files whose path matches the text after the `@`. */
 export const fileMenuQuerySchema = z.object({
