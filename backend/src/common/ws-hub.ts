@@ -2,7 +2,7 @@ import type { IncomingMessage, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { Scope, WS_PATH, WS_PROTOCOL, type WsEvent } from '@ops-console/shared';
 import { WebSocket } from 'ws';
-import { type DeviceIdentity, holds, markRemote, type Principal } from '../remote/principal';
+import { holds, markRemote, type Principal } from '../remote/principal';
 import { maskJsonText } from '../secrets/secret-values';
 import { refusal } from './http-guard';
 import type { Session } from './session';
@@ -42,7 +42,9 @@ export class WsHub {
   private readonly devices = new Set<WebSocket>();
   /** Every socket opened on the Remote port, any path, with its device: Revoke and turning Remote access off close them. */
   private readonly remoteSockets = new Map<Duplex, string>();
-  private redeemTicket: (ticket: string) => DeviceIdentity | null = () => null;
+  /** Sockets on the daemon's own port opened with a Sign-in's ticket: signing it out closes them. */
+  private readonly signInSockets = new Map<Duplex, string>();
+  private redeemTicket: (ticket: string, remote: boolean) => Principal | null = () => null;
 
   private readonly protocol = (protocols: Set<string>) => (protocols.has(WS_PROTOCOL) ? WS_PROTOCOL : false);
   /**
@@ -59,8 +61,9 @@ export class WsHub {
   constructor(private readonly session: Session) {}
 
   /**
-   * Answers upgrades on a listener. On the daemon's own port a socket needs the session token; on the Remote port a
-   * Socket ticket, never the session token (ADR 0003). Either rides as the second subprotocol, out of URLs.
+   * Answers upgrades on a listener. On the daemon's own port a socket needs the session token or a Sign-in's Socket
+   * ticket; on the Remote port a Paired device's Socket ticket, never the session token (ADR 0003). Either rides as the
+   * second subprotocol, out of URLs.
    */
   attach(http: Server, remote = false): void {
     http.on('upgrade', (request: IncomingMessage, socket: Duplex, head: Buffer) => {
@@ -79,24 +82,31 @@ export class WsHub {
       let principal: Principal;
       if (remote) {
         markRemote(request);
-        const device = credential === undefined ? null : this.redeemTicket(credential);
-        if (device === null) {
+        const held = credential === undefined ? null : this.redeemTicket(credential, true);
+        if (held === null || held.kind !== 'device') {
           socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
           return;
         }
-        principal = { kind: 'device', device };
+        principal = held;
         if (!holds(principal, routed?.route.scope ?? Scope.Read)) {
           socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
           return;
         }
-        this.remoteSockets.set(socket, device.id);
+        const id = held.device.id;
+        this.remoteSockets.set(socket, id);
         socket.once('close', () => this.remoteSockets.delete(socket));
+      } else if (this.session.accepts(credential)) {
+        principal = { kind: 'loopback', signInId: null };
       } else {
-        if (!this.session.accepts(credential)) {
+        const held = credential === undefined ? null : this.redeemTicket(credential, false);
+        if (held === null || held.kind !== 'loopback' || held.signInId === null) {
           socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
           return;
         }
-        principal = { kind: 'loopback' };
+        principal = held;
+        const id = held.signInId;
+        this.signInSockets.set(socket, id);
+        socket.once('close', () => this.signInSockets.delete(socket));
       }
       if (routed?.match) {
         routed.route.handle(routed.match, request, socket, head, principal);
@@ -113,9 +123,14 @@ export class WsHub {
     });
   }
 
-  /** How a Socket ticket turns into the active device it was issued to; null refuses the socket. */
-  useTickets(redeem: (ticket: string) => DeviceIdentity | null): void {
+  /** How a Socket ticket turns into the client it was issued to, while it still holds; null refuses the socket. */
+  useTickets(redeem: (ticket: string, remote: boolean) => Principal | null): void {
     this.redeemTicket = redeem;
+  }
+
+  /** Closes the sockets a Sign-in opened. */
+  closeSignIn(signInId: string): void {
+    for (const [socket, id] of this.signInSockets) if (id === signInId) socket.destroy();
   }
 
   /** Closes the sockets of one Paired device, or of every one. */

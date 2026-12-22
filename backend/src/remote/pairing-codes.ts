@@ -1,6 +1,18 @@
 import { createHash, randomBytes, randomInt } from 'node:crypto';
-import { ErrorCode, PAIRING_CODE_TTL_MS, Scope, SOCKET_TICKET_TTL_MS } from '@ops-console/shared';
+import {
+  ErrorCode,
+  MEDIA_TICKET_TTL_MS,
+  PAIRING_CODE_TTL_MS,
+  PairingCodeChange,
+  Scope,
+  SOCKET_TICKET_TTL_MS,
+  type UnusedPairingCode,
+} from '@ops-console/shared';
+import { asc, eq, lte, or } from 'drizzle-orm';
+import { z } from 'zod';
 import { ApiError } from '../common/errors';
+import { pairingCodes } from '../db/schema';
+import type { Store } from '../db/store';
 
 /** Crockford's base32: no I, L, O or U, so a typed code has no look-alikes. 10 letters carry 50 bits. */
 const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
@@ -10,7 +22,7 @@ const TYPED_LENGTH = 10;
 const WRONG_CODES_PER_MINUTE = 10;
 const MINUTE_MS = 60_000;
 
-type Waiting = { scopes: Scope[]; label: string | null; expiresAt: number; keys: [string, string] };
+const scopesColumn = z.array(z.enum(Scope));
 
 const key = (secret: string) => createHash('sha256').update(secret).digest('hex');
 
@@ -28,26 +40,62 @@ function grouped(code: string): string {
   return `${code.slice(0, 4)}-${code.slice(4, 8)}-${code.slice(8)}`;
 }
 
-/** Pairing codes, in memory only: a restart voids every one not yet used (ADR 0003). */
+type Row = typeof pairingCodes.$inferSelect;
+
+/**
+ * Pairing codes, as rows holding only the hashes of the link secret and the typed code (ADR 0003). A code survives a
+ * restart; a used, cancelled or expired one is deleted.
+ */
 export class PairingCodes {
-  private readonly waiting = new Map<string, Waiting>();
   private wrong: number[] = [];
 
-  constructor(private readonly now: () => number = Date.now) {}
+  constructor(
+    private readonly store: Store,
+    private readonly changed: (id: string, change: PairingCodeChange) => void = () => {},
+    private readonly now: () => number = Date.now,
+  ) {}
 
   /** A link secret and a typed code, both valid 10 minutes and together once. */
-  make(scopes: readonly Scope[], label: string | null): { secret: string; typed: string; expiresAt: number } {
+  make(
+    scopes: readonly Scope[],
+    label: string | null,
+    address: string,
+  ): { secret: string; typed: string; code: UnusedPairingCode } {
     this.sweep();
     const secret = randomBytes(32).toString('base64url');
     const typed = Array.from({ length: TYPED_LENGTH }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
-    const entry: Waiting = {
-      scopes: [...new Set([Scope.Read, ...scopes])],
-      label,
-      expiresAt: this.now() + PAIRING_CODE_TTL_MS,
-      keys: [key(secret), key(typed)],
-    };
-    for (const k of entry.keys) this.waiting.set(k, entry);
-    return { secret, typed: grouped(typed), expiresAt: entry.expiresAt };
+    const row = this.store.write((tx) =>
+      tx
+        .insert(pairingCodes)
+        .values({
+          id: `pc_${randomBytes(9).toString('base64url')}`,
+          secretHash: key(secret),
+          typedHash: key(typed),
+          scopes: JSON.stringify([...new Set([Scope.Read, ...scopes])]),
+          label,
+          address,
+          createdAt: new Date(this.now()).toISOString(),
+          expiresAt: new Date(this.now() + PAIRING_CODE_TTL_MS).toISOString(),
+        })
+        .returning()
+        .get(),
+    );
+    this.changed(row.id, PairingCodeChange.Made);
+    return { secret, typed: grouped(typed), code: view(row) };
+  }
+
+  /** The codes still waiting, soonest to expire first. */
+  list(): UnusedPairingCode[] {
+    this.sweep();
+    return this.store.db.select().from(pairingCodes).orderBy(asc(pairingCodes.expiresAt)).all().map(view);
+  }
+
+  /** Cancels a waiting code; 404 when it was used, cancelled or ran out. */
+  cancel(id: string): void {
+    this.sweep();
+    const gone = this.store.write((tx) => tx.delete(pairingCodes).where(eq(pairingCodes.id, id)).returning().get());
+    if (!gone) throw new ApiError(404, ErrorCode.NotFound, 'No such code. It may have been used or run out.');
+    this.changed(id, PairingCodeChange.Cancelled);
   }
 
   /**
@@ -60,43 +108,94 @@ export class PairingCodes {
     if (this.wrong.length >= WRONG_CODES_PER_MINUTE) {
       throw new ApiError(429, ErrorCode.RateLimited, 'Too many wrong codes. Wait a minute and try again.');
     }
+    this.sweep();
     const trimmed = code.trim();
-    const entry = this.waiting.get(key(trimmed)) ?? this.waiting.get(key(normalizeTyped(trimmed)));
-    if (!entry || entry.expiresAt <= now) {
+    const typed = key(normalizeTyped(trimmed));
+    const row = this.store.write((tx) =>
+      tx
+        .delete(pairingCodes)
+        .where(or(eq(pairingCodes.secretHash, key(trimmed)), eq(pairingCodes.typedHash, typed)))
+        .returning()
+        .get(),
+    );
+    if (!row) {
       this.wrong.push(now);
       throw new ApiError(401, ErrorCode.PairingCodeInvalid, 'That code is wrong, used or expired. Make a new one.');
     }
-    for (const k of entry.keys) this.waiting.delete(k);
-    return { scopes: entry.scopes, label: entry.label };
+    this.changed(row.id, PairingCodeChange.Used);
+    return { scopes: scopesColumn.parse(JSON.parse(row.scopes)), label: row.label };
   }
 
   private sweep(): void {
-    const now = this.now();
-    for (const [k, entry] of this.waiting) if (entry.expiresAt <= now) this.waiting.delete(k);
+    const now = new Date(this.now()).toISOString();
+    this.store.write((tx) => tx.delete(pairingCodes).where(lte(pairingCodes.expiresAt, now)).run());
   }
 }
 
+function view(row: Row): UnusedPairingCode {
+  return {
+    id: row.id,
+    label: row.label,
+    scopes: scopesColumn.parse(JSON.parse(row.scopes)),
+    address: row.address,
+    created_at: row.createdAt,
+    expires_at: row.expiresAt,
+  };
+}
+
+/** Who a ticket was issued to: a Paired device, or a browser on this machine holding a Sign-in. */
+export type TicketHolder = { kind: 'device'; id: string } | { kind: 'sign_in'; id: string };
+
 /** Socket tickets: 30 seconds, one socket, in memory. */
 export class SocketTickets {
-  private readonly tickets = new Map<string, { deviceId: string; expiresAt: number }>();
+  private readonly tickets = new Map<string, { holder: TicketHolder; expiresAt: number }>();
 
   constructor(private readonly now: () => number = Date.now) {}
 
-  issue(deviceId: string): { ticket: string; expiresAt: number } {
+  issue(holder: TicketHolder): { ticket: string; expiresAt: number } {
     const now = this.now();
     for (const [k, held] of this.tickets) if (held.expiresAt <= now) this.tickets.delete(k);
     const ticket = randomBytes(32).toString('base64url');
     const expiresAt = now + SOCKET_TICKET_TTL_MS;
-    this.tickets.set(key(ticket), { deviceId, expiresAt });
+    this.tickets.set(key(ticket), { holder, expiresAt });
     return { ticket, expiresAt };
   }
 
-  /** The device a ticket was issued to, once; null for a wrong, used or old ticket. */
-  redeem(ticket: string): string | null {
+  /** Who a ticket was issued to, once; null for a wrong, used or old ticket. */
+  redeem(ticket: string): TicketHolder | null {
     const k = key(ticket);
     const held = this.tickets.get(k);
     if (!held) return null;
     this.tickets.delete(k);
-    return held.expiresAt > this.now() ? held.deviceId : null;
+    return held.expiresAt > this.now() ? held.holder : null;
+  }
+}
+
+/** A Media ticket's holder: the session token's own client too, as a tab may hold it. */
+export type MediaHolder = TicketHolder | { kind: 'session' };
+
+/**
+ * Media tickets: for an element that loads a URL itself and sends no header, as `<video>`. Each answers GETs of one
+ * path for 5 minutes, any number of times, since a video seeks with many range requests. In memory.
+ */
+export class MediaTickets {
+  private readonly tickets = new Map<string, { holder: MediaHolder; path: string; expiresAt: number }>();
+
+  constructor(private readonly now: () => number = Date.now) {}
+
+  issue(holder: MediaHolder, path: string): { ticket: string; expiresAt: number } {
+    const now = this.now();
+    for (const [k, held] of this.tickets) if (held.expiresAt <= now) this.tickets.delete(k);
+    const ticket = randomBytes(32).toString('base64url');
+    const expiresAt = now + MEDIA_TICKET_TTL_MS;
+    this.tickets.set(key(ticket), { holder, path, expiresAt });
+    return { ticket, expiresAt };
+  }
+
+  /** Who a ticket was issued to, when it is for `path` and still valid; null otherwise. */
+  holder(ticket: string, path: string): MediaHolder | null {
+    const held = this.tickets.get(key(ticket));
+    if (!held || held.path !== path || held.expiresAt <= this.now()) return null;
+    return held.holder;
   }
 }

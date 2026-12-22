@@ -108,9 +108,54 @@ export const pairedDevices = sqliteTable(
     revokedAt: text('revoked_at'),
     /** Null while the device waits for approval on the console's machine. */
     approvedAt: text('approved_at'),
+    /** Thumbprint of the Device key its token is bound to; null for a plain bearer token. */
+    dpopJkt: text('dpop_jkt'),
   },
   (table) => [index('paired_devices_seen_idx').on(table.lastSeenAt)],
 );
+
+/** Sign-ins: browsers on the console's machine signed in through `ops-console open` (ADR 0003). */
+export const signIns = sqliteTable('sign_ins', {
+  id: text().primaryKey().notNull(),
+  /** SHA-256 of the Sign-in token, hex. */
+  tokenHash: text('token_hash').notNull().unique(),
+  userAgent: text('user_agent'),
+  /** Thumbprint of the Device key its token is bound to; null for a plain bearer token. */
+  dpopJkt: text('dpop_jkt'),
+  createdAt: text('created_at').notNull().default(nowIso),
+  lastSeenAt: text('last_seen_at').notNull().default(nowIso),
+  revokedAt: text('revoked_at'),
+});
+
+/** Pairing codes not yet used. Used, cancelled and expired ones are deleted. */
+export const pairingCodes = sqliteTable('pairing_codes', {
+  id: text().primaryKey().notNull(),
+  /** SHA-256 of the link's secret, hex. */
+  secretHash: text('secret_hash').notNull().unique(),
+  /** SHA-256 of the typed code as normalized, hex. */
+  typedHash: text('typed_hash').notNull().unique(),
+  /** JSON array of Scope names; always holds `read`. */
+  scopes: text().notNull(),
+  label: text(),
+  /** The address its link names. */
+  address: text().notNull(),
+  createdAt: text('created_at').notNull().default(nowIso),
+  expiresAt: text('expires_at').notNull(),
+});
+
+/** Script tokens: scoped bearer tokens for scripts, made on the console's machine. */
+export const scriptTokens = sqliteTable('script_tokens', {
+  id: text().primaryKey().notNull(),
+  name: text().notNull(),
+  /** SHA-256 of the token, hex. */
+  tokenHash: text('token_hash').notNull().unique(),
+  /** JSON array of Scope names; always holds `read`. */
+  scopes: text().notNull(),
+  createdAt: text('created_at').notNull().default(nowIso),
+  expiresAt: text('expires_at').notNull(),
+  lastUsedAt: text('last_used_at'),
+  revokedAt: text('revoked_at'),
+});
 
 export const claudeAccounts = sqliteTable(
   'claude_accounts',

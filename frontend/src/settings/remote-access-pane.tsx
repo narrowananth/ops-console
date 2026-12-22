@@ -173,7 +173,8 @@ function ModeSection({ access }: { access: RemoteAccess }) {
   const error = set.error?.message ?? approval.error?.message ?? access.error;
   const retryMode = wantsTailscale ? RemoteAccessMode.Tailscale : access.mode;
   const mode = picked ?? access.mode;
-  const requireApproval = approval.isPending ? approval.variables.require_approval : access.require_approval;
+  const requireApproval =
+    (approval.isPending ? approval.variables.require_approval : undefined) ?? access.require_approval;
   return (
     <Section
       title="Remote access"

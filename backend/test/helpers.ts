@@ -3,7 +3,10 @@ import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { DynamicModule } from '@nestjs/common';
+import Database from 'better-sqlite3';
 import { type Daemon, startDaemon } from '../src/daemon';
+import { applyMigrations } from '../src/db/migrate';
+import { Store } from '../src/db/store';
 import type { KeychainHandoverTracker } from '../src/keychain/handover-state';
 import type { Keychain } from '../src/keychain/keychain';
 import type { KeychainWaitTracker } from '../src/keychain/keychain-wait';
@@ -61,6 +64,13 @@ export const registeredNpx = (...args: string[]): { command: string; args: strin
 
 export const FAKE_CLAUDE = fakeProgram(path.resolve(import.meta.dirname, 'fakes/claude.mjs'));
 export const MIGRATIONS_DIR = path.resolve(import.meta.dirname, '../drizzle');
+
+/** A migrated database in memory, for a unit that only needs rows. */
+export function memoryStore(): Store {
+  const sqlite = new Database(':memory:');
+  applyMigrations(sqlite, MIGRATIONS_DIR, () => {});
+  return new Store(sqlite, { publish: () => undefined } as never);
+}
 
 export async function tempDir(prefix = 'ops-console-'): Promise<string> {
   return mkdtemp(path.join(tmpdir(), prefix));

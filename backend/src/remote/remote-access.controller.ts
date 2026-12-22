@@ -1,8 +1,10 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Put, Req } from '@nestjs/common';
 import {
+  createMediaTicketSchema,
   createPairingCodeSchema,
   createPairingSchema,
   ErrorCode,
+  type MediaTicket,
   type PairedDevice,
   PairedDeviceRoute,
   type Pairing,
@@ -15,12 +17,14 @@ import {
   Scope,
   type SocketTicket,
   type TailscaleCheck,
+  type UnusedPairingCode,
 } from '@ops-console/shared';
 import type { Request } from 'express';
 import { z } from 'zod';
 import { ApiError, parseInput } from '../common/errors';
+import { DeviceProofs, DPOP_HEADER } from './device-proof';
 import { PairedDevices } from './paired-devices';
-import { PairingCodes, SocketTickets } from './pairing-codes';
+import { type MediaHolder, MediaTickets, PairingCodes, SocketTickets, type TicketHolder } from './pairing-codes';
 import { principalOf } from './principal';
 import { RemoteAccess } from './remote-access.service';
 import { AllowsPending, LOOPBACK_ONLY, RequiresScope } from './route-scope';
@@ -35,6 +39,8 @@ export class RemoteAccessController {
     @Inject(PairedDevices) private readonly devices: PairedDevices,
     @Inject(PairingCodes) private readonly codes: PairingCodes,
     @Inject(SocketTickets) private readonly tickets: SocketTickets,
+    @Inject(MediaTickets) private readonly media: MediaTickets,
+    @Inject(DeviceProofs) private readonly proofs: DeviceProofs,
   ) {}
 
   @Get('remote-access')
@@ -68,12 +74,15 @@ export class RemoteAccessController {
     await this.remote.openTailscale();
   }
 
-  /** Require approval for new devices, on or off. */
+  /** Require approval for new devices, on or off, and the Pairing address. */
   @Patch('remote-access')
   @RequiresScope(LOOPBACK_ONLY)
   patch(@Body() body: unknown): { data: RemoteAccessView } {
     const input = parseInput(patchRemoteAccessSchema, body, 'body');
-    return { data: this.remote.setRequireApproval(input.require_approval) };
+    // The address is checked first, so a body with a wrong address changes nothing.
+    if (input.pairing_address !== undefined) this.remote.setPairingAddress(input.pairing_address);
+    if (input.require_approval !== undefined) this.remote.setRequireApproval(input.require_approval);
+    return { data: this.remote.view(null) };
   }
 
   @Post('pairing-codes')
@@ -84,16 +93,26 @@ export class RemoteAccessController {
     if (view.mode === RemoteAccessMode.Off) {
       throw new ApiError(409, ErrorCode.RemoteAccessOff, 'Turn on Remote access first');
     }
-    const made = this.codes.make(input.scopes, input.label ?? null);
-    const address = view.addresses[0] ?? `http://${view.machine}:${view.port}`;
-    return {
-      data: {
-        code: made.typed,
-        link: `${address}/pair#code=${made.secret}`,
-        expires_at: new Date(made.expiresAt).toISOString(),
-        scopes: [...new Set([Scope.Read, ...input.scopes])],
-      },
-    };
+    if (input.address !== undefined && !this.remote.shows(input.address)) {
+      throw new ApiError(400, ErrorCode.ValidationFailed, 'Pick one of the addresses Remote access shows.');
+    }
+    const address = input.address ?? view.pairing_address ?? `http://${view.machine}:${view.port}`;
+    const made = this.codes.make(input.scopes, input.label ?? null, address);
+    return { data: { ...made.code, code: made.typed, link: `${address}/pair#code=${made.secret}` } };
+  }
+
+  /** Pairing codes not yet used, without their link or code. */
+  @Get('pairing-codes')
+  @RequiresScope(LOOPBACK_ONLY)
+  codesList(): { data: UnusedPairingCode[] } {
+    return { data: this.codes.list() };
+  }
+
+  @Delete('pairing-codes/:id')
+  @RequiresScope(LOOPBACK_ONLY)
+  @HttpCode(204)
+  cancelCode(@Param() params: unknown): void {
+    this.codes.cancel(parseInput(idParams, params, 'params').id);
   }
 
   /** The Remote port's one route without a credential: a Pairing code in, a Device token out. */
@@ -104,6 +123,7 @@ export class RemoteAccessController {
       throw new ApiError(404, ErrorCode.NotFound, 'Pairing happens on the Remote port, without a credential');
     }
     const input = parseInput(createPairingSchema, body, 'body');
+    const jkt = bindingKey(this.proofs, request);
     const granted = this.codes.redeem(input.code);
     const paired = this.devices.create({
       name: granted.label ?? input.name,
@@ -112,6 +132,7 @@ export class RemoteAccessController {
       userAgent: request.headers['user-agent'] ?? null,
       address: request.socket.remoteAddress ?? null,
       pending: this.remote.requiresApproval(),
+      jkt,
     });
     return { data: paired };
   }
@@ -119,11 +140,26 @@ export class RemoteAccessController {
   @Post('socket-tickets')
   @RequiresScope(Scope.Read)
   ticket(@Req() request: Request): { data: SocketTicket } {
-    const id = deviceId(request);
-    if (id === null) {
-      throw new ApiError(409, ErrorCode.InvalidState, 'A Loopback client opens sockets with its session token');
+    const holder = ticketHolder(request);
+    if (holder === null || holder.kind === 'session') {
+      throw new ApiError(
+        409,
+        ErrorCode.InvalidState,
+        'A script token opens no socket, and the session token opens one directly',
+      );
     }
-    const issued = this.tickets.issue(id);
+    const issued = this.tickets.issue(holder);
+    return { data: { ticket: issued.ticket, expires_at: new Date(issued.expiresAt).toISOString() } };
+  }
+
+  /** A ticket a `<video>` or `<audio>` element loads one GET path with, since it sends no header. */
+  @Post('media-tickets')
+  @RequiresScope(Scope.Read)
+  mediaTicket(@Req() request: Request, @Body() body: unknown): { data: MediaTicket } {
+    const { path } = parseInput(createMediaTicketSchema, body, 'body');
+    const holder = ticketHolder(request);
+    if (holder === null) throw new ApiError(409, ErrorCode.InvalidState, 'A script token sends its own header');
+    const issued = this.media.issue(holder, path);
     return { data: { ticket: issued.ticket, expires_at: new Date(issued.expiresAt).toISOString() } };
   }
 
@@ -163,6 +199,27 @@ export class RemoteAccessController {
     }
     this.devices.end(id);
   }
+}
+
+/** Who a ticket is issued to: the device, the Sign-in, or the session token's client; null for a Script token. */
+function ticketHolder(request: Request): MediaHolder | null {
+  const principal = principalOf(request);
+  if (principal.kind === 'device') return { kind: 'device', id: principal.device.id } satisfies TicketHolder;
+  if (principal.kind !== 'loopback') return null;
+  return principal.signInId === null ? { kind: 'session' } : { kind: 'sign_in', id: principal.signInId };
+}
+
+/**
+ * The Device key a new token is bound to: the thumbprint of the key that signed the request's proof, or null when it
+ * carries none. A proof that is there but fails is refused, so a page never believes it is bound when it is not.
+ */
+export function bindingKey(proofs: DeviceProofs, request: Request): string | null {
+  const proof = request.headers[DPOP_HEADER];
+  if (proof === undefined) return null;
+  const pathname = request.originalUrl.split('?')[0] ?? '';
+  const jkt = proofs.check(typeof proof === 'string' ? proof : undefined, request.method, pathname, null);
+  if (jkt === null) throw new ApiError(401, ErrorCode.Unauthorized, 'The Device key proof is wrong or stale.');
+  return jkt;
 }
 
 function deviceId(request: Request): string | null {

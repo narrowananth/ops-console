@@ -5,6 +5,7 @@ import {
   ActionKind,
   ActionOutcome,
   APPROVAL_WAIT_MS,
+  browserLabel,
   DEVICE_IDLE_EXPIRY_MS,
   ErrorCode,
   type PairedDevice,
@@ -77,6 +78,8 @@ export class PairedDevices {
     address: string | null;
     /** The device waits for approval on the console's machine before it may do anything. */
     pending: boolean;
+    /** The Device key the token is bound to; null for a plain bearer token. */
+    jkt: string | null;
   }): { token: string; device: PairedDevice } {
     const token = randomBytes(32).toString('base64url');
     const scopes = [...new Set([Scope.Read, ...input.scopes])];
@@ -92,6 +95,7 @@ export class PairedDevices {
           userAgent: input.userAgent,
           lastAddress: input.address,
           approvedAt: input.pending ? null : new Date().toISOString(),
+          dpopJkt: input.jkt,
         })
         .returning()
         .get(),
@@ -124,9 +128,13 @@ export class PairedDevices {
 
   /**
    * The device a Device token names, its last use extended, and whether it still waits for approval; null for a wrong,
-   * revoked or expired token, or a wait that ran out.
+   * revoked or expired token, a wait that ran out, or a bound token without its Device key's proof.
    */
-  authenticate(token: string, address: string | null): { device: DeviceIdentity; pending: boolean } | null {
+  authenticate(
+    token: string,
+    address: string | null,
+    proven: (jkt: string) => boolean,
+  ): { device: DeviceIdentity; pending: boolean } | null {
     this.dropEndedWaits();
     const row = this.store.db
       .select()
@@ -136,6 +144,7 @@ export class PairedDevices {
     const now = Date.now();
     const state = row ? stateOf(row, now) : null;
     if (!row || (state !== PairedDeviceState.Active && state !== PairedDeviceState.Pending)) return null;
+    if (row.dpopJkt !== null && !proven(row.dpopJkt)) return null;
     if (now - Date.parse(row.lastSeenAt) >= SEEN_WRITE_GAP_MS || row.lastAddress !== address) {
       this.store.write((tx) =>
         tx
@@ -210,6 +219,13 @@ export class PairedDevices {
     for (const listener of this.endListeners) listener(id);
   }
 
+  /** Revokes every active device, for Sign out all other devices; the count revoked. */
+  revokeAll(): number {
+    const ended = this.list(null).filter((device) => device.state === PairedDeviceState.Active);
+    for (const device of ended) this.end(device.id);
+    return ended.length;
+  }
+
   /** A device whose wait for approval ran out leaves no row: its pairing is void, as an unused code is. */
   private dropEndedWaits(): void {
     const cutoff = new Date(Date.now() - APPROVAL_WAIT_MS).toISOString();
@@ -246,6 +262,8 @@ export class PairedDevices {
         row.approvedAt === null ? new Date(Date.parse(row.createdAt) + APPROVAL_WAIT_MS).toISOString() : null,
       approved_at: row.approvedAt,
       current: row.id === currentId,
+      client: browserLabel(row.userAgent),
+      bound: row.dpopJkt !== null,
     };
   }
 

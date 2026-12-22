@@ -4,17 +4,25 @@ import type { PairedDeviceRoute, Scope } from '@ops-console/shared';
 /** A Paired device as a request carries it, read once per request. */
 export type DeviceIdentity = { id: string; name: string; scopes: readonly Scope[]; route: PairedDeviceRoute };
 
+/** A Script token as a request carries it. */
+export type ScriptIdentity = { id: string; name: string; scopes: readonly Scope[] };
+
 /**
  * Who a request comes from. Trust follows the listener the request reached, never its address (ADR 0003): a request on
- * the daemon's own port with the session token is a Loopback client; one on the Remote port is a Paired device, one
- * waiting for approval, or nobody yet on the routes that pair.
+ * the daemon's own port with the session token or a Sign-in token is a Loopback client; one on the Remote port is a
+ * Paired device, one waiting for approval, or nobody yet on the routes that pair. A Script token holds its own Scopes
+ * on either port.
  */
 export type Principal =
-  | { kind: 'loopback' }
+  // `signInId` names the Sign-in a browser holds; null for the session token.
+  | { kind: 'loopback'; signInId: string | null }
   | { kind: 'device'; device: DeviceIdentity }
+  | { kind: 'script'; script: ScriptIdentity }
   // Paired while approval is required, not yet approved: it may only learn whether it has been, or cancel.
   | { kind: 'pending'; device: DeviceIdentity }
-  | { kind: 'pairing' };
+  | { kind: 'pairing' }
+  // A browser on this machine swapping a Sign-in code for a Sign-in token.
+  | { kind: 'signing_in' };
 
 const remoteRequests = new WeakSet<IncomingMessage>();
 const principals = new WeakMap<IncomingMessage, Principal>();
@@ -41,5 +49,6 @@ export function principalOf(request: IncomingMessage): Principal {
 
 export function holds(principal: Principal, scope: Scope): boolean {
   if (principal.kind === 'loopback') return true;
+  if (principal.kind === 'script') return principal.script.scopes.includes(scope);
   return principal.kind === 'device' && principal.device.scopes.includes(scope);
 }
