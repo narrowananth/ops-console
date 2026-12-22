@@ -81,4 +81,21 @@ describe('the menus', () => {
     click(find(template[4], 'Open https://devbox.example-tailnet.ts.net'));
     expect(calls).toEqual(['console https://devbox.example-tailnet.ts.net']);
   });
+
+  it('link an SSH host, a WSL distribution on Windows only, or another console from File', () => {
+    const { actions, calls } = recorder();
+    const mac = menuTemplate('darwin', actions, none)[1];
+    expect(find(mac, 'Link WSL Distribution…')).toBeUndefined();
+    click(find(mac, 'Link SSH Host…'));
+    click(find(mac, 'Link Another Console…'));
+    click(find(mac, 'Environments…'));
+    expect(items(mac).at(-1)).toMatchObject({ role: 'close' });
+    click(find(menuTemplate('win32', actions, none)[0], 'Link WSL Distribution…'));
+    expect(calls).toEqual([
+      'page /settings?tab=environments&add=ssh',
+      'page /settings?tab=environments&add=console',
+      'page /settings?tab=environments',
+      'page /settings?tab=environments&add=wsl',
+    ]);
+  });
 });
