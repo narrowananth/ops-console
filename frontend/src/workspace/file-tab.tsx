@@ -1,8 +1,10 @@
 import { ErrorCode } from '@ops-console/shared';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { AttachmentViewer } from '../components/ui/attachment-viewer';
 import { contextMenuHandlers } from '../components/ui/context-menu';
 import { TokenText } from '../components/ui/diff-tokens';
 import { languageOfPath, useDualHighlighted } from '../components/ui/highlight';
+import { previewable } from '../components/ui/viewer/kinds';
 import { ApiError } from '../lib/api';
 import { useCopy } from '../lib/clipboard';
 import { EditorMark, type FileOpener, fileMenuEntries, useSaveSessionFile, useSessionFile } from '../lib/editors';
@@ -11,6 +13,8 @@ import { EditorMark, type FileOpener, fileMenuEntries, useSaveSessionFile, useSe
  * A file of the Session's folder in the right panel (t3code's file tab): its lines numbered and highlighted, the line a
  * link named marked and scrolled to, with Open in the editor and Copy path. Edit turns it into a text box; Save writes
  * it back, and a file that changed on disk since it opened is said so, with Overwrite and Reload to choose from.
+ * Preview opens the Viewer on the file's bytes, for what the Viewer draws: a notebook, a font, an Office file, a book,
+ * Markdown, an image.
  */
 export function FileTab({
   sessionId,
@@ -58,6 +62,19 @@ export function FileTab({
       { onSuccess: () => setDraft(null) },
     );
   };
+  const [previewing, setPreviewing] = useState(false);
+  const name = path.split('/').at(-1) ?? path;
+  // One object while the Viewer is open: a new one would have it read the file again.
+  const viewed = useMemo(
+    () => ({
+      name,
+      address: `/sessions/${encodeURIComponent(sessionId)}/file/raw?${new URLSearchParams({
+        path,
+        ...(repoId ? { repo_id: repoId } : {}),
+      })}`,
+    }),
+    [name, sessionId, path, repoId],
+  );
   const reload = () => {
     save.reset();
     setDraft(file.data ? { text: file.data.text ?? '', base: file.data.version } : null);
@@ -78,6 +95,11 @@ export function FileTab({
           {opener.current && <EditorMark id={opener.current} />}
           Open
         </button>
+        {draft === null && previewable(path) && (
+          <button type="button" title={`Preview ${name}`} onClick={() => setPreviewing(true)} className={TOOL}>
+            Preview
+          </button>
+        )}
         {draft === null ? (
           editable && (
             <button
@@ -166,7 +188,7 @@ export function FileTab({
             Could not read the file: {file.error.message}
           </p>
         ) : file.data.binary ? (
-          <Note>Binary file, not shown.</Note>
+          <Note>{previewable(path) ? 'Binary file: Preview draws it.' : 'Binary file, not shown.'}</Note>
         ) : text === null ? (
           <Note>The file is not in the Session’s folder.</Note>
         ) : lines.length === 1 && lines[0] === '' ? (
@@ -201,6 +223,7 @@ export function FileTab({
         )}
         {file.data?.truncated && <Note>Cut here: the file is longer than the panel reads.</Note>}
       </div>
+      {previewing && <AttachmentViewer viewed={viewed} onClose={() => setPreviewing(false)} />}
     </section>
   );
 }
