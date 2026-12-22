@@ -1,6 +1,10 @@
-import { PrMergeState, type PullRequestDetail } from '@ops-console/shared';
+import { PrFixKind, PrMergeState, type PullRequestDetail } from '@ops-console/shared';
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Button, Spinner } from '../components/ui/button';
+import { useStartPrFix } from '../lib/pr-host-queries';
 import { ago } from '../monitor/scan-scope';
+import { sessionPath } from './links';
 import { Avatar } from './pr-meta';
 
 /** A commit that brought the base into the branch, as Git and the hosts word it. */
@@ -83,6 +87,8 @@ export function PrCommits({ pr }: { pr: PullRequestDetail }) {
 /** Which files conflict with the base and how to resolve them; shown only when some do. */
 export function ConflictBanner({ pr, onOpenFile }: { pr: PullRequestDetail; onOpenFile: (name: string) => void }) {
   const check = pr.conflicts;
+  const fix = useStartPrFix(pr.repo_id, pr.number);
+  const navigate = useNavigate();
   if (check?.state !== PrMergeState.Conflict) return null;
   const inDiff = new Set(pr.files.map((file) => file.name));
   return (
@@ -101,7 +107,23 @@ export function ConflictBanner({ pr, onOpenFile }: { pr: PullRequestDetail; onOp
             {pr.branch} and {pr.base_branch} changed the same lines in {check.files.length}{' '}
             {check.files.length === 1 ? 'file' : 'files'}. It cannot merge until they are resolved on {pr.branch}.
           </span>
+          {fix.error && (
+            <span role="alert" className="text-xs text-warn">
+              {fix.error.message}
+            </span>
+          )}
         </div>
+        <Button
+          className="ml-auto flex-none px-3 py-1.5 text-xs"
+          disabled={fix.isPending}
+          title={`Open a Session on ${pr.branch} that merges ${pr.base_branch} and resolves the conflicts. It commits; you push.`}
+          onClick={() =>
+            fix.mutate({ kind: PrFixKind.Conflicts }, { onSuccess: (session) => navigate(sessionPath(session.id)) })
+          }
+        >
+          {fix.isPending && <Spinner />}
+          Resolve in a Session
+        </Button>
       </div>
       <ul className="m-0 list-none border-t border-accent-200 p-0">
         {check.files.map((name) => (

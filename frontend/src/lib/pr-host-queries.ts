@@ -186,8 +186,9 @@ export function useSetViewed(repoId: string, number: number) {
 }
 
 /** Each check on the head commit, with its link and whether the base requires it. */
-export function usePrChecks(repoId: string, number: number, headSha: string) {
+export function usePrChecks(repoId: string, number: number, headSha: string, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: [...prHostKeys.checks(repoId, number), headSha],
     queryFn: () =>
       apiGet(`${pullPath(repoId, number)}/checks`, z.object({ data: z.array(prCheckSchema) })).then(

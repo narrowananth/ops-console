@@ -1,6 +1,17 @@
-import type { PullRequestDetail } from '@ops-console/shared';
-import type { ReactNode } from 'react';
-import { Avatar, checksItem, ToneMark } from './pr-meta';
+import {
+  PrCapability,
+  type PrCheck,
+  PrCheckState,
+  PrFixKind,
+  PrState,
+  type PullRequestDetail,
+} from '@ops-console/shared';
+import { type ReactNode, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Button, Spinner } from '../components/ui/button';
+import { useApproveRuns, usePrArtifacts, usePrChecks, useStartPrFix } from '../lib/pr-host-queries';
+import { sessionPath } from './links';
+import { Avatar, checksItem, type Tone, ToneMark } from './pr-meta';
 
 /**
  * A card of the Decision column: its title and any mark on top, its content under. `flash` rings it for a moment when a
@@ -40,24 +51,201 @@ export function SideCard({
   );
 }
 
+const CHECK_TONE: Record<PrCheckState, Tone> = {
+  [PrCheckState.Queued]: 'wait',
+  [PrCheckState.Running]: 'run',
+  [PrCheckState.Passed]: 'ok',
+  [PrCheckState.Failed]: 'bad',
+  [PrCheckState.Skipped]: 'wait',
+  [PrCheckState.Cancelled]: 'bad',
+  [PrCheckState.WaitingApproval]: 'wait',
+};
+
+const CHECK_STATE: Record<PrCheckState, string> = {
+  [PrCheckState.Queued]: 'queued',
+  [PrCheckState.Running]: 'running',
+  [PrCheckState.Passed]: 'passed',
+  [PrCheckState.Failed]: 'failed',
+  [PrCheckState.Skipped]: 'skipped',
+  [PrCheckState.Cancelled]: 'cancelled',
+  [PrCheckState.WaitingApproval]: 'waiting for approval',
+};
+
+const failing = (check: PrCheck) => check.state === PrCheckState.Failed || check.state === PrCheckState.Cancelled;
+
+/**
+ * The checks on the head commit: each with its state, its page and whether the base requires it, failing ones first.
+ * Fix in a Session opens a Repo Session on the branch told which checks to fix; a run from a fork waits for Approve.
+ */
 export function ChecksCard({ pr, flash }: { pr: PullRequestDetail; flash: boolean }) {
   const item = checksItem(pr);
+  const listed = pr.capabilities.includes(PrCapability.Checks);
+  const checks = usePrChecks(pr.repo_id, pr.number, pr.head_sha, listed);
+  const fix = useStartPrFix(pr.repo_id, pr.number);
+  const approve = useApproveRuns(pr.repo_id, pr.number);
+  const navigate = useNavigate();
+  const all = checks.data ?? [];
+  const order = (check: PrCheck) => (failing(check) ? 0 : check.state === PrCheckState.Passed ? 2 : 1);
+  const sorted = [...all].sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name));
+  const broken = sorted.filter(failing);
+  const waiting = [
+    ...new Set(
+      all.filter((one) => one.state === PrCheckState.WaitingApproval && one.run_id !== null).map((one) => one.run_id),
+    ),
+  ] as string[];
+  const open = pr.state === PrState.Open;
+  const startFix = (names: string[]) =>
+    fix.mutate(
+      { kind: PrFixKind.FailingChecks, checks: names },
+      { onSuccess: (session) => navigate(sessionPath(session.id)) },
+    );
+  const title =
+    listed && all.length > 0
+      ? `${all.filter((one) => one.state === PrCheckState.Passed).length} of ${all.length} checks passed`
+      : item.title;
   return (
-    <SideCard id="pr-checks" label="Checks" title={item.title} mark={<ToneMark tone={item.tone} />} flash={flash}>
-      <p className="m-0 text-xs text-neutral-700">
-        {item.tip}.{' '}
+    <SideCard id="pr-checks" label="Checks" title={title} mark={<ToneMark tone={item.tone} />} flash={flash}>
+      {listed && checks.isError && (
+        <p role="alert" className="m-0 mb-1.5 text-xs text-warn">
+          Could not read the checks: {checks.error.message}
+        </p>
+      )}
+      {listed && sorted.length > 0 ? (
+        <ul aria-label="Each check" className="m-0 mb-2 flex list-none flex-col gap-1 p-0 text-xs">
+          {sorted.map((check) => (
+            <li key={check.name} className="flex items-center gap-1.5" title={check.description ?? undefined}>
+              <ToneMark tone={CHECK_TONE[check.state]} />
+              {check.url ? (
+                <a
+                  href={check.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="min-w-0 flex-1 truncate text-text no-underline hover:underline"
+                >
+                  {check.name}
+                </a>
+              ) : (
+                <span className="min-w-0 flex-1 truncate">{check.name}</span>
+              )}
+              {check.required && (
+                <span
+                  title={`${pr.base_branch} requires it to pass before a merge`}
+                  className="flex-none rounded-full bg-neutral-200 px-1.5 text-[10px] font-semibold text-neutral-800"
+                >
+                  Required
+                </span>
+              )}
+              <span className="sr-only">{CHECK_STATE[check.state]}</span>
+              {open && failing(check) && (
+                <button
+                  type="button"
+                  aria-label={`Fix ${check.name} in a Session`}
+                  title={`Open a Session on ${pr.branch} that fixes ${check.name}`}
+                  disabled={fix.isPending}
+                  onClick={() => startFix([check.name])}
+                  className="flex-none cursor-pointer border-0 bg-transparent p-0 text-[11px] font-semibold text-accent-700 hover:underline disabled:opacity-60"
+                >
+                  Fix
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="m-0 mb-1.5 text-xs text-neutral-700">
+          {listed && checks.isPending ? 'Reading the checks…' : `${item.tip}.`}
+        </p>
+      )}
+      <div className="flex flex-col gap-1.5">
+        {open && broken.length > 0 && (
+          <Button
+            variant="primary"
+            className="justify-center px-3 py-1.5 text-xs"
+            disabled={fix.isPending}
+            title={`Open a Session on ${pr.branch} told which checks failed, with their links. It commits; you push.`}
+            onClick={() => startFix(broken.map((one) => one.name))}
+          >
+            {fix.isPending && <Spinner />}
+            Fix in a Session
+          </Button>
+        )}
+        {open && waiting.length > 0 && pr.capabilities.includes(PrCapability.ApproveWorkflows) && (
+          <Button
+            className="justify-center px-3 py-1.5 text-xs"
+            disabled={approve.isPending}
+            title="These runs come from a fork. Let them run on the host."
+            onClick={() => approve.mutate(waiting)}
+          >
+            Approve and run
+          </Button>
+        )}
+        {(fix.error ?? approve.error) && (
+          <p role="alert" className="m-0 text-xs text-warn">
+            {(fix.error ?? approve.error)?.message}
+          </p>
+        )}
+        {pr.capabilities.includes(PrCapability.Artifacts) && <Artifacts pr={pr} />}
         <a
           href={pr.url}
           target="_blank"
           rel="noreferrer"
-          className="font-semibold text-accent-700 no-underline hover:underline"
+          className="text-xs font-semibold text-accent-700 no-underline hover:underline"
         >
           See them on {pr.host} ↗
         </a>
-      </p>
+      </div>
     </SideCard>
   );
 }
+
+/** Files the pull request's CI runs kept, read when the operator opens the list. */
+function Artifacts({ pr }: { pr: PullRequestDetail }) {
+  const [open, setOpen] = useState(false);
+  const artifacts = usePrArtifacts(pr.repo_id, pr.number, open);
+  return (
+    <details className="text-xs" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer text-neutral-800">Artifacts</summary>
+      {artifacts.isPending ? (
+        <p className="m-0 mt-1 text-neutral-700">{open ? 'Reading…' : ''}</p>
+      ) : artifacts.isError ? (
+        <p role="alert" className="m-0 mt-1 text-warn">
+          Could not read them: {artifacts.error.message}
+        </p>
+      ) : artifacts.data.length === 0 ? (
+        <p className="m-0 mt-1 text-neutral-700">The CI kept no files.</p>
+      ) : (
+        <ul className="m-0 mt-1 flex list-none flex-col gap-0.5 p-0">
+          {artifacts.data.map((one) => (
+            <li key={one.id} className="flex items-center gap-1.5">
+              {one.expired ? (
+                <span className="min-w-0 flex-1 truncate text-neutral-600">{one.name} (expired)</span>
+              ) : (
+                <a
+                  href={one.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="min-w-0 flex-1 truncate text-text no-underline hover:underline"
+                >
+                  {one.name}
+                </a>
+              )}
+              {one.size_bytes !== null && (
+                <span className="flex-none text-neutral-600 tabular-nums">{sizeOf(one.size_bytes)}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </details>
+  );
+}
+
+const sizeOf = (bytes: number) =>
+  bytes < 1024
+    ? `${bytes} B`
+    : bytes < 1024 ** 2
+      ? `${(bytes / 1024).toFixed(0)} KB`
+      : `${(bytes / 1024 ** 2).toFixed(1)} MB`;
 
 export function PeopleCard({ pr, flash }: { pr: PullRequestDetail; flash: boolean }) {
   const approvals = pr.approved_by.length;
