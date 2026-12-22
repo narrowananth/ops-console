@@ -17,7 +17,7 @@ import { BrowserService } from './browser.service';
 const sessionParams = z.object({ id: z.string().min(1) });
 const tabParams = z.object({ tabId: z.string().min(1) });
 
-@RequiresScope(Scope.Terminal)
+@RequiresScope(Scope.Browser)
 @Controller()
 export class BrowserController {
   constructor(@Inject(BrowserService) private readonly browser: BrowserService) {}

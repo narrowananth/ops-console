@@ -54,7 +54,7 @@ export function proxiedModels(served: { id: string; owner: string }[]): AgentMod
 const withCapabilities = (models: AgentModel[]): AgentModel[] =>
   models.map((one) => ({ ...one, capabilities: one.capabilities ?? capabilitiesOf(one.id) }));
 
-@RequiresScope(Scope.Settings)
+@RequiresScope(Scope.Accounts)
 @Controller('agent-accounts')
 export class AccountsController {
   constructor(

@@ -10,7 +10,9 @@ import {
 } from '@ops-console/shared';
 import { eq, isNull } from 'drizzle-orm';
 import { SessionsService } from '../agent/sessions.service';
+import { DATA_DIR } from '../common/data-dir';
 import { ApiError } from '../common/errors';
+import { isServerInternal } from '../common/server-internal';
 import { repos } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { GIT, Git } from '../repos/git';
@@ -49,6 +51,7 @@ export class FileMenuService {
     @Inject(GIT) private readonly git: Git,
     @Inject(SessionsService) private readonly sessions: SessionsService,
     @Inject(WorkspaceSessionsService) private readonly workspace: WorkspaceSessionsService,
+    @Inject(DATA_DIR) private readonly dataDir: string,
   ) {}
 
   async menu(query: { session_id: string; q?: string }): Promise<FileMenu> {
@@ -87,9 +90,10 @@ export class FileMenuService {
       wholeWord: query.whole_word,
       regex: query.regex,
     });
+    const shown = found.filter((match) => !isServerInternal(path.resolve(folder, match.path), this.dataDir));
     return {
-      matches: found.slice(0, SEARCH_LIMIT).map((match) => ({ ...match, text: match.text.slice(0, LINE_CHARS) })),
-      truncated: found.length > SEARCH_LIMIT,
+      matches: shown.slice(0, SEARCH_LIMIT).map((match) => ({ ...match, text: match.text.slice(0, LINE_CHARS) })),
+      truncated: shown.length > SEARCH_LIMIT,
     };
   }
 
@@ -111,7 +115,10 @@ export class FileMenuService {
     const now = Date.now();
     const kept = this.listed.get(folder);
     if (kept && now - kept.at < KEEP_MS) return kept.files;
-    const files = this.git.files(folder);
+    // A data folder inside a Repo keeps its Server-internal files out of the menu.
+    const files = this.git
+      .files(folder)
+      .then((all) => all.filter((file) => !isServerInternal(path.resolve(folder, file), this.dataDir)));
     this.listed.set(folder, { at: now, files });
     return files;
   }

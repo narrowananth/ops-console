@@ -14,6 +14,7 @@ import { SESSION, type Session } from './common/session';
 import { StartupQueue } from './common/startup-queue';
 import { WsHub } from './common/ws-hub';
 import { STORE, type Store } from './db/store';
+import { DesktopAppController, DesktopAppLink } from './desktop-app/desktop-app';
 import { DiagnosticsModule, type DiagnosticsParts } from './diagnostics/diagnostics.module';
 import type { KeychainHandoverTracker } from './keychain/handover-state';
 import type { Keychain } from './keychain/keychain';
@@ -61,7 +62,7 @@ export class AppModule {
         ClaudeCliModule.forRoot(parts.claudeBin),
         ...parts.modules,
       ],
-      controllers: [HealthController, DaemonStopController],
+      controllers: [HealthController, DaemonStopController, DesktopAppController],
       providers: [
         { provide: DATA_DIR, useValue: parts.dataDir },
         { provide: DAEMON_ADDRESS, useValue: parts.address },
@@ -70,6 +71,7 @@ export class AppModule {
         { provide: WsHub, useValue: parts.hub },
         StartupRecovery,
         DaemonStop,
+        { provide: DesktopAppLink, inject: [WsHub], useFactory: (hub: WsHub) => new DesktopAppLink(hub) },
         ActionLogService,
         { provide: StartupQueue, useValue: parts.startup },
         { provide: APP_FILTER, useClass: ErrorFilter },

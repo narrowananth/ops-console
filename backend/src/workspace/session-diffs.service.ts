@@ -18,7 +18,9 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { SessionKinds } from '../agent/session-kinds';
 import { extraRepoIds, type SessionRow, SessionsService } from '../agent/sessions.service';
 import { TurnCheckpoints } from '../agent/turn-checkpoints';
+import { DATA_DIR } from '../common/data-dir';
 import { ApiError } from '../common/errors';
+import { refuseServerInternal } from '../common/server-internal';
 import { repos } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { diffOf, GIT, Git, GitFailed } from '../repos/git';
@@ -40,6 +42,7 @@ export class SessionDiffs {
     @Inject(SessionKinds) private readonly kinds: SessionKinds,
     @Inject(TurnCheckpoints) private readonly checkpoints: TurnCheckpoints,
     @Inject(FOLDER_OPENER) private readonly opener: FolderOpener,
+    @Inject(DATA_DIR) private readonly dataDir: string,
   ) {}
 
   /** The changes `query` names. A Repo Session before its worktree exists has none. */
@@ -146,6 +149,7 @@ export class SessionDiffs {
     if (relative.startsWith('..') || path.isAbsolute(relative)) {
       throw new ApiError(400, ErrorCode.ValidationFailed, 'path: a file inside the folder');
     }
+    await refuseServerInternal(real, this.dataDir);
     const kind = await stat(real);
     if (!kind.isFile()) return null;
     return readFile(real);
