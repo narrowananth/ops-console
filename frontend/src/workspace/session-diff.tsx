@@ -547,9 +547,10 @@ export function DiffPanel({
             </p>
           ) : (
             <ul aria-label="Changed files" className="m-0 flex list-none flex-col gap-2 p-0">
-              {shown.map((file) => (
+              {shown.map((file, index) => (
                 <FileItem
                   key={file.name}
+                  eager={index < EAGER_FILES}
                   file={file}
                   collapsed={isCollapsed(file)}
                   layout={layout}
@@ -648,6 +649,7 @@ function FileItem({
   onPreview,
   onComment,
   onRemoveComment,
+  eager,
 }: {
   file: SessionDiffFile;
   collapsed: boolean;
@@ -666,7 +668,23 @@ function FileItem({
   onPreview?: (target: FileTarget) => void;
   onComment: Parameters<typeof DiffFileView>[0]['onComment'];
   onRemoveComment: (id: string) => void;
+  /** Drawn at once, not when a scroll reaches it: the first few files. */
+  eager: boolean;
 }) {
+  // The body draws once a scroll brings it near; until then a box of about its height holds its place, so a long diff
+  // opens at once and a fast scroll draws only the files it stops on.
+  const item = useRef<HTMLLIElement>(null);
+  const [near, setNear] = useState(eager);
+  useEffect(() => {
+    const node = item.current;
+    if (near || !node) return;
+    const seen = new IntersectionObserver((entries) => entries.some((entry) => entry.isIntersecting) && setNear(true), {
+      rootMargin: '800px 0px',
+    });
+    seen.observe(node);
+    return () => seen.disconnect();
+  }, [near]);
+  const drawn = near || find.current !== null || comments.length > 0;
   const [wantText, setWantText] = useState(false);
   const fileText = useSessionFile(
     sessionId,
@@ -711,7 +729,7 @@ function FileItem({
   const changed = file.lines.some((line) => line.sign !== ' ');
   const [copied, copy] = useCopy();
   return (
-    <li data-diff-file={file.name} className="overflow-hidden rounded-md border border-line bg-card">
+    <li ref={item} data-diff-file={file.name} className="overflow-hidden rounded-md border border-line bg-card">
       {/* biome-ignore lint/a11y/noStaticElementInteractions: the header's buttons take the keys; this adds their right-click menu */}
       <div
         className="sticky top-0 z-10 flex w-full items-center gap-2 bg-card px-2.5 py-1.5"
@@ -774,6 +792,10 @@ function FileItem({
                   ? 'Too big to show.'
                   : 'Empty file.'}
             </Note>
+          ) : !drawn ? (
+            <div aria-busy="true" data-diff-pending="" style={{ height: Math.min(file.lines.length, 400) * 20 }}>
+              <span className="sr-only">The changes show when a scroll reaches them.</span>
+            </div>
           ) : (
             <DiffFileView
               file={file}
@@ -794,6 +816,9 @@ function FileItem({
     </li>
   );
 }
+
+/** Files drawn as the panel opens; the rest draw as a scroll reaches them. */
+const EAGER_FILES = 8;
 
 function Note({ children }: { children: string }) {
   return <p className="m-0 px-3 py-2 text-xs text-neutral-700">{children}</p>;

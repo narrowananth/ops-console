@@ -222,10 +222,15 @@ export function DiffFileView({
   const enter = (index: number) => {
     if (dragging.current !== null) setPicked({ from: dragging.current, to: index });
   };
+  const tooLong = (row: DiffRow) => wrap && row.text.length > SCREEN_READER_MAX_LINE_CHARS;
   const gutter = (row: DiffRow, number: number | null, side: 'old' | 'new') => (
     <td
       className={`${GUTTER} ${isPicked(row.index) ? 'bg-accent-200 text-text' : LOOK[row.sign].gutter}`}
-      aria-label={number === null ? undefined : `${side === 'old' ? 'Old' : 'New'} line ${number}`}
+      aria-label={
+        number === null
+          ? undefined
+          : `${side === 'old' ? 'Old' : 'New'} line ${number}${tooLong(row) ? `. ${LONG_LINE_NOTE}` : ''}`
+      }
       onMouseDown={(event) => {
         if (number === null || event.button !== 0) return;
         event.preventDefault();
@@ -340,7 +345,12 @@ export function DiffFileView({
                         >
                           {SIGN[pair.left.sign]}
                         </td>
-                        <td className={`pr-3 ${textCell} ${LOOK[pair.left.sign].row}`}>{code(pair.left)}</td>
+                        <td
+                          aria-hidden={tooLong(pair.left) || undefined}
+                          className={`pr-3 ${textCell} ${LOOK[pair.left.sign].row}`}
+                        >
+                          {code(pair.left)}
+                        </td>
                       </>
                     ) : (
                       <td colSpan={3} className="bg-neutral-200/60" />
@@ -353,7 +363,12 @@ export function DiffFileView({
                         >
                           {SIGN[pair.right.sign]}
                         </td>
-                        <td className={`pr-3 ${textCell} ${LOOK[pair.right.sign].row}`}>{code(pair.right)}</td>
+                        <td
+                          aria-hidden={tooLong(pair.right) || undefined}
+                          className={`pr-3 ${textCell} ${LOOK[pair.right.sign].row}`}
+                        >
+                          {code(pair.right)}
+                        </td>
                       </>
                     ) : (
                       <td colSpan={3} className="bg-neutral-200/60" />
@@ -384,7 +399,9 @@ export function DiffFileView({
                   {gutter(row, row.old, 'old')}
                   {gutter(row, row.new, 'new')}
                   <td className={`w-px select-none pr-1 pl-3 align-top ${LOOK[row.sign].sign}`}>{SIGN[row.sign]}</td>
-                  <td className={`pr-4 ${textCell}`}>{code(row)}</td>
+                  <td aria-hidden={tooLong(row) || undefined} className={`pr-4 ${textCell}`}>
+                    {code(row)}
+                  </td>
                 </tr>
                 <Below span={4} node={below(row)} />
               </Fragment>
@@ -397,6 +414,13 @@ export function DiffFileView({
 }
 
 const TABLE = 'min-w-full border-collapse font-mono text-xs leading-5';
+
+/**
+ * A wrapped line longer than this is hidden from screen readers, with a note on its number instead: Chromium describes
+ * every row of a wrapped line before it paints, and a one-line file of a few MB froze the window for most of a minute.
+ */
+export const SCREEN_READER_MAX_LINE_CHARS = 100_000;
+export const LONG_LINE_NOTE = 'This line is too long for screen readers. Turn off wrapping to read it.';
 
 type GapItem = { gap: Gap; hidden: number };
 type Pair = GapItem | { hunk: DiffRow } | { left: DiffRow | null; right: DiffRow | null };
