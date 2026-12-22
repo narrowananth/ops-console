@@ -349,6 +349,7 @@ export class BrowserTab {
       }
       this.pendingDialog = dialog;
       this.set({ dialog: { kind, message: dialog.message(), default_value: dialog.defaultValue() } });
+      for (const shown of this.dialogWaiters.splice(0)) shown();
     });
     page.on('filechooser', (chooser) => {
       this.chooser = chooser;
@@ -422,6 +423,8 @@ export class BrowserTab {
 
   private async read(): Promise<void> {
     clearTimeout(this.reading);
+    // The page's script waits on its dialog, and a title read would wait with it.
+    if (this.pendingDialog) return;
     // Each read stands alone: a page that navigates under one of them must not lose the title.
     const [history, title, favicon] = await Promise.allSettled([
       this.cdp.send('Page.getNavigationHistory'),
@@ -446,7 +449,7 @@ export class BrowserTab {
    * on a timer, so the tab follows.
    */
   async pollTitleAndIcon(): Promise<void> {
-    if (this.dead || this.state.error) return;
+    if (this.dead || this.state.error || this.pendingDialog) return;
     const [title, favicon] = await Promise.all([
       this.page.title().catch(() => null),
       this.page
@@ -476,6 +479,8 @@ export class BrowserTab {
   // The page's dialogs
 
   private pendingDialog: Dialog | null = null;
+  /** Loads that end when the page shows a dialog: the page's script waits on it, and so would the load. */
+  private dialogWaiters: (() => void)[] = [];
 
   /** Answers the dialog the page shows: OK, with a prompt's text, or Cancel. */
   async answerDialog(accept: boolean, promptText?: string): Promise<void> {
@@ -501,15 +506,29 @@ export class BrowserTab {
     // A dialog holds the page's script, and a navigation under it would wait for its answer.
     this.dropDialog();
     this.set({ url, error: null, loading: true });
+    let shown = false;
+    let waiter = () => {};
+    const dialog = new Promise<void>((resolve) => {
+      waiter = () => {
+        shown = true;
+        resolve();
+      };
+      this.dialogWaiters.push(waiter);
+    });
     try {
       // The page is usable once its document is parsed; `loading` ends at the `load` event, which a slow image can hold.
-      await this.page.goto(url, { waitUntil: 'domcontentloaded', timeout });
+      const loaded = this.page.goto(url, { waitUntil: 'domcontentloaded', timeout });
+      loaded.catch(() => {});
+      await Promise.race([loaded, dialog]);
       await this.read().catch(() => {});
       return null;
     } catch (error) {
+      if (shown) return null;
       const message = describeFailure(errorText(error), url);
       this.set({ loading: false, ...(message ? { error: message } : {}) });
       return message;
+    } finally {
+      this.dialogWaiters = this.dialogWaiters.filter((one) => one !== waiter);
     }
   }
 
@@ -580,6 +599,16 @@ export class BrowserTab {
 
   get agentBusy(): boolean {
     return this.agentCalls > 0;
+  }
+
+  /** True takes the tab from the agent, whose tools then leave it alone; false hands it back. */
+  takeControl(take: boolean): void {
+    this.set({ control: take ? 'operator' : null });
+  }
+
+  /** Tells the tab's viewers something that is not the tab's state. */
+  announce(message: BrowserServerMessage): void {
+    this.send(message);
   }
 
   markOpenedBy(opener: TabOpener): void {
