@@ -1156,6 +1156,25 @@ Sending Trace spans and daemon log lines to an OpenTelemetry collector over HTTP
 environment or from Diagnostics; headers come only from the environment, so the settings hold no secret.
 _Avoid_: telemetry, OTel sink
 
+**Managed policy**:
+What an administrator deploys for every user of a machine: a policy file, a macOS configuration profile or the
+Windows Group Policy registry key. The daemon reads it once at start; one it cannot fully enforce, or two sources at
+once, stops the daemon. It sets Managed settings and limits: the Access ceiling, allowed agents, Remote access modes,
+OTLP export, layout commands, updates and outside MCP clients. `GET /policy` and `ops-console policy` show it.
+_Avoid_: admin policy, enterprise config
+
+**Managed setting**:
+A setting the Managed policy sets. Locked, it reads as the policy says, shows the Managed by note and refuses a change
+(409 `setting_locked`); not locked, it replaces the default until the operator changes it.
+_Avoid_: enforced setting
+
+**Managed by note**:
+The line "Managed by <organization>" beside a Managed setting or a limited control, with the policy's support link.
+
+**Access ceiling**:
+The highest Access mode the Managed policy allows. A Session set above it is refused; a new Session starts at it.
+_Avoid_: max mode
+
 **Remote access**:
 The setting that lets machines other than the console's own reach it: `off` (the default, loopback only), `lan` (the
 Remote port on every interface, plain HTTP) or `tailscale` (the Remote port behind Tailscale Serve, HTTPS on the
@@ -1214,6 +1233,31 @@ A 30-second, one-use credential a Paired device swaps its Device token for, to o
 
 **Session token**:
 The per-start credential in the runtime file. Accepted only on the daemon's own port, never on the Remote port.
+
+**MCP endpoint**:
+`/mcp`: the console's Sessions served to MCP clients over Streamable HTTP, with six tools (`list_sessions`,
+`read_session`, `start_session`, `send_message`, `get_milestones`, `tool_search`). On the daemon's own port it takes an
+MCP client's token; on the Remote port only a Device token, with its Scopes. The Managed policy can close it.
+
+**MCP client**:
+An agent or program outside the console (Claude Desktop, Cursor, a script) that calls the MCP endpoint, signed in by
+OAuth after the operator allows it on the approval page, or with a Client token. It acts as a Loopback client limited
+to the endpoint's tools; a message it sends runs as the operator's. Settings › MCP clients lists it with Revoke.
+_Avoid_: external agent, MCP consumer
+
+**Client token**:
+A long-lived credential for an MCP client that cannot sign in by OAuth, made in Settings › MCP clients and shown once.
+It does not expire; Revoke ends it. The daemon keeps only its SHA-256.
+_Avoid_: API key, MCP token
+
+**Milestone**:
+A Session event an MCP client catches up on: a run ended (done, failed, stopped, usage limit) or the Session needs the
+operator (an Approval, an Agent question, a Masked field).
+
+**Milestone feed**:
+The last 1,000 Milestones, kept in memory, each with a cursor. `get_milestones` and `GET /milestones` return those after
+a cursor, oldest first; a cursor from an earlier start or older than the oldest kept answers `reset: true`.
+_Avoid_: event stream, notifications
 
 **Desktop app**:
 The Electron app that shows the console on this machine in a window of its own. It attaches to the daemon, starting it
