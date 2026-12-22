@@ -20,6 +20,8 @@ const DEVICE = {
   approval_expires_at: null,
   approved_at: '2026-12-21T10:00:00.000Z',
   current: false,
+  client: 'Firefox on macOS',
+  bound: false,
 };
 
 /** Waiting for approval: its wait ends nine minutes from now. */
@@ -35,6 +37,26 @@ const WAITING = () => ({
 
 /** A second device waiting that shows the same code as `WAITING`, so a code alone is ambiguous. */
 const TWIN = () => ({ ...WAITING(), id: 'dev_three', name: 'Tablet · Chrome' });
+
+/** An unused Pairing code with seven minutes left. */
+const UNUSED = () => ({
+  id: 'pc_one',
+  label: 'Laptop',
+  scopes: ['read', 'sessions'],
+  address: 'http://192.0.2.1:4546',
+  created_at: '2026-12-21T10:00:00.000Z',
+  expires_at: new Date(Date.now() + 7 * 60_000).toISOString(),
+});
+
+const SCRIPT_TOKEN = {
+  id: 'st_one',
+  name: 'backup',
+  scopes: ['read'],
+  created_at: '2026-12-21T10:00:00.000Z',
+  expires_at: '2027-01-20T10:00:00.000Z',
+  last_used_at: null,
+  state: 'active',
+};
 
 type Call = { method: string; url: string; body: unknown };
 
@@ -54,6 +76,7 @@ async function fakeDaemon(listed: () => unknown[] = () => [DEVICE, WAITING()]) {
     machine: 'devbox',
     device: null,
     tailnet: null,
+    pairing_address: mode === 'off' ? null : 'http://192.0.2.1:4546',
   });
   const server: Server = createServer((request, response) => {
     let raw = '';
@@ -83,9 +106,14 @@ async function fakeDaemon(listed: () => unknown[] = () => [DEVICE, WAITING()]) {
       if (key === 'POST /api/pairing-codes') {
         if (mode === 'off')
           return send(409, { error: { code: 'remote_access_off', message: 'Turn on Remote access first' } });
-        const scopes = ['read', ...(body as { scopes: string[] }).scopes];
+        const asked = body as { scopes: string[]; label?: string; address?: string };
+        const scopes = [...new Set(['read', ...asked.scopes])];
         return send(201, {
           data: {
+            id: 'pc_one',
+            label: asked.label ?? null,
+            address: asked.address ?? 'http://192.0.2.1:4546',
+            created_at: '2026-12-21T10:00:00.000Z',
             code: 'K7QF-M2XP-9H',
             link: 'http://192.0.2.1:4546/pair#code=secret',
             expires_at: '2026-12-21T10:10:00.000Z',
@@ -98,6 +126,17 @@ async function fakeDaemon(listed: () => unknown[] = () => [DEVICE, WAITING()]) {
         return send(200, { data: view() });
       }
       if (key === 'GET /api/paired-devices') return send(200, { data: listed() });
+      if (key === 'GET /api/pairing-codes') return send(200, { data: [UNUSED()] });
+      if (key === 'DELETE /api/pairing-codes/pc_one') return send(204);
+      if (key === 'POST /api/sign-outs') return send(200, { data: { devices: 2, sign_ins: 1 } });
+      if (key === 'GET /api/script-tokens') return send(200, { data: [SCRIPT_TOKEN] });
+      if (key === 'POST /api/script-tokens') {
+        const asked = body as { name: string; scopes: string[] };
+        return send(201, {
+          data: { token: 'opsc_secret', script_token: { ...SCRIPT_TOKEN, name: asked.name, scopes: asked.scopes } },
+        });
+      }
+      if (key === 'DELETE /api/script-tokens/st_one') return send(204);
       if (key === 'DELETE /api/paired-devices/dev_one' || key === 'DELETE /api/paired-devices/dev_two')
         return send(204);
       if (key === 'POST /api/paired-devices/dev_two/approve')
@@ -174,6 +213,55 @@ describe('ops-console remote, pair and devices', () => {
     expect(daemon.calls.at(-1)?.body).toEqual({ scopes: ['sessions', 'terminal'], label: 'Laptop' });
 
     expect((await cli(daemon.dataDir, ['pair', '--scope', 'root'])).code).toBe(2);
+  });
+
+  it('fills Scopes from a bundle, picks the address, and lists and cancels unused codes', async () => {
+    const daemon = await started();
+    await cli(daemon.dataDir, ['remote', 'lan']);
+    const made = await cli(daemon.dataDir, ['pair', '--bundle', 'standard', '--address', 'http://192.0.2.1:4546']);
+    expect(made.code).toBe(0);
+    expect(made.stdout).toContain('id       pc_one');
+    expect(daemon.calls.at(-1)?.body).toEqual({
+      scopes: ['read', 'sessions', 'terminal', 'browser'],
+      address: 'http://192.0.2.1:4546',
+    });
+    expect((await cli(daemon.dataDir, ['pair', '--bundle', 'admin'])).code).toBe(2);
+
+    const list = await cli(daemon.dataDir, ['pair', 'list']);
+    expect(list.code).toBe(0);
+    expect(list.stdout).toMatch(/pc_one {2}(7:00|6:5\d) {2}http:\/\/192\.0\.2\.1:4546 {2}read,sessions {2}Laptop/);
+
+    const cancel = await cli(daemon.dataDir, ['pair', 'cancel', 'pc_one']);
+    expect(cancel.code).toBe(0);
+    expect(daemon.calls.at(-1)).toMatchObject({ method: 'DELETE', url: '/api/pairing-codes/pc_one' });
+    expect((await cli(daemon.dataDir, ['pair', 'cancel', 'pc_gone'])).code).toBe(1);
+    expect((await cli(daemon.dataDir, ['pair', 'cancel'])).code).toBe(2);
+  });
+
+  it('signs out every other device with devices revoke --all', async () => {
+    const daemon = await started();
+    const result = await cli(daemon.dataDir, ['devices', 'revoke', '--all']);
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain('Signed out 2 Paired devices and 1 browser on this machine.');
+    expect(daemon.calls.at(-1)).toMatchObject({ method: 'POST', url: '/api/sign-outs' });
+  });
+
+  it('issues, lists and revokes Script tokens', async () => {
+    const daemon = await started();
+    const issued = await cli(daemon.dataDir, ['tokens', 'issue', 'backup', '--bundle', 'read_only', '--days', '7']);
+    expect(issued.code).toBe(0);
+    expect(issued.stdout).toContain('token    opsc_secret');
+    expect(daemon.calls.at(-1)?.body).toEqual({ name: 'backup', scopes: ['read'], ttl_days: 7 });
+    expect((await cli(daemon.dataDir, ['tokens', 'issue', 'backup', '--days', '400'])).code).toBe(2);
+    expect((await cli(daemon.dataDir, ['tokens', 'issue'])).code).toBe(2);
+
+    const list = await cli(daemon.dataDir, ['tokens']);
+    expect(list.code).toBe(0);
+    expect(list.stdout).toContain('st_one  active  2027-01-20  never  read  backup');
+
+    const revoke = await cli(daemon.dataDir, ['tokens', 'revoke', 'st_one']);
+    expect(revoke.code).toBe(0);
+    expect(daemon.calls.at(-1)).toMatchObject({ method: 'DELETE', url: '/api/script-tokens/st_one' });
   });
 
   it('lists Paired devices and revokes one', async () => {

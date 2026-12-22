@@ -20,6 +20,7 @@ import {
   remoteAccessSchema,
   rolledBackMessage,
   schemaRefused,
+  signInCodeMadeSchema,
   UPDATE_GUARD_MS,
   UpdateMode,
 } from '@ops-console/shared';
@@ -44,7 +45,7 @@ import {
 import { powershellEnv } from './powershell';
 import { machineProtectHost, protect, protectedService, unprotect } from './protect';
 import { newestVersion, readUpdatePolicy } from './releases';
-import { call, devices, pair, printRemote, remote } from './remote';
+import { call, devices, pair, printRemote, remote, tokens } from './remote';
 import type { ServiceManager } from './service';
 import { readServiceEnv, restoreServiceEnv, serviceEnvFile, setServiceEnv } from './service-env';
 import { serviceStatusLines } from './service-status';
@@ -123,12 +124,19 @@ const USAGE = `Usage: ops-console <command>
               or tailscale (your tailnet, HTTPS through Tailscale Serve).
   remote approval on|off
               Require approval for new devices: a device that pairs waits until you approve it here.
-  pair [--scope <scope>]… [--name <label>]
+  pair [--bundle read_only|standard|everything] [--scope <scope>]… [--name <label>] [--address <url>]
               Make a Pairing code for another device: a QR code, a link and a code to type, valid 10
-              minutes, once. read is always on; add sessions, connections, terminal or settings.
-  devices [approve|deny|revoke <code-or-id>]
+              minutes, once. read is always on; add sessions, terminal, browser, connections, settings,
+              accounts, updates or diagnostics. --address picks one of the addresses remote shows.
+  pair list | pair cancel <id>
+              List the unused Pairing codes, or cancel one.
+  devices [approve|deny|revoke <code-or-id>] | devices revoke --all
               List Paired devices with their verification codes. approve lets in the waiting device
-              that shows the code, deny turns it away, revoke ends a device at once.
+              that shows the code, deny turns it away, revoke ends a device at once. revoke --all signs
+              out every Paired device and every browser signed in with ops-console open.
+  tokens [list] | tokens issue <name> [--bundle <bundle>] [--scope <scope>]… [--days <n>] | tokens revoke <id>
+              Script tokens: a scoped bearer token for a script, on this machine or the Remote port,
+              1 to 365 days (30 unless --days says). The token prints once.
   --version   Print the installed version
 
 service.env in the data folder holds KEY=VALUE lines the daemon reads at each start (not PATH or the
@@ -501,8 +509,13 @@ async function open(): Promise<number> {
     if (PLATFORM === 'darwin') return spawnSync('open', ['-a', target.app], { stdio: 'inherit' }).status ?? 1;
     return runDetached(target.app, []);
   }
-  const url = `http://127.0.0.1:${running.port}/#token=${running.token}`;
-  // A second browser signs in the same way, by name; the token never shows in the terminal.
+  // A one-use Sign-in code, not the session token: any process can read a browser's command line.
+  const made = await call(running, 'POST', '/sign-in-codes', signInCodeMadeSchema);
+  if (!made.ok) {
+    console.error(`Could not sign the browser in: ${made.message}`);
+    return 1;
+  }
+  const url = `http://127.0.0.1:${running.port}/#signin=${made.data.code}`;
   const browser = target.browser;
   console.log(`Opening http://127.0.0.1:${running.port}${browser ? ` in ${browser}` : ''}`);
   if (PLATFORM === 'darwin') {
@@ -982,6 +995,7 @@ const commands: Record<string, () => Promise<number> | number> = {
   remote: withDaemon(remote),
   pair: withDaemon(pair),
   devices: withDaemon(devices),
+  tokens: withDaemon(tokens),
   '--version': version,
 };
 
