@@ -168,6 +168,32 @@ describe('Git actions', () => {
     expect(again.body.error.code).toBe('push_hooks_unapproved');
   });
 
+  it('runs the same pre-push hook approval when Create PR’s form opens the pull request (7)', async () => {
+    const ctx = await start();
+    const marker = path.join(await tempDir('ops-console-marker-'), 'pushed');
+    await hook(ctx.dir, 'pre-push', `echo checked > ${marker}`);
+    const form = { title: 'Fix the total', description: 'Rounds the total.', base_branch: 'main' };
+    const refused = await ctx.http.post(`/sessions/${ctx.id}/pull-request`, form);
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.code).toBe('push_hooks_unapproved');
+    expect(await exists(marker)).toBe(false);
+    expect(ctx.host.opened).toHaveLength(0);
+
+    const hooks = (await ctx.http.get(`/sessions/${ctx.id}/push-hooks`)).body.data;
+    await ctx.http.post(`/repos/${ctx.repoId}/push-hook-approvals`, { digest: hooks.digest });
+    const socket = await listen(ctx.daemon);
+    const opened = await ctx.http.post(`/sessions/${ctx.id}/pull-request`, form);
+    expect(opened.status).toBe(201);
+    expect(await readFile(marker, 'utf8')).toBe('checked\n');
+    expect(ctx.host.opened.at(-1)).toMatchObject({ head: 'work', title: 'Fix the total' });
+    await until(
+      () => progress(socket.events).find((event) => event.kind === 'finished'),
+      (found) => found?.action === 'create_pr',
+      'create_pr finished',
+    );
+    socket.close();
+  });
+
   it('commits, pushes and opens the pull request in one step with written text (4)', async () => {
     const ctx = await start();
     await writeFile(path.join(ctx.tree, 'a.txt'), 'a\n');

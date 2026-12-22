@@ -16,6 +16,7 @@ import {
   type GitActionResult,
   gitActionSteps,
   GitActionPhase as Phase,
+  type OpenPullRequest,
   type PushHooks,
   SessionState,
 } from '@ops-console/shared';
@@ -32,7 +33,7 @@ import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 import { TextGenerationService } from '../text-generation/text-generation.service';
 import { HookCommits, type GitRun as Run } from './hook-commits';
-import { PullRequestOpeningService } from './pull-request-opening.service';
+import { type Published, PullRequestOpeningService } from './pull-request-opening.service';
 import { type Checkout, WorkspaceSessionsService } from './workspace-sessions.service';
 
 /**
@@ -89,6 +90,38 @@ export class GitActionsService {
       const result = await this.steps(run, checkout, input);
       this.progress(run, GitActionProgressKind.Finished, { result });
       return result;
+    } catch (error) {
+      const failed = asApiError(error);
+      this.progress(run, GitActionProgressKind.Failed, { label: failed.message });
+      throw failed;
+    } finally {
+      this.workspace.gitChanged(sessionId);
+    }
+  }
+
+  /**
+   * Create PR's form: pushes the Session's branch with the Repo's approved `pre-push` hook, as Push does, and opens the
+   * pull request with the operator's text. Its steps stream as a Create PR Git action's.
+   */
+  async openPullRequest(sessionId: string, input: OpenPullRequest, actionId?: string): Promise<Published> {
+    const checkout = await this.workspace.checkoutOf(sessionId);
+    const run: Run = { sessionId, actionId: actionId ?? crypto.randomUUID(), repoId: null, action: GitAction.CreatePr };
+    this.progress(run, GitActionProgressKind.Started, {});
+    try {
+      const hooks = checkout ? await this.approvedPushHooks(run, checkout) : undefined;
+      this.phase(run, Phase.Push, hooks ? 'Pushing, running the pre-push hook' : 'Pushing');
+      const opened = await this.opening.openFromUi(sessionId, input, hooks);
+      const branch = checkout?.branch ?? this.sessions.get(sessionId).branch ?? '';
+      const result: GitActionResult = {
+        action: GitAction.CreatePr,
+        branch,
+        commit: null,
+        pushed: true,
+        pull_request: opened,
+        pulled: null,
+      };
+      this.progress(run, GitActionProgressKind.Finished, { result });
+      return opened;
     } catch (error) {
       const failed = asApiError(error);
       this.progress(run, GitActionProgressKind.Failed, { label: failed.message });

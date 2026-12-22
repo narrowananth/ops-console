@@ -199,15 +199,19 @@ export class PullRequestOpeningService implements PullRequestOpener {
     return { repo: found.repo, branch, base };
   }
 
-  /** Pushes the Session's branch and opens its pull request. An open one for the branch is returned, not duplicated. */
-  async openFromUi(sessionId: string, input: OpenPullRequest): Promise<Published> {
-    return this.openBranch(sessionId, undefined, input);
+  /**
+   * Pushes the Session's branch and opens its pull request. An open one for the branch is returned, not duplicated. With
+   * `hooks`, the push runs the Repo's approved `pre-push` hook, as a Git action's push does.
+   */
+  async openFromUi(sessionId: string, input: OpenPullRequest, hooks?: PushHooks): Promise<Published> {
+    return this.openBranch(sessionId, undefined, input, hooks);
   }
 
   private async openBranch(
     sessionId: string,
     onBranch: string | undefined,
     input: OpenPullRequest,
+    hooks?: PushHooks,
   ): Promise<Published> {
     const { repo, branch } = await this.openable(sessionId, input.base_branch, onBranch);
     const dir = await this.workspace.ensure(this.sessions.get(sessionId));
@@ -220,6 +224,7 @@ export class PullRequestOpeningService implements PullRequestOpener {
       base: input.base_branch,
       title: input.title,
       body: input.description,
+      hooks,
     });
   }
 
