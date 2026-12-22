@@ -35,10 +35,10 @@ describe('the menus', () => {
       'Edit',
       'View',
       'Window',
-      'help',
+      'Help',
     ]);
     const windows = menuTemplate('win32', actions, none);
-    expect(titles(windows)).toEqual(['File', 'Edit', 'View', 'Window', 'help']);
+    expect(titles(windows)).toEqual(['File', 'Edit', 'View', 'Window', 'Help']);
     expect(items(windows[0]).at(-1)).toMatchObject({ role: 'quit', label: 'Exit' });
     expect(items(menuTemplate('linux', actions, none)[0]).at(-1)).toMatchObject({ role: 'quit', label: 'Quit' });
   });

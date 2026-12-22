@@ -15,7 +15,7 @@ import { SESSION, type Session } from './common/session';
 import { StartupQueue } from './common/startup-queue';
 import { WsHub } from './common/ws-hub';
 import { STORE, type Store } from './db/store';
-import { DesktopAppController, DesktopAppLink } from './desktop-app/desktop-app';
+import { DesktopAppModule } from './desktop-app/desktop-app.module';
 import { DiagnosticsModule, type DiagnosticsParts } from './diagnostics/diagnostics.module';
 import type { KeychainHandoverTracker } from './keychain/handover-state';
 import type { Keychain } from './keychain/keychain';
@@ -61,13 +61,14 @@ export class AppModule {
         RemoteModule.forRoot(parts.tailscale, parts.lan),
         AuthModule,
         SettingsModule,
+        DesktopAppModule,
         DiagnosticsModule.forRoot(parts.diagnostics),
         SchedulerModule,
         KeychainModule.forRoot(parts.keychain, parts.keychainWait, parts.keychainHandover),
         ClaudeCliModule.forRoot(parts.claudeBin),
         ...parts.modules,
       ],
-      controllers: [HealthController, DaemonStopController, PolicyController, DesktopAppController],
+      controllers: [HealthController, DaemonStopController, PolicyController],
       providers: [
         { provide: DATA_DIR, useValue: parts.dataDir },
         { provide: ManagedPolicy, useValue: parts.policy },
@@ -77,7 +78,6 @@ export class AppModule {
         { provide: WsHub, useValue: parts.hub },
         StartupRecovery,
         DaemonStop,
-        { provide: DesktopAppLink, inject: [WsHub], useFactory: (hub: WsHub) => new DesktopAppLink(hub) },
         ActionLogService,
         RootRoutes,
         { provide: StartupQueue, useValue: parts.startup },

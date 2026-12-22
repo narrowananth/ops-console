@@ -56,6 +56,31 @@ export function migrateNotificationMode(): void {
   writeStored(MODE_KEY, mode, 'off');
 }
 
+/** Only when a Session needs you: a completed turn stays quiet. Off by default. */
+export const NEEDS_YOU_ONLY_KEY = 'notify.needs-you-only';
+/** Device join requests: the alert and the card for a device asking to connect. On by default. */
+export const DEVICE_REQUESTS_KEY = 'notify.device-requests';
+/** Until when Not now or Deny keeps join requests quiet in this browser, as epoch milliseconds. */
+export const DEVICE_REQUESTS_MUTED_KEY = 'notify.device-requests-muted-until';
+/** How long Not now or Deny mutes join requests. */
+export const DEVICE_REQUESTS_MUTE_MS = 24 * 60 * 60_000;
+const epoch = z.number().int().nonnegative();
+
+export const readNeedsYouOnly = () => readStored(NEEDS_YOU_ONLY_KEY, flag, false);
+export const useNeedsYouOnly = () => useStored(NEEDS_YOU_ONLY_KEY, flag, false);
+export const useDeviceRequestAlerts = () => useStored(DEVICE_REQUESTS_KEY, flag, true);
+export const useDeviceRequestsMutedUntil = () => useStored(DEVICE_REQUESTS_MUTED_KEY, epoch, 0);
+
+/** Whether a device asking to connect may alert in this browser at `now`: the switch is on and no mute runs. */
+export function deviceRequestsAlert(now: number): boolean {
+  return readStored(DEVICE_REQUESTS_KEY, flag, true) && readStored(DEVICE_REQUESTS_MUTED_KEY, epoch, 0) <= now;
+}
+
+/** Not now or Deny: join requests stay quiet here for 24 hours. */
+export function muteDeviceRequests(now: number): void {
+  writeStored(DEVICE_REQUESTS_MUTED_KEY, now + DEVICE_REQUESTS_MUTE_MS, 0);
+}
+
 export const readNotificationMode = () => readStored(MODE_KEY, notificationModeSchema, 'off');
 export const readInAppNotifications = () => readStored(IN_APP_KEY, flag, false);
 

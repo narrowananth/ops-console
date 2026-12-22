@@ -16,6 +16,7 @@ import {
   FIRST_CHECK_MS,
   INSTALL_APPLY_GRACE_MS,
   type InstallRecord,
+  METERED_PAUSE,
   RETRY_CHECK_MS,
   type UpdateEnvironment,
   updateBlocker,
@@ -67,6 +68,7 @@ function harness(
   let offer: string | null = options.offer === undefined ? '2.3.0' : options.offer;
   let checkFails = false;
   let downloadFails = false;
+  let metered = false;
   let channel = options.channel ?? ReleaseChannel.Stable;
   let install: InstallRecord | null = null;
   let download: DownloadRecord | null = null;
@@ -104,6 +106,7 @@ function harness(
       const index = timers.findIndex((timer) => timer.id === id);
       if (index >= 0) timers.splice(index, 1);
     },
+    metered: async () => metered,
     onState: (state) => states.push(state),
     log: () => undefined,
   });
@@ -130,6 +133,9 @@ function harness(
     },
     set downloadFails(value: boolean) {
       downloadFails = value;
+    },
+    set metered(value: boolean) {
+      metered = value;
     },
     get install() {
       return install;
@@ -163,6 +169,29 @@ describe('the Desktop app updates', () => {
     expect(h.states.map((s) => s.progress).filter((p) => p !== null && p > 0)).toEqual([10, 50, 100, 100]);
     await h.advance(CHECK_EVERY_MS);
     expect(h.calls.filter((c) => c === 'check')).toHaveLength(2);
+  });
+
+  it('on a metered connection a background check finds the update but leaves the download to the operator', async () => {
+    const h = harness();
+    h.metered = true;
+    h.updates.start();
+    await h.advance(FIRST_CHECK_MS);
+    expect(h.calls).not.toContain('download');
+    expect(h.updates.current()).toMatchObject({
+      status: 'available',
+      available_version: '2.3.0',
+      error: METERED_PAUSE,
+    });
+    await h.updates.download(true);
+    expect(h.updates.current()).toMatchObject({ status: 'downloaded', error: null });
+  });
+
+  it('downloads at once when the operator checks, metered or not', async () => {
+    const h = harness();
+    h.metered = true;
+    await h.updates.check(true);
+    await h.settle();
+    expect(h.calls).toContain('download');
   });
 
   it('tries a failed check once more after two minutes, and checks 15 seconds after the machine wakes', async () => {

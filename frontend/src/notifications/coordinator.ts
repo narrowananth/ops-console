@@ -27,6 +27,7 @@ import {
   hasDesktopNotifications,
   hasNotificationSound,
   readInAppNotifications,
+  readNeedsYouOnly,
   readNotificationMode,
   useInAppNotifications,
   useNotificationMode,
@@ -190,7 +191,8 @@ export function useSessionNotifications(): void {
         const ending = endingOf(event.data.outcome, event.data.status);
         if (ending === null) return;
         if (ending === 'completed') {
-          if (gate.completion(id, messageId, options(id, event.data.started_by === 'console'))) {
+          const quiet = event.data.started_by === 'console' || readNeedsYouOnly();
+          if (gate.completion(id, messageId, options(id, quiet))) {
             present(id, 'completion', 'completed');
           }
           return;

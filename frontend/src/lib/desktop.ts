@@ -1,4 +1,14 @@
-import type { DesktopCliState, DesktopFrontendState, DesktopUpdateState, ReleaseChannel } from '@ops-console/shared';
+import type {
+  DesktopCliState,
+  DesktopFrontendState,
+  DesktopUpdateState,
+  ReleaseChannel,
+  SnapShotEvent,
+  SnapShotPermission,
+  SnapShotSettings,
+  TextMenuAction,
+  TextMenuFacts,
+} from '@ops-console/shared';
 
 /**
  * What the desktop app adds to a console page: `window.opsConsoleDesktop`. A browser tab has none. Parts after `signIn`
@@ -59,6 +69,23 @@ export type DesktopBridge = {
   setWindowBarTheme?: (theme: 'light' | 'dark') => void;
   /** The OS's interface languages and regional locale; `navigator.languages` in the app is pinned to its own. */
   systemLocales?: () => unknown;
+  /** Settings › General › SnapShot, a take from the page, System Settings at a permission, and each SnapShot's result. */
+  snapshot?: {
+    state: () => Promise<SnapShotSettings>;
+    setEnabled: (enabled: boolean) => Promise<SnapShotSettings>;
+    /** Takes one now; `withText` false is Take without text. */
+    take: (withText: boolean) => Promise<SnapShotSettings>;
+    openSettings: (pane: SnapShotPermission) => Promise<SnapShotSettings>;
+    onEvent: (listener: (event: SnapShotEvent) => void) => () => void;
+  };
+  /** Calls `listener` with the facts of each right click the page left to the app; returns the way to stop. */
+  onTextMenu?: (listener: (facts: TextMenuFacts) => void) => () => void;
+  /** Runs what the operator picked in the text-field menu, on this page. */
+  textMenuAction?: (action: TextMenuAction) => void;
+  /** Starts the OS drag of the file at this absolute path, from a dragstart. */
+  dragOut?: (file: string) => void;
+  /** The console's interface language: the app's menus, dialogs and spelling follow it. */
+  setLanguage?: (locale: string) => void;
 };
 
 /** The desktop app's bridge, or `null` in a browser. */

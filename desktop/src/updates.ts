@@ -19,6 +19,8 @@ export const RETRY_CHECK_MS = 2 * 60_000;
 export const WAKE_CHECK_MS = 15_000;
 /** A failed background download waits this long, once; after a second failure only the operator's Download retries. */
 export const DOWNLOAD_RETRY_MS = 24 * 60 * 60_000;
+/** What Settings › About says of an update a background check found on a metered connection. */
+export const METERED_PAUSE = 'Paused on a metered connection: Download fetches it now.';
 /** An install that has not taken this long after its restart did not apply. */
 export const INSTALL_APPLY_GRACE_MS = 5 * 60_000;
 
@@ -86,6 +88,8 @@ export type UpdateDeps = {
   now: () => number;
   setTimer: (run: () => void, ms: number) => unknown;
   clearTimer: (timer: unknown) => void;
+  /** Whether the connection is metered now; a background download waits for the operator there. */
+  metered: () => Promise<boolean>;
   onState: (state: DesktopUpdateState) => void;
   log: (line: string) => void;
 };
@@ -217,7 +221,11 @@ export class DesktopUpdates {
         error: null,
         error_context: null,
       });
-      if (this.mayDownloadInBackground(offered.version) || byOperator) void this.download(byOperator);
+      if (byOperator) void this.download(true);
+      else if (this.mayDownloadInBackground(offered.version)) {
+        if (await this.deps.metered()) this.set({ error: METERED_PAUSE, error_context: null });
+        else void this.download(false);
+      }
       return this.current();
     } catch (error) {
       if (crossing) this.configure(false);

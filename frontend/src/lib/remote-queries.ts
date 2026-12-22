@@ -175,22 +175,6 @@ export function useRevokeScriptToken() {
   });
 }
 
-/** The Desktop app on the console's machine as it last reported, or null when none reported lately. */
-export function useDesktopApp() {
-  return useQuery({
-    queryKey: queryKeys.desktopApp,
-    queryFn: () => apiGet('/desktop-app', z.object({ data: desktopAppSchema.nullable() })).then((body) => body.data),
-    enabled: sessionToken() !== null,
-  });
-}
-
-/** Asks the Desktop app on the console's machine to check, download or restart to update; it acts within 5 s. */
-export function useAskDesktopApp() {
-  return useMutation({
-    mutationFn: (action: DesktopAppAction) => apiSend('POST', '/desktop-app/requests', { action }, z.unknown()),
-  });
-}
-
 export type PairedDeviceAction =
   | { kind: 'rename'; id: string; name: string }
   | { kind: 'approve'; id: string }

@@ -13,7 +13,12 @@ import { ApiError } from '../lib/api';
 import { useLiveEvent } from '../lib/live';
 import { useForgetThisConsole, usePairedDeviceAction, usePairedDevices } from '../lib/remote-queries';
 import { forgetDevice } from '../lib/session';
-import { hasDesktopNotifications, readNotificationMode } from '../notifications/settings';
+import {
+  deviceRequestsAlert,
+  muteDeviceRequests,
+  useDeviceRequestAlerts,
+  useDeviceRequestsMutedUntil,
+} from '../notifications/settings';
 
 const SMALL = 'px-3 py-1.25 text-xs';
 const REMOTE_TAB = '/settings?tab=remote';
@@ -89,8 +94,11 @@ export function DeviceRequests() {
   const location = useLocation();
   const navigate = useNavigate();
   const onRemoteTab = location.pathname === '/settings' && location.search.includes('tab=remote');
+  const [alerts] = useDeviceRequestAlerts();
+  const [mutedUntil] = useDeviceRequestsMutedUntil();
   const waiting = (usePairedDevices().data ?? []).filter((device) => device.state === PairedDeviceState.Pending);
-  if (onRemoteTab || waiting.length === 0) return null;
+  // Read at render: a mute that ran out shows the cards again on the next poll of the device list.
+  if (onRemoteTab || waiting.length === 0 || !alerts || mutedUntil > Date.now()) return null;
   return (
     <section aria-label="Devices waiting for approval" className="fixed right-4 bottom-4 z-40 flex w-88 flex-col gap-2">
       {waiting.map((device) => (
@@ -135,9 +143,20 @@ function RequestCard({ device, review }: { device: PairedDevice; review: () => v
         <Button
           className={SMALL}
           disabled={action.isPending}
-          onClick={() => action.mutate({ kind: 'end', id: device.id })}
+          onClick={() => {
+            muteDeviceRequests(Date.now());
+            action.mutate({ kind: 'end', id: device.id });
+          }}
         >
           Deny
+        </Button>
+        <Button
+          variant="plain"
+          className={SMALL}
+          title="Hide join requests in this browser for 24 hours; the Remote access tab still lists them"
+          onClick={() => muteDeviceRequests(Date.now())}
+        >
+          Not now
         </Button>
         <Button variant="plain" className={SMALL} onClick={review}>
           Review
@@ -148,15 +167,15 @@ function RequestCard({ device, review }: { device: PairedDevice; review: () => v
 }
 
 /**
- * Desktop alerts, when Session notifications show notifications, when a device asks to be let in or pairs with its code alone. A click
- * opens the Remote access tab.
+ * Desktop alerts when a device asks to be let in or pairs with its code alone, under Device join requests (on unless
+ * turned off, quiet for 24 hours after Not now or Deny). A click opens the Remote access tab.
  */
 export function usePairingAlerts(): void {
   const navigate = useNavigate();
   useLiveEvent((event) => {
     if (event.event !== 'paired_device.changed') return;
     if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
-    if (!hasDesktopNotifications(readNotificationMode())) return;
+    if (!deviceRequestsAlert(Date.now())) return;
     if (event.data.change === PairedDeviceChange.Requested) {
       show(navigate, REMOTE_TAB, `${event.data.name} wants to connect`, 'Approve it if it shows the same code.');
     } else if (event.data.change === PairedDeviceChange.Paired) {

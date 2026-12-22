@@ -1,4 +1,4 @@
-import { AboutDesktop } from './about-desktop';
+import { AboutDesktop, AboutDesktopElsewhere } from './about-desktop';
 import { AboutUpdates } from './about-updates';
 
 /**
@@ -10,6 +10,7 @@ export function AboutPane() {
     <div className="flex max-w-[760px] flex-col gap-6">
       <AboutUpdates />
       <AboutDesktop />
+      <AboutDesktopElsewhere />
     </div>
   );
 }

@@ -310,6 +310,19 @@ jobs:
           # electron-builder looks for a keychain identity unless told not to; only the secrets above sign.
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: pnpm --filter @ops-console/desktop package "$VERSION"
+      # Both installers, each unpacked app built for its own architecture (this x64 runner cross-builds arm64), the
+      # update feed's sizes and sha512s at this version, and with a signing certificate a valid signature on each.
+      - name: Check the Windows build
+        if: matrix.os == 'win32'
+        shell: bash
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+        run: |
+          set -eu
+          signed=""
+          if [ -n "${WIN_CSC_LINK:-}${CSC_LINK:-}" ]; then signed=--signed; fi
+          node scripts/desktop/verify-windows.mjs desktop/out "$VERSION" $signed
       - uses: actions/upload-artifact@v6
         with:
           name: desktop-${{ matrix.os }}
@@ -318,12 +331,76 @@ jobs:
             desktop/out/latest*.yml
           if-no-files-found: error
 
+  # Each Windows installer on a runner of its own architecture: it installs silently, the app it installs is that
+  # architecture's and keeps running for 15 seconds, and its uninstaller removes it.
+  desktop-windows:
+    needs: [plan, desktop]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, runner: windows-latest }
+          - { arch: arm64, runner: windows-11-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v7
+        with:
+          name: desktop-win32
+          path: out
+      - name: Install, run and remove the ${{ matrix.arch }} installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = Resolve-Path "out\ops-console-desktop-win-${{ matrix.arch }}.exe"
+          $setup = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "the installer exited $($setup.ExitCode)" }
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter ops-console-desktop.exe | Select-Object -First 1
+          if (-not $exe) { throw 'the installer left no ops-console-desktop.exe under LOCALAPPDATA\Programs' }
+          node --input-type=module -e "import { readFileSync } from 'node:fs'; import { peMachine } from './scripts/desktop/verify-windows.mjs'; const m = peMachine(readFileSync(process.argv[1])); if (m !== process.argv[2]) { console.error('installed app is ' + m); process.exit(1); }" $exe.FullName ${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw 'the installed app is built for another architecture' }
+          $app = Start-Process -FilePath $exe.FullName -PassThru
+          Start-Sleep -Seconds 15
+          if ($app.HasExited) { throw "the app exited $($app.ExitCode) within 15 seconds" }
+          Get-Process -Name ops-console-desktop -ErrorAction SilentlyContinue | Stop-Process -Force
+          $uninstaller = Get-ChildItem $exe.DirectoryName -Filter 'Uninstall*.exe' | Select-Object -First 1
+          if (-not $uninstaller) { throw 'no uninstaller beside the app' }
+          $removed = Start-Process -FilePath $uninstaller.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($removed.ExitCode -ne 0) { throw "the uninstaller exited $($removed.ExitCode)" }
+          # The uninstaller hands off to a copy of itself in the temp folder; give it time to finish.
+          for ($i = 0; $i -lt 30 -and (Test-Path $exe.FullName); $i++) { Start-Sleep -Seconds 1 }
+          if (Test-Path $exe.FullName) { throw 'the uninstaller left the app in place' }
+
   publish:
-    needs: [plan, build, desktop]
+    needs: [plan, build, desktop, desktop-windows]
     # A tag, or a nightly the gate let through: a dry run publishes nothing.
     if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-latest
+    outputs:
+      url: ${{ steps.attach.outputs.url }}
     steps:
+      # The source, for the release notes from its commits and tags; beside the artifacts, not under them.
+      - uses: actions/checkout@v6
+        with:
+          path: source
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Release notes
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -eu
+          (cd source && node scripts/release-notes.mjs "$VERSION") > notes.md
+          cat notes.md
+      - uses: actions/upload-artifact@v6
+        with:
+          name: release-notes
+          path: notes.md
       - uses: actions/download-artifact@v7
         with:
           path: release
@@ -338,6 +415,7 @@ jobs:
       # and the tap job reads the dmg and Windows installer lines for the cask and the Scoop manifest. electron-updater
       # checks each desktop file against the sha512 in its latest*.yml or nightly*.yml.
       - name: Attach the artifacts and checksums to the release
+        id: attach
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.plan.outputs.version }}
@@ -352,15 +430,18 @@ jobs:
           if [ "$CHANNEL" = nightly ]; then
             # A draft first, published once every file is up, so no updater sees half a release.
             gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease \
-              --title "Ops Console Nightly $VERSION ($(echo "$GITHUB_SHA" | cut -c1-12))" --generate-notes \
+              --title "Ops Console Nightly $VERSION ($(echo "$GITHUB_SHA" | cut -c1-12))" --notes-file ../notes.md \
               $files ops-console-desktop-* checksums.txt
             gh release upload "v$VERSION" --repo "$GITHUB_REPOSITORY" ../desktop/*.yml
             gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+            tag="v$VERSION"
           else
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes \
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --notes-file ../notes.md \
               $files ops-console-desktop-* checksums.txt
             gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" ../desktop/*.yml
+            tag="$GITHUB_REF_NAME"
           fi
+          echo "url=https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag" >> "$GITHUB_OUTPUT"
       # The update-feed release (a prerelease, never latest) keeps nightly.json, the pointer the daemon, the CLI and
       # the installers read for the newest nightly without spending API quota.
       - name: Point the update feed at the new nightly
@@ -444,3 +525,100 @@ jobs:
             commit -m "Chore: ops-console formula and Scoop manifest ${GITHUB_REF_NAME#v}"
           git pull --rebase origin main
           git push origin HEAD:main
+
+  # `npx ops-console`: the launcher package, under `latest` for a stable release and `nightly` for a nightly. A
+  # repository without an NPM_TOKEN secret skips it.
+  npm:
+    needs: [plan, publish]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # npm's provenance statement is signed with the run's OIDC token.
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Build and publish the launcher
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -eu
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "No NPM_TOKEN secret: the npm launcher is not published."
+            exit 0
+          fi
+          node scripts/npm/build.mjs "$VERSION" out/npm
+          cd out/npm
+          npm publish --provenance
+
+  # The AUR's ops-console-bin, on the Stable track like Homebrew. A repository without an AUR_SSH_KEY secret skips it.
+  aur:
+    needs: [plan, publish]
+    if: needs.plan.outputs.channel == 'stable' && needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Render and push the package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+        run: |
+          set -eu
+          if [ -z "${AUR_SSH_KEY:-}" ]; then
+            echo "No AUR_SSH_KEY secret: ops-console-bin is not published."
+            exit 0
+          fi
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern checksums.txt
+          mkdir -p ~/.ssh
+          printf '%s\n' "$AUR_SSH_KEY" > ~/.ssh/aur
+          chmod 600 ~/.ssh/aur
+          ssh-keyscan -t ed25519 aur.archlinux.org >> ~/.ssh/known_hosts
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/aur -o IdentitiesOnly=yes"
+          git clone ssh://aur@aur.archlinux.org/ops-console-bin.git aur
+          node scripts/aur/render.mjs "${GITHUB_REF_NAME#v}" checksums.txt aur
+          cd aur
+          git add PKGBUILD .SRCINFO
+          if git diff --cached --quiet; then
+            echo "ops-console-bin already holds ${GITHUB_REF_NAME}"
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "ops-console-bin ${GITHUB_REF_NAME#v}"
+          git push origin HEAD:master
+
+  # A post to the chat channel the RELEASE_WEBHOOK_URL secret names (Discord or Slack), with the release's link and
+  # notes. A repository without the secret skips it; a failed post leaves the release as it is.
+  announce:
+    needs: [plan, publish]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v7
+        with:
+          name: release-notes
+      - name: Announce the release
+        env:
+          RELEASE_WEBHOOK_URL: ${{ secrets.RELEASE_WEBHOOK_URL }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          URL: ${{ needs.publish.outputs.url }}
+        run: node scripts/announce-release.mjs "$VERSION" "$URL" notes.md

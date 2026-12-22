@@ -1,8 +1,12 @@
 import { pathInFolder } from '@ops-console/shared';
 import { useState } from 'react';
 import { contextMenuHandlers } from '../components/ui/context-menu';
+import { desktopBridge } from '../lib/desktop';
 import { type FileOpener, type FileTarget, fileMenuEntries } from '../lib/editors';
 import { useFileMenu } from '../lib/queries';
+
+/** A path from the filesystem's root: `/` on macOS and Linux, a drive letter or `\\` on Windows. */
+const ABSOLUTE = /^(\/|[a-zA-Z]:[\\/]|\\\\)/;
 
 /**
  * The Session folder's files in the right panel (t3code's files tab): type to narrow them by name, a click shows one in
@@ -22,6 +26,7 @@ export function FilesTab({
   onClose: () => void;
 }) {
   const [query, setQuery] = useState('');
+  const [dragOut] = useState(() => desktopBridge()?.dragOut);
   const files = useFileMenu(sessionId, query.trim(), true, true);
   const items = files.data?.items ?? [];
   return (
@@ -61,6 +66,7 @@ export function FilesTab({
               const path = pathInFolder(item.path, folder) ?? item.path;
               const target: FileTarget = { path };
               const inside = pathInFolder(item.path, folder) !== null || !item.path.startsWith('/');
+              const absolute = ABSOLUTE.test(item.path) ? item.path : folder ? `${folder}/${path}` : null;
               const menu = contextMenuHandlers(`File ${path}`, () =>
                 fileMenuEntries(opener, target, {
                   absolute: folder ? `${folder}/${path}` : null,
@@ -74,6 +80,13 @@ export function FilesTab({
                     title={item.repo ? `${item.repo}: ${item.path}` : item.path}
                     disabled={!inside}
                     onClick={() => onPreview(target)}
+                    draggable={dragOut !== undefined && absolute !== null}
+                    onDragStart={(event) => {
+                      if (!dragOut || absolute === null) return;
+                      // The app starts the OS drag with the file itself, into Finder, Explorer or another app.
+                      event.preventDefault();
+                      dragOut(absolute);
+                    }}
                     {...menu}
                     className="flex w-full cursor-pointer items-baseline gap-2 rounded-md border-0 bg-transparent px-2 py-1 text-left text-xs text-text hover:bg-neutral-200 disabled:cursor-default disabled:opacity-60"
                   >

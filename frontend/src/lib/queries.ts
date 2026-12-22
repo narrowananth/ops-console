@@ -254,6 +254,7 @@ export const queryKeys = {
   updates: ['updates'] as const,
   agentClis: ['updates', 'agent-clis'] as const,
   remoteAccess: ['remote-access'] as const,
+  desktopApp: ['desktop-app'] as const,
   tailscaleCheck: ['remote-access', 'tailscale'] as const,
   maintenance: ['maintenance'] as const,
   backgroundActivity: ['background-activity'] as const,
@@ -264,7 +265,6 @@ export const queryKeys = {
   pairingCodes: ['pairing-codes'] as const,
   signIns: ['sign-ins'] as const,
   scriptTokens: ['script-tokens'] as const,
-  desktopApp: ['desktop-app'] as const,
 };
 
 /** `poll`: asks every second and a half, while the console restarts on a new version. */

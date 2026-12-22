@@ -406,3 +406,42 @@ test('a browser that used the console keeps its chime and alerts in the mode; a 
   expect(await mode({ 'ops-console:notify.sound': 'false' })).toBe('Off');
   expect(await mode({})).toBe('Off');
 });
+
+test('Only when a Session needs you skips finished turns and keeps the ones that need the operator', async ({
+  page,
+}) => {
+  const { socket } = await prepare(page, {
+    focused: false,
+    storage: { 'ops-console:notify.mode': '"notifications-and-sound"' },
+  });
+  await page.goto(`${daemon.url}/settings?tab=notifications#token=${daemon.token}`);
+  const ws = await socket();
+  const needsYou = page.getByRole('switch', { name: 'Only when a Session needs you' });
+  await expect(needsYou).not.toBeChecked();
+  await needsYou.click();
+  await expect(needsYou).toBeChecked();
+
+  send(ws, 'session.finished', finished('s1', 'm1', 'done'));
+  send(ws, 'approval.requested', { approval_id: 'a1', session_id: 's2', kind: 'command', summary: 'ls' });
+  send(ws, 'session.finished', finished('s1', 'm2', 'failed'));
+  await expect
+    .poll(() => shown(page))
+    .toEqual([
+      ['Approval needed', 'Tidy the logs'],
+      ['Session failed', 'Fix the cart'],
+    ]);
+  // No completion chime either: only the notes for a Session that needs the operator.
+  await expect.poll(async () => (await played(page)).includes(987.8)).toBe(true);
+  expect(await played(page)).not.toContain(784);
+
+  // Device join requests is on by default, with Not now's mute shown and undone here.
+  const joins = page.getByRole('switch', { name: 'Device join requests' });
+  await expect(joins).toBeChecked();
+  await page.evaluate(() =>
+    localStorage.setItem('ops-console:notify.device-requests-muted-until', String(Date.now() + 60_000)),
+  );
+  await page.reload();
+  await expect(page.getByText(/^Muted until /)).toBeVisible();
+  await page.getByRole('button', { name: 'Unmute' }).click();
+  await expect(page.getByText(/^Muted until /)).toHaveCount(0);
+});

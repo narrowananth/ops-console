@@ -242,3 +242,46 @@ test('a web page the Desktop app gets as the default browser opens a Session wit
   await expect(page).toHaveURL(/\/sessions\?session=/);
   await expect(page.getByText('example.com').first()).toBeVisible();
 });
+
+test('outside the Desktop app, About shows the app on the console’s machine and asks it to download', async ({
+  page,
+}) => {
+  await mock(page);
+  const asked: unknown[] = [];
+  const app = {
+    state: {
+      version: '2.2.0',
+      channel: 'stable',
+      status: 'available',
+      available_version: '2.3.0',
+      progress: null,
+      blocker: null,
+      error: 'Paused on a metered connection: Download fetches it now.',
+      error_context: null,
+      managed: null,
+      allow_nightly: true,
+      not_applied_version: null,
+      release_notes: null,
+    },
+    seen_at: new Date().toISOString(),
+  };
+  await page.route('**/api/desktop-app', (route) => route.fulfill({ json: { data: app } }));
+  await page.route('**/api/desktop-app/requests', (route) => {
+    asked.push(route.request().postDataJSON());
+    return route.fulfill({ status: 202, json: { data: { action: 'download' } } });
+  });
+  await open(page, '/settings?tab=about');
+  const card = page.getByRole('region', { name: /^Desktop app on / });
+  await expect(card).toContainText('Version 2.2.0 (stable)');
+  await expect(card).toContainText('Paused on a metered connection');
+  await card.getByRole('button', { name: 'Download' }).click();
+  await expect.poll(() => asked).toEqual([{ action: 'download' }]);
+});
+
+test('outside the Desktop app, About has no Desktop app card while none reports', async ({ page }) => {
+  await mock(page);
+  await page.route('**/api/desktop-app', (route) => route.fulfill({ json: { data: null } }));
+  await open(page, '/settings?tab=about');
+  await expect(page.getByRole('region', { name: 'Ops Console' })).toBeVisible();
+  await expect(page.getByRole('region', { name: /^Desktop app/ })).toHaveCount(0);
+});

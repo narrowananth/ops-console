@@ -16,6 +16,7 @@ import { WaitingForApproval } from '../remote/device-approval';
 import { PairPage } from '../remote/pair-page';
 import { useDiffColors } from '../workspace/diff-settings';
 import { CrashBoundary } from './crash-screen';
+import { DesktopNative } from './desktop-native';
 import { Shell } from './shell';
 import { type Theme, useUi, watchSystemTheme } from './ui-store';
 import { WindowBar } from './window-bar';
@@ -185,6 +186,7 @@ export function App() {
       </CrashBoundary>
       <TipLayer />
       <ContextMenuLayer />
+      <DesktopNative />
     </div>
   );
 }
