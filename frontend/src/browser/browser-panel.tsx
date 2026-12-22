@@ -1,4 +1,4 @@
-import { ChromeState, Scope, type Tab, TabAction, type Viewport } from '@ops-console/shared';
+import { ChromeState, type PatchTabBody, Scope, type Tab, TabAction } from '@ops-console/shared';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Button } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
@@ -23,6 +23,7 @@ import { openInspector } from './inspector-window';
 import { LocalServers } from './local-servers';
 import { PageStage } from './page-stage';
 import { openThroughTunnel, tunnelPort } from './preview-tunnel';
+import { useTabShortcuts } from './tab-shortcuts';
 import { TabStrip } from './tab-strip';
 import { blankTabFor, isBlank, tabOnSite } from './tabs';
 import { Toolbar } from './toolbar';
@@ -124,17 +125,6 @@ export function BrowserPanel({
     close.mutate(tab.id);
   };
   const aside = useRef<HTMLElement>(null);
-  // The page's own keys while the panel has the focus (t3code preview.refresh and preview.focusUrl).
-  useCommand('browser.refresh', () => {
-    if (!active) return false;
-    act({ action: TabAction.Reload });
-  });
-  useCommand('browser.focusUrl', () => {
-    const field = aside.current?.querySelector<HTMLInputElement>('input[aria-label="Address"]');
-    if (!field || field.disabled) return false;
-    field.focus();
-    field.select();
-  });
   useCommand('rightPanel.new', missing ? null : addTab);
   // The active tab closes; with none, the key goes on and closes the panel.
   useCommand('rightPanel.close', () => {
@@ -142,11 +132,13 @@ export function BrowserPanel({
     closeTab(active);
   });
 
-  const act = (body: { action?: TabAction; viewport?: Viewport }) => {
+  const act = (body: PatchTabBody) => {
     if (!active) return;
     setRefused(null);
     patch.mutate({ tabId: active.id, body }, { onError: (error) => setRefused(error.message) });
   };
+  // The page's own keys while the panel has the focus.
+  useTabShortcuts({ root: aside, tab: active, change: act });
 
   /** A tab in a window shows there; the same button brings that window forward. */
   const openWindow = () => {
@@ -261,6 +253,7 @@ export function BrowserPanel({
           onAction={(action) => act({ action })}
           onAddress={open}
           onViewport={(viewport) => act({ viewport })}
+          onZoom={(zoom) => act({ zoom })}
           onWindow={openWindow}
           picking={picking}
           onPick={() => {

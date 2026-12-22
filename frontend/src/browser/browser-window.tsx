@@ -1,6 +1,7 @@
-import type { TabAction, Viewport } from '@ops-console/shared';
-import { useEffect, useState } from 'react';
+import type { PatchTabBody } from '@ops-console/shared';
+import { useEffect, useRef, useState } from 'react';
 import { Empty } from '../components/ui/empty';
+import { PREVIEW_ATTR, useKeybindingDispatch } from '../keybindings/commands';
 import { ApiError } from '../lib/api';
 import { useBrowserState, useOpenExternal, usePatchTab, useStoreTab } from '../lib/queries';
 import { deliverPick, usePickEnds } from './element-picks';
@@ -8,6 +9,7 @@ import { InspectorLayout } from './inspector-dock';
 import { openInspector } from './inspector-window';
 import { PageStage } from './page-stage';
 import { openThroughTunnel, tunnelPort } from './preview-tunnel';
+import { useTabShortcuts } from './tab-shortcuts';
 import { Toolbar } from './toolbar';
 
 /**
@@ -27,6 +29,14 @@ export function BrowserWindow({ sessionId, tabId }: { sessionId: string; tabId: 
   // The window has no message box: a pick goes to the Session's page in the console.
   const [sent, setSent] = useState(false);
   usePickEnds(sessionId, () => setPicking(false));
+  const root = useRef<HTMLElement>(null);
+  // The window is a page of its own: it runs the console's shortcuts itself.
+  useKeybindingDispatch();
+  const change = (body: PatchTabBody) => {
+    setRefused(null);
+    patch.mutate({ tabId, body }, { onError: (error) => setRefused(error.message) });
+  };
+  useTabShortcuts({ root, tab, change });
 
   useEffect(() => {
     document.title = tab?.title || 'Ops Console browser';
@@ -39,12 +49,13 @@ export function BrowserWindow({ sessionId, tabId }: { sessionId: string; tabId: 
   }
   if (tab === undefined) return <Empty>This tab was closed.</Empty>;
 
-  const change = (body: { url?: string; action?: TabAction; viewport?: Viewport }) => {
-    setRefused(null);
-    patch.mutate({ tabId, body }, { onError: (error) => setRefused(error.message) });
-  };
   return (
-    <section aria-label="Browser window" className="flex min-h-0 min-w-0 flex-1 flex-col bg-bg">
+    <section
+      ref={root}
+      aria-label="Browser window"
+      {...{ [PREVIEW_ATTR]: '' }}
+      className="flex min-h-0 min-w-0 flex-1 flex-col bg-bg"
+    >
       <Toolbar
         tab={tab}
         chromeMissing={false}
@@ -52,6 +63,7 @@ export function BrowserWindow({ sessionId, tabId }: { sessionId: string; tabId: 
         onAction={(action) => change({ action })}
         onAddress={(url) => change({ url })}
         onViewport={(viewport) => change({ viewport })}
+        onZoom={(zoom) => change({ zoom })}
         picking={picking}
         onPick={() => {
           setRefused(null);

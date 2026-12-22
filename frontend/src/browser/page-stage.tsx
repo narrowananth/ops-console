@@ -6,6 +6,7 @@ import { createPainter, frameCache } from './frame-painter';
 import { clampRatio, fillSize, fitScale, isFill, type Size, toPagePoint } from './geometry';
 import { buttonName, isComposingKey, keyMessage, modifiersOf, onMac, pasteShortcut, wheelPixels } from './input';
 import { readPastedFiles } from './pasted-files';
+import { zoomLabel } from './tab-shortcuts';
 import { usePageStream } from './use-page-stream';
 
 /** Room kept around a device-sized page for its bezel. */
@@ -429,6 +430,7 @@ export function PageStage({
         }}
       />
       {overlay && <div className="absolute inset-0 overflow-auto bg-card">{overlay}</div>}
+      <ZoomIndicator zoom={tab.zoom} />
       <div className="pointer-events-none absolute right-3 bottom-3 left-3 flex items-end justify-between gap-3">
         {tab.agent_active ? (
           <span
@@ -512,6 +514,31 @@ export function PageStage({
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+const ZOOM_SHOWN_MS = 1500;
+
+/** The page's zoom for a moment after it changes, at the stage's top right (t3code's ZoomIndicator). */
+function ZoomIndicator({ zoom }: { zoom: number }) {
+  const [shown, setShown] = useState(false);
+  const last = useRef(zoom);
+  useEffect(() => {
+    if (Math.abs(last.current - zoom) < 0.001) return;
+    last.current = zoom;
+    setShown(true);
+    const timer = setTimeout(() => setShown(false), ZOOM_SHOWN_MS);
+    return () => clearTimeout(timer);
+  }, [zoom]);
+  return (
+    <div
+      role="status"
+      aria-label="Zoom"
+      aria-hidden={!shown}
+      className={`pointer-events-none absolute top-3 right-3 z-20 rounded-full border border-line bg-card px-2.5 py-1 font-mono text-xs shadow-md transition-all duration-200 ${shown ? 'translate-y-0 opacity-100' : '-translate-y-1 opacity-0'}`}
+    >
+      {zoomLabel(zoom)}
     </div>
   );
 }

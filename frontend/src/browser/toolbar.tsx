@@ -1,10 +1,20 @@
-import { FILL_VIEWPORT, type Tab, TabAction, VIEWPORT_PRESETS, type Viewport } from '@ops-console/shared';
+import {
+  FILL_VIEWPORT,
+  MAX_ZOOM,
+  MIN_ZOOM,
+  nextZoom,
+  type Tab,
+  TabAction,
+  VIEWPORT_PRESETS,
+  type Viewport,
+} from '@ops-console/shared';
 import { useState } from 'react';
 import { CodeIcon, CookieIcon, ExternalIcon, PointerIcon } from '../components/ui/icons';
 import { useShortcutLabel } from '../keybindings/commands';
 import { clampSide, customViewport, isFill, presetViewport, rotateViewport, viewportLabel } from './geometry';
 import { isLoopbackUrl } from './loopback';
 import { MenuButton, MenuHeading, MenuItem } from './menu-button';
+import { zoomLabel } from './tab-shortcuts';
 import { isBlank } from './tabs';
 
 const ROUND =
@@ -25,6 +35,7 @@ export function Toolbar({
   onAction,
   onAddress,
   onViewport,
+  onZoom,
   onWindow,
   picking,
   onPick,
@@ -40,6 +51,7 @@ export function Toolbar({
   onAction: (action: TabAction) => void;
   onAddress: (text: string) => void;
   onViewport: (viewport: Viewport) => void;
+  onZoom: (zoom: number) => void;
   onWindow?: () => void;
   /** Pick mode is on for this tab. */
   picking: boolean;
@@ -52,6 +64,7 @@ export function Toolbar({
 }) {
   const [custom, setCustom] = useState(false);
   const reloadKey = useShortcutLabel('browser.refresh');
+  const resetZoomKey = useShortcutLabel('browser.resetZoom');
   const viewport = tab?.viewport;
   const blank = tab === undefined || isBlank(tab);
   return (
@@ -110,13 +123,26 @@ export function Toolbar({
           onSubmit={onAddress}
         />
         <div className="ml-auto flex flex-none items-center gap-1">
+          {tab !== undefined && Math.abs(tab.zoom - 1) > 0.001 && (
+            <button
+              type="button"
+              aria-label={`Zoom ${zoomLabel(tab.zoom)}: reset to 100%`}
+              title={resetZoomKey ? `Reset the zoom to 100% (${resetZoomKey})` : 'Reset the zoom to 100%'}
+              onClick={() => onZoom(1)}
+              className="flex-none cursor-pointer rounded-full border border-line bg-card px-2 py-0.5 font-mono text-[11px] text-neutral-700 hover:bg-neutral-200 hover:text-text"
+            >
+              {zoomLabel(tab.zoom)}
+            </button>
+          )}
           <MenuButton
             label="Device"
-            title="Page size: the panel's own, or a phone, tablet or desktop"
+            title="Page size and zoom: the panel's own size, or a phone, tablet or desktop"
             disabled={tab === undefined}
             width="w-60"
             menuChildren={(close) => (
               <DeviceMenu
+                zoom={tab?.zoom ?? 1}
+                onZoom={onZoom}
                 viewport={viewport}
                 custom={custom}
                 setCustom={setCustom}
@@ -258,11 +284,15 @@ function AddressField({
 }
 
 function DeviceMenu({
+  zoom,
+  onZoom,
   viewport,
   custom,
   setCustom,
   onPick,
 }: {
+  zoom: number;
+  onZoom: (zoom: number) => void;
   viewport: Viewport | undefined;
   custom: boolean;
   setCustom: (custom: boolean) => void;
@@ -322,7 +352,53 @@ function DeviceMenu({
       >
         Rotate
       </MenuItem>
+      <MenuHeading>Zoom</MenuHeading>
+      <ZoomRow zoom={zoom} onZoom={onZoom} />
     </>
+  );
+}
+
+/** Zoom out, the zoom (a click puts it back to 100%) and zoom in, as Chrome's menu has them. */
+function ZoomRow({ zoom, onZoom }: { zoom: number; onZoom: (zoom: number) => void }) {
+  const outKey = useShortcutLabel('browser.zoomOut');
+  const inKey = useShortcutLabel('browser.zoomIn');
+  const step =
+    'flex size-7 cursor-pointer items-center justify-center rounded-md border border-divider bg-card p-0 text-sm hover:bg-neutral-200 disabled:cursor-default disabled:opacity-40';
+  return (
+    <div className="flex items-center gap-1.5 px-2.5 py-1.5">
+      <button
+        type="button"
+        role="menuitem"
+        aria-label="Zoom out"
+        title={outKey ? `Zoom out (${outKey})` : 'Zoom out'}
+        disabled={zoom <= MIN_ZOOM + 0.001}
+        onClick={() => onZoom(nextZoom(zoom, -1))}
+        className={step}
+      >
+        −
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        aria-label={`Zoom ${zoomLabel(zoom)}: reset to 100%`}
+        title="Reset to 100%"
+        onClick={() => onZoom(1)}
+        className="min-w-14 flex-1 cursor-pointer rounded-md border-0 bg-transparent px-2 py-1 font-mono text-xs hover:bg-neutral-200"
+      >
+        {zoomLabel(zoom)}
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        aria-label="Zoom in"
+        title={inKey ? `Zoom in (${inKey})` : 'Zoom in'}
+        disabled={zoom >= MAX_ZOOM - 0.001}
+        onClick={() => onZoom(nextZoom(zoom, 1))}
+        className={step}
+      >
+        +
+      </button>
+    </div>
   );
 }
 
