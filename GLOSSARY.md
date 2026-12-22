@@ -514,6 +514,13 @@ Studio. The operator adds it with an API key, kept in the Keychain, and chooses 
 Default chosen, or when the chosen one is off or fails, the console writes that text as it always has.
 _Avoid_: text model, writer model
 
+**Review guide**:
+A pull request's tour in reading order, on its Review guide tab: numbered stops, each with what it changes, the files it
+owns, at most one call for the maintainer to make (a trade-off, contract, product call, risk or accessibility) and up to
+two questions about intent. The text generator that writes pull requests writes it from the diff, its commits and the
+threads review resolved; every changed file sits in one stop. The newest is kept until the daemon stops and reads as
+written for an older head once the branch moves.
+
 **Writing style**:
 How a text generator words commit messages and pull requests: Repository conventions (the Repo's recent commit
 subjects, pull request titles and `AGENTS.md`), Conventional commits, or Custom instructions.

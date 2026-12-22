@@ -129,6 +129,7 @@ import {
   repoSchema,
   repoSessionDefaultsSchema,
   reposSettingSchema,
+  reviewGuideSchema,
   reviewSchema,
   rewoundMessageSchema,
   runDetailSchema,
@@ -209,6 +210,7 @@ export const queryKeys = {
   branches: (repoId: string) => ['branches', repoId] as const,
   pulls: ['pull-requests'] as const,
   pullRequest: (repoId: string, number: number) => ['pull-requests', 'detail', repoId, number] as const,
+  reviewGuide: (repoId: string, number: number) => ['pull-requests', 'review-guide', repoId, number] as const,
   pullRequestDetails: ['pull-requests', 'detail'] as const,
   pullRequestLists: ['pull-requests', 'list'] as const,
   pullRequestRepoLists: ['pull-requests', 'repo'] as const,
@@ -2358,6 +2360,33 @@ export function useMergePullRequest(repoId: string, number: number) {
       void client.invalidateQueries({ queryKey: queryKeys.pulls });
       void client.invalidateQueries({ queryKey: ['branches'] });
     },
+  });
+}
+
+/** The pull request's kept Review guide, or null before one was written. */
+export function useReviewGuide(repoId: string, number: number) {
+  return useQuery({
+    queryKey: queryKeys.reviewGuide(repoId, number),
+    queryFn: () =>
+      apiGet(
+        `/repos/${repoId}/pull-requests/${number}/review-guide`,
+        z.object({ data: reviewGuideSchema.nullable() }),
+      ).then((b) => b.data),
+  });
+}
+
+/** Writes the Review guide for the pull request's head, in place of the kept one. */
+export function useWriteReviewGuide(repoId: string, number: number) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      apiSend(
+        'POST',
+        `/repos/${repoId}/pull-requests/${number}/review-guide`,
+        {},
+        z.object({ data: reviewGuideSchema }),
+      ).then((body) => body.data),
+    onSuccess: (guide) => client.setQueryData(queryKeys.reviewGuide(repoId, number), guide),
   });
 }
 

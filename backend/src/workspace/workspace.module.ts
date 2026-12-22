@@ -15,6 +15,7 @@ import { PrHostWrites } from './pr-host-writes';
 import { PullRequestOpeningService } from './pull-request-opening.service';
 import { PullRequestsService } from './pull-requests.service';
 import { RepoJoinService } from './repo-join.service';
+import { ReviewGuidesService } from './review-guides.service';
 import { SessionAutoSettle } from './session-auto-settle';
 import { SessionDiffs } from './session-diffs.service';
 import { SessionSpawnService } from './session-spawn.service';
@@ -54,6 +55,7 @@ export class WorkspaceModule {
         GitActionsService,
         AnonymousSessionsService,
         RepoJoinService,
+        ReviewGuidesService,
         SessionSpawnService,
         SessionAutoSettle,
         SessionDiffs,
