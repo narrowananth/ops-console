@@ -287,6 +287,12 @@ in the transcript on the turn that wrote it and opens in the console, never laun
 folder of them, in another folder through `save_file`, which runs at once.
 _Avoid_: artifact, download
 
+**Attached file**:
+A file the operator attaches to a message, or the agent hands a Session it spawns, kept in the Session's own folder under
+the hash of its bytes, so the same file attached twice is kept once. An image is served by the type its bytes show, never
+its name; a file over 200 MB, or one that would leave the disk nearly full, is refused. A fork gets its own copy.
+_Avoid_: upload, asset
+
 **Viewer**:
 The popup over the page that opens an attached file, an Output file or a message's code block, rendered by type with a Source
 toggle, zoomable by trackpad pinch wherever it has something to enlarge, and never runs the file's script.
@@ -1152,8 +1158,8 @@ _Avoid_: select, combo box
 
 **Diagnostics**:
 The Settings tab that shows the daemon's own health: its log, Trace spans, Recent failures, CPU and memory, Child
-processes and OTLP export, and Daemon errors: requests that failed, failed runs and failed Scans since the daemon
-started. Agent runs stay on the Activity page's Failed runs and Insights, which it links to.
+processes, Logging, OTLP export and Feedback, and Daemon errors: requests that failed, failed runs and failed Scans
+since the daemon started. Agent runs stay on the Activity page's Failed runs and Insights, which it links to.
 _Avoid_: maintenance, debug page
 
 **Trace span**:
@@ -1167,9 +1173,28 @@ or another helper. Diagnostics lists them by name, never by command line, and ca
 _Avoid_: subprocess, task
 
 **OTLP export**:
-Sending Trace spans and daemon log lines to an OpenTelemetry collector over HTTP, as JSON. A URL comes from the
+Sending Trace spans, daemon log lines and metrics to an OpenTelemetry collector over HTTP, as JSON. A URL comes from the
 environment or from Diagnostics; headers come only from the environment, so the settings hold no secret.
 _Avoid_: telemetry, OTel sink
+
+**Feedback report**:
+A short report about Ops Console itself, kept on this machine: what it is about, what happened, what was expected and
+the workaround, with the version, the OS and, from a Session, which tools its last turns called, never their input or
+output. A Session's agent files one with `send_feedback` when the Feedback mode lets it; the operator writes one on
+Diagnostics or with `ops-console feedback`. Nothing sends it: each opens a GitHub issue filled in for the operator to
+file.
+_Avoid_: telemetry, crash report, bug report
+
+**Feedback mode**:
+When a Session's agent may file a Feedback report: `off`, `on_request` (only when the operator asks, the default) or
+`on` (whenever it hits a problem with the console's own tools or pages).
+
+**Triage Session**:
+An Anonymous Session whose agent looks into a problem with Ops Console itself. Its first message carries the triage
+playbook, this install's facts (version, OS, data and log folders, the daemon's latest warnings and errors, masked) and
+what went wrong, if the operator said. It drafts a GitHub issue; nothing is filed from it. The palette's Triage an issue,
+Diagnostics and `ops-console triage` start one. A Verification is the agent's look at an Alert, not at the console.
+_Avoid_: support chat, debug Session
 
 **Remote access**:
 The setting that lets machines other than the console's own reach it: `off` (the default, loopback only), `lan` (the
