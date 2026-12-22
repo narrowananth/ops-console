@@ -6,7 +6,8 @@ import {
   LinkState,
   MachineKind,
 } from '@ops-console/shared';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Section } from '../app/page';
 import { Button } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
@@ -20,7 +21,7 @@ import {
 } from '../lib/environment-queries';
 import { activeEnvironment, switchEnvironment } from '../lib/environment-target';
 import { remoteOrigin } from '../lib/session';
-import { PasswordForm } from './add-environment-dialog';
+import { type AddKind, PasswordForm } from './add-environment-dialog';
 import { INPUT, LINK_STATE, linkWhere, MachineIcon, SMALL } from './environment-look';
 import { useEnvironmentUi } from './environment-switcher';
 
@@ -61,6 +62,7 @@ const when = (iso: string) => new Date(iso).toLocaleString();
  * Rename, Reconnect, Update and Unlink. A Paired device reaches one console and links nothing.
  */
 export function EnvironmentsPane() {
+  useAddFromAddress();
   if (remoteOrigin()) {
     return (
       <Section title="Environments" sub="Linked environments are added on the machine the console runs on.">
@@ -74,6 +76,28 @@ export function EnvironmentsPane() {
       <LinkedSection />
     </div>
   );
+}
+
+const ADD_KINDS: readonly AddKind[] = ['ssh', 'wsl', 'console'];
+
+/** `?add=ssh|wsl|console`, as the Desktop app's File menu opens the tab: the Add environment dialog opens once. */
+function useAddFromAddress() {
+  const [params, setParams] = useSearchParams();
+  const add = useEnvironmentUi((state) => state.add);
+  const asked = params.get('add');
+  useEffect(() => {
+    if (asked === null) return;
+    const kind = ADD_KINDS.find((one) => one === asked);
+    if (kind && !remoteOrigin()) add({ kind });
+    setParams(
+      (before) => {
+        const next = new URLSearchParams(before);
+        next.delete('add');
+        return next;
+      },
+      { replace: true },
+    );
+  }, [asked, add, setParams]);
 }
 
 function Row({ title, text, children }: { title: ReactNode; text: ReactNode; children?: ReactNode }) {
