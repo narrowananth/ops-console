@@ -37,10 +37,11 @@ afterEach(async () => {
   for (const daemon of running.splice(0)) await daemon.stop();
 });
 
-async function start(policy?: object): Promise<AgentDaemon> {
+async function start(policy?: object, dataDir?: string): Promise<AgentDaemon> {
   const daemon = await startAgentDaemon({
     modules: [McpClientsModule.forRoot(), { module: AnonymousKindFixtureModule }],
     ...(policy === undefined ? {} : { policy }),
+    ...(dataDir === undefined ? {} : { dataDir }),
   });
   running.push(daemon);
   return daemon;
@@ -265,6 +266,31 @@ describe('MCP endpoint and OAuth sign-in', () => {
     const listed = await api(daemon).get('/mcp-clients');
     expect(listed.body.meta).toMatchObject({ allowed: false, message: expect.stringContaining('Example Corp') });
     expect((await api(daemon).post('/mcp-clients/tokens', { name: 'x' })).body.error.code).toBe('policy_denied');
+  });
+
+  it('ends every sign-in when the daemon starts with the policy off, and they stay ended after', async () => {
+    const first = await start();
+    const made = await api(first).post('/mcp-clients/tokens', { name: 'CI script' });
+    await signIn(first);
+    expect((await api(first).get('/mcp-clients')).body.data).toHaveLength(2);
+    await first.stop();
+    running.splice(running.indexOf(first), 1);
+
+    const managed = await start(
+      { schemaVersion: 1, organization: 'Example Corp', limits: { mcpClients: false } },
+      first.dataDir,
+    );
+    expect((await api(managed).get('/mcp-clients')).body.data).toEqual([]);
+    await managed.stop();
+    running.splice(running.indexOf(managed), 1);
+
+    const reopened = await start(undefined, first.dataDir);
+    expect((await api(reopened).get('/mcp-clients')).body.data).toEqual([]);
+    const refused = await request(reopened.url)
+      .post('/mcp')
+      .set({ Authorization: `Bearer ${made.body.data.token}` })
+      .send({});
+    expect(refused.status).toBe(401);
   });
 
   it('takes a Device token on the Remote port with its Scopes, and keeps sign-in on this machine', async () => {
