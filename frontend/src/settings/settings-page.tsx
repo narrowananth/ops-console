@@ -1,6 +1,6 @@
 import { Scope } from '@ops-console/shared';
 import { type KeyboardEvent, useEffect, useRef } from 'react';
-import { Navigate, useLocation } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { AccountsPane } from '../agents/agents-tab';
 import { item } from '../components/ui/item';
 import { useAddress } from '../lib/remember';
@@ -17,8 +17,14 @@ import { DiagnosticsPane } from './diagnostics-pane';
 import { DiffsPane } from './diffs-pane';
 import { GeneralPane } from './general-pane';
 import { KeybindingsPane } from './keybindings-pane';
+import { REPO_SCOPED_TABS, type SettingEntry, settingEntry } from './registry';
 import { RemoteAccessPane } from './remote-access-pane';
+import { RepoAutoSettleSection, RepoBackgroundSection, RepoSessionDefaultsSection } from './repo-scope-sections';
+import { RestoreDefaults } from './restore-defaults';
 import { SessionsSettingsPane } from './sessions-settings-pane';
+import { revealSetting, settingAnchor } from './setting-row';
+import { RepoScopeNote, RepoScopePicker, useSettingsRepo } from './settings-scope';
+import { SettingsSearch } from './settings-search';
 import { StoragePane } from './storage-pane';
 import { FIRST_TAB, movedSettingsAddress, type SettingsTab, TAB_GROUPS, TABS, tabOf } from './tabs';
 import { TextGenerationPane } from './text-generation-pane';
@@ -30,14 +36,29 @@ import { WorktreesPane } from './worktrees-pane';
  */
 const SETTINGS_SCOPED: SettingsTab[] = ['accounts', 'storage', 'text', 'keybindings', 'worktrees'];
 
-/** A section a link names after `#` scrolls into view once its tab is drawn. */
+/** How long a section or row a link names may take to draw, its tab's data still loading, before the page stops looking. */
+const REVEAL_WAIT_MS = 3000;
+
+/**
+ * The section or setting a link names after `#` scrolls into view once its tab is drawn; a setting inside a folded
+ * part opens it first.
+ */
 function useScrollToSection(tab: SettingsTab) {
   const { hash } = useLocation();
   // biome-ignore lint/correctness/useExhaustiveDependencies: a tab change draws the section the hash names
   useEffect(() => {
     const id = decodeURIComponent(hash.slice(1));
     if (!id) return;
-    const frame = requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView());
+    const section = settingEntry(id.replace(/^setting-/, ''))?.section;
+    const until = Date.now() + REVEAL_WAIT_MS;
+    // The row first; its section once the row has had time to draw.
+    const sectionFrom = Date.now() + REVEAL_WAIT_MS / 3;
+    let frame = 0;
+    const look = () => {
+      if (!revealSetting(id, Date.now() > sectionFrom ? section : undefined) && Date.now() < until)
+        frame = requestAnimationFrame(look);
+    };
+    frame = requestAnimationFrame(look);
     return () => cancelAnimationFrame(frame);
   }, [hash, tab]);
 }
@@ -84,6 +105,20 @@ function SettingsTabs() {
     buttons.current[next.id]?.focus();
   };
   const current = TABS.find((one) => one.id === tab);
+  const navigate = useNavigate();
+  const { hash } = useLocation();
+  const scoped = REPO_SCOPED_TABS.includes(tab);
+  const repo = useSettingsRepo();
+  const shownRepo = scoped ? repo : null;
+  // A setting a Repo cannot set opens on Every Repo, where its row is.
+  const open = (entry: SettingEntry) => {
+    const params = new URLSearchParams();
+    if (entry.tab !== FIRST_TAB) params.set('tab', entry.tab);
+    if (repo && entry.repo) params.set('repo', repo.id);
+    const query = params.toString();
+    navigate(`/settings${query ? `?${query}` : ''}#${settingAnchor(entry.id)}`);
+  };
+  const found = settingEntry(decodeURIComponent(hash.slice(1)).replace(/^setting-/, ''));
   const button = (one: (typeof TABS)[number]) => {
     const on = one.id === tab;
     return (
@@ -139,18 +174,54 @@ function SettingsTabs() {
               </section>
             ),
           )}
+          <div className="px-4 pt-3">
+            <RestoreDefaults tab={null} />
+          </div>
         </nav>
       }
     >
       <div className="mx-auto w-full max-w-[1400px] px-8 py-6 max-[900px]:px-4 max-[900px]:py-4">
+        <div className="mb-5 flex flex-wrap items-center gap-3">
+          <nav aria-label="Breadcrumb" className="min-w-0 flex-1 truncate text-xs text-neutral-700">
+            <ol className="m-0 flex list-none items-center gap-1.5 p-0">
+              <li>Settings</li>
+              {current?.group.heading && (
+                <>
+                  <li aria-hidden>›</li>
+                  <li>{current.group.name}</li>
+                </>
+              )}
+              <li aria-hidden>›</li>
+              <li aria-current={found?.tab === tab ? undefined : 'page'} className="font-semibold text-text">
+                {current?.label}
+              </li>
+              {shownRepo && (
+                <>
+                  <li aria-hidden>›</li>
+                  <li>{shownRepo.name}</li>
+                </>
+              )}
+              {found?.tab === tab && (
+                <>
+                  <li aria-hidden>›</li>
+                  <li aria-current="page">{found.section}</li>
+                </>
+              )}
+            </ol>
+          </nav>
+          <SettingsSearch onPick={open} />
+          {scoped && <RepoScopePicker />}
+          {shownRepo === null && <RestoreDefaults tab={tab} />}
+        </div>
         <section aria-label={current?.label} className="min-w-0 motion-safe:animate-rise-in" key={tab}>
+          {shownRepo && <RepoScopeNote repo={shownRepo} />}
           {readOnly && (
             <p className="m-0 mb-4 text-xs text-neutral-700">
               This device can read this tab but not change it. Pair it with the settings scope to change it.
             </p>
           )}
           <div ref={(node) => node?.toggleAttribute('inert', readOnly)} className="contents">
-            {tab === 'general' && <GeneralPane />}
+            {tab === 'general' && (shownRepo ? <RepoBackgroundSection repo={shownRepo} /> : <GeneralPane />)}
             {tab === 'appearance' && <AppearancePane />}
             {tab === 'chat' && <ChatPane />}
             {tab === 'diffs' && <DiffsPane />}
@@ -161,7 +232,8 @@ function SettingsTabs() {
                 <ScreenReaderSection />
               </>
             )}
-            {tab === 'accounts' && (
+            {tab === 'accounts' && shownRepo && <RepoSessionDefaultsSection repo={shownRepo} />}
+            {tab === 'accounts' && !shownRepo && (
               <>
                 <AccountsPane />
                 <div className="mt-8">
@@ -170,7 +242,7 @@ function SettingsTabs() {
               </>
             )}
             {tab === 'text' && <TextGenerationPane />}
-            {tab === 'sessions' && <SessionsSettingsPane />}
+            {tab === 'sessions' && (shownRepo ? <RepoAutoSettleSection repo={shownRepo} /> : <SessionsSettingsPane />)}
             {tab === 'worktrees' && <WorktreesPane />}
             {tab === 'storage' && <StoragePane />}
             {tab === 'archive' && <ArchivePane />}

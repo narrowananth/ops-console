@@ -44,6 +44,7 @@ import { showPaletteNotice } from '../palette/palette-notice';
 import { takePendingPrompt } from '../palette/prompt-links';
 import { LayoutApprovalDialog } from '../repos/layout-approval-dialog';
 import { attachToDraft, filesIn } from './attachments';
+import { WORKING_SECTION_KEY } from './inbox-settings';
 import { sessionDraftKey } from './links';
 import { FilterTabs, ListGroup, SearchField, useFolded } from './list-parts';
 import { setSessionDrag } from './mentions';
@@ -71,8 +72,6 @@ import { useSessionNavigation } from './session-navigation';
 const SETTLED_PAGE = 10;
 /** Each Session group's fold, per section, kept in this browser. */
 const GROUP_FOLDS_KEY = 'workspace.session-group-folds';
-/** The Working section switch, kept in this browser; Settings › Sessions sets it. */
-export const WORKING_SECTION_KEY = 'workspace.working-section';
 const ANY = 'any';
 const NO_REPO = 'none';
 

@@ -6,13 +6,12 @@ import {
   normalizeBackground,
   PauseReason,
 } from '@ops-console/shared';
-import { useState } from 'react';
 import { Dropdown } from '../components/ui/dropdown';
-import { FoldTitle } from '../components/ui/fold';
 import { Segmented } from '../components/ui/segmented';
 import { Toggle } from '../components/ui/toggle';
 import { useBackgroundActivity, useCleanupSettings, usePatchCleanupSettings } from '../lib/storage-cleanup-queries';
 import { RuleRow } from './cleanup-rules';
+import { SettingsFold } from './setting-row';
 
 const PROFILES: { value: BackgroundProfile; label: string; title: string }[] = [
   {
@@ -109,7 +108,6 @@ export function BackgroundActivityRows() {
   const settings = useCleanupSettings();
   const activity = useBackgroundActivity();
   const patch = usePatchCleanupSettings();
-  const [advanced, setAdvanced] = useState(false);
   const setting = settings.data?.background_activity;
   const data = activity.data;
   const knobs = data?.knobs;
@@ -120,7 +118,11 @@ export function BackgroundActivityRows() {
   };
   const custom = setting ? Object.keys(normalizeBackground(setting).overrides).length > 0 : false;
   const notReported = 'This OS doesn’t report it';
-  const pauseRow = (title: string, knob: 'pause_when_locked' | 'pause_on_low_power' | 'pause_on_battery') => {
+  const pauseRow = (
+    title: string,
+    knob: 'pause_when_locked' | 'pause_on_low_power' | 'pause_on_battery',
+    id: string,
+  ) => {
     const detects =
       knob === 'pause_when_locked'
         ? data?.detects.locked
@@ -128,7 +130,11 @@ export function BackgroundActivityRows() {
           ? data?.detects.low_power
           : data?.detects.on_battery;
     return (
-      <RuleRow title={title} text={detects === false ? notReported : 'Background fetch and agent checks wait.'}>
+      <RuleRow
+        setting={id}
+        title={title}
+        text={detects === false ? notReported : 'Background fetch and agent checks wait.'}
+      >
         <Toggle
           label={title}
           checked={knobs?.[knob] ?? false}
@@ -142,6 +148,7 @@ export function BackgroundActivityRows() {
   return (
     <>
       <RuleRow
+        setting="background-activity"
         title="Background activity"
         text={
           <>
@@ -182,17 +189,16 @@ export function BackgroundActivityRows() {
           )}
         </div>
       </RuleRow>
-      <div className="px-5 py-3">
-        <FoldTitle label="Background activity advanced" folded={!advanced} onToggle={() => setAdvanced((now) => !now)}>
-          <span className="text-xs font-semibold">Advanced</span>
-        </FoldTitle>
-      </div>
-      {advanced && (
-        <>
-          {pauseRow('Pause when this machine is locked', 'pause_when_locked')}
-          {pauseRow('Pause in Low Power Mode', 'pause_on_low_power')}
-          {pauseRow('Pause on battery', 'pause_on_battery')}
-          <RuleRow title="Git fetch interval" text="How often a Repo open in a visible tab is fetched from origin.">
+      <SettingsFold label="Background activity advanced">
+        <div className="divide-y divide-line border-t border-line">
+          {pauseRow('Pause when this machine is locked', 'pause_when_locked', 'pause-locked')}
+          {pauseRow('Pause in Low Power Mode', 'pause_on_low_power', 'pause-low-power')}
+          {pauseRow('Pause on battery', 'pause_on_battery', 'pause-battery')}
+          <RuleRow
+            setting="git-fetch-interval"
+            title="Git fetch interval"
+            text="How often a Repo open in a visible tab is fetched from origin."
+          >
             {knobs && (
               <Choice
                 label="Git fetch interval"
@@ -202,7 +208,11 @@ export function BackgroundActivityRows() {
               />
             )}
           </RuleRow>
-          <RuleRow title="Agent check interval" text="How often the agents' sign-ins and usage are read.">
+          <RuleRow
+            setting="agent-check-interval"
+            title="Agent check interval"
+            text="How often the agents' sign-ins and usage are read."
+          >
             {knobs && (
               <Choice
                 label="Agent check interval"
@@ -212,8 +222,8 @@ export function BackgroundActivityRows() {
               />
             )}
           </RuleRow>
-        </>
-      )}
+        </div>
+      </SettingsFold>
     </>
   );
 }

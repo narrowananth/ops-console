@@ -2,8 +2,8 @@ import {
   pickField,
   type RepoSettingId,
   type RepoSettingOverride,
-  repoSettingOverrideSchema,
   type ResolvedRepoSetting,
+  repoSettingOverrideSchema,
   resolveRepoSetting,
 } from '@ops-console/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';

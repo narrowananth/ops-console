@@ -12,14 +12,7 @@ export const REVEAL_EVENT = 'settings-reveal';
  * One row of a Settings section: its title, what it does, and its control. A row named by `setting` (an id in
  * `registry.ts`) is a search target, and shows Reset when changed and its Repo scope beside the title.
  */
-export function SettingRow({
-  title,
-  text,
-  setting,
-  note,
-  wrap = false,
-  children,
-}: {
+export type SettingRowProps = {
   title: ReactNode;
   text: ReactNode;
   setting?: string;
@@ -27,7 +20,9 @@ export function SettingRow({
   note?: ReactNode;
   wrap?: boolean;
   children?: ReactNode;
-}) {
+};
+
+export function SettingRow({ title, text, setting, note, wrap = false, children }: SettingRowProps) {
   return (
     <div
       id={setting === undefined ? undefined : settingAnchor(setting)}
@@ -78,18 +73,26 @@ export function SettingsFold({ label, children }: { label: string; children: Rea
  * Scrolls to the row or section `id` names, opening every fold around it first, and marks the row for a moment so the
  * eye finds it. False when the page does not hold it yet.
  */
-export function revealSetting(id: string): boolean {
-  const target = document.getElementById(id);
+export function revealSetting(id: string, section?: string): boolean {
+  // A setting with no row of its own, such as a list, is its section.
+  const target =
+    document.getElementById(id) ??
+    (section === undefined
+      ? null
+      : document.querySelector<HTMLElement>(`section[aria-label="${CSS.escape(section)}"]`));
   if (!target) return false;
   for (let fold = target.closest<HTMLElement>('[data-settings-fold]'); fold; ) {
     fold.dispatchEvent(new Event(REVEAL_EVENT));
     fold = fold.parentElement?.closest<HTMLElement>('[data-settings-fold]') ?? null;
   }
-  requestAnimationFrame(() => {
-    target.scrollIntoView({ block: 'center' });
-    if (!id.startsWith('setting-')) return;
-    target.dataset.found = 'true';
-    setTimeout(() => delete target.dataset.found, 1600);
-  });
+  // Two frames: an opened fold draws in the first.
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      target.scrollIntoView({ block: 'center' });
+      if (!id.startsWith('setting-')) return;
+      target.dataset.found = 'true';
+      setTimeout(() => delete target.dataset.found, 1600);
+    }),
+  );
   return true;
 }

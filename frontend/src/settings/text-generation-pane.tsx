@@ -10,15 +10,13 @@ import {
   textGeneratorName,
   WritingStyle,
 } from '@ops-console/shared';
-import { type ReactNode, useState } from 'react';
+import { useState } from 'react';
 import { Section } from '../app/page';
 import { Button, Spinner } from '../components/ui/button';
 import { Dropdown } from '../components/ui/dropdown';
 import { Empty } from '../components/ui/empty';
 import { Segmented } from '../components/ui/segmented';
 import { Toggle } from '../components/ui/toggle';
-import { useRepos } from '../lib/queries';
-import { ascending } from '../lib/sort';
 import {
   usePatchTextGeneration,
   usePutRepoTextGeneration,
@@ -26,6 +24,9 @@ import {
   useTextGeneratorAction,
   useTextGeneratorModels,
 } from '../lib/text-generation-queries';
+import { PromptSuggestionsRow } from './agent-runtime-sections';
+import { SettingRow, type SettingRowProps, settingAnchor } from './setting-row';
+import { useSettingsRepo } from './settings-scope';
 
 const DEFAULT = 'default';
 
@@ -50,29 +51,19 @@ const STYLES: { value: WritingStyle; label: string; title: string }[] = [
  */
 export function TextGenerationPane() {
   const query = useTextGeneration();
+  const repo = useSettingsRepo();
   if (query.isPending) return <Empty>Loading text generators…</Empty>;
   if (query.isError) return <Empty>Could not read the text generators: {query.error.message}</Empty>;
   return (
     <div>
       <ChoiceSection state={query.data} />
-      <GeneratorsSection generators={query.data.generators} />
+      {repo === null && <GeneratorsSection generators={query.data.generators} />}
     </div>
   );
 }
 
-function Row({ title, text, children }: { title: string; text: ReactNode; children?: ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-center gap-4 px-5 py-4">
-      <div className="min-w-0 flex-1">
-        <div className="font-semibold">{title}</div>
-        <div className="text-xs text-neutral-700">{text}</div>
-      </div>
-      {children}
-    </div>
-  );
-}
+const Row = (props: SettingRowProps) => <SettingRow wrap {...props} />;
 
-const CONSOLE = 'console';
 const INHERIT = 'inherit';
 const SAME = 'same';
 const TEXTAREA =
@@ -83,31 +74,12 @@ const TEXTAREA =
  * override. A Repo's field left on Inherit takes the console's (Repo › console › default, as t3code's project scope).
  */
 function ChoiceSection({ state }: { state: TextGeneration }) {
-  const repos = ascending(useRepos().data?.data ?? [], (repo) => repo.name);
-  const [scope, setScope] = useState<string>(CONSOLE);
-  const repo = scope === CONSOLE ? null : (repos.find((one) => one.id === scope) ?? null);
+  const repo = useSettingsRepo();
   const own = repo === null ? null : (state.repos.find((one) => one.repo_id === repo.id) ?? null);
-  const overridden = new Set(state.repos.map((one) => one.repo_id));
   return (
     <Section
       title="Text generation"
       sub="What writes Session titles, branch names, commit messages and pull request text. A generator is a model API: faster and cheaper than an agent run."
-      aside={
-        <Dropdown
-          className="min-w-40"
-          label="Applying settings for"
-          value={repo === null ? CONSOLE : repo.id}
-          options={[
-            { value: CONSOLE, label: 'Every Repo', description: "The console's settings" },
-            ...repos.map((one) => ({
-              value: one.id,
-              label: one.name,
-              description: overridden.has(one.id) ? 'Has settings of its own' : 'Inherits every setting',
-            })),
-          ]}
-          onChange={setScope}
-        />
-      }
     >
       {repo === null ? (
         <ConsoleChoices key="console" state={state} />
@@ -135,6 +107,7 @@ function generatorLabel(state: TextGeneration, id: string | null): string {
 
 /** A textarea saved with its own button, and Reset when it holds anything. */
 function InstructionsField({
+  anchor,
   label,
   hint,
   saved,
@@ -142,6 +115,8 @@ function InstructionsField({
   busy,
   onSave,
 }: {
+  /** The setting's id in `registry.ts`, for search. */
+  anchor?: string;
   label: string;
   hint: string;
   saved: string;
@@ -151,7 +126,7 @@ function InstructionsField({
 }) {
   const [value, setValue] = useState(saved);
   return (
-    <div className="flex flex-col gap-2 px-5 py-4">
+    <div id={anchor && settingAnchor(anchor)} className="flex scroll-mt-6 flex-col gap-2 px-5 py-4">
       <label className="flex flex-col gap-1.5 text-sm font-semibold">
         {label}
         <span className="text-xs font-normal text-neutral-700">{hint}</span>
@@ -199,6 +174,7 @@ function ConsoleChoices({ state }: { state: TextGeneration }) {
   return (
     <div className="divide-y divide-line">
       <Row
+        setting="text-generator"
         title="Text generator"
         text="Writes Session titles, and the rest unless Source control says otherwise. Default keeps the console's own text. When the chosen generator is off or fails, Default writes instead."
       >
@@ -218,7 +194,11 @@ function ConsoleChoices({ state }: { state: TextGeneration }) {
           Last try fell back to Default: {chosen.last_error}
         </p>
       )}
-      <Row title="Source control" text="What writes commit messages, branch names and pull request text.">
+      <Row
+        setting="source-control-generator"
+        title="Source control"
+        text="What writes commit messages, branch names and pull request text."
+      >
         <Dropdown
           className="min-w-40"
           label="Source control generator"
@@ -231,7 +211,11 @@ function ConsoleChoices({ state }: { state: TextGeneration }) {
           onChange={(value) => patch.mutate({ ...setting, source_control_generator_id: value === SAME ? null : value })}
         />
       </Row>
-      <Row title="Writing style" text="How a generator words commit messages and pull requests.">
+      <Row
+        setting="writing-style"
+        title="Writing style"
+        text="How a generator words commit messages and pull requests."
+      >
         <Segmented
           label="Writing style"
           hideLabel
@@ -250,6 +234,7 @@ function ConsoleChoices({ state }: { state: TextGeneration }) {
         />
       )}
       <InstructionsField
+        anchor="title-instructions"
         label="Session title instructions"
         hint="How a generator titles Sessions, such as their language, length or a prefix. They win over the built-in rules."
         placeholder="Titles in French, at most four words."
@@ -257,6 +242,7 @@ function ConsoleChoices({ state }: { state: TextGeneration }) {
         busy={patch.isPending}
         onSave={(title_instructions) => patch.mutate({ ...setting, title_instructions })}
       />
+      <PromptSuggestionsRow />
       {patch.isError && (
         <p role="alert" className="m-0 px-5 py-3 text-xs text-accent-700">
           {patch.error.message}
@@ -301,6 +287,7 @@ function RepoChoices({
         </Button>
       </Row>
       <Row
+        setting="text-generator"
         title="Text generator"
         text="Writes this Repo's Session titles, and the rest unless Source control says otherwise."
       >
@@ -316,7 +303,11 @@ function RepoChoices({
           onChange={(value) => save({ generator_id: value === INHERIT ? null : value })}
         />
       </Row>
-      <Row title="Source control" text="What writes this Repo's commit messages, branch names and pull request text.">
+      <Row
+        setting="source-control-generator"
+        title="Source control"
+        text="What writes this Repo's commit messages, branch names and pull request text."
+      >
         <Dropdown
           className="min-w-40"
           label="Source control generator"
@@ -333,7 +324,11 @@ function RepoChoices({
           onChange={(value) => save({ source_control_generator_id: value === INHERIT ? null : value })}
         />
       </Row>
-      <Row title="Writing style" text="How a generator words this Repo's commit messages and pull requests.">
+      <Row
+        setting="writing-style"
+        title="Writing style"
+        text="How a generator words this Repo's commit messages and pull requests."
+      >
         <Segmented
           label="Writing style"
           hideLabel

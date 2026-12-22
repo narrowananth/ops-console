@@ -86,7 +86,11 @@ export function RepoScopeNote({ repo }: { repo: Repo }) {
  * A scoped row's value and its save: the console's own on Every Repo; the picked Repo's (its own, else inherited) with
  * a Repo picked, and a change then saves the Repo's own value.
  */
-export function useScopedValue<T>(id: RepoSettingId, consoleValue: T, saveConsole: (value: T) => void): [T, (value: T) => void] {
+export function useScopedValue<T>(
+  id: RepoSettingId,
+  consoleValue: T,
+  saveConsole: (value: T) => void,
+): [T, (value: T) => void] {
   const repo = useSettingsRepo();
   const scoped = useRepoSetting(repo?.id ?? '', id);
   if (repo === null) return [consoleValue, saveConsole];

@@ -53,6 +53,7 @@ function ChatSection() {
     <div id="chat" className="mb-8 scroll-mt-6">
       <Section title="Chat" sub="How the composer sends while the agent works, and how its replies draw.">
         <NotifyRow
+          setting="follow-up"
           title="Follow-up behaviour"
           text="Steer puts a message into the running turn. Queue holds it for when the turn ends. mod+Enter does the other one."
         >
@@ -65,6 +66,7 @@ function ChatSection() {
           />
         </NotifyRow>
         <NotifyRow
+          setting="side-chats"
           title="Open side chats in"
           text="Side chats ask a side question with the Session's context while it keeps working."
         >
@@ -77,12 +79,14 @@ function ChatSection() {
           />
         </NotifyRow>
         <NotifyRow
+          setting="render-math"
           title="Render math"
           text="Typeset LaTeX in the agent's replies: $…$, $$…$$, \(…\), \[…\] and math fences, outside code. Copying a formula keeps its TeX. Your own messages stay as typed."
         >
           <Toggle label="Render math" checked={renderMath} onChange={setRenderMath} />
         </NotifyRow>
         <NotifyRow
+          setting="wrap-code"
           title="Wrap code"
           text="Code blocks in the agent's replies wrap long lines. Each block's Wrap button switches it for that block."
         >
@@ -115,6 +119,7 @@ function HandoffSection() {
     <div id="handoff" className="mb-8 scroll-mt-6">
       <Section title="Handoff" sub="What a Session carries when it moves to another agent program.">
         <NotifyRow
+          setting="handoff-size"
           title="Handoff size"
           text="How much of the earlier conversation a Session carries when it moves to another agent. The agent can read the rest with read_session."
         >

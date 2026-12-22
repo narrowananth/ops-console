@@ -12,6 +12,7 @@ import { useRepos } from '../lib/queries';
 import { ascending } from '../lib/sort';
 import { useCleanupSettings, usePatchCleanupSettings, usePatchRepoCleanup } from '../lib/storage-cleanup-queries';
 import { CleanupRules, RuleRow } from './cleanup-rules';
+import { useSettingsRepo } from './settings-scope';
 import { settingsTabPath } from './tabs';
 import { WorktreeOptions } from './worktree-options';
 
@@ -33,7 +34,26 @@ export function WorktreesPane() {
   const settings = useCleanupSettings();
   const patch = usePatchCleanupSettings();
   const repos = useRepos();
+  const repo = useSettingsRepo();
   const rules = settings.data?.worktree_cleanup;
+  if (repo !== null)
+    return (
+      <div>
+        <Section
+          title="Cleanup"
+          sub="Whether this Repo's Session worktrees follow the console's cleanup rules, stay, or use rules of their own."
+        >
+          {rules ? (
+            <ul className="m-0 list-none p-0">
+              <RepoCleanup repo={repo} global={rules} anchor />
+            </ul>
+          ) : (
+            <p className="m-0 px-5 py-4 text-xs text-neutral-700">Loading…</p>
+          )}
+        </Section>
+        <WorktreeOptions only={repo} />
+      </div>
+    );
   return (
     <div>
       <Section
@@ -82,7 +102,7 @@ export function WorktreesPane() {
         {repos.data && rules && repos.data.data.length > 0 && (
           <ul className="m-0 list-none divide-y divide-line p-0">
             {ascending(repos.data.data, (repo) => repo.name).map((repo) => (
-              <RepoCleanup key={repo.id} repo={repo} global={rules} />
+              <RepoCleanup key={repo.id} repo={repo} global={rules} anchor={false} />
             ))}
           </ul>
         )}
@@ -93,13 +113,13 @@ export function WorktreesPane() {
 }
 
 /** One Repo's Automatic worktree cleanup: Inherit, Off or Custom, and its rules when Custom. */
-function RepoCleanup({ repo, global }: { repo: Repo; global: WorktreeCleanupRules }) {
+function RepoCleanup({ repo, global, anchor }: { repo: Repo; global: WorktreeCleanupRules; anchor: boolean }) {
   const patch = usePatchRepoCleanup();
   const mode = modeOf(repo.worktree_cleanup);
   const help = REPO_MODES.find((option) => option.value === mode)?.help ?? '';
   return (
     <li aria-label={`Worktree cleanup for ${repo.name}`}>
-      <RuleRow title={repo.name} text={help}>
+      <RuleRow setting={anchor ? 'worktree-cleanup' : undefined} title={repo.name} text={help}>
         <Dropdown
           label={`Automatic worktree cleanup for ${repo.name}`}
           className="min-w-40"

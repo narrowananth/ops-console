@@ -56,8 +56,10 @@ export const useOpenAtLastMessageSetting = () => useStored(OPEN_AT_LAST_MESSAGE_
 export const useOpenAtLastMessage = () => useStoredValue(OPEN_AT_LAST_MESSAGE_KEY, z.boolean(), false);
 export const useToolCallsSetting = () => useStored(TOOL_CALLS_KEY, toolCallsSchema, ToolCallVisibility.ShowAll);
 export const useToolCalls = () => useStoredValue(TOOL_CALLS_KEY, toolCallsSchema, ToolCallVisibility.ShowAll);
-export const useResponseStreamingSetting = () => useStored(RESPONSE_STREAMING_KEY, streamingSchema, ResponseStreaming.Live);
-export const useResponseStreaming = () => useStoredValue(RESPONSE_STREAMING_KEY, streamingSchema, ResponseStreaming.Live);
+export const useResponseStreamingSetting = () =>
+  useStored(RESPONSE_STREAMING_KEY, streamingSchema, ResponseStreaming.Live);
+export const useResponseStreaming = () =>
+  useStoredValue(RESPONSE_STREAMING_KEY, streamingSchema, ResponseStreaming.Live);
 
 /**
  * What a key in the composer does under the Send shortcut: send, add a line, or nothing the composer handles (a

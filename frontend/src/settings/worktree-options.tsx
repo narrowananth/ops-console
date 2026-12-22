@@ -42,11 +42,14 @@ const CHOICES: DropdownOption<WorktreeSubmodules | 'inherit'>[] = [{ value: 'inh
  * Repo's value comes from (its choice, this machine's, its `ops-console.json`, the default); and the Repos whose file
  * lays out worktrees with commands, each with its approval.
  */
-export function WorktreeOptions() {
+export function WorktreeOptions({ only = null }: { only?: Repo | null }) {
   const machine = useWorktreeSubmodulesSetting();
   const patch = usePatchWorktreeSubmodules();
   const repos = useRepos();
-  const list = ascending(repos.data?.data ?? [], (repo) => repo.name);
+  // Shown for one Repo, the tab holds that Repo's rows alone.
+  const list = ascending(repos.data?.data ?? [], (repo) => repo.name).filter(
+    (repo) => only === null || repo.id === only.id,
+  );
   const withLayout = list.filter((repo) => repo.project_file.layout.length > 0);
   return (
     <>
@@ -54,24 +57,30 @@ export function WorktreeOptions() {
         title="Submodules"
         sub={`How a new Session worktree checks out git submodules. A Repo's own choice wins, then this machine's, then the Repo's ${PROJECT_FILE_NAME}, then Recursive.`}
       >
-        <RuleRow title="This machine" text={`Inherit leaves it to each Repo's ${PROJECT_FILE_NAME}.`}>
-          <Dropdown
-            label="Submodules on this machine"
-            className="min-w-40"
-            value={machine.data ?? 'inherit'}
-            disabled={machine.isPending || patch.isPending}
-            onChange={(picked) => patch.mutate(picked === 'inherit' ? null : picked)}
-            options={CHOICES}
-          />
-        </RuleRow>
+        {only === null && (
+          <RuleRow
+            setting="worktree-submodules"
+            title="This machine"
+            text={`Inherit leaves it to each Repo's ${PROJECT_FILE_NAME}.`}
+          >
+            <Dropdown
+              label="Submodules on this machine"
+              className="min-w-40"
+              value={machine.data ?? 'inherit'}
+              disabled={machine.isPending || patch.isPending}
+              onChange={(picked) => patch.mutate(picked === 'inherit' ? null : picked)}
+              options={CHOICES}
+            />
+          </RuleRow>
+        )}
         {patch.isError && (
           <p role="alert" className="m-0 px-5 pb-3 text-xs text-warn">
             Could not save: {patch.error.message}
           </p>
         )}
-        <ul className="m-0 list-none divide-y divide-line border-t border-line p-0">
+        <ul className={`m-0 list-none divide-y divide-line p-0 ${only === null ? 'border-t border-line' : ''}`}>
           {list.map((repo) => (
-            <RepoSubmodules key={repo.id} repo={repo} machine={machine.data ?? null} />
+            <RepoSubmodules key={repo.id} repo={repo} machine={machine.data ?? null} anchor={only !== null} />
           ))}
         </ul>
       </Section>
@@ -93,12 +102,24 @@ export function WorktreeOptions() {
   );
 }
 
-function RepoSubmodules({ repo, machine }: { repo: Repo; machine: WorktreeSubmodules | null }) {
+function RepoSubmodules({
+  repo,
+  machine,
+  anchor,
+}: {
+  repo: Repo;
+  machine: WorktreeSubmodules | null;
+  anchor: boolean;
+}) {
   const patch = usePatchRepoSubmodules();
   const resolved = resolveWorktreeSubmodules(repo.worktree_submodules, machine, repo.project_file.worktree_submodules);
   return (
     <li aria-label={`Submodules for ${repo.name}`}>
-      <RuleRow title={repo.name} text={`${labelOf(resolved.value)}, from ${FROM[resolved.from]}.`}>
+      <RuleRow
+        setting={anchor ? 'worktree-submodules' : undefined}
+        title={repo.name}
+        text={`${labelOf(resolved.value)}, from ${FROM[resolved.from]}.`}
+      >
         <Dropdown
           label={`Submodules for ${repo.name}`}
           className="min-w-40"

@@ -404,3 +404,9 @@
 [data-theme="dark"] .syntax-token {
   color: var(--token-dark, inherit);
 }
+
+/* A Settings row a search hit or link opened: tinted for a moment so the eye finds it. */
+[data-found="true"] {
+  background-color: var(--color-accent-100);
+  transition: background-color 0.4s;
+}

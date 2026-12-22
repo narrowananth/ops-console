@@ -1,7 +1,6 @@
 import { useRef, useState } from 'react';
-import { useCommand } from '../keybindings/commands';
-import { useShortcutLabel } from '../keybindings/commands';
-import { searchSettings, type SettingEntry } from './registry';
+import { useCommand, useShortcutLabel } from '../keybindings/commands';
+import { type SettingEntry, searchSettings } from './registry';
 import { TABS } from './tabs';
 
 const tabLabel = (entry: SettingEntry) => TABS.find((one) => one.id === entry.tab)?.label ?? entry.tab;
@@ -77,6 +76,8 @@ export function SettingsSearch({ onPick }: { onPick: (entry: SettingEntry) => vo
             <div className="px-3 py-2 text-xs text-neutral-700">No setting matches “{query.trim()}”.</div>
           ) : (
             hits.map((entry, at) => (
+              // biome-ignore lint/a11y/useKeyWithClickEvents: the field moves through the hits by arrow keys
+              // biome-ignore lint/a11y/useFocusableInteractive: the field holds focus (aria-activedescendant)
               <div
                 key={entry.id}
                 id={`settings-hit-${entry.id}`}

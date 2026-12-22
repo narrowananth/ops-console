@@ -14,6 +14,7 @@ import { ALERT_HEALTH_KEY } from '../agent-runs/alerts';
 import { OPEN_PULL_REQUESTS_KEY } from '../app/web-links';
 import { LANGUAGE_KEY, TIMESTAMP_FORMAT_KEY } from '../i18n/settings';
 import { RENDER_MATH_KEY, WRAP_CODE_KEY } from '../lib/chat-display';
+import { VOLUME_KEY } from '../lib/chime';
 import {
   OPEN_AT_LAST_MESSAGE_KEY,
   RESIZE_IMAGES_KEY,
@@ -22,11 +23,10 @@ import {
   SKILLS_IN_SLASH_KEY,
   TOOL_CALLS_KEY,
 } from '../lib/composer-settings';
-import { VOLUME_KEY } from '../lib/chime';
 import { FOLLOW_UP_KEY } from '../lib/follow-up';
 import { IN_APP_KEY, MODE_KEY, SCREEN_READER_KEY, WINDOW_TITLE_KEY } from '../notifications/settings';
 import { DIFF_SETTINGS } from '../workspace/diff-settings';
-import { WORKING_SECTION_KEY } from '../workspace/sessions-pane';
+import { WORKING_SECTION_KEY } from '../workspace/inbox-settings';
 import { SIDE_CHAT_OPEN_IN_KEY } from '../workspace/side-chats';
 import { type SettingsTab, TABS } from './tabs';
 
@@ -94,6 +94,22 @@ export const SETTINGS: SettingEntry[] = [
     keywords: 'battery power profile performance',
     store: daemon(BACKGROUND_ACTIVITY_SETTING),
   },
+  ...(
+    [
+      ['pause-locked', 'Pause when this machine is locked'],
+      ['pause-low-power', 'Pause in Low Power Mode'],
+      ['pause-battery', 'Pause on battery'],
+    ] as const
+  ).map(
+    ([id, label]): SettingEntry => ({
+      id,
+      tab: 'general',
+      section: 'Background work',
+      label,
+      keywords: 'advanced background activity',
+      store: NONE,
+    }),
+  ),
   {
     id: 'git-fetch-interval',
     tab: 'general',
@@ -136,7 +152,14 @@ export const SETTINGS: SettingEntry[] = [
     store: NONE,
   },
   // Appearance
-  { id: 'theme', tab: 'appearance', section: 'Theme', label: 'Theme', keywords: 'dark light mode', store: { kind: 'theme' } },
+  {
+    id: 'theme',
+    tab: 'appearance',
+    section: 'Theme',
+    label: 'Theme',
+    keywords: 'dark light mode',
+    store: { kind: 'theme' },
+  },
   {
     id: 'display-size',
     tab: 'appearance',
@@ -515,11 +538,35 @@ export const SETTINGS: SettingEntry[] = [
   {
     id: 'worktree-cleanup',
     tab: 'worktrees',
-    section: 'Automatic worktree cleanup',
+    section: 'Cleanup',
     label: 'Automatic worktree cleanup',
     keywords: 'delete merged inactive settled unchanged',
     store: daemon(WORKTREE_CLEANUP_SETTING),
     repo: ['worktree_cleanup'],
+  },
+  {
+    id: 'cleanup-settled',
+    tab: 'worktrees',
+    section: 'Cleanup',
+    label: 'Delete settled worktrees',
+    keywords: 'advanced',
+    store: daemon(WORKTREE_CLEANUP_SETTING, 'settled_after_days'),
+  },
+  {
+    id: 'cleanup-unchanged',
+    tab: 'worktrees',
+    section: 'Cleanup',
+    label: 'Delete unchanged worktrees',
+    keywords: 'advanced',
+    store: daemon(WORKTREE_CLEANUP_SETTING, 'unchanged'),
+  },
+  {
+    id: 'cleanup-keep-changes',
+    tab: 'worktrees',
+    section: 'Cleanup',
+    label: 'Keep worktrees with local changes',
+    keywords: 'advanced untracked',
+    store: daemon(WORKTREE_CLEANUP_SETTING, 'keep_when'),
   },
   {
     id: 'worktree-submodules',

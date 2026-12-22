@@ -1,11 +1,11 @@
 import { DEFAULT_QUIT_SHORTCUT_MODE, QuitShortcutMode, quitShortcutModeSchema } from '@ops-console/shared';
-import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 import { MachineSection } from '../agents/machine-section';
 import { Section } from '../app/page';
 import { Segmented } from '../components/ui/segmented';
 import { LanguageSection } from './language-section';
 import { BackgroundSection } from './maintenance-section';
+import { SettingRow } from './setting-row';
 
 /** The sections a link may name after `#`, with their titles, for the command palette's Settings rows. */
 export const GENERAL_SECTION_LABELS: Record<string, string> = {
@@ -78,6 +78,7 @@ function ConfirmationsSection() {
     <div id="confirmations" className="mb-8 scroll-mt-6">
       <Section title="Confirmations" sub="What the desktop app asks before it acts.">
         <NotifyRow
+          setting="quit-shortcut"
           title="Quit shortcut"
           text={`What ${quitKeys} does. Hold quits once the keys are held for 1.2 seconds, Double press on a second press within half a second, Direct at once. Quit in the app's menu always quits at once.${error ? ` ${error}` : ''}`}
         >
@@ -89,14 +90,4 @@ function ConfirmationsSection() {
 }
 
 /** One row of a section: what it does, and the control that sets it. */
-export function NotifyRow({ title, text, children }: { title: string; text: string; children: ReactNode }) {
-  return (
-    <div className="flex items-center gap-4 px-5 py-4">
-      <div className="min-w-0 flex-1">
-        <div className="font-semibold">{title}</div>
-        <div className="text-xs text-neutral-700">{text}</div>
-      </div>
-      {children}
-    </div>
-  );
-}
+export const NotifyRow = SettingRow;
