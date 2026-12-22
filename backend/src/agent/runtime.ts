@@ -67,6 +67,7 @@ import {
 import { AgentDrivers } from './drivers/agent-drivers';
 import { ConsoleTools } from './drivers/console-tools';
 import { RunHost } from './drivers/run-host';
+import type { FeedbackRecorder } from './feedback-tool';
 import { goalOf } from './goals';
 import {
   buildHandoff,
@@ -428,6 +429,11 @@ export class AgentRuntime implements OnModuleDestroy {
   /** Who runs the browser tools. Set once by the Browser module. */
   setBrowserTools(tools: BrowserTools): void {
     this.tools.browserTools = tools;
+  }
+
+  /** Who keeps the agent's Feedback reports. Set once by the Feedback module. */
+  setFeedback(recorder: FeedbackRecorder): void {
+    this.tools.feedback = recorder;
   }
 
   /** Who runs the New Relic query tool, with the User API key only the daemon holds. Set once by the Monitor module. */

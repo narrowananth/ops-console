@@ -20,6 +20,7 @@ import { LoopbackGoogleAuth } from './connectors/google-auth';
 import { readGoogleClient } from './connectors/google-client';
 import { startDaemon } from './daemon';
 import { DevtoolsModule } from './devtools/devtools.module';
+import { FeedbackModule } from './feedback/feedback.module';
 import { HealthWatchModule } from './health-watch/health-watch.module';
 import { KeybindingsModule } from './keybindings/keybindings.module';
 import { adoptKeychainItems, HandoverRefused, otherVersionApps } from './keychain/handover';
@@ -199,6 +200,7 @@ const daemon = await startDaemon({
     DevtoolsModule.forRoot(),
     MachineModule.forRoot(),
     PrivacyModule.forRoot(),
+    FeedbackModule.forRoot(),
     KeybindingsModule.forRoot(),
     SetupToolsModule.forRoot(),
     BrowserModule.forRoot(),

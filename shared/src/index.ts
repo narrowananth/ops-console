@@ -14,6 +14,7 @@ export * from './desktop-links';
 export * from './diagnostics';
 export * from './editors';
 export * from './errors';
+export * from './feedback';
 export * from './git-actions';
 export * from './health-watch';
 export * from './html-render';

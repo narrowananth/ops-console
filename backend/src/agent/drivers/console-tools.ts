@@ -1,8 +1,9 @@
 import type { McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-sdk';
 import { Inject, Injectable } from '@nestjs/common';
-import { AccessMode, ActionKind, type LogSource, RunPurpose } from '@ops-console/shared';
+import { AccessMode, ActionKind, FeedbackMode, type LogSource, RunPurpose } from '@ops-console/shared';
 import { redact } from '../../action-log/redact';
 import { STORE, type Store } from '../../db/store';
+import type { FeedbackRecorder } from '../feedback-tool';
 import { HTML_RENDER_TOOL_NAME } from '../html-render-tool';
 import { HtmlRenders } from '../html-renders';
 import { type IntegrationInput, integrationInputSchema, runCli } from '../integration-cli';
@@ -79,6 +80,8 @@ export class ConsoleTools {
   processTools: ProcessTools | null = null;
   /** Who reads a Session's conversation for `read_session`. Set once by the runtime. */
   sessionReader: SessionReader | null = null;
+  /** Who keeps the agent's Feedback reports. Set once by the Feedback module. */
+  feedback: FeedbackRecorder | null = null;
 
   constructor(
     @Inject(OutputFiles) private readonly outputs: OutputFiles,
@@ -140,6 +143,9 @@ export class ConsoleTools {
           callId: () => run.renderCallIds.shift() ?? '',
         }
       : null;
+    // Feedback reports: the operator's chat, unless they are off (docs/specs/server-remaining.md).
+    const feedback =
+      operatorChat && this.feedback && this.feedback.setting().mode !== FeedbackMode.Off ? this.feedback : null;
     const offered = {
       opener,
       prAction,
@@ -154,6 +160,7 @@ export class ConsoleTools {
       reader,
       groups,
       html,
+      feedback,
     };
     const names = Object.entries(offered)
       .filter(([, one]) => one)
