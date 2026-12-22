@@ -278,7 +278,7 @@ test('Split puts a new shell beside the selected one, the list joins them, and M
   await dock.getByRole('button', { name: 'New terminal' }).last().click();
   await expect(dock.locator('.xterm-rows:visible')).toHaveCount(1);
 
-  await dock.getByRole('button', { name: 'Split terminal' }).click();
+  await dock.getByRole('button', { name: 'Split terminal', exact: true }).click();
   await expect(dock.locator('.xterm-rows:visible')).toHaveCount(2);
   const list = dock.getByRole('tablist', { name: 'Processes' });
   await expect(list.getByRole('tab')).toHaveCount(2);
