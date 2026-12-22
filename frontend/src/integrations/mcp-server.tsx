@@ -9,6 +9,7 @@ import {
 import { useState } from 'react';
 import { BrandIcon, serverBrand } from '../components/ui/brand-icon';
 import { Button } from '../components/ui/button';
+import { Toggle } from '../components/ui/toggle';
 import {
   useAuthenticateMcpServer,
   useReconnectMcpServer,
@@ -183,6 +184,22 @@ export function McpDetail({ server, onBack }: { server: McpServer; onBack: () =>
               Reconnect
             </Button>
           </div>
+          {server.on_demand && (
+            <div className={section}>
+              <div className="flex-1">
+                <div className="font-semibold">Start with every Session</div>
+                <div className="text-xs text-neutral-700">
+                  Off, it starts at a Session's first call to it; its tools are listed from the last start meanwhile.
+                </div>
+              </div>
+              <Toggle
+                label="Start with every Session"
+                checked={server.start_with_session}
+                disabled={update.isPending}
+                onChange={(on) => update.mutate({ name: server.name, body: { start_with_session: on } })}
+              />
+            </div>
+          )}
           <div className={section}>
             <div className="flex-1">
               <div className="font-semibold">{server.enabled ? 'Disconnect' : 'Enable'}</div>

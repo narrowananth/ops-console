@@ -5,6 +5,7 @@ import {
   CliProxyStatus,
   HARNESS_AGENTS,
   RUNNABLE_AGENTS,
+  usageWindows,
 } from '@ops-console/shared';
 import { NavLink } from 'react-router-dom';
 import { Pill } from '../agent-runs/run-controls';
@@ -102,6 +103,7 @@ function AccountItem({
   const claude = account.agent === Agent.Claude;
   const runnable = RUNNABLE_AGENTS.includes(account.agent);
   const name = AGENT_NAME[account.agent];
+  const windows = usageWindows(account.agent);
   // Claude Code's Refresh reads its usage; another agent's checks its sign-in.
   const refresh = claude ? readUsage : check;
   const current = account.is_active && account.signed_in;
@@ -200,24 +202,28 @@ function AccountItem({
         </div>
       ) : (
         <>
-          {HARNESS_AGENTS.includes(account.agent) ? (
+          {windows.short === null && windows.long === null ? (
             <div className="text-xs text-neutral-700">{NO_WINDOWS(name)}</div>
           ) : (
             <div className={`flex flex-col gap-1.25 ${account.enabled ? '' : 'opacity-55'}`}>
-              <UsageBar
-                label="5-hour"
-                tip="How much of this account's 5-hour usage window is used. It empties again at the reset."
-                pct={account.five_hour_pct}
-                resetsAt={account.five_hour_resets_at}
-                accentAt={FIVE_HOUR_HOT}
-              />
-              <UsageBar
-                label="Weekly"
-                tip="How much of this account's weekly usage is used. It empties again at the weekly reset."
-                pct={account.weekly_pct}
-                resetsAt={account.weekly_resets_at}
-                accentAt={WEEKLY_HOT}
-              />
+              {windows.short !== null && (
+                <UsageBar
+                  label={windows.short}
+                  tip="How much of this account's 5-hour usage window is used. It empties again at the reset."
+                  pct={account.five_hour_pct}
+                  resetsAt={account.five_hour_resets_at}
+                  accentAt={FIVE_HOUR_HOT}
+                />
+              )}
+              {windows.long !== null && (
+                <UsageBar
+                  label={windows.long}
+                  tip={`How much of this account's ${windows.long.toLowerCase()} usage is used. It empties again at the ${windows.long.toLowerCase()} reset.`}
+                  pct={account.weekly_pct}
+                  resetsAt={account.weekly_resets_at}
+                  accentAt={WEEKLY_HOT}
+                />
+              )}
             </div>
           )}
           {account.usage_error && (
@@ -450,10 +456,17 @@ export function SidebarUsage({ collapsed }: { collapsed: boolean }) {
         : 'bg-text'
       : 'bg-neutral-400';
   const count = `${accounts.length} ${accounts.length === 1 ? 'account' : 'accounts'}`;
+  const activeWindows = usageWindows(active?.agent ?? Agent.Claude);
   const title = proxied
     ? `CLIProxy ${connected ? 'connected' : (hub?.status ?? '').replace('_', ' ')}. ${count}.`
     : active
-      ? `${shortName(active, mine)} is active on ${AGENT_NAME[agent]}. ${windowText('5-hour', active.five_hour_pct, active.five_hour_resets_at)}. ${windowText('Weekly', active.weekly_pct, active.weekly_resets_at)}. ${count}.`
+      ? `${shortName(active, mine)} is active on ${AGENT_NAME[agent]}. ${[
+          activeWindows.short && windowText(activeWindows.short, active.five_hour_pct, active.five_hour_resets_at),
+          activeWindows.long && windowText(activeWindows.long, active.weekly_pct, active.weekly_resets_at),
+        ]
+          .filter(Boolean)
+          .map((text) => `${text}. `)
+          .join('')}${count}.`
       : `${count}. None is active.`;
   const name = proxied ? 'CLIProxy' : active ? shortName(active, mine) : 'No active account';
   const status = connected ? 'connected' : (hub?.status ?? '').replace('_', ' ');
@@ -512,12 +525,20 @@ export function SidebarUsage({ collapsed }: { collapsed: boolean }) {
                   <span className="truncate text-[11px] leading-4 text-neutral-700">Picks the account</span>
                 ) : active ? (
                   <>
-                    <Meter
-                      label="5-hour"
-                      pct={active.five_hour_pct}
-                      hot={(active.five_hour_pct ?? 0) >= FIVE_HOUR_HOT}
-                    />
-                    <Meter label="Weekly" pct={active.weekly_pct} hot={(active.weekly_pct ?? 0) >= WEEKLY_HOT} />
+                    {activeWindows.short !== null && (
+                      <Meter
+                        label={activeWindows.short}
+                        pct={active.five_hour_pct}
+                        hot={(active.five_hour_pct ?? 0) >= FIVE_HOUR_HOT}
+                      />
+                    )}
+                    {activeWindows.long !== null && (
+                      <Meter
+                        label={activeWindows.long}
+                        pct={active.weekly_pct}
+                        hot={(active.weekly_pct ?? 0) >= WEEKLY_HOT}
+                      />
+                    )}
                   </>
                 ) : (
                   <span className="truncate text-[11px] leading-4 text-neutral-700">Pick one to run agents on</span>

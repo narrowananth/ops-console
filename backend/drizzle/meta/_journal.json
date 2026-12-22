@@ -722,6 +722,20 @@
       "when": 1797923620809,
       "tag": "0102_mcp_clients",
       "breakpoints": true
+    },
+    {
+      "idx": 103,
+      "version": "6",
+      "when": 1797923720809,
+      "tag": "0103_claude_5_6_default",
+      "breakpoints": true
+    },
+    {
+      "idx": 104,
+      "version": "6",
+      "when": 1797923820809,
+      "tag": "0104_text_generator_agent_account",
+      "breakpoints": true
     }
   ]
 }

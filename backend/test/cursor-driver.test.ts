@@ -1,16 +1,19 @@
 import { existsSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AccessMode, Agent, Model, type WsEvent } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AccountsService } from '../src/accounts/accounts.service';
+import { cursorReading } from '../src/agent/agent-usage-readers';
 import { SessionsService } from '../src/agent/sessions.service';
 import { type AgentDaemon, api, converse, listen, startAgentDaemon, until } from './agent-fixtures';
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fakes', 'cursor-agent.mjs');
 
-const running: AgentDaemon[] = [];
+const running: { stop: () => Promise<void> }[] = [];
 afterEach(async () => {
   for (const daemon of running.splice(0)) await daemon.stop();
 });
@@ -229,5 +232,46 @@ describe('a Cursor Session runs on cursor-agent acp', () => {
     const refused = await api(daemon).post(`/sessions/${session}/messages`, { text: 'hi' });
     expect(refused.status).toBe(409);
     expect(refused.body.error.message).toMatch(/^Cursor has no CLIProxy sign-in/);
+  });
+});
+
+describe("a Cursor account's usage", () => {
+  it('reads the monthly plan usage outside runs on the sign-in the CLI kept, in the long window', async () => {
+    const seen: { auth: string | undefined; url: string | undefined }[] = [];
+    const end = Date.now() + 10 * 86_400_000;
+    const cursorApi = createServer((req, res) => {
+      seen.push({ auth: req.headers.authorization, url: req.url });
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ billingCycleEnd: String(end), planUsage: { totalPercentUsed: 42.5 } }));
+    });
+    await new Promise<void>((resolve) => cursorApi.listen(0, '127.0.0.1', resolve));
+    const { port } = cursorApi.address() as AddressInfo;
+    const daemon = await startAgentDaemon({
+      cursor: { command: process.execPath, args: [FAKE] },
+      signIns: { [Agent.Cursor]: { command: process.execPath, arg: FAKE } },
+      cursorApi: `http://127.0.0.1:${port}`,
+    });
+    running.push(daemon, { stop: () => new Promise<void>((resolve) => cursorApi.close(() => resolve())) });
+    const id = await signIn(daemon);
+    const home = daemon.app.get(AccountsService).get(id).configDir ?? '';
+    await mkdir(path.join(home, '.cursor'), { recursive: true });
+    await writeFile(path.join(home, '.cursor', 'auth.json'), JSON.stringify({ accessToken: 'cursor-token' }));
+
+    await daemon.app.get(AccountsService).pollUsage();
+
+    expect(seen).toEqual([{ auth: 'Bearer cursor-token', url: '/aiserver.v1.DashboardService/GetCurrentPeriodUsage' }]);
+    expect(await accountOf(daemon, id)).toMatchObject({
+      five_hour_pct: null,
+      weekly_pct: 42.5,
+      weekly_resets_at: new Date(end).toISOString(),
+    });
+  });
+
+  it('reads nothing for a plan usage with no percent', () => {
+    expect(cursorReading({ planUsage: {} })).toBeNull();
+    expect(cursorReading({ planUsage: { totalPercentUsed: 140 } })).toEqual({
+      fiveHour: null,
+      weekly: { pct: 100, resetsAt: null },
+    });
   });
 });

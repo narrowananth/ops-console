@@ -16,6 +16,7 @@ import {
   Model,
   type ModelId,
   type RemovedClaudeAccount,
+  type ResetCreditOption,
   RUNNABLE_AGENTS,
   SignInVia,
   type SmartPick,
@@ -78,6 +79,20 @@ const USAGE_POLL_MS = 5 * 60_000;
 const USAGE_BACKOFF_MAX_MS = 60 * 60_000;
 /** The operator's Refresh asks Anthropic about an account at most this often; inside the window it returns the last read. */
 const USAGE_READ_GAP_MS = 30_000;
+/** Agents whose runs report their account's usage windows, so a read outside the run is not needed. */
+const REPORTS_IN_RUNS: ReadonlySet<Agent> = new Set([Agent.Claude, Agent.Codex]);
+
+/**
+ * Reads one account's usage outside runs, for an agent other than Claude Code: null when the provider names no
+ * windows for it. Throws when the provider does not answer.
+ */
+export type UsageReader = (account: {
+  id: string;
+  label: string;
+  configDir: string | null;
+  plan: string | null;
+}) => Promise<UsageReading | null>;
+
 /** Rate-limit events arrive with every message; Auto-switch looks at most this often for them. */
 const AUTO_SWITCH_EVERY_MS = 10_000;
 
@@ -196,6 +211,12 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   private readonly eventSwitchTimers = new Map<string, NodeJS.Timeout>();
   /** Accounts a provider limited with no usage window to show it (`noteLimited`), skipped until when (epoch ms). */
   private readonly limitedUntil = new Map<string, number>();
+  /** How the usage of an agent other than Claude Code is read outside its runs (`readUsageWith`), by agent. */
+  private readonly usageReaders = new Map<Agent, UsageReader>();
+  /** Reads a Claude account's reset credits after its usage (`readResetCreditsWith`); none until one is set. */
+  private resetCreditsReader: ((configDir: string) => Promise<ResetCreditOption[]>) | null = null;
+  /** Each Claude account's reset credits from its last usage read. */
+  private readonly resetCredits = new Map<string, ResetCreditOption[]>();
 
   constructor(
     @Inject(STORE) private readonly store: Store,
@@ -1023,6 +1044,19 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   /**
+   * Reads the usage of `agent`'s accounts outside runs with `reader`, on the timer that reads Claude Code's and on the
+   * operator's Refresh, with the same backoff after a failure. Codex, Cursor and Antigravity register one.
+   */
+  readUsageWith(agent: Agent, reader: UsageReader): void {
+    this.usageReaders.set(agent, reader);
+  }
+
+  /** Reads a Claude account's reset credits with `reader` after each usage read of it that worked. */
+  readResetCreditsWith(reader: (configDir: string) => Promise<ResetCreditOption[]>): void {
+    this.resetCreditsReader = reader;
+  }
+
+  /**
    * The timer's read (`scheduled`) and a read that ignores both waits, for tests and the read after a sign-in. Both leave
    * the read going alone. The timer's also leaves an account alone for longer after each failure, and for 30 seconds
    * after any read of it.
@@ -1049,6 +1083,12 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     };
   }
 
+  /** Reads one account's usage (and its reset credits) now, past the read gap: after a claimed reset changed both. */
+  async readUsageNow(id: string): Promise<void> {
+    this.get(id);
+    await this.enqueueRead(() => this.readUsage(id, 'forced'));
+  }
+
   private enqueueRead<T>(read: () => Promise<T>): Promise<T> {
     this.reads++;
     const run = this.readsTail.then(read).finally(() => this.reads--);
@@ -1069,11 +1109,16 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     let held = 0;
     const picked = (id: string) => only === null || (typeof only === 'string' ? id === only : only.has(id));
     // An account on a Custom endpoint has no Anthropic usage to read.
-    const rows = this.rows(Agent.Claude).filter(
-      (row) => row.signedIn && row.configDir !== null && row.endpointBaseUrl === null && picked(row.id),
+    const rows = this.allRows().filter(
+      (row) =>
+        (row.agent === Agent.Claude ? row.configDir !== null : this.usageReaders.has(row.agent)) &&
+        row.signedIn &&
+        row.endpointBaseUrl === null &&
+        picked(row.id),
     );
     for (const row of rows) {
-      if (this.runs.onAccount(row.id)) continue;
+      // A run of Claude Code or Codex reports its account's windows itself.
+      if (REPORTS_IN_RUNS.has(row.agent) && this.runs.onAccount(row.id)) continue;
       if (mode === 'scheduled' && (this.usageFailures.get(row.id)?.retryAt ?? 0) > Date.now()) continue;
       if (mode !== 'forced' && Date.now() - (this.usageReadAt.get(row.id) ?? 0) < USAGE_READ_GAP_MS) {
         held++;
@@ -1082,8 +1127,12 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       asked++;
       this.usageReadAt.set(row.id, Date.now());
       try {
-        const run = await this.claudeRun(row, USAGE_TIMEOUT_MS);
-        const reading = await this.lockedRead(row.id, () => this.usageSource.read(this.configDir(row), run));
+        const reader = this.usageReaders.get(row.agent);
+        const reading = reader
+          ? await reader({ id: row.id, label: row.label, configDir: row.configDir, plan: row.plan })
+          : await this.lockedRead(row.id, async () =>
+              this.usageSource.read(this.configDir(row), await this.claudeRun(row, USAGE_TIMEOUT_MS)),
+            );
         if (!reading) continue;
         // The folder signed in as someone else, such as through a `/login`: the numbers are not this account's.
         if (reading.email && row.email && reading.email.toLowerCase() !== row.email.toLowerCase()) {
@@ -1093,6 +1142,12 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
         }
         this.usageFailures.delete(row.id);
         this.usageErrors.delete(row.id);
+        if (row.agent === Agent.Claude && this.resetCreditsReader) {
+          const credits = await this.resetCreditsReader(this.configDir(row)).catch(() => []);
+          const had = JSON.stringify(this.resetCredits.get(row.id) ?? []);
+          this.resetCredits.set(row.id, credits);
+          if (had !== JSON.stringify(credits)) this.emitCurrent(row.id);
+        }
         this.writeUsage(row.id, reading);
       } catch (error) {
         const count = (this.usageFailures.get(row.id)?.count ?? 0) + 1;
@@ -1570,6 +1625,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       weekly_resets_at: row.weeklyResetsAt,
       usage_seen_at: row.usageSeenAt,
       usage_error: this.usageErrors.get(row.id) ?? null,
+      reset_credits: this.resetCredits.get(row.id) ?? [],
       last_checked_at: row.lastCheckedAt,
       created_at: row.createdAt,
     };

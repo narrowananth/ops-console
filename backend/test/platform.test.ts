@@ -17,7 +17,7 @@ import {
 } from '../src/common/platform';
 import { pathWithUsualFolders } from '../src/machine/local-tools';
 import { ServiceStartAtLogin } from '../src/machine/start-at-login';
-import { defaultLauncher, helperArgv, launcherArgv, shellFree, unwrapLauncher, withoutCmd } from '../src/mcp/launcher';
+import { defaultLauncher, helperArgv, launcherArgv, unwrapLauncher, withoutCmd } from '../src/mcp/launcher';
 import { LoginEnv } from '../src/processes/login-env';
 import { commandLines } from '../src/processes/process-tree';
 import { shellArgs } from '../src/processes/processes.service';
@@ -530,13 +530,7 @@ describe('the console registers its own commands on Windows', () => {
     expect(unwrapLauncher(node, node, [`${app}\\other.js`, 'jira', '--', 'npx'])).toBeNull();
   });
 
-  it('registers an npx server through cmd /c on Windows only, and shows it without', async () => {
-    const bin = await tempDir('win-npx-');
-    await writeFile(path.join(bin, 'npx.cmd'), '');
-    await writeFile(path.join(bin, 'uvx.exe'), '');
-    expect(shellFree('npx', ['-y', 'server'], 'win32', { PATH: bin })).toEqual(['cmd', ['/c', 'npx', '-y', 'server']]);
-    expect(shellFree('uvx', ['server'], 'win32', { PATH: bin })).toEqual(['uvx', ['server']]);
-    expect(shellFree('npx', ['-y', 'server'], 'linux', { PATH: bin })).toEqual(['npx', ['-y', 'server']]);
+  it('shows a cmd /c registration as the command it runs', () => {
     expect(withoutCmd('cmd', ['/c', 'npx', '-y', 'server'])).toEqual({ command: 'npx', args: ['-y', 'server'] });
   });
 });

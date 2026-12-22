@@ -129,7 +129,8 @@ Asking Anthropic, through Claude Code under a Claude account's folder, for the a
 weekly usage. The console reads every signed-in account on a timer and after a sign-in; Refresh asks on the
 operator's click (Refresh all, or one account's Refresh), at most once per account every 30 seconds. Through the Console
 relay, the rate-limit headers of each answer from Anthropic update the account's usage too. A failed read stays on the
-account with its reason.
+account with its reason. The same timer and Refresh read Codex accounts (their 5-hour and weekly windows, from Codex's
+app-server), Cursor accounts (their monthly plan usage, labelled Monthly) and Antigravity accounts (their 5-hour quota).
 
 **Health check**:
 The console's own scheduled check of a Connection, Connector or MCP server, kept as a history, and
@@ -351,6 +352,12 @@ A Skill the operator wrote. It is available to every Session; no Trigger runs on
 A skill in a Repo's own folder, with a `SKILL.md` that names and describes it. A Session in that Repo may call it from the `$` menu. The console
 reads it and never keeps it, and it is not a Trigger skill.
 
+**Agent skill**:
+A skill the Session's agent program finds by itself, outside the console's lists: Claude Code's from its account
+folder, plugins, claude.ai sync and the Repo; Codex's from its own list; Cursor's from its skill folders. The `$` menu
+lists it under the program's name. The console reads it for five minutes and never keeps it. Not a Project skill, which
+the console reads from the Repo's folder itself.
+
 **Default skill**:
 A skill the console gives every run except a pull request action's, for documents (`docs`) and diagrams (`diagrams`). Text
 only, with no install: the Skills page and the `$` menu do not list it, and a Trigger can neither add nor drop it. A
@@ -538,6 +545,19 @@ description, with no agent run: OpenAI, Anthropic, OpenRouter, or an OpenAI-comp
 Studio. The operator adds it with an API key, kept in the Keychain, and chooses one in Settings › Text generation. With
 Default chosen, or when the chosen one is off or fails, the console writes that text as it always has.
 _Avoid_: text model, writer model
+
+**Review guide**:
+A pull request's tour in reading order, on its Review guide tab: numbered stops, each with what it changes, the files it
+owns, at most one call for the maintainer to make (a trade-off, contract, product call, risk or accessibility) and up to
+two questions about intent. The text generator that writes pull requests writes it from the diff, its commits and the
+threads review resolved; every changed file sits in one stop. The newest is kept until the daemon stops and reads as
+written for an older head once the branch moves.
+
+**Clean up transcript**:
+A composer command that tidies dictated text with the text generator that writes Session titles: punctuation,
+fillers and spoken corrections, nothing reworded. It takes the selection in the box, with the draft around it as context,
+or the whole draft when nothing is selected. Transcript cleanup instructions in Settings › Text generation replace the
+built-in rules.
 
 **Writing style**:
 How a text generator words commit messages and pull requests: Repository conventions (the Repo's recent commit
@@ -1041,6 +1061,11 @@ Environment or PROD label: what it reaches is up to its Access Level alone.
 **MCP Server**:
 A server registered in Claude Code that gives the agent tools (Slack, Atlassian, a database). The
 console registers it in the Claude Code home and in every Claude account. It exposes tools; it does not sign anyone in. Integrations lists them beside the Connectors; a Connector or a Connection adds them.
+
+**Start with every Session**:
+A switch on a stdio MCP Server the launcher starts. Off, the default, the server waits for a Session's first call to it:
+until then the launcher answers the agent with the tools the server listed at its last start, kept 4 hours. On, it starts
+with every Session, as an http server or one of the console's own helpers always does. The Probe starts every server.
 
 **Probe**:
 A short Agent SDK session that reads which MCP Servers connect and which tools they give, then

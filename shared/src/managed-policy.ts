@@ -628,3 +628,10 @@ export type PolicyCheckResult = z.infer<typeof policyCheckResultSchema>;
 /** `GET /policy/settings`: every Settings key a policy may manage, with its default. */
 export const manageableSettingSchema = z.object({ key: z.string(), default: z.unknown() });
 export type ManageableSetting = z.infer<typeof manageableSettingSchema>;
+
+/**
+ * `GET /sessions/:id/access-limits`: an Access mode the Session's agent's own settings turn off, as Claude's
+ * `disableBypassPermissionsMode` turns off Full access, and why. The picker greys it out and a change to it is refused.
+ */
+export const accessModeLimitSchema = z.object({ mode: z.enum(AccessMode), reason: z.string() });
+export type AccessModeLimit = z.infer<typeof accessModeLimitSchema>;

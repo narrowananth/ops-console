@@ -99,6 +99,8 @@ export async function startAgentDaemon(
     consoleToolsBridge?: CodexCommand;
     /** A Managed policy document; none by default. */
     policy?: object;
+    /** Cursor's API, for a Cursor account's usage read: a stand-in. */
+    cursorApi?: string;
   } = {},
 ): Promise<AgentDaemon> {
   const dataDir = options.dataDir ?? (await tempDir());
@@ -125,6 +127,7 @@ export async function startAgentDaemon(
         ...(options.codex === undefined ? {} : { codex: options.codex }),
         ...(options.cursor === undefined ? {} : { cursor: options.cursor }),
         ...(options.consoleToolsBridge === undefined ? {} : { consoleToolsBridge: options.consoleToolsBridge }),
+        ...(options.cursorApi === undefined ? {} : { cursorApi: options.cursorApi }),
       }),
       ...(options.fixtureKinds === false ? [] : [{ module: KindsFixtureModule }]),
       ...(options.modules ?? []),

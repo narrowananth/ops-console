@@ -41,6 +41,7 @@ async function fakeTextGeneration(page: Page) {
       style: 'repo_conventions' as TextGeneration['style'],
       custom_instructions: '',
       title_instructions: '',
+      transcript_instructions: '',
     },
     repos: [],
   };
@@ -102,4 +103,76 @@ test('Session title instructions save for every Repo, and a Repo overrides them 
   await page.getByRole('button', { name: 'Reset all', exact: true }).click();
   await expect.poll(() => fake.state.repos).toEqual([]);
   await expect(page.getByRole('textbox', { name: /Session title instructions/ })).toHaveValue('Titles in French.');
+});
+
+test('an Agent account is added as a generator with no key, and its models come through the Console relay', async ({
+  page,
+}) => {
+  await fakeTextGeneration(page);
+  await page.route('**/api/agent-accounts', async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json.data = [
+      {
+        id: 'acc-1',
+        label: 'Work Max',
+        position: 1,
+        agent: 'claude',
+        signed_in: true,
+        signing_in: false,
+        enabled: true,
+        email: null,
+        plan: 'max',
+        five_hour_pct: null,
+        five_hour_resets_at: null,
+        weekly_pct: null,
+        weekly_resets_at: null,
+        usage_seen_at: null,
+        usage_error: null,
+        last_checked_at: null,
+        created_at: NOW,
+        is_active: true,
+        sign_in_link: null,
+      },
+    ];
+    return route.fulfill({ response, json });
+  });
+  const sent: unknown[] = [];
+  await page.route('**/api/text-generation/models', (route) => {
+    // The saved generator reads its own list by id when the pane opens; only the form's request counts here.
+    const body = route.request().postDataJSON() as { id?: string };
+    if (!body.id) sent.push(body);
+    return route.fulfill({ json: { data: { models: [{ id: 'claude-haiku-5', name: 'Claude Haiku 5' }] } } });
+  });
+  await page.route('**/api/text-generation/generators', (route) => {
+    sent.push(route.request().postDataJSON());
+    return route.fulfill({
+      status: 201,
+      json: {
+        data: {
+          ...GENERATOR,
+          id: 'g2',
+          kind: 'agent_account',
+          label: 'Claude Code: Work Max',
+          base_url: '',
+          account_id: 'acc-1',
+          has_key: false,
+        },
+      },
+    });
+  });
+  await page.goto(`${daemon.url}/settings?tab=text#token=${daemon.token}`);
+
+  await page.getByRole('button', { name: 'Add generator' }).click();
+  await page.getByText('Agent account', { exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'API key', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Agent account', exact: true }).click();
+  await page.getByRole('option', { name: /Work Max/ }).click();
+  // The saved generator below has a Show models of its own; the form's comes first.
+  await page.getByRole('button', { name: 'Show models' }).first().click();
+  await expect(page.getByText('1 models listed.')).toBeVisible();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect
+    .poll(() => sent)
+    .toEqual([{ account_id: 'acc-1' }, { kind: 'agent_account', account_id: 'acc-1', enabled: true }]);
 });

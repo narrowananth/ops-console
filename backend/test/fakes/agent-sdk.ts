@@ -10,6 +10,7 @@ import type {
   SDKMessage,
   SDKPermissionDenial,
   SDKUserMessage,
+  SlashCommand,
   WarmQuery,
 } from '@anthropic-ai/claude-agent-sdk';
 import { collectMessage, parseJson } from '../../src/accounts/harness/anthropic';
@@ -36,6 +37,11 @@ export type Step =
       hold?: Promise<unknown>;
       /** The subagent making the call, as the permission callback's `agentID` says; none means the main agent. */
       agent?: string;
+      /**
+       * The call's input streams first, in two halves, as `input_json_delta` events. `hold` holds the stream after the
+       * first half until it settles; `abandon` ends the stream there and the call never runs.
+       */
+      streams?: { hold?: Promise<unknown>; abandon?: true };
     }
   /** What the run's final `result` message reports as its cost. */
   | { cost: { usd: number; tokens: number } }
@@ -158,6 +164,17 @@ export class FakeAgentSdk implements AgentSdk {
     this.modelReads.push(options);
     if (this.models === null) throw new Error('Claude Code did not start');
     return this.models;
+  }
+
+  /** What `supportedCommands` answers; null rejects, as a Claude Code that cannot start. */
+  commands: SlashCommand[] | null = [];
+  /** The options each `supportedCommands` read was asked with. */
+  readonly commandReads: Options[] = [];
+
+  async supportedCommands(options: Options): Promise<SlashCommand[]> {
+    this.commandReads.push(options);
+    if (this.commands === null) throw new Error('Claude Code did not start');
+    return this.commands;
   }
 
   script(...steps: Step[]): void {
@@ -608,6 +625,35 @@ export class FakeAgentSdk implements AgentSdk {
         return;
       } else {
         const id = `toolu_${crypto.randomUUID()}`;
+        if (step.streams) {
+          const json = JSON.stringify(step.input);
+          const half = Math.ceil(json.length / 2);
+          const event = (value: object) =>
+            sdk({
+              type: 'stream_event',
+              event: value,
+              parent_tool_use_id: null,
+              uuid: crypto.randomUUID(),
+              session_id: sessionId,
+            });
+          yield event({
+            type: 'content_block_start',
+            index: 0,
+            content_block: { type: 'tool_use', id, name: step.tool, input: {} },
+          });
+          yield event({
+            type: 'content_block_delta',
+            index: 0,
+            delta: { type: 'input_json_delta', partial_json: json.slice(0, half) },
+          });
+          if (step.streams.hold) await step.streams.hold;
+          if (step.streams.abandon) continue;
+          yield event({
+            type: 'content_block_delta',
+            index: 0,
+            delta: { type: 'input_json_delta', partial_json: json.slice(half) },
+          });
+        }
         yield await assistant([{ type: 'tool_use', id, name: step.tool, input: step.input }]);
         const result = async (content: string, isError: boolean) => {
           const blocks = [{ type: 'tool_result', tool_use_id: id, content, is_error: isError }];

@@ -14,7 +14,7 @@ import { Button, Spinner } from '../components/ui/button';
 import { Empty } from '../components/ui/empty';
 import { Markdown } from '../components/ui/markdown';
 import { PrIssueChips } from '../issues/pr-issue-chips';
-import { useMergePullRequest, usePullRequest, useReviewPullRequest, useStartPrAction } from '../lib/queries';
+import { usePullRequest, useReviewPullRequest, useStartPrAction } from '../lib/queries';
 import { useStored } from '../lib/remember';
 import { AddressCommentsDialog } from './address-comments';
 import { AgentReviewDialog } from './agent-review-dialog';
@@ -38,9 +38,10 @@ import { METHOD_LABEL, MergeDialog, writeError } from './pr-merge';
 import { Avatar, PrMeta, ToneMark } from './pr-meta';
 import { PendingReviewBar } from './pr-pending';
 import { ReadinessStrip, type ReadinessTarget } from './pr-readiness';
+import { PrReviewGuide } from './pr-review-guide';
 import { PrSessions } from './pr-sessions';
 import { ChecksCard, LabelsCard, PeopleCard, SideCard, StackCard } from './pr-sidebar';
-import { CommitsIcon, FilesIcon, OverviewIcon, PrTabs } from './pr-tabs';
+import { CommitsIcon, FilesIcon, GuideIcon, OverviewIcon, PrTabs } from './pr-tabs';
 import { type ThreadActions, ThreadActionsContext } from './pr-thread';
 
 export function PullRequestView({ repoId, number }: { repoId: string; number: number }) {
@@ -71,7 +72,7 @@ function Loaded(props: {
   const [confirmMerge, setConfirmMerge] = useState(false);
   const [picking, setPicking] = useState(false);
   const [noting, setNoting] = useState(false);
-  const [tab, setTab] = useStored('workspace.pr-tab', z.enum(['overview', 'files', 'commits']), 'overview');
+  const [tab, setTab] = useStored('workspace.pr-tab', z.enum(['overview', 'guide', 'files', 'commits']), 'overview');
   const [descriptionOpen, setDescriptionOpen] = useState(false);
   // The section a Ready to merge? card sent the operator to, ringed for a moment.
   const [flash, setFlash] = useState<ReadinessTarget | null>(null);
@@ -360,6 +361,7 @@ function Loaded(props: {
             onChange={setTab}
             tabs={[
               { id: 'overview', label: 'Overview', icon: <OverviewIcon /> },
+              { id: 'guide', label: 'Review guide', icon: <GuideIcon /> },
               { id: 'files', label: 'Files changed', icon: <FilesIcon />, count: pr.files.length },
               { id: 'commits', label: 'Commits', icon: <CommitsIcon />, count: pr.commits.length },
             ]}
@@ -396,7 +398,13 @@ function Loaded(props: {
               className="flex min-h-0 min-w-0 flex-1 flex-col gap-6 overflow-y-auto px-6 py-4 [scrollbar-gutter:stable] @max-[760px]:flex-none @max-[760px]:overflow-visible [&>*]:shrink-0"
             >
               {open && <ReadinessStrip pr={pr} onJump={jump} />}
-              {tab === 'overview' ? overview : <PrCommits pr={pr} />}
+              {tab === 'overview' ? (
+                overview
+              ) : tab === 'guide' ? (
+                <PrReviewGuide pr={pr} onOpenFile={openFile} />
+              ) : (
+                <PrCommits pr={pr} />
+              )}
             </div>
             {sidebar}
           </div>

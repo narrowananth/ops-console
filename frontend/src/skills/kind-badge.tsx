@@ -8,6 +8,10 @@ const LOOK: Record<SkillKind, { tip: string; style: string }> = {
   },
   [SkillKind.Custom]: { tip: 'A Skill you wrote. Every Session can use it.', style: 'bg-neutral-200 text-neutral-700' },
   [SkillKind.Project]: { tip: "A skill in this Repo's own folder. Read-only.", style: 'bg-ok/12 text-ok' },
+  [SkillKind.Agent]: {
+    tip: "The agent's own skill: from its folder, its plugins or its synced skills. Read-only.",
+    style: 'bg-warn/12 text-warn',
+  },
 };
 
 /** The pack a Built-in skill belongs to, by its id when known and else by the skill's name, which no two packs share. */
@@ -19,6 +23,7 @@ function packOf(packs: SkillPack[] | undefined, name: string, packId?: string | 
 function badgeLabel(kind: SkillKind, name: string, packs: SkillPack[] | undefined, packId?: string | null): string {
   if (kind === SkillKind.Custom) return 'Custom';
   if (kind === SkillKind.Project) return 'Project';
+  if (kind === SkillKind.Agent) return packId ?? 'Agent';
   return packOf(packs, name, packId)?.name ?? 'Built-in';
 }
 

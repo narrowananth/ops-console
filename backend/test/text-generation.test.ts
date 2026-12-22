@@ -15,6 +15,7 @@ import { forgetSecrets, rememberSecret } from '../src/secrets/secret-values';
 import { TextGenerationService, textGeneratorKey } from '../src/text-generation/text-generation.service';
 import { WorkspaceModule } from '../src/workspace/workspace.module';
 import { type AgentDaemon, api, converse, startAgentDaemon, until } from './agent-fixtures';
+import { FakeClaudeCredentials } from './fakes/claude-credentials';
 import { FakeConnectorTools } from './fakes/connector-tools';
 import { FakeGitHost, hostPr } from './fakes/git-host';
 import { FakeKeychain } from './fakes/keychain';
@@ -152,6 +153,7 @@ describe('Text generators', () => {
       style: 'repo_conventions',
       custom_instructions: '',
       title_instructions: '',
+      transcript_instructions: '',
       generators: [],
       repos: [],
     });
@@ -171,6 +173,7 @@ describe('Text generators', () => {
       kind: 'openai_compatible',
       label: null,
       base_url: 'https://api.openai.com/v1',
+      account_id: null,
       model: null,
       enabled: true,
       has_key: true,
@@ -359,6 +362,77 @@ describe('Prompt suggestions', () => {
       (one: { id: string }) => one.id === generator,
     );
     expect(row.last_error).toBeNull();
+  });
+});
+
+/** Anthropic as the Console relay reaches it: it answers the account token `tok-generator` only. */
+async function fakeAnthropic(): Promise<{ url: string; seen: { path: string; token: string }[] }> {
+  const seen: { path: string; token: string }[] = [];
+  const server = createServer((req, res) => {
+    void (async () => {
+      for await (const _ of req);
+      const token = String(req.headers.authorization ?? '').replace('Bearer ', '');
+      seen.push({ path: req.url ?? '', token });
+      res.writeHead(token === 'tok-generator' ? 200 : 401, { 'content-type': 'application/json' });
+      if (token !== 'tok-generator') return res.end(JSON.stringify({ error: { message: 'no' } }));
+      if (req.url?.startsWith('/v1/models'))
+        return res.end(JSON.stringify({ data: [{ id: 'claude-haiku-5', display_name: 'Claude Haiku 5' }] }));
+      res.end(
+        JSON.stringify({ stop_reason: 'end_turn', content: [{ type: 'text', text: '{"title":"Relay title"}' }] }),
+      );
+    })();
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  standIns.push({ stop: () => new Promise<void>((resolve) => server.close(() => resolve())) } as StandIn);
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, seen };
+}
+
+describe('Agent account generators', () => {
+  it("write with a signed-in account's own sign-in through the Console relay, with no key of their own", async () => {
+    const upstream = await fakeAnthropic();
+    const credentials = new FakeClaudeCredentials();
+    const keychain = new FakeKeychain();
+    const daemon = await startAgentDaemon({ keychain, relay: { upstream: upstream.url, credentials } });
+    running.push(daemon);
+    credentials.claude.set(daemon.home, { accessToken: 'tok-generator', expiresAt: Date.now() + 3_600_000 });
+    const http = api(daemon);
+    const account = (await http.get('/agent-accounts')).body.data[0] as { id: string; label: string };
+
+    const refused = await http.post('/text-generation/generators', {
+      kind: 'agent_account',
+      account_id: account.id,
+      base_url: 'https://api.example.com/v1',
+    });
+    expect(refused.status).toBe(400);
+    expect((await http.post('/text-generation/models', { account_id: 'nobody' })).status).toBe(400);
+
+    const listed = await http.post('/text-generation/models', { account_id: account.id });
+    expect(listed.body.data.models).toEqual([{ id: 'claude-haiku-5', name: 'Claude Haiku 5' }]);
+
+    const made = await http.post('/text-generation/generators', {
+      kind: 'agent_account',
+      account_id: account.id,
+      model: 'claude-haiku-5',
+    });
+    expect(made.status).toBe(201);
+    expect(made.body.data).toMatchObject({
+      kind: 'agent_account',
+      account_id: account.id,
+      base_url: '',
+      has_key: false,
+    });
+    expect(made.body.data.label).toContain(account.label);
+    const id = made.body.data.id as string;
+    expect((await http.patch(`/text-generation/generators/${id}`, { api_key: KEY })).status).toBe(400);
+    await http.patch('/settings', {
+      text_generation: { generator_id: id, style: 'repo_conventions', custom_instructions: '' },
+    });
+
+    const title = await daemon.app.get(TextGenerationService).sessionTitle('Fix the checkout totals');
+    expect(title).toBe('Relay title');
+    expect(upstream.seen.at(-1)).toEqual({ path: '/v1/messages', token: 'tok-generator' });
+    // The relay key it used is refused once the call ended.
+    expect(JSON.stringify((await http.get('/text-generation')).body)).not.toContain('ocr-');
   });
 });
 
@@ -569,7 +643,7 @@ async function startRepo() {
   git(dir, 'switch', '-q', 'main');
   hosts.prs.push(hostPr(7, { title: 'Checkout: round coupons', state: PrState.Merged }));
   const id = (await http.post('/sessions', { repo_id: repoId, branch: 'work' })).body.data.id as string;
-  return { daemon, http, keychain, id, tree: path.join(daemon.dataDir, 'session-worktrees', id) };
+  return { daemon, http, keychain, hosts, repoId, id, tree: path.join(daemon.dataDir, 'session-worktrees', id) };
 }
 
 describe('Commits and pull requests', () => {
@@ -654,5 +728,130 @@ describe('Commits and pull requests', () => {
     const ctx = await startRepo();
     const draft = await ctx.http.post(`/sessions/${ctx.id}/pull-request-draft`, { base_branch: 'main' });
     expect(draft.body.data).toEqual({ title: 'Checkout: fix the total', description: '' });
+  });
+});
+
+describe('Review guides', () => {
+  it("walk a pull request's diff in stops that place every changed file once, and need a generator", async () => {
+    const ctx = await startRepo();
+    ctx.hosts.files = [
+      { name: 'src/total.ts', additions: 2, deletions: 0, lines: [{ sign: '+', text: 'export const total = 1;' }] },
+      { name: 'src/total.test.ts', additions: 4, deletions: 0, lines: [{ sign: '+', text: "it('adds', () => {});" }] },
+      { name: 'README.md', additions: 1, deletions: 0, lines: [{ sign: '+', text: 'Totals round.' }] },
+    ];
+    ctx.hosts.comments.set(7, [
+      {
+        id: '1',
+        parent_id: null,
+        author: 'colleague',
+        body: 'Rounding goes half-up, settled.',
+        file_path: 'src/total.ts',
+        line: 1,
+        resolved: true,
+        outdated: null,
+        hunk: null,
+        created_at: '2026-12-01T00:00:00.000Z',
+      },
+    ]);
+    const url = `/repos/${ctx.repoId}/pull-requests/7/review-guide`;
+    expect((await ctx.http.get(url)).body.data).toBeNull();
+    const refused = await ctx.http.post(url, {});
+    expect([refused.status, refused.body.error.message]).toEqual([409, expect.stringContaining('text generator')]);
+
+    const api0 = await standIn();
+    await chooseGenerator(ctx.http, api0);
+    api0.answers.push({
+      text: JSON.stringify({
+        stops: [
+          {
+            title: 'Totals round half-up',
+            summary: 'The total is rounded once.',
+            attention: { kind: 'contract', note: 'Callers now get whole numbers.' },
+            files: [
+              { path: 'src/total.ts', note: 'the rounding' },
+              { path: 'src/elsewhere.ts', note: 'not in this pull request' },
+            ],
+            questions: ['Why round here?', 'Why not in the client?', 'A third one'],
+          },
+          {
+            title: 'The test',
+            summary: 'Proves it.',
+            attention: null,
+            files: [{ path: 'src/total.ts', note: 'again' }],
+          },
+        ],
+      }),
+    });
+    const made = await ctx.http.post(url, {});
+    expect(made.status).toBe(200);
+    expect(made.body.data).toMatchObject({ head_sha: 'sha-7-a', stale: false });
+    expect(made.body.data.stops).toEqual([
+      {
+        title: 'Totals round half-up',
+        summary: 'The total is rounded once.',
+        attention: { kind: 'contract', note: 'Callers now get whole numbers.' },
+        files: [{ path: 'src/total.ts', note: 'the rounding' }],
+        questions: ['Why round here?', 'Why not in the client?'],
+      },
+      {
+        title: 'The test',
+        summary: 'Proves it.',
+        attention: null,
+        files: [
+          { path: 'src/total.test.ts', note: '' },
+          { path: 'README.md', note: '' },
+        ],
+        questions: [],
+      },
+    ]);
+    const prompt = api0.prompts.at(-1) ?? '';
+    expect(prompt).toContain('guided tour of pull request #7');
+    expect(prompt).toContain('+export const total = 1;');
+    expect(prompt).toContain('src/total.ts: Rounding goes half-up, settled.');
+    expect((await ctx.http.get(url)).body.data.stops).toHaveLength(2);
+
+    api0.answers.push({ text: '{"stops":[]}' });
+    const empty = await ctx.http.post(url, {});
+    expect(empty.status).toBe(502);
+    expect((await ctx.http.get(url)).body.data.stops).toHaveLength(2);
+  });
+});
+
+describe('Transcript cleanup', () => {
+  it("tidies dictated text with the title generator, the draft around it as context, and the operator's rules", async () => {
+    const { http } = await start();
+    const refused = await http.post('/text-generation/transcript-cleanup', { transcript: 'um make it 42 sorry 24' });
+    expect([refused.status, refused.body.error.message]).toEqual([409, expect.stringContaining('text generator')]);
+
+    const api0 = await standIn();
+    const id = await chooseGenerator(http, api0);
+    api0.answers.push({ text: '{"transcription":"Make it 24."}' });
+    const done = await http.post('/text-generation/transcript-cleanup', {
+      transcript: 'um make it 42 sorry 24',
+      before: 'Set the retry count.',
+      after: 'Then deploy.',
+    });
+    expect([done.status, done.body.data]).toEqual([200, { text: 'Make it 24.' }]);
+    const prompt = api0.prompts.at(-1) ?? '';
+    expect(prompt).toContain('Clean this speech-to-text transcript.');
+    expect(prompt).toContain('<transcript>\num make it 42 sorry 24\n</transcript>');
+    expect(prompt).toContain('<composer_before>\nSet the retry count.\n</composer_before>');
+
+    await http.patch('/settings', {
+      text_generation: {
+        generator_id: id,
+        style: 'repo_conventions',
+        custom_instructions: '',
+        transcript_instructions: 'Keep British spelling.',
+      },
+    });
+    api0.answers.push({ text: '{"transcription":"  "}' });
+    const blank = await http.post('/text-generation/transcript-cleanup', { transcript: 'colour it red' });
+    expect(blank.body.data).toEqual({ text: 'colour it red' });
+    expect(api0.prompts.at(-1)).toMatch(/^Keep British spelling\./);
+    expect(api0.prompts.at(-1)).not.toContain('Clean this speech-to-text transcript.');
+
+    api0.answers.push({ status: 500, message: 'overloaded' });
+    expect((await http.post('/text-generation/transcript-cleanup', { transcript: 'a' })).status).toBe(502);
   });
 });

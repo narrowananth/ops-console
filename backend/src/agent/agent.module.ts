@@ -2,6 +2,7 @@ import { type DynamicModule, Module } from '@nestjs/common';
 import { AccountSettingsStore } from '../accounts/account-settings';
 import { AccountsController } from '../accounts/accounts.controller';
 import { AccountsService } from '../accounts/accounts.service';
+import { ClaudeResetCredits } from '../accounts/claude-reset-credits';
 import { CliProxyController } from '../accounts/cliproxy.controller';
 import { CliProxyService } from '../accounts/cliproxy.service';
 import { ConsoleRelay, RELAY_CONFIG } from '../accounts/console-relay';
@@ -22,7 +23,10 @@ import { AccountUsage } from './account-usage';
 import { AGENT_CONFIG, type AgentConfig } from './agent-config';
 import { AgentPagesController } from './agent-pages.controller';
 import { AgentRuntimeSettings } from './agent-runtime-settings';
+import { AgentSkills } from './agent-skills';
+import { AgentUsageReaders } from './agent-usage-readers';
 import { Attachments } from './attachments';
+import { ClaudeModeLimits } from './claude-mode-limits';
 import { CommandReceipts } from './command-receipts';
 import { CompactedCopies } from './compacted-copies';
 import { Compaction } from './compaction';
@@ -110,6 +114,7 @@ export class AgentModule {
         AgentSignIns,
         HarnessRoutes,
         ConsoleRelay,
+        ClaudeResetCredits,
         RunRegistry,
         CommandReceipts,
         AgentRuntimeSettings,
@@ -130,6 +135,7 @@ export class AgentModule {
         SideChats,
         SessionCommands,
         Attachments,
+        ClaudeModeLimits,
         OutputFiles,
         ActionLogService,
         ApprovalsService,
@@ -164,6 +170,8 @@ export class AgentModule {
         TriggersService,
         SkillsService,
         SkillMenuService,
+        AgentSkills,
+        AgentUsageReaders,
         TextGenerationService,
       ],
       exports: [

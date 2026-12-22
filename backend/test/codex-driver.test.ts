@@ -12,6 +12,7 @@ import {
 } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
+import { AccountsService } from '../src/accounts/accounts.service';
 import { CLIPROXY_KEY } from '../src/accounts/cliproxy.service';
 import { AgentSignIns } from '../src/accounts/sign-in/agent-sign-ins';
 import { AgentRuntime } from '../src/agent/runtime';
@@ -302,6 +303,29 @@ describe('a Codex Session runs on the Codex app-server', () => {
     ]);
   });
 
+  it("reads a Codex account's windows outside runs, on the Accounts timer", async () => {
+    const { daemon, codex, accountId } = await start();
+    const reset = Math.floor(Date.now() / 1000) + 3600;
+    await codex.script([], {
+      rateLimits: {
+        primary: { usedPercent: 12, windowDurationMins: 300, resetsAt: reset },
+        secondary: { usedPercent: 34, windowDurationMins: 10080, resetsAt: reset + 86_400 },
+      },
+    });
+
+    await daemon.app.get(AccountsService).pollUsage();
+
+    const account = (await api(daemon).get('/agent-accounts')).body.data.find(
+      (one: { id: string }) => one.id === accountId,
+    );
+    expect(account).toMatchObject({
+      five_hour_pct: 12,
+      five_hour_resets_at: new Date(reset * 1000).toISOString(),
+      weekly_pct: 34,
+    });
+    expect(await codex.sent('account/rateLimits/read')).toHaveLength(1);
+  });
+
   it('ends a turn over the usage limit rate limited when no other agent has room, keeping the windows and the reset', async () => {
     const { daemon, codex, accountId } = await start();
     await withoutClaude(daemon);
@@ -426,6 +450,43 @@ describe('a Codex Session through CLIProxy', () => {
 });
 
 describe("Codex models come from the account's catalog", () => {
+  it("lists Codex's own enabled skills in a Codex Session's menu and runs one picked as $name", async () => {
+    const { daemon, codex } = await start();
+    await codex.script([[{ text: 'Notes written.' }]], {
+      skills: [
+        {
+          name: 'release-notes',
+          description: 'Long text.',
+          shortDescription: 'Write release notes.',
+          enabled: true,
+          path: '/x',
+          scope: 'user',
+        },
+        { name: 'switched-off', description: 'Off.', enabled: false, path: '/y', scope: 'user' },
+      ],
+    });
+    const id = daemon.createSession({ model: Model.GptAstra });
+    const items = (await api(daemon).get(`/skill-menu?session_id=${id}`)).body.data.items as {
+      kind: string;
+      name: string;
+      description: string;
+      pack: string;
+    }[];
+    expect(items.filter((item) => item.kind === 'agent')).toEqual([
+      { kind: 'agent', name: 'release-notes', description: 'Write release notes.', pack: 'Codex' },
+    ]);
+    await api(daemon).post(`/sessions/${id}/messages`, {
+      text: 'for v2',
+      skill: { kind: 'agent', name: 'release-notes' },
+    });
+    const turn = await until(
+      () => codex.sent('turn/start'),
+      (sent) => sent.length === 1,
+      'the turn',
+    );
+    expect(JSON.stringify(turn[0]?.params)).toContain('$release-notes for v2');
+  });
+
   it('lists the catalog with each model’s efforts, hidden models left out', async () => {
     const { daemon } = await start();
     const models = (await api(daemon).get('/agent-accounts/models')).body.data as {

@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { AccessMode, Effort, SessionKind, splitAttachments, withAttachments } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
@@ -11,6 +11,7 @@ import { runAgents, sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { type AgentDaemon, api, converse, gate, listen, startAgentDaemon, until, WORKING_DIR } from './agent-fixtures';
 import type { Step } from './fakes/agent-sdk';
+import { zipOf } from './fakes/zip';
 
 const running: AgentDaemon[] = [];
 
@@ -37,7 +38,7 @@ describe('Session creation', () => {
     expect(plain.body.data).toMatchObject({
       title: 'New session',
       state: 'idle',
-      model: 'claude-sonnet-5-5',
+      model: 'claude-sonnet-5-6',
       effort: 'high',
       access_mode: AccessMode.Full,
       account_id: null,
@@ -69,7 +70,7 @@ describe('runs', () => {
     expect(daemon.sdk.calls[0]).toMatchObject({ prompt: long, configDir: daemon.home });
     expect(daemon.sdk.calls[0]?.options).toMatchObject({
       cwd: WORKING_DIR,
-      model: 'claude-sonnet-5-5',
+      model: 'claude-sonnet-5-6',
       effort: 'high',
     });
   });
@@ -219,6 +220,61 @@ describe('runs', () => {
     expect(tool).toMatchObject({ kind: 'command', command: 'ls', output: 'a.ts\nb.ts', exit_code: 0 });
     hold.open();
     await until(() => events.some((event) => event.event === 'session.finished'), Boolean);
+    close();
+  });
+
+  it("shows a tool call's command while its input streams, and the call's whole block takes its place", async () => {
+    const daemon = await start();
+    const id = daemon.createSession({ access_mode: AccessMode.Full });
+    const halfway = gate();
+    daemon.sdk.script({
+      tool: 'Bash',
+      input: { command: 'pnpm exec vitest run backend/test/agent-sessions.test.ts' },
+      streams: { hold: halfway.promise },
+    });
+    const { events, close } = await listen(daemon);
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'Test' });
+    const tools = () =>
+      events.flatMap((event) =>
+        event.event === 'session.output' && event.data.part.kind === 'step' && event.data.part.tool
+          ? [{ index: event.data.part_index, tool: event.data.part.tool }]
+          : [],
+      );
+    const streaming = await until(
+      () => tools().at(-1),
+      (found) => found?.tool.kind === 'command' && found.tool.command !== '',
+    );
+    expect(streaming?.tool).toMatchObject({ name: 'Bash', status: 'running' });
+    expect('pnpm exec vitest run backend/test/agent-sessions.test.ts'.startsWith(String(streaming?.tool.command))).toBe(
+      true,
+    );
+    halfway.open();
+    await until(() => events.some((event) => event.event === 'session.finished'), Boolean);
+    const last = tools().at(-1);
+    expect(last?.index).toBe(streaming?.index);
+    expect(last?.tool).toMatchObject({
+      command: 'pnpm exec vitest run backend/test/agent-sessions.test.ts',
+      status: 'completed',
+    });
+    close();
+  });
+
+  it('marks a call whose input stopped streaming before it ran as failed', async () => {
+    const daemon = await start();
+    const id = daemon.createSession({ access_mode: AccessMode.Full });
+    daemon.sdk.script({ tool: 'Read', input: { file_path: '/repo/src/app.ts' }, streams: { abandon: true } });
+    const { events, close } = await listen(daemon);
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'Read' });
+    await until(() => events.some((event) => event.event === 'session.finished'), Boolean);
+    const last = events
+      .flatMap((event) =>
+        event.event === 'session.output' && event.data.part.kind === 'step' && event.data.part.tool
+          ? [event.data.part.tool]
+          : [],
+      )
+      .at(-1);
+    expect(last).toMatchObject({ name: 'Read', status: 'failed', output: 'The call stopped before it ran.' });
+    expect(daemon.sdk.ran).toEqual([]);
     close();
   });
 
@@ -477,6 +533,36 @@ describe('attachments', () => {
     expect(left).toHaveLength(Object.keys(types).length);
   });
 
+  it("reads an Office document's text into a file beside it, and the message points the agent there", async () => {
+    const daemon = await start();
+    const id = daemon.createSession();
+    const docx = zipOf({
+      'word/document.xml': '<w:document><w:p><w:r><w:t>Ship on Friday</w:t></w:r></w:p></w:document>',
+    });
+    const saved = await request(daemon.url)
+      .post(`/api/sessions/${id}/attachments?name=plan.docx`)
+      .set(daemon.auth)
+      .set('Content-Type', 'application/octet-stream')
+      .send(docx);
+    expect(saved.status).toBe(201);
+    const { path: file, text_path: textPath } = saved.body.data;
+    expect(path.dirname(textPath)).toBe(path.dirname(file));
+    expect(await readFile(textPath, 'utf8')).toBe('Ship on Friday');
+    const text = withAttachments('when do we ship?', [saved.body.data]);
+    expect(text).toContain(`- plan.docx: ${file} (`);
+    expect(text).toContain(`\n  Its text, read out for you: ${textPath}`);
+    expect(splitAttachments(text).attachments.map((one) => one.path)).toEqual([file]);
+
+    // A damaged document is attached as it is, with no text.
+    const broken = await request(daemon.url)
+      .post(`/api/sessions/${id}/attachments?name=broken.xlsx`)
+      .set(daemon.auth)
+      .set('Content-Type', 'application/octet-stream')
+      .send(Buffer.from('x'));
+    expect(broken.status).toBe(201);
+    expect(broken.body.data.text_path).toBeUndefined();
+  });
+
   it('serves a saved file back for the console to open, and nothing outside the Session folder', async () => {
     const daemon = await start();
     const id = daemon.createSession();
@@ -615,6 +701,63 @@ describe('editing the last message', () => {
     expect(daemon.sdk.calls[2]?.options.resume).toEqual(expect.any(String));
     expect(daemon.sdk.calls[2]?.options.resume).not.toBe(sdkSessionId);
     expect(daemon.sdk.calls[2]?.options.resumeSessionAt).toBeUndefined();
+  });
+
+  it('undoes the Claude auto-memory notes the rewound turns wrote, and keeps one another Session changed since', async () => {
+    const daemon = await start();
+    const id = daemon.createSession();
+    await converse(daemon, id, 'first');
+    await converse(daemon, id, 'second');
+    const call = daemon.sdk.calls[1];
+    const projects = path.join(call?.configDir ?? '', 'projects');
+    // The folder Claude Code writes to; a copy under the cwd's real path (macOS's /private/var) is never read.
+    const folder = (call?.options.cwd ?? '').replace(/[^A-Za-z0-9]/g, '-');
+    const transcript = path.join(projects, folder, `${call?.sessionId}.jsonl`);
+    const memory = path.join(projects, folder, 'memory');
+    await mkdir(memory, { recursive: true });
+    const index = path.join(memory, 'MEMORY.md');
+    const made = path.join(memory, 'checkout.md');
+    const other = path.join(memory, 'other.md');
+    await writeFile(index, '- [Checkout](checkout.md)\n- [Deploys](deploys.md)\n');
+    await writeFile(made, 'Totals round half-up.\n');
+    await writeFile(other, 'changed by another Session\n');
+    // The second turn's memory writes, as Claude Code records them after its reply.
+    const lines = (await readFile(transcript, 'utf8')).trim().split('\n');
+    let parent = JSON.parse(lines.at(-1) ?? '{}').uuid as string;
+    const recorded = async (toolUseResult: object) => {
+      const uuid = crypto.randomUUID();
+      const entry = {
+        parentUuid: parent,
+        isSidechain: false,
+        type: 'user',
+        uuid,
+        toolUseResult,
+        sessionId: call?.sessionId,
+      };
+      await writeFile(transcript, `${JSON.stringify(entry)}\n`, { flag: 'a' });
+      parent = uuid;
+    };
+    await recorded({ type: 'create', filePath: made, content: 'Totals round half-up.\n', originalFile: null });
+    await recorded({
+      filePath: index,
+      oldString: '- [Deploys](deploys.md)\n',
+      newString: '- [Checkout](checkout.md)\n- [Deploys](deploys.md)\n',
+      originalFile: '- [Deploys](deploys.md)\n',
+    });
+    await recorded({ type: 'create', filePath: other, content: 'written by the rewound turn\n', originalFile: null });
+    const outside = path.join(daemon.dataDir, 'notes.md');
+    await writeFile(outside, 'kept\n');
+    await recorded({ type: 'create', filePath: outside, content: 'kept\n', originalFile: null });
+
+    const second = (await said(daemon, id)).filter((message) => message.role === 'user').at(-1);
+    const rewound = await api(daemon).post(`/sessions/${id}/messages/${second?.id}/rewind`, { restore_files: false });
+    expect(rewound.status).toBe(200);
+    expect(await readFile(index, 'utf8')).toBe('- [Deploys](deploys.md)\n');
+    await expect(readFile(made, 'utf8')).rejects.toThrow();
+    // Not what the rewound turn left, so another Session wrote it since: it stays.
+    expect(await readFile(other, 'utf8')).toBe('changed by another Session\n');
+    // Outside the memory folder: no note of Claude's, left alone.
+    expect(await readFile(outside, 'utf8')).toBe('kept\n');
   });
 
   it('refuses Revert files too with no checkpoint before the prompt, and changes nothing', async () => {

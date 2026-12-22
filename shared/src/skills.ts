@@ -15,11 +15,15 @@ const nameSchema = z
 const descriptionSchema = z.string().trim().min(1).max(SKILL_LIMITS.description);
 const instructionsSchema = z.string().trim().min(1).max(SKILL_LIMITS.instructions);
 
-/** Where a skill comes from: a Skill pack the operator installed, the operator's own Skills, or the Repo's folder. */
+/**
+ * Where a skill comes from: a Skill pack the operator installed, the operator's own Skills, the Repo's folder, or the
+ * Session's agent program itself (an Agent skill: Claude Code's, Codex's or Cursor's own list).
+ */
 export enum SkillKind {
   Builtin = 'builtin',
   Custom = 'custom',
   Project = 'project',
+  Agent = 'agent',
 }
 
 /** A Built-in skill's id: `builtin:<pack id>/<skill name>`. */
@@ -108,7 +112,7 @@ const skillMenuItemSchema = z.object({
   kind: z.enum(SkillKind),
   name: z.string(),
   description: z.string(),
-  /** The pack of a Built-in skill. */
+  /** The pack of a Built-in skill; the program that lists an Agent skill (`Claude Code`, `Codex`, `Cursor`). */
   pack: z.string().nullable(),
 });
 

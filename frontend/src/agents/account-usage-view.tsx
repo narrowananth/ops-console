@@ -7,6 +7,7 @@ import {
   type ClaudeAccount,
   RUNNABLE_AGENTS,
   UsageRange,
+  usageWindows,
 } from '@ops-console/shared';
 import { type CSSProperties, Fragment } from 'react';
 import { Link } from 'react-router-dom';
@@ -365,6 +366,7 @@ function Skeleton() {
 }
 
 function AccountHeader({ account }: { account: ClaudeAccount }) {
+  const windows = usageWindows(account.agent);
   return (
     <div className={`${card} mt-4 grid grid-cols-1 items-center gap-4 px-4 py-3 md:grid-cols-2`}>
       <div>
@@ -379,22 +381,26 @@ function AccountHeader({ account }: { account: ClaudeAccount }) {
           <div className="mt-1 text-xs text-neutral-700">Agents skip it. Enable it on the Accounts tab.</div>
         )}
       </div>
-      {account.signed_in && (
+      {account.signed_in && (windows.short !== null || windows.long !== null) && (
         <div className="flex flex-col gap-1.25">
-          <UsageBar
-            label="5-hour"
-            tip="How much of this account's 5-hour usage window is used."
-            pct={account.five_hour_pct}
-            resetsAt={account.five_hour_resets_at}
-            accentAt={90}
-          />
-          <UsageBar
-            label="Weekly"
-            tip="How much of this account's weekly usage is used."
-            pct={account.weekly_pct}
-            resetsAt={account.weekly_resets_at}
-            accentAt={80}
-          />
+          {windows.short !== null && (
+            <UsageBar
+              label={windows.short}
+              tip="How much of this account's 5-hour usage window is used."
+              pct={account.five_hour_pct}
+              resetsAt={account.five_hour_resets_at}
+              accentAt={90}
+            />
+          )}
+          {windows.long !== null && (
+            <UsageBar
+              label={windows.long}
+              tip={`How much of this account's ${windows.long.toLowerCase()} usage is used.`}
+              pct={account.weekly_pct}
+              resetsAt={account.weekly_resets_at}
+              accentAt={80}
+            />
+          )}
         </div>
       )}
     </div>

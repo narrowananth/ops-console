@@ -13,6 +13,7 @@ import {
   type SmartPick,
   siblingInitials,
   THRESHOLD_RULE,
+  usageWindows,
 } from '@ops-console/shared';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Section } from '../app/page';
@@ -56,6 +57,7 @@ import {
 import { CliProxyHub } from './cliproxy-hub';
 import { ModelPreferencesSection } from './model-preferences-section';
 import { ACCESS_MODES, AGENTS, EFFORTS, MODELS, NO_WINDOWS, useModelOptions } from './options';
+import { ResetCredits } from './reset-credits';
 import { SignInLinkDialog } from './sign-in-link-dialog';
 import { ago, FIVE_HOUR_HOT, UsageBar, WEEKLY_HOT } from './usage-bar';
 
@@ -160,6 +162,7 @@ function AccountRow({
   const { remote, machine } = useScopes();
   const runnable = RUNNABLE_AGENTS.includes(account.agent);
   const name = AGENT_NAME[account.agent];
+  const windows = usageWindows(account.agent);
   // Claude Code's Refresh reads its usage; another agent's checks its sign-in.
   const refresh = claude ? readUsage : check;
   const error = login.error ?? cancel.error ?? logout.error ?? remove.error ?? refresh.error ?? activate.error;
@@ -234,28 +237,33 @@ function AccountRow({
                   ? 'Finish signing in with Anthropic in your browser.'
                   : 'Not signed in.'}
           </div>
-        ) : runnable && HARNESS_AGENTS.includes(account.agent) ? (
+        ) : runnable && windows.short === null && windows.long === null ? (
           <div className="text-xs text-neutral-700">{NO_WINDOWS(name)}</div>
         ) : runnable ? (
           <>
-            <UsageBar
-              label="5-hour"
-              tip="How much of this account's 5-hour usage window is used. It empties again at the reset."
-              pct={account.five_hour_pct}
-              resetsAt={account.five_hour_resets_at}
-              accentAt={FIVE_HOUR_HOT}
-            />
-            <UsageBar
-              label="Weekly"
-              tip="How much of this account's weekly usage is used. It empties again at the weekly reset."
-              pct={account.weekly_pct}
-              resetsAt={account.weekly_resets_at}
-              accentAt={WEEKLY_HOT}
-            />
+            {windows.short !== null && (
+              <UsageBar
+                label={windows.short}
+                tip="How much of this account's 5-hour usage window is used. It empties again at the reset."
+                pct={account.five_hour_pct}
+                resetsAt={account.five_hour_resets_at}
+                accentAt={FIVE_HOUR_HOT}
+              />
+            )}
+            {windows.long !== null && (
+              <UsageBar
+                label={windows.long}
+                tip={`How much of this account's ${windows.long.toLowerCase()} usage is used. It empties again at the ${windows.long.toLowerCase()} reset.`}
+                pct={account.weekly_pct}
+                resetsAt={account.weekly_resets_at}
+                accentAt={WEEKLY_HOT}
+              />
+            )}
           </>
         ) : (
           <div className="text-xs text-neutral-700">Signed in. Sessions on {name} arrive with its agent driver.</div>
         )}
+        {claude && account.signed_in && <ResetCredits account={account} />}
         {error && (
           <div role="alert" className="text-xs text-accent-700">
             {error.message}

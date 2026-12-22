@@ -495,6 +495,13 @@ async function handle(message) {
       return reply({ type: 'chatgptAuthTokens' });
     case 'skills/extraRoots/set':
       return reply({});
+    // The script's `skills`, as Codex lists the skills it finds for each folder.
+    case 'skills/list': {
+      const script = readJson('script.json', {});
+      return reply({
+        data: (params.cwds ?? []).map((cwd) => ({ cwd, errors: [], skills: script.skills ?? [] })),
+      });
+    }
     // The script's `rateLimits` (the two windows), or none read yet.
     case 'account/rateLimits/read': {
       const script = readJson('script.json', {});

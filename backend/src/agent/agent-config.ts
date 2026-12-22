@@ -28,4 +28,6 @@ export type AgentConfig = {
   cursor?: CodexCommand;
   /** What starts the Console tools bridge for a Codex run: `ops-console console-mcp` when left out; tests start it from source. */
   consoleToolsBridge?: CodexCommand;
+  /** Cursor's API, for a Cursor account's usage read; tests point it at a stand-in. */
+  cursorApi?: string;
 };

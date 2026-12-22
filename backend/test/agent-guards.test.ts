@@ -8,8 +8,10 @@ import {
   PrAction,
   RunPurpose,
   type WsEvent,
+  withAttachments,
 } from '@ops-console/shared';
 import { eq, inArray } from 'drizzle-orm';
+import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
 import { mcpScope } from '../src/agent/mcp-scope';
 import { NEW_RELIC_QUERY_TOOL } from '../src/agent/new-relic-tool';
@@ -424,6 +426,46 @@ describe("the agent's questions", () => {
       });
       expect(again.status).toBe(404);
     }
+  });
+
+  it('take files attached to an answer, listed under it for the agent to read', async () => {
+    const daemon = await start();
+    const id = daemon.createSession();
+    daemon.sdk.script({ tool: 'AskUserQuestion', input: { questions: [branch, stores] } }, { text: 'On it.' });
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'Fix it' });
+    const asking = await asked(daemon, id);
+    const upload = await request(daemon.url)
+      .post(`/api/sessions/${id}/attachments?name=trace.log`)
+      .set(daemon.auth)
+      .set('Content-Type', 'application/octet-stream')
+      .send(Buffer.from('boom'));
+    const file = upload.body.data;
+    const answers = { [branch.question]: ['fix/webhook'], [stores.question]: [] };
+
+    // A file from outside the Session's attachments is refused, as is one for a question not asked.
+    const stray = await api(daemon).post(`/sessions/${id}/questions/${asking.request_id}`, {
+      answers,
+      attachments: { [branch.question]: [{ ...file, path: '/etc/passwd' }] },
+    });
+    expect(stray.status).toBe(400);
+    const unknown = await api(daemon).post(`/sessions/${id}/questions/${asking.request_id}`, {
+      answers,
+      attachments: { nope: [file] },
+    });
+    expect(unknown.status).toBe(400);
+
+    const answered = await api(daemon).post(`/sessions/${id}/questions/${asking.request_id}`, {
+      answers,
+      attachments: { [branch.question]: [file], [stores.question]: [file] },
+    });
+    expect(answered.status).toBe(204);
+    await stateOf(daemon, id, 'idle');
+    expect(daemon.sdk.ran[0]?.input).toMatchObject({
+      answers: {
+        [branch.question]: withAttachments('fix/webhook', [file]),
+        [stores.question]: withAttachments('', [file]),
+      },
+    });
   });
 
   it('can be dismissed without an answer, and the agent carries on', async () => {

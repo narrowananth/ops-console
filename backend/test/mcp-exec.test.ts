@@ -27,8 +27,10 @@ async function stub(): Promise<{ command: string; out: string }> {
 }
 
 // GitHub's Windows runners set PGPASSWORD for their own Postgres; the secret must come from the Keychain alone.
-beforeEach(() => {
+beforeEach(async () => {
   vi.stubEnv('PGPASSWORD', undefined);
+  // The kept tools and the Start with every Session list live under the data folder; never the machine's own.
+  vi.stubEnv('OPS_CONSOLE_DATA_DIR', await tempDir());
 });
 afterEach(() => {
   vi.unstubAllEnvs();

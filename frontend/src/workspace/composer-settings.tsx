@@ -27,7 +27,14 @@ import { LockIcon, PencilIcon, ShieldOffIcon, SparkleIcon } from '../components/
 import { item } from '../components/ui/item';
 import { MODEL_PICKER_ATTR, useCommand, useShortcutLabel } from '../keybindings/commands';
 import { modelFullName, modelShortName } from '../lib/model-names';
-import { useAccessCeiling, useAgentSettings, usePatchSettings, usePolicy, useUpdateSession } from '../lib/queries';
+import {
+  useAccessCeiling,
+  useAccessLimits,
+  useAgentSettings,
+  usePatchSettings,
+  usePolicy,
+  useUpdateSession,
+} from '../lib/queries';
 import { toggleModel } from './model-selection';
 
 /** Several picked models on the pill: two by name, the rest counted (t3code). */
@@ -220,6 +227,7 @@ export function ComposerSettings({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [accessOpen, setAccessOpen] = useState(false);
+  const limits = useAccessLimits(session.id, accessOpen).data ?? [];
   const trigger = useRef<HTMLButtonElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const models = useRef<HTMLDivElement>(null);
@@ -573,6 +581,8 @@ export function ComposerSettings({
                     // Above the Managed policy's Access ceiling: shown, not pickable.
                     const capped =
                       !selected && ceiling?.max_access_mode != null && aboveCeiling(one.value, ceiling.max_access_mode);
+                    // Turned off in the agent's own settings, as Claude's `disableBypassPermissionsMode` does.
+                    const limit = selected ? undefined : limits.find((other) => other.mode === one.value);
                     return (
                       // biome-ignore lint/a11y/useSemanticElements: the radio is a styled button, as the segmented rows are
                       <button
@@ -581,8 +591,14 @@ export function ComposerSettings({
                         role="radio"
                         aria-checked={selected}
                         aria-label={one.label}
-                        title={capped ? `${one.label}: ${ceiling?.message ?? ''}` : one.label}
-                        disabled={capped}
+                        title={
+                          capped
+                            ? `${one.label}: ${ceiling?.message ?? ''}`
+                            : limit
+                              ? `${one.label}: ${limit.reason}`
+                              : one.label
+                        }
+                        disabled={capped || limit !== undefined}
                         onClick={() => {
                           if (!selected) update.mutate({ access_mode: one.value });
                         }}
@@ -598,6 +614,11 @@ export function ComposerSettings({
                 <div className="text-[13px] font-semibold text-text">{mode?.label}</div>
                 <p className="m-0 text-xs text-neutral-700">{mode?.description}</p>
                 {ceiling?.message && <p className="m-0 text-xs text-neutral-700">{ceiling.message}</p>}
+                {limits.map((one) => (
+                  <p key={one.mode} className="m-0 text-xs text-neutral-700">
+                    {one.reason}
+                  </p>
+                ))}
               </div>
             )}
             <div className="flex items-center justify-between gap-2">

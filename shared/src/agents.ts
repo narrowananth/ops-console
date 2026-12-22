@@ -23,8 +23,11 @@ export enum PrAction {
 }
 
 export enum Model {
-  Opus = 'claude-opus-5-5',
-  Sonnet = 'claude-sonnet-5-5',
+  /** The newest Opus and Sonnet carry the plain names: the default and the `opus`/`sonnet` aliases follow them. */
+  Opus = 'claude-opus-5-6',
+  Sonnet = 'claude-sonnet-5-6',
+  Opus55 = 'claude-opus-5-5',
+  Sonnet55 = 'claude-sonnet-5-5',
   Haiku = 'claude-haiku-5-5',
   Fable = 'claude-fable-5-1',
   GptAstra = 'gpt-6.3-astra',
@@ -117,6 +120,18 @@ export const RUNNABLE_AGENTS: readonly Agent[] = AGENT_ORDER;
  */
 export const HARNESS_AGENTS: readonly Agent[] = [Agent.Gemini, Agent.Grok, Agent.DeepSeek, Agent.Antigravity];
 
+/**
+ * The usage windows the console shows for an account of `agent`, by label: the short window (`five_hour_*`) and the long
+ * one (`weekly_*`), null where the agent names none. Cursor's long window is its monthly billing cycle; Antigravity names
+ * only a 5-hour quota; Gemini, Grok and DeepSeek name none.
+ */
+export function usageWindows(agent: Agent): { short: string | null; long: string | null } {
+  if (agent === Agent.Cursor) return { short: null, long: 'Monthly' };
+  if (agent === Agent.Antigravity) return { short: '5-hour', long: null };
+  if (HARNESS_AGENTS.includes(agent)) return { short: null, long: null };
+  return { short: '5-hour', long: 'Weekly' };
+}
+
 /** Whether a run of `agent` is Claude Code: Claude's own, or a harness agent's. */
 export const runsOnClaudeCode = (agent: Agent): boolean => agent === Agent.Claude || HARNESS_AGENTS.includes(agent);
 
@@ -142,8 +157,10 @@ export const harnessOf = (kept: Harness | null, agent: Agent): Harness =>
 
 /** Each model the console offers, with its agent and the name the pickers show. */
 export const AGENT_MODELS: readonly { id: Model; agent: Agent; name: string }[] = [
-  { id: Model.Opus, agent: Agent.Claude, name: 'Claude Opus 5.5' },
-  { id: Model.Sonnet, agent: Agent.Claude, name: 'Claude Sonnet 5.5' },
+  { id: Model.Opus, agent: Agent.Claude, name: 'Claude Opus 5.6' },
+  { id: Model.Sonnet, agent: Agent.Claude, name: 'Claude Sonnet 5.6' },
+  { id: Model.Opus55, agent: Agent.Claude, name: 'Claude Opus 5.5' },
+  { id: Model.Sonnet55, agent: Agent.Claude, name: 'Claude Sonnet 5.5' },
   { id: Model.Haiku, agent: Agent.Claude, name: 'Claude Haiku 5.5' },
   { id: Model.Fable, agent: Agent.Claude, name: 'Claude Fable 5.1' },
   { id: Model.GptAstra, agent: Agent.Codex, name: 'GPT 6.3 Astra' },
@@ -1140,17 +1157,6 @@ export const questionRequestSchema = z.object({
 
 export type QuestionRequest = z.infer<typeof questionRequestSchema>;
 
-/**
- * `POST /sessions/:id/questions/:request_id`: one answer per question id. A single choice, a typed answer and a secret
- * hold one value; a multi-select question holds the labels picked, or none.
- */
-export const answerQuestionsSchema = z.object({
-  answers: z.record(z.string(), z.array(z.string())),
-  ...commandIdField,
-});
-
-export type QuestionAnswers = z.infer<typeof answerQuestionsSchema>['answers'];
-
 /** A file the operator attached to a message: saved in the daemon's data folder, read by the agent from `path`. */
 export const attachmentSchema = z.object({
   name: z.string(),
@@ -1158,8 +1164,25 @@ export const attachmentSchema = z.object({
   size: z.number().int(),
   /** The media type from the file's extension, told to the agent with the path. */
   type: z.string().default('application/octet-stream'),
+  /** For an Office, OpenDocument, RTF, EPUB or notebook file: its text, read out into a file beside it. */
+  text_path: z.string().optional(),
 });
 export type Attachment = z.infer<typeof attachmentSchema>;
+
+/**
+ * `POST /sessions/:id/questions/:request_id`: one answer per question id. A single choice, a typed answer and a secret
+ * hold one value; a multi-select question holds the labels picked, or none.
+ */
+export const answerQuestionsSchema = z.object({
+  answers: z.record(z.string(), z.array(z.string())),
+  /** Files the operator attached to an answer, by question id; a secret question takes none. */
+  attachments: z.record(z.string(), z.array(attachmentSchema)).optional(),
+  ...commandIdField,
+});
+
+export type AnswerAttachments = NonNullable<z.infer<typeof answerQuestionsSchema>['attachments']>;
+
+export type QuestionAnswers = z.infer<typeof answerQuestionsSchema>['answers'];
 
 /** A file the agent wrote in its Session's output folder for the operator. `modified_at` is an ISO time. */
 export const outputFileSchema = z.object({ name: z.string(), size: z.number().int(), modified_at: z.string() });
@@ -1176,14 +1199,18 @@ export const fileSize = (bytes: number) =>
       : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 
 /** A file a message lists: `- <name>: <path> (<type>, <size>)`. The type and size are what the agent decides on. */
-export type AttachedFile = Pick<Attachment, 'name' | 'path'> & Partial<Pick<Attachment, 'type' | 'size'>>;
+export type AttachedFile = Pick<Attachment, 'name' | 'path'> & Partial<Pick<Attachment, 'type' | 'size' | 'text_path'>>;
+
+/** The line under a document's entry that points the agent at the text the console read out of it. */
+export const DOCUMENT_TEXT_LINE = '  Its text, read out for you:';
 
 /** A message with its attachments: the text, then one line per file under a heading. */
 export function withAttachments(text: string, attachments: AttachedFile[]): string {
   if (attachments.length === 0) return text;
   const lines = attachments.map((file) => {
     const facts = [file.type, file.size === undefined ? undefined : fileSize(file.size)].filter(Boolean).join(', ');
-    return `- ${file.name}: ${file.path}${facts ? ` (${facts})` : ''}`;
+    const entry = `- ${file.name}: ${file.path}${facts ? ` (${facts})` : ''}`;
+    return file.text_path ? `${entry}\n${DOCUMENT_TEXT_LINE} ${file.text_path}` : entry;
   });
   return [text.trim(), [ATTACHED, ...lines].join('\n')].filter(Boolean).join('\n\n');
 }
@@ -1570,6 +1597,29 @@ export const EMPTY_ACCOUNT_SETTINGS: AccountSettings = {
   models: [],
 };
 
+/** One kind of Claude usage reset the account may claim: the grant claimed first, how many are left, when it ends. */
+export const resetCreditOptionSchema = z.object({
+  credit_id: z.string(),
+  /** `5-hour reset`, `Weekly reset`, `Fable reset` or `Full reset`. */
+  label: z.string(),
+  description: z.string(),
+  available: z.number().int().nonnegative(),
+  expires_at: z.string().nullable(),
+});
+
+export type ResetCreditOption = z.infer<typeof resetCreditOptionSchema>;
+
+/** `POST /agent-accounts/:id/reset-credits`: claims the grant `credit_id`. */
+export const claimResetCreditSchema = z.object({ credit_id: z.string().regex(/^[a-z0-9_-]{1,40}$/) });
+
+/** What a claim did: the limits reset, nothing was limited, the grant was used already, or the account has none. */
+export enum ResetCreditOutcome {
+  Reset = 'reset',
+  NothingToReset = 'nothing_to_reset',
+  AlreadyUsed = 'already_used',
+  NoCredit = 'no_credit',
+}
+
 export const claudeAccountSchema = z.object({
   /** Program, Check timeout, Custom models and Environment. */
   settings: accountSettingsSchema.default(EMPTY_ACCOUNT_SETTINGS),
@@ -1591,6 +1641,8 @@ export const claudeAccountSchema = z.object({
   usage_seen_at: z.string().nullable(),
   /** The last read's failure and when it happened; `null` once a read works. Held in memory. */
   usage_error: usageErrorSchema.extend({ at: z.string() }).nullable().default(null),
+  /** Claude usage resets the account may claim, by kind, from its last usage read; empty when it has none. In memory. */
+  reset_credits: z.array(resetCreditOptionSchema).default([]),
   last_checked_at: z.string().nullable(),
   created_at: z.string(),
   is_active: z.boolean(),

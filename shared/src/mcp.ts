@@ -96,6 +96,13 @@ export const mcpServerSchema = z.object({
   env_keys: z.array(z.string()),
   has_headers: z.boolean(),
   enabled: z.boolean(),
+  /**
+   * A stdio server the launcher starts: it may wait for a Session's first call to it, answering the tool list from the
+   * one it gave last time. `false` for the rest, which start with every Session.
+   */
+  on_demand: z.boolean().default(false),
+  /** Starts with every Session, not at its first call. Always `true` when `on_demand` is `false`. */
+  start_with_session: z.boolean().default(true),
   registered: z.boolean(),
   /** Connector id. */
   used_by: z.string().nullable(),
@@ -132,6 +139,8 @@ export type CreateMcpServer = z.infer<typeof createMcpServerSchema>;
 
 export const updateMcpServerSchema = z.object({
   enabled: z.boolean().optional(),
+  /** Only for a server with `on_demand`. */
+  start_with_session: z.boolean().optional(),
   transport: z.enum(McpTransport).optional(),
   target: z.string().min(1).optional(),
   scope: z.enum(McpScope).optional(),

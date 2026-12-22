@@ -5,8 +5,8 @@ export const NO_CAPABILITIES: ModelCapabilities = { fast: false, thinking: false
 
 /** Claude models with fast mode (t3code's manifest): Opus and Fable. */
 const CLAUDE_FAST = /^claude-(opus|fable)-/;
-/** Claude models with ultracode: Fable, Opus 5 and later, Sonnet 5.5 and Haiku 5.5. */
-const CLAUDE_ULTRACODE = /^claude-(fable-|opus-5|sonnet-5-5|haiku-5-5)/;
+/** Claude models with ultracode: Fable, Opus 5 and later, Sonnet 5.5 and later, Haiku 5.5. */
+const CLAUDE_ULTRACODE = /^claude-(fable-|opus-5|sonnet-5-[5-9]|haiku-5-5)/;
 /** Claude models whose 1M window is a choice (`[1m]`): the 4.6 models. Later ones always have it. */
 const CLAUDE_CONTEXT_CHOICE = /^claude-(opus|sonnet)-4-6/;
 /** Claude models that take no Ultrathink keyword in the prompt; their Ultrathink goes as the SDK's `max` effort. */

@@ -145,7 +145,7 @@ const turnHolderSchema = z.object({ turn: turnSchema });
 const itemNoteSchema = z.object({ item: z.unknown() });
 const deltaSchema = z.object({ itemId: z.string(), delta: z.string() });
 const windowSchema = z.object({ usedPercent: z.number(), resetsAt: z.number().nullable() }).nullable().optional();
-const rateLimitsSchema = z.object({ rateLimits: z.object({ primary: windowSchema, secondary: windowSchema }) });
+export const rateLimitsSchema = z.object({ rateLimits: z.object({ primary: windowSchema, secondary: windowSchema }) });
 const breakdownSchema = z.object({
   inputTokens: z.number(),
   cachedInputTokens: z.number(),
@@ -212,7 +212,7 @@ type Attempt = {
 /** Seconds since the epoch, as Codex sends a reset, in ISO. */
 const isoOf = (seconds: number) => new Date(seconds * 1000).toISOString();
 
-const usageWindow = (window: Window): UsageReading['fiveHour'] =>
+export const usageWindow = (window: Window): UsageReading['fiveHour'] =>
   window ? { pct: window.usedPercent, resetsAt: window.resetsAt === null ? null : isoOf(window.resetsAt) } : null;
 
 /** Writes `value` as a TOML value for a `-c` override: strings, numbers, lists and tables of them. */

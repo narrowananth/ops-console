@@ -1182,16 +1182,23 @@ test('one pill holds Model, Effort and Access, and no row under the message box 
   const search = popover.getByRole('searchbox', { name: 'Search models' });
   await expect(search).toBeFocused();
   await search.fill('son');
-  await expect(popover.getByRole('option')).toHaveText([/Sonnet 5\.5/]);
+  await expect(popover.getByRole('option')).toHaveText([/Sonnet 5\.6/, /Sonnet 5\.5/]);
   await search.press('Enter');
-  await expect.poll(() => patches).toEqual([{ model: 'claude-sonnet-5-5' }]);
-  await expect(pill).toHaveText('Sonnet 5.5 Medium');
+  await expect.poll(() => patches).toEqual([{ model: 'claude-sonnet-5-6' }]);
+  await expect(pill).toHaveText('Sonnet 5.6 Medium');
 
   await search.fill('');
-  await expect(popover.getByRole('option')).toHaveText([/Opus/, /Sonnet/, /Haiku/, /Fable/]);
+  await expect(popover.getByRole('option')).toHaveText([
+    /Opus 5\.6/,
+    /Sonnet 5\.6/,
+    /Opus 5\.5/,
+    /Sonnet 5\.5/,
+    /Haiku/,
+    /Fable/,
+  ]);
   await popover.getByRole('radiogroup', { name: 'Reasoning' }).getByRole('radio', { name: 'Low' }).click();
   await expect.poll(() => patches.at(-1)).toEqual({ effort: 'low' });
-  await expect(pill).toHaveText('Sonnet 5.5 Low');
+  await expect(pill).toHaveText('Sonnet 5.6 Low');
 
   // Access: the footer chip names the mode and opens four icon buttons, least trust first, with the mode's words.
   const chip = popover.getByRole('button', { name: /^Access/ });
@@ -1208,6 +1215,25 @@ test('one pill holds Model, Effort and Access, and no row under the message box 
   await expect.poll(() => patches.at(-1)).toEqual({ access_mode: 'full' });
   await expect(popover).toContainText('Nothing asks: edits, commands and tools all run');
   await expect(chip).toContainText('Full access');
+});
+
+test("an Access mode Claude's settings turn off is greyed out, with the reason", async ({ page }) => {
+  const patches = await routePatches(page);
+  await page.route(/\/api\/sessions\/s1\/access-limits$/, (route) =>
+    route.fulfill({
+      json: { data: [{ mode: 'full', reason: 'Full access is turned off in your Claude settings.' }] },
+    }),
+  );
+  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
+  await page.getByRole('button', { name: 'Model, effort and access' }).click();
+  const popover = page.getByRole('dialog', { name: 'Model, effort and access' });
+  await popover.getByRole('button', { name: /^Access/ }).click();
+  const full = popover.getByRole('radiogroup', { name: 'Access' }).getByRole('radio', { name: 'Full access' });
+  await expect(full).toBeDisabled();
+  await expect(full).toHaveAttribute('title', 'Full access: Full access is turned off in your Claude settings.');
+  await expect(popover).toContainText('Full access is turned off in your Claude settings.');
+  await popover.getByRole('radiogroup', { name: 'Access' }).getByRole('radio', { name: 'Supervised' }).click();
+  await expect.poll(() => patches.at(-1)).toEqual({ access_mode: 'supervised' });
 });
 
 test('the Model popover works from the keyboard and gives the focus back', async ({ page }) => {
@@ -1231,7 +1257,7 @@ test('the Model popover works from the keyboard and gives the focus back', async
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
-  await expect.poll(() => patches.at(-1)).toEqual({ model: 'claude-haiku-5-5' });
+  await expect.poll(() => patches.at(-1)).toEqual({ model: 'claude-opus-5-5' });
   await page.keyboard.press('Escape');
   await expect(popover).toHaveCount(0);
   await expect(pill).toBeFocused();

@@ -4,6 +4,13 @@ import type { AddressInfo } from 'node:net';
 /** A stand-in for Anthropic that answers every Messages request with one short streamed text. */
 export class FakeAnthropic {
   readonly seen: { path: string; model: string }[] = [];
+  /** Answers a request other than Messages (the account's usage, a reset claim): status and JSON, or none to stream. */
+  answer?: (
+    method: string,
+    path: string,
+    body: unknown,
+    headers: Record<string, unknown>,
+  ) => { status: number; body: unknown } | undefined;
   private server!: Server;
   url = '';
 
@@ -14,6 +21,14 @@ export class FakeAnthropic {
         body += chunk;
       });
       request.on('end', () => {
+        const own = this.answer?.(request.method ?? 'GET', request.url ?? '', body ? JSON.parse(body) : null, {
+          ...request.headers,
+        });
+        if (own) {
+          response.writeHead(own.status, { 'content-type': 'application/json' });
+          response.end(JSON.stringify(own.body));
+          return;
+        }
         const model = body ? String(JSON.parse(body).model) : '';
         this.seen.push({ path: request.url ?? '', model });
         response.writeHead(200, { 'content-type': 'text/event-stream' });

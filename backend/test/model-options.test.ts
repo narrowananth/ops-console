@@ -88,12 +88,20 @@ describe('Model options', () => {
     expect(daemon.sdk.calls[0]?.options.model).toBe('claude-sonnet-4-6[1m]');
   });
 
-  it("keeps the console's list when Claude Code cannot list its models", async () => {
+  it("keeps the console's list, 5.6 first, when Claude Code cannot list its models", async () => {
     const daemon = await start();
     daemon.sdk.models = null;
     await daemon.app.get(ClaudeModels).refresh();
-    const models = (await api(daemon).get('/agent-accounts/models')).body.data as { id: string }[];
-    expect(models.map((one) => one.id)).toEqual(expect.arrayContaining([Model.Opus, Model.Sonnet, Model.Haiku]));
+    const models = (await api(daemon).get('/agent-accounts/models')).body.data as {
+      id: string;
+      capabilities: Record<string, boolean>;
+    }[];
+    expect(models.map((one) => one.id)).toEqual(
+      expect.arrayContaining(['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-5', 'claude-sonnet-5-5']),
+    );
+    expect(models.find((one) => one.id === 'claude-sonnet-5-6')?.capabilities).toMatchObject({ ultracode: true });
+    // A new Session starts on Sonnet 5.6 until the operator picks other defaults.
+    expect((await api(daemon).get(`/sessions/${daemon.createSession()}`)).body.data.model).toBe('claude-sonnet-5-6');
   });
 });
 

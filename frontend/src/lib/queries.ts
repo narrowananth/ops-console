@@ -6,10 +6,12 @@ import {
   type AgentAccountsSetting,
   type AgentCliId,
   type AgentRuntimeSetting,
+  type AnswerAttachments,
   type ApprovalRemember,
   ApprovalStatus,
   type AwsSsoProfile,
   accessCeilingViewSchema,
+  accessModeLimitSchema,
   accountListSchema,
   accountUsageSchema,
   addedAccountSchema,
@@ -126,12 +128,14 @@ import {
   type Repo,
   type RepoSessionDefaults,
   type ReposSetting,
+  ResetCreditOutcome,
   type ReviewAlert,
   repoListSchema,
   reportSchema,
   repoSchema,
   repoSessionDefaultsSchema,
   reposSettingSchema,
+  reviewGuideSchema,
   reviewSchema,
   rewoundMessageSchema,
   runDetailSchema,
@@ -201,6 +205,7 @@ export const queryKeys = {
   approvalGrants: ['approvals', 'grants'] as const,
   accessCeiling: ['access-ceiling'] as const,
   policy: ['policy'] as const,
+  accessLimits: (sessionId: string) => ['sessions', sessionId, 'access-limits'] as const,
   repoSessionDefaults: (repoId: string) => ['repos', repoId, 'session-defaults'] as const,
   mcpServers: ['mcp-servers'] as const,
   connectors: ['connectors'] as const,
@@ -213,6 +218,7 @@ export const queryKeys = {
   branches: (repoId: string) => ['branches', repoId] as const,
   pulls: ['pull-requests'] as const,
   pullRequest: (repoId: string, number: number) => ['pull-requests', 'detail', repoId, number] as const,
+  reviewGuide: (repoId: string, number: number) => ['pull-requests', 'review-guide', repoId, number] as const,
   pullRequestDetails: ['pull-requests', 'detail'] as const,
   pullRequestLists: ['pull-requests', 'list'] as const,
   pullRequestRepoLists: ['pull-requests', 'repo'] as const,
@@ -582,6 +588,21 @@ export function useReadUsage() {
   });
 }
 
+/** Claims one of a Claude account's reset credits. The account's usage and credits arrive again over `/ws`. */
+export function useClaimResetCredit() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, creditId }: { id: string; creditId: string }) =>
+      apiSend(
+        'POST',
+        `/agent-accounts/${id}/reset-credits`,
+        { credit_id: creditId },
+        z.object({ data: z.object({ outcome: z.enum(ResetCreditOutcome) }) }),
+      ),
+    onSuccess: () => void client.invalidateQueries({ queryKey: queryKeys.accounts }),
+  });
+}
+
 /**
  * Starts the account's sign-in: in a browser tab on this machine, or by a link to open in any browser. `account.updated`
  * arrives over `/ws` when the link is ready and when the account is checked.
@@ -871,6 +892,19 @@ export function usePolicy() {
     queryKey: queryKeys.policy,
     queryFn: () => apiGet('/policy', z.object({ data: policySummarySchema })).then((body) => body.data),
     staleTime: Number.POSITIVE_INFINITY,
+  });
+}
+
+/** The Access modes the Session's agent's own settings turn off, read when its Access picker opens. */
+export function useAccessLimits(sessionId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.accessLimits(sessionId),
+    queryFn: () =>
+      apiGet(`/sessions/${sessionId}/access-limits`, z.object({ data: z.array(accessModeLimitSchema) })).then(
+        (body) => body.data,
+      ),
+    enabled,
+    staleTime: 10_000,
   });
 }
 
@@ -1234,10 +1268,23 @@ export function useQuestions(sessionId: string) {
 export function useAnswerQuestion(sessionId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ requestId, answers }: { requestId: string; answers: QuestionAnswers | null }) =>
+    mutationFn: ({
+      requestId,
+      answers,
+      attachments,
+    }: {
+      requestId: string;
+      answers: QuestionAnswers | null;
+      /** Files attached to answers, by question id. */
+      attachments?: AnswerAttachments;
+    }) =>
       answers === null
         ? apiSend('DELETE', `/sessions/${sessionId}/questions/${requestId}`, undefined, z.undefined())
-        : apiCommand(`/sessions/${sessionId}/questions/${requestId}`, { answers }, z.undefined()),
+        : apiCommand(
+            `/sessions/${sessionId}/questions/${requestId}`,
+            attachments ? { answers, attachments } : { answers },
+            z.undefined(),
+          ),
     onSettled: () => void client.invalidateQueries({ queryKey: queryKeys.questions(sessionId) }),
   });
 }
@@ -2365,6 +2412,33 @@ export function useMergePullRequest(repoId: string, number: number) {
       void client.invalidateQueries({ queryKey: queryKeys.pulls });
       void client.invalidateQueries({ queryKey: ['branches'] });
     },
+  });
+}
+
+/** The pull request's kept Review guide, or null before one was written. */
+export function useReviewGuide(repoId: string, number: number) {
+  return useQuery({
+    queryKey: queryKeys.reviewGuide(repoId, number),
+    queryFn: () =>
+      apiGet(
+        `/repos/${repoId}/pull-requests/${number}/review-guide`,
+        z.object({ data: reviewGuideSchema.nullable() }),
+      ).then((b) => b.data),
+  });
+}
+
+/** Writes the Review guide for the pull request's head, in place of the kept one. */
+export function useWriteReviewGuide(repoId: string, number: number) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      apiSend(
+        'POST',
+        `/repos/${repoId}/pull-requests/${number}/review-guide`,
+        {},
+        z.object({ data: reviewGuideSchema }),
+      ).then((body) => body.data),
+    onSuccess: (guide) => client.setQueryData(queryKeys.reviewGuide(repoId, number), guide),
   });
 }
 
