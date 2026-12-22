@@ -120,7 +120,7 @@ export const remoteAccessSchema = z.object({
   mode: z.enum(RemoteAccessMode),
   port: z.number().int(),
   /** The HTTPS port Tailscale Serve publishes the Remote port on, in `tailscale` mode. */
-  tailscale_port: z.number().int(),
+  tailscale_port: z.number().int().default(TAILSCALE_HTTPS_PORT_DEFAULT),
   addresses: z.array(z.string()),
   /** Why the last change or start check failed, else null. */
   error: z.string().nullable(),
@@ -132,7 +132,8 @@ export const remoteAccessSchema = z.object({
       /** Tailscale SSH is on: the tailnet policy, not the console, decides who gets a shell here. */
       ssh: z.boolean(),
     })
-    .nullable(),
+    .nullable()
+    .default(null),
   /** Null for a Paired device. */
   active_devices: z.number().int().nullable(),
   /** Devices waiting for approval; null for a Paired device. */
@@ -146,7 +147,7 @@ export const remoteAccessSchema = z.object({
   /** The Paired device asking; null for a Loopback client. */
   device: pairedDeviceSchema.nullable(),
   /** The address Pairing code links use: the one the operator picked while it is listed, else the first. */
-  pairing_address: z.string().nullable(),
+  pairing_address: z.string().nullable().default(null),
 });
 export type RemoteAccess = z.infer<typeof remoteAccessSchema>;
 

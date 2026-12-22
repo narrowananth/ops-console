@@ -30,6 +30,7 @@ export class DesktopAppController {
   }
 
   @Post('requests')
+  @RequiresScope(Scope.Updates)
   @HttpCode(202)
   request(@Body() body: unknown): { data: { action: string } } {
     const { action } = parseInput(requestDesktopAppActionSchema, body, 'body');

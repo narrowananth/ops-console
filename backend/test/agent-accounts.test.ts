@@ -70,7 +70,14 @@ describe('agents', () => {
     const list = await accounts(daemon);
     expect(list.data.map((one) => one.agent)).toEqual(['claude']);
     const models = (await api(daemon).get('/agent-accounts/models')).body.data as { id: string; agent: string }[];
-    expect(models.map((one) => one.id)).toEqual([Model.Opus, Model.Sonnet, Model.Haiku, Model.Fable]);
+    expect(models.map((one) => one.id)).toEqual([
+      Model.Opus,
+      Model.Sonnet,
+      Model.Opus55,
+      Model.Sonnet55,
+      Model.Haiku,
+      Model.Fable,
+    ]);
     expect(new Set(models.map((one) => one.agent))).toEqual(new Set(['claude']));
   });
 

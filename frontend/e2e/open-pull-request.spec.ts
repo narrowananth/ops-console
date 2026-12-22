@@ -255,8 +255,9 @@ test('on a GitLab Repo the button and form say merge request', async ({ page }) 
   );
   await open(page);
 
-  await expect(page.getByRole('button', { name: 'Commit, push & MR' })).toBeVisible();
   await page.getByRole('button', { name: 'Git actions for checkout-api' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Commit, push & MR' })).toBeVisible();
+  await expect(page.getByRole('menu', { name: 'Git actions' })).not.toContainText(/\bPR\b/);
   await page.getByRole('menuitem', { name: 'Create MR' }).click();
   const form = page.getByRole('form', { name: 'Open merge request' });
   await expect(form.getByRole('heading', { name: 'Open merge request' })).toBeVisible();

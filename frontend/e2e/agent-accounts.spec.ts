@@ -835,7 +835,7 @@ test('a saved default model the plan does not offer reads by name, never its id,
 
   const defaults = page.getByRole('region', { name: 'Defaults for new sessions' });
   await expect(defaults.getByRole('button', { name: 'Default agent' })).toHaveText('Codex');
-  const model = defaults.getByRole('button', { name: 'Default model' });
+  const model = defaults.getByRole('button', { name: 'Default model', exact: true });
   await expect(model).toHaveText('GPT 6.3 Astra');
   await expect(defaults).toContainText('GPT 6.3 Astra is not on your plan; pick another.');
   await expect(page.getByRole('main')).not.toContainText('gpt-6.3-astra');

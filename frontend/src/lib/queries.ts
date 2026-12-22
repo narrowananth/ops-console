@@ -412,7 +412,7 @@ const agentSettingsSchema = z.object({
       handoff_tokens: z.number().optional(),
       agent_runtime: agentRuntimeSettingSchema.optional(),
       model_preferences: modelPreferencesSchema.optional(),
-      merge_method: z.enum(PrMergeMethod).optional(),
+      merge_method: z.enum(PrMergeMethod).nullable().optional(),
     })
     .loose(),
 });
@@ -443,7 +443,7 @@ export function usePatchSettings() {
       handoff_tokens?: number;
       agent_runtime?: AgentRuntimeSetting;
       model_preferences?: ModelPreferences;
-      merge_method?: PrMergeMethod;
+      merge_method?: PrMergeMethod | null;
     }) => apiSend('PATCH', '/settings', patch, agentSettingsSchema),
     onMutate: async (patch) => {
       await client.cancelQueries({ queryKey: queryKeys.settings });

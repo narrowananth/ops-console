@@ -240,7 +240,8 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
     (to: Snapshot) => {
       const node = root.current;
       if (!node) return;
-      draw(node, to.text, true, namesRef.current);
+      // The word at the cursor was being typed: it stays text, as it was, not a chip.
+      draw(node, to.text, true, namesRef.current, to.caret);
       placeCaret(pointAt(node, to.caret));
       revealCaret(node);
       emit();
@@ -677,7 +678,7 @@ function serialize(node: Node): string {
 }
 
 /** Draws `value` into the box: text, a `<br>` per line break, a chip per mention. */
-function draw(node: HTMLElement, value: string, anchorCursor = false, names?: KnownNames) {
+function draw(node: HTMLElement, value: string, anchorCursor = false, names?: KnownNames, typing?: number) {
   node.replaceChildren();
   let at = 0;
   const text = (piece: string) => {
@@ -687,6 +688,7 @@ function draw(node: HTMLElement, value: string, anchorCursor = false, names?: Kn
     });
   };
   for (const { raw, start, end } of chipsIn(value, names)) {
+    if (end === typing) continue;
     text(value.slice(at, start));
     node.append(chip(raw));
     at = end;

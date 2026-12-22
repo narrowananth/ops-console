@@ -76,8 +76,6 @@ const accountView = z.looseObject({
   usage_error: z.looseObject({ message: z.string() }).nullable().default(null),
 });
 
-const healthView = z.looseObject({ version: z.string() });
-
 /** What one command line holds: words, and each `--flag` with its value, or `true` for a flag that takes none. */
 type Parsed = { words: string[]; flags: Map<string, string | true> };
 

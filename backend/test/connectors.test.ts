@@ -25,7 +25,6 @@ import { microsoftTokenEnv } from '../src/connectors/microsoft-365';
 import type { ProgramInstaller } from '../src/connectors/program-installer';
 import { connectors, healthChecks } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
-import { KEYCHAIN } from '../src/keychain/keychain';
 import { type InstallRoute, installRoute } from '../src/machine/package-manager';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { McpServersService } from '../src/mcp/mcp-servers.service';
@@ -155,7 +154,7 @@ async function start(
     daemon,
     tools,
     probe,
-    keychain: daemon.app.get<FakeKeychain>(KEYCHAIN),
+    keychain: daemon.keychain as FakeKeychain,
     dirs: [daemon.home, second],
     google,
     claude,

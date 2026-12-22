@@ -68,6 +68,7 @@ async function fakeDaemon(listed: () => unknown[] = () => [DEVICE, WAITING()]) {
   const view = () => ({
     mode,
     port: 4546,
+    tailscale_port: 443,
     addresses: mode === 'off' ? [] : ['http://192.0.2.1:4546'],
     error: null,
     active_devices: 1,

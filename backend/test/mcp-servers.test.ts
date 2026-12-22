@@ -3,7 +3,6 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { WsEvent } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
-import { KEYCHAIN } from '../src/keychain/keychain';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { McpServersService } from '../src/mcp/mcp-servers.service';
 import { onDemandPlaces, readStartList } from '../src/mcp/on-demand';
@@ -36,7 +35,7 @@ async function start(): Promise<Ctx> {
   const second = path.join(daemon.dataDir, 'accounts', added.body.data.account.id);
   await signIn(second, 'second@example.com', 'pro');
   await api(daemon).post(`/agent-accounts/${added.body.data.account.id}/checks`);
-  return { daemon, probe, keychain: daemon.app.get<FakeKeychain>(KEYCHAIN), record, dirs: [daemon.home, second] };
+  return { daemon, probe, keychain: daemon.keychain as FakeKeychain, record, dirs: [daemon.home, second] };
 }
 
 const list = async (ctx: Ctx): Promise<{ data: Server[]; meta: Record<string, unknown> }> =>

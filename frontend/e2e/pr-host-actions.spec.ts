@@ -25,6 +25,37 @@ test('Merge asks for a method, names the commit read, and can delete the branch 
   ]);
 });
 
+test('Merge starts with the Default merge method the repository allows, and Settings puts the repository default back', async ({
+  page,
+}) => {
+  const detail = { current: pullRequest() };
+  await routeHost(page, detail);
+  const stored: { merge_method: string | null } = { merge_method: 'rebase' };
+  const patches: unknown[] = [];
+  await page.route('**/api/settings', async (route) => {
+    if (route.request().method() === 'PATCH') {
+      const body = route.request().postDataJSON() as { merge_method: string | null };
+      patches.push(body);
+      stored.merge_method = body.merge_method;
+    }
+    const real = await route.fetch({ method: 'GET', postData: undefined });
+    const body = (await real.json()) as { data: Record<string, unknown> };
+    return route.fulfill({ json: { data: { ...body.data, ...stored } } });
+  });
+  await openPullRequest(page);
+  await page.getByRole('button', { name: 'Merge', exact: true }).click();
+  const dialog = page.getByRole('alertdialog', { name: 'Merge #7?' });
+  await expect(dialog.getByRole('radio', { name: 'Rebase' })).toBeChecked();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+  await page.goto(`${page.url().split('/').slice(0, 3).join('/')}/settings?tab=diffs`);
+  const defaults = page.getByRole('group', { name: 'Default merge method' });
+  await expect(defaults.getByRole('radio', { name: 'Rebase' })).toBeChecked();
+  await defaults.getByText('Repository default', { exact: true }).click();
+  await expect.poll(() => patches).toEqual([{ merge_method: null }]);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
 test('A merge refused because the branch moved says so and reads the pull request again', async ({ page }) => {
   const detail = { current: pullRequest() };
   await routeHost(page, detail, () => ({

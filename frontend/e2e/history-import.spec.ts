@@ -102,6 +102,8 @@ test.describe('Import history', () => {
   test('the command palette opens it', async ({ page }) => {
     await page.route('**/api/welcome/past-work', (route) => route.fulfill({ json: { data: pastWork } }));
     await open(page, '/repos');
+    // The keys work once the page has drawn.
+    await expect(page.getByRole('heading', { name: 'Repos', exact: true })).toBeVisible();
     await page.keyboard.press('ControlOrMeta+k');
     await page.getByRole('combobox').fill('import history');
     await page.getByRole('option', { name: /Import Claude Code and Codex history/ }).click();

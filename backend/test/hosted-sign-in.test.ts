@@ -6,7 +6,6 @@ import { McpTransport } from '@ops-console/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { signInOf } from '../src/connectors/claude-credentials';
-import { KEYCHAIN } from '../src/keychain/keychain';
 import { runHostedBridge } from '../src/mcp/hosted-bridge';
 import { KeychainSignIn, RegistrationRefused } from '../src/mcp/hosted-sign-in';
 import { HostedSignIns } from '../src/mcp/hosted-sign-ins';
@@ -90,7 +89,7 @@ async function start(credentials?: FakeClaudeCredentials): Promise<Ctx> {
     ],
   });
   running.push(daemon);
-  const ctx: Ctx = { daemon, host, keychain: daemon.app.get<FakeKeychain>(KEYCHAIN), dirs: [daemon.home] };
+  const ctx: Ctx = { daemon, host, keychain: daemon.keychain as FakeKeychain, dirs: [daemon.home] };
   ctx.dirs.push(await addAccount(ctx, 'second@example.com'));
   await api(daemon).post('/mcp-servers', { name: 'tracker', transport: 'http', target: host.url, scope: 'user' });
   return ctx;

@@ -129,7 +129,7 @@ const panel = (page: Page) => page.getByRole('region', { name: 'Storage & privac
 const tab = (page: Page, name: string) =>
   page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: new RegExp(`^${name}\\b`) });
 
-test('Storage & privacy sits in More after Remote access and MCP clients, is reached by the arrow keys, and shows what the Mac keeps', async ({
+test('Storage & privacy sits in More after the Access tabs, is reached by the arrow keys, and shows what the Mac keeps', async ({
   page,
 }) => {
   await open(page);
@@ -144,6 +144,10 @@ test('Storage & privacy sits in More after Remote access and MCP clients, is rea
   await remote.press('ArrowDown');
   await expect(tab(page, 'MCP clients')).toHaveAttribute('aria-current', 'page');
   await tab(page, 'MCP clients').press('ArrowDown');
+  await expect(tab(page, 'Secrets')).toHaveAttribute('aria-current', 'page');
+  await tab(page, 'Secrets').press('ArrowDown');
+  await expect(tab(page, 'Environments')).toHaveAttribute('aria-current', 'page');
+  await tab(page, 'Environments').press('ArrowDown');
   await expect(storage).toHaveAttribute('aria-current', 'page');
   await storage.press('ArrowDown');
   await expect(tab(page, 'Diagnostics')).toHaveAttribute('aria-current', 'page');

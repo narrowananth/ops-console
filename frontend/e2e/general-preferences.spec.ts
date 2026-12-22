@@ -60,7 +60,7 @@ test('Repo order lists Repos by name, newest imported or most Sessions', async (
   const names = () =>
     page
       .getByRole('region', { name: 'Imported repos' })
-      .locator(':scope > div > ul > li')
+      .locator(':scope > div > section > ul > li')
       .evaluateAll((items) => items.map((item) => item.getAttribute('aria-label')));
   await page.goto(`${daemon.url}/repos#token=${daemon.token}`);
   await expect.poll(names).toEqual(['admin', 'billing', 'checkout-api']);

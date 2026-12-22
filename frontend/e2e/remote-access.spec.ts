@@ -342,6 +342,8 @@ test('Paired devices: ended ones fold under a count, and Revoke asks, offering t
     approval_expires_at: null,
     approved_at: '2026-12-01T10:00:00.000Z',
     current: false,
+    client: null,
+    bound: false,
   });
   let devices = [
     device('d1', 'Work laptop', 'active'),

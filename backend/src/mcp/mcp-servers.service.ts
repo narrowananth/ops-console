@@ -1484,6 +1484,11 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
       // The console's own helpers start as they are; every other command goes through the launcher, which hands it
       // its Keychain values and starts it on demand (`on-demand.ts`).
       if (own && Object.keys(env).length === 0) return { name, scope, transport: 'stdio', command, args };
+      // A project server lives in the Repo's shared `.mcp.json`: with no values to hand it, it keeps its own command,
+      // not this machine's launcher path.
+      if (scope === McpScope.Project && Object.keys(env).length === 0) {
+        return { name, scope, transport: 'stdio', command, args };
+      }
       const [launcher, launcherArgs] = launcherArgv(this.config.launcher, name, command, args);
       return { name, scope, transport: 'stdio', command: launcher, args: launcherArgs };
     }

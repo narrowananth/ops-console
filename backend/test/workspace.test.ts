@@ -1195,11 +1195,12 @@ describe('pull requests', () => {
 
   it('keeps the Default merge method the Merge dialog starts with, and refuses one no host has', async () => {
     const ctx = await start();
-    expect((await ctx.http.get('/settings')).body.data.merge_method).toBe('merge');
+    expect((await ctx.http.get('/settings')).body.data.merge_method).toBeNull();
     expect((await ctx.http.patch('/settings', { merge_method: 'squash' })).status).toBe(200);
     expect((await ctx.http.get('/settings')).body.data.merge_method).toBe('squash');
     const bad = await ctx.http.patch('/settings', { merge_method: 'octopus' });
     expect(bad.body.error.code).toBe('validation_failed');
+    expect((await ctx.http.patch('/settings', { merge_method: null })).status).toBe(200);
   });
 
   it("lists every repository's pull requests under the host's owners, linking the imported Repo", async () => {

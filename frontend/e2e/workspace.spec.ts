@@ -1921,7 +1921,8 @@ test('a copied message pasted twice brings a file of its own for each chip, and 
   await expect(box.locator('[data-mention="[📎 shot.png]"]')).toBeVisible();
   await pasteText(page, copied);
   await expect(box.locator('[data-mention="[📎 shot (2).png]"]')).toBeVisible();
-  expect(seen.uploads).toEqual(['shot.png', 'shot (2).png']);
+  // The upload starts once Resize image attachments has looked at the image.
+  await expect.poll(() => seen.uploads).toEqual(['shot.png', 'shot (2).png']);
 
   await box.getByRole('button', { name: 'Remove shot.png' }).click();
   await expect(box.locator('[data-mention="[📎 shot.png]"]')).toHaveCount(0);
@@ -1996,5 +1997,6 @@ test('text copied from the box with an attached file pastes into another Session
   await expect(page.getByRole('textbox', { name: 'Message' })).toBeEnabled();
   await pasteText(page, copied);
   await expect(page.getByRole('textbox', { name: 'Message' }).locator('[data-mention="[📎 note.png]"]')).toBeVisible();
-  expect(seen.uploads).toEqual(['note.png']);
+  // The upload starts once Resize image attachments has looked at the image.
+  await expect.poll(() => seen.uploads).toEqual(['note.png']);
 });

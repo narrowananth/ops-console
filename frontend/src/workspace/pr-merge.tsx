@@ -50,9 +50,10 @@ export function MergeDialog({
   const methods = pr.merge_methods.length > 0 ? pr.merge_methods : [PrMergeMethod.Merge];
   // Settings › Diffs › Default merge method, when the repository allows it.
   const starting = useStartingMergeMethod(pr.merge_methods);
-  const [method, setMethod] = useState<PrMergeMethod>(
-    methods.includes(starting) ? starting : (methods[0] ?? PrMergeMethod.Merge),
-  );
+  // The operator's pick; until one, the starting method, read again once the settings arrive.
+  const [picked, setMethod] = useState<PrMergeMethod | null>(null);
+  const method =
+    picked ?? (starting !== null && methods.includes(starting) ? starting : (methods[0] ?? PrMergeMethod.Merge));
   const canDelete = pr.capabilities.includes(PrCapability.DeleteBranch);
   const canAuto = pr.capabilities.includes(PrCapability.AutoMerge);
   const [deleteBranch, setDeleteBranch] = useState(canDelete);

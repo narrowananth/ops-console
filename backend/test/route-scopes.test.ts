@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { RequestMethod } from '@nestjs/common';
 import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { describe, expect, it } from 'vitest';
-import { scopeOf } from '../src/remote/route-scope';
+import { guestRoute, scopeOf } from '../src/remote/route-scope';
 
 const SRC = path.resolve(import.meta.dirname, '../src');
 
@@ -16,7 +16,8 @@ function sources(dir: string): string[] {
   });
 }
 
-type Route = { route: string; scope: unknown };
+/** `guest`: a Guest link's route, which the guard opens to a Guest token only and so to no Paired device. */
+type Route = { route: string; scope: unknown; guest: boolean };
 
 /** Every route of every controller in `src`, with the Scope a Paired device needs for it. */
 async function routes(): Promise<Route[]> {
@@ -33,7 +34,11 @@ async function routes(): Promise<Route[]> {
         if (typeof handler !== 'function' || Reflect.getMetadata(PATH_METADATA, handler) === undefined) continue;
         const method = Reflect.getMetadata(METHOD_METADATA, handler) as RequestMethod;
         const route = `${RequestMethod[method]} /${base}/${String(Reflect.getMetadata(PATH_METADATA, handler))}`;
-        found.push({ route, scope: scopeOf(exported, handler, method === RequestMethod.GET) });
+        found.push({
+          route,
+          scope: scopeOf(exported, handler, method === RequestMethod.GET),
+          guest: guestRoute(handler),
+        });
       }
     }
   }
@@ -44,6 +49,6 @@ describe('route scopes', () => {
   it('has every route name a Scope or Loopback only, so a new one cannot reach Paired devices by accident', async () => {
     const all = await routes();
     expect(all.length).toBeGreaterThan(100);
-    expect(all.filter((r) => r.scope === null).map((r) => r.route)).toEqual([]);
+    expect(all.filter((r) => r.scope === null && !r.guest).map((r) => r.route)).toEqual([]);
   });
 });

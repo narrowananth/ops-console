@@ -295,7 +295,8 @@ describe('the Managed update policy', () => {
       organization: 'Example Corp',
       support_url: 'https://help.example.com/ops',
     });
-    expect(managed({ supportUrl: 'javascript:alert(1)' }).mode).toBe(UpdateMode.Off);
+    // A Get help address that is not a web page or an email stops the daemon, as any bad policy does.
+    expect(() => managed({ supportUrl: 'javascript:alert(1)' })).toThrow(/supportUrl/);
   });
 
   it('turns updates off: nothing checks, Update refuses with the organization', async () => {

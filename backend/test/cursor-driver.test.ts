@@ -225,8 +225,7 @@ describe('a Cursor Session runs on cursor-agent acp', () => {
     const daemon = await start();
     await signIn(daemon);
     const { CLIPROXY_KEY } = await import('../src/accounts/cliproxy.service');
-    const { KEYCHAIN } = await import('../src/keychain/keychain');
-    await daemon.app.get(KEYCHAIN).set(CLIPROXY_KEY, 'sk-cliproxy-test');
+    await daemon.keychain.set(CLIPROXY_KEY, 'sk-cliproxy-test');
     await api(daemon).patch('/settings', { cliproxy: { enabled: true, address: 'http://127.0.0.1:8317' } });
     const session = daemon.createSession({ model: Model.CursorAuto });
     const refused = await api(daemon).post(`/sessions/${session}/messages`, { text: 'hi' });

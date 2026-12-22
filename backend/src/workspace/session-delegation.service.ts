@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 import {
   AccessMode,
   ErrorCode,
@@ -87,9 +87,11 @@ type Waiter = {
  * more than the sender's.
  */
 @Injectable()
-export class SessionDelegationService implements SessionDelegation {
+export class SessionDelegationService implements SessionDelegation, OnModuleDestroy {
   private readonly logger = new Logger(SessionDelegationService.name);
   private readonly waiters = new Set<Waiter>();
+  /** Set as the daemon stops: an event heard just before reads nothing from the database it closes. */
+  private stopped = false;
 
   constructor(
     @Inject(STORE) private readonly store: Store,
@@ -100,6 +102,10 @@ export class SessionDelegationService implements SessionDelegation {
     runtime.setSessionDelegation(this);
     runtime.afterRuns((session, _done, run) => this.ended(session, run));
     hub.tap((event) => this.heard(event));
+  }
+
+  onModuleDestroy(): void {
+    this.stopped = true;
   }
 
   status(sessionId: string, ids?: string[]): DelegatedStatus[] {
@@ -215,6 +221,7 @@ export class SessionDelegationService implements SessionDelegation {
       return;
     // After the write or the steer that sent the event, never inside it.
     setImmediate(() => {
+      if (this.stopped) return;
       const child = this.store.db.select().from(sessions).where(eq(sessions.id, childId)).get();
       if (!child || child.spawnedBySessionId === null) return;
       const parentId = child.spawnedBySessionId;

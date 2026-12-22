@@ -34,6 +34,7 @@ test('the sidebar holds every page, and Setup and Connections are no page of it'
   await expect(nav.getByRole('link')).toHaveText([
     'Sessions',
     'Pull requests',
+    'Issues',
     'Monitor',
     'Repos',
     'Integrations',

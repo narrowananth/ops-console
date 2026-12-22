@@ -42,6 +42,15 @@ const agentAfterMigration = (row: Row) => (row.sdk_session_id != null || row.run
  * The Session lifecycle migration's new columns, as a Session row has them after it: not pinned, ordered, settled or
  * archived, and settled on its own when it goes quiet.
  */
+/** The unread migration marks a Session read as of its last run's end, and the delegation migration adds a role and a result. */
+const laterColumns = (row: Row): Row => ({
+  read_at: row.run_finished_at ?? row.created_at ?? null,
+  spawn_role: null,
+  spawn_result: null,
+  spawn_result_at: null,
+  spawn_delivered_at: null,
+});
+
 const LIFECYCLE_AFTER_MIGRATION = {
   pinned_at: null,
   pin_order: null,
@@ -199,6 +208,7 @@ describe('migration that drops the connector CHECK', () => {
       ({ opened_pr_number, opened_pr_url, opened_pr_branch, run_blocked_hosts, queued_text, ...rest }) => ({
         ...rest,
         ...LIFECYCLE_AFTER_MIGRATION,
+        ...laterColumns(rest),
         access_mode: 'full',
         agent: agentAfterMigration(rest),
         codex_thread_id: null,
@@ -303,6 +313,7 @@ describe('migration that moves the opened pull request into a list', () => {
       sessionsBefore.map((row) => ({
         ...Object.fromEntries(Object.entries(row).filter(([name]) => !dropped.includes(name))),
         ...LIFECYCLE_AFTER_MIGRATION,
+        ...laterColumns(row),
         access_mode: 'full',
         agent: agentAfterMigration(row),
         codex_thread_id: null,

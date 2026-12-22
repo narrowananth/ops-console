@@ -419,7 +419,8 @@ test('first paint of the panel, a window and a switched tab (d)', async ({ page,
     const click = data.events.find((event) => event.type === 'click');
     opening.push(describeFirst(data, click?.t ?? 0));
     await panel.getByRole('button', { name: 'Close the browser' }).click();
-    await page.getByRole('button', { name: 'Session', exact: true }).click();
+    // Closing the Browser tab shows the panel's Session tab again, with the Browser button in it.
+    await expect(page.getByRole('complementary', { name: 'Session' })).toBeVisible();
     await sleep(300);
     await take(page);
   }

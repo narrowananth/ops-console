@@ -168,7 +168,7 @@ test('Settings › Worktrees saves each cleanup rule, and Advanced holds settled
   await expect.poll(() => state.settings.worktree_cleanup.on_delete).toBe(true);
 
   // Turning the day rule on opens a draft at 8 days; it saves when the field loses focus or on Enter.
-  await expect(cleanup.getByText('Off', { exact: true })).toBeVisible();
+  await expect(cleanup.getByText('Off', { exact: true }).filter({ visible: true })).toBeVisible();
   await cleanup.getByRole('switch', { name: 'Delete inactive worktrees' }).click();
   const days = cleanup.getByRole('spinbutton', { name: 'Delete inactive worktrees, days' });
   await expect(days).toHaveValue('8');

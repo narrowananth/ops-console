@@ -92,23 +92,23 @@ test('a code block header copies the whole block and shows a check', async ({ pa
 
 test('output files show as chips on the turn that wrote them and open in the viewer', async ({ page }) => {
   await openSession(page, [
-    { name: 'data.xlsx', size: 4096, modified_at: T1 },
+    { name: 'model.onnx', size: 4096, modified_at: T1 },
     { name: 'flow.pdf', size: 2048, modified_at: T1 },
   ]);
   await page.route('**/api/sessions/s1/outputs/flow.pdf', (route) =>
     route.fulfill({ status: 200, contentType: 'application/pdf', body: '%PDF-1.4' }),
   );
-  await page.route('**/api/sessions/s1/outputs/data.xlsx', (route) =>
+  await page.route('**/api/sessions/s1/outputs/model.onnx', (route) =>
     route.fulfill({ status: 200, contentType: 'application/octet-stream', body: 'bytes' }),
   );
   const chips = page.getByRole('list', { name: 'Output files' });
   // Both files were written between the first turn's start and the second's: they sit on the first turn only.
   await expect(chips).toHaveCount(1);
-  await expect(chips.getByRole('button')).toHaveText(['data.xlsx', 'flow.pdf']);
-  await chips.getByRole('button', { name: 'data.xlsx' }).click();
-  const viewer = page.getByRole('dialog', { name: 'data.xlsx' });
+  await expect(chips.getByRole('button')).toHaveText(['model.onnx', 'flow.pdf']);
+  await chips.getByRole('button', { name: 'model.onnx' }).click();
+  const viewer = page.getByRole('dialog', { name: 'model.onnx' });
   await expect(viewer).toContainText('No preview for this kind of file');
-  await expect(viewer.getByRole('link', { name: 'Download' })).toHaveAttribute('download', 'data.xlsx');
+  await expect(viewer.getByRole('link', { name: 'Download' })).toHaveAttribute('download', 'model.onnx');
 });
 
 test('a Session with no output files draws no chips', async ({ page }) => {

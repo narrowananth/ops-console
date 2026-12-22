@@ -42,7 +42,6 @@ import {
   sessions,
 } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
-import { KEYCHAIN } from '../src/keychain/keychain';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { McpServersService } from '../src/mcp/mcp-servers.service';
 import type { CloudWatchOptions } from '../src/monitor/cloudwatch-logs';
@@ -4252,7 +4251,7 @@ describe('New Relic logs', () => {
       },
       claudeCredentials: claude,
     });
-    ctx.daemon.app.get<FakeKeychain>(KEYCHAIN).values.set('connection:new_relic_logs', KEY);
+    (ctx.daemon.keychain as FakeKeychain).values.set('connection:new_relic_logs', KEY);
     connectNewRelic(ctx, { route: 'key', ...config });
     return { ctx, nerdgraph, newrelic, claude };
   }
@@ -4797,7 +4796,7 @@ describe('New Relic logs', () => {
 
     it('reads a Keychain item that is gone as needs auth', async () => {
       const { ctx } = await withApi((api) => api.events(failure(5)));
-      ctx.daemon.app.get<FakeKeychain>(KEYCHAIN).values.clear();
+      (ctx.daemon.keychain as FakeKeychain).values.clear();
       expect(await scanNewRelic(ctx, { envs: ['prod'] })).toMatchObject({ status: 'failed' });
       expect(await row(ctx)).toMatchObject({ status: 'auth' });
     });

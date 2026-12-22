@@ -1,4 +1,4 @@
-import { MERGE_METHOD_DEFAULT } from '@ops-console/shared';
+import type { PrMergeMethod } from '@ops-console/shared';
 import { z } from 'zod';
 import { Section } from '../app/page';
 import { OPEN_PULL_REQUESTS_KEY } from '../app/web-links';
@@ -8,7 +8,7 @@ import { desktopBridge } from '../lib/desktop';
 import { useAgentSettings, usePatchSettings } from '../lib/queries';
 import { useStored } from '../lib/remember';
 import { DIFF_SETTINGS, useDiffSetting } from '../workspace/diff-settings';
-import { MERGE_METHOD_OPTIONS } from '../workspace/merge-methods';
+import { DEFAULT_MERGE_METHOD_OPTIONS, REPOSITORY_DEFAULT } from '../workspace/merge-methods';
 import { SettingRow, type SettingRowProps } from './setting-row';
 
 const Row = (props: SettingRowProps) => <SettingRow wrap {...props} />;
@@ -108,14 +108,16 @@ export function DiffsPane() {
           <Row
             setting="merge-method"
             title="Default merge method"
-            text="The method Merge starts with on a pull request's page. You can pick another there before you merge."
+            text="The method Merge starts with on a pull request's page, when the repository allows it. Repository default starts with the one its host lists first. You can pick another there before you merge."
           >
             <Segmented
               label="Default merge method"
               hideLabel
-              value={settings.data?.data.merge_method ?? MERGE_METHOD_DEFAULT}
-              onChange={(merge_method) => patch.mutate({ merge_method })}
-              options={MERGE_METHOD_OPTIONS}
+              value={settings.data?.data.merge_method ?? REPOSITORY_DEFAULT}
+              onChange={(picked) =>
+                patch.mutate({ merge_method: picked === REPOSITORY_DEFAULT ? null : (picked as PrMergeMethod) })
+              }
+              options={DEFAULT_MERGE_METHOD_OPTIONS}
             />
           </Row>
           {webLinks && (

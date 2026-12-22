@@ -468,11 +468,10 @@ test('undo and redo step over a picked chip', async ({ page }) => {
   await expect(page.getByRole('listbox', { name: 'Skills' }).getByRole('option')).toHaveCount(1);
   await page.keyboard.press('Enter');
   await expect(box.locator('[data-mention]')).toHaveCount(1);
-  await page.keyboard.press('ControlOrMeta+z');
+  // Undo is grouped: the pick is one step back, to the word as it was typed, and redo puts the chip back.
   await page.keyboard.press('ControlOrMeta+z');
   await expect(box.locator('[data-mention]')).toHaveCount(0);
   await expect(box).toHaveText('a $cod');
-  await page.keyboard.press('ControlOrMeta+Shift+z');
   await page.keyboard.press('ControlOrMeta+Shift+z');
   await expect(box.locator('[data-mention]')).toHaveCount(1);
 });

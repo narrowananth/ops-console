@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ConnectionsModule } from '../src/connections/connections.module';
 import { ConnectionsService } from '../src/connections/connections.service';
 import { launchFor } from '../src/connections/launch';
-import { KEYCHAIN } from '../src/keychain/keychain';
 import { splitCommand } from '../src/mcp/command-line';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { forgetSecrets, rememberSecret } from '../src/secrets/secret-values';
@@ -45,7 +44,7 @@ async function start(): Promise<Ctx> {
   const second = path.join(daemon.dataDir, 'accounts', added.body.data.account.id);
   await signIn(second, 'second@example.com', 'pro');
   await api(daemon).post(`/agent-accounts/${added.body.data.account.id}/checks`);
-  return { daemon, tester, probe, keychain: daemon.app.get<FakeKeychain>(KEYCHAIN), dirs: [daemon.home, second] };
+  return { daemon, tester, probe, keychain: daemon.keychain as FakeKeychain, dirs: [daemon.home, second] };
 }
 
 const PG = {

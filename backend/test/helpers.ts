@@ -77,7 +77,8 @@ export async function tempDir(prefix = 'ops-console-'): Promise<string> {
   return mkdtemp(path.join(tmpdir(), prefix));
 }
 
-export type TestDaemon = Daemon & { log: string[] };
+/** `keychain` is the stored Keychain under the daemon's Secret reference resolver: a `FakeKeychain` unless given. */
+export type TestDaemon = Daemon & { log: string[]; keychain: Keychain };
 
 export async function startTestDaemon(
   options: {
@@ -109,6 +110,7 @@ export async function startTestDaemon(
   } = {},
 ): Promise<TestDaemon> {
   const log = options.log ?? [];
+  const keychain = options.keychain ?? new FakeKeychain();
   const daemon = await startDaemon({
     dataDir: options.dataDir ?? (await tempDir()),
     port: options.port ?? 0,
@@ -118,7 +120,7 @@ export async function startTestDaemon(
     writeLog: (line) => log.push(line),
     modules: options.modules ?? [],
     claudeBin: options.claudeBin ?? FAKE_CLAUDE,
-    keychain: options.keychain ?? new FakeKeychain(),
+    keychain,
     tailscale: options.tailscale ?? new FakeTailscale(),
     otlpEnv: options.otlpEnv ?? {},
     lan: options.lan ?? null,
@@ -128,7 +130,7 @@ export async function startTestDaemon(
     ...(options.keychainWait ? { keychainWait: options.keychainWait } : {}),
     ...(options.keychainHandover ? { keychainHandover: options.keychainHandover } : {}),
   });
-  return Object.assign(daemon, { log });
+  return Object.assign(daemon, { log, keychain });
 }
 
 /** A policy document as the daemon would load it from `/test/policy.json`. */

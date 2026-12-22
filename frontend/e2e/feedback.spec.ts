@@ -68,6 +68,8 @@ test("the palette's Triage starts a Triage Session through the daemon and opens 
   });
 
   await page.goto(`${daemon.url}/settings?tab=diagnostics#token=${daemon.token}`);
+  // The keys work once the page has drawn.
+  await expect(page.getByRole('navigation', { name: 'Settings' })).toBeVisible();
   await page.keyboard.press('ControlOrMeta+k');
   const palette = page.getByTestId('command-palette');
   await palette.getByRole('combobox').fill('Triage');
