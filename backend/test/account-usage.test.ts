@@ -109,6 +109,9 @@ describe('what the rows add up to', () => {
         .slice(0, 4)
         .reduce((total, one) => total + (one.lines ? one.lines.reduce((s, l) => s + sumTokens(l), 0) : 777), 0),
     );
+    // The Tokens view stacks each day by account: the parts add up to the day.
+    for (const day of all.days) expect(sum(day.by_account.map((one) => one.tokens))).toBe(day.tokens);
+    expect(sum(all.days.map((day) => day.tokens))).toBe(all.totals.total_tokens);
   });
 
   it('stacks a day by what its runs were for, and a run from before purposes by its Session’s kind', () => {

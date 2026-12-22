@@ -16,18 +16,21 @@ import {
   sortSection,
   WorkspaceMode,
 } from '@ops-console/shared';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { modelName } from '../agent-runs/run-look';
 import { StopIcon } from '../agents/stop-run';
 import { useAppearance } from '../appearance/settings';
 import { Button, Spinner } from '../components/ui/button';
+import { type ContextMenuEntry, contextMenuHandlers } from '../components/ui/context-menu';
 import { Dropdown } from '../components/ui/dropdown';
 import { useNow } from '../components/ui/elapsed';
 import { Empty } from '../components/ui/empty';
 import { BranchIcon, PullRequestIcon } from '../components/ui/icons';
 import { item } from '../components/ui/item';
-import { useCommand } from '../keybindings/commands';
+import { useCommand, useShortcutLabel } from '../keybindings/commands';
+import { isMacPlatform } from '../keybindings/match';
+import { useActiveShortcuts, useModifierHeld } from '../keybindings/modifier-hint';
 import { ApiError } from '../lib/api';
 import { useDefaultWorkspaceMode } from '../lib/git-queries';
 import { useSetSessionModel } from '../lib/palette-queries';
@@ -65,13 +68,18 @@ import {
   useSessionPulls,
 } from './session-hover-card';
 import {
+  GroupDialog,
+  heldUnread,
   LifecycleNotice,
   ROW_BUTTON,
+  readCall,
   SessionMenu,
   settleBlocker,
   showNotice,
+  unreadBlocker,
   useLifecycleAct,
   useLifecycleBatch,
+  useSessionActions,
 } from './session-lifecycle';
 import { useSessionNavigation } from './session-navigation';
 
@@ -126,10 +134,13 @@ function RowStop({ session }: { session: Session }) {
 function RepoStart({
   repo,
   groupId,
+  previous,
   onCreated,
 }: {
   repo: Repo;
   groupId: string | null;
+  /** The branch of the newest Session in this Repo, for Use previous branch; null when it has none. */
+  previous: string | null;
   onCreated: (id: string) => void;
 }) {
   const branches = useBranches(repo.id);
@@ -153,6 +164,15 @@ function RepoStart({
     setFresh(null);
     setBranch(name);
   };
+  const [note, setNote] = useState<string | null>(null);
+  const takePrevious = () => {
+    if (previous === null) return setNote(`No earlier Session in ${repo.name} to take a branch from`);
+    setNote(null);
+    if (known.some((b) => b.name === previous)) choose(previous);
+    else setNote(`${previous}, the previous Session's branch, is gone from ${repo.name}`);
+  };
+  useCommand('composer.previousWorktree', takePrevious);
+  const previousKey = useShortcutLabel('composer.previousWorktree');
   return (
     <>
       <div className="flex gap-1.5">
@@ -236,6 +256,22 @@ function RepoStart({
           listClassName="w-max max-w-md"
         />
       </div>
+      <div className="flex items-center gap-2 text-xs text-neutral-700">
+        <button
+          type="button"
+          onClick={takePrevious}
+          disabled={previous === null}
+          title={
+            previous === null
+              ? `No earlier Session in ${repo.name}`
+              : `Work on ${previous}, the branch of the newest Session in ${repo.name}${previousKey ? ` (${previousKey})` : ''}`
+          }
+          className="cursor-pointer border-0 bg-transparent p-0 text-xs text-accent-700 underline disabled:cursor-default disabled:text-neutral-600 disabled:no-underline"
+        >
+          Use previous branch
+        </button>
+        {note && <span role="status">{note}</span>}
+      </div>
       {create.isError && (
         <div role="alert" className="text-xs text-accent-700">
           {create.error.message}
@@ -301,22 +337,40 @@ function AnonymousStart({ groupId, onCreated }: { groupId: string | null; onCrea
 /** The one place a Session starts: pick a Repo (or none), then a branch. */
 function NewSession({
   repos,
+  sessions,
+  requested,
   repoFilter,
   group,
+  onPick,
   onCreated,
 }: {
   repos: Repo[];
+  /** Every Session of the inbox, for the previous branch in a Repo. */
+  sessions: Session[];
+  /** The Repo a key asked for (`session.newInRepo`, Start in background); null for none. */
+  requested: string | null;
   repoFilter: string;
   /** New Session in group: the group it joins when it starts; null for none. */
   group: SessionGroup | null;
+  /** The operator picked a Repo: a Repo a key asked for gives way. */
+  onPick: () => void;
   onCreated: (id: string) => void;
 }) {
   // Hidden Repos stay out; Repo groups head the list, pinned Repos first in each.
   const usable = inRepoOrder(shownRepos(repos.filter((repo) => !repo.missing)));
   const [stored, setStored] = useStored('workspace.new-repo', z.string(), '');
   const known = (id: string) => id === NO_REPO || usable.some((repo) => repo.id === id);
-  const choice = [repoFilter, stored].find((id) => id !== '' && id !== ANY && known(id)) ?? usable[0]?.id ?? NO_REPO;
+  const choice =
+    [requested ?? '', repoFilter, stored].find((id) => id !== '' && id !== ANY && known(id)) ??
+    usable[0]?.id ??
+    NO_REPO;
   const repo = usable.find((candidate) => candidate.id === choice);
+  const previous =
+    repo === undefined
+      ? null
+      : (sessions
+          .filter((one) => one.repo_id === repo.id && one.kind === SessionKind.Repo && one.branch !== null)
+          .sort((a, b) => b.created_at.localeCompare(a.created_at))[0]?.branch ?? null);
   return (
     <div className="flex flex-col gap-1.5 rounded-lg border border-line bg-card p-2 shadow-sm">
       {group && (
@@ -337,7 +391,10 @@ function NewSession({
             group: groupHeading(candidate, usable),
           })),
         ]}
-        onChange={setStored}
+        onChange={(id) => {
+          onPick();
+          setStored(id);
+        }}
         align="left"
         heading="Start in"
         searchable
@@ -345,7 +402,7 @@ function NewSession({
         listClassName="w-max min-w-60 max-w-md"
       />
       {repo ? (
-        <RepoStart key={repo.id} repo={repo} groupId={group?.id ?? null} onCreated={onCreated} />
+        <RepoStart key={repo.id} repo={repo} groupId={group?.id ?? null} previous={previous} onCreated={onCreated} />
       ) : (
         <AnonymousStart groupId={group?.id ?? null} onCreated={onCreated} />
       )}
@@ -564,8 +621,16 @@ function RowLines({
         );
       case 'title':
         return (
-          <span key={key} className="min-w-0 truncate font-medium">
-            {session.title}
+          <span key={key} className="flex min-w-0 items-center gap-2">
+            {session.unread && (
+              <span
+                role="img"
+                aria-label="Unread"
+                title="A turn finished since you last looked"
+                className="size-1.5 flex-none rounded-full bg-accent"
+              />
+            )}
+            <span className={`min-w-0 truncate ${session.unread ? 'font-bold' : 'font-medium'}`}>{session.title}</span>
           </span>
         );
       case 'branch':
@@ -614,6 +679,10 @@ function SessionRow({
   onDrop,
   inRange,
   onQuick,
+  picked,
+  bulk,
+  jumpHint,
+  onPopOut,
 }: {
   session: Session;
   section: SessionSection;
@@ -621,24 +690,39 @@ function SessionRow({
   runStart: string | null;
   selected: boolean;
   autoSettleDays: number | null;
-  onSelect: () => void;
+  /** A click: plain opens the row; with Mod or Shift it picks rows, which the list decides. */
+  onSelect: (event?: React.MouseEvent) => void;
   onDragStart: () => void;
   onDrop: (target: DropTarget) => void;
   /** A drag down or up from a Settle or Reopen button covers this row. */
   inRange: boolean;
   /** Settle or Reopen on this row: a press, or the start of a drag over a range of rows. */
   onQuick: QuickHandlers;
+  /** In the Selection. */
+  picked: boolean;
+  /** The Selection's actions, when this row is one of several picked: its right-click menu acts on them all. */
+  bulk: (() => ContextMenuEntry[]) | null;
+  /** The `session.jump.N` shortcut shown while the modifier is held; null while it is not. */
+  jumpHint: (() => string | null) | null;
+  onPopOut: () => void;
 }) {
   const pulls = useSessionPulls(session, session.settled_by === SettledBy.PullRequest);
+  const actions = useSessionActions(session, onPopOut);
+  const menu = contextMenuHandlers(`Actions for ${session.title}`, bulk ?? actions.entries);
+  const hint = jumpHint?.() ?? null;
   const tip = settledTip(session, pulls, autoSettleDays);
   // Files dragged from the computer are over the row: dropped, they open the Session in its composer (t3code).
   const [filesOver, setFilesOver] = useState(false);
   const rowLayout = useAppearance((state) => state.rowLayout);
   return (
     <li
-      className={`group relative ${inRange || filesOver ? 'rounded-md bg-accent-100 ring-1 ring-accent-300' : ''}`}
+      className={`group relative ${inRange || filesOver || picked ? 'rounded-md bg-accent-100 ring-1 ring-accent-300' : ''}`}
       data-row-id={session.id}
       data-section={section}
+      data-picked={picked || undefined}
+      data-unread={session.unread || undefined}
+      onContextMenu={menu.onContextMenu}
+      onKeyDown={menu.onKeyDown}
       draggable
       onDragStart={(event) => {
         event.dataTransfer.effectAllowed = 'copyMove';
@@ -682,15 +766,24 @@ function SessionRow({
           data-session-row
           aria-current={selected}
           title={tip ?? undefined}
-          onClick={onSelect}
+          onClick={(event) => onSelect(event)}
           className={`flex w-full flex-col gap-0.5 px-2.5 py-1.75 text-[13px] ${item(selected)}`}
         >
           <RowLines session={session} repo={repo} runStart={runStart} selected={selected} layout={rowLayout} />
         </button>
       </HoverCard>
       <QuickAction session={session} section={section} handlers={onQuick} />
-      <SessionMenu session={session} />
+      <SessionMenu session={session} actions={bulk ?? actions.entries} />
       {isBusy(session) && <RowStop session={session} />}
+      {hint && (
+        <kbd
+          data-jump-hint
+          className="pointer-events-none absolute top-1.5 right-2 rounded-sm border border-line bg-card px-1 font-mono text-[11px] text-neutral-800 shadow-sm"
+        >
+          {hint}
+        </kbd>
+      )}
+      {actions.dialog}
     </li>
   );
 }
@@ -705,8 +798,8 @@ const matcher =
 
 /**
  * Keyboard browsing of the inbox, as t3code's thread list: Up and Down move between rows without opening them, Enter
- * opens (the row is a button), Right and Left unfold and fold a section from its header, and Shift+F10 or the Context
- * Menu key opens the focused row's menu.
+ * opens (the row is a button), and Right and Left unfold and fold a section from its header. Shift+F10 or the Context
+ * Menu key opens the focused row's menu, which the row handles.
  */
 function browseByKeyboard(event: React.KeyboardEvent<HTMLElement>) {
   const target = event.target instanceof HTMLElement ? event.target : null;
@@ -717,11 +810,6 @@ function browseByKeyboard(event: React.KeyboardEvent<HTMLElement>) {
     const next = rows[rows.indexOf(row) + (event.key === 'ArrowDown' ? 1 : -1)];
     event.preventDefault();
     next?.focus();
-    return;
-  }
-  if (row && (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey))) {
-    event.preventDefault();
-    row.closest('li')?.querySelector<HTMLElement>('button[aria-label^="Actions for"]')?.click();
     return;
   }
   const fold = target.closest<HTMLElement>('button[aria-label^="Fold "]');
@@ -750,7 +838,50 @@ function crossCall(from: SessionSection, to: SessionSection): LifecycleCall | nu
   return null;
 }
 
-export function SessionsPane({ selected, onSelect }: { selected: string | null; onSelect: (id: string) => void }) {
+/** The Selection's bar and right-click menu: what can be done to every picked row at once. */
+function bulkEntries(
+  picked: Session[],
+  run: (call: LifecycleCall) => void,
+  groupsOn: boolean,
+  group: () => void,
+): ContextMenuEntry[] {
+  const settleable = picked.filter((one) => one.settled_at === null && settleBlocker(one) === null);
+  const markable = picked.filter((one) => unreadBlocker(one) === null);
+  return [
+    { heading: `${picked.length} Sessions` },
+    {
+      label: 'Settle',
+      disabled: settleable.length === 0,
+      title: settleable.length === 0 ? 'None of them can settle now' : undefined,
+      onSelect: () => run({ action: 'settle' }),
+    },
+    { label: 'Pin', onSelect: () => run({ action: 'pin' }) },
+    { label: 'Mark read', onSelect: () => run({ action: 'read' }) },
+    {
+      label: 'Mark unread',
+      disabled: markable.length === 0,
+      title: markable.length === 0 ? 'No turn has finished in any of them' : undefined,
+      onSelect: () => run({ action: 'unread' }),
+    },
+    ...(groupsOn ? [{ label: 'Add to group…', onSelect: group }] : []),
+    { separator: true },
+    { label: 'Archive', onSelect: () => run({ action: 'archive' }) },
+  ];
+}
+
+/** The Mod key of a click: Cmd on macOS, Ctrl elsewhere. */
+const modClick = (event: React.MouseEvent) => (isMacPlatform() ? event.metaKey : event.ctrlKey);
+
+export function SessionsPane({
+  selected,
+  onSelect,
+  onPopOut = () => undefined,
+}: {
+  selected: string | null;
+  onSelect: (id: string) => void;
+  /** Open in a window, from a row's menu. */
+  onPopOut?: (id: string) => void;
+}) {
   const repos = useRepos();
   const sessions = useInboxSessions();
   const runs = useAgentRuns();
@@ -775,6 +906,14 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
   const [groupFolds, setGroupFolds] = useStored(GROUP_FOLDS_KEY, z.record(z.string(), z.boolean()), {});
   // New Session in group: the group the form starts the Session in.
   const [newGroup, setNewGroup] = useState<SessionGroup | null>(null);
+  // The Selection: rows picked with Mod+click or Shift+click, kept in this window only.
+  const [picked, setPicked] = useState<Set<string>>(() => new Set());
+  const anchor = useRef<string | null>(null);
+  const [groupingPicked, setGroupingPicked] = useState(false);
+  const modifierHeld = useModifierHeld();
+  const jumpKeys = useActiveShortcuts(SESSION_JUMP_COMMANDS, modifierHeld);
+  // The Repo `session.newInRepo` or Start in background asked the form to open on.
+  const [requestedRepo, setRequestedRepo] = useState<string | null>(null);
   const groupsQuery = useSessionGroups();
   const groupActions = useSessionGroupActions();
   const batch = useLifecycleBatch();
@@ -783,11 +922,27 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
   // `session.new` from any page opens the form here.
   const newRequested = useSessionNavigation((nav) => nav.newRequested);
   const takeNewRequest = useSessionNavigation((nav) => nav.takeNewRequest);
+  const newRepo = useSessionNavigation((nav) => nav.newRepo);
   useEffect(() => {
     if (!newRequested) return;
+    setRequestedRepo(newRepo);
+    setNewGroup(null);
     setStarting(true);
     takeNewRequest();
-  }, [newRequested, takeNewRequest]);
+  }, [newRequested, newRepo, takeNewRequest]);
+  // Escape clears the Selection before anything else takes it, such as Stop.
+  useEffect(() => {
+    if (picked.size === 0) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"]'))
+        return;
+      event.preventDefault();
+      event.stopPropagation();
+      setPicked(new Set());
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [picked.size]);
   // The sidebar's Search lands in the search field.
   const searchRequested = useSessionNavigation((nav) => nav.searchRequested);
   const takeSearchRequest = useSessionNavigation((nav) => nav.takeSearchRequest);
@@ -814,6 +969,20 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
       onSelect(target);
     });
   }
+  // Mark read or unread: the picked rows, else the open Session (t3code thread.toggleRead).
+  useCommand('session.toggleRead', () => {
+    const all = sessions.data ?? [];
+    const targets =
+      picked.size > 0 ? all.filter((one) => picked.has(one.id)) : all.filter((one) => one.id === selected);
+    if (targets.length === 0) return false;
+    const call: LifecycleCall = targets.some((one) => one.unread) ? { action: 'read' } : { action: 'unread' };
+    const able = call.action === 'unread' ? targets.filter((one) => unreadBlocker(one) === null) : targets;
+    if (able.length === 0)
+      return void showNotice('No turn has finished yet, so there is nothing to mark unread', null, true);
+    for (const one of able) if (call.action === 'unread' && one.id === selected) heldUnread.add(one.id);
+    if (able.length === 1 && able[0]) void act(able[0], readCall(able[0]));
+    else void batch(able, call);
+  });
   if (repos.isPending || sessions.isPending) return <Empty>Reading Sessions…</Empty>;
   if (repos.isError || sessions.isError) return <Empty>Could not read Sessions.</Empty>;
 
@@ -976,6 +1145,50 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
     },
   };
 
+  /** A plain click opens the row and clears the Selection; Mod+click toggles a row; Shift+click picks a run of rows. */
+  const click = (id: string, event?: React.MouseEvent) => {
+    const mod = event !== undefined && modClick(event);
+    const shift = event?.shiftKey === true;
+    if (!mod && !shift) {
+      setPicked(new Set());
+      anchor.current = id;
+      onSelect(id);
+      return;
+    }
+    const next = new Set(picked);
+    // The first pick starts from the open Session.
+    if (next.size === 0 && selected !== null && selected !== id && sessionById.has(selected)) next.add(selected);
+    if (shift) {
+      const from = anchor.current !== null && order.includes(anchor.current) ? anchor.current : selected;
+      const a = from === null ? -1 : order.indexOf(from);
+      const b = order.indexOf(id);
+      if (a === -1 || b === -1) next.add(id);
+      else for (const one of order.slice(Math.min(a, b), Math.max(a, b) + 1)) next.add(one);
+    } else if (next.has(id)) next.delete(id);
+    else next.add(id);
+    anchor.current = id;
+    setPicked(next);
+  };
+  const pickedSessions = sessions.data.filter((one) => picked.has(one.id));
+  /** Runs one call on every picked row; those it refuses stay, and one toast counts the rest. */
+  const runOnPicked = (call: LifecycleCall) => {
+    const targets =
+      call.action === 'settle'
+        ? pickedSessions.filter((one) => one.settled_at === null)
+        : call.action === 'pin'
+          ? pickedSessions.filter((one) => one.pinned_at === null)
+          : call.action === 'read'
+            ? pickedSessions.filter((one) => one.unread)
+            : call.action === 'unread'
+              ? pickedSessions.filter((one) => !one.unread)
+              : pickedSessions;
+    setPicked(new Set());
+    if (targets.length === 0) return void showNotice('Nothing to change', null);
+    if (call.action === 'unread' && selected !== null && picked.has(selected)) heldUnread.add(selected);
+    void batch(targets, call);
+  };
+  const bulkMenu = () => bulkEntries(pickedSessions, runOnPicked, groupsOn, () => setGroupingPicked(true));
+
   const row = (session: Session, section: SessionSection) => (
     <SessionRow
       key={session.id}
@@ -985,7 +1198,12 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
       runStart={runStartOf(session)}
       selected={selected === session.id}
       autoSettleDays={lifecycle.data?.auto_settle_after_days ?? null}
-      onSelect={() => onSelect(session.id)}
+      onSelect={(event) => click(session.id, event)}
+      picked={picked.has(session.id)}
+      bulk={picked.has(session.id) && picked.size > 1 ? () => bulkMenu() : null}
+      // Read when the row draws, once the whole order is known.
+      jumpHint={modifierHeld ? () => jumpKeys[order.indexOf(session.id)] ?? null : null}
+      onPopOut={() => onPopOut(session.id)}
       onDragStart={() => setDragged({ kind: 'session', session, from: section })}
       onDrop={(target) => void drop(target)}
       inRange={range?.section === section && range.ids.has(session.id)}
@@ -1131,6 +1349,7 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
             title="New Session: pick a Repo and a branch, or none, and talk to the agent"
             onClick={() => {
               setNewGroup(null);
+              setRequestedRepo(null);
               setStarting(!starting);
             }}
           >
@@ -1140,6 +1359,9 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
         {starting && (
           <NewSession
             repos={repos.data.data}
+            sessions={sessions.data}
+            requested={requestedRepo}
+            onPick={() => setRequestedRepo(null)}
             repoFilter={repoPicked}
             group={newGroup}
             onCreated={(id) => {
@@ -1196,6 +1418,9 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
             By Repo
           </button>
         </div>
+        {picked.size > 0 && (
+          <SelectionBar count={picked.size} entries={bulkMenu()} onClear={() => setPicked(new Set())} />
+        )}
       </div>
       {SECTIONS.filter((one) => workingOn || one.section !== SessionSection.Working).map(group)}
       {listed.length === 0 && (
@@ -1211,6 +1436,60 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
         <p className="m-0 px-4 pt-2 pb-3 text-xs text-neutral-700">Import a Repo in Repos to work on its branches.</p>
       )}
       <LifecycleNotice />
+      {groupingPicked && (
+        <GroupDialog
+          sessions={pickedSessions}
+          onClose={() => {
+            setGroupingPicked(false);
+            setPicked(new Set());
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Over the list while rows are picked: how many, and what can be done to them all. */
+function SelectionBar({
+  count,
+  entries,
+  onClear,
+}: {
+  count: number;
+  entries: ContextMenuEntry[];
+  onClear: () => void;
+}) {
+  return (
+    <div
+      role="toolbar"
+      aria-label="Selected Sessions"
+      className="flex flex-wrap items-center gap-1 rounded-lg border border-accent-300 bg-accent-100 px-2 py-1.5 text-xs"
+    >
+      <span className="mr-1 font-semibold">{count} selected</span>
+      {entries.flatMap((entry) =>
+        'onSelect' in entry
+          ? [
+              <button
+                key={entry.label}
+                type="button"
+                disabled={entry.disabled}
+                title={entry.title}
+                onClick={entry.onSelect}
+                className="cursor-pointer rounded-md border border-line bg-card px-2 py-0.5 text-xs text-text hover:border-accent-400 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {entry.label}
+              </button>,
+            ]
+          : [],
+      )}
+      <button
+        type="button"
+        onClick={onClear}
+        title="Clear the selection (Escape)"
+        className="ml-auto cursor-pointer border-0 bg-transparent px-1 text-xs text-neutral-700 hover:text-text hover:underline"
+      >
+        Clear
+      </button>
     </div>
   );
 }

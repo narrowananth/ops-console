@@ -9,12 +9,14 @@ import {
 } from '@ops-console/shared';
 import { z } from 'zod';
 import { ApiError } from '../common/errors';
+import type { Store } from '../db/store';
 import { type HtmlRenderTools, htmlRenderTools } from './html-render-tool';
 import { type IntegrationRunner, integrationInputSchema } from './integration-cli';
 import { type NewRelicQuery, newRelicQueryInputSchema, runNewRelicQuery } from './new-relic-tool';
 import { type FileSaver, runSaveFile, saveFileInputSchema } from './output-files';
 import { readSessionTool, type SessionReader } from './read-session-tool';
 import { type SessionGroupToolsDeps, sessionGroupTools } from './session-group-tools';
+import { listSessionsTool } from './session-list-tool';
 import { type BrowserTools, CONSOLE_TOOLS_SERVER, type ProcessTools, sessionTools } from './session-tools';
 import { type SetupTools, setupSessionTools } from './setup-tools';
 import { type ThemeTools, themeTools } from './theme-tools';
@@ -254,6 +256,8 @@ export function consoleToolsServer(
     setup?: SetupTools | null;
     /** Who reads the Session's conversation for `read_session`. */
     reader?: SessionReader | null;
+    /** The store `list_sessions` reads, offered with `read_session`. */
+    sessionList?: Store | null;
     /** The Session group tools, while groups are on. */
     groups?: SessionGroupToolsDeps | null;
     /** `html_preview` and `html_render`; `localImages` in Full access, `callId` the `html_render` call being run. */
@@ -278,6 +282,7 @@ export function consoleToolsServer(
     processes = null,
     setup = null,
     reader = null,
+    sessionList = null,
     groups = null,
     html = null,
     theme = null,
@@ -354,6 +359,7 @@ export function consoleToolsServer(
       ...(groups ? sessionGroupTools(groups, sessionId) : []),
       ...sessionTools(browser, processes, sessionId, signal),
       ...(reader ? [readSessionTool(reader, sessionId)] : []),
+      ...(sessionList ? [listSessionsTool(sessionList)] : []),
       ...(html ? htmlRenderTools(html.tools, sessionId, html.localImages, html.callId) : []),
       ...(theme ? themeTools(theme) : []),
     ],

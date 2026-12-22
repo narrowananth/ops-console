@@ -743,6 +743,13 @@
       "when": 1797923920809,
       "tag": "0105_sign_ins_and_pairing_codes",
       "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "6",
+      "when": 1797924020809,
+      "tag": "0106_session_read_at",
+      "breakpoints": true
     }
   ]
 }

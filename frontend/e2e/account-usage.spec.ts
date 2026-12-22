@@ -591,3 +591,87 @@ test('the chips filter by agent: All agents, then each agent with accounts, narr
   await expect(table.getByRole('row')).toHaveText([/Account/, /ops@example\.comCodex/, /All accounts/]);
   await expect(page.getByRole('region', { name: 'Agent runs', exact: true })).toContainText('5');
 });
+
+const usagePage = (page: Page, query = '') => page.goto(`${daemon.url}/usage${query}#token=${daemon.token}`);
+const viewButton = (page: Page, name: string) =>
+  page.getByRole('group', { name: 'View' }).getByRole('button', { name, exact: true });
+
+test('C, T and L pick Cost, Tokens and Limits, and the address keeps the view', async ({ page }) => {
+  await mock(page, () => ({ json: { data: REPORT } }));
+  await usagePage(page);
+  await expect(page.getByRole('group', { name: 'Cost per day' })).toBeVisible();
+  await expect(viewButton(page, 'Cost')).toHaveAttribute('aria-pressed', 'true');
+
+  await page.keyboard.press('t');
+  await expect(viewButton(page, 'Tokens')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page).toHaveURL(/view=tokens/);
+  const chart = page.getByRole('group', { name: 'Tokens per day' });
+  await expect(chart).toContainText('8.9MFri 6');
+  await expect(page.getByText('in this range', { exact: true }).locator('..')).toContainText('32.7M');
+  await expect(page.getByRole('group', { name: 'Cost per day' })).toHaveCount(0);
+
+  await page.keyboard.press('l');
+  await expect(viewButton(page, 'Limits')).toHaveAttribute('aria-pressed', 'true');
+  const limits = page.getByRole('list', { name: 'Account limits' });
+  await expect(limits.getByRole('listitem')).toHaveCount(3);
+  await expect(limits.getByRole('listitem', { name: 'dev@example.com' })).toContainText('Weekly');
+  await expect(limits.getByRole('listitem', { name: 'ops@example.com' })).toContainText('5-hour');
+
+  await page.reload();
+  await expect(viewButton(page, 'Limits')).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('c');
+  await expect(viewButton(page, 'Cost')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page).not.toHaveURL(/view=/);
+});
+
+test('the view keys wait while typing, and the period keys pick Today to 90 days', async ({ page }) => {
+  const asked = await mock(page, () => ({ json: { data: REPORT } }));
+  await usagePage(page);
+  await expect(page.getByRole('group', { name: 'Cost per day' })).toBeVisible();
+  const mac = await page.evaluate(() => /mac/i.test(navigator.platform));
+  const range = (name: string) => page.getByRole('group', { name: 'Range' }).getByRole('button', { name });
+
+  await page.keyboard.press('ControlOrMeta+Shift+1');
+  await expect(range('Today')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => asked).toContain('today|null');
+  await page.keyboard.press(mac ? 'Meta+Alt+3' : 'Control+Shift+3');
+  await expect(range('30 days')).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press(mac ? 'Meta+Alt+4' : 'Control+Shift+4');
+  await expect(range('90 days')).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('ControlOrMeta+Shift+2');
+  await expect(range('7 days')).toHaveAttribute('aria-pressed', 'true');
+
+  // Typing a letter in a field is typing: the view stays.
+  await page.evaluate(() => {
+    const field = document.createElement('input');
+    field.setAttribute('aria-label', 'Scratch');
+    document.body.append(field);
+  });
+  await page.getByLabel('Scratch').fill('');
+  await page.getByLabel('Scratch').press('t');
+  await expect(viewButton(page, 'Cost')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('Limits says so when no account reports limits, and shows a failed read per account', async ({ page }) => {
+  const none = { five_hour_pct: null, weekly_pct: null, five_hour_resets_at: null, weekly_resets_at: null };
+  await mock(page, () => ({ json: { data: REPORT } }), [
+    account('a1', 'ops@example.com', { ...none, is_active: true }),
+  ]);
+  await usagePage(page, '?view=limits');
+  await expect(page.getByText('No Agent account reports limits')).toBeVisible();
+
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  await mock(page, () => ({ json: { data: REPORT } }), [
+    account('a1', 'ops@example.com', { is_active: true }),
+    account('a2', 'sam@example.com', {
+      ...none,
+      usage_error: { message: 'signed out', reason: 'auth', at: NOW },
+    }),
+  ]);
+  await page.reload();
+  const limits = page.getByRole('list', { name: 'Account limits' });
+  await expect(limits.getByRole('listitem', { name: 'sam@example.com' }).getByRole('alert')).toContainText(
+    'Could not read its limits: signed out',
+  );
+  await expect(limits.getByRole('listitem', { name: 'ops@example.com' })).toContainText('Weekly');
+});

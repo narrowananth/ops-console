@@ -19,6 +19,7 @@ const LIFECYCLE_SETTING = [...queryKeys.settings, 'session-lifecycle'] as const;
 export type LifecycleCall =
   | { action: 'pin'; order?: number | null }
   | { action: 'unpin' | 'settle' | 'unsettle' | 'archive' | 'unarchive' }
+  | { action: 'read' | 'unread' }
   | { action: 'order'; after_id: string | null }
   | { action: 'order'; order: number }
   | { action: 'auto_settle'; on: boolean };

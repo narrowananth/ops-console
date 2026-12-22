@@ -67,10 +67,10 @@ export async function fakeAdminDaemon(initial: AdminStateName = 'waiting_for_pas
 }
 
 /** The CLI on a data folder, with no controlling terminal unless `tty`, as a CI job or `ssh -T` has none. */
-export function cli(dataDir: string, args: string[], input = ''): Promise<Result> {
+export function cli(dataDir: string, args: string[], input = '', env: NodeJS.ProcessEnv = {}): Promise<Result> {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [CLI, ...args], {
-      env: { ...process.env, OPS_CONSOLE_DATA_DIR: dataDir },
+      env: { ...process.env, OPS_CONSOLE_DATA_DIR: dataDir, ...env },
       // Windows has no terminal to leave, and detaching there gives the child its own console and loses its output.
       detached: process.platform !== 'win32',
     });

@@ -72,6 +72,8 @@ export function fakeSession(change: SessionChange = {}): FakeSession {
     settled_by: null,
     reopened_at: null,
     archived_at: null,
+    unread: false,
+    can_mark_unread: false,
     auto_settle: true,
     group_id: null,
     group_order: null,

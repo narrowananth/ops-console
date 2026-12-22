@@ -27,6 +27,7 @@ import { buttonClasses } from '../components/ui/button';
 import { ClockIcon, PauseCircleIcon, PencilIcon, SendIcon } from '../components/ui/icons';
 import { runCommand, useCommand, useShortcutLabel } from '../keybindings/commands';
 import { compileRules, isMacPlatform, matchesShortcut } from '../keybindings/match';
+import { useActiveShortcuts, useModifierHeld } from '../keybindings/modifier-hint';
 import { ApiError } from '../lib/api';
 import { sendHint, sendKeys, useSendShortcut } from '../lib/composer-settings';
 import { useFollowUpBehavior } from '../lib/follow-up';
@@ -71,6 +72,7 @@ import {
   useReviewComments,
   withReviewComments,
 } from './review-comments';
+import { useSessionNavigation } from './session-navigation';
 import { noteFocus, noteSent, noteTyped } from './typing-guard';
 
 /** Whether the focus is in a place the operator types into. */
@@ -243,6 +245,8 @@ export function SessionComposer({
     session.state === SessionState.WaitingInput;
   const queued = session.queued_messages;
   const held = queued.length > 0 && !running;
+  // No turn yet: Mod+Enter starts it in the background.
+  const unstarted = messages.length === 0 && !running;
   const [followUp] = useFollowUpBehavior();
   const sendShortcut = useSendShortcut();
   const message = outgoing(active);
@@ -503,6 +507,11 @@ export function SessionComposer({
     if (secondary || running || edit || !ownsKeys() || !submit()) return false;
     runCommand('session.next');
   });
+  // The first message of a Session with no turn yet: it runs on, and New Session opens in the same Repo.
+  useCommand('composer.sendBackground', () => {
+    if (secondary || edit || !unstarted || !ownsKeys() || !submit()) return false;
+    useSessionNavigation.getState().requestNew(session.repo_id ?? 'none');
+  });
   useCommand('composer.sendAndNewSession', () => {
     if (secondary || edit || !ownsKeys() || !submit()) return false;
     runCommand('session.new');
@@ -571,6 +580,26 @@ export function SessionComposer({
   // With mod+Enter as the send key, the other action has no key of its own.
   const otherKey = sendKey === 'Enter' ? (alternateKey ?? 'mod+Enter') : null;
   const otherPart = (does: string) => (otherKey ? `; ${otherKey} ${does}` : '');
+  // Held Mod names what Mod+Enter does here (docs/specs/cli-and-keys.md 22).
+  const modHeld = useModifierHeld();
+  const modEnterCommand = running
+    ? 'composer.sendAlternate'
+    : unstarted
+      ? 'composer.sendBackground'
+      : 'composer.sendAndNextSession';
+  const [modEnterKey] = useActiveShortcuts([modEnterCommand], modHeld && !secondary && !edit, {
+    composerFocus: true,
+    turnRunning: running,
+    sessionUnstarted: unstarted,
+  });
+  const modEnterWords =
+    modEnterCommand === 'composer.sendAlternate'
+      ? followUp === FollowUpBehavior.Steer
+        ? 'Queue'
+        : 'Steer'
+      : modEnterCommand === 'composer.sendBackground'
+        ? 'Start in background'
+        : 'Send and next';
   const sendTitle = tooLong
     ? 'The message is over the 120,000-character limit. Shorten it, or attach the long part as a file.'
     : edit
@@ -766,6 +795,14 @@ export function SessionComposer({
                 >
                   Cancel
                 </button>
+              )}
+              {modEnterKey && (
+                <kbd
+                  data-send-hint
+                  className="flex-none rounded-sm border border-line bg-card px-1.5 py-0.5 font-mono text-[11px] text-neutral-800 shadow-sm"
+                >
+                  {modEnterKey} {modEnterWords}
+                </kbd>
               )}
               {(!running || !empty || edit) && (
                 <button

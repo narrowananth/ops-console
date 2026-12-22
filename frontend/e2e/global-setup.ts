@@ -145,6 +145,7 @@ export default async function setup(): Promise<() => Promise<void>> {
     await rm(DAEMON_FILE, { force: true });
     if (process.env.OC_E2E_STORAGE_FILE) await rm(process.env.OC_E2E_STORAGE_FILE, { force: true });
     await rm(app, { recursive: true, force: true });
-    await rm(dataDir, { recursive: true, force: true });
+    // A process the daemon started can still be writing there as it exits; a retry waits it out.
+    await rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   };
 }

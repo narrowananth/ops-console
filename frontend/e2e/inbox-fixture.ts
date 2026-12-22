@@ -128,7 +128,7 @@ export async function routeInbox(page: Page, sessions: FakeSession[], groups: Gr
     change(id, { group_id: groupId, group_order: state.sessions.length });
     return route.fulfill(answer(id));
   });
-  await page.route(/\/api\/sessions\/[\w-]+\/(settle|unsettle|pin|unpin|archive|unarchive)$/, (route) => {
+  await page.route(/\/api\/sessions\/[\w-]+\/(settle|unsettle|pin|unpin|archive|unarchive|read|unread)$/, (route) => {
     const parts = new URL(route.request().url()).pathname.split('/');
     const id = parts.at(-2) ?? '';
     const action = parts.at(-1) ?? '';
@@ -139,6 +139,8 @@ export async function routeInbox(page: Page, sessions: FakeSession[], groups: Gr
     if (action === 'unpin') change(id, { pinned_at: null, pin_order: null });
     if (action === 'archive') change(id, { archived_at: new Date().toISOString() });
     if (action === 'unarchive') change(id, { archived_at: null });
+    if (action === 'read') change(id, { unread: false });
+    if (action === 'unread') change(id, { unread: true });
     return route.fulfill(answer(id));
   });
   await page.route(/\/api\/sessions\/[\w-]+\/title\/regenerate$/, (route) => {

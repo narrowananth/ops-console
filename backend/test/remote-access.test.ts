@@ -279,6 +279,31 @@ describe('remote access', () => {
     expect(view.body.data.device).toMatchObject({ id: device.id, current: true });
   });
 
+  it('names the machine by the Machine name on every device once the operator sets one (cli-and-keys 12)', async () => {
+    const daemon = await start();
+    const remote = await lan(daemon);
+    const { token } = await pair(daemon, remote);
+    const named = await request(daemon.url)
+      .patch('/api/remote-access')
+      .set(local(daemon))
+      .send({ machine_name: 'Build box' });
+    expect(named.status).toBe(200);
+    expect(named.body.data).toMatchObject({ machine: 'Build box', machine_name: 'Build box' });
+    const seen = await request(remote)
+      .get('/api/remote-access')
+      .set(bearer(token))
+      .set('Host', 'devbox.example-tailnet.ts.net');
+    expect(seen.body.data).toMatchObject({ machine: 'Build box', machine_name: null });
+    expect(
+      (await request(remote).patch('/api/remote-access').set(bearer(token)).send({ machine_name: 'x' })).status,
+    ).toBe(403);
+
+    const reset = await request(daemon.url).patch('/api/remote-access').set(local(daemon)).send({ machine_name: null });
+    expect(reset.body.data.machine_name).toBeNull();
+    expect(reset.body.data.machine).not.toBe('Build box');
+    expect((await request(daemon.url).patch('/api/remote-access').set(local(daemon)).send({})).status).toBe(400);
+  });
+
   it('opens a socket once per Socket ticket, and keeps Loopback-only events from Paired devices', async () => {
     const daemon = await start();
     const remote = await lan(daemon);

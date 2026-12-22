@@ -11,6 +11,8 @@ import {
   SESSION_JUMP_COMMANDS,
   type Session,
   SessionKind,
+  TRIAGE_PROMPT,
+  TRIAGE_TITLE,
 } from '@ops-console/shared';
 import { useQuery } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -50,7 +52,13 @@ import { useRegenerateTitle } from '../lib/text-generation-queries';
 import { GENERAL_SECTION_LABELS } from '../settings/general-pane';
 import { TABS } from '../settings/tabs';
 import { pullRequestPath, sessionDraftKey, sessionPath } from '../workspace/links';
-import { limitResetOf, settleBlocker, useLifecycleAct } from '../workspace/session-lifecycle';
+import {
+  heldUnread,
+  limitResetOf,
+  settleBlocker,
+  unreadBlocker,
+  useLifecycleAct,
+} from '../workspace/session-lifecycle';
 import { useSessionNavigation } from '../workspace/session-navigation';
 import {
   numberItems,
@@ -82,11 +90,6 @@ export const CHANGE_THEME = 'change-theme';
 export const FORWARDED_PORTS = 'forwarded-ports';
 export const ADD_REPO = 'add-repo';
 
-/** Triage an issue: the prompt a new Session with no Repo starts with, for a problem with Ops Console itself. */
-const TRIAGE_PROMPT = `Something in Ops Console is not working and I want to file an issue at https://github.com/${RELEASE_REPO}/issues.
-
-Ask me what I did and what I saw. Read the console's own log with \`ops-console logs\`, check \`ops-console status\`, and try to make it happen again. Then draft the issue: what I did, what happened, what should have happened, the version, and the log lines that show it. Leave out secrets, hostnames and anything private, and show me the draft before anything is filed.`;
-
 /**
  * Commands the palette lists by their own rows, or that only make sense as a key: jumps, the palette's own, and those
  * that need a held modifier.
@@ -108,6 +111,7 @@ const OWN_ROWS = new Set<KeybindingCommand>([
   'workspace.focusPrevious',
   'session.pin',
   'session.settle',
+  'session.toggleRead',
   'session.recent.next',
   'session.recent.previous',
   'session.regenerateTitle',
@@ -270,7 +274,7 @@ export function usePaletteSources(query: string, open: boolean): PaletteSources 
     searchTerms: ['triage', 'bug', 'issue', 'report', 'broken', 'debug', 'help', 'support'],
     run: () =>
       anonymous.mutate(
-        { title: 'Triage an Ops Console problem' },
+        { title: TRIAGE_TITLE },
         {
           onSuccess: (session) => {
             setStored(sessionDraftKey(session.id), z.string(), '', TRIAGE_PROMPT);
@@ -747,7 +751,7 @@ type SessionMenuContext = {
 };
 
 /**
- * The open Session's menu (t3code lists the thread's menu): pin, settle or reopen, the usage limit's Resume and Cancel
+ * The open Session's menu (t3code lists the thread's menu): pin, settle or reopen, mark read or unread, the usage limit's Resume and Cancel
  * auto-resume, groups, Regenerate title, Copy branch, linked pull requests, auto-settle and archive. Rename has no row, as in t3code; Copy link and Copy Session ID are rows of their own.
  */
 function sessionActions(session: Session, ctx: SessionMenuContext): PaletteEntry[] {
@@ -782,6 +786,29 @@ function sessionActions(session: Session, ctx: SessionMenuContext): PaletteEntry
           searchTerms: ['settle', 'done', 'finish', 'close'],
           shortcutCommand: 'session.settle',
           run: () => void act(session, { action: 'settle' }),
+        },
+    session.unread
+      ? {
+          kind: 'action',
+          value: 'session-action:read',
+          title: 'Mark read',
+          searchTerms: ['read', 'seen', 'unread', 'bold'],
+          shortcutCommand: 'session.toggleRead',
+          run: () => void act(session, { action: 'read' }),
+        }
+      : {
+          kind: 'action',
+          value: 'session-action:unread',
+          title: 'Mark unread',
+          description: unreadBlocker(session) ?? 'Bold in the list again until you next open it',
+          disabled: unreadBlocker(session) !== null,
+          searchTerms: ['unread', 'read', 'new', 'bold', 'later'],
+          shortcutCommand: 'session.toggleRead',
+          run: () => {
+            // The palette acts on the open Session: it stays unread until it is opened again.
+            heldUnread.add(session.id);
+            void act(session, { action: 'unread' });
+          },
         },
   ];
   if (reset !== null) {

@@ -132,6 +132,8 @@ export class ConsoleTools {
       offersNewRelicQuery(run.purpose, logSource) && this.newRelicQuery?.offers() ? this.newRelicQuery : null;
     // The operator's chat, and any run that opened with a handoff, reads its own Session's conversation.
     const reader = operatorChat || run.handedOver ? this.sessionReader : null;
+    // `list_sessions`, with `read_session`: the operator's chat finds a Session, archived ones too, and reads it.
+    const sessionList = operatorChat && reader ? this.store : null;
     // The Session group tools: the operator's chat, while groups are on (docs/specs/session-groups.md).
     const groups =
       operatorChat && this.sessionGroups.enabled() ? { groups: this.sessionGroups, store: this.store } : null;
@@ -157,6 +159,7 @@ export class ConsoleTools {
       processes,
       setup,
       reader,
+      sessionList,
       groups,
       html,
       theme,

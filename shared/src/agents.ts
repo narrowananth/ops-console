@@ -844,6 +844,13 @@ export const sessionSchema = z.object({
   reopened_at: z.string().nullable(),
   /** Out of the inbox and the search; refuses messages until unarchived. */
   archived_at: z.string().nullable(),
+  /**
+   * A turn finished since the operator last saw the Session, or the operator marked it unread. A stopped or paused run
+   * never leaves it unread, nor does one still going.
+   */
+  unread: z.boolean().default(false),
+  /** A turn finished on its own, so Mark unread has something to mark; false before the first one ends. */
+  can_mark_unread: z.boolean().default(false),
   /** False is the per-Session Never of auto-settle. */
   auto_settle: z.boolean(),
   /** The Session group it lists in; null for none (docs/specs/session-groups.md). */
@@ -1952,7 +1959,10 @@ export const accountUsageSchema = z.object({
       cost_usd: z.number(),
       tokens: z.number(),
       runs: z.number().int(),
-      by_account: z.array(z.object({ account_id: accountIdOrNull, cost_usd: z.number() })),
+      /** `tokens` is the Usage page's Tokens view; older daemons leave it out. */
+      by_account: z.array(
+        z.object({ account_id: accountIdOrNull, cost_usd: z.number(), tokens: z.number().default(0) }),
+      ),
       by_work: z.array(z.object({ work: z.string(), cost_usd: z.number() })),
     }),
   ),

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { chromeCandidates } from '@ops-console/shared';
 import { z } from 'zod';
 
 /** `browser.json` in the data folder: the browser `ops-console open` uses, which `ops-console browser` sets. */
@@ -86,4 +87,55 @@ export function installedDesktop(
   const named = env.OPS_CONSOLE_DESKTOP_APP;
   if (named !== undefined) return named.trim() !== '' && exists(named) ? named : null;
   return desktopCandidates(platform, home, env).find((candidate) => exists(candidate)) ?? null;
+}
+
+/** A program on the PATH, as `which` finds it; on Windows with each of PATHEXT's endings. */
+export function onPath(
+  name: string,
+  platform: NodeJS.Platform,
+  env: NodeJS.ProcessEnv,
+  exists: (file: string) => boolean = existsSync,
+): string | null {
+  const join = platform === 'win32' ? path.win32.join : path.posix.join;
+  const endings = platform === 'win32' ? (env.PATHEXT ?? '.EXE;.CMD;.BAT').split(';') : [''];
+  for (const folder of (env.PATH ?? env.Path ?? '').split(platform === 'win32' ? ';' : ':')) {
+    if (folder === '') continue;
+    for (const ending of endings) {
+      const file = join(folder, `${name}${ending}`);
+      if (exists(file)) return file;
+    }
+  }
+  return null;
+}
+
+/** The Chrome the Browser panel runs, found where the daemon looks: `OPS_CONSOLE_CHROME_PATH`, then the OS's places. */
+export function findChrome(
+  platform: NodeJS.Platform,
+  env: NodeJS.ProcessEnv,
+  exists: (file: string) => boolean = existsSync,
+): string | null {
+  const chosen = env.OPS_CONSOLE_CHROME_PATH;
+  if (chosen !== undefined) return exists(chosen) ? chosen : null;
+  const join = platform === 'win32' ? path.win32.join : path.posix.join;
+  const { paths, onPath: names } = chromeCandidates(platform, env, join);
+  for (const name of names) {
+    const found = onPath(name, platform, env, exists);
+    if (found !== null) return found;
+  }
+  return paths.find((candidate) => exists(candidate)) ?? null;
+}
+
+/** Each Linux package manager with the command that installs Chromium through it, the commonest first. */
+const INSTALLERS: { program: string; command: string[] }[] = [
+  { program: 'apt-get', command: ['apt-get', 'install', '-y', 'chromium'] },
+  { program: 'dnf', command: ['dnf', 'install', '-y', 'chromium'] },
+  { program: 'zypper', command: ['zypper', '--non-interactive', 'install', 'chromium'] },
+  { program: 'pacman', command: ['pacman', '-S', '--noconfirm', 'chromium'] },
+  { program: 'apk', command: ['apk', 'add', 'chromium'] },
+];
+
+/** The command that installs Chromium with the system's package manager, run under sudo; null with none known. */
+export function chromeInstallCommand(has: (program: string) => boolean): string[] | null {
+  const found = INSTALLERS.find((one) => has(one.program));
+  return found ? ['sudo', ...found.command] : null;
 }

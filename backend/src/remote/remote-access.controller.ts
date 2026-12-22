@@ -77,13 +77,14 @@ export class RemoteAccessController {
     await this.remote.openTailscale();
   }
 
-  /** Require approval for new devices, on or off, and the Pairing address. */
+  /** Require approval for new devices, on or off, the Pairing address and the Machine name. */
   @Patch('remote-access')
   @RequiresScope(LOOPBACK_ONLY)
   patch(@Body() body: unknown): { data: RemoteAccessView } {
     const input = parseInput(patchRemoteAccessSchema, body, 'body');
     // The address is checked first, so a body with a wrong address changes nothing.
     if (input.pairing_address !== undefined) this.remote.setPairingAddress(input.pairing_address);
+    if (input.machine_name !== undefined) this.remote.setMachineName(input.machine_name);
     if (input.require_approval !== undefined) this.remote.setRequireApproval(input.require_approval);
     return { data: this.remote.view(null) };
   }

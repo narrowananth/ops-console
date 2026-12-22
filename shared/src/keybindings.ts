@@ -26,6 +26,17 @@ export const MODEL_PICKER_JUMP_COMMANDS = [
   'modelPicker.jump.9',
 ] as const;
 
+/** The Usage page's three views (docs/specs/cli-and-keys.md). */
+export const USAGE_VIEW_COMMANDS = ['usage.cost', 'usage.tokens', 'usage.limits'] as const;
+
+/** The Usage page's ranges by key: Today, 7, 30 and 90 days. */
+export const USAGE_PERIOD_COMMANDS = [
+  'usage.period.day',
+  'usage.period.week',
+  'usage.period.month',
+  'usage.period.quarter',
+] as const;
+
 /** The commands a keybinding can run. The browser registers a handler for each where it applies. */
 export const KEYBINDING_COMMANDS = [
   'workspace.focusNext',
@@ -54,6 +65,8 @@ export const KEYBINDING_COMMANDS = [
   'browser.focusUrl',
   'usage.open',
   'issues.open',
+  ...USAGE_VIEW_COMMANDS,
+  ...USAGE_PERIOD_COMMANDS,
   'theme.select',
   'appearance.cycle',
   'themeEditor.toggle',
@@ -62,6 +75,9 @@ export const KEYBINDING_COMMANDS = [
   'composer.sendAlternate',
   'composer.sendAndNewSession',
   'composer.sendAndNextSession',
+  'composer.sendBackground',
+  'composer.workspace',
+  'composer.previousWorktree',
   'composer.effort',
   'composer.increaseEffort',
   'composer.decreaseEffort',
@@ -74,6 +90,7 @@ export const KEYBINDING_COMMANDS = [
   ...MODEL_PICKER_JUMP_COMMANDS,
   'session.new',
   'session.newWithoutRepo',
+  'session.newInRepo',
   'session.find',
   'session.stop',
   'session.steerQueuedMessage',
@@ -91,6 +108,7 @@ export const KEYBINDING_COMMANDS = [
   'session.undo',
   'session.restartAgent',
   'session.regenerateTitle',
+  'session.toggleRead',
   ...SESSION_JUMP_COMMANDS,
   'pullRequest.copyNumber',
   'editor.openFavorite',
@@ -147,6 +165,13 @@ export const KEYBINDING_COMMAND_LABELS: Record<FixedKeybindingCommand, string> =
   'browser.focusUrl': 'Focus the address bar',
   'usage.open': 'Open Usage',
   'issues.open': 'Open Issues',
+  'usage.cost': 'Usage: show cost',
+  'usage.tokens': 'Usage: show tokens',
+  'usage.limits': 'Usage: show limits',
+  'usage.period.day': 'Usage: today',
+  'usage.period.week': 'Usage: last 7 days',
+  'usage.period.month': 'Usage: last 30 days',
+  'usage.period.quarter': 'Usage: last 90 days',
   'theme.select': 'Change theme',
   'appearance.cycle': 'Cycle System, Light and Dark',
   'themeEditor.toggle': 'Toggle theme editor',
@@ -155,6 +180,9 @@ export const KEYBINDING_COMMAND_LABELS: Record<FixedKeybindingCommand, string> =
   'composer.sendAlternate': 'Send the other way: Steer or Queue',
   'composer.sendAndNewSession': 'Send and start a new Session',
   'composer.sendAndNextSession': 'Send and go to the next Session',
+  'composer.sendBackground': 'Start in background: send and open New Session in the same Repo',
+  'composer.workspace': 'Pick the workspace: Session worktree or Repo folder',
+  'composer.previousWorktree': 'New Session: use the previous branch',
   'composer.effort': 'Pick effort',
   'composer.increaseEffort': 'Raise effort',
   'composer.decreaseEffort': 'Lower effort',
@@ -167,6 +195,7 @@ export const KEYBINDING_COMMAND_LABELS: Record<FixedKeybindingCommand, string> =
   ...jumpLabels(MODEL_PICKER_JUMP_COMMANDS, 'Model picker: model'),
   'session.new': 'New Session',
   'session.newWithoutRepo': 'New Session with no Repo',
+  'session.newInRepo': "New Session in this Session's Repo",
   'session.find': 'Find in the Session',
   'session.stop': 'Stop the agent',
   'session.steerQueuedMessage': 'Send the first queued message now',
@@ -184,6 +213,7 @@ export const KEYBINDING_COMMAND_LABELS: Record<FixedKeybindingCommand, string> =
   'session.undo': 'Undo the last Session action',
   'session.restartAgent': 'Restart agent session',
   'session.regenerateTitle': 'Regenerate the Session title',
+  'session.toggleRead': 'Mark the Session read or unread',
   ...jumpLabels(SESSION_JUMP_COMMANDS, 'Go to Session'),
   'pullRequest.copyNumber': 'Copy the pull request number',
   'editor.openFavorite': 'Open the Session in your editor',
@@ -214,6 +244,7 @@ export const KEYBINDING_WHEN_VARIABLES = [
   'composerFocus',
   'turnRunning',
   'composerEmpty',
+  'sessionUnstarted',
   'editableFocus',
   'isMac',
   'isWeb',
@@ -318,11 +349,14 @@ export const DEFAULT_KEYBINDINGS: readonly KeybindingRule[] = [
   { key: 'mod+shift+enter', command: 'session.steerQueuedMessage', when: '!terminalFocus' },
   { key: 'alt+arrowup', command: 'session.editQueuedMessage', when: 'composerFocus' },
   { key: 'mod+enter', command: 'composer.sendAlternate', when: 'composerFocus && turnRunning' },
-  { key: 'mod+alt+enter', command: 'composer.sendAndNewSession', when: 'composerFocus' },
+  // A Session with no turn yet starts in the background: the next New Session opens in the same Repo.
+  { key: 'mod+enter', command: 'composer.sendBackground', when: 'composerFocus && sessionUnstarted' },
+  { key: 'mod+alt+enter', command: 'composer.sendBackground', when: 'composerFocus && sessionUnstarted' },
+  { key: 'mod+alt+enter', command: 'composer.sendAndNewSession', when: 'composerFocus && !sessionUnstarted' },
   {
     key: 'mod+enter',
     command: 'composer.sendAndNextSession',
-    when: 'composerFocus && !turnRunning',
+    when: 'composerFocus && !turnRunning && !sessionUnstarted',
   },
   {
     key: 'ctrl+enter',
@@ -335,6 +369,9 @@ export const DEFAULT_KEYBINDINGS: readonly KeybindingRule[] = [
   // On the Settings page, mod+F and / find a setting (t3code's settings search).
   { key: 'mod+f', command: 'settings.search', when: 'settingsPageOpen && !terminalFocus' },
   { key: '/', command: 'settings.search', when: 'settingsPageOpen && !editableFocus' },
+  { key: 'mod+shift+n', command: 'session.newInRepo', when: '!terminalFocus' },
+  { key: 'mod+shift+x', command: 'composer.workspace', when: '!terminalFocus' },
+  { key: 'mod+shift+l', command: 'composer.previousWorktree', when: '!terminalFocus' },
   { key: 'mod+f', command: 'session.find', when: '!terminalFocus && !previewFocus' },
   { key: 'mod+shift+m', command: 'modelPicker.toggle', when: '!terminalFocus' },
   { key: 'mod+shift+e', command: 'composer.effort', when: '!terminalFocus' },
@@ -366,6 +403,17 @@ export const DEFAULT_KEYBINDINGS: readonly KeybindingRule[] = [
   { key: 'mod+shift+p', command: 'session.pin', when: '!terminalFocus' },
   // Only while the undo toast shows; a text field keeps its own undo.
   { key: 'mod+z', command: 'session.undo', when: '!terminalFocus && !editableFocus' },
+  // Only on the Usage page, and never while typing: C, T and L pick the view.
+  { key: 'c', command: 'usage.cost', when: 'usagePageOpen && !editableFocus' },
+  { key: 't', command: 'usage.tokens', when: 'usagePageOpen && !editableFocus' },
+  { key: 'l', command: 'usage.limits', when: 'usagePageOpen && !editableFocus' },
+  { key: 'mod+shift+1', command: 'usage.period.day', when: 'usagePageOpen' },
+  { key: 'mod+shift+2', command: 'usage.period.week', when: 'usagePageOpen' },
+  // macOS keeps Cmd+Shift+3 and 4 for screenshots.
+  { key: 'mod+shift+3', command: 'usage.period.month', when: 'usagePageOpen && !isMac' },
+  { key: 'mod+shift+4', command: 'usage.period.quarter', when: 'usagePageOpen && !isMac' },
+  { key: 'mod+alt+3', command: 'usage.period.month', when: 'usagePageOpen && isMac' },
+  { key: 'mod+alt+4', command: 'usage.period.quarter', when: 'usagePageOpen && isMac' },
   // A browser keeps mod+1 to mod+9 for its tabs: remove `isDesktop` to jump on the web too.
   ...SESSION_JUMP_COMMANDS.map((command, index) => ({
     key: `mod+${index + 1}`,

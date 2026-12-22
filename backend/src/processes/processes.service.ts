@@ -782,7 +782,9 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
         cwd: row.folder,
         env: {
           ...(ready ? { ...ready, SHELL: shell, TERM: 'xterm-256color', COLORTERM: 'truecolor' } : baseEnv(shell)),
-          ...(this.browserScript === null ? {} : { BROWSER: this.browserScript, [PROCESS_ID_VAR]: row.id }),
+          // Every OS: `ops-console browser open` finds its Session's Browser panel by it. `$BROWSER` is Linux's alone.
+          [PROCESS_ID_VAR]: row.id,
+          ...(this.browserScript === null ? {} : { BROWSER: this.browserScript }),
           ...extra,
         },
       },

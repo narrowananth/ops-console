@@ -21,7 +21,14 @@ import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 import { RunRegistry } from './runs';
 import { AgentRuntime } from './runtime';
-import { refuseArchived, type SessionRow, SessionsService, toSession } from './sessions.service';
+import {
+  hasReadableTurn,
+  refuseArchived,
+  type SessionRow,
+  SessionsService,
+  toSession,
+  unreadOf,
+} from './sessions.service';
 
 export const SESSION_LIFECYCLE_KEY = 'session_lifecycle';
 
@@ -158,6 +165,21 @@ export class SessionLifecycle {
       if (chat.archivedAt === row.archivedAt) this.sessions.write(chat.id, { archivedAt: null });
     }
     return this.sessions.write(id, { archivedAt: null });
+  }
+
+  /** The operator saw the Session: its finished turns read as read. An archived Session reads too. */
+  markRead(id: string): SessionRow {
+    const row = this.sessions.get(id);
+    if (!unreadOf(row)) return row;
+    return this.sessions.write(id, { readAt: new Date().toISOString() });
+  }
+
+  /** Unread again, until the operator next opens it. Refused while no finished turn can read as unread. */
+  markUnread(id: string): SessionRow {
+    const row = this.sessions.get(id);
+    if (!hasReadableTurn(row)) throw invalid('the Session has no finished turn to mark unread');
+    if (unreadOf(row)) return row;
+    return this.sessions.write(id, { readAt: null });
   }
 
   /**

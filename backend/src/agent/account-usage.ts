@@ -80,7 +80,7 @@ export function accountUsageOf(input: {
         cost_usd: 0,
         tokens: 0,
         runs: 0,
-        byAccount: new Map<string | null, number>(),
+        byAccount: new Map<string | null, { cost: number; tokens: number }>(),
         byWork: new Map<string, number>(),
       },
     ]),
@@ -109,7 +109,8 @@ export function accountUsageOf(input: {
     if (day) {
       day.cost_usd += row.costUsd;
       day.tokens += row.tokens;
-      day.byAccount.set(account, (day.byAccount.get(account) ?? 0) + row.costUsd);
+      const spent = day.byAccount.get(account) ?? { cost: 0, tokens: 0 };
+      day.byAccount.set(account, { cost: spent.cost + row.costUsd, tokens: spent.tokens + row.tokens });
       day.byWork.set(work, (day.byWork.get(work) ?? 0) + row.costUsd);
     }
     const bucket = bucketOf(account);
@@ -173,7 +174,11 @@ export function accountUsageOf(input: {
       cost_usd: day.cost_usd,
       tokens: day.tokens,
       runs: day.runs,
-      by_account: [...day.byAccount].map(([account_id, cost]) => ({ account_id, cost_usd: cost })),
+      by_account: [...day.byAccount].map(([account_id, spent]) => ({
+        account_id,
+        cost_usd: spent.cost,
+        tokens: spent.tokens,
+      })),
       by_work: [...day.byWork].map(([work, cost]) => ({ work, cost_usd: cost })),
     })),
     accounts: accountRows,
