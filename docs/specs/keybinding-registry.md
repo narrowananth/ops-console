@@ -143,7 +143,7 @@ mouse: moving between Sessions, opening the model picker, sending the queue's ol
 - **Commands other changes build**: `commandPalette.toggle` (`command-palette`), `filePicker.toggle` and
   `projectSearch.toggle` (`command-palette`), `theme.select` and `themeEditor.toggle` (`themes-and-appearance`),
   `composer.dictation` (`voice-input-and-read-aloud`), `usage.cost`, `.tokens`, `.limits` and `usage.period.*`
-  (`usage-page-v2`), `composer.host` and `composer.cycleHost` (`linked-machines`, `ssh-remote-hosts`),
+  (`usage-page-v2`), `composer.host` and `composer.cycleHost` (`environments`),
   `terminal.splitVertical` (`terminal-splits-and-scrollback`), `browser.zoomIn`, `.zoomOut`, `.resetZoom`
   (`browser-profiles-and-picker`), `chat.citeSelection`
   (`context-chips`). Each adds its command and rule to the registry with its feature.
