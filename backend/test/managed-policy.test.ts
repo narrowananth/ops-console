@@ -1,10 +1,12 @@
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ManagedPolicyError, Model } from '@ops-console/shared';
+import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ManagedPolicy } from '../src/policy/managed-policy';
 import { type AgentDaemon, api, startAgentDaemon } from './agent-fixtures';
-import { startTestDaemon, tempDir } from './helpers';
+import { FakeTailscale } from './fakes/tailscale';
+import { freePort, startTestDaemon, type TestDaemon, tempDir } from './helpers';
 
 const running: AgentDaemon[] = [];
 async function start(policy: object) {
@@ -75,7 +77,9 @@ describe('Managed policy limits', () => {
     expect(changed.status).toBe(409);
     expect(changed.body.error.code).toBe('setting_locked');
     // The rest of the setting stays the operator's.
-    const effort = await api(daemon).patch('/settings', { session_defaults: { ...read.session_defaults, effort: 'low' } });
+    const effort = await api(daemon).patch('/settings', {
+      session_defaults: { ...read.session_defaults, effort: 'low' },
+    });
     expect(effort.status).toBe(200);
   });
 
@@ -101,5 +105,81 @@ describe('Managed policy limits', () => {
     const sent = await api(daemon).post(`/sessions/${id}/messages`, { text: 'go' });
     expect(sent.body.error.code).toBe('policy_denied');
     expect(daemon.sdk.calls).toHaveLength(0);
+  });
+});
+
+describe('Managed policy on Remote access', () => {
+  const daemons: TestDaemon[] = [];
+  afterEach(async () => {
+    for (const daemon of daemons.splice(0)) await daemon.stop();
+  });
+  async function startRemote(document: object, options: { dataDir?: string; tailscale?: FakeTailscale } = {}) {
+    const daemon = await startTestDaemon({ policy: document, ...options });
+    daemons.push(daemon);
+    return daemon;
+  }
+  const local = (daemon: TestDaemon) => ({ Authorization: `Bearer ${daemon.token}` });
+
+  it('refuses a Remote access mode the policy leaves out, and keeps it off', async () => {
+    const daemon = await startRemote(policy({ limits: { remoteAccess: { modes: ['tailscale'] } } }));
+    const put = await request(daemon.url)
+      .put('/api/remote-access')
+      .set(local(daemon))
+      .send({ mode: 'lan', port: await freePort() });
+    expect(put.status).toBe(403);
+    expect(put.body.error).toEqual({
+      code: 'policy_denied',
+      message: "Example Corp's policy does not allow Remote access on this network.",
+    });
+    const view = await request(daemon.url).get('/api/remote-access').set(local(daemon));
+    expect(view.body.data.mode).toBe('off');
+  });
+
+  it('closes a mode left on before the policy, and takes down the Tailscale route this console added', async () => {
+    const dataDir = await tempDir();
+    const tailscale = new FakeTailscale();
+    const before = await startTestDaemon({ dataDir, tailscale });
+    const port = await freePort();
+    await request(before.url).put('/api/remote-access').set(local(before)).send({ mode: 'tailscale', port });
+    expect(tailscale.served).toBe(port);
+    await before.stop();
+
+    const daemon = await startRemote(policy({ limits: { remoteAccess: { modes: [] } } }), { dataDir, tailscale });
+    expect(tailscale.served).toBeNull();
+    const view = await request(daemon.url).get('/api/remote-access').set(local(daemon));
+    expect(view.body.data).toMatchObject({ mode: 'off', error: expect.stringContaining('Example Corp') });
+  });
+
+  it('holds every new device to approval and refuses turning approval off', async () => {
+    const daemon = await startRemote(policy({ limits: { remoteAccess: { requireApproval: true } } }));
+    const view = await request(daemon.url).get('/api/remote-access').set(local(daemon));
+    expect(view.body.data.require_approval).toBe(true);
+    const off = await request(daemon.url)
+      .patch('/api/remote-access')
+      .set(local(daemon))
+      .send({ require_approval: false });
+    expect(off.status).toBe(409);
+    expect(off.body.error.code).toBe('setting_locked');
+  });
+
+  it('refuses a Pairing code with a Scope beyond the policy; Read is always allowed', async () => {
+    const daemon = await startRemote(policy({ limits: { remoteAccess: { scopes: ['sessions'] } } }));
+    await request(daemon.url)
+      .put('/api/remote-access')
+      .set(local(daemon))
+      .send({ mode: 'lan', port: await freePort() });
+    const wide = await request(daemon.url)
+      .post('/api/pairing-codes')
+      .set(local(daemon))
+      .send({ scopes: ['sessions', 'terminal'] });
+    expect(wide.status).toBe(403);
+    expect(wide.body.error.message).toBe(
+      "Example Corp's policy does not allow pairing a device with the terminal Scope.",
+    );
+    const narrow = await request(daemon.url)
+      .post('/api/pairing-codes')
+      .set(local(daemon))
+      .send({ scopes: ['read', 'sessions'] });
+    expect(narrow.status).toBe(201);
   });
 });
