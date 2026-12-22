@@ -210,19 +210,17 @@ export function AboutDesktopElsewhere() {
     >
       <div className="divide-y divide-line rounded-lg border border-line bg-card">
         <Row title={`Version ${state.version} (${state.channel})`} text={updateText(state)}>
-          {state.status === 'downloaded'
-            ? button(DesktopAppAction.Install, 'Restart to update', true)
-            : state.status === 'available'
-              ? button(DesktopAppAction.Download, 'Download')
-              : state.status === 'disabled'
-                ? null
-                : state.status === 'checking' || state.status === 'downloading'
-                  ? (
-                      <Button className="px-3 py-1.25 text-xs" disabled>
-                        {state.status === 'checking' ? 'Checking…' : 'Downloading…'}
-                      </Button>
-                    )
-                  : button(DesktopAppAction.Check, 'Check for Updates')}
+          {state.status === 'downloaded' ? (
+            button(DesktopAppAction.Install, 'Restart to update', true)
+          ) : state.status === 'available' ? (
+            button(DesktopAppAction.Download, 'Download')
+          ) : state.status === 'disabled' ? null : state.status === 'checking' || state.status === 'downloading' ? (
+            <Button className="px-3 py-1.25 text-xs" disabled>
+              {state.status === 'checking' ? 'Checking…' : 'Downloading…'}
+            </Button>
+          ) : (
+            button(DesktopAppAction.Check, 'Check for Updates')
+          )}
         </Row>
         {ask.error && (
           <p role="alert" className="px-4 py-2 text-xs text-warn">

@@ -1,9 +1,16 @@
-import { DEFAULT_QUIT_SHORTCUT_MODE, QuitShortcutMode, quitShortcutModeSchema } from '@ops-console/shared';
+import {
+  DEFAULT_QUIT_SHORTCUT_MODE,
+  QuitShortcutMode,
+  quitShortcutModeSchema,
+  type SnapShotSettings,
+} from '@ops-console/shared';
 import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 import { MachineSection } from '../agents/machine-section';
 import { Section } from '../app/page';
 import { Segmented } from '../components/ui/segmented';
+import { Toggle } from '../components/ui/toggle';
+import { desktopBridge } from '../lib/desktop';
 import { LanguageSection } from './language-section';
 import { BackgroundSection } from './maintenance-section';
 
@@ -11,6 +18,7 @@ import { BackgroundSection } from './maintenance-section';
 export const GENERAL_SECTION_LABELS: Record<string, string> = {
   '#language': 'Language and time',
   '#confirmations': 'Confirmations',
+  '#snapshot': 'SnapShot',
   '#background': 'Background work',
   '#on-this-machine': 'On this machine',
 };
@@ -24,6 +32,7 @@ export function GeneralPane() {
     <div>
       <LanguageSection />
       <ConfirmationsSection />
+      <SnapShotSection />
       <BackgroundSection />
       <MachineSection />
     </div>
@@ -82,6 +91,39 @@ function ConfirmationsSection() {
           text={`What ${quitKeys} does. Hold quits once the keys are held for 1.2 seconds, Double press on a second press within half a second, Direct at once. Quit in the app's menu always quits at once.${error ? ` ${error}` : ''}`}
         >
           <Segmented label="Quit shortcut" hideLabel value={mode} onChange={choose} options={QUIT_SHORTCUTS} />
+        </NotifyRow>
+      </Section>
+    </div>
+  );
+}
+
+/**
+ * The SnapShot shortcut the Desktop app registers: a switch, the keys, and a line when another app owns them. Only the
+ * Desktop app shows it.
+ */
+function SnapShotSection() {
+  const [snapshot] = useState(() => desktopBridge()?.snapshot ?? null);
+  const [state, setState] = useState<SnapShotSettings | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    snapshot?.state().then(setState, () => setState(null));
+  }, [snapshot]);
+  if (!snapshot || state === null) return null;
+  const toggle = (enabled: boolean) => {
+    setError(null);
+    snapshot.setEnabled(enabled).then(setState, () => setError('The desktop app could not save the choice.'));
+  };
+  const taken = state.enabled && !state.registered;
+  return (
+    <div id="snapshot" className="mb-8 scroll-mt-6">
+      <Section title="SnapShot" sub="Capture another app's window or a region into the open Session's Draft.">
+        <NotifyRow
+          title="SnapShot shortcut"
+          text={`${state.shortcut} opens the system's screenshot tool from any app. The capture, with the window's text where the system gives it, goes into the open Session's Draft.${
+            taken ? ` Another app owns ${state.shortcut}, so it does nothing here.` : ''
+          }${error ? ` ${error}` : ''}`}
+        >
+          <Toggle label="SnapShot shortcut" checked={state.enabled} onChange={toggle} />
         </NotifyRow>
       </Section>
     </div>
