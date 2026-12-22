@@ -120,6 +120,9 @@ export interface RepoJoiner {
   join(sessionId: string, input: JoinRepoInput): Promise<{ repo: string; branch: string | null }>;
 }
 
+/** Most files one spawned Session gets. */
+export const SPAWN_FILES_MAX = 20;
+
 export const spawnSessionsInputSchema = z.object({
   /** One entry per Repo: the Repo's name, path or Git URL, and the task its Session starts with. */
   sessions: z
@@ -129,6 +132,11 @@ export const spawnSessionsInputSchema = z.object({
         task: z.string().trim().min(1),
         /** A model the operator named with `@model:<id>`; this Session's model when left out. */
         model: modelIdSchema.optional(),
+        /**
+         * Absolute paths of files the new Session gets attached to its first message: files attached to this Session or
+         * written to its output folder.
+         */
+        files: z.array(z.string().trim().min(1)).max(SPAWN_FILES_MAX).optional(),
       }),
     )
     .min(1),
@@ -311,7 +319,7 @@ export function consoleToolsServer(
         ? [
             tool(
               'spawn_sessions',
-              "Starts a Session in each of several imported Repos at once, so the Repos' tasks run in parallel. Give one entry per Repo: the Repo's name, path or Git URL, and the task for its Session, written so the agent there needs nothing else (it does not see this conversation). Each Session works on its own branch and opens its own pull request. Not for the Repo this Session works in: do that work here.",
+              "Starts a Session in each of several imported Repos at once, so the Repos' tasks run in parallel. Give one entry per Repo: the Repo's name, path or Git URL, and the task for its Session, written so the agent there needs nothing else (it does not see this conversation). Each Session works on its own branch and opens its own pull request. To hand a Session files (a screenshot, a log, a spec), list their absolute paths in files: a file attached to this Session, or one you wrote to this Session's output folder (copy a file there first). Not for the Repo this Session works in: do that work here.",
               spawnSessionsInputSchema.shape,
               (args) => runSpawnSessions(spawner, sessionId, args, spawnCallId()),
             ),

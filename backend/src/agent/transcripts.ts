@@ -322,6 +322,27 @@ export class Transcripts {
     return null;
   }
 
+  /**
+   * Replaces every `from` in the transcript with `to`, as written in its JSON lines, so a fork's messages name the fork's
+   * own copies of files. Nothing happens when the transcript is not there.
+   */
+  async replaceText(
+    sdkSessionId: string,
+    workingDir: string,
+    configDir: string,
+    from: string,
+    to: string,
+  ): Promise<void> {
+    const projectKey = await this.find(sdkSessionId, configDir, workingDir);
+    if (projectKey === null) return;
+    const file = path.join(configDir, 'projects', projectKey, `${sdkSessionId}.jsonl`);
+    // A Windows path is written with its backslashes doubled inside JSON strings.
+    const inJson = (text: string) => JSON.stringify(text).slice(1, -1);
+    const text = await readFile(file, 'utf8');
+    const replaced = text.split(inJson(from)).join(inJson(to));
+    if (replaced !== text) await writeFile(file, replaced);
+  }
+
   /** Writes the whole transcript again under a new SDK session id next to the source; null when it is not there. */
   async duplicate(sdkSessionId: string, workingDir: string, configDir: string): Promise<string | null> {
     const projectKey = await this.find(sdkSessionId, configDir, workingDir);

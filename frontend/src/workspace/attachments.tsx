@@ -1,4 +1,11 @@
-import { type Attachment, attachmentSchema, fileToken, PASTED_TEXT_NAME, tokenName } from '@ops-console/shared';
+import {
+  ATTACHMENT_MAX_BYTES,
+  type Attachment,
+  attachmentSchema,
+  fileToken,
+  PASTED_TEXT_NAME,
+  tokenName,
+} from '@ops-console/shared';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { z } from 'zod';
 import { attachmentAddress, PaperClip } from '../components/ui/attachment-viewer';
@@ -93,9 +100,15 @@ function upload(sessionId: string, list: string, name: string, file: File, previ
     ...now.filter((item) => item.name !== name),
     { name, file, preview, snippet: null, saved: null, error: null, ticket },
   ]);
-  // The daemon refuses an empty file too; saying so here spares the trip.
+  // The daemon refuses an empty or too large file too; saying so here spares the trip.
   if (file.size === 0) {
     update(list, name, ticket, { error: `${name} is empty: nothing to attach` });
+    return ticket;
+  }
+  if (file.size > ATTACHMENT_MAX_BYTES) {
+    update(list, name, ticket, {
+      error: `${name} is larger than ${Math.round(ATTACHMENT_MAX_BYTES / 1024 / 1024)} MB: attach a smaller file`,
+    });
     return ticket;
   }
   apiUpload(`/sessions/${sessionId}/attachments?name=${encodeURIComponent(name)}`, file, savedBody).then(

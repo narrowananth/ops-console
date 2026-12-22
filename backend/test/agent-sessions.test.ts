@@ -1,9 +1,11 @@
 import { mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { AccessMode, Effort, SessionKind, splitAttachments, withAttachments } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
+import { Attachments, saveAttachment } from '../src/agent/attachments';
 import { AgentRuntime } from '../src/agent/runtime';
 import { SessionKinds } from '../src/agent/session-kinds';
 import { SessionsService } from '../src/agent/sessions.service';
@@ -11,8 +13,11 @@ import { runAgents, sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { type AgentDaemon, api, converse, gate, listen, startAgentDaemon, until, WORKING_DIR } from './agent-fixtures';
 import type { Step } from './fakes/agent-sdk';
+import { tempDir } from './helpers';
 
 const running: AgentDaemon[] = [];
+/** The eight bytes every PNG starts with. */
+const PNG_HEAD = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 /** Auto-switch and Smart usage off: a run the restart cut off stays interrupted. */
 async function switchingOff(daemon: AgentDaemon) {
@@ -484,7 +489,7 @@ describe('attachments', () => {
       .post(`/api/sessions/${id}/attachments?name=shot.png`)
       .set(daemon.auth)
       .set('Content-Type', 'application/octet-stream')
-      .send(Buffer.from('png bytes'));
+      .send(Buffer.concat([PNG_HEAD, Buffer.from('png bytes')]));
     const file = path.basename(saved.body.data.path);
     const read = await request(daemon.url)
       .get(`/api/sessions/${id}/attachments/${file}`)
@@ -498,7 +503,7 @@ describe('attachments', () => {
     expect(read.status).toBe(200);
     expect(read.headers['content-type']).toBe('image/png');
     expect(read.headers['content-security-policy']).toMatch(/^sandbox/);
-    expect(read.body.toString()).toBe('png bytes');
+    expect(read.body.subarray(PNG_HEAD.length).toString()).toBe('png bytes');
     // A copy the browser holds is reused; a video seeks by byte range without loading whole.
     const again = await request(daemon.url)
       .get(`/api/sessions/${id}/attachments/${file}`)
@@ -508,7 +513,7 @@ describe('attachments', () => {
     const part = await request(daemon.url)
       .get(`/api/sessions/${id}/attachments/${file}`)
       .set(daemon.auth)
-      .set('Range', 'bytes=4-')
+      .set('Range', `bytes=${PNG_HEAD.length + 4}-`)
       .buffer(true)
       .parse((res, done) => {
         const chunks: Buffer[] = [];
@@ -516,13 +521,83 @@ describe('attachments', () => {
         res.on('end', () => done(null, Buffer.concat(chunks)));
       });
     expect(part.status).toBe(206);
-    expect(part.headers['content-range']).toBe('bytes 4-8/9');
+    expect(part.headers['content-range']).toBe(
+      `bytes ${PNG_HEAD.length + 4}-${PNG_HEAD.length + 8}/${PNG_HEAD.length + 9}`,
+    );
     expect(part.body.toString()).toBe('bytes');
     const outside = await request(daemon.url)
       .get(`/api/sessions/${id}/attachments/${encodeURIComponent('../../daemon.json')}`)
       .set(daemon.auth);
     expect(outside.status).toBe(404);
     expect((await request(daemon.url).get(`/api/sessions/${id}/attachments/${file}`)).status).toBe(401);
+  });
+});
+
+describe('attachment store', () => {
+  const upload = (daemon: AgentDaemon, id: string, name: string, body: Buffer) =>
+    request(daemon.url)
+      .post(`/api/sessions/${id}/attachments?name=${encodeURIComponent(name)}`)
+      .set(daemon.auth)
+      .set('Content-Type', 'application/octet-stream')
+      .send(body);
+  const typeServed = async (daemon: AgentDaemon, id: string, file: string) =>
+    (
+      await request(daemon.url)
+        .get(`/api/sessions/${id}/attachments/${path.basename(file)}`)
+        .set(daemon.auth)
+    ).headers['content-type'];
+
+  it('keeps the same file attached twice once, under the hash of its bytes', async () => {
+    const daemon = await start();
+    const id = daemon.createSession();
+    const first = await upload(daemon, id, 'shot.png', Buffer.from('same bytes'));
+    const again = await upload(daemon, id, 'shot again.png', Buffer.from('same bytes'));
+    expect(again.body.data.path).toBe(first.body.data.path);
+    expect(again.body.data.name).toBe('shot again.png');
+    expect(path.basename(first.body.data.path)).toMatch(/^[0-9a-f]{64}\.png$/);
+    expect(await readdir(path.join(daemon.dataDir, 'attachments', id))).toHaveLength(1);
+  });
+
+  it('types an image by its bytes: a JPEG named .png is served as one, a page named .png as bytes', async () => {
+    const daemon = await start();
+    const id = daemon.createSession();
+    const jpeg = await upload(daemon, id, 'photo.png', Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]));
+    expect(jpeg.body.data.type).toBe('image/jpeg');
+    expect(await typeServed(daemon, id, jpeg.body.data.path)).toBe('image/jpeg');
+    const page = await upload(daemon, id, 'trap.png', Buffer.from('<script>alert(1)</script>'));
+    expect(await typeServed(daemon, id, page.body.data.path)).toBe('application/octet-stream');
+    // A screenshot pasted with no extension is still told to the agent as an image.
+    const bare = await upload(daemon, id, 'pasted', Buffer.concat([PNG_HEAD, Buffer.from('x')]));
+    expect(bare.body.data.type).toBe('image/png');
+  });
+
+  it('refuses a file over the limit, or one that would leave too little free disk, and leaves nothing behind', async () => {
+    const folder = await tempDir('ops-console-attach-');
+    const body = () => Readable.from([Buffer.from('0123456789')]);
+    await expect(saveAttachment(folder, 'big.log', body(), null, { maxBytes: 4, headroom: 0 })).rejects.toMatchObject({
+      status: 413,
+    });
+    await expect(saveAttachment(folder, 'big.log', body(), 10, { maxBytes: 4, headroom: 0 })).rejects.toMatchObject({
+      status: 413,
+    });
+    await expect(
+      saveAttachment(folder, 'any.log', body(), 10, { maxBytes: 100, headroom: Number.MAX_SAFE_INTEGER }),
+    ).rejects.toMatchObject({ status: 507 });
+    expect(await readdir(folder)).toEqual([]);
+    const kept = await saveAttachment(folder, 'ok.log', body(), 10, { maxBytes: 100, headroom: 0 });
+    expect(kept).toMatchObject({ name: 'ok.log', size: 10, type: 'text/plain' });
+  });
+
+  it('clears uploads a stopped daemon left half-written', async () => {
+    const daemon = await start();
+    const id = daemon.createSession();
+    const folder = path.join(daemon.dataDir, 'attachments', id);
+    await mkdir(folder, { recursive: true });
+    const left = path.join(folder, `.${crypto.randomUUID()}.part`);
+    await writeFile(left, 'half');
+    const kept = await upload(daemon, id, 'whole.txt', Buffer.from('whole'));
+    await daemon.app.get(Attachments).sweepPending(Date.now() + 1000);
+    expect(await readdir(folder)).toEqual([path.basename(kept.body.data.path)]);
   });
 });
 
@@ -1661,6 +1736,31 @@ describe('forking from a response', () => {
       { role: 'agent', text: 'Done.' },
     ]);
     expect((await said(daemon, id)).map(({ text }) => text)).toEqual(['first', 'Done.', 'second', 'Second answer.']);
+  });
+
+  it('gives the fork its own copy of the files attached so far, which outlives the source', async () => {
+    const daemon = await start();
+    makesSessions(daemon);
+    const id = daemon.createSession();
+    const saved = await request(daemon.url)
+      .post(`/api/sessions/${id}/attachments?name=notes.txt`)
+      .set(daemon.auth)
+      .set('Content-Type', 'application/octet-stream')
+      .send(Buffer.from('steps to break it'));
+    await converse(daemon, id, withAttachments('see the notes', [saved.body.data]));
+    const [, answer] = await said(daemon, id);
+
+    const copy = (await api(daemon).post(`/sessions/${id}/messages/${answer?.id}/fork`)).body.data;
+    const own = path.join(daemon.dataDir, 'attachments', copy.id, path.basename(saved.body.data.path));
+    expect(await readFile(own, 'utf8')).toBe('steps to break it');
+    const [question] = await said(daemon, copy.id);
+    expect(splitAttachments(question?.text ?? '').attachments.map((file) => file.path)).toEqual([own]);
+
+    await daemon.app.get(Attachments).remove(id);
+    const read = await request(daemon.url)
+      .get(`/api/sessions/${copy.id}/attachments/${path.basename(own)}`)
+      .set(daemon.auth);
+    expect(read.status).toBe(200);
   });
 
   it('refuses a message that is not an agent response, and a Session with no conversation', async () => {

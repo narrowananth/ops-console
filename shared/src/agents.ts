@@ -1163,6 +1163,9 @@ export const attachmentSchema = z.object({
 });
 export type Attachment = z.infer<typeof attachmentSchema>;
 
+/** Most bytes one attached file may have: the daemon refuses a larger one, and the composer says so before uploading. */
+export const ATTACHMENT_MAX_BYTES = 200 * 1024 * 1024;
+
 /** A file the agent wrote in its Session's output folder for the operator. `modified_at` is an ISO time. */
 export const outputFileSchema = z.object({ name: z.string(), size: z.number().int(), modified_at: z.string() });
 export type OutputFile = z.infer<typeof outputFileSchema>;

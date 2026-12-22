@@ -449,7 +449,10 @@ export class SessionsController {
     return { data, meta: { next_cursor: null } };
   }
 
-  /** Saves the request body as a file for the Session's next message; `name` is the operator's file name. */
+  /**
+   * Saves the request body as a file for the Session's next message; `name` is the operator's file name. A file over
+   * `ATTACHMENT_MAX_BYTES` is refused with 413, and one that would leave too little free disk with 507.
+   */
   @Post(':id/attachments')
   @HttpCode(201)
   async attach(
@@ -460,7 +463,8 @@ export class SessionsController {
     const { id } = parseInput(idParams, params, 'params');
     const { name } = parseInput(attachQuery, query, 'query');
     this.sessions.get(id);
-    return { data: await this.attachments.save(id, name, request) };
+    const length = Number(request.headers['content-length']);
+    return { data: await this.attachments.save(id, name, request, Number.isFinite(length) ? length : null) };
   }
 
   /** A file attached to one of the Session's messages, to open in the console. */
