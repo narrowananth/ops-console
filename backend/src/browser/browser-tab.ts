@@ -11,6 +11,8 @@ import {
   ErrorCode,
   FILL_VIEWPORT,
   frameHeader,
+  MAX_ZOOM,
+  MIN_ZOOM,
   type Tab,
   TabAction,
   type TabOpener,
@@ -122,17 +124,26 @@ function describeFailure(text: string, url: string): string | null {
 
 const conflict = (message: string): ApiError => new ApiError(409, ErrorCode.InvalidState, message);
 
-/** The size, scale and touch mode a viewport asks for; `fill` is the panel's own size and pixel ratio. */
-function effective(viewport: Viewport, fill: Fill) {
+/**
+ * The size, scale and touch mode a viewport asks for; `fill` is the panel's own size and pixel ratio. Zoom works as
+ * Chrome's does: the page gets fewer CSS pixels, each drawn larger, so the frame keeps its device pixels.
+ */
+export function effective(viewport: Viewport, fill: Fill, zoom = 1) {
   const preset = VIEWPORT_PRESETS.find((p) => p.id === viewport.preset);
   const base =
     preset ??
     (viewport.width && viewport.height
       ? { width: viewport.width, height: viewport.height, scale: viewport.scale }
       : null);
-  if (!base) return { width: fill.width, height: fill.height, scale: fill.dpr, mobile: false };
+  const zoomed = (width: number, height: number, scale: number, mobile: boolean) => ({
+    width: Math.max(1, Math.round(width / zoom)),
+    height: Math.max(1, Math.round(height / zoom)),
+    scale: scale * zoom,
+    mobile,
+  });
+  if (!base) return zoomed(fill.width, fill.height, fill.dpr, false);
   const [width, height] = viewport.rotated ? [base.height, base.width] : [base.width, base.height];
-  return { width, height, scale: base.scale, mobile: /^(iphone|pixel)/.test(viewport.preset ?? '') };
+  return zoomed(width, height, base.scale, /^(iphone|pixel)/.test(viewport.preset ?? ''));
 }
 
 /** A viewport is a known preset, or a width and height, or neither (Fill). */
@@ -476,6 +487,21 @@ export class BrowserTab {
     await this.applyMetrics();
   }
 
+  /** The page's zoom, 1 for 100%: the page lays out in fewer CSS pixels, each drawn larger. */
+  async setZoom(zoom: number): Promise<void> {
+    if (!(zoom >= MIN_ZOOM && zoom <= MAX_ZOOM)) throw validationFailed(`zoom is between ${MIN_ZOOM} and ${MAX_ZOOM}`);
+    this.set({ zoom });
+    await this.applyMetrics();
+  }
+
+  /** The `prefers-color-scheme` the page sees; `system` leaves Chrome's own. */
+  async setAppearance(appearance: Tab['appearance']): Promise<void> {
+    await this.cdp.send('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-color-scheme', value: appearance === 'system' ? '' : appearance }],
+    });
+    this.set({ appearance });
+  }
+
   private turn<T>(work: () => Promise<T>): Promise<T> {
     const next = this.sizing.then(work, work);
     this.sizing = next.catch(() => {});
@@ -494,7 +520,7 @@ export class BrowserTab {
   }
 
   private async applyNow(): Promise<void> {
-    const { width, height, scale, mobile } = effective(this.state.viewport, this.fill);
+    const { width, height, scale, mobile } = effective(this.state.viewport, this.fill, this.state.zoom);
     await Promise.all([
       this.cdp.send('Emulation.setDeviceMetricsOverride', {
         width,
