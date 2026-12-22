@@ -94,6 +94,7 @@ import {
   messageSchema,
   modelPreferencesSchema,
   type OpenPullRequest,
+  type OpenTerminalFileBody,
   openedPullRequestSchema,
   outputFileSchema,
   PAGE_LIMIT_MAX,
@@ -2783,6 +2784,17 @@ export function useProcessAction(sessionId: string) {
         ? apiSend('DELETE', `/processes/${id}`, undefined, z.undefined())
         : apiSend('POST', `/processes/${id}/${action}`, undefined, processResponse),
     onSettled: () => void client.invalidateQueries({ queryKey: queryKeys.processes(sessionId) }),
+  });
+}
+
+/**
+ * Opens a file a terminal printed in the operator's editor at its line: the daemon reads each reading in turn from the
+ * folder the terminal's shell is in now, and opens the first that is a file.
+ */
+export function useOpenTerminalFile() {
+  return useMutation({
+    mutationFn: ({ processId, candidates }: { processId: string; candidates: OpenTerminalFileBody['candidates'] }) =>
+      apiSend('POST', `/processes/${processId}/open-file`, { candidates }, z.undefined()),
   });
 }
 

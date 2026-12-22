@@ -10,6 +10,7 @@ import {
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { z } from 'zod';
+import { ReplyFilesProvider } from '../agents/reply-links';
 import { SubagentRow } from '../agents/subagent-row';
 import { Timeline, type TimelineHandle } from '../agents/timeline';
 import { FindActive, WorkFolder } from '../agents/timeline-context';
@@ -19,6 +20,7 @@ import { BrowserLinksProvider } from '../browser/browser-links';
 import { BROWSER_PANEL, BrowserPanel, type OpenRequest } from '../browser/browser-panel';
 import { MenuButton, MenuItem } from '../browser/menu-button';
 import { freshServers, serverAddress, sessionPort } from '../browser/servers';
+import { useTerminalsOpen } from '../browser/terminal-layout';
 import { Button, buttonClasses } from '../components/ui/button';
 import { Checkbox } from '../components/ui/checkbox';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
@@ -29,6 +31,8 @@ import { ResizeHandle, usePanelWidth } from '../components/ui/resize-handle';
 import { useCommand, useKeybindingContext, useShortcutLabel } from '../keybindings/commands';
 import { useShowsRepo } from '../lib/background-lease';
 import { copyLabel, useCopy } from '../lib/clipboard';
+import { type FileTarget, fileMenuEntries, useFileOpener } from '../lib/editors';
+import { useLiveEvent } from '../lib/live';
 import {
   useAlert,
   useBrowserTabCount,
@@ -68,10 +72,14 @@ import { ConversationMap, ScrollToEnd, useFollowLatest } from './conversation';
 import { DeleteSessionDialog } from './delete-session-dialog';
 import { PROACTIVE_FILES, PROACTIVE_LINES, proactiveDiffs } from './diff-settings';
 import { closeEdit, EditPrompt, openEdit, useEditOpen } from './edit-prompt';
+import { FileTab } from './file-tab';
+import { FilesTab } from './files-tab';
 import { FindBar } from './find-bar';
 import { alertPath, pullRequestPath, sessionPath } from './links';
 import { OpenPullRequestForm } from './open-pull-request';
+import { PanelTabs, tabLabel } from './panel-tabs';
 import { fileRestore, RewindDialog } from './rewind-dialog';
+import { type PanelKind, type PanelTab, tabKey, useRightPanel } from './right-panel';
 import { type ReplySelection, type SelectionAction, SelectionActions } from './selection-actions';
 import { type Reverted, SessionComposer } from './session-composer';
 import { DIFF_PANEL, DiffPanel, showLatestTurn } from './session-diff';
@@ -79,15 +87,7 @@ import { SessionMenu, settleBlocker, showNotice, useLifecycleAct } from './sessi
 import { type PullRequestRow, SessionPanel, SubagentWait, type Surface, workingSubagents } from './session-panel';
 import { SESSION_STATE_TIP } from './sessions-pane';
 import { SideChatPane } from './side-chat-pane';
-import {
-  draftSideChat,
-  openSideChatKey,
-  openSideChatSchema,
-  quoted,
-  SideChatOpenIn,
-  showSideChatInPanel,
-  useSideChatOpenIn,
-} from './side-chats';
+import { draftSideChat, quoted, SideChatOpenIn, useSideChatOpenIn } from './side-chats';
 import { SubagentApprovals, SyncingMessages } from './subagent-approval';
 
 // xterm is a third of the page's code, and only an open dock needs it.
@@ -99,11 +99,36 @@ const SESSION_PANEL = { key: 'workspace.session-card-width', initial: 380, narro
 /** A side chat's tab: wide enough for its conversation beside the Session's. */
 const SIDE_CHAT_PANEL = { key: 'workspace.side-chat-width', initial: 460, narrowest: 320, keep: 560 };
 
-/** What `view.reopenClosed` brings back, newest last: a right-panel surface, or a browser tab by its address. */
-type Closed = { kind: 'surface'; surface: 'browser' | 'diff' | 'session' } | { kind: 'tab'; url: string };
-/** The closed surfaces and tabs a Session keeps to reopen, as t3code keeps its closed panel tabs. */
-const MAX_CLOSED = 20;
+/** A File or Files tab: wide enough for a file's lines beside the conversation. */
+const FILE_PANEL = { key: 'workspace.file-panel-width', initial: 520, narrowest: 320, keep: 360 };
+
+/** The terminals as a panel tab. */
+const TERMINAL_PANEL = { key: 'workspace.terminal-panel-width', initial: 520, narrowest: 320, keep: 360 };
 const NO_MESSAGES: Message[] = [];
+
+/** The bar beside the right panel, named for what it resizes. */
+const RESIZE_LABEL: Record<PanelKind, string> = {
+  browser: 'Resize the browser',
+  diff: 'Resize the diff panel',
+  side: 'Resize the side chat',
+  session: 'Resize the Session panel',
+  files: 'Resize the files',
+  file: 'Resize the file',
+  terminal: 'Resize the terminals',
+};
+
+/** The width of `element`, followed as it changes; null before it is drawn. */
+function useWidth(element: HTMLElement | null): number | null {
+  const [width, setWidth] = useState<number | null>(null);
+  useEffect(() => {
+    if (!element) return;
+    const observer = new ResizeObserver(() => setWidth(element.clientWidth));
+    observer.observe(element);
+    setWidth(element.clientWidth);
+    return () => observer.disconnect();
+  }, [element]);
+  return width;
+}
 
 /** The header's buttons, drawn as its side-panel toggle is. */
 const HEADER_BUTTON = 'px-2.5 py-1 text-xs';
@@ -156,13 +181,21 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   const lastAsked = messages.data?.findLast((message) => message.role === 'user')?.id;
   const editOpen = useEditOpen(id, lastAsked);
   const session = sessions.data?.find((candidate) => candidate.id === id);
+  // Files named in the conversation, the Files tab and File tabs open through one opener: the Session's folder, and
+  // the folders of the Repos opened to it.
+  const repoFolders = Object.fromEntries(
+    (repos.data?.data ?? []).filter((one) => session?.extra_repo_ids.includes(one.id)).map((one) => [one.id, one.path]),
+  );
+  const opener = useFileOpener(id, session?.folder ?? null, repoFolders);
   // Fork from a response opens the new Session; only Sessions that work in a folder can be forked.
   const forkable = session?.kind === SessionKind.Repo || session?.kind === SessionKind.Anonymous;
   const forkFrom = useCallback(
     (messageId: string) => fork({ sessionId: id, messageId }).then((forked) => navigate(sessionPath(forked.id))),
     [fork, id, navigate],
   );
-  const [diffOpen, setDiffOpen] = useStored('workspace.session-diff-open', z.boolean(), false);
+  const panelTabs = useRightPanel(id);
+  const activeTab = panelTabs.state.tabs.find((tab) => tabKey(tab) === panelTabs.state.active) ?? null;
+  const activeKind = activeTab?.kind ?? null;
   // The row beside the header; held in state so the panel measures it once it renders.
   const [body, setBody] = useState<HTMLDivElement | null>(null);
   const panel = usePanelWidth(DIFF_PANEL, body);
@@ -171,23 +204,23 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   // review.
   const hasBrowser = session?.kind === SessionKind.Repo || session?.kind === SessionKind.Anonymous;
   const checkpoints = useCheckpoints(id, hasBrowser);
-  const [browserOpen, setBrowserOpen] = useStored('workspace.session-browser-open', z.boolean(), false);
-  const [terminalsOpen, setTerminalsOpen] = useStored('workspace.session-terminals-open', z.boolean(), false);
+  const [terminalsOpen, setTerminalsOpen] = useTerminalsOpen(id);
+  const terminalsInPanel = panelTabs.state.tabs.some((tab) => tab.kind === 'terminal');
   const startProcess = useStartProcess(id);
   // Run in terminal on a shell block (t3code `runShellCommand`): a new process in the Session's terminals, shown.
+  const reveal = useRef(() => {});
   const runShell = useCallback(
     (command: string) =>
-      startProcess.mutate({ name: 'Chat code block', command }, { onSuccess: () => setTerminalsOpen(true) }),
-    [startProcess.mutate, setTerminalsOpen],
+      startProcess.mutate({ name: 'Chat code block', command }, { onSuccess: () => reveal.current() }),
+    [startProcess.mutate],
   );
   // A Paired device sees only what its Scopes allow; the daemon refuses the rest anyway.
   const scopes = useScopes();
-  const [sessionOpen, setSessionOpen] = useStored('workspace.session-panel-open', z.boolean(), true);
   const browserPanel = usePanelWidth(BROWSER_PANEL, body);
   const sessionPanelWidth = usePanelWidth(SESSION_PANEL, body);
   const sidePanelWidth = usePanelWidth(SIDE_CHAT_PANEL, body);
-  // The side chat the right panel shows beside this Session (docs/specs/side-chats.md).
-  const [sideChatId, setSideChatId] = useStored(openSideChatKey(id), openSideChatSchema, null);
+  const filePanelWidth = usePanelWidth(FILE_PANEL, body);
+  const terminalPanelWidth = usePanelWidth(TERMINAL_PANEL, body);
   const [sideChatOpenIn] = useSideChatOpenIn();
   // The link the operator last clicked in the conversation, for the panel to open.
   const [openRequest, setOpenRequest] = useState<OpenRequest | null>(null);
@@ -200,7 +233,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   // While a process runs, the Session's servers are watched so a page opens when one comes up.
   const servers = useLocalServers(
     id,
-    hasBrowser && (processRunning || (noTab && !browserOpen) || sessionOpen),
+    hasBrowser && (processRunning || (noTab && activeKind !== 'browser') || activeKind === 'session'),
     processRunning,
   );
   // A process started while this view is open gets its page opened when its server listens: the processes there at the
@@ -304,35 +337,28 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   });
   // The Diff panel opens for any Session with a folder: its turns, its branch, its uncommitted files (T3 Code's panel).
   const showDiff = hasBrowser;
-  // The Diff and the Browser share the right column: opening one folds the other, and the Browser wins if both were left open.
-  const sideChat =
-    sideChatId === null
-      ? undefined
-      : sessions.data?.find((candidate) => candidate.id === sideChatId && candidate.side_chat_of?.id === id);
-  const rightPanel =
-    hasBrowser && browserOpen
-      ? 'browser'
-      : showDiff && diffOpen
-        ? 'diff'
-        : sideChat
-          ? 'side'
-          : sessionOpen
-            ? 'session'
-            : null;
+  // The side chats the strip holds that are still this Session's.
+  const sideChatOf = (chatId: string) =>
+    sessions.data?.find((candidate) => candidate.id === chatId && candidate.side_chat_of?.id === id);
+  /** Whether this Session has the surface a tab shows: a Session without a folder has no Browser, Diff or files. */
+  const available = (tab: PanelTab): boolean => {
+    if (tab.kind === 'session') return true;
+    if (tab.kind === 'side') return sideChatOf(tab.id) !== undefined;
+    if (tab.kind === 'terminal') return hasBrowser && scopes.holds(Scope.Terminal);
+    return hasBrowser;
+  };
+  // The tab on show; one this Session cannot show draws as the Session panel.
+  const shown: PanelTab | null = activeTab === null ? null : available(activeTab) ? activeTab : { kind: 'session' };
+  const rightPanel = shown?.kind ?? null;
+  const sideChat = shown?.kind === 'side' ? sideChatOf(shown.id) : undefined;
   // The right panel over the conversation's width, kept per browser (t3code rightPanel.toggleMaximized).
   const [maximized, setMaximized] = useStored('workspace.right-panel-maximized', z.boolean(), false);
   const wide = maximized && rightPanel !== null;
-  const reopenable = useRef<Closed[]>([]);
-  const remember = (entry: Closed) => {
-    reopenable.current = [...reopenable.current, entry].slice(-MAX_CLOSED);
-  };
-  /** Closes the right panel, keeping what it showed for `view.reopenClosed`. */
-  const closePanel = () => {
-    if (rightPanel !== null && rightPanel !== 'side') remember({ kind: 'surface', surface: rightPanel });
-    setBrowserOpen(false);
-    setDiffOpen(false);
-    setSessionOpen(false);
-    setSideChatId(null);
+  /** Folds the right panel away; its tabs stay for the next open. */
+  const closePanel = panelTabs.hide;
+  /** Closes the tab on show, keeping it for `view.reopenClosed`. */
+  const closeShown = () => {
+    if (panelTabs.state.active !== null) panelTabs.close(panelTabs.state.active);
   };
   /**
    * Shows a side chat: as the right panel's tab, or in the main view when the operator asked for it (Cmd or Ctrl held,
@@ -343,14 +369,12 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
       navigate(sessionPath(chatId));
       return;
     }
-    showSideChatInPanel(id, chatId);
+    panelTabs.open({ kind: 'side', id: chatId });
   };
-  const toggleDiff = () => {
-    if (rightPanel === 'diff') return closePanel();
-    setDiffOpen(true);
-    setBrowserOpen(false);
-    setSessionOpen(false);
-  };
+  /** Shows a file of the Session's folder in a File tab, at its line. */
+  const previewFile = (target: FileTarget) =>
+    panelTabs.open({ kind: 'file', path: target.path, repo_id: target.repoId ?? null, line: target.line ?? null });
+  const toggleDiff = () => panelTabs.toggle({ kind: 'diff' });
   // Open Changes proactively (Settings › Diffs): a turn that ends having changed at least 3 files or 50 lines opens the
   // panel on it, unless the operator moved the right panel while the turn ran (T3 Code's proactive panels).
   const proactive = useRef<{ running: boolean; touched: boolean; seen: number | null }>({
@@ -378,26 +402,21 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
     const lines = newestTurn.additions + newestTurn.deletions;
     if (newestTurn.files.length < PROACTIVE_FILES && lines < PROACTIVE_LINES) return;
     showLatestTurn(id);
-    setDiffOpen(true);
-    setBrowserOpen(false);
-    setSessionOpen(false);
+    panelTabs.open({ kind: 'diff' });
   }, [working, newestTurn?.ordinal]);
-  const toggleSession = () => {
-    if (rightPanel === 'session') return closePanel();
-    setSideChatId(null);
-    setSessionOpen(true);
-    setBrowserOpen(false);
-    setDiffOpen(false);
+  const toggleSession = () => panelTabs.toggle({ kind: 'session' });
+  const openBrowserPanel = () => panelTabs.open({ kind: 'browser' });
+  const toggleBrowser = () => panelTabs.toggle({ kind: 'browser' });
+  /** The terminals: the tab when the operator moved them into the panel, else the dock under the conversation. */
+  const toggleTerminals = () => {
+    if (terminalsInPanel) panelTabs.toggle({ kind: 'terminal' });
+    else setTerminalsOpen((now) => !now);
   };
-  const openBrowserPanel = () => {
-    setBrowserOpen(true);
-    setDiffOpen(false);
-    setSessionOpen(false);
+  const showTerminals = () => {
+    if (terminalsInPanel) panelTabs.open({ kind: 'terminal' });
+    else setTerminalsOpen(true);
   };
-  const toggleBrowser = () => {
-    if (rightPanel === 'browser') closePanel();
-    else openBrowserPanel();
-  };
+  reveal.current = showTerminals;
   // A blank tab asked for while the Browser panel was closed: the panel makes it once it opens.
   const [newTab, setNewTab] = useState<number | null>(null);
   // The branch list of the Session panel, opened by `composer.branch`.
@@ -424,37 +443,28 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   const openInBrowser = (url: string, fresh = false) => {
     requests.current += 1;
     setOpenRequest({ id: requests.current, url, fresh });
-    setBrowserOpen(true);
-    setDiffOpen(false);
-    setSessionOpen(false);
+    panelTabs.open({ kind: 'browser' });
   };
   // A row of the Session panel: its surface takes the right column; the terminals open in the dock under it.
   const openSurface = (surface: Surface) => {
-    if (surface === 'terminal') {
-      setTerminalsOpen((now) => !now);
-      return;
-    }
-    setBrowserOpen(surface === 'browser');
-    setDiffOpen(surface === 'diff');
-    setSessionOpen(false);
-    setSideChatId(null);
+    if (surface === 'terminal') return toggleTerminals();
+    panelTabs.open({ kind: surface });
   };
-  const widths =
+  const [widths, size] =
     rightPanel === 'browser'
-      ? browserPanel
+      ? [browserPanel, BROWSER_PANEL]
       : rightPanel === 'session'
-        ? sessionPanelWidth
+        ? [sessionPanelWidth, SESSION_PANEL]
         : rightPanel === 'side'
-          ? sidePanelWidth
-          : panel;
-  const size =
-    rightPanel === 'browser'
-      ? BROWSER_PANEL
-      : rightPanel === 'session'
-        ? SESSION_PANEL
-        : rightPanel === 'side'
-          ? SIDE_CHAT_PANEL
-          : DIFF_PANEL;
+          ? [sidePanelWidth, SIDE_CHAT_PANEL]
+          : rightPanel === 'file' || rightPanel === 'files'
+            ? [filePanelWidth, FILE_PANEL]
+            : rightPanel === 'terminal'
+              ? [terminalPanelWidth, TERMINAL_PANEL]
+              : [panel, DIFF_PANEL];
+  // A window too narrow for the conversation and the panel side by side draws the panel over the conversation.
+  const room = useWidth(body);
+  const over = rightPanel !== null && !wide && room !== null && room < size.narrowest + size.keep;
   // The Desktop app as the default browser opens a web page in this Session's Browser panel while it is open.
   const browsing = hasBrowser && rightPanel === 'browser';
   const openLink = useRef(openInBrowser);
@@ -465,6 +475,12 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
     setActiveBrowserPanel(open);
     return () => setActiveBrowserPanel(null);
   }, [browsing]);
+  // A program in one of the Session's terminals opened an address through `$BROWSER`: it opens in the Browser panel.
+  useLiveEvent((event) => {
+    if (event.event === 'process.url_opened' && event.data.session_id === id && hasBrowser) {
+      openLink.current(event.data.url);
+    }
+  });
   // A Session started for a web page (`?browse=`) opens it in the Browser panel once, then drops it from the address.
   const [params, setParams] = useSearchParams();
   const browse = params.get(BROWSE_PARAM);
@@ -505,7 +521,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
     previewOpen: rightPanel === 'browser',
   });
   useCommand('rightPanel.toggle', () => {
-    if (rightPanel === null) setSessionOpen(true);
+    if (rightPanel === null) panelTabs.show();
     else closePanel();
   });
   useCommand('rightPanel.toggleMaximized', rightPanel !== null ? () => setMaximized(!maximized) : null);
@@ -519,24 +535,32 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
         }
       : null,
   );
-  // The Browser panel closes its active tab first; with no tab, or another surface, the panel closes.
-  // A Browser panel with a tab closes the tab itself, whichever handler runs first; with none, the panel closes.
+  // A Browser panel with a page tab closes that page, whichever handler runs first; otherwise the panel tab closes.
   useCommand('rightPanel.close', () => {
     if (rightPanel === null || (rightPanel === 'browser' && !noTab)) return false;
-    closePanel();
+    closeShown();
   });
   useCommand('sessionPanel.toggle', toggleSession);
   useCommand('browser.toggle', hasBrowser ? toggleBrowser : null);
-  useCommand('view.reopenClosed', () => {
-    const last = reopenable.current.at(-1);
-    if (!last) return false;
-    reopenable.current = reopenable.current.slice(0, -1);
-    if (last.kind === 'tab') return void (hasBrowser && openInBrowser(last.url, true));
-    if (last.surface === 'browser' && hasBrowser) openBrowserPanel();
-    else if (last.surface === 'diff' && showDiff) toggleDiff();
-    else if (last.surface === 'session') toggleSession();
-  });
-  useCommand('terminal.toggle', hasBrowser ? () => setTerminalsOpen((now) => !now) : null);
+  // The newest closed tab or page comes back; one this Session can no longer show is passed over.
+  useCommand(
+    'view.reopenClosed',
+    panelTabs.state.closed.length > 0
+      ? () => {
+          for (;;) {
+            const last = panelTabs.takeClosed();
+            if (last === null) return false;
+            if ('url' in last) {
+              if (!hasBrowser) continue;
+              return void openInBrowser(last.url, true);
+            }
+            if (!available(last.tab)) continue;
+            return void panelTabs.open(last.tab);
+          }
+        }
+      : null,
+  );
+  useCommand('terminal.toggle', hasBrowser ? toggleTerminals : null);
   useCommand('diff.toggle', showDiff ? toggleDiff : null);
   useCommand('session.find', () => {
     setFinding(true);
@@ -552,9 +576,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
     'composer.branch',
     session?.kind === SessionKind.Repo
       ? () => {
-          setSessionOpen(true);
-          setBrowserOpen(false);
-          setDiffOpen(false);
+          panelTabs.open({ kind: 'session' });
           setBranchRequest((now) => (now ?? 0) + 1);
         }
       : null,
@@ -573,6 +595,8 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   useCommand('session.restartAgent', hasBrowser && !working ? restart : null);
   const restartKey = useShortcutLabel('session.restartAgent');
   const panelKey = useShortcutLabel('sessionPanel.toggle');
+  const diffKey = useShortcutLabel('diff.toggle');
+  const browserKey = useShortcutLabel('browser.toggle');
   const popOutKey = useShortcutLabel('session.popOut');
   const copyKey = useShortcutLabel('session.copyReference');
   const numberKey = useShortcutLabel('pullRequest.copyNumber');
@@ -634,7 +658,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   return (
     <BrowserLinksProvider value={hasBrowser ? openInBrowser : null}>
       {hasBrowser && session.repo_id !== null && session.pr_number === null && (
-        <ActionCommands sessionId={session.id} onRan={() => setTerminalsOpen(true)} />
+        <ActionCommands sessionId={session.id} onRan={showTerminals} />
       )}
       <div className="flex h-full min-h-0 flex-col">
         <header className="flex items-center gap-2.5 border-b border-line px-6 py-2.5">
@@ -853,7 +877,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
           />
         )}
         <div className="flex min-h-0 flex-1 flex-col">
-          <div ref={setBody} className="flex min-h-0 flex-1 overflow-hidden">
+          <div ref={setBody} className="relative flex min-h-0 flex-1 overflow-hidden">
             <div className={`min-w-0 flex-1 flex-col ${wide ? 'hidden' : 'flex'}`}>
               <div className="relative flex min-h-0 flex-1 flex-col">
                 {finding && (
@@ -888,44 +912,52 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                     ) : (
                       <FindActive.Provider value={finding}>
                         <WorkFolder.Provider value={session.folder}>
-                          <Timeline
-                            messages={messages.data}
-                            scroller={latest.scroller}
-                            sessionId={id}
-                            files={outputs}
-                            readOnly={!scopes.holds(Scope.Sessions)}
-                            awaitingUser={
-                              session.state === SessionState.WaitingInput ||
-                              session.state === SessionState.WaitingApproval
-                            }
-                            editableId={session.supports.edit && !busy ? (lastAsked ?? null) : null}
-                            onEdit={startEdit}
-                            onDelete={deleteFrom}
-                            onFork={forkable ? forkFrom : undefined}
-                            onRewind={session.supports.edit && !busy ? startRewind : undefined}
-                            runShell={runShell}
-                            onHandle={setTimeline}
-                            renderMessage={(message, placement) =>
-                              message.id === lastAsked && editOpen && session.supports.edit ? (
-                                <EditPrompt
-                                  key={message.id}
-                                  placement={placement}
-                                  session={session}
-                                  repos={repos.data?.data ?? []}
-                                  commands={commands}
-                                  message={message}
-                                  busy={busy}
-                                  onRerun={editLast}
-                                />
-                              ) : null
-                            }
-                            footer={
-                              // The Session keeps the latest run's subagents, so the row ends the last agent turn.
-                              messages.data.at(-1)?.role === 'agent' && (
-                                <SubagentRow subagents={session.subagents} branch={session.branch} />
-                              )
-                            }
-                          />
+                          <ReplyFilesProvider
+                            value={{
+                              folder: session.folder,
+                              opener,
+                              preview: hasBrowser ? previewFile : null,
+                            }}
+                          >
+                            <Timeline
+                              messages={messages.data}
+                              scroller={latest.scroller}
+                              sessionId={id}
+                              files={outputs}
+                              readOnly={!scopes.holds(Scope.Sessions)}
+                              awaitingUser={
+                                session.state === SessionState.WaitingInput ||
+                                session.state === SessionState.WaitingApproval
+                              }
+                              editableId={session.supports.edit && !busy ? (lastAsked ?? null) : null}
+                              onEdit={startEdit}
+                              onDelete={deleteFrom}
+                              onFork={forkable ? forkFrom : undefined}
+                              onRewind={session.supports.edit && !busy ? startRewind : undefined}
+                              runShell={runShell}
+                              onHandle={setTimeline}
+                              renderMessage={(message, placement) =>
+                                message.id === lastAsked && editOpen && session.supports.edit ? (
+                                  <EditPrompt
+                                    key={message.id}
+                                    placement={placement}
+                                    session={session}
+                                    repos={repos.data?.data ?? []}
+                                    commands={commands}
+                                    message={message}
+                                    busy={busy}
+                                    onRerun={editLast}
+                                  />
+                                ) : null
+                              }
+                              footer={
+                                // The Session keeps the latest run's subagents, so the row ends the last agent turn.
+                                messages.data.at(-1)?.role === 'agent' && (
+                                  <SubagentRow subagents={session.subagents} branch={session.branch} />
+                                )
+                              }
+                            />
+                          </ReplyFilesProvider>
                         </WorkFolder.Provider>
                       </FindActive.Provider>
                     )}
@@ -953,19 +985,20 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                 />
               )}
             </div>
-            {rightPanel !== null && (
+            {shown !== null && (
               <>
-                {!wide && (
+                {over && (
+                  <button
+                    type="button"
+                    aria-label="Close the panel"
+                    title="Close the panel"
+                    onClick={closePanel}
+                    className="absolute inset-0 z-20 cursor-default border-0 bg-scrim/30 p-0"
+                  />
+                )}
+                {!wide && !over && (
                   <ResizeHandle
-                    label={
-                      rightPanel === 'browser'
-                        ? 'Resize the browser'
-                        : rightPanel === 'diff'
-                          ? 'Resize the diff panel'
-                          : rightPanel === 'side'
-                            ? 'Resize the side chat'
-                            : 'Resize the Session panel'
-                    }
+                    label={RESIZE_LABEL[shown.kind]}
                     width={widths.width}
                     initial={size.initial}
                     narrowest={size.narrowest}
@@ -975,130 +1008,221 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                 )}
                 <div
                   data-focus-area="panel"
-                  style={wide ? undefined : { width: widths.width }}
-                  className={`flex min-h-0 ${wide ? 'min-w-0 flex-1' : 'flex-none'}`}
+                  data-panel-over={over || undefined}
+                  style={
+                    wide
+                      ? undefined
+                      : { width: over ? Math.min(widths.width, (room ?? widths.width) - 40) : widths.width }
+                  }
+                  className={`flex min-h-0 flex-col motion-safe:animate-panel-in ${wide ? 'min-w-0 flex-1' : 'flex-none'} ${
+                    over ? 'absolute inset-y-0 right-0 z-30 border-l border-line bg-bg shadow-2xl' : ''
+                  }`}
                 >
-                  {rightPanel === 'browser' ? (
-                    <BrowserPanel
-                      key={id}
-                      sessionId={id}
-                      request={openRequest}
-                      newTab={newTab}
-                      onHandled={(what) => (what === 'request' ? setOpenRequest(null) : setNewTab(null))}
-                      onClose={closePanel}
-                      onTabClosed={(url) => remember({ kind: 'tab', url })}
-                    />
-                  ) : rightPanel === 'side' && sideChat ? (
-                    <SideChatPane
-                      key={sideChat.id}
-                      parent={session}
-                      chat={sideChat}
-                      repos={repos.data?.data ?? []}
-                      onClose={closePanel}
-                    />
-                  ) : rightPanel === 'session' ? (
-                    <SessionPanel
-                      session={session}
-                      branch={branch}
-                      pullRequests={pullRows}
-                      publish={
-                        hasDiff && branch
-                          ? {
-                              uncommitted: openable.data?.uncommitted_files ?? 0,
-                              blocked: busy
-                                ? 'Wait for the agent to finish'
-                                : branch === repo?.default_branch
-                                  ? `${branch} is the default branch: change it from your own folder`
-                                  : null,
-                              canOpenPullRequest: Boolean(openable.data?.can_open && !externalPull) && !busy,
-                              onCommit: () => setCommitOpen(true),
-                              onPush: () => push.mutate(),
-                              onOpenPullRequest: () => setFormOpen(true),
-                              pushing: push.isPending,
-                              error: push.isError ? push.error.message : null,
-                            }
-                          : null
-                      }
-                      branchControl={
-                        repo ? (
-                          <BranchSwitcher
-                            session={session}
-                            all={sessions.data ?? []}
-                            repo={repo}
-                            opens="down"
-                            openRequest={branchRequest}
-                            onOpened={clearBranchRequest}
-                          />
-                        ) : (
-                          <span className="px-2 font-mono text-sm">{branch}</span>
-                        )
-                      }
-                      folder={
-                        hasDiff
-                          ? {
-                              disabled: openFolder.isPending,
-                              onEditor: () => openFolder.mutate(FolderTarget.Editor),
-                              onFolder: () => openFolder.mutate(FolderTarget.Folder),
-                              error: openFolder.isError ? openFolder.error.message : null,
-                            }
-                          : null
-                      }
-                      links={
-                        session.alert_id ? (
-                          <>
-                            <Link
-                              to={alertPath(session.alert_id)}
-                              title="Open the Monitor Alert this Session verifies and fixes"
-                              className="flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-text no-underline hover:bg-neutral-200"
-                            >
-                              <span className="flex w-4 flex-none justify-center text-neutral-700">
-                                <BellIcon />
-                              </span>
-                              Alert →
-                            </Link>
-                            <AlertSkill alertId={session.alert_id} />
-                          </>
-                        ) : null
-                      }
-                      remove={{
-                        disabled: busy,
-                        title: busy
-                          ? 'Stop the agent first'
-                          : 'Delete this Session and its conversation. The files in the Repo stay as they are.',
-                        error: null,
-                        onDelete: () => setConfirmDelete(true),
-                      }}
-                      diff={diff.data}
-                      servers={servers.data ?? []}
-                      hasBrowser={hasBrowser}
-                      browserPort={noTab ? sessionPort(servers.data ?? []) : null}
-                      terminalsRunning={runningCount}
-                      terminalsOpen={terminalsOpen}
-                      onOpen={openSurface}
-                      onOpenServer={(port) => openInBrowser(serverAddress(port))}
-                      sideChats={
-                        sideChatsAllowed
-                          ? {
-                              starting: startSideChat.isPending,
-                              error: startSideChat.isError ? startSideChat.error.message : null,
-                              onOpen: openSideChat,
-                              onNew: () =>
-                                startSideChat.mutate(undefined, { onSuccess: (chat) => openSideChat(chat.id) }),
-                            }
-                          : null
-                      }
-                      onClose={closePanel}
-                    />
-                  ) : (
-                    <DiffPanel key={id} session={session} repos={repos.data?.data ?? []} onClose={closePanel} />
-                  )}
+                  <PanelTabs
+                    tabs={panelTabs.state.tabs.filter(available)}
+                    active={tabKey(shown)}
+                    label={(tab) => tabLabel(tab, (chatId) => sideChatOf(chatId)?.title ?? null)}
+                    openable={[
+                      { tab: { kind: 'session' }, label: 'Session', hint: panelKey ?? undefined },
+                      ...(hasBrowser
+                        ? [
+                            { tab: { kind: 'diff' } as const, label: 'Diff', hint: diffKey ?? undefined },
+                            { tab: { kind: 'browser' } as const, label: 'Browser', hint: browserKey ?? undefined },
+                            { tab: { kind: 'files' } as const, label: 'Files' },
+                          ]
+                        : []),
+                      ...(hasBrowser && scopes.holds(Scope.Terminal)
+                        ? [{ tab: { kind: 'terminal' } as const, label: 'Terminals' }]
+                        : []),
+                    ]}
+                    menu={(tab) =>
+                      tab.kind === 'file'
+                        ? fileMenuEntries(
+                            opener,
+                            { path: tab.path, repoId: tab.repo_id, ...(tab.line ? { line: tab.line } : {}) },
+                            { absolute: session.folder ? `${session.folder.replace(/\/+$/, '')}/${tab.path}` : null },
+                          )
+                        : []
+                    }
+                    onSelect={panelTabs.select}
+                    onClose={panelTabs.close}
+                    onCloseOthers={panelTabs.closeOthers}
+                    onOpen={(tab) => {
+                      if (tab.kind === 'terminal') setTerminalsOpen(false);
+                      panelTabs.open(tab);
+                    }}
+                  />
+                  <div className="flex min-h-0 min-w-0 flex-1">
+                    {shown.kind === 'browser' ? (
+                      <BrowserPanel
+                        key={id}
+                        sessionId={id}
+                        request={openRequest}
+                        newTab={newTab}
+                        onHandled={(what) => (what === 'request' ? setOpenRequest(null) : setNewTab(null))}
+                        onClose={closeShown}
+                        onTabClosed={panelTabs.rememberUrl}
+                      />
+                    ) : shown.kind === 'side' && sideChat ? (
+                      <SideChatPane
+                        key={sideChat.id}
+                        parent={session}
+                        chat={sideChat}
+                        repos={repos.data?.data ?? []}
+                        onClose={closeShown}
+                      />
+                    ) : shown.kind === 'files' ? (
+                      <FilesTab
+                        sessionId={id}
+                        folder={session.folder}
+                        opener={opener}
+                        onPreview={previewFile}
+                        onClose={closeShown}
+                      />
+                    ) : shown.kind === 'file' ? (
+                      <FileTab
+                        key={tabKey(shown)}
+                        sessionId={id}
+                        path={shown.path}
+                        repoId={shown.repo_id}
+                        line={shown.line}
+                        folder={session.folder}
+                        opener={opener}
+                        onClose={closeShown}
+                      />
+                    ) : shown.kind === 'terminal' ? (
+                      <Suspense fallback={<Empty>Loading the terminals…</Empty>}>
+                        <TerminalsDock
+                          key={id}
+                          sessionId={id}
+                          folders={runFolders}
+                          placement="panel"
+                          onClose={closeShown}
+                          onMove={() => {
+                            closeShown();
+                            setTerminalsOpen(true);
+                          }}
+                        />
+                      </Suspense>
+                    ) : shown.kind === 'session' ? (
+                      <SessionPanel
+                        session={session}
+                        branch={branch}
+                        pullRequests={pullRows}
+                        publish={
+                          hasDiff && branch
+                            ? {
+                                uncommitted: openable.data?.uncommitted_files ?? 0,
+                                blocked: busy
+                                  ? 'Wait for the agent to finish'
+                                  : branch === repo?.default_branch
+                                    ? `${branch} is the default branch: change it from your own folder`
+                                    : null,
+                                canOpenPullRequest: Boolean(openable.data?.can_open && !externalPull) && !busy,
+                                onCommit: () => setCommitOpen(true),
+                                onPush: () => push.mutate(),
+                                onOpenPullRequest: () => setFormOpen(true),
+                                pushing: push.isPending,
+                                error: push.isError ? push.error.message : null,
+                              }
+                            : null
+                        }
+                        branchControl={
+                          repo ? (
+                            <BranchSwitcher
+                              session={session}
+                              all={sessions.data ?? []}
+                              repo={repo}
+                              opens="down"
+                              openRequest={branchRequest}
+                              onOpened={clearBranchRequest}
+                            />
+                          ) : (
+                            <span className="px-2 font-mono text-sm">{branch}</span>
+                          )
+                        }
+                        folder={
+                          hasDiff
+                            ? {
+                                disabled: openFolder.isPending,
+                                onEditor: () => openFolder.mutate(FolderTarget.Editor),
+                                onFolder: () => openFolder.mutate(FolderTarget.Folder),
+                                error: openFolder.isError ? openFolder.error.message : null,
+                              }
+                            : null
+                        }
+                        links={
+                          session.alert_id ? (
+                            <>
+                              <Link
+                                to={alertPath(session.alert_id)}
+                                title="Open the Monitor Alert this Session verifies and fixes"
+                                className="flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-text no-underline hover:bg-neutral-200"
+                              >
+                                <span className="flex w-4 flex-none justify-center text-neutral-700">
+                                  <BellIcon />
+                                </span>
+                                Alert →
+                              </Link>
+                              <AlertSkill alertId={session.alert_id} />
+                            </>
+                          ) : null
+                        }
+                        remove={{
+                          disabled: busy,
+                          title: busy
+                            ? 'Stop the agent first'
+                            : 'Delete this Session and its conversation. The files in the Repo stay as they are.',
+                          error: null,
+                          onDelete: () => setConfirmDelete(true),
+                        }}
+                        diff={diff.data}
+                        servers={servers.data ?? []}
+                        hasBrowser={hasBrowser}
+                        browserPort={noTab ? sessionPort(servers.data ?? []) : null}
+                        terminalsRunning={runningCount}
+                        terminalsOpen={terminalsOpen}
+                        onOpen={openSurface}
+                        onOpenServer={(port) => openInBrowser(serverAddress(port))}
+                        sideChats={
+                          sideChatsAllowed
+                            ? {
+                                starting: startSideChat.isPending,
+                                error: startSideChat.isError ? startSideChat.error.message : null,
+                                onOpen: openSideChat,
+                                onNew: () =>
+                                  startSideChat.mutate(undefined, { onSuccess: (chat) => openSideChat(chat.id) }),
+                              }
+                            : null
+                        }
+                        onClose={closeShown}
+                      />
+                    ) : (
+                      <DiffPanel
+                        key={id}
+                        session={session}
+                        repos={repos.data?.data ?? []}
+                        onClose={closeShown}
+                        onPreview={previewFile}
+                      />
+                    )}
+                  </div>
                 </div>
               </>
             )}
           </div>
-          {hasBrowser && terminalsOpen && scopes.holds(Scope.Terminal) && (
+          {hasBrowser && terminalsOpen && !terminalsInPanel && scopes.holds(Scope.Terminal) && (
             <Suspense fallback={<Empty>Loading the terminals…</Empty>}>
-              <TerminalsDock key={id} sessionId={id} folders={runFolders} onClose={() => setTerminalsOpen(false)} />
+              <TerminalsDock
+                key={id}
+                sessionId={id}
+                folders={runFolders}
+                onClose={() => setTerminalsOpen(false)}
+                onMove={() => {
+                  setTerminalsOpen(false);
+                  panelTabs.open({ kind: 'terminal' });
+                }}
+              />
             </Suspense>
           )}
         </div>
