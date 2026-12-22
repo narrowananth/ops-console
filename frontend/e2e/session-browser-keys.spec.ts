@@ -277,6 +277,21 @@ test.describe('a number key with the agent asking a question', () => {
       }
       return route.fulfill({ json: { data: [QUESTION], meta: { next_cursor: null } } });
     });
+    // The panel asks what the Session's pending question request holds.
+    const { kind: _kind, ...question } = QUESTION.parts[0] as (typeof QUESTION.parts)[number];
+    await page.route(new RegExp(`/api/sessions/${session}/questions$`), (route) =>
+      route.fulfill({
+        json: {
+          data: [
+            {
+              request_id: 'toolu_1',
+              asked_at: NOW,
+              questions: [{ id: 'pick', secret: false, ...question }],
+            },
+          ],
+        },
+      }),
+    );
     // The question panel shows while the Session waits for the operator: the Session reads as waiting.
     type Row = { id: string; state: string };
     const waiting = (row: Row): Row => (row.id === session ? { ...row, state: 'waiting_input' } : row);
