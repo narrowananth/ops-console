@@ -74,7 +74,7 @@ export const TABS: { id: SettingsTab; group: SettingsGroup; label: string; sub: 
     id: 'chat',
     group: PREFERENCES,
     label: 'Chat',
-    sub: 'follow-ups, side chats, handoff size',
+    sub: 'send shortcut, tool calls, streaming, follow-ups, handoff size',
     icon: icon(<path d="M4 5h16v11h-9l-4 3.5V16H4z" />),
   },
   {

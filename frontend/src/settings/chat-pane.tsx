@@ -1,19 +1,36 @@
 import { FollowUpBehavior } from '@ops-console/shared';
 import { useState } from 'react';
 import { Section } from '../app/page';
+import { Dropdown, type DropdownOption } from '../components/ui/dropdown';
 import { Segmented } from '../components/ui/segmented';
 import { Toggle } from '../components/ui/toggle';
+import { isMacPlatform } from '../keybindings/match';
 import { useRenderMathSetting, useWrapCodeSetting } from '../lib/chat-display';
+import {
+  ResponseStreaming,
+  SendShortcut,
+  ToolCallVisibility,
+  useOpenAtLastMessageSetting,
+  useResizeImagesSetting,
+  useResponseStreamingSetting,
+  useSendShortcutSetting,
+  useSkillsInSlashSetting,
+  useToolCallsSetting,
+} from '../lib/composer-settings';
 import { useFollowUpBehavior } from '../lib/follow-up';
 import { useAgentSettings, usePatchSettings } from '../lib/queries';
 import { SideChatOpenIn, useSideChatOpenIn } from '../workspace/side-chats';
 import { NotifyRow } from './general-pane';
 
-/** Settings › Chat: how the composer sends while the agent works, where side chats open, and the Handoff size. */
+/**
+ * Settings › Chat: how the composer sends and what it offers, how a Session's conversation opens and draws, and the
+ * Handoff size.
+ */
 export function ChatPane() {
   return (
     <div>
-      <ChatSection />
+      <ComposerSection />
+      <ConversationSection />
       <HandoffSection />
     </div>
   );
@@ -41,41 +58,149 @@ const SIDE_CHAT_PLACES: { value: SideChatOpenIn; label: string; title: string }[
   { value: SideChatOpenIn.Main, label: 'Main view', title: 'A side chat opens in place of its Session.' },
 ];
 
-/**
- * What Enter does in the composer while the agent works, and where side chats open. This browser keeps both choices.
- */
-function ChatSection() {
+const MOD = isMacPlatform() ? 'Cmd' : 'Ctrl';
+
+const SEND_SHORTCUTS: DropdownOption<SendShortcut>[] = [
+  { value: SendShortcut.Enter, label: 'Enter', description: 'Shift+Enter adds a new line' },
+  {
+    value: SendShortcut.ModEnterMultiline,
+    label: `${MOD}+Enter for multiline`,
+    description: `Enter sends one line; once there are two, ${MOD}+Enter sends`,
+  },
+  { value: SendShortcut.ModEnter, label: `${MOD}+Enter always`, description: 'Enter adds a new line' },
+];
+
+const TOOL_CALLS: DropdownOption<ToolCallVisibility>[] = [
+  { value: ToolCallVisibility.ShowAll, label: 'Show all', description: 'Every command, edit and search' },
+  { value: ToolCallVisibility.HideSuccessful, label: 'Hide successful', description: 'Failed and running steps stay' },
+  { value: ToolCallVisibility.HideAll, label: 'Hide all', description: "The agent's words only" },
+  { value: ToolCallVisibility.Zen, label: 'Zen', description: "Only each turn's final answer" },
+];
+
+const STREAMING: DropdownOption<ResponseStreaming>[] = [
+  { value: ResponseStreaming.Live, label: 'Live', description: 'Each word as it arrives' },
+  {
+    value: ResponseStreaming.Paragraph,
+    label: 'By paragraph',
+    description: 'Each paragraph or code block once complete',
+  },
+  { value: ResponseStreaming.Turn, label: 'When the turn ends', description: 'The reply appears at once' },
+];
+
+/** How the composer sends, while the agent works too, and what it attaches and offers. This browser keeps each. */
+function ComposerSection() {
+  const [sendShortcut, setSendShortcut] = useSendShortcutSetting();
+  const [resize, setResize] = useResizeImagesSetting();
+  const [skillsInSlash, setSkillsInSlash] = useSkillsInSlashSetting();
   const [followUp, setFollowUp] = useFollowUpBehavior();
   const [sideChatsIn, setSideChatsIn] = useSideChatOpenIn();
+  return (
+    <div id="chat" className="mb-8 scroll-mt-6">
+      <Section
+        title="Composer"
+        sub="How the composer sends, while the agent works too, and what it attaches and offers."
+      >
+        <div className="divide-y divide-line">
+          <NotifyRow
+            setting="send-shortcut"
+            title="Send shortcut"
+            text="When Enter sends a message and when it adds a line."
+          >
+            <Dropdown
+              label="Send shortcut"
+              className="min-w-48"
+              value={sendShortcut}
+              options={SEND_SHORTCUTS}
+              onChange={setSendShortcut}
+            />
+          </NotifyRow>
+          <NotifyRow
+            setting="resize-images"
+            title="Resize image attachments"
+            text="Scale attached PNG, JPEG and WebP images to at most 2000 pixels on the longest edge. Off keeps them as they are; some models refuse very large images."
+          >
+            <Toggle label="Resize image attachments" checked={resize} onChange={setResize} />
+          </NotifyRow>
+          <NotifyRow
+            setting="skills-in-slash"
+            title="Skills in the / menu"
+            text="The / menu lists skills after the commands, as $ does."
+          >
+            <Toggle label="Skills in the / menu" checked={skillsInSlash} onChange={setSkillsInSlash} />
+          </NotifyRow>
+          <NotifyRow
+            setting="follow-up"
+            title="Follow-up behaviour"
+            text="Steer puts a message into the running turn. Queue holds it for when the turn ends. mod+Enter does the other one."
+          >
+            <Segmented
+              label="Follow-up behaviour"
+              hideLabel
+              value={followUp}
+              onChange={setFollowUp}
+              options={FOLLOW_UPS}
+            />
+          </NotifyRow>
+          <NotifyRow
+            setting="side-chats"
+            title="Open side chats in"
+            text="Side chats ask a side question with the Session's context while it keeps working."
+          >
+            <Segmented
+              label="Open side chats in"
+              hideLabel
+              value={sideChatsIn}
+              onChange={setSideChatsIn}
+              options={SIDE_CHAT_PLACES}
+            />
+          </NotifyRow>
+        </div>
+      </Section>
+    </div>
+  );
+}
+
+/** How a Session's conversation opens and how the agent's replies draw. This browser keeps each choice. */
+function ConversationSection() {
+  const [openAtLast, setOpenAtLast] = useOpenAtLastMessageSetting();
+  const [toolCalls, setToolCalls] = useToolCallsSetting();
+  const [streaming, setStreaming] = useResponseStreamingSetting();
   const [renderMath, setRenderMath] = useRenderMathSetting();
   const [wrapCode, setWrapCode] = useWrapCodeSetting();
   return (
-    <div id="chat" className="mb-8 scroll-mt-6">
-      <Section title="Chat" sub="How the composer sends while the agent works, and how its replies draw.">
+    <Section title="Conversation" sub="How a Session's conversation opens and how the agent's replies draw.">
+      <div className="divide-y divide-line">
         <NotifyRow
-          setting="follow-up"
-          title="Follow-up behaviour"
-          text="Steer puts a message into the running turn. Queue holds it for when the turn ends. mod+Enter does the other one."
+          setting="open-at-last-message"
+          title="Open Sessions at your last message"
+          text="A Session opens with your last message at the top and the reply under it, instead of at the end."
         >
-          <Segmented
-            label="Follow-up behaviour"
-            hideLabel
-            value={followUp}
-            onChange={setFollowUp}
-            options={FOLLOW_UPS}
+          <Toggle label="Open Sessions at your last message" checked={openAtLast} onChange={setOpenAtLast} />
+        </NotifyRow>
+        <NotifyRow
+          setting="tool-calls"
+          title="Tool calls in chat"
+          text="Hide the commands, edits and searches the agent runs. Hide successful keeps failures; Zen shows only each turn's final answer. Approvals, questions and errors always show."
+        >
+          <Dropdown
+            label="Tool calls in chat"
+            className="min-w-40"
+            value={toolCalls}
+            options={TOOL_CALLS}
+            onChange={setToolCalls}
           />
         </NotifyRow>
         <NotifyRow
-          setting="side-chats"
-          title="Open side chats in"
-          text="Side chats ask a side question with the Session's context while it keeps working."
+          setting="response-streaming"
+          title="Response streaming"
+          text="How the agent's reply appears while it writes."
         >
-          <Segmented
-            label="Open side chats in"
-            hideLabel
-            value={sideChatsIn}
-            onChange={setSideChatsIn}
-            options={SIDE_CHAT_PLACES}
+          <Dropdown
+            label="Response streaming"
+            className="min-w-40"
+            value={streaming}
+            options={STREAMING}
+            onChange={setStreaming}
           />
         </NotifyRow>
         <NotifyRow
@@ -92,8 +217,8 @@ function ChatSection() {
         >
           <Toggle label="Wrap code" checked={wrapCode} onChange={setWrapCode} />
         </NotifyRow>
-      </Section>
-    </div>
+      </div>
+    </Section>
   );
 }
 
