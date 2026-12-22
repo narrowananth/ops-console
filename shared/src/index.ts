@@ -30,6 +30,7 @@ export * from './model-options';
 export * from './monitor';
 export * from './plan';
 export * from './platform-paths';
+export * from './policy-templates';
 export * from './privacy';
 export * from './project-file';
 export * from './published-themes';
