@@ -26,6 +26,7 @@ export * from './maintenance';
 export * from './managed-policy';
 export * from './mcp';
 export * from './mcp-app';
+export * from './mcp-clients';
 export * from './model-options';
 export * from './monitor';
 export * from './plan';

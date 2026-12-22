@@ -10,6 +10,7 @@ import { DATA_DIR } from './common/data-dir';
 import { ErrorFilter } from './common/error.filter';
 import { HealthController } from './common/health.controller';
 import { StartupRecovery } from './common/recovery';
+import { RootRoutes } from './common/root-routes';
 import { SESSION, type Session } from './common/session';
 import { StartupQueue } from './common/startup-queue';
 import { WsHub } from './common/ws-hub';
@@ -76,6 +77,7 @@ export class AppModule {
         StartupRecovery,
         DaemonStop,
         ActionLogService,
+        RootRoutes,
         { provide: StartupQueue, useValue: parts.startup },
         { provide: APP_FILTER, useClass: ErrorFilter },
         { provide: APP_GUARD, useClass: ScopeGuard },
@@ -91,6 +93,7 @@ export class AppModule {
         StartupRecovery,
         StartupQueue,
         DaemonStop,
+        RootRoutes,
       ],
     };
   }

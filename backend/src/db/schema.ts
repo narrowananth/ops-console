@@ -27,6 +27,7 @@ import {
   InteractionMode,
   type LayoutCommandKind,
   type LogSource,
+  type McpClientKind,
   type McpScope,
   type McpTransport,
   type ModelId,
@@ -111,6 +112,25 @@ export const pairedDevices = sqliteTable(
   },
   (table) => [index('paired_devices_seen_idx').on(table.lastSeenAt)],
 );
+
+/** Outside MCP clients and Client tokens (docs/specs/mcp-policy.md). The daemon keeps only token hashes. */
+export const mcpClients = sqliteTable('mcp_clients', {
+  /** The OAuth `client_id`. */
+  id: text().primaryKey().notNull(),
+  name: text().notNull(),
+  kind: text().$type<McpClientKind>().notNull(),
+  /** JSON array of the redirect addresses an OAuth client registered; empty for a Client token. */
+  redirectUris: text('redirect_uris').notNull().default('[]'),
+  /** SHA-256 of the access token or Client token, hex. */
+  accessHash: text('access_hash').unique(),
+  /** Null for a Client token, which does not expire. */
+  accessExpiresAt: text('access_expires_at'),
+  refreshHash: text('refresh_hash').unique(),
+  /** Null for a registration the operator has not allowed. */
+  approvedAt: text('approved_at'),
+  lastUsedAt: text('last_used_at'),
+  createdAt: text('created_at').notNull().default(nowIso),
+});
 
 export const claudeAccounts = sqliteTable(
   'claude_accounts',

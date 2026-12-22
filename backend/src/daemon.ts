@@ -19,6 +19,7 @@ import { httpGuard, tuneListener } from './common/http-guard';
 import { DaemonLogger, type WriteLog } from './common/logger';
 import { watchLoopLag } from './common/loop-lag';
 import { StartupRecovery } from './common/recovery';
+import { RootRoutes } from './common/root-routes';
 import { Session } from './common/session';
 import { timeShutdownHooks } from './common/shutdown-timing';
 import { StartupQueue, type StartupTiming } from './common/startup-queue';
@@ -173,6 +174,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     app.use(requestSpans(spans));
     // Matters over Remote access, where a Session's transcript crosses a LAN or the tailnet.
     app.use(compression());
+    // `/mcp` and the OAuth routes, before the built UI's fallback to `index.html`.
+    app.use(app.get(RootRoutes).handler());
     if (options.uiDir) serveUi(app, options.uiDir);
     await app.init();
 
