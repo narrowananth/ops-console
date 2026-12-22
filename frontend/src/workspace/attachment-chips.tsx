@@ -4,7 +4,7 @@ import type { FileItem } from './attachments';
 
 /** The state a chip shows for a file: its size once known, or that it is on its way, or why it failed. */
 function sizeOf(item: FileItem): string {
-  if (item.saved) return fileSize(item.saved.size);
+  if (item.saved) return item.saved.text_path ? `${fileSize(item.saved.size)} · text read` : fileSize(item.saved.size);
   if (item.file) return item.error ? '' : `${fileSize(item.file.size)} · uploading…`;
   return '';
 }

@@ -1,5 +1,5 @@
 import { createReadStream, createWriteStream, existsSync, statSync } from 'node:fs';
-import { mkdir, rm, stat } from 'node:fs/promises';
+import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -8,6 +8,7 @@ import { type Attachment, ErrorCode } from '@ops-console/shared';
 import { DATA_DIR } from '../common/data-dir';
 import { ApiError } from '../common/errors';
 import type { ServedFile } from '../common/serve-file';
+import { DOCUMENT_EXTENSIONS, documentText } from './document-text';
 
 /** A saved file's name: the id it was saved under and the operator's extension. */
 const SAVED = /^[0-9a-f-]{36}(\.[A-Za-z0-9]{1,16})?$/;
@@ -78,7 +79,12 @@ const MEDIA_TYPES: Record<string, string> = {
   '.m4v': 'video/x-m4v',
   '.md': 'text/markdown',
   '.mkv': 'video/x-matroska',
+  '.epub': 'application/epub+zip',
+  '.ipynb': 'application/x-ipynb+json',
   '.numbers': 'application/vnd.apple.numbers',
+  '.odp': 'application/vnd.oasis.opendocument.presentation',
+  '.ods': 'application/vnd.oasis.opendocument.spreadsheet',
+  '.odt': 'application/vnd.oasis.opendocument.text',
   '.pages': 'application/vnd.apple.pages',
   '.ppt': 'application/vnd.ms-powerpoint',
   '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
@@ -132,7 +138,14 @@ export class Attachments {
       await rm(file);
       throw new ApiError(400, ErrorCode.ValidationFailed, `${shown} is empty: nothing to attach`);
     }
-    return { name: shown, path: file, size, type: mediaType(shown) };
+    const saved: Attachment = { name: shown, path: file, size, type: mediaType(shown) };
+    if (!DOCUMENT_EXTENSIONS.has(path.extname(file).toLowerCase())) return saved;
+    // An agent reads text and pictures, not Office's zips: the document's words go in a file beside it.
+    const text = await documentText(file);
+    if (text === null) return saved;
+    const textPath = `${file.slice(0, -path.extname(file).length)}.txt`;
+    await writeFile(textPath, text);
+    return { ...saved, text_path: textPath };
   }
 
   /** Deletes the Session's attached files with the Session, so nothing is left behind in the data folder. */

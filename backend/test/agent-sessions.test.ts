@@ -11,6 +11,7 @@ import { runAgents, sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { type AgentDaemon, api, converse, gate, listen, startAgentDaemon, until, WORKING_DIR } from './agent-fixtures';
 import type { Step } from './fakes/agent-sdk';
+import { zipOf } from './fakes/zip';
 
 const running: AgentDaemon[] = [];
 
@@ -530,6 +531,36 @@ describe('attachments', () => {
     // The refused file is not left in the Session's folder.
     const left = await readdir(path.join(daemon.dataDir, 'attachments', id));
     expect(left).toHaveLength(Object.keys(types).length);
+  });
+
+  it("reads an Office document's text into a file beside it, and the message points the agent there", async () => {
+    const daemon = await start();
+    const id = daemon.createSession();
+    const docx = zipOf({
+      'word/document.xml': '<w:document><w:p><w:r><w:t>Ship on Friday</w:t></w:r></w:p></w:document>',
+    });
+    const saved = await request(daemon.url)
+      .post(`/api/sessions/${id}/attachments?name=plan.docx`)
+      .set(daemon.auth)
+      .set('Content-Type', 'application/octet-stream')
+      .send(docx);
+    expect(saved.status).toBe(201);
+    const { path: file, text_path: textPath } = saved.body.data;
+    expect(path.dirname(textPath)).toBe(path.dirname(file));
+    expect(await readFile(textPath, 'utf8')).toBe('Ship on Friday');
+    const text = withAttachments('when do we ship?', [saved.body.data]);
+    expect(text).toContain(`- plan.docx: ${file} (`);
+    expect(text).toContain(`\n  Its text, read out for you: ${textPath}`);
+    expect(splitAttachments(text).attachments.map((one) => one.path)).toEqual([file]);
+
+    // A damaged document is attached as it is, with no text.
+    const broken = await request(daemon.url)
+      .post(`/api/sessions/${id}/attachments?name=broken.xlsx`)
+      .set(daemon.auth)
+      .set('Content-Type', 'application/octet-stream')
+      .send(Buffer.from('x'));
+    expect(broken.status).toBe(201);
+    expect(broken.body.data.text_path).toBeUndefined();
   });
 
   it('serves a saved file back for the console to open, and nothing outside the Session folder', async () => {

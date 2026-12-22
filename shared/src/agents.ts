@@ -1175,6 +1175,8 @@ export const attachmentSchema = z.object({
   size: z.number().int(),
   /** The media type from the file's extension, told to the agent with the path. */
   type: z.string().default('application/octet-stream'),
+  /** For an Office, OpenDocument, RTF, EPUB or notebook file: its text, read out into a file beside it. */
+  text_path: z.string().optional(),
 });
 export type Attachment = z.infer<typeof attachmentSchema>;
 
@@ -1193,14 +1195,18 @@ export const fileSize = (bytes: number) =>
       : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 
 /** A file a message lists: `- <name>: <path> (<type>, <size>)`. The type and size are what the agent decides on. */
-export type AttachedFile = Pick<Attachment, 'name' | 'path'> & Partial<Pick<Attachment, 'type' | 'size'>>;
+export type AttachedFile = Pick<Attachment, 'name' | 'path'> & Partial<Pick<Attachment, 'type' | 'size' | 'text_path'>>;
+
+/** The line under a document's entry that points the agent at the text the console read out of it. */
+export const DOCUMENT_TEXT_LINE = '  Its text, read out for you:';
 
 /** A message with its attachments: the text, then one line per file under a heading. */
 export function withAttachments(text: string, attachments: AttachedFile[]): string {
   if (attachments.length === 0) return text;
   const lines = attachments.map((file) => {
     const facts = [file.type, file.size === undefined ? undefined : fileSize(file.size)].filter(Boolean).join(', ');
-    return `- ${file.name}: ${file.path}${facts ? ` (${facts})` : ''}`;
+    const entry = `- ${file.name}: ${file.path}${facts ? ` (${facts})` : ''}`;
+    return file.text_path ? `${entry}\n${DOCUMENT_TEXT_LINE} ${file.text_path}` : entry;
   });
   return [text.trim(), [ATTACHED, ...lines].join('\n')].filter(Boolean).join('\n\n');
 }
