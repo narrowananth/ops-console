@@ -11,6 +11,7 @@ export type SettingsTab =
   | 'text'
   | 'sessions'
   | 'worktrees'
+  | 'trackers'
   | 'remote'
   | 'storage'
   | 'diagnostics'
@@ -151,6 +152,18 @@ export const TABS: { id: SettingsTab; group: SettingsGroup; label: string; sub: 
         <circle cx="6" cy="19" r="2" />
         <circle cx="18" cy="9" r="2" />
         <path d="M6 7v10M18 11c0 4-6 3-12 6" />
+      </>,
+    ),
+  },
+  {
+    id: 'trackers',
+    group: CODE,
+    label: 'Issue trackers',
+    sub: 'sign-ins for Jira, Linear, Shortcut, Azure Boards, Forgejo',
+    icon: icon(
+      <>
+        <circle cx="12" cy="12" r="9" />
+        <circle cx="12" cy="12" r="1.5" />
       </>,
     ),
   },

@@ -13,6 +13,7 @@ import { Button, Spinner } from '../components/ui/button';
 import { Empty } from '../components/ui/empty';
 import { item, menu } from '../components/ui/item';
 import { Markdown } from '../components/ui/markdown';
+import { PrIssueChips } from '../issues/pr-issue-chips';
 import { useMergePullRequest, usePullRequest, useReviewPullRequest, useStartPrAction } from '../lib/queries';
 import { useStored } from '../lib/remember';
 import { AddressCommentsDialog } from './address-comments';
@@ -335,6 +336,7 @@ function Loaded(props: {
               <span className="font-medium text-neutral-600">#{pr.number}</span> {pr.title}
             </h2>
             <PrMeta pr={pr} />
+            <PrIssueChips repoId={pr.repo_id} title={pr.title} body={pr.body} branch={pr.branch} />
           </div>
           {actions}
         </div>

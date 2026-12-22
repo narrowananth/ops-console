@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { type IssueTracker, IssueTrackerKind } from './issue-trackers';
 import { SessionState } from './agents';
 import { WorkspaceMode } from './git-actions';
+import { type IssueTracker, IssueTrackerKind } from './issue-trackers';
 
 /** The WHATWG `URL` both Node and the browser have; this package compiles with neither's types. */
 declare const URL: new (input: string) => { hostname: string; pathname: string };

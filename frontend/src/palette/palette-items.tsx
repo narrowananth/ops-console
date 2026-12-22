@@ -99,6 +99,7 @@ const OWN_ROWS = new Set<KeybindingCommand>([
   'session.newWithoutRepo',
   'session.find',
   'usage.open',
+  'issues.open',
   'appearance.cycle',
   'workspace.focusNext',
   'workspace.focusPrevious',
@@ -504,14 +505,35 @@ export function usePaletteSources(query: string, open: boolean): PaletteSources 
       run: go('/pull-requests'),
     },
   );
+  actions.push({
+    kind: 'action',
+    value: 'action:issues',
+    title: 'Open issues',
+    description: tracker.data
+      ? repo
+        ? `${repo.name} · ${ISSUE_TRACKER_LABELS[tracker.data.kind]}`
+        : ISSUE_TRACKER_LABELS[tracker.data.kind]
+      : undefined,
+    searchTerms: [
+      'issues',
+      'issue',
+      'bugs',
+      'tracker',
+      'tickets',
+      'triage',
+      ...(tracker.data ? [tracker.data.kind] : []),
+    ],
+    shortcutCommand: 'issues.open',
+    run: go(repo ? `/issues?${new URLSearchParams({ repo: repo.id })}` : '/issues'),
+  });
   if (tracker.data) {
     const found = tracker.data;
     actions.push({
       kind: 'action',
-      value: 'action:issues',
-      title: 'Open issues',
+      value: 'action:issues-web',
+      title: 'Open issues on the tracker',
       description: repo ? `${repo.name} · ${ISSUE_TRACKER_LABELS[found.kind]}` : ISSUE_TRACKER_LABELS[found.kind],
-      searchTerms: ['issues', 'issue', 'bugs', 'tracker', 'tickets', 'triage', found.kind],
+      searchTerms: ['issues', 'issue', 'tracker', 'web', found.kind],
       icon: <ExternalIcon />,
       run: () => void window.open(found.url, '_blank', 'noopener'),
     });

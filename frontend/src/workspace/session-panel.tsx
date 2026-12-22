@@ -34,6 +34,8 @@ import {
   TrashIcon,
   VsCodeIcon,
 } from '../components/ui/icons';
+import { useIssuesReachable } from '../issues/issue-parts';
+import { SessionIssues } from '../issues/session-issues';
 import { ApiError } from '../lib/api';
 import { useRunAction, useSessionActions } from '../lib/project-file-queries';
 import { useOutputFiles, useRepos, useUpdateSession } from '../lib/queries';
@@ -540,6 +542,7 @@ export function SessionPanel({
   onClose: () => void;
 }) {
   const own = servers.filter((server) => server.session_id === session.id);
+  const issuesReachable = useIssuesReachable(session.repo_id);
   const update = useUpdateSession(session.id);
   const allRepos = useRepos().data?.data ?? [];
   // The other Repos tagged with `&name`, A to Z; a Repo that is gone or removed is not listed.
@@ -661,6 +664,11 @@ export function SessionPanel({
             )}
             <PullRequestList rows={pullRequests} />
             {publish && <PublishRow publish={publish} />}
+          </Section>
+        )}
+        {session.repo_id !== null && issuesReachable && (
+          <Section label="Issues">
+            <SessionIssues sessionId={session.id} repoId={session.repo_id} />
           </Section>
         )}
         {own.length > 0 && (

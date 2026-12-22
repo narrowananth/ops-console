@@ -42,6 +42,7 @@ const MonitorView = load(() => import('../monitor/monitor-view'), 'MonitorView')
 const ReposTab = load(() => import('../repos/repos-tab'), 'ReposTab');
 const NewSkillButton = load(() => import('../skills/skills-view'), 'NewSkillButton');
 const SkillsView = load(() => import('../skills/skills-view'), 'SkillsView');
+const IssuesPage = load(() => import('../issues/issues-page'), 'IssuesPage');
 const PullRequestsPage = load(() => import('../workspace/pull-requests-page'), 'PullRequestsPage');
 const SessionsPage = load(() => import('../workspace/sessions-page'), 'SessionsPage');
 const SettingsPage = load(() => import('../settings/settings-page'), 'SettingsPage');
@@ -81,6 +82,7 @@ export function Shell() {
   useCommand('navigation.forward', () => navigate(1));
   useCommand('appearance.cycle', toggleTheme);
   useCommand('usage.open', () => navigate('/usage'));
+  useCommand('issues.open', () => navigate('/issues'));
   // A new Session from any page: the Sessions inbox opens its New Session form.
   const requestNew = useSessionNavigation((state) => state.requestNew);
   useCommand('session.new', () => {
@@ -131,6 +133,16 @@ export function Shell() {
                 <Page title="Pull requests" sub="Open pull requests on your Git hosts">
                   <Loading>
                     <PullRequestsPage />
+                  </Loading>
+                </Page>
+              }
+            />
+            <Route
+              path="/issues"
+              element={
+                <Page title="Issues" sub="Each Repo's issues on its tracker">
+                  <Loading>
+                    <IssuesPage />
                   </Loading>
                 </Page>
               }
