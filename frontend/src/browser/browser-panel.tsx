@@ -22,6 +22,7 @@ import { InspectorLayout, useDockedTabs } from './inspector-dock';
 import { openInspector } from './inspector-window';
 import { LocalServers } from './local-servers';
 import { PageStage } from './page-stage';
+import { openThroughTunnel, tunnelPort } from './preview-tunnel';
 import { TabStrip } from './tab-strip';
 import { blankTabFor, isBlank, tabOnSite } from './tabs';
 import { Toolbar } from './toolbar';
@@ -268,7 +269,14 @@ export function BrowserPanel({
           }}
           inspecting={inspecting !== null}
           onInspect={inspect}
-          onExternal={() => active && external.mutate(active.id)}
+          onExternal={() => {
+            if (!active) return;
+            setRefused(null);
+            // A Paired device's Desktop app opens a page of the console's machine through the Preview tunnel.
+            if (tunnelPort(active.url) !== null)
+              void openThroughTunnel(active.url).then((why) => why && setRefused(why));
+            else external.mutate(active.id);
+          }}
           onClear={() => setClearing(true)}
         />
       )}

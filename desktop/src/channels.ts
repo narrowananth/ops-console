@@ -32,3 +32,8 @@ export const NOTIFICATION_BADGE_CHANNEL = 'ops-console:notification-badge';
 export const WINDOW_BAR_THEME_CHANNEL = 'ops-console:window-bar-theme';
 /** The OS's preferred interface languages and its regional locale (sync): the page's System default language and times. */
 export const SYSTEM_LOCALES_CHANNEL = 'ops-console:system-locales';
+/** A paired console's page opens a Preview tunnel to one of its loopback ports (invoke); the answer is the local port. */
+export const TUNNEL_OPEN_CHANNEL = 'ops-console:tunnel-open';
+/** The app asks a paired console's page for a Socket ticket for one tunnel connection; the page answers on the reply. */
+export const TUNNEL_TICKET_CHANNEL = 'ops-console:tunnel-ticket';
+export const TUNNEL_TICKET_REPLY_CHANNEL = 'ops-console:tunnel-ticket-reply';

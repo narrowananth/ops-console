@@ -48,6 +48,9 @@ export function nextZoom(zoom: number, direction: 1 | -1): number {
   return [...ZOOM_STEPS].reverse().find((step) => step < zoom - 0.001) ?? MIN_ZOOM;
 }
 
+/** The socket path of the Preview tunnel; the loopback port follows it: `/preview-tunnel/5173`. */
+export const PREVIEW_TUNNEL_PATH = '/preview-tunnel';
+
 export const RECORDING_FRAME_RATES = [10, 15, 24, 30, 60] as const;
 
 const customSearchUrl = z
@@ -78,6 +81,8 @@ export const browserSettingSchema = z.object({
   recording_show_input: z.boolean().default(true),
   /** What a Session starts with: `session`, `incognito` or a profile's id. */
   default_profile: profileChoiceSchema.default(SESSION_PROFILE),
+  /** A Paired device's Desktop app may open this machine's loopback servers through the Preview tunnel. */
+  preview_tunnel: z.boolean().default(true),
 });
 export type BrowserSetting = z.infer<typeof browserSettingSchema>;
 export const BROWSER_SETTING_DEFAULT: BrowserSetting = browserSettingSchema.parse({});

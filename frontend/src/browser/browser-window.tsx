@@ -7,6 +7,7 @@ import { deliverPick, usePickEnds } from './element-picks';
 import { InspectorLayout } from './inspector-dock';
 import { openInspector } from './inspector-window';
 import { PageStage } from './page-stage';
+import { openThroughTunnel, tunnelPort } from './preview-tunnel';
 import { Toolbar } from './toolbar';
 
 /**
@@ -62,7 +63,11 @@ export function BrowserWindow({ sessionId, tabId }: { sessionId: string; tabId: 
           setRefused(null);
           setDocked((now) => !now);
         }}
-        onExternal={() => external.mutate(tabId)}
+        onExternal={() => {
+          setRefused(null);
+          if (tunnelPort(tab.url) !== null) void openThroughTunnel(tab.url).then((why) => why && setRefused(why));
+          else external.mutate(tabId);
+        }}
       />
       {sent && (
         <p role="status" className="m-0 px-3.5 py-1.5 text-xs text-neutral-700">
