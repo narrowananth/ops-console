@@ -38,7 +38,7 @@ describe('Session creation', () => {
     expect(plain.body.data).toMatchObject({
       title: 'New session',
       state: 'idle',
-      model: 'claude-sonnet-5-5',
+      model: 'claude-sonnet-5-6',
       effort: 'high',
       access_mode: AccessMode.Full,
       account_id: null,
@@ -70,7 +70,7 @@ describe('runs', () => {
     expect(daemon.sdk.calls[0]).toMatchObject({ prompt: long, configDir: daemon.home });
     expect(daemon.sdk.calls[0]?.options).toMatchObject({
       cwd: WORKING_DIR,
-      model: 'claude-sonnet-5-5',
+      model: 'claude-sonnet-5-6',
       effort: 'high',
     });
   });
