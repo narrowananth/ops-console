@@ -1,18 +1,20 @@
 import { type PointerEvent, useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { consolePx } from '../../app/ui-store';
-import { useStored } from '../../lib/remember';
+import { useStored, useStoredValue } from '../../lib/remember';
 
 /** How a side panel is sized: its stored key, the width it starts at, its narrowest, and what stays for its neighbour. */
 export type PanelSize = { key: string; initial: number; narrowest: number; keep: number };
 
 /**
  * A side panel's width, kept through reloads, and the widest it may be in `container` now: the neighbour keeps its
- * room as the window narrows, and the stored width comes back as it widens.
+ * room as the window narrows, and the stored width comes back as it widens. With a `scope` (a Session's id) the width
+ * is that scope's own, starting from the shared one until it is dragged.
  */
-export function usePanelWidth(size: PanelSize, container: HTMLElement | null) {
+export function usePanelWidth(size: PanelSize, container: HTMLElement | null, scope: string | null = null) {
   const { key, initial, narrowest, keep } = size;
-  const [stored, setStored] = useStored(key, z.number(), initial);
+  const shared = useStoredValue(key, z.number(), initial);
+  const [stored, setStored] = useStored(scope === null ? key : `${key}:${scope}`, z.number(), shared);
   const [room, setRoom] = useState<number | null>(null);
   useEffect(() => {
     const node = container;

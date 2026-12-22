@@ -178,6 +178,7 @@ export function HtmlRenderDialog({ src, render, onClose }: { src: string; render
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: Escape closes a modal dialog natively; the click is the backdrop
     <dialog
+      data-slot="dialog"
       ref={dialog}
       aria-label={`Expanded ${render.title} preview`}
       onCancel={(event) => {

@@ -147,6 +147,7 @@ export function DatePicker({
       {popover.open && (
         <div
           role="dialog"
+          data-slot="popover"
           aria-label={label}
           ref={popover.panel}
           style={popover.style}

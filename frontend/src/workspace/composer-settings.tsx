@@ -19,6 +19,7 @@ import {
 } from '@ops-console/shared';
 import { type KeyboardEvent, type ReactElement, useEffect, useRef, useState } from 'react';
 import { ACCESS_MODES, AGENTS, EFFORTS, MODELS, type ModelOption, useModelOptions } from '../agents/options';
+import { useAppearance } from '../appearance/settings';
 import { AGENT_BRAND } from '../components/ui/brand-icon';
 import { BRANDS, type Brand } from '../components/ui/brands';
 import { LockIcon, PencilIcon, ShieldOffIcon, SparkleIcon } from '../components/ui/icons';
@@ -235,6 +236,7 @@ export function ComposerSettings({
   // The efforts the Session's model takes: Claude's whole list, a GPT model's own.
   const efforts = EFFORTS.filter((one) => (model ?? fallbackOf(session.model)).efforts.includes(one.value));
   const effort = EFFORTS.find((one) => one.value === session.effort);
+  const effortDisplay = useAppearance((state) => state.settings.effortDisplay);
   const mode = ACCESS_MODES.find((one) => one.value === session.access_mode);
   const needle = query.trim().toLowerCase();
   const mine = arrangeModels(
@@ -354,8 +356,17 @@ export function ComposerSettings({
         <span className="min-w-0 truncate">
           {several?.selected
             ? severalLabel(several.selected.map((id) => modelShortName(id, named)))
-            : `${modelShortName(session.model, named)} ${effort?.label ?? session.effort}`}
+            : effortDisplay === 'bars' && efforts.length > 1
+              ? modelShortName(session.model, named)
+              : `${modelShortName(session.model, named)} ${effort?.label ?? session.effort}`}
         </span>
+        {!several?.selected && effortDisplay === 'bars' && efforts.length > 1 && (
+          <EffortBars
+            level={efforts.findIndex((one) => one.value === session.effort) + 1}
+            steps={efforts.length}
+            label={`${effort?.label ?? session.effort} effort`}
+          />
+        )}
         {planning && (
           <span className="flex-none rounded-full bg-accent-100 px-1.5 text-xs font-semibold text-accent-700">
             Plan
@@ -638,5 +649,25 @@ export function ComposerSettings({
         </div>
       )}
     </>
+  );
+}
+
+/**
+ * The Session's effort as bars, one per step the model takes, filled up to the Session's (Settings › Appearance ›
+ * Effort display).
+ */
+function EffortBars({ level, steps, label }: { level: number; steps: number; label: string }) {
+  return (
+    <span role="img" aria-label={label} data-effort-bars className="flex flex-none items-end gap-0.5">
+      {Array.from({ length: steps }, (_, at) => (
+        <span
+          // biome-ignore lint/suspicious/noArrayIndexKey: the bars are steps, fixed in number and order
+          key={at}
+          data-filled={at < level || undefined}
+          style={{ height: `${6 + (at * 8) / Math.max(steps - 1, 1)}px` }}
+          className={`w-1 rounded-sm ${at < level ? 'bg-text' : 'bg-neutral-300'}`}
+        />
+      ))}
+    </span>
   );
 }

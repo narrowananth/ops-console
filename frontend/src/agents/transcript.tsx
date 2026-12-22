@@ -281,6 +281,7 @@ function MessageItem({
       aria-label={agent ? undefined : 'Your message'}
       data-message-id={message.id}
       data-role={message.role}
+      data-message-role={agent ? 'assistant' : 'user'}
       {...placedProps(placement)}
       className={`group mx-5 my-2 flex flex-col gap-1.5 rounded-xl px-5 py-3.5 ${agent ? '' : 'border border-line bg-surface'}`}
     >

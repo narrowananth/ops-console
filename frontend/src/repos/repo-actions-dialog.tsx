@@ -54,6 +54,7 @@ export function RepoActionsDialog({ repo, onClose }: { repo: Repo; onClose: () =
 
   return (
     <dialog
+      data-slot="dialog"
       ref={dialog}
       aria-label={`Actions of ${repo.name}`}
       onCancel={(event) => {

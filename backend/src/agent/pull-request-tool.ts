@@ -17,6 +17,7 @@ import { readSessionTool, type SessionReader } from './read-session-tool';
 import { type SessionGroupToolsDeps, sessionGroupTools } from './session-group-tools';
 import { type BrowserTools, CONSOLE_TOOLS_SERVER, type ProcessTools, sessionTools } from './session-tools';
 import { type SetupTools, setupSessionTools } from './setup-tools';
+import { type ThemeTools, themeTools } from './theme-tools';
 
 export { CONSOLE_TOOLS_SERVER };
 export const OPEN_PULL_REQUEST_TOOL = `mcp__${CONSOLE_TOOLS_SERVER}__open_pull_request`;
@@ -257,6 +258,8 @@ export function consoleToolsServer(
     groups?: SessionGroupToolsDeps | null;
     /** `html_preview` and `html_render`; `localImages` in Full access, `callId` the `html_render` call being run. */
     html?: { tools: HtmlRenderTools; localImages: boolean; callId: () => string } | null;
+    /** `read_theme` and `set_theme`: the operator's chat restyles the console. */
+    theme?: ThemeTools | null;
     /** Aborts when the operator stops the run. */
     signal?: AbortSignal;
   },
@@ -277,6 +280,7 @@ export function consoleToolsServer(
     reader = null,
     groups = null,
     html = null,
+    theme = null,
     signal,
   } = tools;
   return createSdkMcpServer({
@@ -351,6 +355,7 @@ export function consoleToolsServer(
       ...sessionTools(browser, processes, sessionId, signal),
       ...(reader ? [readSessionTool(reader, sessionId)] : []),
       ...(html ? htmlRenderTools(html.tools, sessionId, html.localImages, html.callId) : []),
+      ...(theme ? themeTools(theme) : []),
     ],
   });
 }

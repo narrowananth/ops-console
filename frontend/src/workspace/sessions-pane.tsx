@@ -6,6 +6,8 @@ import {
   type Session,
   type SessionGroup,
   SessionKind,
+  type SessionRowItem,
+  type SessionRowLayout,
   SessionSection,
   SessionState,
   SettledBy,
@@ -17,6 +19,7 @@ import { useEffect, useState } from 'react';
 import { z } from 'zod';
 import { modelName } from '../agent-runs/run-look';
 import { StopIcon } from '../agents/stop-run';
+import { useAppearance } from '../appearance/settings';
 import { Button, Spinner } from '../components/ui/button';
 import { Dropdown } from '../components/ui/dropdown';
 import { useNow } from '../components/ui/elapsed';
@@ -471,9 +474,117 @@ function QuickAction({
 }
 
 /**
- * Three lines: the Repo's badge and name, with the state word and time; the title; then the branch, the pull requests
- * and the model.
+ * A row's lines as the saved Session row layout places its pieces. The default is three lines: the Repo's badge and
+ * name, with the state word and time; the title; then the branch, the pull requests and the model.
  */
+/** The default row's spacing: the bottom line sits under the title, past the state dot. */
+const LINE_LOOK = { top: 'gap-1.5', middle: 'gap-2', bottom: 'gap-2 pl-4' } as const;
+
+function RowLines({
+  session,
+  repo,
+  runStart,
+  selected,
+  layout,
+}: {
+  session: Session;
+  repo: Repo | null;
+  runStart: string | null;
+  selected: boolean;
+  layout: SessionRowLayout;
+}) {
+  // On a busy row the Stop button takes the top right corner while the pointer is on the row or Stop has focus.
+  const underStop = isBusy(session)
+    ? "group-hover:invisible group-has-[[aria-label^='Stop']:focus-visible]:invisible"
+    : '';
+  const piece = (one: SessionRowItem, key: string): React.ReactNode => {
+    switch (one) {
+      case 'repoIcon':
+        return <RepoBadge key={key} repo={repo} />;
+      case 'repoName':
+        return (
+          <span
+            key={key}
+            className={`min-w-0 truncate text-xs ${repo ? 'text-neutral-800' : 'text-neutral-600 italic'}`}
+          >
+            {repo ? repo.name : 'No Repo'}
+          </span>
+        );
+      case 'status':
+        return (
+          <span key={key} className={`flex flex-none items-center gap-1.5 ${underStop}`}>
+            {session.state === SessionState.Working && (
+              <RunChip
+                since={runStart}
+                waiting={session.subagents.some((sub) => sub.status === SubagentStatus.Working)}
+              />
+            )}
+            {!selected && <DraftBadge sessionId={session.id} />}
+            {STATE_WORD[session.state] && (
+              <span className="flex-none rounded-sm bg-accent-100 px-1.25 text-[11px] leading-4 font-medium text-accent-700">
+                {STATE_WORD[session.state]}
+              </span>
+            )}
+          </span>
+        );
+      case 'time':
+        return session.state === SessionState.Working ? null : (
+          <span
+            key={key}
+            className={`flex-none text-[11px] text-neutral-600 tabular-nums ${underStop}`}
+            title={`Started ${new Date(session.created_at).toLocaleString()}, last active ${new Date(session.last_active_at).toLocaleString()}`}
+          >
+            {ago(session.last_active_at).replace(/ ago$/, '')}
+          </span>
+        );
+      case 'stateDot':
+        return (
+          <span
+            key={key}
+            aria-hidden
+            className={`size-2 flex-none rounded-full ${STATE_DOT[session.state]} ${session.state === SessionState.Working ? 'animate-pulse' : ''}`}
+          />
+        );
+      case 'title':
+        return (
+          <span key={key} className="min-w-0 truncate font-medium">
+            {session.title}
+          </span>
+        );
+      case 'branch':
+        return session.branch ? (
+          <span key={key} className="flex min-w-0 items-center gap-1 font-mono text-[11px] text-neutral-600">
+            <span aria-hidden className="size-3.5 flex-none [&>svg]:size-3.5">
+              <BranchIcon />
+            </span>
+            <span className="min-w-0 truncate">{session.branch}</span>
+          </span>
+        ) : null;
+      case 'pullRequest':
+        return (
+          <span key={key} className="flex-none font-mono text-[11px] text-neutral-600">
+            <PullRequestChip session={session} />
+          </span>
+        );
+      case 'model':
+        return (
+          <span key={key} className="flex-none font-mono text-[11px] text-neutral-600">
+            {modelName(session.model)}
+          </span>
+        );
+      case 'spacer':
+        return <span key={key} aria-hidden className="flex-1" />;
+    }
+  };
+  return (['top', 'middle', 'bottom'] as const).map((line) =>
+    layout[line].length === 0 ? null : (
+      <span key={line} data-row-line={line} className={`flex min-w-0 items-center ${LINE_LOOK[line]}`}>
+        {layout[line].map((one, index) => piece(one, `${one}-${index}`))}
+      </span>
+    ),
+  );
+}
+
 function SessionRow({
   session,
   section,
@@ -505,6 +616,7 @@ function SessionRow({
   const tip = settledTip(session, pulls, autoSettleDays);
   // Files dragged from the computer are over the row: dropped, they open the Session in its composer (t3code).
   const [filesOver, setFilesOver] = useState(false);
+  const rowLayout = useAppearance((state) => state.rowLayout);
   return (
     <li
       className={`group relative ${inRange || filesOver ? 'rounded-md bg-accent-100 ring-1 ring-accent-300' : ''}`}
@@ -556,62 +668,7 @@ function SessionRow({
           onClick={onSelect}
           className={`flex w-full flex-col gap-0.5 px-2.5 py-1.75 text-[13px] ${item(selected)}`}
         >
-          <span className="flex items-center gap-1.5">
-            <RepoBadge repo={repo} />
-            <span
-              className={`min-w-0 flex-1 truncate text-xs ${repo ? 'text-neutral-800' : 'text-neutral-600 italic'}`}
-            >
-              {repo ? repo.name : 'No Repo'}
-            </span>
-            {/* On a busy row the Stop button takes this corner while the pointer is on the row or Stop has focus. */}
-            <span
-              className={`flex flex-none items-center gap-1.5 ${
-                isBusy(session) ? "group-hover:invisible group-has-[[aria-label^='Stop']:focus-visible]:invisible" : ''
-              }`}
-            >
-              {session.state === SessionState.Working && (
-                <RunChip
-                  since={runStart}
-                  waiting={session.subagents.some((one) => one.status === SubagentStatus.Working)}
-                />
-              )}
-              {!selected && <DraftBadge sessionId={session.id} />}
-              {STATE_WORD[session.state] && (
-                <span className="flex-none rounded-sm bg-accent-100 px-1.25 text-[11px] leading-4 font-medium text-accent-700">
-                  {STATE_WORD[session.state]}
-                </span>
-              )}
-              {session.state !== SessionState.Working && (
-                <span
-                  className="flex-none text-[11px] text-neutral-600 tabular-nums"
-                  title={`Started ${new Date(session.created_at).toLocaleString()}, last active ${new Date(session.last_active_at).toLocaleString()}`}
-                >
-                  {ago(session.last_active_at).replace(/ ago$/, '')}
-                </span>
-              )}
-            </span>
-          </span>
-          <span className="flex items-center gap-2">
-            <span
-              aria-hidden
-              className={`size-2 flex-none rounded-full ${STATE_DOT[session.state]} ${session.state === SessionState.Working ? 'animate-pulse' : ''}`}
-            />
-            <span className="min-w-0 flex-1 truncate font-medium">{session.title}</span>
-          </span>
-          <span className="flex min-w-0 items-center gap-2 pl-4 font-mono text-[11px] text-neutral-600">
-            {session.branch ? (
-              <span className="flex min-w-0 flex-1 items-center gap-1">
-                <span aria-hidden className="size-3.5 flex-none [&>svg]:size-3.5">
-                  <BranchIcon />
-                </span>
-                <span className="min-w-0 truncate">{session.branch}</span>
-              </span>
-            ) : (
-              <span className="flex-1" />
-            )}
-            <PullRequestChip session={session} />
-            <span className="flex-none">{modelName(session.model)}</span>
-          </span>
+          <RowLines session={session} repo={repo} runStart={runStart} selected={selected} layout={rowLayout} />
         </button>
       </HoverCard>
       <QuickAction session={session} section={section} handlers={onQuick} />

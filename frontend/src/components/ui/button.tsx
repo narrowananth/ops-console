@@ -30,7 +30,15 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   { variant = 'secondary', icon = false, className = '', type = 'button', ...props },
   ref,
 ) {
-  return <button ref={ref} type={type} className={buttonClasses({ variant, icon, className })} {...props} />;
+  return (
+    <button
+      ref={ref}
+      type={type}
+      data-slot="button"
+      className={buttonClasses({ variant, icon, className })}
+      {...props}
+    />
+  );
 });
 
 /** A small turning ring for a button whose work is still going. */

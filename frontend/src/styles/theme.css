@@ -16,7 +16,7 @@
     }
   }
   /* The right panel opening beside the conversation, or over it in a narrow window. */
-  --animate-panel-in: panel-in 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
+  --animate-panel-in: panel-in var(--panel-animation-ms, 180ms) cubic-bezier(0.2, 0.8, 0.2, 1);
   @keyframes panel-in {
     from {
       opacity: 0;
@@ -102,6 +102,14 @@
 
 :root {
   --font-heading-weight: 600;
+  /* Settings › Appearance sets these per browser (src/appearance/apply.ts). */
+  --panel-animation-ms: 200ms;
+  --chat-max-width: none;
+  --glass-opacity: 100%;
+  --appearance-contrast-base: 100%;
+  --appearance-contrast-boost: 0%;
+  --appearance-contrast-border-boost: 0%;
+  --appearance-contrast-target: black;
   /* Outside @theme: Tailwind copies @theme shadows into its utilities, so the dark set could not change them. */
   --shadow-cta: 0 1px 2px rgb(236 48 19 / 0.25), 0 2px 8px rgb(236 48 19 / 0.18);
 }
@@ -175,6 +183,117 @@
   --shadow-cta: 0 1px 2px oklch(0 0 0 / 0.3);
 }
 
+[data-theme="dark"] {
+  --appearance-contrast-target: white;
+}
+
+/*
+ * A theme other than the standard one, or any contrast but 100%: `src/appearance/apply.ts` sets the theme's colour
+ * roles as `--app-theme-*` on the page, and these map them onto the console's colours. The ramps blend the canvas
+ * toward the text, or the accent toward the text, so hovers and tints follow the theme. Contrast below 100% pulls text
+ * and lines toward the canvas; above, it pushes them toward black or white. Status colours outside the theme's roles
+ * (ok, info, skill, diffs) keep their own.
+ */
+html[data-theme-id]:not([data-theme-id=""]) {
+  --contrast-text: color-mix(
+    in oklab,
+    color-mix(in oklab, var(--app-theme-text) var(--appearance-contrast-base), var(--app-theme-canvas)),
+    var(--appearance-contrast-target) var(--appearance-contrast-boost)
+  );
+  --contrast-muted: color-mix(
+    in oklab,
+    color-mix(in oklab, var(--app-theme-text-muted) var(--appearance-contrast-base), var(--app-theme-canvas)),
+    var(--appearance-contrast-target) var(--appearance-contrast-boost)
+  );
+  --contrast-icon: color-mix(
+    in oklab,
+    color-mix(in oklab, var(--app-theme-icon-muted) var(--appearance-contrast-base), var(--app-theme-canvas)),
+    var(--appearance-contrast-target) var(--appearance-contrast-boost)
+  );
+  --contrast-border: color-mix(
+    in oklab,
+    color-mix(in oklab, var(--app-theme-border) var(--appearance-contrast-base), transparent),
+    var(--app-theme-text) var(--appearance-contrast-border-boost)
+  );
+  --contrast-input: color-mix(
+    in oklab,
+    color-mix(in oklab, var(--app-theme-input) var(--appearance-contrast-base), transparent),
+    var(--app-theme-text) var(--appearance-contrast-border-boost)
+  );
+  --color-bg: var(--app-theme-canvas);
+  --color-surface: var(--app-theme-sidebar);
+  --color-card: var(--app-theme-surface);
+  --color-popover: var(--app-theme-surface-overlay);
+  --color-text: var(--contrast-text);
+  --color-line: var(--contrast-border);
+  --color-divider: var(--contrast-input);
+  --color-accent: var(--app-theme-accent);
+  --color-accent-2: var(--app-theme-message-action);
+  --color-warn: var(--app-theme-warning);
+  --color-info: var(--app-theme-update);
+  --color-code: var(--app-theme-code-background);
+  --color-code-text: var(--app-theme-code-foreground);
+  --color-on-fill: var(--app-theme-accent-foreground);
+  --color-neutral-100: color-mix(in oklab, var(--app-theme-text) 3%, var(--app-theme-canvas));
+  --color-neutral-200: var(--app-theme-secondary);
+  --color-neutral-300: color-mix(in oklab, var(--contrast-text) 16%, var(--app-theme-canvas));
+  --color-neutral-400: color-mix(in oklab, var(--contrast-text) 30%, var(--app-theme-canvas));
+  --color-neutral-500: color-mix(in oklab, var(--contrast-text) 42%, var(--app-theme-canvas));
+  --color-neutral-600: var(--contrast-icon);
+  --color-neutral-700: var(--contrast-muted);
+  --color-neutral-800: color-mix(in oklab, var(--contrast-text) 80%, var(--app-theme-canvas));
+  --color-neutral-900: color-mix(in oklab, var(--contrast-text) 90%, var(--app-theme-canvas));
+  --color-accent-100: var(--app-theme-accent-surface);
+  --color-accent-200: var(--app-theme-search-match-background);
+  --color-accent-300: color-mix(in oklab, var(--app-theme-accent) 45%, var(--app-theme-canvas));
+  --color-accent-400: color-mix(in oklab, var(--app-theme-accent) 70%, var(--app-theme-canvas));
+  --color-accent-500: color-mix(in oklab, var(--app-theme-accent) 90%, var(--app-theme-canvas));
+  --color-accent-600: color-mix(in oklab, var(--app-theme-accent) 85%, var(--app-theme-text));
+  --color-accent-700: color-mix(in oklab, var(--app-theme-accent) 70%, var(--app-theme-text));
+  --color-accent-800: color-mix(in oklab, var(--app-theme-accent) 50%, var(--app-theme-text));
+  --color-accent-900: color-mix(in oklab, var(--app-theme-accent) 30%, var(--app-theme-text));
+  --color-accent-2-100: color-mix(in oklab, var(--app-theme-message-action) 12%, var(--app-theme-canvas));
+  --color-accent-2-200: color-mix(in oklab, var(--app-theme-message-action) 22%, var(--app-theme-canvas));
+  --color-accent-2-300: color-mix(in oklab, var(--app-theme-message-action) 45%, var(--app-theme-canvas));
+  --color-accent-2-400: color-mix(in oklab, var(--app-theme-message-action) 70%, var(--app-theme-canvas));
+  --color-accent-2-500: color-mix(in oklab, var(--app-theme-message-action) 90%, var(--app-theme-canvas));
+  --color-accent-2-600: var(--app-theme-message-action-hover);
+  --color-accent-2-700: color-mix(in oklab, var(--app-theme-message-action) 70%, var(--app-theme-text));
+  --color-accent-2-800: color-mix(in oklab, var(--app-theme-message-action) 50%, var(--app-theme-text));
+  --color-accent-2-900: color-mix(in oklab, var(--app-theme-message-action) 30%, var(--app-theme-text));
+  --shadow-cta: 0 1px 2px color-mix(in srgb, var(--app-theme-accent) 30%, transparent);
+}
+
+/* Settings › Appearance › Glass: menus, popovers and dialogs let the page show through, blurred. */
+[data-glass] :is([data-slot="popover"], [data-slot="dialog"]) {
+  background-color: color-mix(in srgb, var(--color-popover) var(--glass-opacity), transparent);
+  backdrop-filter: blur(16px) saturate(1.1);
+}
+
+/* A theme's background image (`--theme-background-image`) shows behind a Session's conversation. */
+[data-workspace-area="conversation"] {
+  background: var(--theme-background-image, none) center / cover no-repeat;
+}
+
+/*
+ * Settings › Appearance › HTML preview width: a page the agent published grows past the message column, up to Wide's
+ * 80rem or the conversation's width less its gutters, centred on the column it sits in.
+ */
+[data-html-preview-width] [data-workspace-area="conversation"] {
+  container-type: inline-size;
+}
+[data-html-preview-width] [data-workspace-area="conversation"] [data-html-render] {
+  --html-preview-target: max(100%, min(var(--html-preview-max), 100cqw - 3rem));
+  width: var(--html-preview-target);
+  margin-inline-start: calc((100% - var(--html-preview-target)) / 2);
+}
+[data-html-preview-width="wide"] {
+  --html-preview-max: 80rem;
+}
+[data-html-preview-width="full"] {
+  --html-preview-max: 100cqw;
+}
+
 /*
  * Settings › Diffs › Blue & orange: added lines blue, removed lines orange, for operators who cannot tell red from
  * green (T3 Code's colorblind palette). Same lightness and chroma as the default rows.
@@ -211,9 +330,28 @@
     background: var(--color-bg);
     color: var(--color-text);
     font-family: var(--font-body);
-    font-size: 14px;
+    font-size: var(--font-size-ui, 14px);
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
+  }
+
+  /* Settings › Appearance › Font smoothing off: the system's own text smoothing. */
+  [data-font-smoothing="system"] body {
+    -webkit-font-smoothing: auto;
+  }
+
+  code {
+    font-family: var(--font-mono);
+  }
+
+  [data-slot="code-block"] pre,
+  [data-slot="code-block"] code {
+    font-size: var(--font-size-code, inherit);
+  }
+
+  [data-slot="composer"] [contenteditable] {
+    font-family: var(--font-prompt, inherit);
+    font-size: var(--font-size-prompt, inherit);
   }
 
   /*
@@ -312,10 +450,6 @@
   ::highlight(composer-quote) {
     color: var(--color-neutral-700);
   }
-
-  code {
-    font-family: var(--font-mono);
-  }
 }
 
 /* A terminal panel stays dark in both themes: light text on near-black, as in the design's `.term`. */
@@ -340,6 +474,18 @@
   --color-accent-900: #4d170e;
   background: var(--color-neutral-900);
   color: var(--color-neutral-100);
+}
+
+html[data-theme-id]:not([data-theme-id=""]) [data-slot="sidebar"] {
+  background-color: var(--app-theme-sidebar);
+  color: var(--app-theme-sidebar-foreground);
+  border-color: var(--app-theme-sidebar-border);
+}
+
+/* Under a theme, the terminal takes its colours. */
+html[data-theme-id]:not([data-theme-id=""]) .term {
+  --color-neutral-900: var(--app-theme-terminal-background);
+  --color-neutral-100: var(--app-theme-terminal-foreground);
 }
 
 .theme-anim,
@@ -432,4 +578,22 @@
 [data-found="true"] {
   background-color: var(--color-accent-100);
   transition: background-color 0.4s;
+}
+
+/* The colour picker's hue strip: the rainbow is the track, the knob a ring. */
+.hue-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid white;
+  border-radius: 9999px;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.4);
+}
+.hue-slider::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border: 2px solid white;
+  border-radius: 9999px;
+  background: transparent;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.4);
 }

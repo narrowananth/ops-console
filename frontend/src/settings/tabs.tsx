@@ -62,7 +62,7 @@ export const TABS: { id: SettingsTab; group: SettingsGroup; label: string; sub: 
     id: 'appearance',
     group: PREFERENCES,
     label: 'Appearance',
-    sub: 'theme, display size',
+    sub: 'themes, fonts, contrast, Session rows, display size',
     icon: icon(
       <>
         <circle cx="12" cy="12" r="9" />

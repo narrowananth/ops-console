@@ -33,6 +33,7 @@ export function ImageGallery({
   if (image === undefined) return null;
   return (
     <dialog
+      data-slot="dialog"
       ref={dialog}
       aria-label={image.name}
       onCancel={(event) => {

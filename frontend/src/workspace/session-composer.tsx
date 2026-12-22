@@ -44,6 +44,7 @@ import { useStored } from '../lib/remember';
 import { useAttachments } from './attachments';
 import { CiteChips } from './cite-chips';
 import { addCites, clearCites, useCites, withCites } from './cites';
+import { ComposerContextStrip } from './composer-context';
 import type { ComposerCommand } from './composer-menus';
 import { ComposerSettings } from './composer-settings';
 import { type ComposerNote, StashBadge, StashMenu, useComposerStash } from './composer-stash';
@@ -575,9 +576,10 @@ export function SessionComposer({
     <div
       ref={frame}
       data-focus-area="composer"
+      data-slot="composer"
       data-composer
       data-empty={empty}
-      className="flex flex-col gap-2 px-6 pb-4"
+      className="mx-auto flex w-full max-w-(--chat-max-width) flex-col gap-2 px-6 pb-4"
     >
       <ApprovalPrompts sessionId={id} />
       <SecretRequestCards sessionId={id} />
@@ -764,6 +766,7 @@ export function SessionComposer({
           }
         />
       </div>
+      {!secondary && <ComposerContextStrip session={session} repos={repos} started={messages.length > 0} />}
       {note && (
         <p
           role="status"

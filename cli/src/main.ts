@@ -50,6 +50,7 @@ import { readServiceEnv, restoreServiceEnv, serviceEnvFile, setServiceEnv } from
 import { serviceStatusLines } from './service-status';
 import { systemd } from './systemd';
 import { taskScheduler } from './task-scheduler';
+import { theme } from './theme';
 import { traceSummary } from './trace';
 import { checkBackupSpace, pointCurrent, readsDatabase, settleUpdate, snapshotDatabase } from './update-safety';
 
@@ -129,6 +130,12 @@ const USAGE = `Usage: ops-console <command>
   devices [approve|deny|revoke <code-or-id>]
               List Paired devices with their verification codes. approve lets in the waiting device
               that shows the code, deny turns it away, revoke ends a device at once.
+  theme show | theme clear
+              Show the Environment theme and mode and the Published themes, or clear the theme
+  theme set <id|file.json> [--id <id>] [--appearance light|dark|system]
+              Set the theme every browser of this console switches to once: a built-in or Published
+              theme's id, or a theme file to publish (under its file name or --id) and set. --appearance
+              sets the mode too, or alone. A browser keeps the operator's own later pick.
   --version   Print the installed version
 
 service.env in the data folder holds KEY=VALUE lines the daemon reads at each start (not PATH or the
@@ -982,6 +989,7 @@ const commands: Record<string, () => Promise<number> | number> = {
   remote: withDaemon(remote),
   pair: withDaemon(pair),
   devices: withDaemon(devices),
+  theme: withDaemon(theme),
   '--version': version,
 };
 

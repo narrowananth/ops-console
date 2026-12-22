@@ -77,6 +77,7 @@ function SampleDialog({ sample, onClose }: { sample: Sample; onClose: () => void
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: Escape closes a modal dialog natively; the click is the backdrop
     <dialog
+      data-slot="dialog"
       ref={dialog}
       aria-label="Sample"
       onCancel={(event) => {

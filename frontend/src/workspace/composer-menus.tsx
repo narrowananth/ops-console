@@ -350,6 +350,7 @@ export function useComposerMenus({
     menu: (
       <div
         role="listbox"
+        data-slot="popover"
         aria-label={TITLE[mode]}
         className="flex min-h-0 flex-col overflow-y-auto rounded-lg border border-line bg-popover p-1.5 shadow-lg"
       >

@@ -100,6 +100,7 @@ const OWN_ROWS = new Set<KeybindingCommand>([
   'session.find',
   'usage.open',
   'appearance.cycle',
+  'theme.select',
   'workspace.focusNext',
   'workspace.focusPrevious',
   'session.pin',
@@ -668,6 +669,7 @@ export function usePaletteSources(query: string, open: boolean): PaletteSources 
       value: CHANGE_THEME,
       title: 'Change theme',
       searchTerms: ['change theme', 'appearance', 'colors', 'palette'],
+      shortcutCommand: 'theme.select',
       groups: [
         {
           value: 'themes',

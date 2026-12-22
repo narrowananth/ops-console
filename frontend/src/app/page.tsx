@@ -24,7 +24,7 @@ export function Page({
   children: ReactNode;
 }) {
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <div data-slot="page" className="flex min-h-0 min-w-0 flex-1 flex-col">
       {actions ? (
         <header className="h-10 flex-none border-b border-line">
           <div className={`mx-auto flex h-full w-full items-center gap-2 px-8 ${WIDTH[width]}`}>

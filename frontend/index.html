@@ -5,6 +5,30 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Ops Console</title>
+    <script>
+      // Draws the light or dark choice and the saved theme before the first paint (src/appearance/apply.ts writes it).
+      (() => {
+        const root = document.documentElement;
+        try {
+          const choice = localStorage.getItem('ops-console-theme');
+          const mode =
+            choice === 'light' || choice === 'dark'
+              ? choice
+              : matchMedia('(prefers-color-scheme: dark)').matches
+                ? 'dark'
+                : 'light';
+          root.dataset.theme = mode;
+          const look = JSON.parse(localStorage.getItem('ops-console-theme-boot') || 'null');
+          if (!look?.modes?.[mode]) return;
+          const vars = Object.assign({}, look.vars, look.modes[mode].vars);
+          for (const name in vars) root.style.setProperty(name, vars[name]);
+          if (look.modes[mode].id) root.dataset.themeId = look.modes[mode].id;
+          for (const attribute in look.attrs) root.setAttribute(attribute, look.attrs[attribute]);
+        } catch {
+          // Storage unreadable: the console draws its standard look.
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

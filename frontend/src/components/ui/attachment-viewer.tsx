@@ -160,6 +160,7 @@ export function AttachmentViewer({
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: Escape closes a modal dialog natively; the click is the backdrop
     <dialog
+      data-slot="dialog"
       ref={dialog}
       aria-label={viewed.name}
       onCancel={(event) => {

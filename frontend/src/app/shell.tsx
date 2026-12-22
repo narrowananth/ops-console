@@ -1,6 +1,8 @@
 import { type ComponentType, lazy, type ReactNode, Suspense } from 'react';
 import { Navigate, Route, Routes, useNavigate, useSearchParams } from 'react-router-dom';
 import { useHealthAlerts } from '../agent-runs/alerts';
+import { ThemeEditorHost } from '../appearance/theme-editor-panel';
+import { useThemeSync } from '../appearance/theme-sync';
 import { Empty } from '../components/ui/empty';
 import { useCommand, useKeybindingDispatch } from '../keybindings/commands';
 import { cycleFocusArea, useRememberAreaFocus } from '../keybindings/focus-areas';
@@ -12,6 +14,7 @@ import { useSessionNotifications } from '../notifications/coordinator';
 import { NotificationToasts } from '../notifications/toasts';
 import { useWindowTitle } from '../notifications/window-title';
 import { CommandPalette } from '../palette/command-palette';
+import { openPalette } from '../palette/palette-store';
 import { DeviceRequests, usePairingAlerts } from '../remote/device-approval';
 import { OldAccountsAddress, OldAgentRunsAddress } from '../settings/old-addresses';
 import { sessionPath } from '../workspace/links';
@@ -74,13 +77,15 @@ export function Shell() {
   useRememberAreaFocus();
   useOpenRequests();
   useWebLinks();
+  useThemeSync();
   const navigate = useNavigate();
-  const toggleTheme = useUi((state) => state.toggleTheme);
+  const cycleThemeChoice = useUi((state) => state.cycleThemeChoice);
   useCommand('workspace.focusNext', () => cycleFocusArea(1));
   useCommand('workspace.focusPrevious', () => cycleFocusArea(-1));
   useCommand('navigation.back', () => navigate(-1));
   useCommand('navigation.forward', () => navigate(1));
-  useCommand('appearance.cycle', toggleTheme);
+  useCommand('appearance.cycle', cycleThemeChoice);
+  useCommand('theme.select', () => openPalette({ kind: 'change-theme' }));
   useCommand('usage.open', () => navigate('/usage'));
   // A new Session from any page: the Sessions inbox opens its New Session form.
   const requestNew = useSessionNavigation((state) => state.requestNew);
@@ -100,6 +105,7 @@ export function Shell() {
       <RecentSessionSwitcher />
       <DeviceRequests />
       <NotificationToasts />
+      <ThemeEditorHost />
       <BackgroundSessionAnnouncer />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <VersionSkewNotice />

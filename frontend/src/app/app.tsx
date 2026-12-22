@@ -159,7 +159,6 @@ export function App() {
   useDiffColors();
   useEffect(watchSystemTheme, []);
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
     pageIcon()?.setAttribute('href', FAVICON[theme]);
   }, [theme]);
   return (
