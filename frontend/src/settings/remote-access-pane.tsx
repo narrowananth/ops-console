@@ -132,11 +132,17 @@ function ModeSection({ access }: { access: RemoteAccess }) {
   const portNumber = Number(port);
   const portValid = Number.isInteger(portNumber) && portNumber >= 1 && portNumber <= 65535;
   const approval = useSetRequireApproval();
-  const apply = (mode: RemoteAccessMode) =>
-    set.mutate(portValid && portNumber !== access.port ? { mode, port: portNumber } : { mode });
+  // The choice shows at once; turning on Tailscale can take seconds, and a failure puts the old mode back. It is held
+  // here, as the mutation reads pending only on its next tick and the radio would show the old mode until then.
+  const [picked, setPicked] = useState<RemoteAccessMode | null>(null);
+  const apply = (mode: RemoteAccessMode) => {
+    setPicked(mode);
+    set.mutate(portValid && portNumber !== access.port ? { mode, port: portNumber } : { mode }, {
+      onSettled: () => setPicked(null),
+    });
+  };
   const error = set.error?.message ?? approval.error?.message ?? access.error;
-  // The choice shows at once; turning on Tailscale can take seconds, and a failure puts the old mode back.
-  const mode = set.isPending ? set.variables.mode : access.mode;
+  const mode = picked ?? access.mode;
   const requireApproval = approval.isPending ? approval.variables.require_approval : access.require_approval;
   return (
     <Section

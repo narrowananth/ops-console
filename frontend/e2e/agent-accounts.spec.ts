@@ -829,7 +829,9 @@ test('a saved default model the plan does not offer reads by name, never its id,
   await expect(list.getByRole('option', { name: /GPT 6\.3 Astra.*Not on your plan/ })).toBeDisabled();
 });
 
-test('the sidebar card opens Agent accounts, with each agent that has an account under its name', async ({ page }) => {
+test("the sidebar card's arrow opens Agent accounts, with each agent that has an account under its name", async ({
+  page,
+}) => {
   await routeAccounts(page, TWO);
   await page.goto(`${daemon.url}/#token=${daemon.token}`);
 

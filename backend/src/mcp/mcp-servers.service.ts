@@ -517,7 +517,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
       {},
       previous.length > 0 ? previous : null,
     );
-    this.dropRemoved(name);
+    this.registeredAgain(name);
   }
 
   /**
@@ -1096,7 +1096,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
       null,
       oauth,
     );
-    this.dropRemoved(spec.name);
+    this.registeredAgain(spec.name);
     return true;
   }
 
@@ -1512,6 +1512,11 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
       if (enabled) tx.delete(disabledMcpServers).where(eq(disabledMcpServers.name, name)).run();
       else tx.insert(disabledMcpServers).values({ name }).onConflictDoNothing().run();
     });
+  }
+
+  /** A Remove made while it registered is queued after it and keeps its Removed row. */
+  private registeredAgain(name: string): void {
+    if (!this.leaving.has(name)) this.dropRemoved(name);
   }
 
   private dropRemoved(name: string): void {

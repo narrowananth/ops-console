@@ -134,7 +134,10 @@ describe('xAI sign-in', () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
     pending.cancel();
     await expect(pending.done).rejects.toBeInstanceOf(SignInCancelledError);
+    // A poll sent just before the cancel can reach the server after it; count from once it has landed.
+    await new Promise((resolve) => setTimeout(resolve, 50));
     const polls = tokenForms.length;
+    // Five polling intervals: a poller still running would send more.
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(tokenForms.length).toBe(polls);
   });

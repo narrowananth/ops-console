@@ -231,6 +231,11 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   const stop = useStopSession(id);
   const startSideChat = useStartSideChat(id);
   const restartAgent = useRestartAgent(id);
+  const restart = () =>
+    restartAgent.mutate(undefined, {
+      onSuccess: () => showNotice('The next message starts a new agent session', null),
+      onError: (error) => showNotice(`Could not restart the agent session: ${error.message}`, null, true),
+    });
   // Side chats ask beside a Session that works in a folder of its own; a side chat may have its own.
   const sideChatsAllowed =
     (session?.kind === SessionKind.Repo || session?.kind === SessionKind.Anonymous) && session.pr_action === null;
@@ -475,7 +480,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
           {
             name: 'restart',
             description: 'Restart agent session: the next message picks up changed skills, plugins and MCP servers',
-            run: () => restartAgent.mutate(),
+            run: restart,
           },
         ]
       : []),
@@ -557,7 +562,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
       : null,
   );
   useCommand('session.pin', session ? () => void act(session, { action: session.pinned_at ? 'unpin' : 'pin' }) : null);
-  useCommand('session.restartAgent', hasBrowser && !working ? () => restartAgent.mutate() : null);
+  useCommand('session.restartAgent', hasBrowser && !working ? restart : null);
   const restartKey = useShortcutLabel('session.restartAgent');
   const panelKey = useShortcutLabel('sessionPanel.toggle');
   const popOutKey = useShortcutLabel('session.popOut');
@@ -646,6 +651,23 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
               session={session}
               snoozed={session.snoozed_until !== null && Date.parse(session.snoozed_until) > Date.now()}
               placement="header"
+              first={
+                hasBrowser
+                  ? (close) => (
+                      <MenuItem
+                        hint={restartKey ?? undefined}
+                        disabled={working}
+                        title="The next message starts a new agent process, which reads skills, plugins and MCP servers again"
+                        onClick={() => {
+                          close();
+                          restart();
+                        }}
+                      >
+                        Restart agent session
+                      </MenuItem>
+                    )
+                  : undefined
+              }
             />
             <MenuButton
               label="Copy"
@@ -699,33 +721,6 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
             >
               {copyLabel(copied, 'Copy')}
             </MenuButton>
-            {hasBrowser && (
-              <MenuButton
-                label="Session actions"
-                title={
-                  restartAgent.isError
-                    ? `Could not restart the agent session: ${restartAgent.error.message}`
-                    : restartAgent.isSuccess
-                      ? 'The next message starts a new agent session'
-                      : 'Session actions'
-                }
-                width="w-72"
-                menuChildren={(close) => (
-                  <MenuItem
-                    hint={restartKey ?? undefined}
-                    disabled={working}
-                    onClick={() => {
-                      close();
-                      restartAgent.mutate();
-                    }}
-                  >
-                    Restart agent session
-                  </MenuItem>
-                )}
-              >
-                {restartAgent.isSuccess ? 'Restarted' : '⋯'}
-              </MenuButton>
-            )}
             {onPopOut && (
               <Button
                 variant="plain"

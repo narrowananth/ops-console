@@ -56,10 +56,10 @@ test('Settings › Keybindings rebinds a command: capture, conflict and unknown-
 
 test('Unassign frees a default shortcut, and Reset to default brings it back', async ({ page }) => {
   await page.goto(`${daemon.url}/settings?tab=keybindings#token=${daemon.token}`);
-  await page.getByRole('searchbox', { name: 'Search keybindings' }).fill('switch light');
+  await page.getByRole('searchbox', { name: 'Search keybindings' }).fill('cycle system');
   const row = page.getByRole('list', { name: 'Keybindings' }).getByRole('listitem').first();
   await row.getByRole('button', { name: 'Unassign' }).click();
-  await expect(row.getByRole('button', { name: 'Shortcut for Switch light and dark' })).toHaveText('Unassigned');
+  await expect(row.getByRole('button', { name: 'Shortcut for Cycle System, Light and Dark' })).toHaveText('Unassigned');
   await page
     .getByRole('list', { name: 'Keybindings' })
     .getByRole('listitem')

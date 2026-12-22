@@ -126,8 +126,7 @@ test('/clear leaves a New session line; the / menu has goal, compact, clear and 
 
 test('Session actions › Restart agent session', async ({ page }) => {
   const state = await open(page, fakeSession({}));
-  // The header has two menus of that name: Restart sits in the one titled so, not the lifecycle one beside it.
-  await page.getByRole('button', { name: 'Session actions' }).and(page.getByTitle('Session actions')).click();
+  await page.getByRole('button', { name: 'Session actions' }).click();
   await page.getByRole('menuitem', { name: /Restart agent session/ }).click();
   await expect.poll(() => state.calls).toEqual(['restart']);
 });

@@ -11,7 +11,7 @@ import {
   type UndoStep,
   undoStepApplies,
 } from '@ops-console/shared';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { MenuButton, MenuItem } from '../browser/menu-button';
 import { Button } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
@@ -236,10 +236,13 @@ export function SessionMenu({
   session,
   snoozed,
   placement = 'row',
+  first,
 }: {
   session: Session;
   snoozed: boolean;
   placement?: 'row' | 'header';
+  /** Items the header's menu lists above the lifecycle ones, such as Restart agent session. */
+  first?: (close: () => void) => ReactNode;
 }) {
   const act = useLifecycleAct();
   const setting = useSessionLifecycleSetting();
@@ -283,6 +286,12 @@ export function SessionMenu({
           width="w-64"
           menuChildren={(close) => (
             <>
+              {first && (
+                <>
+                  {first(close)}
+                  <div className="my-1 border-t border-line" />
+                </>
+              )}
               <MenuItem onClick={() => perform(close, { action: session.pinned_at ? 'unpin' : 'pin' })}>
                 {session.pinned_at ? 'Unpin' : 'Pin'}
               </MenuItem>

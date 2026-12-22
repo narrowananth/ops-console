@@ -356,7 +356,8 @@ describe('AWS CLI v2', () => {
       {
         file: 'install',
         args: ['-i', '/home/op/.local/aws-cli', '-b', '/home/op/.local/bin', '--update'],
-        executable: true,
+        // Windows keeps no execute bit; the installer runs only on Linux.
+        executable: process.platform !== 'win32',
       },
     ]);
   });
