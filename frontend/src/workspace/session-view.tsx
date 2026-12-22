@@ -57,6 +57,7 @@ import {
 } from '../lib/queries';
 import { useStored } from '../lib/remember';
 import { useScopes } from '../lib/remote-queries';
+import { useLifecycle } from '../lib/session-lifecycle-queries';
 import { useRegenerateTitle } from '../lib/text-generation-queries';
 import { Followed, lastJob } from '../triggers/job-steps';
 import { ActionCommands } from './action-commands';
@@ -75,7 +76,7 @@ import { fileRestore, RewindDialog } from './rewind-dialog';
 import { type ReplySelection, type SelectionAction, SelectionActions } from './selection-actions';
 import { type Reverted, SessionComposer } from './session-composer';
 import { DIFF_PANEL, DiffPanel, showLatestTurn } from './session-diff';
-import { SessionMenu, settleBlocker, showNotice, useLifecycleAct } from './session-lifecycle';
+import { heldUnread, SessionMenu, settleBlocker, showNotice, useLifecycleAct } from './session-lifecycle';
 import { type PullRequestRow, SessionPanel, SubagentWait, type Surface, workingSubagents } from './session-panel';
 import { SESSION_STATE_TIP } from './sessions-pane';
 import { SideChatPane } from './side-chat-pane';
@@ -408,6 +409,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   const [findRequest, setFindRequest] = useState(0);
   const [copied, copy] = useCopy();
   const act = useLifecycleAct();
+  useMarkRead(id, session?.unread === true);
   const regenerate = useRegenerateTitle();
   // Regenerate title on the open Session: unbound by default, as t3code's thread.regenerateTitle.
   useCommand(
@@ -503,6 +505,8 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
     rightPanelOpen: rightPanel !== null,
     terminalOpen: hasBrowser && terminalsOpen,
     previewOpen: rightPanel === 'browser',
+    // No turn yet: mod+Enter starts it in the background (`composer.sendBackground`).
+    sessionUnstarted: messages.data !== undefined && messages.data.length === 0 && !working,
   });
   useCommand('rightPanel.toggle', () => {
     if (rightPanel === null) setSessionOpen(true);
@@ -657,6 +661,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
           <span className="ml-auto flex flex-none items-center gap-1">
             <SessionMenu
               session={session}
+              onPopOut={onPopOut}
               placement="header"
               face={HEADER_MENU_BUTTON}
               first={
@@ -1154,5 +1159,29 @@ function DeleteFiles({
         {!restore.ok && restore.why && <span className="block text-xs">{restore.why}</span>}
       </span>
     </label>
+  );
+}
+
+/**
+ * Opening a Session reads it, and a turn that finishes while it is open reads too, once the window has focus. One the
+ * operator marked unread here stays unread until it is opened again (docs/specs/cli-and-keys.md 16, 17).
+ */
+function useMarkRead(id: string, unread: boolean): void {
+  const { mutate } = useLifecycle();
+  useEffect(() => {
+    if (!unread) return;
+    const read = () => {
+      if (heldUnread.has(id) || document.visibilityState !== 'visible' || !document.hasFocus()) return;
+      mutate({ id, call: { action: 'read' } });
+    };
+    read();
+    window.addEventListener('focus', read);
+    return () => window.removeEventListener('focus', read);
+  }, [id, unread, mutate]);
+  useEffect(
+    () => () => {
+      heldUnread.delete(id);
+    },
+    [id],
   );
 }

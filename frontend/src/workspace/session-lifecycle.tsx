@@ -11,12 +11,14 @@ import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } fro
 import { MenuButton, MenuItem } from '../browser/menu-button';
 import { Button } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
+import type { ContextMenuEntry } from '../components/ui/context-menu';
 import { useCommand, useShortcutLabel } from '../keybindings/commands';
 import { COPY_FAILED, copyText } from '../lib/clipboard';
 import { useAgentRuns, useRunControls } from '../lib/queries';
 import { useSessionGroupActions, useSessionGroups } from '../lib/session-groups-queries';
 import { type LifecycleCall, sendLifecycle, useApplySession, useLifecycle } from '../lib/session-lifecycle-queries';
 import { useRegenerateTitle } from '../lib/text-generation-queries';
+import { openSessionId } from '../notifications/coordinator';
 import { sessionPath } from './links';
 
 /** How long the undo toast shows. */
@@ -44,6 +46,14 @@ const DONE: Record<UndoableAction, string> = {
   settle: 'Settled',
   unpin: 'Unpinned',
   archive: 'Archived',
+};
+
+/** What the toast says once a call with no Undo is done on several Sessions. */
+const DONE_OTHER: Partial<Record<LifecycleCall['action'], string>> = {
+  pin: 'Pinned',
+  read: 'Marked read',
+  unread: 'Marked unread',
+  unsettle: 'Reopened',
 };
 
 /** The call one Undo step makes. */
@@ -93,16 +103,17 @@ export function useLifecycleBatch(): (sessions: Session[], call: LifecycleCall) 
     const action = undoable(call);
     const undo: { id: string; steps: UndoStep[] }[] = [];
     let refused: string | null = null;
+    let count = 0;
     for (const session of sessions) {
       try {
         await lifecycle.mutateAsync({ id: session.id, call });
+        count += 1;
         if (action !== null) undo.push({ id: session.id, steps: planUndo(action, session) });
       } catch (error) {
         refused ??= error instanceof Error ? error.message : String(error);
       }
     }
-    const done = action === null ? 'Done' : DONE[action];
-    const count = undo.length === 0 && action === null ? sessions.length : undo.length;
+    const done = action === null ? (DONE_OTHER[call.action] ?? 'Done') : DONE[action];
     if (count === 0 && refused !== null) showNotice(refused, null, true);
     else showNotice(`${done}: ${count} Session${count === 1 ? '' : 's'}`, undo.length > 0 ? undo : null);
     return count;
@@ -203,24 +214,25 @@ export const ROW_BUTTON =
 
 const HEADING = 'px-2.5 pt-2 pb-1 text-[11px] font-semibold tracking-[0.06em] text-neutral-600 uppercase';
 
+/** Why Mark unread does nothing for a Session now; null when it can. */
+export const unreadBlocker = (session: Session): string | null =>
+  session.unread || session.can_mark_unread ? null : 'No turn has finished yet';
+
+/** Mark read or unread, by where the Session stands now. */
+export const readCall = (session: Session): LifecycleCall => ({ action: session.unread ? 'read' : 'unread' });
+
+/** Sessions marked unread in this window while open: opening one again is what reads it (docs/specs/cli-and-keys.md 17). */
+export const heldUnread = new Set<string>();
+
 /**
- * A Session's menu (t3code's thread menu): Pin, Settle, the usage limit's Resume, Organize (groups),
- * Rename-adjacent title work, Copy, Auto-settle and Archive. The row shows it on hover; the open Session's header shows it
- * too (`placement="header"`), drawn with the header's `face`.
+ * A Session's actions (t3code's thread menu): Pin, Settle, Mark read or unread, the usage limit's Resume, Organize
+ * (groups), Regenerate title, Copy, Open in a window, Auto-settle and Archive. The row's `⋯` button and its right-click
+ * menu list the same rows. `dialog` is the group dialog the actions open; render it once beside them.
  */
-export function SessionMenu({
-  session,
-  placement = 'row',
-  face,
-  first,
-}: {
-  session: Session;
-  placement?: 'row' | 'header';
-  /** The button's classes in the header, to match the buttons beside it. */
-  face?: string;
-  /** Items the header's menu lists above the lifecycle ones, such as Restart agent session. */
-  first?: (close: () => void) => ReactNode;
-}) {
+export function useSessionActions(
+  session: Session,
+  onPopOut?: () => void,
+): { entries: () => ContextMenuEntry[]; dialog: ReactNode } {
   const act = useLifecycleAct();
   const regenerate = useRegenerateTitle();
   const groups = useSessionGroups();
@@ -228,21 +240,169 @@ export function SessionMenu({
   const run = useAgentRuns().data?.find((one) => one.session.id === session.id);
   const controls = useRunControls(session.id);
   const [grouping, setGrouping] = useState(false);
-  const settleWhy = settleBlocker(session);
-  const reset = limitResetOf(run);
-  const groupsOn = groups.data?.enabled ?? false;
-  const grouped = session.group_id !== null;
-  const perform = (close: () => void, call: LifecycleCall) => {
-    close();
-    void act(session, call);
+  const readKey = useShortcutLabel('session.toggleRead');
+  const entries = (): ContextMenuEntry[] => {
+    const settleWhy = settleBlocker(session);
+    const unreadWhy = unreadBlocker(session);
+    const reset = limitResetOf(run);
+    const groupsOn = groups.data?.enabled ?? false;
+    const grouped = session.group_id !== null;
+    const perform = (call: LifecycleCall) => () => {
+      if (call.action === 'unread' && openSessionId() === session.id) heldUnread.add(session.id);
+      void act(session, call);
+    };
+    const failed = (error: Error) => showNotice(error.message, null, true);
+    const link = `${window.location.origin}${sessionPath(session.id)}`;
+    const list: ContextMenuEntry[] = [
+      {
+        label: session.pinned_at ? 'Unpin' : 'Pin',
+        onSelect: perform({ action: session.pinned_at ? 'unpin' : 'pin' }),
+      },
+      session.settled_at
+        ? { label: 'Reopen', onSelect: perform({ action: 'unsettle' }) }
+        : {
+            label: 'Settle',
+            disabled: settleWhy !== null,
+            title: settleWhy ?? 'Mark it done: it moves to Settled and stays searchable',
+            onSelect: perform({ action: 'settle' }),
+          },
+      session.unread
+        ? { label: 'Mark read', hint: readKey ?? undefined, onSelect: perform({ action: 'read' }) }
+        : {
+            label: 'Mark unread',
+            hint: readKey ?? undefined,
+            disabled: unreadWhy !== null,
+            title: unreadWhy ?? 'Bold in the list again until you next open it',
+            onSelect: perform({ action: 'unread' }),
+          },
+    ];
+    if (reset !== null) {
+      list.push(
+        { heading: 'Usage limit' },
+        {
+          label: 'Resume',
+          disabled: controls.resume.isPending,
+          title: 'Start the run again now, on an account with room',
+          onSelect: () => controls.resume.mutate(undefined, { onError: failed }),
+        },
+      );
+      if (run?.resume?.at) {
+        list.push({
+          label: 'Cancel auto-resume',
+          title: 'It stays ended when the account frees up',
+          onSelect: () => controls.cancelResume.mutate(undefined, { onError: failed }),
+        });
+      }
+    }
+    list.push({ separator: true });
+    if (groupsOn) {
+      list.push({ label: grouped ? 'Move to group…' : 'Add to group…', onSelect: () => setGrouping(true) });
+      if (grouped) {
+        list.push({
+          label: 'Remove from group',
+          onSelect: () => groupActions.leave.mutate(session.id, { onError: failed }),
+        });
+      }
+    }
+    list.push(
+      {
+        label: regenerate.isPending ? 'Regenerating…' : 'Regenerate title',
+        disabled: regenerate.isPending,
+        title: 'Write the title again from the whole conversation, with the text generator',
+        onSelect: () =>
+          regenerate.mutate(session.id, {
+            onSuccess: (done) =>
+              showNotice(done.outcome === 'renamed' ? `Renamed “${done.title}”` : `Kept “${done.title}”`, null),
+            onError: failed,
+          }),
+      },
+      { label: 'Copy link', title: 'A link that opens this Session', onSelect: () => copyNoticed('the link', link) },
+      {
+        label: 'Copy Session ID',
+        title: "The Session's ID, for scripts and the CLI",
+        onSelect: () => copyNoticed('the Session ID', session.id),
+      },
+    );
+    const branch = session.branch;
+    if (branch) list.push({ label: 'Copy branch', onSelect: () => copyNoticed('the branch', branch) });
+    if (onPopOut) list.push({ label: 'Open in a window', title: 'Show it in a window of its own', onSelect: onPopOut });
+    list.push(
+      { heading: 'Auto-settle' },
+      { label: 'On', selected: session.auto_settle, onSelect: perform({ action: 'auto_settle', on: true }) },
+      {
+        label: 'Never',
+        selected: !session.auto_settle,
+        title: 'Auto-settle leaves this Session alone',
+        onSelect: perform({ action: 'auto_settle', on: false }),
+      },
+      { separator: true },
+      {
+        label: 'Archive',
+        title: 'Out of the inbox and the search, into Settings › Archive. A run going stops.',
+        onSelect: perform({ action: 'archive' }),
+      },
+    );
+    return list;
   };
-  const regenerateTitle = () =>
-    regenerate.mutate(session.id, {
-      onSuccess: (done) =>
-        showNotice(done.outcome === 'renamed' ? `Renamed “${done.title}”` : `Kept “${done.title}”`, null),
-      onError: (error) => showNotice(error.message, null, true),
-    });
-  const link = `${window.location.origin}${sessionPath(session.id)}`;
+  return {
+    entries,
+    dialog: grouping ? <GroupDialog sessions={[session]} onClose={() => setGrouping(false)} /> : null,
+  };
+}
+
+/** Draws menu rows in a `MenuButton`'s menu; a click closes it first. */
+export function MenuEntries({ entries, close }: { entries: ContextMenuEntry[]; close: () => void }) {
+  return entries.map((entry, at) =>
+    'separator' in entry ? (
+      // biome-ignore lint/suspicious/noArrayIndexKey: rows sit by position
+      <div key={at} className="my-1 border-t border-line" />
+    ) : 'heading' in entry ? (
+      // biome-ignore lint/suspicious/noArrayIndexKey: rows sit by position
+      <div key={at} className={HEADING}>
+        {entry.heading}
+      </div>
+    ) : (
+      <MenuItem
+        // biome-ignore lint/suspicious/noArrayIndexKey: rows sit by position
+        key={at}
+        selected={entry.selected}
+        disabled={entry.disabled}
+        title={entry.title}
+        hint={entry.hint}
+        onClick={() => {
+          close();
+          entry.onSelect();
+        }}
+      >
+        {entry.label}
+      </MenuItem>
+    ),
+  );
+}
+
+/**
+ * A Session's `⋯` menu. The row shows it on hover; the open Session's header shows it too (`placement="header"`), drawn
+ * with the header's `face`. A row passes the `actions` it also opens on right-click.
+ */
+export function SessionMenu({
+  session,
+  placement = 'row',
+  face,
+  first,
+  actions,
+  onPopOut,
+}: {
+  session: Session;
+  placement?: 'row' | 'header';
+  /** The button's classes in the header, to match the buttons beside it. */
+  face?: string;
+  /** Items the header's menu lists above the lifecycle ones, such as Restart agent session. */
+  first?: (close: () => void) => ReactNode;
+  /** The rows the menu lists, when the caller holds them; else the Session's own. */
+  actions?: () => ContextMenuEntry[];
+  onPopOut?: () => void;
+}) {
+  const own = useSessionActions(session, onPopOut);
   return (
     <>
       <div
@@ -254,7 +414,7 @@ export function SessionMenu({
       >
         <MenuButton
           label={placement === 'row' ? `Actions for ${session.title}` : 'Session actions'}
-          title="Pin, settle, group, title, copy or archive"
+          title="Pin, settle, mark read, group, title, copy or archive"
           face={placement === 'row' ? `${ROW_BUTTON} w-7 p-0` : face}
           width="w-64"
           menuChildren={(close) => (
@@ -265,132 +425,7 @@ export function SessionMenu({
                   <div className="my-1 border-t border-line" />
                 </>
               )}
-              <MenuItem onClick={() => perform(close, { action: session.pinned_at ? 'unpin' : 'pin' })}>
-                {session.pinned_at ? 'Unpin' : 'Pin'}
-              </MenuItem>
-              {session.settled_at ? (
-                <MenuItem onClick={() => perform(close, { action: 'unsettle' })}>Reopen</MenuItem>
-              ) : (
-                <MenuItem
-                  disabled={settleWhy !== null}
-                  title={settleWhy ?? 'Mark it done: it moves to Settled and stays searchable'}
-                  onClick={() => perform(close, { action: 'settle' })}
-                >
-                  Settle
-                </MenuItem>
-              )}
-              {reset !== null && (
-                <>
-                  <div className={HEADING}>Usage limit</div>
-                  <MenuItem
-                    disabled={controls.resume.isPending}
-                    title="Start the run again now, on an account with room"
-                    onClick={() => {
-                      close();
-                      controls.resume.mutate(undefined, { onError: (error) => showNotice(error.message, null, true) });
-                    }}
-                  >
-                    Resume
-                  </MenuItem>
-                  {run?.resume?.at && (
-                    <MenuItem
-                      title="It stays ended when the account frees up"
-                      onClick={() => {
-                        close();
-                        controls.cancelResume.mutate(undefined, {
-                          onError: (error) => showNotice(error.message, null, true),
-                        });
-                      }}
-                    >
-                      Cancel auto-resume
-                    </MenuItem>
-                  )}
-                </>
-              )}
-              <div className="my-1 border-t border-line" />
-              {groupsOn && (
-                <>
-                  <MenuItem
-                    onClick={() => {
-                      close();
-                      setGrouping(true);
-                    }}
-                  >
-                    {grouped ? 'Move to group…' : 'Add to group…'}
-                  </MenuItem>
-                  {grouped && (
-                    <MenuItem
-                      onClick={() => {
-                        close();
-                        groupActions.leave.mutate(session.id, {
-                          onError: (error) => showNotice(error.message, null, true),
-                        });
-                      }}
-                    >
-                      Remove from group
-                    </MenuItem>
-                  )}
-                </>
-              )}
-              <MenuItem
-                disabled={regenerate.isPending}
-                title="Write the title again from the whole conversation, with the text generator"
-                onClick={() => {
-                  close();
-                  regenerateTitle();
-                }}
-              >
-                {regenerate.isPending ? 'Regenerating…' : 'Regenerate title'}
-              </MenuItem>
-              <MenuItem
-                title="A link that opens this Session"
-                onClick={() => {
-                  close();
-                  copyNoticed('the link', link);
-                }}
-              >
-                Copy link
-              </MenuItem>
-              <MenuItem
-                title="The Session's ID, for scripts and the CLI"
-                onClick={() => {
-                  close();
-                  copyNoticed('the Session ID', session.id);
-                }}
-              >
-                Copy Session ID
-              </MenuItem>
-              {session.branch && (
-                <MenuItem
-                  onClick={() => {
-                    close();
-                    copyNoticed('the branch', session.branch ?? '');
-                  }}
-                >
-                  Copy branch
-                </MenuItem>
-              )}
-              <div className={HEADING}>Auto-settle</div>
-              <MenuItem
-                selected={session.auto_settle}
-                onClick={() => perform(close, { action: 'auto_settle', on: true })}
-              >
-                On
-              </MenuItem>
-              <MenuItem
-                selected={!session.auto_settle}
-                title="Auto-settle leaves this Session alone"
-                onClick={() => perform(close, { action: 'auto_settle', on: false })}
-              >
-                Never
-              </MenuItem>
-              <div className="my-1 border-t border-line" />
-              <MenuItem
-                title="Out of the inbox and the search, into Settings › Archive. A run going stops."
-                onClick={() => perform(close, { action: 'archive' })}
-              >
-                Archive
-              </MenuItem>
+              <MenuEntries entries={(actions ?? own.entries)()} close={close} />
             </>
           )}
         >
@@ -399,7 +434,7 @@ export function SessionMenu({
           </span>
         </MenuButton>
       </div>
-      {grouping && <GroupDialog sessions={[session]} onClose={() => setGrouping(false)} />}
+      {actions ? null : own.dialog}
     </>
   );
 }

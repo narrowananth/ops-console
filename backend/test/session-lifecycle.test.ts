@@ -428,12 +428,12 @@ describe('read and unread (docs/specs/cli-and-keys.md)', () => {
     const daemon = await start();
     const id = daemon.createSession();
     // No turn yet: nothing to read, and nothing to mark unread.
-    expect((await read(daemon, id)).unread).toBe(false);
+    expect(await read(daemon, id)).toMatchObject({ unread: false, can_mark_unread: false });
     const refused = await api(daemon).post(`/sessions/${id}/unread`);
     expect(refused.status).toBe(409);
     expect(refused.body.error.code).toBe('invalid_state');
 
-    expect(await converse(daemon, id, 'hello')).toMatchObject({ unread: true });
+    expect(await converse(daemon, id, 'hello')).toMatchObject({ unread: true, can_mark_unread: true });
     expect((await api(daemon).post(`/sessions/${id}/read`)).body.data.unread).toBe(false);
     expect((await read(daemon, id)).unread).toBe(false);
 

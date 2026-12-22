@@ -143,6 +143,7 @@ export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[], qu
     reopened_at: row.reopenedAt,
     archived_at: row.archivedAt,
     unread: unreadOf(row),
+    can_mark_unread: hasReadableTurn(row),
     auto_settle: row.autoSettle,
     group_id: row.groupId,
     group_order: row.groupOrder,

@@ -107,6 +107,61 @@ function Row({ title, text, children }: { title: string; text: ReactNode; childr
   );
 }
 
+/** The name other devices see this console by: on the sidebar, the Pair page and here. Empty goes back to the host name. */
+function MachineNameRow({ access }: { access: RemoteAccess }) {
+  const save = useSetRequireApproval();
+  const [name, setName] = useState(access.machine_name ?? '');
+  useEffect(() => setName(access.machine_name ?? ''), [access.machine_name]);
+  const typed = name.trim();
+  const changed = typed !== (access.machine_name ?? '');
+  const id = useId();
+  return (
+    <Row
+      title="Machine name"
+      text={
+        save.error?.message ??
+        (access.machine_name === null
+          ? `Named ${access.machine}, its host name, on every device. Name it something you will recognise.`
+          : `Every device names this console ${access.machine}.`)
+      }
+    >
+      <form
+        className="flex items-center gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (changed) save.mutate({ machine_name: typed === '' ? null : typed });
+        }}
+      >
+        <label htmlFor={id} className="sr-only">
+          Machine name
+        </label>
+        <input
+          id={id}
+          value={name}
+          maxLength={64}
+          placeholder={access.machine}
+          onChange={(event) => setName(event.target.value)}
+          className={`${INPUT} w-48`}
+        />
+        <Button type="submit" className={SMALL} disabled={!changed || save.isPending}>
+          {save.isPending && <Spinner />}
+          Save
+        </Button>
+        {access.machine_name !== null && (
+          <Button
+            className={SMALL}
+            disabled={save.isPending}
+            title="Name it by its host name again"
+            onClick={() => save.mutate({ machine_name: null })}
+          >
+            Use host name
+          </Button>
+        )}
+      </form>
+    </Row>
+  );
+}
+
 function CopyButton({ text, label = 'Copy' }: { text: string; label?: string }) {
   const [state, copy] = useCopy();
   return (
@@ -173,7 +228,7 @@ function ModeSection({ access }: { access: RemoteAccess }) {
   const error = set.error?.message ?? approval.error?.message ?? access.error;
   const retryMode = wantsTailscale ? RemoteAccessMode.Tailscale : access.mode;
   const mode = picked ?? access.mode;
-  const requireApproval = approval.isPending ? approval.variables.require_approval : access.require_approval;
+  const requireApproval = approval.variables?.require_approval ?? access.require_approval;
   return (
     <Section
       title="Remote access"
@@ -203,6 +258,7 @@ function ModeSection({ access }: { access: RemoteAccess }) {
             />
           </div>
         </Row>
+        {access.device === null && <MachineNameRow access={access} />}
         <Row
           title="Remote port"
           text="The second port other devices reach. This console's own port stays on this machine."

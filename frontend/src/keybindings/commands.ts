@@ -10,7 +10,9 @@ import { compileRules, formatShortcut, isMacPlatform, matchingCommands } from '.
 export type CommandHandler = (event: KeyboardEvent) => boolean | undefined;
 
 /** The conditions a view knows and the page's focus cannot tell. */
-type ViewContext = Partial<Record<'turnRunning' | 'rightPanelOpen' | 'terminalOpen' | 'previewOpen', boolean>>;
+type ViewContext = Partial<
+  Record<'turnRunning' | 'rightPanelOpen' | 'terminalOpen' | 'previewOpen' | 'sessionUnstarted', boolean>
+>;
 
 /** Each command's handlers, newest last: the newest mounted view runs the command first. */
 const handlers = new Map<KeybindingCommand, CommandHandler[]>();
@@ -62,14 +64,14 @@ const PALETTE_COMMANDS = new Set<KeybindingCommand>([
 
 /** Tells `when` clauses what this view shows, while it is mounted. */
 export function useKeybindingContext(context: ViewContext): void {
-  const { turnRunning, rightPanelOpen, terminalOpen, previewOpen } = context;
+  const { turnRunning, rightPanelOpen, terminalOpen, previewOpen, sessionUnstarted } = context;
   useEffect(() => {
-    const entry = { turnRunning, rightPanelOpen, terminalOpen, previewOpen };
+    const entry = { turnRunning, rightPanelOpen, terminalOpen, previewOpen, sessionUnstarted };
     views.push(entry);
     return () => {
       views.splice(views.indexOf(entry), 1);
     };
-  }, [turnRunning, rightPanelOpen, terminalOpen, previewOpen]);
+  }, [turnRunning, rightPanelOpen, terminalOpen, previewOpen, sessionUnstarted]);
 }
 
 const TEXT_INPUTS = /^(text|search|url|tel|email|password|number|date|datetime-local|month|time|week)$/;

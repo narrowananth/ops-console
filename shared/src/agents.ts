@@ -832,6 +832,8 @@ export const sessionSchema = z.object({
    * never leaves it unread, nor does one still going.
    */
   unread: z.boolean().default(false),
+  /** A turn finished on its own, so Mark unread has something to mark; false before the first one ends. */
+  can_mark_unread: z.boolean().default(false),
   /** False is the per-Session Never of auto-settle. */
   auto_settle: z.boolean(),
   /** The Session group it lists in; null for none (docs/specs/session-groups.md). */

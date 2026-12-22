@@ -1,3 +1,5 @@
+import type { Session } from '@ops-console/shared';
+import { useQueryClient } from '@tanstack/react-query';
 import { type ComponentType, lazy, type ReactNode, Suspense } from 'react';
 import { Navigate, Route, Routes, useNavigate, useSearchParams } from 'react-router-dom';
 import { useHealthAlerts } from '../agent-runs/alerts';
@@ -6,9 +8,9 @@ import { useCommand, useKeybindingDispatch } from '../keybindings/commands';
 import { cycleFocusArea, useRememberAreaFocus } from '../keybindings/focus-areas';
 import { useBackgroundLease } from '../lib/background-lease';
 import { useLiveEvents } from '../lib/live';
-import { useCreateAnonymousSession, usePrefetchPullRequests } from '../lib/queries';
+import { queryKeys, useCreateAnonymousSession, usePrefetchPullRequests } from '../lib/queries';
 import { BackgroundSessionAnnouncer } from '../notifications/background-announcer';
-import { useSessionNotifications } from '../notifications/coordinator';
+import { openSessionId, useSessionNotifications } from '../notifications/coordinator';
 import { NotificationToasts } from '../notifications/toasts';
 import { useWindowTitle } from '../notifications/window-title';
 import { CommandPalette } from '../palette/command-palette';
@@ -86,6 +88,14 @@ export function Shell() {
   useCommand('session.new', () => {
     if (window.location.pathname !== '/sessions') navigate('/sessions');
     requestNew();
+  });
+  // New Session in the open Session's Repo; with none open, or one in no Repo, the form as `session.new` opens it.
+  const client = useQueryClient();
+  useCommand('session.newInRepo', () => {
+    const open = openSessionId();
+    const repoId = client.getQueryData<Session[]>(queryKeys.sessions)?.find((one) => one.id === open)?.repo_id ?? null;
+    if (window.location.pathname !== '/sessions') navigate('/sessions');
+    requestNew(repoId);
   });
   const anonymous = useCreateAnonymousSession();
   useCommand('session.newWithoutRepo', () => {

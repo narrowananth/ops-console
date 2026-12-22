@@ -22,6 +22,8 @@ export type ContextMenuEntry =
       icon?: ReactNode;
       disabled?: boolean;
       title?: string;
+      /** A choice among several: the picked one is ticked. */
+      selected?: boolean;
     }
   | { heading: string }
   | { separator: true };
@@ -98,7 +100,7 @@ export function ContextMenuLayer() {
 
   useEffect(() => {
     if (!open) return;
-    sheet.current?.querySelector<HTMLElement>('[role=menuitem]:not(:disabled)')?.focus({ preventScroll: true });
+    sheet.current?.querySelector<HTMLElement>('[role^=menuitem]:not(:disabled)')?.focus({ preventScroll: true });
     const shut = () => set(null);
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape') return;
@@ -126,7 +128,7 @@ export function ContextMenuLayer() {
   if (!open) return null;
   const onMenuKey = (event: KeyboardEvent<HTMLDivElement>) => {
     const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End'];
-    const rows = [...(sheet.current?.querySelectorAll<HTMLElement>('[role=menuitem]:not(:disabled)') ?? [])];
+    const rows = [...(sheet.current?.querySelectorAll<HTMLElement>('[role^=menuitem]:not(:disabled)') ?? [])];
     if (!keys.includes(event.key) || rows.length === 0) return;
     event.preventDefault();
     const at = rows.indexOf(document.activeElement as HTMLElement);
@@ -172,11 +174,13 @@ export function ContextMenuLayer() {
               {entry.heading}
             </div>
           ) : (
+            // biome-ignore lint/a11y/useAriaPropsSupportedByRole: a choice among several is a menuitemradio, which takes aria-checked
             <button
               // biome-ignore lint/suspicious/noArrayIndexKey: rows sit by position
               key={at}
               type="button"
-              role="menuitem"
+              role={entry.selected === undefined ? 'menuitem' : 'menuitemradio'}
+              aria-checked={entry.selected}
               disabled={entry.disabled}
               title={entry.title}
               onClick={() => {
@@ -188,6 +192,11 @@ export function ContextMenuLayer() {
               {entry.icon && <span className="flex w-4 flex-none justify-center text-neutral-700">{entry.icon}</span>}
               <span className="min-w-0 flex-1 truncate">{entry.label}</span>
               {entry.hint && <span className="flex-none font-mono text-xs text-neutral-600">{entry.hint}</span>}
+              {entry.selected !== undefined && (
+                <span aria-hidden className={`w-3 flex-none text-xs ${entry.selected ? 'text-accent' : 'invisible'}`}>
+                  ✓
+                </span>
+              )}
             </button>
           ),
         )}
