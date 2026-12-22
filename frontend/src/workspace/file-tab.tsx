@@ -75,9 +75,11 @@ export function FileTab({
     }),
     [name, sessionId, path, repoId],
   );
-  const reload = () => {
+  // Reads the disk again: the kept read may predate the change Save was refused for.
+  const reload = async () => {
     save.reset();
-    setDraft(file.data ? { text: file.data.text ?? '', base: file.data.version } : null);
+    const fresh = (await file.refetch()).data;
+    setDraft(fresh ? { text: fresh.text ?? '', base: fresh.version } : null);
   };
   return (
     <section aria-label={`File ${path}`} className="flex min-h-0 min-w-0 flex-1 flex-col bg-bg">
@@ -96,7 +98,13 @@ export function FileTab({
           Open
         </button>
         {draft === null && previewable(path) && (
-          <button type="button" title={`Preview ${name}`} onClick={() => setPreviewing(true)} className={TOOL}>
+          <button
+            type="button"
+            aria-label={`Preview ${name}`}
+            title={`Preview ${name}`}
+            onClick={() => setPreviewing(true)}
+            className={TOOL}
+          >
             Preview
           </button>
         )}
@@ -155,7 +163,7 @@ export function FileTab({
           <button type="button" onClick={() => write(true)} className={TOOL}>
             Overwrite
           </button>
-          <button type="button" onClick={reload} className={TOOL}>
+          <button type="button" onClick={() => void reload()} className={TOOL}>
             Reload
           </button>
         </div>
