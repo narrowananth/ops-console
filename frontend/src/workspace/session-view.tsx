@@ -89,6 +89,7 @@ import {
   useSideChatOpenIn,
 } from './side-chats';
 import { SubagentApprovals, SyncingMessages } from './subagent-approval';
+import { useVisitMarker } from './visit-watermark';
 
 // xterm is a third of the page's code, and only an open dock needs it.
 const TerminalsDock = lazy(async () => ({ default: (await import('../browser/terminals-dock')).TerminalsDock }));
@@ -120,6 +121,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   const sessions = useRepoSessions();
   const repos = useRepos();
   const messages = useMessages(id);
+  const newSince = useVisitMarker(id, messages.data);
   const outputFiles = useOutputFiles(id);
   const outputs = useMemo(
     () => outputsByMessage(messages.data ?? [], outputFiles.data ?? []),
@@ -905,6 +907,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                             onRewind={session.supports.edit && !busy ? startRewind : undefined}
                             runShell={runShell}
                             onHandle={setTimeline}
+                            newSince={newSince}
                             renderMessage={(message, placement) =>
                               message.id === lastAsked && editOpen && session.supports.edit ? (
                                 <EditPrompt

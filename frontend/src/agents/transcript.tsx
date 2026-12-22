@@ -188,6 +188,7 @@ export const MessageView = memo(
     a.sessionId === b.sessionId &&
     a.editable === b.editable &&
     a.readOnly === b.readOnly &&
+    a.newSince === b.newSince &&
     a.placement?.index === b.placement?.index &&
     a.placement?.start === b.placement?.start &&
     a.placement?.measure === b.placement?.measure &&
@@ -204,6 +205,7 @@ function MessageItem({
   files,
   editable,
   readOnly = false,
+  newSince = false,
   placement,
   onEdit,
   onDelete,
@@ -217,6 +219,8 @@ function MessageItem({
   editable: boolean;
   /** Read only (t3code `ReadOnlyThreadTimeline`): no action that changes the Session. */
   readOnly?: boolean;
+  /** The first message since the operator's last visit: "New since your last visit" goes above it. */
+  newSince?: boolean;
   /** Where the timeline's virtual list puts the message. */
   placement?: Placement;
   onEdit: (message: Message) => void;
@@ -279,6 +283,13 @@ function MessageItem({
       {...placedProps(placement)}
       className={`group mx-5 my-2 flex flex-col gap-1.5 rounded-xl px-5 py-3.5 ${agent ? '' : 'border border-line bg-surface'}`}
     >
+      {newSince && (
+        <div data-visit-marker="" className="-mt-1 mb-1 flex items-center gap-3 text-xs font-medium text-accent-700">
+          <span aria-hidden="true" className="h-px flex-1 bg-accent-300" />
+          New since your last visit
+          <span aria-hidden="true" className="h-px flex-1 bg-accent-300" />
+        </div>
+      )}
       <div className="flex min-h-5 items-center gap-1">
         <span className="text-xs tracking-[0.08em] text-neutral-700 uppercase">
           {agent ? 'Agent' : 'You'}
