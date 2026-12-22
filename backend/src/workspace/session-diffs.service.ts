@@ -28,8 +28,8 @@ import { FOLDER_OPENER, type FolderOpener, type OpenAt } from './folder-opener';
 type Target = { dir: string; fallback: string; branch: string | null };
 
 /**
- * The Diff panel's reads (T3 Code's review sources): Changes, Uncommitted and Commits of the Session's folder or of an
- * Opened Repo, Turn changes from its Turn checkpoints, and a changed file opened in the editor.
+ * The Diff panel's reads (T3 Code's review sources): Changes, Uncommitted, Commits and Turn changes of the Session's
+ * folder or of an Opened Repo, and a changed file opened in the editor.
  */
 @Injectable()
 export class SessionDiffs {
@@ -48,7 +48,10 @@ export class SessionDiffs {
     const ignoreWhitespace = query.ignore_whitespace === 'true';
     if (query.source === DiffSource.Turn) {
       if (query.turn === undefined) throw new ApiError(400, ErrorCode.ValidationFailed, 'turn: name the turn');
-      return this.checkpoints.turnDiff(sessionId, query.turn, ignoreWhitespace);
+      return this.checkpoints.turnDiff(sessionId, query.turn, ignoreWhitespace, {
+        ...(query.from_turn === undefined ? {} : { from: query.from_turn }),
+        ...(query.repo_id === undefined ? {} : { repoId: query.repo_id }),
+      });
     }
     const target = await this.target(session, query.repo_id);
     if (target === null) {
@@ -111,7 +114,7 @@ export class SessionDiffs {
       let ref: string;
       if (query.source === DiffSource.Turn) {
         if (query.turn === undefined) throw new ApiError(400, ErrorCode.ValidationFailed, 'turn: name the turn');
-        const checkpoint = this.checkpoints.commitOf(sessionId, query.turn);
+        const checkpoint = this.checkpoints.commitOf(sessionId, query.turn, query.repo_id);
         dir = checkpoint.dir;
         ref = checkpoint.sha;
       } else {

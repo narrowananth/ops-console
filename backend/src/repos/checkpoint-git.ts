@@ -49,6 +49,11 @@ export const PATCH_BYTES = 1024 * 1024;
 /** Where a Session's checkpoints live in its repository. */
 export const checkpointPrefix = (sessionId: string) => `refs/ops-console/checkpoints/${sessionId}/`;
 export const checkpointRef = (sessionId: string, ordinal: number) => `${checkpointPrefix(sessionId)}${ordinal}`;
+/** Where a Session's checkpoints of an Opened Repo live, in that Repo's repository. */
+export const repoCheckpointPrefix = (sessionId: string, repoId: string) =>
+  `${checkpointPrefix(sessionId)}repos/${repoId}/`;
+export const repoCheckpointRef = (sessionId: string, repoId: string, ordinal: number) =>
+  `${repoCheckpointPrefix(sessionId, repoId)}${ordinal}`;
 
 export type ChangedFile = { path: string; additions: number; deletions: number };
 

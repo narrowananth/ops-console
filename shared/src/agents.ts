@@ -1397,7 +1397,7 @@ export function namesInText(text: string): string[] {
 export const rewoundMessageSchema = z.object({
   /** Files put back from the Turn checkpoint before the prompt, with their line counts; null when they were left. */
   reverted: z.object({ files: z.array(z.string()), insertions: z.number(), deletions: z.number() }).nullable(),
-  /** Opened Repos the Session's checkpoints do not hold: their files stayed as they are. */
+  /** Opened Repos left as they are: no ready checkpoint at that turn holds them, or another Session works in them. */
   unrestored: z.array(z.string()),
 });
 export type RewoundMessage = z.infer<typeof rewoundMessageSchema>;
@@ -1432,6 +1432,18 @@ export const sessionCheckpointSchema = z.object({
   additions: z.number(),
   deletions: z.number(),
   created_at: z.string(),
+  /** The Opened Repos' checkpoints at the same ordinal, one per Repo opened to the Session then. */
+  repos: z
+    .array(
+      z.object({
+        repo_id: z.string(),
+        status: z.enum(['ready', 'missing']),
+        files: z.array(z.object({ path: z.string(), additions: z.number(), deletions: z.number() })),
+        additions: z.number(),
+        deletions: z.number(),
+      }),
+    )
+    .default([]),
 });
 export type SessionCheckpoint = z.infer<typeof sessionCheckpointSchema>;
 

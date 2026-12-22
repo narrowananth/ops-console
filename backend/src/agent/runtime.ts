@@ -823,9 +823,9 @@ export class AgentRuntime implements OnModuleDestroy {
       const why = error instanceof Error && error.message ? error.message : 'the agent refused';
       throw new ApiError(502, ErrorCode.UpstreamFailed, `the conversation did not rewind: ${why}`);
     }
-    const reverted = target === null ? null : await this.checkpoints.restore(session, target);
+    const restored = target === null ? null : await this.checkpoints.restore(session, target);
     await this.checkpoints.discard(session, prompts.slice(at));
-    return { reverted, unrestored: target === null ? [] : this.checkpoints.unrestored(session) };
+    return { reverted: restored?.reverted ?? null, unrestored: restored?.unrestored ?? [] };
   }
 
   /** The ids of the Session's prompts in its agent's conversation store, oldest first. */
