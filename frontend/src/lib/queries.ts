@@ -104,6 +104,7 @@ import {
   type PrReviewEvent,
   PrState,
   parseGoalCommand,
+  pastedSecretSchema,
   pickableListSchema,
   pickFolderSchema,
   prCommentSchema,
@@ -1241,6 +1242,15 @@ export function useAnswerSecretRequest(sessionId: string) {
     onSuccess: () => void client.invalidateQueries({ queryKey: queryKeys.secretRequests(sessionId) }),
   });
 }
+
+/**
+ * Hands a secret pasted into the composer to the daemon, which keeps it for the Session, and gives back the Secret
+ * placeholder the message carries instead. Not a query: the value is never cached.
+ */
+export const keepPastedSecret = (sessionId: string, value: string) =>
+  apiSend('POST', `/sessions/${sessionId}/pasted-secrets`, { value }, z.object({ data: pastedSecretSchema })).then(
+    (response) => response.data.placeholder,
+  );
 
 /** Branch and dirty state are read from git on every fetch. */
 export function useRepos() {

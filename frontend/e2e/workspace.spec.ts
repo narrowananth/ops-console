@@ -781,6 +781,16 @@ const TYPE_OF: Record<string, string> = {
 test('every kind of file attaches as its own chip in the text; a file that fails or is empty leaves the others alone', async ({
   page,
 }) => {
+  const kinds: [string, string][] = [
+    ['shot.png', 'image'],
+    ['clip.mp4', 'video'],
+    ['voice.mp3', 'audio'],
+    ['report.pdf', 'document'],
+    ['plan.docx', 'document'],
+    ['data.csv', 'text'],
+    ['bundle.zip', 'archive'],
+    ['blob.xyz', 'file'],
+  ];
   const uploads: string[] = [];
   let sent: { text: string } | null = null;
   await page.route('**/api/repos', (route) =>
@@ -800,7 +810,15 @@ test('every kind of file attaches as its own chip in the text; a file that fails
     }
     return route.fulfill({
       status: 201,
-      json: { data: { name, path: `/data/attachments/s1/${uploads.length}.bin`, size: 3000, type: TYPE_OF[name] } },
+      // The path follows the file's place in the list: an image may finish its resize after the others start.
+      json: {
+        data: {
+          name,
+          path: `/data/attachments/s1/${kinds.findIndex(([one]) => one === name) + 1}.bin`,
+          size: 3000,
+          type: TYPE_OF[name],
+        },
+      },
     });
   });
   await page.route('**/api/sessions/s1/messages', (route) => {
@@ -812,16 +830,6 @@ test('every kind of file attaches as its own chip in the text; a file that fails
   });
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
 
-  const kinds: [string, string][] = [
-    ['shot.png', 'image'],
-    ['clip.mp4', 'video'],
-    ['voice.mp3', 'audio'],
-    ['report.pdf', 'document'],
-    ['plan.docx', 'document'],
-    ['data.csv', 'text'],
-    ['bundle.zip', 'archive'],
-    ['blob.xyz', 'file'],
-  ];
   const png = Buffer.from(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
     'base64',

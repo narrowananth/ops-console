@@ -124,6 +124,8 @@ export function QuestionPanel({
       if (event.metaKey || event.ctrlKey || event.altKey || pending || !question) return;
       const target = event.target;
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
+      // The composer is a rich-text box: a digit typed there is the message's.
+      if (target instanceof HTMLElement && target.isContentEditable) return;
       const option = question.options[Number.parseInt(event.key, 10) - 1];
       if (!option) return;
       event.preventDefault();

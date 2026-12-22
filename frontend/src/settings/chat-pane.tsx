@@ -10,6 +10,7 @@ import {
   ResponseStreaming,
   SendShortcut,
   ToolCallVisibility,
+  useComposerRichText,
   useOpenAtLastMessageSetting,
   useResizeImagesSetting,
   useResponseStreamingSetting,
@@ -91,6 +92,7 @@ const STREAMING: DropdownOption<ResponseStreaming>[] = [
 function ComposerSection() {
   const [sendShortcut, setSendShortcut] = useSendShortcutSetting();
   const [resize, setResize] = useResizeImagesSetting();
+  const [richText, setRichText] = useComposerRichText();
   const [skillsInSlash, setSkillsInSlash] = useSkillsInSlashSetting();
   const [followUp, setFollowUp] = useFollowUpBehavior();
   const [sideChatsIn, setSideChatsIn] = useSideChatOpenIn();
@@ -113,6 +115,13 @@ function ComposerSection() {
               options={SEND_SHORTCUTS}
               onChange={setSendShortcut}
             />
+          </NotifyRow>
+          <NotifyRow
+            setting="rich-text"
+            title="Rich text composer"
+            text="Style Markdown as you type. Shift+Enter continues a list, Tab nests it, a ``` fence gets a language picker, and mod+B, mod+I and mod+E wrap the selection."
+          >
+            <Toggle label="Rich text composer" checked={richText} onChange={setRichText} />
           </NotifyRow>
           <NotifyRow
             setting="resize-images"

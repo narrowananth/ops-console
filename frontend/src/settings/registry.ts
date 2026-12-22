@@ -16,6 +16,7 @@ import { LANGUAGE_KEY, TIMESTAMP_FORMAT_KEY } from '../i18n/settings';
 import { RENDER_MATH_KEY, WRAP_CODE_KEY } from '../lib/chat-display';
 import { VOLUME_KEY } from '../lib/chime';
 import {
+  COMPOSER_RICH_TEXT_KEY,
   OPEN_AT_LAST_MESSAGE_KEY,
   RESIZE_IMAGES_KEY,
   RESPONSE_STREAMING_KEY,
@@ -176,6 +177,14 @@ export const SETTINGS: SettingEntry[] = [
     label: 'Send shortcut',
     keywords: 'enter new line multiline',
     store: browser(SEND_SHORTCUT_KEY),
+  },
+  {
+    id: 'rich-text',
+    tab: 'chat',
+    section: 'Composer',
+    label: 'Rich text composer',
+    keywords: 'markdown lists code blocks bold italic',
+    store: browser(COMPOSER_RICH_TEXT_KEY),
   },
   {
     id: 'resize-images',

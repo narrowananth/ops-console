@@ -99,8 +99,12 @@ function upload(sessionId: string, list: string, name: string, file: File, previ
     update(list, name, ticket, { error: `${name} is empty: nothing to attach` });
     return ticket;
   }
+  // Settings › Chat › Resize image attachments: an image over 2000px on its long edge goes scaled down.
   resizedForUpload(file)
-    .then((sent) => apiUpload(`/sessions/${sessionId}/attachments?name=${encodeURIComponent(name)}`, sent, savedBody))
+    .then((sent) => {
+      if (sent !== file) update(list, name, ticket, { file: sent });
+      return apiUpload(`/sessions/${sessionId}/attachments?name=${encodeURIComponent(name)}`, sent, savedBody);
+    })
     .then(
       (body) => {
         // Removed, sent or replaced while it uploaded: the file is not the message's any more.
@@ -228,6 +232,13 @@ export function useAttachments(sessionId: string, list = draftFilesKey(sessionId
     upload(sessionId, list, name, new File([text], name, { type: 'text/plain' }), null);
   };
 
+  /** Puts `file` in place of the attached file `name`, as Save on an annotated image does; it uploads again. */
+  const replace = (name: string, file: File) => {
+    const preview = file.type.startsWith('image/') ? URL.createObjectURL(file) : null;
+    if (preview) urls.current.add(preview);
+    upload(sessionId, list, name, file, preview);
+  };
+
   /** Puts files the daemon already holds back among the message's files, as a message taken back had them. */
   const restore = (files: Attachment[]) => {
     const names = files.map((file) => file.name);
@@ -254,6 +265,7 @@ export function useAttachments(sessionId: string, list = draftFilesKey(sessionId
       items.some((item) => names.includes(item.name) && item.saved === null && item.error === null),
     add,
     rewrite,
+    replace,
     restore,
     remove,
   };

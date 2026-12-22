@@ -19,8 +19,12 @@ logger.error = (message, options) => {
   logError(message, options);
 };
 
+/** The version this page is built as, which `scripts/package.mjs` sets as the daemon's; the version notice compares the two. */
+const version = process.env.OPS_CONSOLE_VERSION?.trim() || 'dev';
+
 export default defineConfig(({ command }) => ({
   plugins: [react(), tailwindcss(), desktopFrontend()],
+  define: { __PAGE_VERSION__: JSON.stringify(version) },
   ...(command === 'serve' ? { customLogger: logger } : {}),
   build: {
     // Mermaid's layout and Graphviz are over a megabyte each; they load only when a diagram is drawn (`viewer/draw.ts`).

@@ -1,5 +1,7 @@
 import { AGENT_MODELS, FILE_TOKEN, sessionPagePath } from '@ops-console/shared';
 import { z } from 'zod';
+import { mathSpans } from './composer-markdown';
+import { pastedKind } from './pasted-secrets';
 
 /**
  * `$skill` and `@file` mentions and `[📎 name]` attached files: how they read in a message the agent gets, and how the
@@ -16,6 +18,8 @@ const MENTION = /(^|\s)(\$[a-z][a-z0-9:_-]*|@"[^"\n]+"|@(?!model:)(?=[^\s"]*[/.]
 const SESSION_LINK = /\[@([^\]\n]+)\]\(session:([A-Za-z0-9-]+)\)/g;
 const PULL_REQUEST_LINK = /\[#(\d+)(?: ([^\]\n]*))?\]\((https?:\/\/[^\s)]+)\)/g;
 const MODEL_MENTION = /(^|[\s(["'])(@model:[a-z0-9][a-z0-9._-]*)/g;
+/** A Secret placeholder: a pasted secret the daemon keeps, drawn as a masked chip. */
+const SECRET_MENTION = /\{\{secret:\d+\}\}/g;
 
 /** A Session as a context chip: its title and id, as the agent reads it with `read_session`. */
 export const sessionLink = (title: string, id: string) => `[@${title.replace(/[\]\n]/g, ' ').trim()}](session:${id})`;
@@ -57,7 +61,7 @@ const skillLabel = (name: string) =>
     .join(' ');
 
 /** What a chip shows for a mention's text: the skill's name, or the file's own name with its path in the tip. */
-export type MentionKind = 'skill' | 'file' | 'attachment' | 'repo' | 'folder' | 'session' | 'pr' | 'model';
+export type MentionKind = 'skill' | 'file' | 'attachment' | 'repo' | 'folder' | 'session' | 'pr' | 'model' | 'secret';
 
 /** How a screen reader names a chip of each kind. */
 export const MENTION_NOUN: Record<MentionKind, string> = {
@@ -69,6 +73,7 @@ export const MENTION_NOUN: Record<MentionKind, string> = {
   session: 'Session',
   pr: 'Pull request',
   model: 'Model',
+  secret: 'Pasted secret',
 };
 
 export function describeMention(raw: string): {
@@ -106,6 +111,14 @@ export function describeMention(raw: string): {
       title: `#${pull[1]} ${pull[2] ?? ''}`.trim(),
       badge: '',
       target: { url: pull[3] ?? '' },
+    };
+  if (new RegExp(`^${SECRET_MENTION.source}$`).test(raw))
+    return {
+      kind: 'secret',
+      label: pastedKind(raw) ?? 'Secret',
+      title:
+        'A secret you pasted, masked. The agent gets this placeholder, never the value; the console puts the value back only in a call it runs itself.',
+      badge: '',
     };
   if (raw.startsWith('@model:')) {
     const id = raw.slice('@model:'.length);
@@ -155,9 +168,19 @@ export function mentionsIn(text: string, names?: KnownNames): { raw: string; sta
   };
   const inLink = (one: { start: number; end: number }) =>
     links.some((link) => one.start < link.end && one.end > link.start);
+  // `$x^2$` is math, not the skill `$x`.
+  const math = mathSpans(text);
+  const inMath = (one: { start: number }) => math.some((span) => one.start >= span.start && one.start < span.end);
+  const secrets = [...text.matchAll(SECRET_MENTION)].map((match) => {
+    const start = match.index ?? 0;
+    return { raw: match[0], start, end: start + match[0].length };
+  });
   const found = [
     ...links,
-    ...[...text.matchAll(MENTION), ...text.matchAll(MODEL_MENTION)].map(prefixed).filter((one) => !inLink(one)),
+    ...secrets,
+    ...[...text.matchAll(MENTION), ...text.matchAll(MODEL_MENTION)]
+      .map(prefixed)
+      .filter((one) => !inLink(one) && !(one.raw.startsWith('$') && inMath(one))),
   ];
   if (names) {
     for (const match of text.matchAll(TAGGED_MENTION)) {
@@ -199,10 +222,16 @@ export function mentionIcon(kind: MentionKind): string | null {
       return PULL_REQUEST_PATH;
     case 'model':
       return MODEL_PATH;
+    case 'secret':
+      return KEY_PATH;
     default:
       return null;
   }
 }
+
+/** The key drawn on a pasted secret's chip, as path data in a 24px box. */
+export const KEY_PATH =
+  'M14.5 4a5.5 5.5 0 1 1-4.9 8L4 17.5V20h2.5v-2h2v-2h2l1.1-1.1A5.5 5.5 0 0 1 14.5 4Zm1.5 3.5a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z';
 
 /** The cube drawn on a skill chip, as path data in a 24px box. */
 export const CUBE_PATH = 'M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Zm-8 4.5 8 4.5m0 0 8-4.5M12 12v9';
@@ -217,6 +246,7 @@ export const CHIP_CLASS = {
   session: `${BASE} border-accent-200 bg-accent-100 text-accent-900`,
   pr: `${BASE} border-line bg-neutral-200/60 text-text`,
   model: `${BASE} border-skill/30 bg-skill/10 text-skill`,
+  secret: `${BASE} cursor-pointer border-accent-200 bg-accent-100 text-accent-900`,
   file: `${BASE} border-line bg-neutral-200/60 text-text`,
   attachment: `${BASE} cursor-pointer border-line bg-neutral-200/60 text-text`,
   badge:

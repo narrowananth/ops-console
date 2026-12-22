@@ -5,6 +5,29 @@ import { isMacPlatform } from '../keybindings/match';
 import { enterAction, useSendShortcut } from '../lib/composer-settings';
 import { filesIn } from './attachments';
 import {
+  type EditKind,
+  emptyHistory,
+  type History,
+  kindOfInput,
+  record,
+  redo,
+  type Snapshot,
+  undo,
+} from './composer-history';
+import {
+  applyTextEdit,
+  codeBlockEnter,
+  codeBlockTab,
+  continueList,
+  DECORATION_KINDS,
+  decorations,
+  fenceAt,
+  indentList,
+  setFenceLanguage,
+  type TextEdit,
+  toggleWrap,
+} from './composer-markdown';
+import {
   attachedName,
   CHIP_CLASS,
   chipsIn,
@@ -31,6 +54,10 @@ export type MessageEditorHandle = {
   caretOnEdge: (edge: 'start' | 'end') => boolean;
   /** The cursor sits, collapsed, before the box's first character. */
   caretAtStart: () => boolean;
+  /** Sets the language of the code block the cursor is (or last was) in. */
+  setCodeLanguage: (language: string) => void;
+  /** Takes a paste made while the focus was elsewhere, as a paste into the box would be. */
+  paste: (data: DataTransfer) => void;
 };
 
 type Props = {
@@ -62,6 +89,20 @@ type Props = {
   onKey?: (event: KeyboardEvent) => boolean;
   /** The characters the message sends now, the page's additions included: a paste that would pass the cap is a file. */
   messageLength?: number;
+  /**
+   * Rich text: Markdown is styled as it is typed, Shift+Enter continues a list, Enter in a code block adds a line, Tab
+   * nests list items, and mod+B, mod+I, mod+E and mod+Shift+X wrap the selection.
+   */
+  richText?: boolean;
+  /** The code block the cursor is in, with its language; null outside one. */
+  onFence?: (fence: { language: string } | null) => void;
+  /** A click on a pasted secret's chip. */
+  onSecretChip?: (raw: string) => void;
+  /**
+   * Pasted text with the secrets in it swapped for their placeholders, once the daemon keeps them; null when it holds
+   * none, so the paste goes in at once.
+   */
+  maskSecrets?: (text: string) => Promise<string> | null;
 };
 
 const MENTION_ATTR = 'data-mention';
@@ -92,6 +133,10 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
     onKey,
     known,
     messageLength,
+    richText = false,
+    onFence,
+    onSecretChip,
+    maskSecrets,
   },
   handle,
 ) {
@@ -109,6 +154,31 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
   namesRef.current = known;
   // Where the cursor last was in the box: a file picker takes the focus, and the file still goes there.
   const lastCaret = useRef<Range | null>(null);
+  const richRef = useRef(richText);
+  richRef.current = richText;
+  const fenceRef = useRef(onFence);
+  fenceRef.current = onFence;
+  const reportedFence = useRef<string | null>(null);
+  // The composer's own undo history: the browser's would end at every redraw.
+  const history = useRef<History>(emptyHistory());
+
+  /** The text and the cursor now. */
+  const snapshot = useCallback((): Snapshot => {
+    const node = root.current;
+    if (!node) return { text: '', caret: 0 };
+    const text = serialize(node);
+    const caret =
+      caretIn(node) ??
+      (lastCaret.current && node.contains(lastCaret.current.startContainer) ? lastCaret.current : null);
+    return { text, caret: caret ? offsetOf(node, caret.startContainer, caret.startOffset) : text.length };
+  }, []);
+  /** Marks the state before a change as a step to undo back to. */
+  const checkpoint = useCallback(
+    (kind: EditKind = 'other') => {
+      history.current = record(history.current, snapshot(), kind, Date.now());
+    },
+    [snapshot],
+  );
 
   const report = useCallback(() => {
     const node = root.current;
@@ -119,6 +189,19 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
     }
     const found = tokenAtCaret(node);
     const key = found?.token.key ?? null;
+    // The focus out of the box (on the language picker, say) keeps the block it was in.
+    if (fenceRef.current && (document.activeElement === node || caretIn(node))) {
+      const caret = caretIn(node);
+      const fence =
+        richRef.current && caret
+          ? fenceAt(serialize(node), offsetOf(node, caret.startContainer, caret.startOffset))
+          : null;
+      const language = fence ? fence.language : null;
+      if (language !== reportedFence.current) {
+        reportedFence.current = language;
+        fenceRef.current(language === null ? null : { language });
+      }
+    }
     if (key === reported.current) return;
     reported.current = key;
     tokenRef.current?.(found?.token ?? null);
@@ -131,17 +214,84 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
     const next = serialize(node);
     emitted.current = next;
     changeRef.current(next);
+    paint(node, richRef.current ? next : null);
     report();
   }, [report]);
+
+  /** Puts a text edit in as one undo step, the cursor where the edit says. */
+  const applyEdit = useCallback(
+    (edit: TextEdit) => {
+      const node = root.current;
+      if (!node) return;
+      checkpoint();
+      const next = applyTextEdit(serialize(node), edit);
+      draw(node, next, true, namesRef.current);
+      placeCaret(pointAt(node, edit.caret));
+      revealCaret(node);
+      emit();
+    },
+    [checkpoint, emit],
+  );
+
+  /** Shows a state from the history: its text, and the cursor where it was. */
+  const restore = useCallback(
+    (to: Snapshot) => {
+      const node = root.current;
+      if (!node) return;
+      draw(node, to.text, true, namesRef.current);
+      placeCaret(pointAt(node, to.caret));
+      revealCaret(node);
+      emit();
+    },
+    [emit],
+  );
+  const stepHistory = useCallback(
+    (back: boolean) => {
+      const step = (back ? undo : redo)(history.current, snapshot());
+      if (step === null) return;
+      history.current = step.history;
+      restore(step.to);
+    },
+    [restore, snapshot],
+  );
+
+  // Every change the browser makes is recorded first, grouped by word; its own undo and redo are the history's.
+  useEffect(() => {
+    const node = root.current;
+    if (!node) return;
+    const before = (event: InputEvent) => {
+      if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') {
+        event.preventDefault();
+        stepHistory(event.inputType === 'historyUndo');
+        return;
+      }
+      checkpoint(kindOfInput(event.inputType, event.data));
+    };
+    node.addEventListener('beforeinput', before);
+    return () => node.removeEventListener('beforeinput', before);
+  }, [checkpoint, stepHistory]);
+
+  // Rich text turned on or off: the styling follows.
+  useEffect(() => {
+    const node = root.current;
+    if (node) paint(node, richText ? serialize(node) : null);
+    return () => {
+      if (node) paint(node, null);
+    };
+  }, [richText]);
 
   // The value changed from outside (sent, restored, taken back): draw it again.
   useLayoutEffect(() => {
     const node = root.current;
     if (!node || value === emitted.current || value === serialize(node)) return;
+    // Put in by the page (restored, recalled, stashed) is a step to undo; a box emptied by a send starts afresh.
+    if (value === '') history.current = emptyHistory();
+    else checkpoint();
     draw(node, value, true, namesRef.current);
     emitted.current = value;
+    paint(node, richRef.current ? value : null);
     if (document.activeElement === node) placeCaret(endOf(node));
-  }, [value]);
+  }, [value, checkpoint]);
 
   // Back from another tab or window with the box still focused: the browser may have dropped the cursor.
   useEffect(() => {
@@ -181,11 +331,13 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
       replaceToken: (raw) => {
         const node = root.current;
         if (!node) return;
+        checkpoint();
         replaceTokenIn(node, raw);
         emit();
       },
       insertText: (text) => {
         root.current?.focus();
+        checkpoint();
         document.execCommand('insertText', false, text);
       },
       insertFile: (name) => {
@@ -198,6 +350,7 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
           placeCaret(
             lastCaret.current && node.contains(lastCaret.current.startContainer) ? lastCaret.current : endOf(node),
           );
+        checkpoint();
         insertHtml(chip(fileToken(name)).outerHTML);
         document.execCommand('insertText', false, ' ');
         revealCaret(node);
@@ -226,18 +379,119 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
           placeCaret(
             lastCaret.current && node.contains(lastCaret.current.startContainer) ? lastCaret.current : endOf(node),
           );
+        checkpoint();
         insertChips(node, text, namesRef.current);
         emit();
       },
+      setCodeLanguage: (language) => {
+        const node = root.current;
+        if (!node) return;
+        const { text, caret } = snapshot();
+        const fence = fenceAt(text, caret);
+        if (!fence) return;
+        node.focus();
+        applyEdit(setFenceLanguage(fence, language, caret));
+      },
+      paste: (data) => {
+        const node = root.current;
+        if (!node) return;
+        node.focus();
+        placeCaret(endOf(node));
+        pasteRef.current(node, data);
+      },
     }),
-    [emit],
+    [emit, checkpoint, snapshot, applyEdit],
   );
+
+  /** A paste into the box: files attach, the page may take the text, and the rest goes in as plain text. */
+  const pasteInto = (node: HTMLElement, data: DataTransfer) => {
+    const files = filesIn(data);
+    // A pasted screenshot or copied file attaches; pasted text comes in as plain text.
+    if (files.length > 0) {
+      onPasteFiles(files);
+      return;
+    }
+    const text = data.getData('text/plain');
+    if (text && onPasteMessage?.(text)) return;
+    const own = data.getData(CLIPBOARD_TYPE);
+    if (own) {
+      checkpoint();
+      insertChips(node, own, namesRef.current);
+      emit();
+      return;
+    }
+    // Text too long to draw in the box, or past the cap, attaches as a file the operator can still open and read.
+    const inline = Date.now() <= inlineUntil.current;
+    inlineUntil.current = 0;
+    const replaced = document.getSelection()?.toString().length ?? 0;
+    if (pastesAsFile(text, messageLength ?? value.length, replaced, inline)) {
+      onPasteFiles([new File([text], 'pasted-text.txt', { type: 'text/plain' })]);
+      return;
+    }
+    const masked = maskSecrets?.(text) ?? null;
+    if (masked !== null) {
+      // The cursor may move while the daemon answers: the masked text goes where the paste was made.
+      const selection = document.getSelection();
+      const at = selection && selection.rangeCount > 0 ? selection.getRangeAt(0).cloneRange() : null;
+      void masked.then((safe) => {
+        if (safe === '') return;
+        node.focus();
+        placeCaret(at && node.contains(at.startContainer) ? at : endOf(node));
+        checkpoint();
+        insertChips(node, safe, namesRef.current);
+        revealCaret(node);
+        emit();
+      });
+      return;
+    }
+    checkpoint();
+    document.execCommand('insertText', false, text);
+    revealCaret(node);
+  };
+  const pasteRef = useRef(pasteInto);
+  pasteRef.current = pasteInto;
+
+  /** Tab and the Markdown keys of the rich text composer; true when the key was taken. */
+  const richKey = (event: React.KeyboardEvent<HTMLDivElement>): boolean => {
+    const node = event.currentTarget;
+    const mod = isMacPlatform() ? event.metaKey : event.ctrlKey;
+    const selection = document.getSelection();
+    const range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
+    if (!range || !node.contains(range.startContainer)) return false;
+    const text = serialize(node);
+    const from = offsetOf(node, range.startContainer, range.startOffset);
+    const to = offsetOf(node, range.endContainer, range.endOffset);
+    let edit: TextEdit | null = null;
+    // A wrap needs a selection, so mod+B with none stays the sidebar's.
+    if (mod && !event.altKey && from !== to) {
+      const key = event.key.toLowerCase();
+      const mark = event.shiftKey
+        ? key === 'x'
+          ? '~~'
+          : null
+        : key === 'b'
+          ? '**'
+          : key === 'i'
+            ? '_'
+            : key === 'e'
+              ? '`'
+              : null;
+      if (mark) edit = toggleWrap(text, from, to, mark);
+    } else if (event.key === 'Tab' && !mod && !event.altKey) {
+      edit =
+        (from === to ? codeBlockTab(text, from, event.shiftKey) : null) ?? indentList(text, from, to, event.shiftKey);
+    }
+    if (edit === null) return false;
+    applyEdit(edit);
+    return true;
+  };
 
   return (
     <div className="relative">
       {value === '' && (
         <span
           aria-hidden
+          dir="auto"
           className="pointer-events-none absolute top-3.5 right-4 left-4 text-sm leading-relaxed text-neutral-600"
         >
           {placeholder}
@@ -253,6 +507,9 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
         aria-placeholder={placeholder}
         aria-autocomplete="list"
         aria-activedescendant={activeId}
+        // Each message reads in its own direction: Arabic or Hebrew right to left, the rest left to right.
+        dir="auto"
+        data-rich-text={richText ? '' : undefined}
         contentEditable
         suppressContentEditableWarning
         onInput={emit}
@@ -262,43 +519,40 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
         }}
         onClick={(event) => {
           const target = event.target instanceof Element ? event.target.closest(`[${MENTION_ATTR}]`) : null;
-          const name = attachedName(target?.getAttribute(MENTION_ATTR) ?? '');
+          const raw = target?.getAttribute(MENTION_ATTR) ?? '';
+          if (raw !== '' && describeMention(raw).kind === 'secret') {
+            onSecretChip?.(raw);
+            return;
+          }
+          const name = attachedName(raw);
           if (name === null) return;
           if (event.target instanceof Element && event.target.closest(`[${REMOVE_ATTR}]`)) onRemoveFile?.(name);
           else onOpenFile?.(name);
         }}
         onCopy={(event) => copy(event, false, onCopyText)}
-        onCut={(event) => copy(event, true, onCopyText)}
+        onCut={(event) => {
+          checkpoint();
+          copy(event, true, onCopyText);
+        }}
         onPaste={(event) => {
           event.preventDefault();
-          const files = filesIn(event.clipboardData);
-          // A pasted screenshot or copied file attaches; pasted text comes in as plain text.
-          if (files.length > 0) {
-            onPasteFiles(files);
-            return;
-          }
-          const text = event.clipboardData.getData('text/plain');
-          if (text && onPasteMessage?.(text)) return;
-          const own = event.clipboardData.getData(CLIPBOARD_TYPE);
-          if (own) {
-            insertChips(event.currentTarget, own, namesRef.current);
-            emit();
-            return;
-          }
-          // Text too long to draw in the box, or past the cap, attaches as a file the operator can still open and read.
-          const inline = Date.now() <= inlineUntil.current;
-          inlineUntil.current = 0;
-          const replaced = document.getSelection()?.toString().length ?? 0;
-          if (pastesAsFile(text, messageLength ?? value.length, replaced, inline)) {
-            onPasteFiles([new File([text], 'pasted-text.txt', { type: 'text/plain' })]);
-            return;
-          }
-          document.execCommand('insertText', false, text);
-          revealCaret(event.currentTarget);
+          pasteInto(event.currentTarget, event.clipboardData);
         }}
         onKeyDown={(event) => {
           if (isPasteAsText(event.nativeEvent, isMacPlatform())) inlineUntil.current = Date.now() + 1000;
           if (onKey?.(event.nativeEvent)) {
+            event.preventDefault();
+            return;
+          }
+          const mod = isMacPlatform() ? event.metaKey : event.ctrlKey;
+          const letter = event.key.toLowerCase();
+          // Undo and redo step through the composer's own history.
+          if (mod && !event.altKey && (letter === 'z' || (!isMacPlatform() && letter === 'y'))) {
+            event.preventDefault();
+            stepHistory(letter === 'z' && !event.shiftKey);
+            return;
+          }
+          if (richText && !event.nativeEvent.isComposing && richKey(event)) {
             event.preventDefault();
             return;
           }
@@ -314,14 +568,33 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
           if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
           // Settings › Chat › Send shortcut. Any other Enter with Cmd, Ctrl or Alt is a keybinding (send the other
           // way, send and go on, send the queue's oldest): the page's dispatcher runs it.
+          const node = event.currentTarget;
+          const text = serialize(node);
           const mac = isMacPlatform();
-          const mod = mac ? event.metaKey : event.ctrlKey;
           const other = event.altKey || (mac ? event.ctrlKey : event.metaKey);
-          const action = enterAction(sendShortcut, value, { mod, shift: event.shiftKey, other });
+          const action = enterAction(sendShortcut, text, { mod, shift: event.shiftKey, other });
           if (action === 'pass') return;
           event.preventDefault();
-          if (action === 'line') document.execCommand('insertLineBreak');
-          else onSubmit();
+          if (action === 'send' && mod) {
+            onSubmit();
+            return;
+          }
+          const caret = caretIn(node);
+          const at = caret ? offsetOf(node, caret.startContainer, caret.startOffset) : null;
+          // In a code block Enter adds a line, whatever the send key.
+          const inCode = richText && at !== null ? codeBlockEnter(text, at) : null;
+          if (inCode) {
+            applyEdit(inCode);
+            return;
+          }
+          if (action === 'line') {
+            const list = richText && at !== null ? continueList(text, at) : null;
+            if (list) applyEdit(list);
+            else {
+              checkpoint();
+              document.execCommand('insertLineBreak');
+            }
+          } else onSubmit();
         }}
         className="block max-h-[50vh] min-h-28 w-full overflow-y-auto px-4 pt-3.5 pb-1.5 text-sm leading-relaxed break-words whitespace-pre-wrap text-text outline-none"
       />
@@ -471,6 +744,8 @@ function tokenAtCaret(node: HTMLElement): { token: Token; text: Text; start: num
   const word = /\S*$/.exec(at.data.slice(0, end))?.[0] ?? '';
   const trigger = word.charAt(0);
   if (trigger !== '$' && trigger !== '@' && trigger !== '/' && trigger !== '&' && trigger !== '#') return null;
+  // A skill's name starts with a letter and has no other characters: `$x^2` is math being typed, `$5` a price.
+  if (trigger === '$' && !/^\$([A-Za-z][A-Za-z0-9:_-]*)?$/.test(word)) return null;
   // A pull request is found by its number or a word: `##` or `#(` is not one being typed.
   if (trigger === '#' && !/^#[A-Za-z0-9_.-]*$/.test(word)) return null;
   // A Repo's name has no other characters: `&&` or `&(` is not one being typed.
@@ -559,4 +834,90 @@ function endOf(node: HTMLElement): Range {
   if (node.lastChild?.nodeName === 'BR') range.setEndBefore(node.lastChild);
   range.collapse(false);
   return range;
+}
+
+/** Where `container`/`offset` sits in the message's text. */
+function offsetOf(node: HTMLElement, container: Node, offset: number): number {
+  const before = document.createRange();
+  before.setStart(node, 0);
+  before.setEnd(container, offset);
+  return serialize(before.cloneContents()).length;
+}
+
+/** The point in the box at `target` characters into the message, as `serialize` counts them; a chip is not entered. */
+function pointAt(node: HTMLElement, target: number): Range {
+  const range = document.createRange();
+  let at = 0;
+  let last = '';
+  const walk = (parent: Node): boolean => {
+    const children = [...parent.childNodes];
+    for (const [index, child] of children.entries()) {
+      if (child.nodeType === Node.TEXT_NODE) {
+        const data = child.textContent ?? '';
+        if (target <= at + data.length) {
+          range.setStart(child, target - at);
+          return true;
+        }
+        at += data.length;
+        if (data.length > 0) last = data.at(-1) ?? last;
+      } else if (child instanceof HTMLElement && child.hasAttribute(MENTION_ATTR)) {
+        if (target <= at) {
+          range.setStartBefore(child);
+          return true;
+        }
+        at += (child.getAttribute(MENTION_ATTR) ?? '').length;
+        last = 'x';
+        if (target <= at) {
+          range.setStartAfter(child);
+          return true;
+        }
+      } else if (child.nodeName === 'BR') {
+        if (parent === node && index === children.length - 1) continue;
+        if (target <= at) {
+          range.setStartBefore(child);
+          return true;
+        }
+        at += 1;
+        last = '\n';
+      } else {
+        if ((child.nodeName === 'DIV' || child.nodeName === 'P') && at > 0 && last !== '\n') {
+          at += 1;
+          last = '\n';
+        }
+        if (walk(child)) return true;
+      }
+    }
+    return false;
+  };
+  if (!walk(node)) return endOf(node);
+  range.collapse(true);
+  return range;
+}
+
+/** The text's styled spans, per box, painted as CSS highlights, so the box's own markup stays as typed. */
+const painted = new Map<HTMLElement, Map<string, Range[]>>();
+/** A message this long is left unstyled: each keystroke would measure it all. */
+const PAINT_LIMIT = 30_000;
+
+/** Styles `text`'s Markdown in `node`, or takes the styling off with null. */
+function paint(node: HTMLElement, text: string | null): void {
+  if (typeof CSS === 'undefined' || !('highlights' in CSS)) return;
+  if (text === null || text.length > PAINT_LIMIT) painted.delete(node);
+  else {
+    const byKind = new Map<string, Range[]>();
+    for (const one of decorations(text)) {
+      const start = pointAt(node, one.start);
+      const end = pointAt(node, one.end);
+      const range = document.createRange();
+      range.setStart(start.startContainer, start.startOffset);
+      range.setEnd(end.startContainer, end.startOffset);
+      byKind.set(one.kind, [...(byKind.get(one.kind) ?? []), range]);
+    }
+    painted.set(node, byKind);
+  }
+  for (const kind of DECORATION_KINDS) {
+    const ranges = [...painted.values()].flatMap((byKind) => byKind.get(kind) ?? []);
+    if (ranges.length > 0) CSS.highlights.set(`composer-${kind}`, new Highlight(...ranges));
+    else CSS.highlights.delete(`composer-${kind}`);
+  }
 }

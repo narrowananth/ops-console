@@ -267,6 +267,10 @@ What one call of the agent asks the operator, one or more questions (Claude Code
 Asked in every Access mode. A dismissed one tells the agent no answer came, and it carries on. A typed message does not
 answer it: the message queues behind the run.
 
+**Typing guard**:
+An Approval that comes in while the operator types in the Session's composer is held, its buttons off, until a pause
+of 1.5 seconds, a send or the focus leaving the box, so a key meant for the message cannot answer it.
+
 **Question panel**:
 The panel above a Session's message box that shows the open Agent question one question at a time: its options, a field
 to type an answer (a Masked field when the question asks for a secret), Back, Next, Send and dismiss. Picks and typed
@@ -621,6 +625,24 @@ restores only in the Session whose folder holds them.
 ArrowUp in an empty composer brings back the Session's earlier prompts, newest first; ArrowDown goes forward, and past
 the newest empties the box. Words, skills and mentions come back; files do not.
 
+**Rich text composer**:
+The Session composer styling Markdown as it is typed, set in Settings › Chat and on by default. In a code block Enter
+adds a line and a language picker names the block's language; Shift+Enter continues a list or quote, Tab nests list
+items, and mod+B, mod+I, mod+E and mod+Shift+X wrap the selection. The message is the text as typed. Undo in the
+composer steps back a word, a paste or a chip at a time.
+
+**Send shortcut**:
+Which key sends from the composer, per browser: Enter, mod+Enter once the message has a line break, or mod+Enter
+always. Its hints and placeholders name the key.
+
+**Type-to-focus**:
+A character typed, or a paste made, with the focus on nothing that takes text goes into the Session's composer. Keys a
+Keybinding claims, and keys in a terminal, panel, list, menu or dialog, stay where they are.
+
+**Visit marker**:
+The "New since your last visit" divider above the first agent message that came or finished after the newest one the
+operator saw in this browser. Picked once per visit; a first visit has none.
+
 **Side chat**:
 A Session that asks a quick question beside another, with its conversation, folder, model and Access mode, while that
 Session keeps working. `/side` or `/btw` starts one, as do New side chat and Ask in side chat. It opens as a tab of the
@@ -901,6 +923,11 @@ or one the console swapped out of a file, page or Keychain item it read. The dae
 Session and swaps it back in only inside a call it runs itself, such as a connection test or a save. Masking covers what
 the operator sees; a Secret placeholder covers what the agent gets.
 
+**Pasted secret**:
+A key, token or connection-string password pasted into the composer. The daemon keeps it for the Session as it keeps a
+Masked field's answer, and the message carries its Secret placeholder, drawn as a chip naming the kind. Its dialog
+offers Remove from message, Keep masked, and Paste as is while the page still holds the value.
+
 **PR Session**:
 The one Session of a pull request, in a detached worktree at its head commit, where Review PR, Check replies, Address
 comments and a thread's own buttons run, one Round after another, until the operator deletes it. The first press makes it and
@@ -1118,6 +1145,11 @@ _Avoid_: tooltip
 Installing a newer release of the console over the running one, which then restarts on it. With **auto-update**
 on, the console installs one by itself once no agent run is going.
 _Avoid_: upgrade
+
+**Version notice**:
+The banner above every page while the page and the daemon run different versions, as a page kept open across an Update
+can. It names both and offers Reload when the daemon is newer, `ops-console update` when it is older. Closing it hides
+that pair of versions for good.
 
 **Desktop alert**:
 A notice the operator's browser or the desktop app shows while the console is not in front: a Session event under

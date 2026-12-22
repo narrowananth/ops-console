@@ -15,12 +15,16 @@ import { createPortal } from 'react-dom';
 import { consoleRect, consoleWindow } from '../app/ui-store';
 import { useIncomingPicks } from '../browser/element-picks';
 import { AttachmentViewer, attachmentAddress, type Viewed } from '../components/ui/attachment-viewer';
+import { Dropdown } from '../components/ui/dropdown';
 import { apiBlob } from '../lib/api';
-import { useRepoSessions } from '../lib/queries';
+import { useComposerRichTextValue } from '../lib/composer-settings';
+import { keepPastedSecret, useRepoSessions } from '../lib/queries';
 import { AttachmentChips } from './attachment-chips';
 import { AttachButton, filesIn, type useAttachments } from './attachments';
+import { CODE_LANGUAGES } from './composer-markdown';
 import { type ComposerCommand, useComposerMenus } from './composer-menus';
 import { type CopiedMessage, copiedFor, rememberCopy } from './copied-message';
+import { ImageAnnotation } from './image-annotation';
 import {
   CHIP_CLASS,
   dragsSession,
@@ -33,6 +37,8 @@ import {
 } from './mentions';
 import { MessageEditor, type MessageEditorHandle } from './message-editor';
 import { lengthCount, tooLongNote } from './message-length';
+import { PastedSecretDialog } from './pasted-secret-dialog';
+import { findSecrets, maskPasted } from './pasted-secrets';
 import { type PastedText, PastedTextEditor } from './pasted-text-editor';
 import { PickedChips, type useElementPicks } from './picked-elements';
 import { bytesOf, type UnpackedMessage } from './queued-message';
@@ -168,6 +174,29 @@ export function MessageBox({
   const [dropping, setDropping] = useState(false);
   // What a paste could not bring back, until the next paste.
   const [pasteNote, setPasteNote] = useState<string | null>(null);
+  const richText = useComposerRichTextValue();
+  // The code block the cursor is in, for the language picker.
+  const [fence, setFence] = useState<{ language: string } | null>(null);
+  // The pasted secret whose chip was clicked.
+  const [secretChip, setSecretChip] = useState<string | null>(null);
+  // An attached image open to draw on.
+  const [annotating, setAnnotating] = useState<{ name: string; image: Blob } | null>(null);
+  // A pasted key, token or password goes to the daemon; the message carries its placeholder (ADR 0004).
+  const maskSecrets = (pasted: string): Promise<string> | null => {
+    const found = findSecrets(pasted);
+    if (found.length === 0) return null;
+    setPasteNote(null);
+    return maskPasted(id, pasted, found, (value) => keepPastedSecret(id, value)).catch((failure: unknown) => {
+      setPasteNote(
+        `Nothing pasted: the console could not keep the secret in it. ${failure instanceof Error ? failure.message : ''}`.trim(),
+      );
+      return '';
+    });
+  };
+  const languages =
+    fence && !CODE_LANGUAGES.some((one) => one.value === fence.language)
+      ? [...CODE_LANGUAGES, { value: fence.language, label: fence.language }]
+      : CODE_LANGUAGES;
   // The crops of picked elements show in the picks' own row.
   const crops = elements.picks.flatMap((pick) => (pick.crop ? [pick.crop] : []));
   const inText = new Set(namesInText(text));
@@ -446,6 +475,10 @@ export function MessageBox({
           onSubmit={onSubmit}
           onKey={(event) => composerMenus.onKey(event) || (onKey?.(event) ?? false)}
           messageLength={sending}
+          richText={richText}
+          onFence={setFence}
+          onSecretChip={setSecretChip}
+          maskSecrets={maskSecrets}
         />
         {tooLong && (
           <p role="alert" data-composer-validation="prompt-length" className="m-0 px-4 pb-1 text-xs text-accent-700">
@@ -454,6 +487,18 @@ export function MessageBox({
         )}
         <div className="flex flex-wrap items-center gap-1.5 px-3 pt-1 pb-3">
           <AttachButton onFiles={addFiles} />
+          {richText && fence && (
+            <Dropdown
+              variant="chip"
+              label="Code block language"
+              caption="Code"
+              value={fence.language}
+              options={languages}
+              onChange={(language) => editor.current?.setCodeLanguage(language)}
+              searchable
+              listClassName="w-56"
+            />
+          )}
           {status}
           {count && (
             <span
@@ -467,7 +512,42 @@ export function MessageBox({
           <span className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">{toolbar}</span>
         </div>
       </div>
-      {viewed && <AttachmentViewer viewed={viewed} onClose={() => setViewed(null)} />}
+      {viewed && (
+        <AttachmentViewer
+          viewed={viewed}
+          onClose={() => setViewed(null)}
+          onAnnotate={(image) => {
+            setViewed(null);
+            setAnnotating({ name: viewed.name, image });
+          }}
+        />
+      )}
+      {annotating && (
+        <ImageAnnotation
+          name={annotating.name}
+          file={annotating.image}
+          onClose={() => setAnnotating(null)}
+          onSave={(annotated) => {
+            attachments.replace(annotating.name, annotated);
+            setAnnotating(null);
+          }}
+        />
+      )}
+      {secretChip && (
+        <PastedSecretDialog
+          sessionId={id}
+          placeholder={secretChip}
+          onClose={() => setSecretChip(null)}
+          onRemove={() => {
+            setText((now) => now.split(secretChip).join(''));
+            setSecretChip(null);
+          }}
+          onPasteAsIs={(value) => {
+            setText((now) => now.split(secretChip).join(value));
+            setSecretChip(null);
+          }}
+        />
+      )}
       {editing && (
         <PastedTextEditor
           pasted={editing}

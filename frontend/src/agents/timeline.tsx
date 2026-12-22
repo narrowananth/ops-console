@@ -72,6 +72,7 @@ export function Timeline({
   onHandle,
   footer,
   awaitingUser = false,
+  newSince = null,
 }: {
   messages: Message[];
   scroller: HTMLElement | null;
@@ -92,6 +93,8 @@ export function Timeline({
   footer?: ReactNode;
   /** The Session waits on the operator: an app open full screen goes back inline so the question shows. */
   awaitingUser?: boolean;
+  /** The message "New since your last visit" goes above (the visit watermark); null for none. */
+  newSince?: string | null;
 }) {
   // A message whose page or app is open full screen stays drawn wherever the list scrolls, or its frame would reload.
   const [pinned, setPinned] = useState<ReadonlySet<string>>(NO_PINS);
@@ -189,6 +192,7 @@ export function Timeline({
                 files={files?.get(message.id) ?? NO_FILES}
                 editable={!readOnly && message.id === editableId}
                 readOnly={readOnly}
+                newSince={message.id === newSince}
                 placement={placement}
                 onEdit={onEdit ?? none}
                 onDelete={onDelete ?? none}
