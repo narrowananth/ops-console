@@ -194,15 +194,6 @@ export const prCommitDiffSchema = z.object({
 
 export type PrCommitDiff = z.infer<typeof prCommitDiffSchema>;
 
-/** The Text generator's reading order for a pull request: files in the order to read them, each with why. */
-export const prReviewGuideSchema = z.object({
-  summary: z.string(),
-  steps: z.array(z.object({ file: z.string(), note: z.string() })),
-  head_sha: z.string(),
-});
-
-export type PrReviewGuide = z.infer<typeof prReviewGuideSchema>;
-
 /** `POST /repos/:repo/pull-requests/:number/fix-sessions`: a Repo Session on the branch that fixes one thing. */
 export enum PrFixKind {
   FailingChecks = 'failing_checks',
