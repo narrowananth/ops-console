@@ -46,6 +46,7 @@ import {
   SessionState,
   type SettledBy,
   type Severity,
+  type SpawnRole,
   type SubagentStatus,
   type TextGeneratorKind,
   WorkspaceMode,
@@ -296,6 +297,13 @@ export const sessions = sqliteTable(
       onDelete: 'set null',
     }),
     spawnCallId: text('spawn_call_id'),
+    /** The kind of work a Spawned Session was given (`SpawnRole`); null for any other Session. */
+    spawnRole: text('spawn_role').$type<SpawnRole>(),
+    /** A Spawned Session's reply when its last run ended, masked and cut, and when it ended. */
+    spawnResult: text('spawn_result'),
+    spawnResultAt: text('spawn_result_at'),
+    /** When the starting Session's agent got that result (a wait, a status read or a report message); null until then. */
+    spawnDeliveredAt: text('spawn_delivered_at'),
     createdAt: text('created_at').notNull().default(nowIso),
     lastActiveAt: text('last_active_at').notNull().default(nowIso),
     /** Lifecycle (docs/specs/session-lifecycle.md). Pinned order, lowest first. */
@@ -1217,6 +1225,56 @@ export const sessionCheckpoints = sqliteTable(
   (table) => [
     uniqueIndex('session_checkpoints_ordinal').on(table.sessionId, table.ordinal),
     check('session_checkpoints_status', sql`${table.status} IN ('ready', 'missing')`),
+  ],
+);
+
+/**
+ * An Opened Repo's folder after one turn of a Session, saved as a commit in a hidden ref of that Repo
+ * (`refs/ops-console/checkpoints/<session>/repos/<repo>/<n>`). `ordinal` is the Session's own Turn checkpoint's.
+ */
+export const openedRepoCheckpoints = sqliteTable(
+  'opened_repo_checkpoints',
+  {
+    id: text().primaryKey().notNull(),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'cascade' }),
+    repoId: text('repo_id')
+      .notNull()
+      .references(() => repos.id, { onDelete: 'cascade' }),
+    ordinal: integer().notNull(),
+    status: text().$type<'ready' | 'missing'>().notNull(),
+    /** Null when `missing`. */
+    commitSha: text('commit_sha'),
+    /** JSON `[{ path, additions, deletions }]` against the Repo's checkpoint before it. */
+    files: text().notNull().default('[]'),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('opened_repo_checkpoints_ordinal').on(table.sessionId, table.repoId, table.ordinal),
+    check('opened_repo_checkpoints_status', sql`${table.status} IN ('ready', 'missing')`),
+  ],
+);
+
+/**
+ * A Claude Code or Codex conversation imported from its own store into a Session. One per conversation: importing it
+ * again opens the same Session.
+ */
+export const importedSessions = sqliteTable(
+  'imported_sessions',
+  {
+    id: text().primaryKey().notNull(),
+    agent: text().$type<'claude' | 'codex'>().notNull(),
+    /** The conversation's id in its agent's store: Claude Code's session id, Codex's thread id. */
+    nativeId: text('native_id').notNull(),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'cascade' }),
+    importedAt: text('imported_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('imported_sessions_native').on(table.agent, table.nativeId),
+    check('imported_sessions_agent', sql`${table.agent} IN ('claude', 'codex')`),
   ],
 );
 

@@ -93,6 +93,9 @@ export type NewSession = {
 };
 
 /** The Sessions a Session links to: the one that spawned it and those it spawned, its side chats' Session and its own. */
+/** How much of a Spawned Session's result its starting Session's batch card shows. */
+const RESULT_PREVIEW = 280;
+
 type SessionLinks = Pick<Session, 'spawned_by' | 'spawned' | 'side_chat_of' | 'side_chats'>;
 const noLinks = (): SessionLinks => ({ spawned_by: null, spawned: [], side_chat_of: null, side_chats: [] });
 
@@ -641,6 +644,9 @@ export class SessionsService {
         state: child.state,
         run_outcome: child.runOutcome,
         pull_request: toSession(child, pulls.get(child.id) ?? []).pull_request,
+        role: child.spawnRole,
+        result_preview: child.spawnResult === null ? null : child.spawnResult.slice(0, RESULT_PREVIEW),
+        delivered: child.spawnResultAt !== null && child.spawnDeliveredAt !== null,
       });
     }
     return links;
