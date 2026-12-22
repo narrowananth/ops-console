@@ -115,6 +115,7 @@ import { ConsoleTools } from './console-tools';
 import { OperatorWaits } from './operator-waits';
 import { RunHost } from './run-host';
 import { SteerInput } from './steer-input';
+import { RUN_HOST_ENV, type RunHostEnv } from '../../workspace/host-access';
 
 /**
  * Claude Code starts a run's MCP servers in the background and lets the model in before they connect; a server
@@ -253,6 +254,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     @Inject(CompactedCopies) private readonly copies: CompactedCopies,
     @Inject(AgentRuntimeSettings) private readonly runtimeSettings: AgentRuntimeSettings,
     @Optional() @Inject(SIGN_IN_CHECKS) private readonly signInChecks?: SignInChecks,
+    @Optional() @Inject(RUN_HOST_ENV) private readonly hostEnv?: RunHostEnv,
   ) {}
 
   models(): AgentModel[] {
@@ -784,6 +786,8 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
                   ...harnessModels(session.model, harness.smallModel),
                 }),
         ...(await this.githubEnv()),
+        // The Repo's Git host account, when it has one, wins over the GitHub Connector's token.
+        ...(session.repoId === null ? {} : ((await this.hostEnv?.forRepo(session.repoId)) ?? {})),
         CLAUDE_CODE_MCP_STARTUP_WAIT_MS: scope.none ? '0' : MCP_STARTUP_WAIT_MS,
         ...(compactWindow === null ? {} : { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(compactWindow) }),
         ...(run.resumeTurn ? { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: '1' } : {}),

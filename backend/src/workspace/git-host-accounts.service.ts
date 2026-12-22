@@ -15,7 +15,7 @@ import { gitHostAccounts, repos } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
 import type { HostAccessSource } from './cli-git-hosts';
-import type { HostAccess } from './host-access';
+import type { HostAccess, RunHostEnv } from './host-access';
 import { type AccountHost, HOST_SIGN_INS, type HostSignIns } from './host-sign-ins';
 
 type Row = typeof gitHostAccounts.$inferSelect;
@@ -32,7 +32,7 @@ const PROMPT_WAIT_MS = 15_000;
  * token at each call, so a removed or replaced account takes effect at once.
  */
 @Injectable()
-export class GitHostAccountsService implements HostAccessSource {
+export class GitHostAccountsService implements HostAccessSource, RunHostEnv {
   private readonly logger = new Logger('git-host-accounts');
   /** CLI sign-ins waiting on the operator in the browser, by account. */
   private readonly signingIn = new Map<string, AbortController>();
@@ -185,6 +185,17 @@ export class GitHostAccountsService implements HostAccessSource {
         return {};
       },
     };
+  }
+
+  /** A run in the Repo works as its account: the token its host CLI reads. None for the default sign-in or an account that failed its check. */
+  async forRepo(repoId: string): Promise<Record<string, string>> {
+    const repo = this.store.db
+      .select({ account: repos.hostAccountId, server: repos.hostServer })
+      .from(repos)
+      .where(eq(repos.id, repoId))
+      .get();
+    if (!repo?.account || !this.usable(repo.account)) return {};
+    return this.access(repo.account, repo.server).env();
   }
 
   /** Who the account is, for the PR pages' "yours": its login when it has one. */

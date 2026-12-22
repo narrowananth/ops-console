@@ -238,7 +238,10 @@ describe('Git host accounts', () => {
       GH_ENTERPRISE_TOKEN: 'ghp_good-token',
       GH_HOST: 'ghe.example.com',
     });
+    // A run in the Repo works as the account; once removed, as the CLI's own sign-in.
+    expect(await accounts.forRepo(repoId)).toEqual({ GH_TOKEN: 'ghp_good-token' });
     expect((await http.delete(`/git-host-accounts/${publicId}`)).status).toBe(204);
+    expect(await accounts.forRepo(repoId)).toEqual({});
     expect(keychain.values.has(`git-host-token:${publicId}`)).toBe(false);
     expect((await http.get(`/repos/${repoId}`)).body.data.host_account_id).toBeNull();
   });

@@ -12,6 +12,7 @@ import { GIT_HOSTS, type GitHosts } from './git-host';
 import { GitHostAccountsController } from './git-host-accounts.controller';
 import { GitHostAccountsService } from './git-host-accounts.service';
 import { HookCommits } from './hook-commits';
+import { RUN_HOST_ENV } from './host-access';
 import { CliHostSignIns, HOST_SIGN_INS, type HostSignIns } from './host-sign-ins';
 import { PrActionsService } from './pr-actions.service';
 import { PrFixSessionsService } from './pr-fix-sessions.service';
@@ -51,6 +52,7 @@ export class WorkspaceModule {
       providers: [
         { provide: HOST_SIGN_INS, useValue: config.signIns ?? new CliHostSignIns() },
         GitHostAccountsService,
+        { provide: RUN_HOST_ENV, useExisting: GitHostAccountsService },
         {
           provide: GIT_HOSTS,
           inject: [GitHostAccountsService],
@@ -81,6 +83,7 @@ export class WorkspaceModule {
       exports: [
         PullRequestsService,
         GitHostAccountsService,
+        RUN_HOST_ENV,
         PullRequestOpeningService,
         GitActionsService,
         WorkspaceSessionsService,
