@@ -17,6 +17,7 @@ import { DiagnosticsPane } from './diagnostics-pane';
 import { DiffsPane } from './diffs-pane';
 import { GeneralPane } from './general-pane';
 import { KeybindingsPane } from './keybindings-pane';
+import { ManagedBanner } from './managed-setting';
 import { RemoteAccessPane } from './remote-access-pane';
 import { SessionsSettingsPane } from './sessions-settings-pane';
 import { StoragePane } from './storage-pane';
@@ -144,6 +145,7 @@ function SettingsTabs() {
     >
       <div className="mx-auto w-full max-w-[1400px] px-8 py-6 max-[900px]:px-4 max-[900px]:py-4">
         <section aria-label={current?.label} className="min-w-0 motion-safe:animate-rise-in" key={tab}>
+          <ManagedBanner />
           {readOnly && (
             <p className="m-0 mb-4 text-xs text-neutral-700">
               This device can read this tab but not change it. Pair it with the settings scope to change it.

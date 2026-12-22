@@ -13,6 +13,7 @@ import { Segmented } from '../components/ui/segmented';
 import { Toggle } from '../components/ui/toggle';
 import { useBackgroundActivity, useCleanupSettings, usePatchCleanupSettings } from '../lib/storage-cleanup-queries';
 import { RuleRow } from './cleanup-rules';
+import { ManagedSetting } from './managed-setting';
 
 const PROFILES: { value: BackgroundProfile; label: string; title: string }[] = [
   {
@@ -140,7 +141,7 @@ export function BackgroundActivityRows() {
     );
   };
   return (
-    <>
+    <ManagedSetting path="background_activity" block>
       <RuleRow
         title="Background activity"
         text={
@@ -214,6 +215,6 @@ export function BackgroundActivityRows() {
           </RuleRow>
         </>
       )}
-    </>
+    </ManagedSetting>
   );
 }

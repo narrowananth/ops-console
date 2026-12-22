@@ -90,6 +90,7 @@ function ChoiceSection({ state }: { state: TextGeneration }) {
   const overridden = new Set(state.repos.map((one) => one.repo_id));
   return (
     <Section
+      setting="text_generation"
       title="Text generation"
       sub="What writes Session titles, branch names, commit messages and pull request text. A generator is a model API: faster and cheaper than an agent run."
       aside={

@@ -7,6 +7,7 @@ import { Toggle } from '../components/ui/toggle';
 import { useMaintenance, useReclaim, useSetKeepAwake } from '../lib/maintenance-queries';
 import { useContinueAfterRestart, useUpdates } from '../lib/queries';
 import { BackgroundActivityRows } from './background-activity';
+import { ManagedSetting } from './managed-setting';
 import { StorageCleanupRows } from './storage-cleanup';
 import { settingsTabPath } from './tabs';
 
@@ -58,23 +59,27 @@ export function BackgroundSection() {
         <div className="divide-y divide-line">
           <BackgroundActivityRows />
           <Row title="Keep awake while agents work" text={keepAwakeText(data?.keep_awake)}>
-            <Toggle
-              label="Keep awake while agents work"
-              checked={data?.keep_awake.on ?? true}
-              disabled={!data}
-              onChange={(on) => setKeepAwake.mutate(on)}
-            />
+            <ManagedSetting path="keep_awake_while_agents_work">
+              <Toggle
+                label="Keep awake while agents work"
+                checked={data?.keep_awake.on ?? true}
+                disabled={!data}
+                onChange={(on) => setKeepAwake.mutate(on)}
+              />
+            </ManagedSetting>
           </Row>
           <Row
             title="Carry on runs after a restart"
             text="After an update, a crash or a reboot, runs the restart cut off carry on by themselves once the console is up. Runs waiting on you do not; after three crashes in a row a run waits for your next message."
           >
-            <Toggle
-              label="Carry on runs after a restart"
-              checked={updates?.continue_after_restart ?? true}
-              disabled={!updates}
-              onChange={(on) => continueAfterRestart.mutate(on)}
-            />
+            <ManagedSetting path="continue_after_restart">
+              <Toggle
+                label="Carry on runs after a restart"
+                checked={updates?.continue_after_restart ?? true}
+                disabled={!updates}
+                onChange={(on) => continueAfterRestart.mutate(on)}
+              />
+            </ManagedSetting>
           </Row>
         </div>
       </Section>

@@ -9,6 +9,7 @@ import { useSessionGroups, useSetSessionGroupsEnabled } from '../lib/session-gro
 import { usePatchSessionLifecycle, useSessionLifecycleSetting } from '../lib/session-lifecycle-queries';
 import { WORKING_SECTION_KEY } from '../workspace/sessions-pane';
 import { ApprovalGrantsSection, CompactionSection, UsageLimitsSection } from './agent-runtime-sections';
+import { ManagedSetting } from './managed-setting';
 
 const FIELD =
   'rounded-md border border-divider bg-card px-2 py-1 text-xs text-text outline-none focus:border-accent-400 disabled:opacity-50';
@@ -42,7 +43,14 @@ function GroupsRow() {
           : 'Keep Sessions with a shared goal together, across Repos. Off, they list on their own and agents leave groups alone; the groups come back when it is on.'
       }
     >
-      <Toggle label="Session groups" checked={enabled} disabled={groups.isPending} onChange={(on) => set.mutate(on)} />
+      <ManagedSetting path="session_groups">
+        <Toggle
+          label="Session groups"
+          checked={enabled}
+          disabled={groups.isPending}
+          onChange={(on) => set.mutate(on)}
+        />
+      </ManagedSetting>
     </Row>
   );
 }
@@ -93,6 +101,7 @@ function AutoSettleSection({
   const valid = Number.isInteger(parsed) && parsed >= MIN_AUTO_SETTLE_DAYS && parsed <= MAX_AUTO_SETTLE_DAYS;
   return (
     <Section
+      setting="session_lifecycle"
       title="Auto-settle"
       sub="Every 5 minutes the console settles a Session left alone, or whose pull request finished. Pinned Sessions, a Session you reopened and one set to Never stay."
     >

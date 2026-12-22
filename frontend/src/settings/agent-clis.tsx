@@ -4,6 +4,7 @@ import { Button, Spinner } from '../components/ui/button';
 import { Toggle } from '../components/ui/toggle';
 import { useAgentCliAutoUpdate, useAgentClis, useCheckAgentClis, useUpdateAgentCli } from '../lib/queries';
 import { Row } from './about-updates';
+import { ManagedSetting } from './managed-setting';
 
 const INSTALL_NAMES: Record<AgentCliInstall, string> = {
   [AgentCliInstall.Homebrew]: 'Homebrew',
@@ -66,11 +67,13 @@ export function AgentClisSection() {
           title="Update agent CLIs automatically"
           text="Installs a newer CLI once it has been out a day and no agent is working. Pinned or manually installed CLIs are left alone."
         >
-          <Toggle
-            label="Update agent CLIs automatically"
-            checked={clis.auto_update}
-            onChange={(on) => auto.mutate(on)}
-          />
+          <ManagedSetting path="agent_cli_auto_update">
+            <Toggle
+              label="Update agent CLIs automatically"
+              checked={clis.auto_update}
+              onChange={(on) => auto.mutate(on)}
+            />
+          </ManagedSetting>
         </Row>
         <div className="flex justify-end px-5 py-3">
           <Button className="px-3 py-1.25 text-xs" disabled={check.isPending} onClick={() => check.mutate()}>

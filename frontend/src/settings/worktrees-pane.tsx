@@ -37,6 +37,7 @@ export function WorktreesPane() {
   return (
     <div>
       <Section
+        setting="worktree_cleanup"
         title="Cleanup"
         sub={
           <>

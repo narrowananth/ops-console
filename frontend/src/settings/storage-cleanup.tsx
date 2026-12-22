@@ -19,6 +19,7 @@ import {
 } from '../lib/storage-cleanup-queries';
 import { sessionPath } from '../workspace/links';
 import { DaysRule, RuleRow } from './cleanup-rules';
+import { ManagedSetting } from './managed-setting';
 
 const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 
@@ -92,14 +93,16 @@ export function StorageCleanupRows() {
   const failed = report?.counts.failed ?? 0;
   return (
     <>
-      <DaysRule
-        title="Delete old rotated logs"
-        text="Rotated daemon trace files older than this go. The file being written stays."
-        value={settings.data?.storage_cleanup.logs_after_days ?? null}
-        min={1}
-        disabled={!settings.data}
-        onChange={(logs_after_days) => patch.mutate({ storage_cleanup: { logs_after_days } })}
-      />
+      <ManagedSetting path="storage_cleanup" block>
+        <DaysRule
+          title="Delete old rotated logs"
+          text="Rotated daemon trace files older than this go. The file being written stays."
+          value={settings.data?.storage_cleanup.logs_after_days ?? null}
+          min={1}
+          disabled={!settings.data}
+          onChange={(logs_after_days) => patch.mutate({ storage_cleanup: { logs_after_days } })}
+        />
+      </ManagedSetting>
       <RuleRow
         title="Delete now"
         text={

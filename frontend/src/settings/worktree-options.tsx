@@ -51,6 +51,7 @@ export function WorktreeOptions() {
   return (
     <>
       <Section
+        setting="worktree_submodules"
         title="Submodules"
         sub={`How a new Session worktree checks out git submodules. A Repo's own choice wins, then this machine's, then the Repo's ${PROJECT_FILE_NAME}, then Recursive.`}
       >
