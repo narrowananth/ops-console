@@ -58,6 +58,7 @@ import {
 } from './session-hover-card';
 import {
   LifecycleNotice,
+  ROW_BUTTON,
   SessionMenu,
   settleBlocker,
   showNotice,
@@ -463,7 +464,7 @@ function QuickAction({
         // A pointer press already acted on pointer up; a key press arrives as a click with no pointer.
         if (event.detail === 0) handlers.keyboard(session, action);
       }}
-      className="absolute top-1/2 right-9 -translate-y-1/2 cursor-pointer touch-none rounded-md border border-line bg-card px-1.5 py-0.5 text-[11px] text-neutral-800 opacity-0 shadow-sm group-hover:opacity-100 group-focus-within:opacity-100 hover:border-accent-400 focus-visible:opacity-100 disabled:cursor-not-allowed disabled:opacity-0 group-hover:disabled:opacity-50"
+      className={`absolute top-1/2 right-10 -translate-y-1/2 touch-none px-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 disabled:cursor-not-allowed disabled:opacity-0 group-hover:disabled:opacity-50 ${ROW_BUTTON}`}
     >
       {QUICK_LABEL[action]}
     </button>

@@ -197,20 +197,27 @@ export function limitResetOf(run: AgentRun | undefined): string | null {
   return run.resume?.at ?? run.limit?.resets_at ?? run.reason?.resets_at ?? null;
 }
 
+/** The look of a Session row's hover buttons, Settle and ⋯: one height, the console's small button. */
+export const ROW_BUTTON =
+  'flex h-7 cursor-pointer items-center justify-center rounded-md border border-line bg-card text-xs text-neutral-800 shadow-sm transition-colors hover:border-accent-400 aria-expanded:border-accent-400';
+
 const HEADING = 'px-2.5 pt-2 pb-1 text-[11px] font-semibold tracking-[0.06em] text-neutral-600 uppercase';
 
 /**
  * A Session's menu (t3code's thread menu): Pin, Settle, the usage limit's Resume, Organize (groups),
  * Rename-adjacent title work, Copy, Auto-settle and Archive. The row shows it on hover; the open Session's header shows it
- * too (`placement="header"`).
+ * too (`placement="header"`), drawn with the header's `face`.
  */
 export function SessionMenu({
   session,
   placement = 'row',
+  face,
   first,
 }: {
   session: Session;
   placement?: 'row' | 'header';
+  /** The button's classes in the header, to match the buttons beside it. */
+  face?: string;
   /** Items the header's menu lists above the lifecycle ones, such as Restart agent session. */
   first?: (close: () => void) => ReactNode;
 }) {
@@ -241,14 +248,14 @@ export function SessionMenu({
       <div
         className={
           placement === 'row'
-            ? 'absolute top-1/2 right-1.5 -translate-y-1/2 rounded-md bg-card opacity-0 shadow-sm group-hover:opacity-100 group-focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100'
+            ? 'absolute top-1/2 right-1.5 -translate-y-1/2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100'
             : 'flex-none'
         }
       >
         <MenuButton
           label={placement === 'row' ? `Actions for ${session.title}` : 'Session actions'}
           title="Pin, settle, group, title, copy or archive"
-          icon
+          face={placement === 'row' ? `${ROW_BUTTON} w-7 p-0` : face}
           width="w-64"
           menuChildren={(close) => (
             <>
@@ -387,7 +394,7 @@ export function SessionMenu({
             </>
           )}
         >
-          <span aria-hidden className="text-base leading-none">
+          <span aria-hidden className="flex size-4 items-center justify-center text-base leading-none">
             ⋯
           </span>
         </MenuButton>
