@@ -923,7 +923,11 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                             footer={
                               // The Session keeps the latest run's subagents, so the row ends the last agent turn.
                               messages.data.at(-1)?.role === 'agent' && (
-                                <SubagentRow subagents={session.subagents} branch={session.branch} />
+                                <SubagentRow
+                                  sessionId={session.id}
+                                  subagents={session.subagents}
+                                  branch={session.branch}
+                                />
                               )
                             }
                           />

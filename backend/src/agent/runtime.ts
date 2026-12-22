@@ -87,7 +87,6 @@ import { HandoffSettings } from './handoff-settings';
 import { McpApps, withMcpApps } from './mcp-apps';
 import { type Intercepted, MessageInterceptors } from './message-interceptors';
 import type { NewRelicQuery } from './new-relic-tool';
-import { toMessages } from './parts';
 import {
   PR_ACTION_TOOLS,
   type PrActionTools,
@@ -290,9 +289,6 @@ function outcomeOf(result: RunResult, paused: boolean): RunOutcome {
       return RunOutcome.Failed;
   }
 }
-
-const asRecord = (value: unknown): Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 
 /** Two sets of a run's lines as one, either of which may be absent. */
 const joinLines = (one: string | null, two: string | null): string | null =>
@@ -1346,6 +1342,22 @@ export class AgentRuntime implements OnModuleDestroy {
   /** The transcript, oldest first, with the in-flight message last while a run streams. */
   async messages(sessionId: string): Promise<Message[]> {
     return [...this.clearedMessages(sessionId), ...(await this.currentMessages(sessionId))].map(withSender);
+  }
+
+  /** What a subagent of the Session's Claude Code conversation said and did; 404 when it left no transcript. */
+  async subagentMessages(sessionId: string, agentId: string): Promise<Message[]> {
+    const session = this.sessions.get(sessionId);
+    const said =
+      session.sdkSessionId === null
+        ? null
+        : await this.transcripts.subagentMessages(
+            session.sdkSessionId,
+            await this.transcriptDir(session.sdkSessionId, session.accountId),
+            agentId,
+            this.serverLabel,
+          );
+    if (said === null) throw new ApiError(404, ErrorCode.NotFound, 'no transcript for that subagent');
+    return said;
   }
 
   /** The conversations `/clear` closed, oldest first, each followed by its New session line. */

@@ -232,6 +232,41 @@ export class Transcripts {
     return tail.equals(cached.tail);
   }
 
+  /**
+   * What one subagent of the conversation said and did, oldest first: its own transcript, which Claude Code keeps
+   * beside the conversation's (`<sdk session id>/subagents/agent-<id>.jsonl`). Null when there is none.
+   */
+  async subagentMessages(
+    sdkSessionId: string,
+    configDir: string,
+    agentId: string,
+    label: ServerLabel | null | undefined,
+  ): Promise<Message[] | null> {
+    if (!/^[A-Za-z0-9_-]+$/.test(agentId)) return null;
+    const key = await this.find(sdkSessionId, configDir);
+    if (key === null) return null;
+    const file = path.join(configDir, 'projects', key, sdkSessionId, 'subagents', `agent-${agentId}.jsonl`);
+    const text = await readFile(file, 'utf8').catch(() => null);
+    if (text === null) return null;
+    // The subagent's own entries are its main line; the fields `toMessages` reads take the SDK's names.
+    const entries = text.split('\n').flatMap((line) => {
+      const entry = entryOf(line);
+      if (entry === null || (entry.type !== 'user' && entry.type !== 'assistant')) return [];
+      return [
+        {
+          type: entry.type,
+          uuid: entry.uuid,
+          message: entry.message,
+          parent_tool_use_id: null,
+          timestamp: entry.timestamp,
+          is_meta: entry.isMeta === true,
+          isCompactSummary: entry.isCompactSummary === true,
+        },
+      ];
+    });
+    return toMessages(entries, undefined, label);
+  }
+
   /** The newest name Claude Code gave the conversation (`ai-title` entries); null when it has not named it yet. */
   async aiTitle(sdkSessionId: string, configDir: string): Promise<string | null> {
     const key = await this.find(sdkSessionId, configDir);

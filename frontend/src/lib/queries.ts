@@ -218,6 +218,7 @@ export const queryKeys = {
   awsProfiles: ['aws-profiles'] as const,
   alert: (id: string) => ['monitor', 'alert', id] as const,
   messages: (id: string) => ['messages', id] as const,
+  subagentMessages: (id: string, agentId: string) => ['messages', id, 'subagent', agentId] as const,
   outputs: (id: string) => ['outputs', id] as const,
   sessionDiff: (id: string) => ['session-diff', id] as const,
   browser: (id: string) => ['session-browser', id] as const,
@@ -1763,6 +1764,19 @@ export function useMessages(sessionId: string) {
       apiGet(`/sessions/${sessionId}/messages`, z.object({ data: z.array(messageSchema) })).then((b) =>
         withPendingSends(sessionId, withPendingEdit(sessionId, b.data)),
       ),
+  });
+}
+
+/** A subagent's own transcript; read again while it works. */
+export function useSubagentMessages(sessionId: string, agentId: string, working: boolean) {
+  return useQuery({
+    queryKey: queryKeys.subagentMessages(sessionId, agentId),
+    queryFn: () =>
+      apiGet(
+        `/sessions/${sessionId}/subagents/${encodeURIComponent(agentId)}/messages`,
+        z.object({ data: z.array(messageSchema) }),
+      ).then((b) => b.data),
+    refetchInterval: working ? 2000 : false,
   });
 }
 
