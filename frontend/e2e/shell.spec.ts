@@ -28,7 +28,7 @@ test('the URL from ops-console open signs in, hides the token and shows the shel
   await expect(again.getByRole('navigation').getByRole('link', { name: 'Monitor' })).toBeVisible();
 });
 
-test('the sidebar holds every page, Connections among them, and Setup is no page of it', async ({ page }) => {
+test('the sidebar holds every page, and Setup and Connections are no page of it', async ({ page }) => {
   await page.goto(`${daemon.url}/#token=${daemon.token}`);
   const nav = page.getByRole('navigation');
   await expect(nav.getByRole('link')).toHaveText([
@@ -36,7 +36,6 @@ test('the sidebar holds every page, Connections among them, and Setup is no page
     'Pull requests',
     'Monitor',
     'Repos',
-    'Connections',
     'Integrations',
     'Skills',
   ]);
@@ -265,7 +264,8 @@ test('General leaves the same gap above On this machine as between its other sec
 }) => {
   await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
   await expect(page.locator('#on-this-machine')).toBeVisible();
-  const above = await page.locator('#notifications').boundingBox();
+  // Background work sits above it now that Notifications has a tab of its own.
+  const above = await page.locator('#background').boundingBox();
   const below = await page.locator('#on-this-machine').boundingBox();
   expect(above && below).toBeTruthy();
   if (!above || !below) return;

@@ -6,6 +6,12 @@ import { DAEMON_FILE } from './global-setup';
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 const NOW = '2026-10-31T10:00:00.000Z';
 
+// The list also reads the daemon's Anonymous and Dev tools Sessions, and the specs before this one leave some on the
+// shared daemon: each test here lists only the Sessions it routes.
+test.beforeEach(async ({ page }) => {
+  await page.route(/\/api\/sessions\?kind=(anonymous|devtools)/, (route) => route.fulfill({ json: { data: [] } }));
+});
+
 const repo = (id: string, name: string, sessionCount = 0) => ({
   id,
   name,
@@ -280,7 +286,9 @@ test('removing a Repo with Sessions asks whether to keep or delete them', async 
     route.fulfill({ json: { data: [repo('r1', 'analytics', 2), repo('r2', 'apis')], meta: { next_cursor: null } } }),
   );
   await page.route(/\/api\/repos\/r\d/, (route) => {
-    removed.push(new URL(route.request().url()).pathname + new URL(route.request().url()).search);
+    // The list also reads each Repo's icon and issue tracker.
+    if (route.request().method() === 'DELETE')
+      removed.push(new URL(route.request().url()).pathname + new URL(route.request().url()).search);
     return route.fulfill({ status: 204 });
   });
   await page.goto(`${daemon.url}/#token=${daemon.token}`);
@@ -336,7 +344,8 @@ test('deleting a Session forgets its Draft, files, picks and edits in this brows
     [session('s1', 'r1', 'engage platform'), session('s2', 'r1', 'other')],
   );
   await page.route('**/api/sessions/s1/messages', (route) => route.fulfill({ json: { data: [] } }));
-  await page.route('**/api/sessions/s1', (route) =>
+  // A repo Session alone on its worktree is deleted with `?worktree=`.
+  await page.route(/\/api\/sessions\/s1(\?.*)?$/, (route) =>
     route.request().method() === 'DELETE' ? route.fulfill({ status: 204 }) : route.fallback(),
   );
   const file = [{ name: 'shot.png', path: '/data/attachments/s1/a.png', size: 3, type: 'image/png' }];
@@ -360,7 +369,10 @@ test('deleting a Session forgets its Draft, files, picks and edits in this brows
 
   const card = page.getByRole('complementary', { name: 'Session' });
   await card.getByRole('button', { name: 'Delete' }).click();
-  await page.getByRole('alertdialog', { name: 'Delete this Session?' }).getByRole('button', { name: 'Delete' }).click();
+  await page
+    .getByRole('alertdialog', { name: 'Delete this Session?' })
+    .getByRole('button', { name: 'Delete worktree' })
+    .click();
   await expect
     .poll(() =>
       page.evaluate(() => Object.keys(localStorage).filter((key) => /^ops-console:.*\.s[12](\.|$)/.test(key))),
@@ -1478,7 +1490,7 @@ test('a Session row keeps its Repo chip and state apart, even for a long Repo na
   expect((a?.x ?? 0) + (a?.width ?? 0)).toBeLessThanOrEqual(b?.x ?? 0);
 });
 
-test("the agent's tool steps fold to a count and the latest, and open as short lines", async ({ page }) => {
+test("the agent's tool steps fold to the one going now, and open as short lines", async ({ page }) => {
   await page.route('**/api/repos', (route) =>
     route.fulfill({ json: { data: [repo('r1', 'apis', 1)], meta: { next_cursor: null } } }),
   );
@@ -1502,8 +1514,16 @@ test("the agent's tool steps fold to a count and the latest, and open as short l
             status: 'streaming',
             parts: [
               { kind: 'text', text: 'Looking.' },
-              { kind: 'step', text: '$ ls scripts/platforms' },
-              { kind: 'step', text: 'Read scripts/platforms/engage.ts' },
+              {
+                kind: 'step',
+                text: 'Bash',
+                tool: { id: 't1', name: 'Bash', kind: 'command', status: 'completed', command: 'ls scripts/platforms' },
+              },
+              {
+                kind: 'step',
+                text: 'Read',
+                tool: { id: 't2', name: 'Read', kind: 'read', status: 'running', path: 'scripts/platforms/engage.ts' },
+              },
             ],
             created_at: NOW,
           },
@@ -1513,16 +1533,16 @@ test("the agent's tool steps fold to a count and the latest, and open as short l
   );
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
 
-  // The run folds to one line: how many steps and the latest, not the commands.
-  const toggle = page.getByRole('button', { name: 'Show 2 steps' });
-  await expect(toggle).toContainText('2 steps');
-  await expect(toggle).toContainText('Read scripts/platforms/engage.ts');
-  await expect(page.getByRole('list', { name: 'Agent steps' })).toHaveCount(0);
+  // The run folds to one line: the step going now, not the earlier commands.
+  const toggle = page.getByRole('button', { name: 'Reading scripts/platforms/engage.ts' });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('list', { name: 'Work log' })).toHaveCount(0);
+  await expect(page.getByText('ls scripts/platforms')).toHaveCount(0);
 
   await toggle.click();
-  const steps = page.getByRole('list', { name: 'Agent steps' }).getByRole('listitem');
-  await expect(steps).toHaveText([/Ran ls.*done/, /Read scripts\/platforms\/engage\.ts.*in progress/]);
-  await expect(steps.last()).toHaveAttribute('aria-current', 'step');
+  const steps = page.getByRole('list', { name: 'Work log' }).getByRole('listitem');
+  await expect(steps).toHaveText([/Ran\s*ls scripts\/platforms/, /Reading\s*scripts\/platforms\/engage\.ts/]);
+  await expect(steps.last()).toHaveAttribute('data-status', 'running');
 });
 
 test('a file the agent writes or edits is one collapsed row that opens to its diff', async ({ page }) => {
@@ -1566,6 +1586,9 @@ test('a file the agent writes or edits is one collapsed row that opens to its di
     }),
   );
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
+  // The ended turn folds its work under Worked, and the three changes under one summary row.
+  await page.getByRole('button', { name: /^Worked/ }).click();
+  await page.locator('[data-work-group="3"] > button').click();
 
   const created = page.getByRole('button', { name: /dashboard\.html/ });
   const edited = page.getByRole('button', { name: /server\.ts/ });
@@ -1609,6 +1632,7 @@ test('a file the agent writes or edits is one collapsed row that opens to its di
 });
 
 test('an open file row stays open while the message streams on', async ({ page }) => {
+  // A second change would fold both under one summary row; the reply streaming on leaves the row as it is.
   let socket: WebSocketRoute | undefined;
   await page.routeWebSocket('**/ws', (ws) => {
     socket = ws;
@@ -1646,14 +1670,13 @@ test('an open file row stays open while the message streams on', async ({ page }
         session_id: 's1',
         message_id: 'a1',
         part_index: 1,
-        part: { kind: 'diff', file: '/work/apis/src/b.ts', lines: [{ sign: '+', text: 'export const b = 2;' }] },
+        part: { kind: 'text', text: 'The constant is in place.' },
       },
     }),
   );
-  await expect(page.getByRole('button', { name: /b\.ts/ })).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByText('The constant is in place.')).toBeVisible();
   await expect(page.getByRole('button', { name: /a\.ts/ })).toHaveAttribute('aria-expanded', 'true');
   await expect(page.getByText('export const a = 1;')).toBeVisible();
-  await expect(page.getByText('export const b = 2;')).toHaveCount(0);
 });
 
 test('each page folds its list to a rail of its own, and the Sessions rail counts those waiting on you', async ({

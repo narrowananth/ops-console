@@ -31,11 +31,12 @@ export type HostRefs = {
 };
 
 type ListItem = { checked: boolean | null; children: Block[] };
+type Align = 'left' | 'center' | 'right' | null;
 export type Block =
   | { t: 'heading'; level: number; children: Inline[] }
   | { t: 'paragraph'; children: Inline[] }
   | { t: 'list'; ordered: boolean; start: number; items: ListItem[] }
-  | { t: 'table'; head: Inline[][]; rows: Inline[][][] }
+  | { t: 'table'; head: Inline[][]; rows: Inline[][][]; align: Align[] }
   | { t: 'quote'; children: Block[] }
   | { t: 'code'; lang: string; text: string }
   | { t: 'rule' }
@@ -433,13 +434,20 @@ function headingText(raw: string): string {
   return end > 0 && end < text.length && /\s/.test(text[end - 1] ?? '') ? text.slice(0, end).trimEnd() : text;
 }
 
-const cells = (line: string, refs: HostRefs | null) =>
+const split = (line: string) =>
   line
     .trim()
     .replace(/^\|/, '')
     .replace(/(?<!\\)\|$/, '')
     .split(/(?<!\\)\|/)
-    .map((cell) => parseInline(cell.trim().replace(/\\\|/g, '|'), refs));
+    .map((cell) => cell.trim());
+
+const cells = (line: string, refs: HostRefs | null) =>
+  split(line).map((cell) => parseInline(cell.replace(/\\\|/g, '|'), refs));
+
+/** A column's alignment from its delimiter cell: `:---` left, `---:` right, `:---:` centre, `---` none. */
+const alignOf = (rule: string): Align =>
+  rule.startsWith(':') ? (rule.endsWith(':') ? 'center' : 'left') : rule.endsWith(':') ? 'right' : null;
 
 const opensBlock = (line: string, next: string) =>
   HEADING.test(line) ||
@@ -561,11 +569,12 @@ function parseLines(lines: string[], refs: HostRefs | null, depth = 0): Block[] 
     }
     if (line.includes('|') && tableRule(lines[at + 1] ?? '') && (lines[at + 1] ?? '').includes('-')) {
       const head = cells(line, refs);
+      const align = split(lines[at + 1] ?? '').map(alignOf);
       const rows: Inline[][][] = [];
       at += 2;
       while (at < lines.length && (lines[at] ?? '').trim() !== '' && (lines[at] ?? '').includes('|'))
         rows.push(cells(lines[at++] ?? '', refs));
-      out.push({ t: 'table', head, rows });
+      out.push({ t: 'table', head, rows, align });
       continue;
     }
     const text: string[] = [line.trim()];

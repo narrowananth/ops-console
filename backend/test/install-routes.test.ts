@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash, createSign, generateKeyPairSync } from 'node:crypto';
-import { access, constants, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { access, constants, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { crc32, deflateRawSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
@@ -340,7 +340,14 @@ describe('AWS CLI v2', () => {
       binDir: '/home/op/.local/bin',
       download: serve({ [url]: zip, [`${url}.sig`]: signer.sign(zip) }),
       run: async (file, args) => {
-        ran.push({ file: path.basename(file), args, executable: ((await stat(file)).mode & 0o111) !== 0 });
+        ran.push({
+          file: path.basename(file),
+          args,
+          executable: await access(file, constants.X_OK).then(
+            () => true,
+            () => false,
+          ),
+        });
       },
       onOutput: () => {},
       key: signer,

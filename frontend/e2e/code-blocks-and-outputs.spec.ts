@@ -77,15 +77,17 @@ test('a code block has a copy icon that copies the whole block and shows a check
   await openSession(page, []);
   const block = page.locator('pre', { hasText: 'mv /private/tmp/out/flow.pdf' });
   await expect(block).toBeVisible();
-  const icon = page.getByRole('button', { name: 'Copy' }).first();
-  // Hidden until the block is hovered or focused.
-  await expect(icon).toHaveCSS('opacity', '0');
-  await block.hover();
-  await expect(icon).toHaveCSS('opacity', '1');
+  // In the block's header with its language, as t3code's: always in view.
+  const icon = block
+    .locator('..')
+    .getByRole('toolbar', { name: 'Code block actions' })
+    // Its name turns to Copied and back, so the locator takes either.
+    .getByRole('button', { name: /^(Copy code|Copied)$/ });
+  await expect(icon).toBeVisible();
   await icon.click();
   await expect(icon).toHaveAttribute('title', 'Copied');
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(asClipboardText(COMMAND));
-  await expect(icon).toHaveAttribute('title', 'Copy');
+  await expect(icon).toHaveAttribute('title', 'Copy code');
 });
 
 test('output files show as chips on the turn that wrote them and open in the viewer', async ({ page }) => {

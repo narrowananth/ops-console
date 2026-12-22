@@ -126,7 +126,12 @@ function blockHtml(blocks: Block[], tight = false): string {
         return block.ordered ? `<ol start="${block.start}">${items}</ol>` : `<ul>${items}</ul>`;
       }
       const row = (cells: Inline[][], tag: 'th' | 'td') =>
-        `<tr>${cells.map((cell) => `<${tag}>${inlineHtml(cell)}</${tag}>`).join('')}</tr>`;
+        `<tr>${cells
+          .map((cell, at) => {
+            const align = block.align[at];
+            return `<${tag}${align ? ` align="${align}"` : ''}>${inlineHtml(cell)}</${tag}>`;
+          })
+          .join('')}</tr>`;
       return `<table><thead>${row(block.head, 'th')}</thead><tbody>${block.rows.map((cells) => row(cells, 'td')).join('')}</tbody></table>`;
     })
     .join('');
@@ -338,6 +343,8 @@ function draw(node: Node, key: number): ReactNode {
         key,
         colSpan: span('colspan'),
         rowSpan: span('rowspan'),
+        // Kept for Copy as Markdown, which writes the column's `:---` from it.
+        align: ALIGN[attr('align') ?? ''] ? (attr('align') ?? undefined) : undefined,
         className: `${CELL} ${ALIGN[attr('align') ?? ''] ?? 'text-left'} ${tag === 'th' ? 'font-semibold' : ''}`,
       },
       kids(),

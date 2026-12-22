@@ -192,7 +192,8 @@ test('the card shows the pull request title with its CI state', async ({ page })
 
 test('Delete asks first, and Cancel leaves the Session alone', async ({ page }) => {
   let deleted = 0;
-  await page.route(/\/api\/sessions\/s1$/, (route) => {
+  // The worktree question adds `?worktree=` to the delete.
+  await page.route(/\/api\/sessions\/s1(\?.*)?$/, (route) => {
     if (route.request().method() !== 'DELETE') return route.fallback();
     deleted += 1;
     return route.fulfill({ status: 204, body: '' });
@@ -205,7 +206,8 @@ test('Delete asks first, and Cancel leaves the Session alone', async ({ page }) 
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   expect(deleted).toBe(0);
   await card.getByRole('button', { name: 'Delete' }).click();
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
+  // A repo Session alone on its worktree asks about the worktree too.
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete worktree', exact: true }).click();
   await expect.poll(() => deleted).toBe(1);
 });
 

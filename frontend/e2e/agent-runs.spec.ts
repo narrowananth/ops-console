@@ -218,6 +218,10 @@ async function routeRuns(page: Page, runs: unknown[] = RUNS): Promise<Calls> {
   await page.route(/\/api\/sessions\/[^/]+\/queue$/, (route) =>
     route.request().method() === 'PUT' ? answer(route, 200, { data: { queued: true } }) : answer(route, 204),
   );
+  await page.route(/\/api\/sessions\/[^/]+\/queue\/[^/]+$/, (route) => answer(route, 204));
+  await page.route(/\/api\/sessions\/[^/]+\/steer$/, (route) =>
+    answer(route, 200, { data: { steered: true, queued: false, id: null, note: null } }),
+  );
   await page.route(/\/api\/sessions\/[^/]+\/queue\/send$/, (route) => answer(route, 204));
   return calls;
 }
@@ -229,9 +233,9 @@ test('the page says which runs to look at and why, and the sidebar counts those 
   await routeRuns(page);
   await page.goto(`${daemon.url}/agent-runs#token=${daemon.token}`);
 
-  await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Activity', level: 1 })).toBeVisible();
   await expect(
-    page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: /^Runs/ }),
+    page.getByRole('navigation', { name: 'Activity' }).getByRole('button', { name: /^Runs/ }),
   ).toHaveAttribute('aria-current', 'page');
   const overview = page.getByRole('region', { name: 'Overview' });
   await expect(overview.getByTitle(/Going as usual/)).toContainText('1');
@@ -250,7 +254,10 @@ test('the page says which runs to look at and why, and the sidebar counts those 
   await expect(cards.nth(1)).toContainText('1 subagent (1 working)');
   await expect(cards.nth(2)).toContainText('Session · task bad');
 
-  await expect(page.getByRole('link', { name: /^Settings, 1 agent runs wait on you/ })).toContainText('1');
+  await expect(page.getByRole('link', { name: /^Activity: .*1 waiting on you/ })).toContainText('1 needs you');
+  await expect(page.getByRole('navigation', { name: 'Activity' }).getByTitle('1 agent runs wait on you')).toHaveText(
+    '1',
+  );
 
   await page.getByRole('tab', { name: /Slow/ }).click();
   await expect(cards).toHaveCount(1);
@@ -344,8 +351,8 @@ test('with nothing running the page says so, and the tray links to it', async ({
   await routeRuns(page, []);
   await page.goto(`${daemon.url}/repos#token=${daemon.token}`);
   await page.getByRole('button', { name: 'Running agents' }).click();
-  await page.getByRole('link', { name: 'Open Agent runs' }).click();
-  await expect(page).toHaveURL(/\/settings\?tab=runs$/);
+  await page.getByRole('link', { name: 'Open Activity' }).click();
+  await expect(page).toHaveURL(/\/activity$/);
   await expect(page.getByRole('region', { name: 'Overview' })).toContainText('Nothing running');
   await expect(page.getByRole('dialog', { name: 'Agent runs' })).toHaveCount(0);
 });
@@ -358,8 +365,8 @@ test('the tray closes after its link to the page already open, and on a click ou
 
   await button.click();
   await expect(tray).toBeVisible();
-  await tray.getByRole('link', { name: 'Open Agent runs' }).click();
-  await expect(page).toHaveURL(/\/settings\?tab=runs$/);
+  await tray.getByRole('link', { name: 'Open Activity' }).click();
+  await expect(page).toHaveURL(/\/activity$/);
   await expect(tray).toHaveCount(0);
 
   await button.click();
@@ -372,7 +379,7 @@ test('the tray closes after its link to the page already open, and on a click ou
   await expect(tray).toHaveCount(0);
 });
 
-test('the tray header holds Dismiss all ended and an Open Agent runs icon, with no counts line or footer, and the chips count', async ({
+test('the tray header holds Dismiss all ended and an Open Activity icon, with no counts line or footer, and the chips count', async ({
   page,
 }) => {
   const calls = await routeRuns(page);
@@ -386,7 +393,7 @@ test('the tray header holds Dismiss all ended and an Open Agent runs icon, with 
   await expect(tray.getByRole('tab', { name: /^Ended 2/ })).toBeVisible();
   await expect(tray).not.toContainText(/\d going ·/);
   await expect(tray).not.toContainText('Click a title to open that Session');
-  await expect(tray.getByText('Open Agent runs →')).toHaveCount(0);
+  await expect(tray.getByText('Open Activity →')).toHaveCount(0);
 
   // One header row: the title, the buttons and the icon link sit on the same line.
   const middle = async (locator: ReturnType<typeof tray.locator>) => {
@@ -394,10 +401,10 @@ test('the tray header holds Dismiss all ended and an Open Agent runs icon, with 
     return (box?.y ?? 0) + (box?.height ?? 0) / 2;
   };
   const dismiss = tray.getByRole('button', { name: 'Dismiss all ended' });
-  const open = tray.getByRole('link', { name: 'Open Agent runs' });
+  const open = tray.getByRole('link', { name: 'Open Activity' });
   expect(Math.abs((await middle(dismiss)) - (await middle(open)))).toBeLessThan(4);
   expect(Math.abs((await middle(tray.getByText('5 agent runs'))) - (await middle(open)))).toBeLessThan(4);
-  await expect(open).toHaveAttribute('href', '/settings?tab=runs');
+  await expect(open).toHaveAttribute('href', '/activity');
   await expect(open).toHaveAttribute('title', /health, time, errors/);
 
   // Wider and taller than before, and never taller than 70% of the window.
@@ -1090,7 +1097,7 @@ test('the Failed tile splits by how the runs failed, and a part opens the table 
   expect(requests.at(-1)?.searchParams.get('class')).toBe('usage_limit');
 
   // Every class that is not a limit, a sign-in or a restart is an error.
-  await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: /^Runs/ }).click();
+  await page.getByRole('navigation', { name: 'Activity' }).getByRole('button', { name: /^Runs/ }).click();
   await parts.getByRole('button', { name: 'Error 1' }).click();
   await expect(filterButton(page, 'Class')).toHaveText('Any error');
   expect(requests.at(-1)?.searchParams.get('class')?.split(',').sort()).toEqual(
@@ -1432,7 +1439,8 @@ test('Insights adds up the range, every mark filters every panel, and a failed c
   await expect(region('Every split')).toHaveCount(0);
 
   // A subagent row filters every panel; its chip removes it, and Esc clears them all.
-  await scorecard.filter({ hasText: 'Explore' }).click();
+  // The name cell: the row's middle can fall on its Failed count, which opens the failures instead.
+  await scorecard.filter({ hasText: 'Explore' }).locator('td').first().click();
   await expect.poll(() => insights.at(-1)?.searchParams.get('agent_type')).toBe('Explore');
   await expect(page).toHaveURL(/agent=Explore/);
   await region('Where tool calls fail')
@@ -1485,10 +1493,10 @@ test('Insights reads whole on a phone: two figures a row, cards for the tables, 
   await routeAccounts(page);
   await page.route(/\/api\/agent-runs\/insights\?/, (route) => route.fulfill({ json: { data: INSIGHTS } }));
   await page.goto(`${daemon.url}/agent-runs?view=insights#token=${daemon.token}`);
-  // The sidebar shows icons only and the Settings list folds to its strip on its own.
+  // The sidebar shows icons only, and the Activity tabs keep their strip.
   await expect(page.getByRole('button', { name: 'Collapse sidebar' })).toHaveCount(0);
-  await expect(page.getByRole('navigation', { name: 'Settings', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('navigation', { name: 'Settings list' })).toBeVisible();
+  const tabs = page.getByRole('navigation', { name: 'Activity' });
+  await expect(tabs).toBeVisible();
   const runs = page.getByRole('region', { name: 'Runs', exact: true });
   const rate = page.getByRole('region', { name: 'Success rate', exact: true });
   await expect(runs).toBeVisible();
@@ -1504,19 +1512,10 @@ test('Insights reads whole on a phone: two figures a row, cards for the tables, 
   const cost = page.getByTestId('top-run').first().getByText('$4.20');
   await expect(cost).toBeVisible();
 
-  // The list opens over the page, which keeps its width, and folds again once a tab is picked.
-  const before = await runs.boundingBox();
-  await page.getByRole('button', { name: 'Open the side panel' }).click();
-  const list = page.getByRole('navigation', { name: 'Settings', exact: true });
-  await expect(list).toBeVisible();
-  expect((await runs.boundingBox())?.width).toBe(before?.width);
-  // The arrow keys move through the tabs and leave the list open; a click picks and folds it.
-  await list.getByRole('button', { name: /^Insights/ }).press('ArrowDown');
+  // The arrow keys move through the tabs, and focus follows.
+  await tabs.getByRole('button', { name: /^Insights/ }).press('ArrowLeft');
   await expect(page).toHaveURL(/tab=failures/);
-  await expect(list.getByRole('button', { name: /^Failures/ })).toBeFocused();
-  await list.getByRole('button', { name: /^Usage/ }).click();
-  await expect(page).toHaveURL(/tab=usage/);
-  await expect(list).toHaveCount(0);
+  await expect(tabs.getByRole('button', { name: /^Failed runs/ })).toBeFocused();
 });
 
 test('Insights and Failures say so when nothing is in the range, and when the read fails', async ({ page }) => {
@@ -1530,7 +1529,7 @@ test('Insights and Failures say so when nothing is in the range, and when the re
   await page.route(/\/api\/agent-runs\/failures\?/, (route) =>
     route.fulfill({ status: 500, json: { error: { code: 'internal', message: 'the failures could not be read' } } }),
   );
-  await page.goto(`${daemon.url}/settings?tab=insights#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/activity?tab=insights#token=${daemon.token}`);
   await expect(page.getByText('No agent runs ended in the last 7 days.')).toBeVisible();
 
   await page.goto(`${daemon.url}/agent-runs?view=failures#token=${daemon.token}`);
@@ -1543,7 +1542,6 @@ async function openLimitTimeline(page: Page) {
   await page.setViewportSize({ width: 1440, height: 900 });
   await routeLimitRun(page);
   await page.goto(`${daemon.url}/agent-runs?run=limit#token=${daemon.token}`);
-  await page.getByRole('button', { name: 'Collapse the side panel' }).click();
   const timeline = page.getByTestId('timeline');
   await expect(timeline.getByRole('heading', { name: /^Timeline/ })).toBeVisible();
   await expect(timeline.locator('[data-lane="main"] [data-phase]').first()).toBeVisible();

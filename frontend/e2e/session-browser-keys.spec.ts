@@ -260,6 +260,24 @@ test.describe('a number key with the agent asking a question', () => {
       },
     ],
   };
+  // The panel reads the agent's open question from the daemon, as the question panel does.
+  const REQUEST = {
+    request_id: 'toolu_1',
+    asked_at: NOW,
+    questions: [
+      {
+        id: 'Which one?',
+        header: 'Pick',
+        text: 'Which one?',
+        multi_select: false,
+        secret: false,
+        options: [
+          { label: 'First', description: '' },
+          { label: 'Second', description: '' },
+        ],
+      },
+    ],
+  };
 
   test('goes to the page while it holds the focus, and answers the question once it does not', async ({
     page,
@@ -277,6 +295,9 @@ test.describe('a number key with the agent asking a question', () => {
       }
       return route.fulfill({ json: { data: [QUESTION], meta: { next_cursor: null } } });
     });
+    await page.route(new RegExp(`/api/sessions/${session}/questions(/.*)?$`), (route) =>
+      route.fulfill({ json: { data: [REQUEST] } }),
+    );
     // The question panel shows while the Session waits for the operator: the Session reads as waiting.
     type Row = { id: string; state: string };
     const waiting = (row: Row): Row => (row.id === session ? { ...row, state: 'waiting_input' } : row);

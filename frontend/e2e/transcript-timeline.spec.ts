@@ -106,7 +106,7 @@ test.describe('timeline model', () => {
 
   test('a work group sums up its two leading kinds of action', () => {
     const parts = WORKED.parts.filter((part) => part.kind === 'step') as never[];
-    expect(summarizeWork(parts).summary).toBe('Read 1 file and ran 1 command and performed 1 other action');
+    expect(summarizeWork(parts).summary).toBe('Read 1 file, ran 1 command and performed 1 other action');
     expect(readText('     1→a\n     2→b')).toBe('a\nb');
   });
 });
@@ -119,7 +119,7 @@ test('a finished turn folds its work under Worked for, each call opens to its ou
   await expect(fold).toHaveAttribute('aria-expanded', 'false');
   await fold.click();
   await expect(page.getByText('Looking at the config first.')).toBeVisible();
-  const group = page.getByRole('button', { name: /^Read 1 file and ran 1 command/ });
+  const group = page.getByRole('button', { name: /^Read 1 file, ran 1 command/ });
   await group.click();
   await page.getByRole('button', { name: 'Failed pnpm test, tool call failed' }).click();
   const command = page.locator('[data-output="command"]');
@@ -170,14 +170,15 @@ test('math typesets once Render math is on, and copies as TeX', async ({ page })
 
   await page.evaluate(() => localStorage.setItem('ops-console:chat.render-math', 'true'));
   await page.reload();
-  await expect(page.getByRole('math')).toHaveCount(2);
+  // One per formula: KaTeX's MathML inside each is a math element too.
+  await expect(page.locator('[role="math"][data-tex]')).toHaveCount(2);
   await expect(page.getByText('$5 and $10 stay.', { exact: false })).toBeVisible();
   const inline = page.locator('[data-tex="$E = mc^2$"]');
   await expect(inline).toHaveAttribute('role', 'math');
 });
 
-test('Settings › General › Chat switches Render math and Wrap code', async ({ page }) => {
-  await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
+test('Settings › Chat switches Render math and Wrap code', async ({ page }) => {
+  await page.goto(`${daemon.url}/settings?tab=chat#token=${daemon.token}`);
   const math = page.getByRole('switch', { name: 'Render math' });
   const wrap = page.getByRole('switch', { name: 'Wrap code' });
   await expect(math).toHaveAttribute('aria-checked', 'false');
@@ -196,17 +197,17 @@ test('a table copies as Markdown, CSV and for chat apps; a details block opens',
       '| Name | Port |\n| :--- | ---: |\n| web, api | 3000 |\n| db | 5432 |\n\n<details><summary>Logs</summary>\n\nHidden line\n\n</details>',
     ),
   ]);
-  const copy = page.getByRole('button', { name: 'Copy table' });
+  const copy = page.getByRole('button', { name: /^(Copy table|Copied)$/ });
   const read = () => page.evaluate(() => navigator.clipboard.readText());
   await copy.click();
   await page.getByRole('menuitem', { name: 'Copy as Markdown' }).click();
-  expect(await read()).toBe(asClipboardText('| Name | Port |\n| :--- | ---: |\n| web, api | 3000 |\n| db | 5432 |'));
+  await expect.poll(read).toBe(asClipboardText('| Name | Port |\n| :--- | ---: |\n| web, api | 3000 |\n| db | 5432 |'));
   await copy.click();
   await page.getByRole('menuitem', { name: 'Copy as CSV' }).click();
-  expect(await read()).toBe(asClipboardText('Name,Port\n"web, api",3000\ndb,5432'));
+  await expect.poll(read).toBe(asClipboardText('Name,Port\n"web, api",3000\ndb,5432'));
   await copy.click();
   await page.getByRole('menuitem', { name: 'Copy for chat apps' }).click();
-  expect(await read()).toBe(
+  await expect.poll(read).toBe(
     asClipboardText('```\nName      Port\n--------  ----\nweb, api  3000\ndb        5432\n```'),
   );
 
@@ -239,7 +240,9 @@ test('a long conversation draws only what is near the screen; find and the map s
 
   const marks = page.getByRole('navigation', { name: 'Conversation map' }).getByRole('button');
   await expect(marks).toHaveCount(300);
-  await marks.nth(150).click();
+  // 300 marks share the rail, so each is a pixel or two tall and its neighbour's bar covers its middle: the click goes
+  // to the mark itself.
+  await marks.nth(150).dispatchEvent('click');
   await expect(page.getByText('message number 150', { exact: true })).toBeInViewport();
   await expect(marks.nth(150)).toHaveAttribute('aria-current', 'location');
 });

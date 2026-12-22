@@ -634,20 +634,20 @@ export function SessionPanel({
                   {terminalsRunning}
                 </span>
               )}
-              {hasBrowser && (
-                <Row
-                  icon={<DiffIcon />}
-                  onClick={() => onOpen('diff')}
-                  title="The Diff panel: the branch's changes, uncommitted files, each turn and each commit"
-                >
-                  <span className="flex-1">Diff</span>
-                  {changed && (
-                    <span className="font-mono text-xs font-semibold">
-                      <span className="text-diff-add-text">+{changed.additions}</span>{' '}
-                      <span className="text-diff-del-text">−{changed.deletions}</span>
-                    </span>
-                  )}
-                </Row>
+            </Row>
+          )}
+          {hasBrowser && (
+            <Row
+              icon={<DiffIcon />}
+              onClick={() => onOpen('diff')}
+              title="The Diff panel: the branch's changes, uncommitted files, each turn and each commit"
+            >
+              <span className="flex-1">Diff</span>
+              {changed && (
+                <span className="font-mono text-xs font-semibold">
+                  <span className="text-diff-add-text">+{changed.additions}</span>{' '}
+                  <span className="text-diff-del-text">−{changed.deletions}</span>
+                </span>
               )}
             </Row>
           )}
