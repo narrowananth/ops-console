@@ -39,6 +39,7 @@ import { MaintenanceModule } from './maintenance/maintenance.module';
 import { defaultLauncher } from './mcp/launcher';
 import { McpServersModule } from './mcp/mcp-servers.module';
 import { SdkProbe } from './mcp/probe';
+import { McpClientsModule } from './mcp-clients/mcp-clients.module';
 import { MonitorModule } from './monitor/monitor.module';
 import { PrivacyModule } from './privacy/privacy.module';
 import { ProcessesModule } from './processes/processes.module';
@@ -217,6 +218,7 @@ const daemon = await startDaemon({
     }),
     HealthWatchModule.forRoot(),
     MaintenanceModule.forRoot(),
+    McpClientsModule.forRoot(),
     McpServersModule.forRoot({
       probe: new SdkProbe(),
       launcher: defaultLauncher(),
