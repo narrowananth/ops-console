@@ -11,6 +11,7 @@ export type SettingsTab =
   | 'text'
   | 'sessions'
   | 'worktrees'
+  | 'git-hosts'
   | 'remote'
   | 'storage'
   | 'diagnostics'
@@ -151,6 +152,20 @@ export const TABS: { id: SettingsTab; group: SettingsGroup; label: string; sub: 
         <circle cx="6" cy="19" r="2" />
         <circle cx="18" cy="9" r="2" />
         <path d="M6 7v10M18 11c0 4-6 3-12 6" />
+      </>,
+    ),
+  },
+  {
+    id: 'git-hosts',
+    group: CODE,
+    label: 'Git hosts',
+    sub: 'accounts for pull requests: a token or CLI sign-in, per Repo',
+    icon: icon(
+      <>
+        <circle cx="6" cy="6" r="2" />
+        <circle cx="18" cy="18" r="2" />
+        <path d="M6 8v4a4 4 0 0 0 4 4h6" />
+        <path d="M14 4l2 2-2 2M16 6h-6" />
       </>,
     ),
   },

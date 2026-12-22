@@ -16,6 +16,7 @@ import { ChatPane } from './chat-pane';
 import { DiagnosticsPane } from './diagnostics-pane';
 import { DiffsPane } from './diffs-pane';
 import { GeneralPane } from './general-pane';
+import { GitHostsPane } from './git-hosts-pane';
 import { KeybindingsPane } from './keybindings-pane';
 import { RemoteAccessPane } from './remote-access-pane';
 import { SessionsSettingsPane } from './sessions-settings-pane';
@@ -28,7 +29,7 @@ import { WorktreesPane } from './worktrees-pane';
  * Tabs whose changes need the `settings` Scope on a Paired device. Appearance, Chat's composer choices, Notifications
  * and General stay open: they are this browser's own.
  */
-const SETTINGS_SCOPED: SettingsTab[] = ['accounts', 'storage', 'text', 'keybindings', 'worktrees'];
+const SETTINGS_SCOPED: SettingsTab[] = ['accounts', 'storage', 'text', 'keybindings', 'worktrees', 'git-hosts'];
 
 /** A section a link names after `#` scrolls into view once its tab is drawn. */
 function useScrollToSection(tab: SettingsTab) {
@@ -172,6 +173,7 @@ function SettingsTabs() {
             {tab === 'text' && <TextGenerationPane />}
             {tab === 'sessions' && <SessionsSettingsPane />}
             {tab === 'worktrees' && <WorktreesPane />}
+            {tab === 'git-hosts' && <GitHostsPane />}
             {tab === 'storage' && <StoragePane />}
             {tab === 'archive' && <ArchivePane />}
           </div>
