@@ -1,4 +1,11 @@
-import type { BrowserServerMessage, ElementCapture, Tab, Viewport } from '@ops-console/shared';
+import type {
+  BrowserServerMessage,
+  ElementCapture,
+  PageDialog,
+  PatchTabBody,
+  Tab,
+  Viewport,
+} from '@ops-console/shared';
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { dispatchPress } from '../keybindings/commands';
 import { useChooseFiles } from '../lib/queries';
@@ -46,6 +53,7 @@ export function PageStage({
   onTab,
   onClosed,
   onViewport,
+  onDialog,
 }: {
   tab: Tab;
   overlay?: ReactNode;
@@ -58,6 +66,8 @@ export function PageStage({
   onClosed: () => void;
   /** A device page's new size, from its resize handles; without it the page has none. */
   onViewport?: (viewport: Viewport) => void;
+  /** Answers the page's dialog; without it the dialog shows with no buttons, for a viewer that only watches. */
+  onDialog?: (answer: NonNullable<PatchTabBody['dialog']>) => void;
 }) {
   const stage = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -496,6 +506,9 @@ export function PageStage({
           </span>
         )}
       </div>
+      {tab.dialog && (
+        <DialogPrompt key={`${tab.dialog.kind}:${tab.dialog.message}`} dialog={tab.dialog} onAnswer={onDialog} />
+      )}
       {tab.file_chooser && (
         <div
           role="dialog"
@@ -589,6 +602,93 @@ function AgentCursor({ pointer }: { pointer: AgentPointer }) {
       <span className="absolute top-5 left-3 rounded-full bg-neutral-900 px-2 py-0.5 text-[10px] whitespace-nowrap text-bg">
         Agent · {pointer.action}
       </span>
+    </div>
+  );
+}
+
+const DIALOG_TITLES: Record<PageDialog['kind'], string> = {
+  alert: 'The page says',
+  confirm: 'The page asks',
+  prompt: 'The page asks',
+  beforeunload: 'Leave this page?',
+};
+
+/**
+ * The page's alert, confirm, prompt or leave-page question, over the page: the page's script waits until the operator
+ * or the agent answers. Enter is OK, Escape is Cancel.
+ */
+function DialogPrompt({
+  dialog,
+  onAnswer,
+}: {
+  dialog: PageDialog;
+  onAnswer?: (answer: NonNullable<PatchTabBody['dialog']>) => void;
+}) {
+  const [text, setText] = useState(dialog.default_value);
+  const field = useRef<HTMLInputElement>(null);
+  const ok = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    (field.current ?? ok.current)?.focus({ preventScroll: true });
+  }, []);
+  const answer = (accept: boolean) =>
+    onAnswer?.(dialog.kind === 'prompt' && accept ? { accept, prompt_text: text } : { accept });
+  const leave = dialog.kind === 'beforeunload';
+  return (
+    <div className="absolute inset-0 z-30 flex items-start justify-center bg-scrim/25 pt-16">
+      <form
+        role="alertdialog"
+        aria-label={DIALOG_TITLES[dialog.kind]}
+        onSubmit={(event) => {
+          event.preventDefault();
+          answer(true);
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || dialog.kind === 'alert') return;
+          event.preventDefault();
+          event.stopPropagation();
+          answer(false);
+        }}
+        className="flex w-[min(380px,calc(100%-32px))] flex-col gap-2.5 rounded-xl border border-line bg-card p-4 text-text shadow-2xl"
+      >
+        <h4 className="m-0 text-sm font-semibold">{DIALOG_TITLES[dialog.kind]}</h4>
+        {dialog.message && (
+          <p className="m-0 max-h-48 overflow-auto text-[13px] break-words whitespace-pre-wrap text-neutral-700">
+            {dialog.message}
+          </p>
+        )}
+        {dialog.kind === 'prompt' && (
+          <input
+            ref={field}
+            aria-label="Answer"
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            disabled={!onAnswer}
+            className="rounded-md border border-divider bg-bg px-2 py-1 text-[13px] text-text outline-none focus:border-accent-400"
+          />
+        )}
+        {onAnswer ? (
+          <div className="flex justify-end gap-2">
+            {dialog.kind !== 'alert' && (
+              <button
+                type="button"
+                onClick={() => answer(false)}
+                className="cursor-pointer rounded-md border border-divider bg-card px-3 py-1 text-xs font-semibold shadow-sm hover:bg-neutral-200"
+              >
+                {leave ? 'Stay' : 'Cancel'}
+              </button>
+            )}
+            <button
+              ref={ok}
+              type="submit"
+              className="cursor-pointer rounded-md border border-accent bg-accent px-3 py-1 text-xs font-semibold text-on-fill hover:bg-accent-600"
+            >
+              {leave ? 'Leave' : 'OK'}
+            </button>
+          </div>
+        ) : (
+          <p className="m-0 text-xs text-neutral-600">Waiting for an answer from the console or the agent.</p>
+        )}
+      </form>
     </div>
   );
 }

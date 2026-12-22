@@ -254,6 +254,7 @@ export function BrowserPanel({
         onTab={storeTab}
         onClosed={() => void state.refetch()}
         onViewport={(viewport) => act({ viewport })}
+        onDialog={(dialog) => act({ dialog })}
       />
     );
   }

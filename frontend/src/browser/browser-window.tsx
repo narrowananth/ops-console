@@ -161,6 +161,7 @@ export function BrowserWindow({ sessionId, tabId }: { sessionId: string; tabId: 
           onTab={storeTab}
           onClosed={() => void state.refetch()}
           onViewport={(viewport) => change({ viewport })}
+          onDialog={(dialog) => change({ dialog })}
         />
       </InspectorLayout>
     </section>
