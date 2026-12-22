@@ -426,6 +426,43 @@ describe('a Codex Session through CLIProxy', () => {
 });
 
 describe("Codex models come from the account's catalog", () => {
+  it("lists Codex's own enabled skills in a Codex Session's menu and runs one picked as $name", async () => {
+    const { daemon, codex } = await start();
+    await codex.script([[{ text: 'Notes written.' }]], {
+      skills: [
+        {
+          name: 'release-notes',
+          description: 'Long text.',
+          shortDescription: 'Write release notes.',
+          enabled: true,
+          path: '/x',
+          scope: 'user',
+        },
+        { name: 'switched-off', description: 'Off.', enabled: false, path: '/y', scope: 'user' },
+      ],
+    });
+    const id = daemon.createSession({ model: Model.GptAstra });
+    const items = (await api(daemon).get(`/skill-menu?session_id=${id}`)).body.data.items as {
+      kind: string;
+      name: string;
+      description: string;
+      pack: string;
+    }[];
+    expect(items.filter((item) => item.kind === 'agent')).toEqual([
+      { kind: 'agent', name: 'release-notes', description: 'Write release notes.', pack: 'Codex' },
+    ]);
+    await api(daemon).post(`/sessions/${id}/messages`, {
+      text: 'for v2',
+      skill: { kind: 'agent', name: 'release-notes' },
+    });
+    const turn = await until(
+      () => codex.sent('turn/start'),
+      (sent) => sent.length === 1,
+      'the turn',
+    );
+    expect(JSON.stringify(turn[0]?.params)).toContain('$release-notes for v2');
+  });
+
   it('lists the catalog with each model’s efforts, hidden models left out', async () => {
     const { daemon } = await start();
     const models = (await api(daemon).get('/agent-accounts/models')).body.data as {

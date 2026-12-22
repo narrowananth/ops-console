@@ -22,6 +22,7 @@ import { AccountUsage } from './account-usage';
 import { AGENT_CONFIG, type AgentConfig } from './agent-config';
 import { AgentPagesController } from './agent-pages.controller';
 import { AgentRuntimeSettings } from './agent-runtime-settings';
+import { AgentSkills } from './agent-skills';
 import { Attachments } from './attachments';
 import { CommandReceipts } from './command-receipts';
 import { CompactedCopies } from './compacted-copies';
@@ -162,6 +163,7 @@ export class AgentModule {
         TriggersService,
         SkillsService,
         SkillMenuService,
+        AgentSkills,
         TextGenerationService,
       ],
       exports: [

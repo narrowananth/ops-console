@@ -10,6 +10,7 @@ import type {
   SDKMessage,
   SDKPermissionDenial,
   SDKUserMessage,
+  SlashCommand,
   WarmQuery,
 } from '@anthropic-ai/claude-agent-sdk';
 import { collectMessage, parseJson } from '../../src/accounts/harness/anthropic';
@@ -158,6 +159,17 @@ export class FakeAgentSdk implements AgentSdk {
     this.modelReads.push(options);
     if (this.models === null) throw new Error('Claude Code did not start');
     return this.models;
+  }
+
+  /** What `supportedCommands` answers; null rejects, as a Claude Code that cannot start. */
+  commands: SlashCommand[] | null = [];
+  /** The options each `supportedCommands` read was asked with. */
+  readonly commandReads: Options[] = [];
+
+  async supportedCommands(options: Options): Promise<SlashCommand[]> {
+    this.commandReads.push(options);
+    if (this.commands === null) throw new Error('Claude Code did not start');
+    return this.commands;
   }
 
   script(...steps: Step[]): void {

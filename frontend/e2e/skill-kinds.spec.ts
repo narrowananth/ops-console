@@ -162,6 +162,7 @@ const MENU = [
   { kind: 'builtin', name: 'ship', description: 'Spec to committed branch and PR body', pack: 'ops-console' },
   { kind: 'project', name: 'code-review', description: 'Review the changes since a fixed point', pack: null },
   { kind: 'custom', name: 'pr-body-style', description: 'Use when writing a pull request description', pack: null },
+  { kind: 'agent', name: 'release-notes', description: 'Write release notes from the tags', pack: 'Claude Code' },
 ];
 
 const FILES = [
@@ -219,11 +220,13 @@ test('typing $ opens the skill menu; picking keeps the note, and Send names the 
 
   await box.click();
   await page.keyboard.type('$');
-  await expect(menu.getByRole('option')).toHaveCount(4);
+  await expect(menu.getByRole('option')).toHaveCount(5);
   await expect(menu.getByRole('option').nth(0)).toContainText('$caveman-commit');
   await expect(menu.getByRole('option', { name: /code-review/ })).toContainText('Project');
   await expect(menu.getByRole('option', { name: /pr-body-style/ })).toContainText('Custom');
   await expect(menu.getByRole('option', { name: /caveman-commit/ })).toContainText('Caveman');
+  // The agent's own skill says which agent lists it.
+  await expect(menu.getByRole('option', { name: /release-notes/ })).toContainText('Claude Code');
   // A pack's skill says which pack it is from.
   await expect(menu.getByRole('option', { name: /ship/ })).toContainText('Ops Console');
 
@@ -236,7 +239,7 @@ test('typing $ opens the skill menu; picking keeps the note, and Send names the 
   await page.keyboard.press('Backspace');
   await page.keyboard.press('Backspace');
   await page.keyboard.press('Backspace');
-  await expect(menu.getByRole('option')).toHaveCount(4);
+  await expect(menu.getByRole('option')).toHaveCount(5);
   await menu.getByRole('option', { name: /code-review/ }).click();
   await expect(menu).toHaveCount(0);
   await page.keyboard.type('the auth changes only');
@@ -281,7 +284,7 @@ test('typing / lists the Session commands, and picking one runs it', async ({ pa
   await page.keyboard.press('Backspace');
   // The skills command hands over to the $ menu.
   await commands.getByRole('option', { name: /^\/skills/ }).click();
-  await expect(page.getByRole('listbox', { name: 'Skills' }).getByRole('option')).toHaveCount(4);
+  await expect(page.getByRole('listbox', { name: 'Skills' }).getByRole('option')).toHaveCount(5);
 });
 
 test('typing @ searches files; picking puts the path in the message', async ({ page }) => {
@@ -373,7 +376,7 @@ test('a / command in the middle of a prompt runs and leaves the rest of the prom
     .getByRole('listbox', { name: 'Commands' })
     .getByRole('option', { name: /^\/skills/ })
     .click();
-  await expect(page.getByRole('listbox', { name: 'Skills' }).getByRole('option')).toHaveCount(4);
+  await expect(page.getByRole('listbox', { name: 'Skills' }).getByRole('option')).toHaveCount(5);
   await expect(box).toHaveText('keep this $');
 });
 

@@ -1233,7 +1233,7 @@ export const messageSkills = sqliteTable(
       .references(() => sessions.id, { onDelete: 'cascade' }),
     prompt: text().notNull(),
     typed: text().notNull(),
-    kind: text().$type<'builtin' | 'custom' | 'project'>().notNull(),
+    kind: text().$type<'builtin' | 'custom' | 'project' | 'agent'>().notNull(),
     name: text().notNull(),
     createdAt: text('created_at').notNull(),
   },

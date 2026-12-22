@@ -346,6 +346,12 @@ A Skill the operator wrote. It is available to every Session; no Trigger runs on
 A skill in a Repo's own folder, with a `SKILL.md` that names and describes it. A Session in that Repo may call it from the `$` menu. The console
 reads it and never keeps it, and it is not a Trigger skill.
 
+**Agent skill**:
+A skill the Session's agent program finds by itself, outside the console's lists: Claude Code's from its account
+folder, plugins, claude.ai sync and the Repo; Codex's from its own list; Cursor's from its skill folders. The `$` menu
+lists it under the program's name. The console reads it for five minutes and never keeps it. Not a Project skill, which
+the console reads from the Repo's folder itself.
+
 **Default skill**:
 A skill the console gives every run except a pull request action's, for documents (`docs`) and diagrams (`diagrams`). Text
 only, with no install: the Skills page and the `$` menu do not list it, and a Trigger can neither add nor drop it. A
