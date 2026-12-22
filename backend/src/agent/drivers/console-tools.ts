@@ -3,6 +3,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { AccessMode, ActionKind, type LogSource, RunPurpose } from '@ops-console/shared';
 import { redact } from '../../action-log/redact';
 import { STORE, type Store } from '../../db/store';
+import { type EnvironmentAgentTools, environmentToolWrites } from '../environment-tools';
 import { HTML_RENDER_TOOL_NAME } from '../html-render-tool';
 import { HtmlRenders } from '../html-renders';
 import { type IntegrationInput, integrationInputSchema, runCli } from '../integration-cli';
@@ -79,6 +80,8 @@ export class ConsoleTools {
   processTools: ProcessTools | null = null;
   /** Who reads a Session's conversation for `read_session`. Set once by the runtime. */
   sessionReader: SessionReader | null = null;
+  /** Who runs the Environment tools. Set once by the Environments module. */
+  environmentTools: EnvironmentAgentTools | null = null;
 
   constructor(
     @Inject(OutputFiles) private readonly outputs: OutputFiles,
@@ -132,6 +135,9 @@ export class ConsoleTools {
     // The Session group tools: the operator's chat, while groups are on (docs/specs/session-groups.md).
     const groups =
       operatorChat && this.sessionGroups.enabled() ? { groups: this.sessionGroups, store: this.store } : null;
+    // The Environment tools: the operator's chat (docs/specs/environments.md).
+    const environments =
+      operatorChat && this.environmentTools ? { tools: this.environmentTools, access: run.accessMode } : null;
     // HTML renders: the operator's chat. A Session in Full access may have the daemon read a page file and local images.
     const html = operatorChat
       ? {
@@ -153,6 +159,7 @@ export class ConsoleTools {
       setup,
       reader,
       groups,
+      environments,
       html,
     };
     const names = Object.entries(offered)
@@ -190,6 +197,10 @@ export class ConsoleTools {
       // The tool reads its call id from here: the page is kept under it, and the Session page finds it by it.
       run.renderCallIds.push(stepId);
       return null;
+    }
+    const environmentWrite = environmentToolWrites(toolName, toolInput);
+    if (environmentWrite !== null) {
+      return { kind: ActionKind.Query, target: 'environments', command: environmentWrite };
     }
     if (SESSION_GROUP_WRITE_TOOLS.has(toolName)) {
       return { kind: ActionKind.Query, target: 'session groups', command: stepText(toolName, toolInput) };

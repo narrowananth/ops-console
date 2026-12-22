@@ -67,6 +67,7 @@ import {
 import { AgentDrivers } from './drivers/agent-drivers';
 import { ConsoleTools } from './drivers/console-tools';
 import { RunHost } from './drivers/run-host';
+import type { EnvironmentAgentTools } from './environment-tools';
 import { goalOf } from './goals';
 import {
   buildHandoff,
@@ -438,6 +439,11 @@ export class AgentRuntime implements OnModuleDestroy {
   /** Who runs the setup tools of an Anonymous Session. Set once by the Anonymous tools module. */
   setSetupTools(tools: SetupTools): void {
     this.tools.setupTools = tools;
+  }
+
+  /** Who runs the Environment tools. Set once by the Environments module. */
+  setEnvironmentTools(tools: EnvironmentAgentTools): void {
+    this.tools.environmentTools = tools;
   }
 
   /** Who runs the process tools. Set once by the Processes module. */

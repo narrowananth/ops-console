@@ -1,6 +1,8 @@
-import { Scope } from '@ops-console/shared';
+import { AccessMode, Scope } from '@ops-console/shared';
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
+import { environmentAgentTools } from '../src/agent/environment-tools';
+import { AgentEnvironmentTools } from '../src/environments/agent-environment-tools';
 import { EnvironmentsModule } from '../src/environments/environments.module';
 import type { MachineFacts } from '../src/environments/machine-facts';
 import { type AgentDaemon, api, startAgentDaemon, until } from './agent-fixtures';
@@ -216,6 +218,35 @@ describe('linked consoles', () => {
     expect(proxied.body.data.label).toBe('Build box');
     const devices = (await api(host).get('/paired-devices')).body.data as { kind: string }[];
     expect(devices.map((device) => device.kind)).toEqual(['console']);
+
+    // The linker's agent hands a task to the Build box and follows it there.
+    const asker = linker.createSession();
+    const tools = environmentAgentTools(linker.app.get(AgentEnvironmentTools), asker, AccessMode.AcceptEdits);
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const found = tools.find((one) => one.name === name);
+      if (!found) throw new Error(`no tool ${name}`);
+      const answer = await found.handler(args as never, {});
+      const said = (answer.content[0] as { text: string }).text;
+      if (answer.isError === true) throw new Error(said);
+      return JSON.parse(said);
+    };
+    expect((await call('read_environment', {})).linked_environments).toMatchObject([{ label: 'Build box' }]);
+    host.createSession(); // imports the fixture Repo there
+    host.sdk.script({ text: 'Done: the build passes.' });
+    const task = await call('delegate_task', { environment: 'Build box', repo: 'fixture', task: 'Run the build' });
+    expect(task).toMatchObject({ environment_label: 'Build box', repo: 'fixture', state: 'working' });
+    const there = await call('environment_call', {
+      environment: 'Build box',
+      tool: 'read_session',
+      session_id: task.remote_session_id,
+    });
+    expect(there.access_mode).toBe(AccessMode.AcceptEdits);
+    const other = linker.createSession();
+    const theirs = environmentAgentTools(linker.app.get(AgentEnvironmentTools), other, AccessMode.Full);
+    const refused = await theirs
+      .find((one) => one.name === 'cancel_delegated_task')
+      ?.handler({ task_id: task.id } as never, {});
+    expect(refused?.isError).toBe(true);
 
     await api(linker).delete(`/environments/${view.id}`);
     expect((await api(linker).get('/environments')).body.data).toEqual([]);

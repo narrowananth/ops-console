@@ -1,4 +1,5 @@
 import { type DynamicModule, Inject, Injectable, Module, type OnApplicationBootstrap } from '@nestjs/common';
+import { AgentEnvironmentTools } from './agent-environment-tools';
 import { DelegatedTasks } from './delegated-tasks';
 import { EnvironmentHost } from './environment-host';
 import { EnvironmentIdentity, MACHINE_FACTS, type ReadMachineFacts } from './environment-identity';
@@ -60,6 +61,7 @@ export class EnvironmentsModule {
         DelegatedTasks,
         MachineHandoffs,
         GuestLinks,
+        AgentEnvironmentTools,
         LinksStart,
       ],
       exports: [EnvironmentIdentity, LinkedEnvironments, DelegatedTasks, GuestLinks],

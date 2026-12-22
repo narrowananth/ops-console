@@ -1,5 +1,6 @@
 import { createSdkMcpServer, type McpSdkServerConfigWithInstance, tool } from '@anthropic-ai/claude-agent-sdk';
 import {
+  type AccessMode,
   FindingSeverity,
   modelIdSchema,
   PrAction,
@@ -9,6 +10,7 @@ import {
 } from '@ops-console/shared';
 import { z } from 'zod';
 import { ApiError } from '../common/errors';
+import { type EnvironmentAgentTools, environmentAgentTools } from './environment-tools';
 import { type HtmlRenderTools, htmlRenderTools } from './html-render-tool';
 import { type IntegrationRunner, integrationInputSchema } from './integration-cli';
 import { type NewRelicQuery, newRelicQueryInputSchema, runNewRelicQuery } from './new-relic-tool';
@@ -255,6 +257,8 @@ export function consoleToolsServer(
     reader?: SessionReader | null;
     /** The Session group tools, while groups are on. */
     groups?: SessionGroupToolsDeps | null;
+    /** The Environment tools, at the run's Access mode. */
+    environments?: { tools: EnvironmentAgentTools; access: AccessMode } | null;
     /** `html_preview` and `html_render`; `localImages` in Full access, `callId` the `html_render` call being run. */
     html?: { tools: HtmlRenderTools; localImages: boolean; callId: () => string } | null;
     /** Aborts when the operator stops the run. */
@@ -276,6 +280,7 @@ export function consoleToolsServer(
     setup = null,
     reader = null,
     groups = null,
+    environments = null,
     html = null,
     signal,
   } = tools;
@@ -348,6 +353,7 @@ export function consoleToolsServer(
         : []),
       ...(setup ? setupSessionTools(setup, sessionId, signal) : []),
       ...(groups ? sessionGroupTools(groups, sessionId) : []),
+      ...(environments ? environmentAgentTools(environments.tools, sessionId, environments.access, signal) : []),
       ...sessionTools(browser, processes, sessionId, signal),
       ...(reader ? [readSessionTool(reader, sessionId)] : []),
       ...(html ? htmlRenderTools(html.tools, sessionId, html.localImages, html.callId) : []),
