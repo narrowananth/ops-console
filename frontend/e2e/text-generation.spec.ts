@@ -167,8 +167,8 @@ test('an Agent account is added as a generator with no key, and its models come 
   await expect(page.getByRole('textbox', { name: 'API key', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Agent account', exact: true }).click();
   await page.getByRole('option', { name: /Work Max/ }).click();
-  // The saved generator above has a Show models of its own; the form's comes last.
-  await page.getByRole('button', { name: 'Show models' }).last().click();
+  // The saved generator below has a Show models of its own; the form's comes first.
+  await page.getByRole('button', { name: 'Show models' }).first().click();
   await expect(page.getByText('1 models listed.')).toBeVisible();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect
