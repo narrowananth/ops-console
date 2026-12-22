@@ -26,6 +26,7 @@ import { AgentRuntimeSettings } from './agent-runtime-settings';
 import { AgentSkills } from './agent-skills';
 import { AgentUsageReaders } from './agent-usage-readers';
 import { Attachments } from './attachments';
+import { ClaudeModeLimits } from './claude-mode-limits';
 import { CommandReceipts } from './command-receipts';
 import { CompactedCopies } from './compacted-copies';
 import { Compaction } from './compaction';
@@ -132,6 +133,7 @@ export class AgentModule {
         SideChats,
         SessionCommands,
         Attachments,
+        ClaudeModeLimits,
         OutputFiles,
         ActionLogService,
         ApprovalsService,

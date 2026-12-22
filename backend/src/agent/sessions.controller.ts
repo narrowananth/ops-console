@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Query, Req, Res } from '@nestjs/common';
 import {
+  type AccessModeLimit,
   type AccountUsageReport,
   type AgentRun,
   type Attachment,
@@ -50,6 +51,7 @@ import { serveFile } from '../common/serve-file';
 import { RequiresScope } from '../remote/route-scope';
 import { AccountUsage } from './account-usage';
 import { Attachments } from './attachments';
+import { ClaudeModeLimits } from './claude-mode-limits';
 import { CommandReceipts } from './command-receipts';
 import { OutputFiles } from './output-files';
 import { ResumeAtReset } from './resume-at-reset';
@@ -184,6 +186,7 @@ export class SessionsController {
     @Inject(SideChats) private readonly sideChats: SideChats,
     @Inject(SessionFanOut) private readonly fanOut: SessionFanOut,
     @Inject(CommandReceipts) private readonly receipts: CommandReceipts,
+    @Inject(ClaudeModeLimits) private readonly modeLimits: ClaudeModeLimits,
   ) {}
 
   /** Each kind's spec makes its own Sessions; a body without a `kind` is a `repo` Session. */
@@ -214,9 +217,20 @@ export class SessionsController {
   }
 
   @Patch(':id')
-  update(@Param() params: unknown, @Body() body: unknown): { data: Session } {
+  async update(@Param() params: unknown, @Body() body: unknown): Promise<{ data: Session }> {
     const { id } = parseInput(idParams, params, 'params');
-    return { data: this.sessions.view(this.sessions.update(id, parseInput(sessionPatchSchema, body, 'body'))) };
+    const patch = parseInput(sessionPatchSchema, body, 'body');
+    const session = this.sessions.get(id);
+    // A mode the Session's Claude settings turn off would be refused by Claude at start-up: it is refused here.
+    if (patch.access_mode !== undefined && patch.access_mode !== session.accessMode)
+      await this.modeLimits.refuse({ ...session, ...(patch.model ? { model: patch.model } : {}) }, patch.access_mode);
+    return { data: this.sessions.view(this.sessions.update(id, patch)) };
+  }
+
+  /** The Access modes the Session's agent's own settings turn off, for its Access picker. */
+  @Get(':id/access-limits')
+  async accessLimits(@Param() params: unknown): Promise<{ data: AccessModeLimit[] }> {
+    return { data: await this.modeLimits.forSession(this.sessions.get(parseInput(idParams, params, 'params').id)) };
   }
 
   @Delete(':id')

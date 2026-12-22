@@ -1193,6 +1193,25 @@ test('one pill holds Model, Effort and Access, and no row under the message box 
   await expect(chip).toContainText('Full access');
 });
 
+test("an Access mode Claude's settings turn off is greyed out, with the reason", async ({ page }) => {
+  const patches = await routePatches(page);
+  await page.route(/\/api\/sessions\/s1\/access-limits$/, (route) =>
+    route.fulfill({
+      json: { data: [{ mode: 'full', reason: 'Full access is turned off in your Claude settings.' }] },
+    }),
+  );
+  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
+  await page.getByRole('button', { name: 'Model, effort and access' }).click();
+  const popover = page.getByRole('dialog', { name: 'Model, effort and access' });
+  await popover.getByRole('button', { name: /^Access/ }).click();
+  const full = popover.getByRole('radiogroup', { name: 'Access' }).getByRole('radio', { name: 'Full access' });
+  await expect(full).toBeDisabled();
+  await expect(full).toHaveAttribute('title', 'Full access: Full access is turned off in your Claude settings.');
+  await expect(popover).toContainText('Full access is turned off in your Claude settings.');
+  await popover.getByRole('radiogroup', { name: 'Access' }).getByRole('radio', { name: 'Supervised' }).click();
+  await expect.poll(() => patches.at(-1)).toEqual({ access_mode: 'supervised' });
+});
+
 test('the Model popover works from the keyboard and gives the focus back', async ({ page }) => {
   const patches = await routePatches(page);
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);

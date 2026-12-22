@@ -11,6 +11,7 @@ import {
   ApprovalStatus,
   type AwsSsoProfile,
   accessCeilingViewSchema,
+  accessModeLimitSchema,
   accountListSchema,
   accountUsageSchema,
   addedAccountSchema,
@@ -195,6 +196,7 @@ export const queryKeys = {
   approvals: ['approvals'] as const,
   approvalGrants: ['approvals', 'grants'] as const,
   accessCeiling: ['access-ceiling'] as const,
+  accessLimits: (sessionId: string) => ['sessions', sessionId, 'access-limits'] as const,
   repoSessionDefaults: (repoId: string) => ['repos', repoId, 'session-defaults'] as const,
   mcpServers: ['mcp-servers'] as const,
   connectors: ['connectors'] as const,
@@ -866,6 +868,19 @@ export function useAccessCeiling() {
     queryKey: queryKeys.accessCeiling,
     queryFn: () => apiGet('/access-ceiling', z.object({ data: accessCeilingViewSchema })).then((body) => body.data),
     staleTime: 60_000,
+  });
+}
+
+/** The Access modes the Session's agent's own settings turn off, read when its Access picker opens. */
+export function useAccessLimits(sessionId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.accessLimits(sessionId),
+    queryFn: () =>
+      apiGet(`/sessions/${sessionId}/access-limits`, z.object({ data: z.array(accessModeLimitSchema) })).then(
+        (body) => body.data,
+      ),
+    enabled,
+    staleTime: 10_000,
   });
 }
 

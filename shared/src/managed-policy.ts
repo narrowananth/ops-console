@@ -165,3 +165,10 @@ export const accessCeilingViewSchema = z.object({
 });
 
 export type AccessCeilingView = z.infer<typeof accessCeilingViewSchema>;
+
+/**
+ * `GET /sessions/:id/access-limits`: an Access mode the Session's agent's own settings turn off, as Claude's
+ * `disableBypassPermissionsMode` turns off Full access, and why. The picker greys it out and a change to it is refused.
+ */
+export const accessModeLimitSchema = z.object({ mode: z.enum(AccessMode), reason: z.string() });
+export type AccessModeLimit = z.infer<typeof accessModeLimitSchema>;
