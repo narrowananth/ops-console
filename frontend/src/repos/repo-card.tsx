@@ -9,7 +9,6 @@ import { RepoIssueTracker } from './issue-tracker';
 import { ProjectFileLine, RepoAvatar } from './project-file-panel';
 import { RepoBadge } from './repo-badge';
 import { RepoDefaultModel } from './repo-default-model';
-import { RepoSettingsDialog } from './repo-settings-dialog';
 import { tidyPath } from './tidy-path';
 
 /** A local Repo with no Git host may be published to GitHub; one with an origin elsewhere is refused with why. */
@@ -50,11 +49,13 @@ function PublishDialog({ repo, onClose }: { repo: Repo; onClose: () => void }) {
 
 const sessionsOf = (count: number) => (count === 0 ? 'No Sessions' : count === 1 ? '1 Session' : `${count} Sessions`);
 
-/** One imported Repo as a card: its host, folder and branch, what needs attention, and Remove, which asks first. */
-export function RepoCard({ repo }: { repo: Repo }) {
+/**
+ * One imported Repo as a card: its host, folder and branch, what needs attention, and Remove, which asks first. The
+ * settings button calls `onSettings`; the page owns the dialog, since a new Repo group moves the card.
+ */
+export function RepoCard({ repo, onSettings }: { repo: Repo; onSettings: () => void }) {
   const remove = useRemoveRepo();
   const [confirming, setConfirming] = useState(false);
-  const [editing, setEditing] = useState(false);
   const [publishing, setPublishing] = useState(false);
   return (
     <li
@@ -189,14 +190,13 @@ export function RepoCard({ repo }: { repo: Repo }) {
           </div>
         )}
       </div>
-      {editing && <RepoSettingsDialog repo={repo} onClose={() => setEditing(false)} />}
       {publishing && <PublishDialog repo={repo} onClose={() => setPublishing(false)} />}
       {!confirming && (
         <button
           type="button"
           aria-label={`${repo.name} settings`}
           title="Name, colour, icon, pin, hide, Repo group, Auto-pull and New Session defaults"
-          onClick={() => setEditing(true)}
+          onClick={onSettings}
           className="absolute top-3 right-11 inline-flex size-7 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent text-neutral-700 hover:bg-neutral-200 hover:text-text"
         >
           <MoreIcon />

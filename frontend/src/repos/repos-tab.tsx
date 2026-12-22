@@ -9,6 +9,7 @@ import { useRepos } from '../lib/queries';
 import { AddRepo } from './add-repo';
 import { RepoCard } from './repo-card';
 import { groupHeading, inRepoOrder } from './repo-order';
+import { RepoSettingsDialog } from './repo-settings-dialog';
 
 type Show = 'all' | 'attention';
 
@@ -26,7 +27,10 @@ export function ReposTab() {
   const repos = useRepos();
   const [query, setQuery] = useState('');
   const [show, setShow] = useState<Show>('all');
+  // Held here, not in the card: a new Repo group remounts the card under another heading.
+  const [settingsOf, setSettingsOf] = useState<string | null>(null);
   const all = repos.data?.data ?? [];
+  const settingsRepo = all.find((repo) => repo.id === settingsOf) ?? null;
   const attention = all.filter(needsAttention).length;
   const needle = query.trim().toLowerCase();
   // Repo groups as headings, pinned Repos first in each.
@@ -98,7 +102,7 @@ export function ReposTab() {
                 )}
                 <ul className={`m-0 grid list-none grid-cols-1 gap-3 p-0 ${cardColumns(collapsed)}`}>
                   {run.options.map(({ repo }) => (
-                    <RepoCard key={repo.id} repo={repo} />
+                    <RepoCard key={repo.id} repo={repo} onSettings={() => setSettingsOf(repo.id)} />
                   ))}
                 </ul>
               </section>
@@ -106,6 +110,7 @@ export function ReposTab() {
           </div>
         )}
       </section>
+      {settingsRepo && <RepoSettingsDialog repo={settingsRepo} onClose={() => setSettingsOf(null)} />}
     </div>
   );
 }
