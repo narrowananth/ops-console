@@ -225,6 +225,8 @@ test('with the page in front, another Session shows an in-app toast; the open on
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
   const ws = await socket();
   const toasts = page.getByRole('region', { name: 'Notification toasts' }).getByRole('listitem');
+  // The Sessions list first: a toast for a Session the page has not read yet names it only "Session".
+  await expect(page.getByRole('main')).toContainText('Tidy the logs');
 
   send(ws, 'session.finished', finished('s1', 'm1', 'done'));
   send(ws, 'session.finished', finished('s2', 'm2', 'done'));
