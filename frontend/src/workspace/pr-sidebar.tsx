@@ -7,10 +7,10 @@ import {
   type PullRequestDetail,
 } from '@ops-console/shared';
 import { type ReactNode, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Button, Spinner } from '../components/ui/button';
 import { useApproveRuns, usePrArtifacts, usePrChecks, useStartPrFix } from '../lib/pr-host-queries';
-import { sessionPath } from './links';
+import { pullRequestPath, sessionPath } from './links';
 import { Avatar, checksItem, type Tone, ToneMark } from './pr-meta';
 
 /**
@@ -271,6 +271,52 @@ export function PeopleCard({ pr, flash }: { pr: PullRequestDetail; flash: boolea
         ))}
         {approvals === 0 && <li className="text-xs text-neutral-700">Merge unlocks once a reviewer approves.</li>}
       </ul>
+    </SideCard>
+  );
+}
+
+/**
+ * The stack the pull request sits in, top first: each one's base is the branch of the one under it, and the bottom one
+ * goes into the Repo's base. Each opens here; this one is marked.
+ */
+export function StackCard({ pr }: { pr: PullRequestDetail }) {
+  if (pr.stack.length < 2) return null;
+  const at = pr.stack.findIndex((one) => one.number === pr.number);
+  const bottom = pr.stack[0];
+  const top = [...pr.stack].reverse();
+  return (
+    <SideCard id="pr-stack" label="Stack" title={`Stack · ${at + 1} of ${pr.stack.length}`}>
+      <ol aria-label="Pull requests in the stack" className="m-0 flex list-none flex-col p-0 text-xs">
+        {top.map((one) => {
+          const here = one.number === pr.number;
+          return (
+            <li key={one.number} className="relative flex items-center gap-2 py-1 pl-4">
+              <span
+                aria-hidden
+                className={`absolute left-1 size-2 rounded-full border-[1.5px] ${here ? 'border-accent bg-accent' : 'border-neutral-500 bg-card'}`}
+              />
+              {here ? (
+                <span aria-current="page" className="min-w-0 flex-1 truncate font-semibold">
+                  #{one.number} {one.title}
+                </span>
+              ) : (
+                <Link
+                  to={pullRequestPath(pr.repo_id, one.number)}
+                  title={`${one.branch} → ${one.base_branch}`}
+                  className="min-w-0 flex-1 truncate text-text no-underline hover:underline"
+                >
+                  #{one.number} {one.title}
+                </Link>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      {bottom && (
+        <p className="m-0 mt-1 pl-4 text-[11px] text-neutral-700">
+          into <span className="font-mono">{bottom.base_branch}</span>. Merge from the bottom up.
+        </p>
+      )}
     </SideCard>
   );
 }

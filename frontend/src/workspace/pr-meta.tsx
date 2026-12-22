@@ -1,5 +1,7 @@
 import { PrAction, PrChecks, PrMergeState, PrReviewState, PrState, type PullRequestDetail } from '@ops-console/shared';
+import { Link } from 'react-router-dom';
 import { ago } from '../monitor/scan-scope';
+import { pullRequestPath } from './links';
 import { openThreads, roundWorking } from './pr-jobs';
 
 const STATE_TIP: Record<PrState, string> = {
@@ -30,6 +32,8 @@ const BRANCH = 'max-w-72 truncate rounded-md bg-neutral-200 px-1.5 py-0.5 font-m
 
 /** One line under the title: branch → base, the state when not open, author, age, size and the host link. */
 export function PrMeta({ pr }: { pr: PullRequestDetail }) {
+  const at = pr.stack.findIndex((one) => one.number === pr.number);
+  const below = at > 0 ? pr.stack[at - 1] : undefined;
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-neutral-700">
       <span className="flex min-w-0 items-center gap-1.5">
@@ -41,6 +45,15 @@ export function PrMeta({ pr }: { pr: PullRequestDetail }) {
         </span>
         <span className={BRANCH}>{pr.base_branch}</span>
       </span>
+      {below && (
+        <Link
+          to={pullRequestPath(pr.repo_id, below.number)}
+          title={`Stacked: ${pr.base_branch} is the branch of #${below.number}, which merges first`}
+          className="rounded-full border border-line px-2 py-px text-xs font-medium text-text no-underline hover:bg-neutral-100"
+        >
+          stacked on #{below.number}
+        </Link>
+      )}
       {pr.state !== PrState.Open && (
         <span
           title={STATE_TIP[pr.state]}
