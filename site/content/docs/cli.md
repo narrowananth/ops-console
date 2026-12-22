@@ -8,6 +8,7 @@ Every `ops-console` command, the environment variables it reads, and where the c
 | ------- | ------------ |
 | `ops-console start` | Start the console under the Service manager and keep it running. Prints the version, port and pid |
 | `ops-console stop` | Stop it, and turn off starting at login, until the next `start` |
+| `ops-console serve [--port <n>]` | Run the console in this terminal instead of under the Service manager, for a container, CI or a host with none. Its log prints to the terminal and Ctrl-C stops it. Refuses while the console already runs |
 | `ops-console status` | Print `running` with pid, version, port and health, or `stopped` (exit code 3) |
 | `ops-console status --json` | The same as one JSON object for scripts, with the data folder, the log, the Service manager's state and the machine's resource levels |
 | `ops-console doctor` | Check the Service manager, the data folder, the database, the free disk and the port, then offer repairs: Reclaim database space, and Start the service again. In a terminal it asks before each repair |
@@ -45,6 +46,9 @@ Every `ops-console` command, the environment variables it reads, and where the c
 | `ops-console devices deny <code-or-id>` | Turn a waiting device away |
 | `ops-console devices revoke <code-or-id>` | End a Paired device at once |
 | `ops-console trace summary` | The busiest spans in the trace files. `--since 30m` keeps the last half hour; `--limit <n>` lists more than 25. See [Diagnostics](/docs/diagnostics/) |
+| `ops-console feedback "<what happened>"` | Keep a report about Ops Console on this machine and print a GitHub issue link filled in with it. Nothing is sent. `--kind bug\|confusing\|missing\|other`, `--about <what>`, `--expected <text>` and `--workaround <text>` fill in the rest |
+| `ops-console feedback list [--json]` | List the kept reports with their issue links |
+| `ops-console triage ["<what went wrong>"]` | Start a Triage Session: an agent looks into an Ops Console problem with this install's facts and drafts an issue for you to file |
 | `ops-console --version` | Print the installed version |
 
 Any other command prints the usage and exits with code 2.
@@ -53,7 +57,7 @@ Any other command prints the usage and exits with code 2.
 
 | Variable | Read by | What it does |
 | -------- | ------- | ------------ |
-| `OPS_CONSOLE_PORT` | `start`, `update`, `doctor` | Listen on this port instead of 4545. Set it on every `start` |
+| `OPS_CONSOLE_PORT` | `start`, `serve`, `update`, `doctor` | Listen on this port instead of 4545. Set it on every `start` |
 | `OPS_CONSOLE_START_TIMEOUT_MS` | `start` | How long to wait for the console to answer, 15000 by default |
 | `OPS_CONSOLE_VERSION` | Installers | Install this version instead of the latest |
 | `OPS_CONSOLE_CHANNEL` | Installers | `stable` (the default) or `nightly` |

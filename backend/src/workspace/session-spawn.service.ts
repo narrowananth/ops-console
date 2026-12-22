@@ -1,6 +1,10 @@
+import { realpathSync, statSync } from 'node:fs';
+import path from 'node:path';
 import { Inject, Injectable } from '@nestjs/common';
-import { ErrorCode, RunOutcome, SessionKind, SessionState, SpawnRole } from '@ops-console/shared';
+import { ErrorCode, RunOutcome, SessionKind, SessionState, SpawnRole, withAttachments } from '@ops-console/shared';
 import { eq, isNull } from 'drizzle-orm';
+import { Attachments } from '../agent/attachments';
+import { OutputFiles } from '../agent/output-files';
 import {
   type SessionSpawner,
   SPAWN_LIMIT,
@@ -49,6 +53,8 @@ export class SessionSpawnService implements SessionSpawner {
     @Inject(SessionsService) private readonly sessions: SessionsService,
     @Inject(AgentRuntime) private readonly runtime: AgentRuntime,
     @Inject(SessionGroups) private readonly groups: SessionGroups,
+    @Inject(Attachments) private readonly attachments: Attachments,
+    @Inject(OutputFiles) private readonly outputs: OutputFiles,
   ) {
     runtime.setSessionSpawner(this);
   }
@@ -80,7 +86,7 @@ export class SessionSpawnService implements SessionSpawner {
       );
     }
     const started: SpawnedEntry[] = [];
-    for (const { repo, task, model, role } of found) {
+    for (const { repo, task, model, role, files } of found) {
       try {
         const child = this.sessions.create({
           kind: SessionKind.Repo,
@@ -93,8 +99,11 @@ export class SessionSpawnService implements SessionSpawner {
         });
         started.push({ repo: repo.name, sessionId: child.id, error: null });
         try {
+          // Each file is copied into the new Session's own folder, which its run may read.
+          const attached = await Promise.all(files.map((file) => this.attachments.adopt(child.id, file)));
           // The task leads, so the Session is named for it.
-          this.runtime.send(child.id, `${task}\n\n${batchNote(parent.title, role)}`, undefined, { spawned: true });
+          const text = withAttachments(`${task}\n\n${batchNote(parent.title, role)}`, attached);
+          this.runtime.send(child.id, text, undefined, { spawned: true });
         } catch (error) {
           // The Session stays, failed, with the reason on its own page.
           const why = error instanceof Error ? error.message : 'the run did not start';
@@ -121,14 +130,20 @@ export class SessionSpawnService implements SessionSpawner {
   private resolve(
     sessionId: string,
     input: SpawnSessionsInput,
-  ): { repo: RepoFacts; task: string; model: SpawnSessionsInput['sessions'][number]['model']; role: SpawnRole }[] {
+  ): {
+    repo: RepoFacts;
+    task: string;
+    model: SpawnSessionsInput['sessions'][number]['model'];
+    role: SpawnRole;
+    files: string[];
+  }[] {
     if (!this.offers(sessionId)) {
       throw new ApiError(409, ErrorCode.InvalidState, 'This Session cannot start other Sessions');
     }
     const own = this.sessions.get(sessionId).repoId;
     const rows = this.store.db.select().from(repos).where(isNull(repos.removedAt)).all();
     const seen = new Set<string>();
-    return input.sessions.map(({ repo: query, task, model, role }) => {
+    return input.sessions.map(({ repo: query, task, model, role, files = [] }) => {
       const found = matchRepos(query, rows);
       if (found.length === 0) {
         throw new ApiError(404, ErrorCode.NotFound, `no imported Repo matches "${query}"`);
@@ -148,7 +163,41 @@ export class SessionSpawnService implements SessionSpawner {
         throw new ApiError(409, ErrorCode.InvalidState, `${repo.name} is listed twice: give each Repo one task`);
       }
       seen.add(repo.id);
-      return { repo, task, model, role: role ?? SpawnRole.Implementation };
+      return {
+        repo,
+        task,
+        model,
+        role: role ?? SpawnRole.Implementation,
+        files: files.map((file) => this.sendable(sessionId, file)),
+      };
     });
+  }
+
+  /**
+   * The real path of a file the agent hands a new Session: a plain file attached to this Session or in its output
+   * folder. Anything else is refused, so a spawn never carries a file the operator did not attach or see written.
+   */
+  private sendable(sessionId: string, file: string): string {
+    const refuse = (why: string) => new ApiError(409, ErrorCode.InvalidState, `${file} ${why}`);
+    if (!path.isAbsolute(file)) throw refuse('is not an absolute path');
+    let real: string;
+    try {
+      real = realpathSync(file);
+    } catch {
+      throw refuse('does not exist');
+    }
+    if (!statSync(real).isFile()) throw refuse('is not a file');
+    const within = (folder: string) => {
+      try {
+        const root = realpathSync(folder);
+        return real.startsWith(root + path.sep);
+      } catch {
+        return false;
+      }
+    };
+    if (!within(this.attachments.folder(sessionId)) && !within(this.outputs.folder(sessionId))) {
+      throw refuse('is not attached to this Session or in its output folder: copy it to the output folder first');
+    }
+    return real;
   }
 }

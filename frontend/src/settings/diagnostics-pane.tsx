@@ -19,24 +19,29 @@ import { activityTabPath } from '../activity/activity-tabs';
 import { Section } from '../app/page';
 import { Button, Spinner } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
+import { Dropdown } from '../components/ui/dropdown';
 import { duration, useNow } from '../components/ui/elapsed';
 import { Empty } from '../components/ui/empty';
 import { ManagedNote } from '../components/ui/managed-note';
 import { Segmented } from '../components/ui/segmented';
+import { Toggle } from '../components/ui/toggle';
 import { formatBytes } from '../lib/bytes';
 import { copyLabel, useCopy } from '../lib/clipboard';
 import {
   useCheckOtlp,
   useChildProcesses,
   useDaemonLog,
+  useDaemonLogSetting,
   useOpenLogsFolder,
   useOtlpExport,
   useRefreshDiagnostics,
   useResourceHistory,
   useRetryReadings,
+  useSaveDaemonLogSetting,
   useSaveOtlp,
   useSignalProcess,
   useSystemFootprint,
+  useTakeHeapSnapshot,
   useTraceFile,
   useTraceSummary,
 } from '../lib/diagnostics-queries';
@@ -44,6 +49,7 @@ import { usePolicy } from '../lib/queries';
 import { useScopes } from '../lib/remote-queries';
 import { ascending } from '../lib/sort';
 import { useBackgroundActivity } from '../lib/storage-cleanup-queries';
+import { FeedbackSection } from './feedback-section';
 
 const SMALL = 'px-3 py-1.25 text-xs';
 const INPUT =
@@ -53,6 +59,7 @@ const HEAD = 'border-b border-line text-[11px] font-semibold text-neutral-700';
 
 const when = (iso: string) => new Date(iso).toLocaleTimeString();
 const ms = (value: number) => (value >= 1000 ? `${(value / 1000).toFixed(1)} s` : `${Math.round(value)} ms`);
+const signedBytes = (value: number) => (value < 0 ? `−${formatBytes(-value)}` : formatBytes(value));
 const percent = (value: number) => `${value.toFixed(value < 10 ? 1 : 0)}%`;
 
 const KIND_LABEL: Record<ProcessKind, string> = {
@@ -63,7 +70,10 @@ const KIND_LABEL: Record<ProcessKind, string> = {
   [ProcessKind.Other]: 'Other',
 };
 
-/** Settings › Diagnostics: the daemon's own log, its Trace spans, what it and its Child processes use, and OTLP export. */
+/**
+ * Settings › Diagnostics: the daemon's own log, its Trace spans, what it and its Child processes use, OTLP export and
+ * Feedback.
+ */
 export function DiagnosticsPane() {
   const canChange = useScopes().holds(Scope.Diagnostics);
   return (
@@ -84,11 +94,13 @@ export function DiagnosticsPane() {
       <RefreshBar />
       <SystemSection canChange={canChange} />
       <LogSection />
+      <LogSettingSection canChange={canChange} />
       <FailuresSection />
       <SpansSection />
-      <ResourcesSection />
+      <ResourcesSection canChange={canChange} />
       <ProcessesSection canChange={canChange} />
       <OtlpSection canChange={canChange} />
+      <FeedbackSection canChange={canChange} />
     </div>
   );
 }
@@ -281,6 +293,61 @@ function LogSection() {
   );
 }
 
+const WRITTEN: { value: LogLevel; label: string; description: string }[] = [
+  { value: LogLevel.Info, label: 'Info', description: 'Everything the daemon says' },
+  { value: LogLevel.Warn, label: 'Warnings', description: 'Warnings and errors only' },
+  { value: LogLevel.Error, label: 'Errors', description: 'Errors only' },
+];
+
+/** What the daemon writes to its log, saved for every start. */
+function LogSettingSection({ canChange }: { canChange: boolean }) {
+  const setting = useDaemonLogSetting();
+  const save = useSaveDaemonLogSetting();
+  const data = setting.data;
+  return (
+    <Section title="Logging" sub="What the daemon writes to its log and to this tab, from now on and at every start">
+      {setting.isPending ? (
+        <Empty>Loading…</Empty>
+      ) : setting.isError || !data ? (
+        <Empty>Could not read the log setting: {setting.error?.message}</Empty>
+      ) : (
+        <div className="divide-y divide-line">
+          <div className="flex flex-wrap items-center gap-4 px-5 py-3">
+            <div className="min-w-0 flex-1">
+              <div className="font-semibold">Lowest level written</div>
+              <div className="text-xs text-neutral-700">Lines below it are left out of the log file and this tab.</div>
+            </div>
+            <Dropdown
+              label="Lowest level written"
+              className="min-w-40"
+              value={data.level}
+              options={WRITTEN}
+              disabled={!canChange || save.isPending}
+              onChange={(level) => save.mutate({ ...data, level })}
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-4 px-5 py-3">
+            <div className="min-w-0 flex-1">
+              <div className="font-semibold">Log pushed events</div>
+              <div className="text-xs text-neutral-700">
+                A line for each WebSocket event the daemon pushes to a tab, by name and size. Busy; turn it off when
+                done.
+              </div>
+            </div>
+            <Toggle
+              label="Log pushed events"
+              checked={data.websocket_events}
+              disabled={!canChange || save.isPending}
+              onChange={(websocket_events) => save.mutate({ ...data, websocket_events })}
+            />
+          </div>
+          {save.isError && <p className="m-0 px-5 py-2 text-xs text-accent-700">{save.error.message}</p>}
+        </div>
+      )}
+    </Section>
+  );
+}
+
 function FailuresSection() {
   const traces = useTraceSummary();
   const data = traces.data;
@@ -386,7 +453,7 @@ function SpansSection() {
   return (
     <Section
       title="Trace spans"
-      sub="Each API request, agent run and Scan since the daemon started, the latest 5,000. The tab's own reads are left out."
+      sub="Each API request, agent run and Scan since the daemon started, and the page views and requests each browser timed, the latest 5,000. The tab's own reads are left out."
     >
       <TraceFileLine />
       {traces.isPending ? (
@@ -413,6 +480,7 @@ function SpansSection() {
                 <th>Failed</th>
                 <th>Average</th>
                 <th>Longest</th>
+                <th title="How much the daemon's heap grew while one ran, on average">Heap growth</th>
               </tr>
             </thead>
             <tbody>
@@ -423,6 +491,7 @@ function SpansSection() {
                   <td className={span.failure_count > 0 ? 'text-accent-700' : ''}>{span.failure_count}</td>
                   <td>{ms(span.average_ms)}</td>
                   <td>{ms(span.max_ms)}</td>
+                  <td>{span.average_heap_delta_bytes === null ? '–' : signedBytes(span.average_heap_delta_bytes)}</td>
                 </tr>
               ))}
             </tbody>
@@ -464,16 +533,45 @@ const WINDOWS: { value: string; label: string }[] = RESOURCE_WINDOWS_MS.map((win
 
 const io = (bytes: number | null) => (bytes === null ? '—' : formatBytes(bytes));
 
-function ResourcesSection() {
+function ResourcesSection({ canChange }: { canChange: boolean }) {
   const [windowMs, setWindowMs] = useState(String(15 * 60_000));
   const history = useResourceHistory(Number(windowMs));
+  const snapshot = useTakeHeapSnapshot();
   const data = history.data;
   return (
     <Section
       title="Resources"
       sub="CPU, memory and disk I/O of the daemon and every process it started, by kind and for the 20 busiest processes in the window"
-      aside={<Segmented label="Window" hideLabel options={WINDOWS} value={windowMs} onChange={setWindowMs} />}
+      aside={
+        <div className="flex items-end gap-2">
+          <Segmented label="Window" hideLabel options={WINDOWS} value={windowMs} onChange={setWindowMs} />
+          {canChange && (
+            <Button
+              className={SMALL}
+              disabled={snapshot.isPending}
+              title="Write the daemon's memory to a .heapsnapshot file, to open in Chrome DevTools' Memory tab"
+              onClick={() => snapshot.mutate()}
+            >
+              {snapshot.isPending && <Spinner />}
+              Heap snapshot
+            </Button>
+          )}
+        </div>
+      }
     >
+      {(snapshot.data || snapshot.isError) && (
+        <p className="m-0 border-b border-line px-5 py-2 text-xs" data-testid="heap-snapshot">
+          {snapshot.data ? (
+            <>
+              Wrote {formatBytes(snapshot.data.bytes)} to <code className="break-all">{snapshot.data.path}</code>. Open
+              it in Chrome DevTools › Memory › Load. It holds what the daemon had in memory, secrets included: keep it
+              to yourself.
+            </>
+          ) : (
+            <span className="text-accent-700">Could not write a heap snapshot: {snapshot.error?.message}</span>
+          )}
+        </p>
+      )}
       {history.isPending ? (
         <Empty>Loading readings…</Empty>
       ) : history.isError ? (
@@ -780,17 +878,18 @@ function OtlpSection({ canChange }: { canChange: boolean }) {
   const organization = usePolicy().data?.organization ?? null;
   const [traces, setTraces] = useState<string | null>(null);
   const [logs, setLogs] = useState<string | null>(null);
+  const [metrics, setMetrics] = useState<string | null>(null);
   const data = otlp.data;
   if (otlp.isPending) {
     return (
-      <Section title="OTLP export" sub="Send Trace spans and log lines to an OpenTelemetry collector">
+      <Section title="OTLP export" sub="Send Trace spans, log lines and metrics to an OpenTelemetry collector">
         <Empty>Loading the export…</Empty>
       </Section>
     );
   }
   if (otlp.isError || !data) {
     return (
-      <Section title="OTLP export" sub="Send Trace spans and log lines to an OpenTelemetry collector">
+      <Section title="OTLP export" sub="Send Trace spans, log lines and metrics to an OpenTelemetry collector">
         <Empty>Could not read the export: {otlp.error?.message}</Empty>
       </Section>
     );
@@ -799,11 +898,12 @@ function OtlpSection({ canChange }: { canChange: boolean }) {
   const writable = canChange && denied === null;
   const tracesValue = traces ?? data.traces.saved_url ?? '';
   const logsValue = logs ?? data.logs.saved_url ?? '';
+  const metricsValue = metrics ?? data.metrics.saved_url ?? '';
   const blank = (text: string) => (text.trim() === '' ? null : text.trim());
   return (
     <Section
       title="OTLP export"
-      sub="Send Trace spans and log lines to an OpenTelemetry collector, over HTTP as JSON, every 10 seconds. Headers, such as an API key, come only from OPS_CONSOLE_OTLP_HEADERS."
+      sub="Send Trace spans, log lines and metrics (memory, CPU, the event loop, requests and runs by outcome, process groups) to an OpenTelemetry collector you run, over HTTP as JSON, every 10 seconds. Nothing is sent until a URL is set. Headers, such as an API key, come only from OPS_CONSOLE_OTLP_HEADERS."
     >
       <div className="divide-y divide-line">
         {denied !== null && (
@@ -830,6 +930,14 @@ function OtlpSection({ canChange }: { canChange: boolean }) {
           onChange={setLogs}
           canChange={writable}
         />
+        <SignalRow
+          label="Metrics"
+          signal={OtlpSignal.Metrics}
+          state={data.metrics}
+          value={metricsValue}
+          onChange={setMetrics}
+          canChange={canChange}
+        />
         <div className="flex items-center justify-end gap-3 px-5 py-3">
           {save.isError && <span className="text-xs text-accent-700">{save.error.message}</span>}
           {save.isPending && <Spinner />}
@@ -850,11 +958,12 @@ function OtlpSection({ canChange }: { canChange: boolean }) {
             disabled={!writable || save.isPending}
             onClick={() =>
               save.mutate(
-                { traces_url: blank(tracesValue), logs_url: blank(logsValue) },
+                { traces_url: blank(tracesValue), logs_url: blank(logsValue), metrics_url: blank(metricsValue) },
                 {
                   onSuccess: () => {
                     setTraces(null);
                     setLogs(null);
+                    setMetrics(null);
                   },
                 },
               )

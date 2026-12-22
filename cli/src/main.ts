@@ -37,8 +37,9 @@ import {
   rememberedBrowser,
 } from './browser';
 import { runningDaemon } from './daemon';
+import { daemonSpec } from './daemon-spec';
 import { runDoctor } from './doctor';
-import { feedback } from './feedback';
+import { feedback, triage } from './feedback';
 import { followLog } from './follow-log';
 import { launchd } from './launchd';
 import { mcp } from './mcp';
@@ -59,6 +60,7 @@ import { powershellEnv } from './powershell';
 import { machineProtectHost, protect, protectedService, unprotect } from './protect';
 import { newestVersion, readUpdatePolicy } from './releases';
 import { call, devices, pair, printRemote, remote, tokens } from './remote';
+import { serve } from './serve';
 import type { ServiceManager } from './service';
 import { readServiceEnv, restoreServiceEnv, serviceEnvFile, setServiceEnv } from './service-env';
 import { serviceStatusLines } from './service-status';
@@ -67,7 +69,7 @@ import { taskScheduler } from './task-scheduler';
 import { theme } from './theme';
 import { traceSummary } from './trace';
 import { checkBackupSpace, pointCurrent, readsDatabase, settleUpdate, snapshotDatabase } from './update-safety';
-import { environment, repo, session, triage, usage, type WorkContext } from './work';
+import { environment, repo, session, usage, type WorkContext } from './work';
 
 const manager: ServiceManager = { darwin: launchd, linux: systemd, win32: taskScheduler }[PLATFORM];
 
@@ -98,6 +100,9 @@ const USAGE = `Usage: ops-console <command>
 
   start       Start the daemon and keep it running
   stop        Stop the daemon until the next start
+  serve [--port <n>]
+              Run the daemon in this terminal instead of as a service, for containers, CI or hosts with
+              no service manager. Its log goes to the terminal; Ctrl-C stops it
   status [--json]
               Show whether the daemon runs; --json prints it as one JSON object for scripts
   doctor [--dry-run] [--fix]
@@ -179,11 +184,12 @@ const USAGE = `Usage: ops-console <command>
               List, import, rename, hide or remove Repos, named by id, name or a path inside
   usage [cost|tokens|limits] [--range today|7d|30d|90d|all] [--json]
               What the Usage page shows: cost or tokens per day, or each account's limits
-  feedback --kind bug|confusing|missing --subject <what> --expected <text> --actual <text> [--workaround <text>]
-              Save a report in the data folder and print a GitHub issue link with it filled in.
-              Nothing is sent. feedback list lists the saved ones
-  triage [--no-open]
-              Start a Session whose agent looks into an Ops Console problem and drafts an issue
+  feedback [--kind bug|confusing|missing|other] [--about <what>] [--expected <text>] <what happened>
+              Keep a report about Ops Console on this machine and print a GitHub issue link filled in
+              with it. Nothing is sent. feedback list shows the kept reports (--json for scripts)
+  triage [<what went wrong>]
+              Start a Triage Session: an agent looks into an Ops Console problem with this install's
+              facts and drafts an issue for you to file
   environment [--json] | environment name <name>|--reset
               This console: name, version, port, data folder, Remote access. name sets the name every
               device shows; --reset goes back to the host name
@@ -1116,6 +1122,13 @@ function version(): number {
 const commands: Record<string, () => Promise<number> | number> = {
   start,
   stop,
+  serve: () =>
+    serve(process.argv.slice(3), {
+      spec: daemonSpec(),
+      running: () => runningDaemon(),
+      out: (text) => console.log(text),
+      err: (text) => console.error(text),
+    }),
   status,
   doctor,
   open,
@@ -1153,13 +1166,22 @@ const commands: Record<string, () => Promise<number> | number> = {
   repo: withWork(repo),
   usage: withDaemon(usage),
   environment: withWork(environment),
-  triage: withWork(triage),
-  feedback: () =>
-    feedback(process.argv.slice(3), {
-      dataDir: DATA_DIR,
-      version: installedVersion(),
-      platform: `${PLATFORM} ${process.arch}`,
-    }),
+  feedback: withDaemon((running, args) =>
+    feedback(
+      running,
+      args,
+      (text) => console.log(text),
+      (text) => console.error(text),
+    ),
+  ),
+  triage: withDaemon((running, args) =>
+    triage(
+      running,
+      args,
+      (text) => console.log(text),
+      (text) => console.error(text),
+    ),
+  ),
   '--version': version,
 };
 

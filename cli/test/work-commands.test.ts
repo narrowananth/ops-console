@@ -5,7 +5,6 @@ import path from 'node:path';
 import { TRIAGE_PROMPT, TRIAGE_TITLE } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { chromeInstallCommand, findChrome } from '../src/browser';
-import { issueLink } from '../src/feedback';
 import { findRepo } from '../src/work';
 import { cli } from './admin-daemon';
 import { tempDir } from './helpers';
@@ -409,69 +408,7 @@ describe('ops-console usage (cli-and-keys 9)', () => {
   });
 });
 
-describe('ops-console feedback (cli-and-keys 10)', () => {
-  it('saves the report locally, prints a filled-in issue link, sends nothing, and lists saved reports', async () => {
-    const daemon = await started();
-    const saved = await cli(daemon.dataDir, [
-      'feedback',
-      '--kind',
-      'bug',
-      '--subject',
-      'Diff pane blank',
-      '--expected',
-      'The diff',
-      '--actual',
-      'Nothing',
-    ]);
-    expect(saved.code).toBe(0);
-    expect(saved.stdout).toContain('Nothing was sent');
-    const link = saved.stdout.split('\n').find((line) => line.startsWith('https://github.com/'));
-    expect(link).toContain('/issues/new?');
-    expect(new URL(link ?? '').searchParams.get('title')).toBe('Bug: Diff pane blank');
-    const files = await readdir(path.join(daemon.dataDir, 'feedback'));
-    expect(files).toHaveLength(1);
-    expect(JSON.parse(await readFile(path.join(daemon.dataDir, 'feedback', files[0] ?? ''), 'utf8'))).toMatchObject({
-      kind: 'bug',
-      actual: 'Nothing',
-    });
-    expect(daemon.calls).toHaveLength(0);
-
-    expect((await cli(daemon.dataDir, ['feedback', 'list'])).stdout).toMatch(/bug +Diff pane blank/);
-    expect(
-      (await cli(daemon.dataDir, ['feedback', '--kind', 'rant', '--subject', 'a', '--expected', 'b', '--actual', 'c']))
-        .code,
-    ).toBe(2);
-  });
-
-  it('keeps a long report’s link within what browsers take', () => {
-    const link = issueLink({
-      kind: 'missing',
-      subject: 'x',
-      expected: 'y'.repeat(20_000),
-      actual: 'z',
-      workaround: null,
-      version: '1.0.0',
-      platform: 'linux x64',
-      created_at: '',
-    });
-    expect(link.length).toBeLessThanOrEqual(8000);
-    expect(new URL(link).searchParams.get('body')).toContain('cut short');
-  });
-});
-
-describe('ops-console triage and environment (cli-and-keys 11, 12)', () => {
-  it('starts a triage Session with the palette’s prompt and prints its link', async () => {
-    const daemon = await started();
-    const result = await cli(daemon.dataDir, ['triage', '--no-open']);
-    expect(result.code).toBe(0);
-    expect(result.stdout).toMatch(/\/sessions\?session=ses_new/);
-    expect(daemon.calls.find((one) => one.url === '/api/sessions')?.body).toEqual({
-      kind: 'anonymous',
-      title: TRIAGE_TITLE,
-    });
-    expect(daemon.calls.at(-1)?.body).toEqual({ text: TRIAGE_PROMPT });
-  });
-
+describe('ops-console environment (cli-and-keys 12)', () => {
   it('shows this console and names it on every device', async () => {
     const daemon = await started();
     const shown = await cli(daemon.dataDir, ['environment']);

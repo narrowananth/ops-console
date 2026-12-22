@@ -2,6 +2,9 @@ import {
   backgroundActivitySchema,
   childProcessesSchema,
   collectorHealthSchema,
+  type DaemonLogSetting,
+  daemonLogSettingSchema,
+  heapSnapshotSchema,
   KEPT_LOG_LINES,
   type LogLevel,
   type LogLine,
@@ -29,6 +32,7 @@ const keys = {
   otlp: ['diagnostics', 'otlp'] as const,
   system: ['diagnostics', 'system'] as const,
   traceFile: ['diagnostics', 'trace-file'] as const,
+  logSetting: ['diagnostics', 'daemon-log'] as const,
 };
 
 type Tail = { lines: LogLine[]; cursor: string | null; startedAt: string | null };
@@ -175,5 +179,35 @@ export function useRetryReadings() {
 export function useOpenLogsFolder() {
   return useMutation({
     mutationFn: () => apiSend('POST', '/diagnostics/logs-folder/open', {}, z.unknown()),
+  });
+}
+
+/** What the daemon writes to its log: the lowest level kept, and whether each pushed WebSocket event gets a line. */
+export function useDaemonLogSetting() {
+  return useQuery({
+    queryKey: keys.logSetting,
+    queryFn: () =>
+      apiGet('/diagnostics/daemon-log', z.object({ data: daemonLogSettingSchema })).then((body) => body.data),
+  });
+}
+
+export function useSaveDaemonLogSetting() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (setting: DaemonLogSetting) =>
+      apiSend('PUT', '/diagnostics/daemon-log', setting, z.object({ data: daemonLogSettingSchema })).then(
+        (body) => body.data,
+      ),
+    onSuccess: (setting) => client.setQueryData(keys.logSetting, setting),
+  });
+}
+
+/** Writes a heap snapshot of the daemon to its logs folder. */
+export function useTakeHeapSnapshot() {
+  return useMutation({
+    mutationFn: () =>
+      apiSend('POST', '/diagnostics/heap-snapshots', {}, z.object({ data: heapSnapshotSchema })).then(
+        (body) => body.data,
+      ),
   });
 }

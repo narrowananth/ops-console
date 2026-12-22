@@ -3,11 +3,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { Body, Controller, Get, HttpCode, Inject, Optional, Param, Post, Put, Query } from '@nestjs/common';
 import {
+  browserSpansBodySchema,
   type ChildProcesses,
   type CollectorHealth,
   consolePaths,
   consolePlatform,
+  type DaemonLogSetting,
+  daemonLogSettingSchema,
   FolderTarget,
+  type HeapSnapshot,
   type LogLine,
   logsQuerySchema,
   type OtlpCheckResult,
@@ -24,18 +28,19 @@ import {
 } from '@ops-console/shared';
 import { z } from 'zod';
 import { DATA_DIR } from '../common/data-dir';
+import { heapSnapshotDir, takeHeapSnapshot } from '../common/defects';
 import { parseInput, validationFailed } from '../common/errors';
 import { SESSION, type Session } from '../common/session';
 import { ManagedPolicy } from '../policy/managed-policy';
 import { RequiresScope } from '../remote/route-scope';
 import { SettingsService } from '../settings/settings.service';
 import { FOLDER_OPENER, type FolderOpener, openFolder } from '../workspace/folder-opener';
-import { DaemonLogs } from './daemon-logs';
+import { DAEMON_LOG_SETTING, DaemonLogs } from './daemon-logs';
 import { OtlpExporter } from './otlp-exporter';
 import { ResourceMonitor } from './resource-monitor';
 import { readFootprint } from './system-footprint';
 import { TraceFile } from './trace-file';
-import { summarize, TraceSpans } from './trace-spans';
+import { SpanKind, summarize, TraceSpans } from './trace-spans';
 
 /** Buckets in a window when the client names no size: about 60, never under a second. */
 const BUCKETS = 60;
@@ -67,6 +72,50 @@ export class DiagnosticsController {
     const installed = platform === null ? null : consolePaths(platform, os.homedir(), process.env).logs;
     if (installed !== null && (await stat(installed).catch(() => null))?.isDirectory()) return installed;
     return path.dirname(this.traceFile.path);
+  }
+
+  /** Writes a heap snapshot of the daemon to the logs folder, for Chrome DevTools' Memory tab. */
+  @Post('heap-snapshots')
+  @HttpCode(201)
+  async heapSnapshot(): Promise<{ data: HeapSnapshot }> {
+    const file = await takeHeapSnapshot(heapSnapshotDir(this.dataDir));
+    return { data: { path: file, bytes: (await stat(file)).size } };
+  }
+
+  @Get('daemon-log')
+  daemonLog(): { data: DaemonLogSetting } {
+    return { data: this.settings.get(DAEMON_LOG_SETTING, daemonLogSettingSchema) };
+  }
+
+  @Put('daemon-log')
+  saveDaemonLog(@Body() body: unknown): { data: DaemonLogSetting } {
+    const input = parseInput(daemonLogSettingSchema, body, 'body');
+    this.settings.update({ [DAEMON_LOG_SETTING]: input });
+    return { data: input };
+  }
+
+  /**
+   * Spans the web client timed, kept with the daemon's own as `browser` spans. Any device that reads the console sends
+   * its own; a span from a clock far off is kept with its length, ending now.
+   */
+  @Post('browser-spans')
+  @HttpCode(204)
+  @RequiresScope(Scope.Read)
+  browserSpans(@Body() body: unknown): void {
+    const { spans } = parseInput(browserSpansBodySchema, body, 'body');
+    const now = Date.now();
+    for (const span of spans) {
+      const took = Math.max(0, span.end_ms - span.start_ms);
+      const endMs = Math.abs(span.end_ms - now) > 5 * 60_000 ? now : span.end_ms;
+      this.spans.record({
+        name: span.name,
+        kind: SpanKind.Browser,
+        startMs: endMs - took,
+        endMs,
+        attributes: span.attributes,
+        failure: span.failure,
+      });
+    }
   }
 
   @Get('logs')

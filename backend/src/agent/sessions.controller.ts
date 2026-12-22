@@ -69,6 +69,7 @@ import { SessionKinds } from './session-kinds';
 import { SessionLifecycle } from './session-lifecycle';
 import { SessionsService } from './sessions.service';
 import { SideChats } from './side-chats';
+import { ToolImages } from './tool-images';
 import { TurnCheckpoints } from './turn-checkpoints';
 
 const idParams = z.object({ id: z.string().min(1) });
@@ -181,6 +182,7 @@ export class SessionsController {
     @Inject(AgentRuntime) private readonly runtime: AgentRuntime,
     @Inject(SessionKinds) private readonly kinds: SessionKinds,
     @Inject(Attachments) private readonly attachments: Attachments,
+    @Inject(ToolImages) private readonly toolImages: ToolImages,
     @Inject(OutputFiles) private readonly outputs: OutputFiles,
     @Inject(SessionForks) private readonly forks: SessionForks,
     @Inject(SessionLifecycle) private readonly lifecycle: SessionLifecycle,
@@ -473,7 +475,10 @@ export class SessionsController {
     return { data: await this.runtime.subagentMessages(id, agent_id), meta: { next_cursor: null } };
   }
 
-  /** Saves the request body as a file for the Session's next message; `name` is the operator's file name. */
+  /**
+   * Saves the request body as a file for the Session's next message; `name` is the operator's file name. A file over
+   * `ATTACHMENT_MAX_BYTES` is refused with 413, and one that would leave too little free disk with 507.
+   */
   @Post(':id/attachments')
   @HttpCode(201)
   async attach(
@@ -484,7 +489,8 @@ export class SessionsController {
     const { id } = parseInput(idParams, params, 'params');
     const { name } = parseInput(attachQuery, query, 'query');
     this.sessions.get(id);
-    return { data: await this.attachments.save(id, name, request) };
+    const length = Number(request.headers['content-length']);
+    return { data: await this.attachments.save(id, name, request, Number.isFinite(length) ? length : null) };
   }
 
   /** A file attached to one of the Session's messages, to open in the console. */
@@ -493,6 +499,14 @@ export class SessionsController {
     const { id, file } = parseInput(fileParams, params, 'params');
     this.sessions.get(id);
     serveFile(request, response, this.attachments.read(id, file));
+  }
+
+  /** An image a tool returned in one of the Session's turns, for its work log row. */
+  @Get(':id/tool-images/:file')
+  toolImage(@Param() params: unknown, @Req() request: Request, @Res() response: Response): void {
+    const { id, file } = parseInput(fileParams, params, 'params');
+    this.sessions.get(id);
+    serveFile(request, response, this.toolImages.read(file));
   }
 
   /** Files the agent wrote for the operator in the Session's output folder. */

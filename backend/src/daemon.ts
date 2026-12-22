@@ -15,7 +15,9 @@ import { AppModule } from './app.module';
 import { bundledClaudeBin } from './claude-cli/bundled-claude';
 import { DaemonAddress } from './common/daemon-address';
 import { lockDataDir, writeRuntimeFile } from './common/data-dir';
+import { heapSnapshotDir, heapSnapshotOnSignal, watchDefects } from './common/defects';
 import { httpGuard, tuneListener } from './common/http-guard';
+import { watchLogSize } from './common/log-rotation';
 import { DaemonLogger, type WriteLog } from './common/logger';
 import { watchLoopLag } from './common/loop-lag';
 import { StartupRecovery } from './common/recovery';
@@ -42,6 +44,8 @@ import { RemoteAccess } from './remote/remote-access.service';
 import { type Tailscale, TailscaleCli } from './remote/tailscale';
 import { Scheduler } from './scheduler/scheduler';
 import { maskKeychainValues } from './secrets/keychain-secrets';
+import { findOp } from './secrets/op-bin';
+import { secretParts } from './secrets/secret-parts';
 import { forgetSecrets } from './secrets/secret-values';
 
 const HOST = '127.0.0.1';
@@ -63,6 +67,8 @@ export type DaemonOptions = {
   claudeBin?: string;
   /** The `tailscale` CLI Remote access drives; the one on the login PATH by default. */
   tailscale?: Tailscale;
+  /** Finds 1Password's `op`; tests give a stand-in. */
+  findOp?: () => Promise<string | null>;
   /** When background start-up work begins and how it is paced; none by default, so tests run it at once. */
   startup?: StartupTiming;
   /** The environment the OTLP export reads its variables from; the process's by default. */
@@ -73,6 +79,8 @@ export type DaemonOptions = {
   lan?: boolean | null;
   /** The Managed policy; the machine's, read now, by default. One that cannot be enforced stops the start. */
   policy?: ManagedPolicy;
+  /** The service log the service manager appends the daemon's output to, rotated by size; none outside a service. */
+  logFile?: string | null;
   /** Names `service.env` set that it may not, logged once the logger runs. */
   ignoredServiceEnv?: string[];
 };
@@ -116,12 +124,15 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     if (failure !== null) throw failure;
   };
 
+  cleanups.push(watchDefects((message) => log.error(message)));
   try {
     const policy = options.policy ?? ManagedPolicy.load();
     if (policy.loaded !== null) {
       log.log(`managed policy from ${policy.loaded.source} applies (${policy.loaded.document.organization})`);
     }
     await mkdir(options.dataDir, { recursive: true });
+    if (options.logFile) cleanups.push(watchLogSize(options.logFile, (message) => log.warn(message)));
+    cleanups.push(heapSnapshotOnSignal(heapSnapshotDir(options.dataDir), (message) => log.log(message)));
     cleanups.push(await lockDataDir(options.dataDir));
 
     const sqlite: Database.Database = openSqlite(options.dataDir);
@@ -138,9 +149,11 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       startup.stop();
     });
     const keychainWait = options.keychainWait ?? new KeychainWaitTracker();
-    const keychain = options.keychain ?? new LoginKeychain(undefined, undefined, { wait: keychainWait });
+    const storedKeychain = options.keychain ?? new LoginKeychain(undefined, undefined, { wait: keychainWait });
     const keychainHandover = options.keychainHandover ?? new KeychainHandoverTracker();
-    cleanups.push(forgetSecrets, maskKeychainValues(keychain, keychainHandover));
+    cleanups.push(forgetSecrets, maskKeychainValues(storedKeychain, keychainHandover));
+    const secrets = secretParts(storedKeychain, options.findOp ?? loginPathOp());
+    const keychain = secrets.keychain;
     cleanups.push(function closeHub() {
       hub.close();
     });
@@ -156,6 +169,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         keychain,
         keychainWait,
         keychainHandover,
+        secrets,
         // The Claude Code the Agent SDK ships, so signing in needs no Claude Code of the operator's own.
         claudeBin: options.claudeBin ?? bundledClaudeBin() ?? 'claude',
         tailscale: options.tailscale ?? loginPathTailscale(),
@@ -163,6 +177,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         diagnostics: {
           logs,
           spans,
+          logger,
           otlpEnv: otlpEnvironment(options.otlpEnv ?? process.env),
           traceFile: new TraceFile(traceFileConfig(options.dataDir, options.traceEnv ?? process.env), (message) =>
             log.warn(message),
@@ -254,6 +269,12 @@ function errorText(error: unknown): string {
 function loginPathTailscale(): Tailscale {
   const host = new MachineHost();
   return new TailscaleCli(async () => findTailscale(await host.loginPath()));
+}
+
+/** 1Password's `op` on the operator's login PATH or in its usual places, looked up again at each use. */
+function loginPathOp(): () => Promise<string | null> {
+  const host = new MachineHost();
+  return async () => findOp(await host.loginPath());
 }
 
 function listen(server: Server, port: number): Promise<void> {

@@ -74,6 +74,8 @@ export const traceSummarySchema = z.object({
       failure_count: z.number().int(),
       average_ms: z.number(),
       max_ms: z.number(),
+      /** Mean heap growth while one ran, from the spans that measure it (API requests); null when none does. */
+      average_heap_delta_bytes: z.number().nullable().default(null),
     }),
   ),
   slowest_spans: z.array(z.object({ name: z.string(), duration_ms: z.number(), ended_at: z.string(), ...spanRef })),
@@ -258,6 +260,7 @@ export type SignalProcess = z.infer<typeof signalProcessSchema>;
 export enum OtlpSignal {
   Traces = 'traces',
   Logs = 'logs',
+  Metrics = 'metrics',
 }
 
 export enum OtlpSource {
@@ -281,6 +284,8 @@ export const savedOtlpUrlSchema = z
 export const otlpExportSettingSchema = z.object({
   traces_url: savedOtlpUrlSchema.nullable(),
   logs_url: savedOtlpUrlSchema.nullable(),
+  /** Off until the operator sets it: the console sends no metrics anywhere on its own. */
+  metrics_url: savedOtlpUrlSchema.nullable().default(null),
 });
 export type OtlpExportSetting = z.infer<typeof otlpExportSettingSchema>;
 
@@ -305,6 +310,7 @@ export const otlpExportSchema = z.object({
   logs: otlpSignalStateSchema,
   /** Why the Managed policy keeps export off, whatever the settings or environment say; null when it allows it. */
   policy_denied: z.string().nullable(),
+  metrics: otlpSignalStateSchema,
 });
 export type OtlpExport = z.infer<typeof otlpExportSchema>;
 
@@ -320,3 +326,30 @@ export const otlpCheckResultSchema = z.discriminatedUnion('result', [
   z.object({ result: z.literal('unreachable'), timed_out: z.boolean() }),
 ]);
 export type OtlpCheckResult = z.infer<typeof otlpCheckResultSchema>;
+
+/** A heap snapshot the daemon wrote: where, and how big. */
+export const heapSnapshotSchema = z.object({ path: z.string(), bytes: z.number().int() });
+export type HeapSnapshot = z.infer<typeof heapSnapshotSchema>;
+
+/** What the daemon writes to its log: lines below `level` are left out; `websocket_events` adds a line per pushed event. */
+export const daemonLogSettingSchema = z.object({
+  level: z.enum(LogLevel),
+  websocket_events: z.boolean(),
+});
+export type DaemonLogSetting = z.infer<typeof daemonLogSettingSchema>;
+export const DAEMON_LOG_DEFAULT: DaemonLogSetting = { level: LogLevel.Info, websocket_events: false };
+
+/** Most spans one `POST /diagnostics/browser-spans` carries. */
+export const BROWSER_SPAN_BATCH = 100;
+
+/** A span the web client timed: a page view or a request as the browser saw it. Names never hold ids. */
+export const browserSpanSchema = z.object({
+  name: z.string().min(1).max(200),
+  start_ms: z.number().nonnegative(),
+  end_ms: z.number().nonnegative(),
+  attributes: z.record(z.string().max(100), z.union([z.string().max(500), z.number()])).default({}),
+  failure: z.string().max(500).nullable().default(null),
+});
+export type BrowserSpan = z.infer<typeof browserSpanSchema>;
+export const browserSpansBodySchema = z.object({ spans: z.array(browserSpanSchema).max(BROWSER_SPAN_BATCH) });
+export type BrowserSpansBody = z.infer<typeof browserSpansBodySchema>;

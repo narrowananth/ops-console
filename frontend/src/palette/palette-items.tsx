@@ -32,6 +32,7 @@ import {
 import { hasHandler, runCommand } from '../keybindings/commands';
 import { copyText } from '../lib/clipboard';
 import { desktopBridge } from '../lib/desktop';
+import { useStartTriage } from '../lib/feedback-queries';
 import { lookupIssue } from '../lib/issue-queries';
 import { useIssueTracker } from '../lib/palette-queries';
 import {
@@ -171,6 +172,7 @@ export function usePaletteSources(query: string, open: boolean): PaletteSources 
   const requestNew = useSessionNavigation((state) => state.requestNew);
   const visited = useSessionNavigation((state) => state.recent);
   const anonymous = useCreateAnonymousSession();
+  const triage = useStartTriage();
   const act = useLifecycleAct();
   const appearance = useAppearanceMode();
   const runs = useAgentRuns();
@@ -279,16 +281,11 @@ export function usePaletteSources(query: string, open: boolean): PaletteSources 
     title: 'Triage an issue',
     description: 'An agent looks into an Ops Console problem and helps file an issue',
     searchTerms: ['triage', 'bug', 'issue', 'report', 'broken', 'debug', 'help', 'support'],
+    // The palette closes as the row runs, so the answer is awaited outside it.
     run: () =>
-      anonymous.mutate(
-        { title: TRIAGE_TITLE },
-        {
-          onSuccess: (session) => {
-            setStored(sessionDraftKey(session.id), z.string(), '', TRIAGE_PROMPT);
-            navigate(sessionPath(session.id));
-          },
-          onError: (error) => showPaletteNotice(error.message, true),
-        },
+      void triage.mutateAsync({}).then(
+        (started) => navigate(sessionPath(started.session_id)),
+        (error: Error) => showPaletteNotice(error.message, true),
       ),
   });
   const frontend = bridge?.frontend;

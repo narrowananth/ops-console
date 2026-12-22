@@ -106,6 +106,7 @@ import {
 } from '../skill-plugin';
 import { CONSOLE_SUBAGENTS } from '../subagents';
 import { CLASSED_SERVERS, callSummary, isClassedTool, toolNote } from '../tool-classes';
+import { ToolImages } from '../tool-images';
 import { Transcripts } from '../transcripts';
 import { type AgentDriver, type AttemptResult, modelsOf, SUPPORTS } from './agent-driver';
 import {
@@ -248,6 +249,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     @Inject(SessionKinds) private readonly kinds: SessionKinds,
     @Inject(Transcripts) private readonly transcripts: Transcripts,
     @Inject(Attachments) private readonly attachments: Attachments,
+    @Inject(ToolImages) private readonly images: ToolImages,
     @Inject(OutputFiles) private readonly outputs: OutputFiles,
     @Inject(ConnectionLookup) private readonly connections: ConnectionLookup,
     @Inject(ReachableConnections) private readonly reachable: ReachableConnections,
@@ -1020,7 +1022,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     // A tool's result goes on the step of its call, for the work log to show.
     if (message.type === 'user' && message.parent_tool_use_id === null) {
       for (const result of toolResults(contentSchema.safeParse(message.message.content).data ?? [])) {
-        const index = attachResult(run.parts, result.id, result.content, result.failed);
+        const index = attachResult(run.parts, result.id, result.content, result.failed, this.images.keep);
         if (index >= 0) this.host.output(run, index);
         this.tasks.toolResult(run, result.id, resultText(result.content));
       }

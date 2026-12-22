@@ -7,8 +7,6 @@ import {
   remoteAccessSchema,
   SessionState,
   sessionPagePath,
-  TRIAGE_PROMPT,
-  TRIAGE_TITLE,
   UsageRange,
 } from '@ops-console/shared';
 import { z } from 'zod';
@@ -807,29 +805,4 @@ export async function environment(runtime: Runtime, args: string[], context: Wor
     ].join('\n'),
   );
   return 0;
-}
-
-/** `triage [--no-open]`: a Session with no Repo whose agent looks into an Ops Console problem and drafts an issue. */
-export async function triage(runtime: Runtime, args: string[], context: WorkContext): Promise<number> {
-  const parsed = parseArgs(args, [], ['--no-open']);
-  if (typeof parsed === 'string' || parsed.words.length > 0) {
-    console.error('Usage: ops-console triage [--no-open]');
-    return 2;
-  }
-  const created = await call(runtime, 'POST', '/sessions', sessionView, { kind: 'anonymous', title: TRIAGE_TITLE });
-  if (!created.ok) {
-    console.error(`No Session started: ${created.message}`);
-    return 1;
-  }
-  const sent = await call(runtime, 'POST', `/sessions/${encodeURIComponent(created.data.id)}/messages`, sentView, {
-    text: TRIAGE_PROMPT,
-  });
-  if (!sent.ok) {
-    console.error(`The Session started, but its first message was not sent: ${sent.message}`);
-    return 1;
-  }
-  const page = sessionPagePath(created.data.id);
-  console.log(`Triage Session ${created.data.id}\nhttp://127.0.0.1:${runtime.port}${page}`);
-  if (parsed.flags.has('--no-open')) return 0;
-  return context.openPage(page);
 }

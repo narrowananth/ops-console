@@ -335,6 +335,11 @@ export function TerminalsDock({
               <span className="min-w-0 truncate font-mono">{current.name}</span>
               {current.busy_with !== null && <BusyLabel program={current.busy_with} />}
               {!running && <span className="flex-none text-[10px] text-neutral-600">{stateLabel(current)}</span>}
+              {running && current.busy_with && (
+                <span className="flex-none rounded bg-neutral-200 px-1 font-mono text-[10px] text-neutral-700">
+                  {current.busy_with}
+                </span>
+              )}
             </span>
           )}
         </span>
@@ -665,7 +670,7 @@ function ProcessRow({
         aria-label={`Delete ${process.name}`}
         title={
           isRunning(process)
-            ? `Delete ${process.name}. It is still running: deleting stops it.`
+            ? `Delete ${process.name}. It is still running${process.busy_with ? ` ${process.busy_with}` : ''}: deleting stops it.`
             : `Delete ${process.name} and its output`
         }
         onClick={onDelete}

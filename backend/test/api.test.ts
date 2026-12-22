@@ -18,7 +18,7 @@ afterEach(async () => {
 });
 
 /** The daemon's own setting: Diagnostics' OTLP export, off. */
-const NO_OTLP = { traces_url: null, logs_url: null };
+const NO_OTLP = { traces_url: null, logs_url: null, metrics_url: null };
 /** Settings › General › Carry on runs after a restart, on; and no planned stop recorded. */
 const RESTART = { continue_after_restart: true, planned_restart: null };
 

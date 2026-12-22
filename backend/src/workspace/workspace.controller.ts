@@ -74,6 +74,7 @@ const diffTargetQuery = z.object({
   repo_id: z.string().optional(),
   base: z.string().trim().min(1).max(255).optional(),
 });
+const sessionMediaQuery = z.object({ path: z.string().trim().min(1).max(4096), repo_id: z.string().optional() });
 const repoParams = z.object({ repo: z.string().min(1) });
 const pullParams = z.object({ repo: z.string().min(1), number: z.coerce.number().int().min(1) });
 const commentParams = pullParams.extend({ comment_id: z.string().min(1) });
@@ -204,6 +205,14 @@ export class WorkspaceSessionsController {
   async saveFile(@Param() params: unknown, @Body() body: unknown): Promise<{ data: SessionFile }> {
     const { id } = parseInput(sessionParams, params, 'params');
     return { data: await this.diffs.save(id, parseInput(saveSessionFileBodySchema, body, 'body')) };
+  }
+
+  /** An image in the Session's folder or an Opened Repo's, for a reply that shows it inline. */
+  @Get(':id/media')
+  async media(@Param() params: unknown, @Query() query: unknown, @Req() request: Request, @Res() response: Response) {
+    const { id } = parseInput(sessionParams, params, 'params');
+    const { path, repo_id } = parseInput(sessionMediaQuery, query ?? {}, 'query');
+    serveFile(request, response, await this.diffs.media(id, path, repo_id));
   }
 
   /** The Diff panel's changes: Changes (the default), Uncommitted, one commit, or one turn. */

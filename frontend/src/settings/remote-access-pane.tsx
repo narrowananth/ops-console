@@ -179,6 +179,31 @@ function Addresses({ addresses }: { addresses: string[] }) {
   );
 }
 
+/**
+ * What Tailscale on this machine changes about who reaches it: an exit node can cut this network's addresses off, and
+ * Tailscale SSH lets the tailnet's policy, not the console, hand out shells here.
+ */
+export function TailnetNotes({ tailnet }: { tailnet: RemoteAccess['tailnet'] }) {
+  if (!tailnet || (!tailnet.exit_node && !tailnet.ssh)) return null;
+  const exit = tailnet.exit_node;
+  return (
+    <ul aria-label="Tailscale warnings" className="m-0 flex list-none flex-col gap-2 p-0 px-5 py-3">
+      {exit && (
+        <li className="text-xs text-accent-700">
+          This machine sends its traffic through the exit node {exit.name ?? '(name unknown)'}
+          {exit.online ? '' : ', which is offline'}. Devices on this network may not reach the console by its LAN
+          address; use its tailnet address.
+        </li>
+      )}
+      {tailnet.ssh && (
+        <li className="text-xs text-neutral-700">
+          Tailscale SSH is on: your tailnet's access policy, not the console, decides who gets a shell on this machine.
+        </li>
+      )}
+    </ul>
+  );
+}
+
 /** The mode, the Remote port, its addresses and the last failure. */
 function ModeSection({ access }: { access: RemoteAccess }) {
   const set = useSetRemoteAccess();
@@ -325,6 +350,7 @@ function ModeSection({ access }: { access: RemoteAccess }) {
           </Row>
         )}
         <Addresses addresses={access.addresses} />
+        <TailnetNotes tailnet={access.tailnet} />
         {settingUp && (
           <TailscaleHttpsDialog
             port={access.tailscale_port}

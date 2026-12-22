@@ -27,6 +27,8 @@ import { RemoteModule } from './remote/remote.module';
 import type { Tailscale } from './remote/tailscale';
 import { SchedulerModule } from './scheduler/scheduler.module';
 import { MaskSecretsInterceptor } from './secrets/mask-secrets.interceptor';
+import type { SecretParts } from './secrets/secret-parts';
+import { SecretsModule } from './secrets/secrets.module';
 import { SettingsModule } from './settings/settings.module';
 
 export type AppParts = {
@@ -39,6 +41,8 @@ export type AppParts = {
   keychain: Keychain;
   keychainWait: KeychainWaitTracker;
   keychainHandover: KeychainHandoverTracker;
+  /** The Keychain with Secret references read through (`keychain` is it) and 1Password. */
+  secrets: SecretParts;
   claudeBin: string;
   tailscale: Tailscale;
   /** `OPS_CONSOLE_LAN` from `service.env`; null when unset. */
@@ -65,6 +69,7 @@ export class AppModule {
         DiagnosticsModule.forRoot(parts.diagnostics),
         SchedulerModule,
         KeychainModule.forRoot(parts.keychain, parts.keychainWait, parts.keychainHandover),
+        SecretsModule.forRoot(parts.secrets),
         ClaudeCliModule.forRoot(parts.claudeBin),
         ...parts.modules,
       ],

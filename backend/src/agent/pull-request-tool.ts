@@ -19,6 +19,7 @@ import {
   waitNote,
 } from './delegation-tools';
 import { type DeviceTools, deviceTools } from './device-tools';
+import { type FeedbackRecorder, sendFeedbackTool } from './feedback-tool';
 import { type HtmlRenderTools, htmlRenderTools } from './html-render-tool';
 import { type IntegrationRunner, integrationInputSchema } from './integration-cli';
 import { type NewRelicQuery, newRelicQueryInputSchema, runNewRelicQuery } from './new-relic-tool';
@@ -131,6 +132,9 @@ export interface RepoJoiner {
   join(sessionId: string, input: JoinRepoInput): Promise<{ repo: string; branch: string | null }>;
 }
 
+/** Most files one spawned Session gets. */
+export const SPAWN_FILES_MAX = 20;
+
 export const spawnSessionsInputSchema = z.object({
   /** One entry per Repo: the Repo's name, path or Git URL, and the task its Session starts with. */
   sessions: z
@@ -142,6 +146,11 @@ export const spawnSessionsInputSchema = z.object({
         model: modelIdSchema.optional(),
         /** The kind of work: implementation (the default) opens a pull request; research, review and test report back. */
         role: z.enum(SpawnRole).optional(),
+        /**
+         * Absolute paths of files the new Session gets attached to its first message: files attached to this Session or
+         * written to its output folder.
+         */
+        files: z.array(z.string().trim().min(1)).max(SPAWN_FILES_MAX).optional(),
       }),
     )
     .min(1),
@@ -298,6 +307,8 @@ export function consoleToolsServer(
     theme?: ThemeTools | null;
     /** Simulators and emulators, while Agent device access is on. */
     devices?: DeviceTools | null;
+    /** `send_feedback`, while Feedback reports are not off. */
+    feedback?: FeedbackRecorder | null;
     /** Aborts when the operator stops the run. */
     signal?: AbortSignal;
   },
@@ -322,6 +333,7 @@ export function consoleToolsServer(
     html = null,
     theme = null,
     devices = null,
+    feedback = null,
     signal,
   } = tools;
   return createSdkMcpServer({
@@ -352,7 +364,7 @@ export function consoleToolsServer(
         ? [
             tool(
               'spawn_sessions',
-              `Starts a Session in each of several imported Repos at once, so the Repos' tasks run in parallel. Give one entry per Repo: the Repo's name, path or Git URL, the task for its Session, written so the agent there needs nothing else (it does not see this conversation), and its role: implementation (the default) works on its own branch and opens its own pull request; research, review and test change nothing and report back. Each Session's result reaches you as a message when it finishes; set wait for this call to return their results instead. At most ${SPAWN_LIMIT} of this Session's started Sessions work at once. Not for the Repo this Session works in: do that work here.`,
+              `Starts a Session in each of several imported Repos at once, so the Repos' tasks run in parallel. Give one entry per Repo: the Repo's name, path or Git URL, the task for its Session, written so the agent there needs nothing else (it does not see this conversation), and its role: implementation (the default) works on its own branch and opens its own pull request; research, review and test change nothing and report back. To hand a Session files (a screenshot, a log, a spec), list their absolute paths in files: a file attached to this Session, or one you wrote to this Session's output folder (copy a file there first). Each Session's result reaches you as a message when it finishes; set wait for this call to return their results instead. At most ${SPAWN_LIMIT} of this Session's started Sessions work at once. Not for the Repo this Session works in: do that work here.`,
               spawnSessionsInputSchema.shape,
               (args) => runSpawnSessions(spawner, sessionId, args, spawnCallId(), delegation, signal),
             ),
@@ -400,6 +412,7 @@ export function consoleToolsServer(
       ...(html ? htmlRenderTools(html.tools, sessionId, html.localImages, html.callId) : []),
       ...(theme ? themeTools(theme) : []),
       ...(devices ? deviceTools(devices, signal) : []),
+      ...(feedback ? [sendFeedbackTool(feedback, sessionId)] : []),
     ],
   });
 }

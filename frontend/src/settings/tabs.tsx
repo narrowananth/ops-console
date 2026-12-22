@@ -17,6 +17,7 @@ export type SettingsTab =
   | 'devices'
   | 'remote'
   | 'mcp'
+  | 'secrets'
   | 'storage'
   | 'diagnostics'
   | 'archive'
@@ -232,6 +233,18 @@ export const TABS: { id: SettingsTab; group: SettingsGroup; label: string; sub: 
       <>
         <path d="M9 7 5 11l4 4M15 7l4 4-4 4" />
         <path d="M13 5l-2 14" />
+      </>,
+    ),
+  },
+  {
+    id: 'secrets',
+    group: ACCESS,
+    label: 'Secrets',
+    sub: '1Password references, checking one',
+    icon: icon(
+      <>
+        <circle cx="8" cy="15" r="4" />
+        <path d="M10.85 12.15 19 4M18 5l2 2M15 8l2 2" />
       </>,
     ),
   },

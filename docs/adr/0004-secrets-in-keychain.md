@@ -31,6 +31,15 @@ helper of the console's `sudo` reads, to hand to `sudo` ([ADR 0015](0015-adminis
 stored secret like the rest, masked wherever it would show. `state.db` holds only the Connection's non-secret fields. Secrets are read at the moment of use and never reach the database,
 logs, WebSocket payloads or the browser.
 
+Any of these items, or any string inside an item that holds JSON, may be a Secret reference instead of the secret:
+`op://<vault>/<item>/<field>` for 1Password. The item keeps the reference. Every reader of the Keychain (the daemon,
+the MCP launcher and the askpass helper) gets the secret, read through 1Password's `op` CLI at that moment: `op read`
+for one reference, `op inject` for several, so a Connection with three references asks the operator once. A read
+secret is kept in the daemon's memory for five minutes, never written to disk, and masked like a stored secret from
+the moment it is read. The reference is not masked, since it says where a secret is and not what it is. 1Password
+decides who may read; it may ask for Touch ID or the operator's password. Settings › Secrets names the 1Password
+account `op` reads from and runs a Secret check, which reports the secret's length and never its value.
+
 The handover below is macOS only. On Linux and Windows an item belongs to the user, not to an app, so a new version
 reads it with no handover and no prompt.
 
@@ -121,5 +130,8 @@ file, so that file is the one copy that stays current. A run's commands can read
 - **A plain file of secrets where no Secret Service runs on Linux**: lets the console run on a headless machine, but any
   process of the user reads the file and backups carry it, the same reason files lost above. The operator starts GNOME
   Keyring or KWallet instead.
+- **Copying a 1Password secret into the Keychain when it is saved**: no `op` at each use, but the copy goes stale
+  when the secret rotates in 1Password, and the secret then lives in two stores. Reading at each use keeps 1Password
+  the one copy.
 - **One secret store of the console's own on every OS**, such as an encrypted file with a master password: the same
   code everywhere, but a password to type at every start, and a key the console would have to keep somewhere safe anyway.

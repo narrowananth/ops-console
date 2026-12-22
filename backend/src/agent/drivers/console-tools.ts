@@ -1,6 +1,6 @@
 import type { McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-sdk';
 import { Inject, Injectable } from '@nestjs/common';
-import { AccessMode, ActionKind, type LogSource, RunPurpose } from '@ops-console/shared';
+import { AccessMode, ActionKind, FeedbackMode, type LogSource, RunPurpose } from '@ops-console/shared';
 import { redact } from '../../action-log/redact';
 import { STORE, type Store } from '../../db/store';
 import {
@@ -11,6 +11,7 @@ import {
   sendToSessionInputSchema,
 } from '../delegation-tools';
 import { DEVICE_TOOL_NAMES, type DeviceTools } from '../device-tools';
+import type { FeedbackRecorder } from '../feedback-tool';
 import { HTML_RENDER_TOOL_NAME } from '../html-render-tool';
 import { HtmlRenders } from '../html-renders';
 import { type IntegrationInput, integrationInputSchema, runCli } from '../integration-cli';
@@ -94,6 +95,8 @@ export class ConsoleTools {
   deviceTools: DeviceTools | null = null;
   /** Who follows Spawned Sessions and messages other Sessions. Set once by the Workspace. */
   delegation: SessionDelegation | null = null;
+  /** Who keeps the agent's Feedback reports. Set once by the Feedback module. */
+  feedback: FeedbackRecorder | null = null;
 
   constructor(
     @Inject(OutputFiles) private readonly outputs: OutputFiles,
@@ -163,6 +166,9 @@ export class ConsoleTools {
     const devices = operatorChat && this.deviceTools?.offers() ? this.deviceTools : null;
     // Following Spawned Sessions and messaging other Sessions: the operator's chat, a Spawned Session's included.
     const delegation = operatorChat ? this.delegation : null;
+    // Feedback reports: the operator's chat, unless they are off (docs/specs/server-remaining.md).
+    const feedback =
+      operatorChat && this.feedback && this.feedback.setting().mode !== FeedbackMode.Off ? this.feedback : null;
     const offered = {
       devices,
       opener,
@@ -181,6 +187,7 @@ export class ConsoleTools {
       groups,
       html,
       theme,
+      feedback,
     };
     const names = Object.entries(offered)
       .filter(([, one]) => one)

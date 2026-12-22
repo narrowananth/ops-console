@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { ErrorCode, type Session, SessionKind } from '@ops-console/shared';
 import { ConsoleRelay } from '../accounts/console-relay';
 import { ApiError } from '../common/errors';
+import { Attachments } from './attachments';
 import { ReachableConnections } from './reachable-connections';
 import { SessionKinds } from './session-kinds';
 import { SessionsService } from './sessions.service';
@@ -14,7 +15,8 @@ const FORKABLE: SessionKind[] = [SessionKind.Repo, SessionKind.Anonymous];
  * Fork from this response: a new Session of the same kind, Repo, branch and settings, whose conversation is the
  * source's up to the end of one agent response. The source goes on as it was. The fork gets a fresh working folder: a
  * worktree on the same branch (code the source left uncommitted is not carried over), or an empty folder. A Repo
- * Session's fork gets the source's Turn checkpoints up to that response, so it can rewind past the fork.
+ * Session's fork gets the source's Turn checkpoints up to that response, so it can rewind past the fork, and a copy of
+ * the files attached to the source, which its messages name.
  */
 @Injectable()
 export class SessionForks {
@@ -25,6 +27,7 @@ export class SessionForks {
     @Inject(ConsoleRelay) private readonly relay: ConsoleRelay,
     @Inject(ReachableConnections) private readonly reachable: ReachableConnections,
     @Inject(TurnCheckpoints) private readonly checkpoints: TurnCheckpoints,
+    @Inject(Attachments) private readonly attachments: Attachments,
   ) {}
 
   async fork(sessionId: string, messageId: string): Promise<Session> {
@@ -82,7 +85,17 @@ export class SessionForks {
         title: `${source.title} (fork)`,
       });
       await this.checkpoints.copy(source, created.id, kept);
+      // The fork keeps the files attached so far in its own folder, so they outlive the source.
+      await this.attachments.copy(sessionId, created.id);
+      await this.transcripts.replaceText(
+        forked,
+        kind.workingDir(source),
+        configDir,
+        this.attachments.folder(sessionId),
+        this.attachments.folder(created.id),
+      );
     } catch (error) {
+      await this.attachments.remove(created.id);
       this.sessions.remove(created.id);
       throw error;
     }

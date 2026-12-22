@@ -104,6 +104,8 @@ export async function startTestDaemon(
     version?: string;
     /** A Managed policy document, as an administrator would deploy it; none by default, whatever this machine has. */
     policy?: object;
+    /** Where 1Password's `op` is; none by default, whatever the test machine has. */
+    op?: string | null;
   } = {},
 ): Promise<TestDaemon> {
   const log = options.log ?? [];
@@ -122,6 +124,7 @@ export async function startTestDaemon(
     lan: options.lan ?? null,
     traceEnv: options.traceEnv ?? {},
     policy: options.policy === undefined ? UNMANAGED : testPolicy(options.policy),
+    findOp: async () => options.op ?? null,
     ...(options.keychainWait ? { keychainWait: options.keychainWait } : {}),
     ...(options.keychainHandover ? { keychainHandover: options.keychainHandover } : {}),
   });

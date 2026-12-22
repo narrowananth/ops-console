@@ -1,6 +1,6 @@
 import { API_PREFIX, ScanStatus, SessionState, type WsEvent } from '@ops-console/shared';
 import type { NextFunction, Request, Response } from 'express';
-import { SpanKind, type TraceSpans } from './trace-spans';
+import { HEAP_DELTA, SpanKind, type TraceSpans } from './trace-spans';
 
 /** The tab's own polling, kept out of what it shows. */
 const DIAGNOSTICS_PATH = `/${API_PREFIX}/diagnostics`;
@@ -8,7 +8,7 @@ const DIAGNOSTICS_PATH = `/${API_PREFIX}/diagnostics`;
 /**
  * Records a span per `/api` request, named by method and route pattern, never by the address: ids and queries stay
  * out. A 5xx is a failure with the error code the error filter answered; a connection closed before the answer is
- * `aborted`.
+ * `aborted`. Each span carries how much the heap grew while it ran.
  */
 export function requestSpans(spans: TraceSpans) {
   return (request: Request, response: Response, next: NextFunction): void => {
@@ -18,6 +18,7 @@ export function requestSpans(spans: TraceSpans) {
       return;
     }
     const startMs = Date.now();
+    const heapBefore = process.memoryUsage().heapUsed;
     response.once('close', () => {
       const route = request.route as { path?: unknown } | undefined;
       const pattern = typeof route?.path === 'string' ? `${request.baseUrl}${route.path}` : `/${API_PREFIX}/*`;
@@ -33,6 +34,8 @@ export function requestSpans(spans: TraceSpans) {
           'http.request.method': request.method,
           'http.route': pattern,
           'http.response.status_code': status,
+          // Heap growth while the request ran: other work in the same window counts too, so read it across many.
+          [HEAP_DELTA]: process.memoryUsage().heapUsed - heapBefore,
         },
         failure: !finished ? 'aborted' : status >= 500 ? (typeof code === 'string' ? code : `HTTP ${status}`) : null,
       });

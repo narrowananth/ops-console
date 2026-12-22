@@ -28,6 +28,7 @@ import { REPO_SCOPED_TABS, type SettingEntry, settingEntry } from './registry';
 import { RemoteAccessPane } from './remote-access-pane';
 import { RepoAutoSettleSection, RepoBackgroundSection, RepoSessionDefaultsSection } from './repo-scope-sections';
 import { RestoreDefaults } from './restore-defaults';
+import { SecretsPane } from './secrets-pane';
 import { SessionsSettingsPane } from './sessions-settings-pane';
 import { revealSetting, settingAnchor } from './setting-row';
 import { RepoScopeNote, RepoScopePicker, useSettingsRepo } from './settings-scope';
@@ -273,6 +274,7 @@ function SettingsTabs() {
             {tab === 'trackers' && <IssueTrackersPane />}
             {tab === 'browser' && <BrowserPane />}
             {tab === 'devices' && <DevicesPane />}
+            {tab === 'secrets' && <SecretsPane />}
             {tab === 'storage' && <StoragePane />}
             {tab === 'archive' && <ArchivePane />}
           </div>

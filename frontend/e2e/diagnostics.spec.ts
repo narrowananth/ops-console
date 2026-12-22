@@ -39,8 +39,14 @@ test('Diagnostics shows the daemon log, its spans and processes, and saves an OT
   await otlp.getByRole('button', { name: 'Discard' }).click();
   await expect(traces).toHaveValue('http://127.0.0.1:1/v1/traces');
 
+  const metrics = otlp.getByLabel('Metrics');
+  await metrics.fill('http://127.0.0.1:1/v1/metrics');
+  await otlp.getByRole('button', { name: 'Save' }).click();
+  await expect(otlp.getByText('saved here')).toHaveCount(2);
+
   // The daemon is shared with the other specs: turn the export off again.
   await traces.fill('');
+  await metrics.fill('');
   await otlp.getByRole('button', { name: 'Save' }).click();
   await expect(otlp.getByText('saved here')).toHaveCount(0);
 });
@@ -83,4 +89,35 @@ test('Diagnostics reads the machine, retries a reading, opens the logs folder an
   await spans.getByRole('button', { name: 'Copy trace id' }).first().click();
   await expect(spans.getByRole('button', { name: 'Copied' })).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/^[0-9a-f]{32}$/);
+});
+
+test('Diagnostics sets what the daemon logs, shows heap growth and writes a heap snapshot', async ({ page }) => {
+  await page.route('**/api/diagnostics/heap-snapshots', (route) =>
+    route.fulfill({ status: 201, json: { data: { path: '/tmp/example/logs/daemon-1.heapsnapshot', bytes: 2048 } } }),
+  );
+  await page.goto(`${daemon.url}/settings?tab=diagnostics#token=${daemon.token}`);
+
+  const logging = page.getByRole('region', { name: 'Logging' });
+  const pushed = logging.getByRole('switch', { name: 'Log pushed events' });
+  await expect(pushed).toHaveAttribute('aria-checked', 'false');
+  await pushed.click();
+  await expect(pushed).toHaveAttribute('aria-checked', 'true');
+  await logging.getByRole('button', { name: 'Lowest level written' }).click();
+  await page.getByRole('option', { name: /^Warnings/ }).click();
+  await expect(logging.getByRole('button', { name: 'Lowest level written' })).toContainText('Warnings');
+  await page.reload();
+  await expect(pushed).toHaveAttribute('aria-checked', 'true');
+  // The daemon is shared with the other specs: put the log back.
+  await pushed.click();
+  await logging.getByRole('button', { name: 'Lowest level written' }).click();
+  await page.getByRole('option', { name: /^Info/ }).click();
+  await expect(logging.getByRole('button', { name: 'Lowest level written' })).toContainText('Info');
+  await expect(pushed).toHaveAttribute('aria-checked', 'false');
+
+  const spans = page.getByRole('region', { name: 'Trace spans' });
+  await expect(spans.getByRole('columnheader', { name: 'Heap growth' })).toBeVisible();
+
+  const resources = page.getByRole('region', { name: 'Resources' });
+  await resources.getByRole('button', { name: 'Heap snapshot' }).click();
+  await expect(resources.getByTestId('heap-snapshot')).toContainText('daemon-1.heapsnapshot');
 });

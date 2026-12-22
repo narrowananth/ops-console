@@ -303,6 +303,12 @@ in the transcript on the turn that wrote it and opens in the console, never laun
 folder of them, in another folder through `save_file`, which runs at once.
 _Avoid_: artifact, download
 
+**Attached file**:
+A file the operator attaches to a message, or the agent hands a Session it spawns, kept in the Session's own folder under
+the hash of its bytes, so the same file attached twice is kept once. An image is served by the type its bytes show, never
+its name; a file over 200 MB, or one that would leave the disk nearly full, is refused. A fork gets its own copy.
+_Avoid_: upload, asset
+
 **Viewer**:
 The popup over the page that opens an attached file, an Output file or a message's code block, rendered by type with a Source
 toggle, zoomable by trackpad pinch wherever it has something to enlarge, and never runs the file's script.
@@ -1049,6 +1055,21 @@ A key, token or connection-string password pasted into the composer. The daemon 
 Masked field's answer, and the message carries its Secret placeholder, drawn as a chip naming the kind. Its dialog
 offers Remove from message, Keep masked, and Paste as is while the page still holds the value.
 
+**Secret reference**:
+A stored value that names where a secret lives instead of holding it: 1Password's `op://<vault>/<item>/<field>`. It
+may stand for a whole Keychain item or for a string inside one, such as an MCP Server's env var or a Connection's
+password. The Keychain keeps the reference; the daemon reads the secret through its Secret provider at each use, keeps
+it in memory for five minutes and masks it from then on. The reference itself is not masked.
+_Avoid_: secret link, vault path
+
+**Secret provider**:
+A password manager the console reads Secret references through, picked by the reference's prefix. 1Password, through
+its `op` CLI, is the one there is. Settings › Secrets shows whether it is installed and signed in, and the account it
+reads from.
+
+**Secret check**:
+Reading one Secret reference afresh to see that it resolves. It says how long the secret is, never what it is.
+
 **PR Session**:
 The one Session of a pull request, in a detached worktree at its head commit, where Review PR, Check replies, Address
 comments and a thread's own buttons run, one Round after another, until the operator deletes it. The first press makes it and
@@ -1316,8 +1337,8 @@ _Avoid_: select, combo box
 
 **Diagnostics**:
 The Settings tab that shows the daemon's own health: its log, Trace spans, Recent failures, CPU and memory, Child
-processes and OTLP export, and Daemon errors: requests that failed, failed runs and failed Scans since the daemon
-started. Agent runs stay on the Activity page's Failed runs and Insights, which it links to.
+processes, Logging, OTLP export and Feedback, and Daemon errors: requests that failed, failed runs and failed Scans
+since the daemon started. Agent runs stay on the Activity page's Failed runs and Insights, which it links to.
 _Avoid_: maintenance, debug page
 
 **Trace span**:
@@ -1331,7 +1352,7 @@ or another helper. Diagnostics lists them by name, never by command line, and ca
 _Avoid_: subprocess, task
 
 **OTLP export**:
-Sending Trace spans and daemon log lines to an OpenTelemetry collector over HTTP, as JSON. A URL comes from the
+Sending Trace spans, daemon log lines and metrics to an OpenTelemetry collector over HTTP, as JSON. A URL comes from the
 environment or from Diagnostics; headers come only from the environment, so the settings hold no secret.
 _Avoid_: telemetry, OTel sink
 
@@ -1353,6 +1374,25 @@ The line "Managed by <organization>" beside a Managed setting or a limited contr
 **Access ceiling**:
 The highest Access mode the Managed policy allows. A Session set above it is refused; a new Session starts at it.
 _Avoid_: max mode
+
+**Feedback report**:
+A short report about Ops Console itself, kept on this machine: what it is about, what happened, what was expected and
+the workaround, with the version, the OS and, from a Session, which tools its last turns called, never their input or
+output. A Session's agent files one with `send_feedback` when the Feedback mode lets it; the operator writes one on
+Diagnostics or with `ops-console feedback`. Nothing sends it: each opens a GitHub issue filled in for the operator to
+file.
+_Avoid_: telemetry, crash report, bug report
+
+**Feedback mode**:
+When a Session's agent may file a Feedback report: `off`, `on_request` (only when the operator asks, the default) or
+`on` (whenever it hits a problem with the console's own tools or pages).
+
+**Triage Session**:
+An Anonymous Session whose agent looks into a problem with Ops Console itself. Its first message carries the triage
+playbook, this install's facts (version, OS, data and log folders, the daemon's latest warnings and errors, masked) and
+what went wrong, if the operator said. It drafts a GitHub issue; nothing is filed from it. The palette's Triage an issue,
+Diagnostics and `ops-console triage` start one. A Verification is the agent's look at an Alert, not at the console.
+_Avoid_: support chat, debug Session
 
 **Remote access**:
 The setting that lets machines other than the console's own reach it: `off` (the default, loopback only), `lan` (the

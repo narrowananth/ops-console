@@ -470,6 +470,8 @@ export const toolCallSchema = z.object({
   truncated: z.boolean().optional(),
   /** A command's exit code, where the agent reports one. */
   exit_code: z.number().int().nullable().optional(),
+  /** Images the result held (a screenshot, a read PNG), by the name `GET /sessions/:id/tool-images/:file` serves. */
+  images: z.array(z.string()).optional(),
 });
 
 export type ToolCall = z.infer<typeof toolCallSchema>;
@@ -1272,6 +1274,9 @@ export const answerQuestionsSchema = z.object({
 export type AnswerAttachments = NonNullable<z.infer<typeof answerQuestionsSchema>['attachments']>;
 
 export type QuestionAnswers = z.infer<typeof answerQuestionsSchema>['answers'];
+
+/** Most bytes one attached file may have: the daemon refuses a larger one, and the composer says so before uploading. */
+export const ATTACHMENT_MAX_BYTES = 200 * 1024 * 1024;
 
 /** A file the agent wrote in its Session's output folder for the operator. `modified_at` is an ISO time. */
 export const outputFileSchema = z.object({ name: z.string(), size: z.number().int(), modified_at: z.string() });

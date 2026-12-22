@@ -19,6 +19,8 @@ import {
   type Effort,
   type EndpointAuth,
   type FailureClass,
+  type FeedbackKind,
+  type FeedbackSource,
   type FixStage,
   type FixStatus,
   type GitHost,
@@ -1620,4 +1622,28 @@ export const approvalGrants = sqliteTable(
     createdAt: text('created_at').notNull().default(nowIso),
   },
   (table) => [index('approval_grants_match_idx').on(table.kind, table.match)],
+);
+
+/**
+ * A Feedback report, kept on this machine only: nothing sends it. The text is scrubbed before it is stored; `trace`
+ * is JSON, the tool names of the Session's last turns and how each ended, never what went in or came out.
+ */
+export const feedbackReports = sqliteTable(
+  'feedback_reports',
+  {
+    id: text().primaryKey().notNull(),
+    createdAt: text('created_at').notNull().default(nowIso),
+    source: text().$type<FeedbackSource>().notNull(),
+    /** No key: a report outlives its Session. */
+    sessionId: text('session_id'),
+    kind: text().$type<FeedbackKind>().notNull(),
+    subject: text().notNull(),
+    expected: text().notNull(),
+    actual: text().notNull(),
+    workaround: text().notNull(),
+    version: text().notNull(),
+    platform: text().notNull(),
+    trace: text().notNull().default('[]'),
+  },
+  (table) => [index('feedback_reports_created_idx').on(table.createdAt)],
 );

@@ -30,3 +30,8 @@ export class DaemonLogs {
     return { lines: lines.slice(-limit), last: this.seq, kept: kept.length };
   }
 }
+
+/** The daemon's logger, for the setting that sets its level. */
+export const DAEMON_LOGGER = Symbol('DAEMON_LOGGER');
+/** The setting that holds the log level and whether pushed WebSocket events are logged. */
+export const DAEMON_LOG_SETTING = 'daemon_log';

@@ -150,6 +150,28 @@ describe('daemon', () => {
     expect(health.status).toBe(200);
   });
 
+  it('takes over a lock whose pid a different process took after a crash', async () => {
+    const dataDir = await tempDir();
+    // This test process runs, but it started long after the time the lock names.
+    await writeFile(path.join(dataDir, 'daemon.lock'), `${process.pid}\n${Date.parse('2020-01-01T00:00:00Z')}\n`);
+
+    const daemon = await start({ dataDir });
+    const health = await request(daemon.url).get('/api/health').set('Authorization', `Bearer ${daemon.token}`);
+    expect(health.status).toBe(200);
+  });
+
+  it('refuses a damaged database with what to do about it, and lets go of the lock', async () => {
+    const dataDir = await tempDir();
+    await writeFile(path.join(dataDir, 'state.db'), 'not a database, just text that fills a page'.repeat(200));
+    const log: string[] = [];
+
+    await expect(startTestDaemon({ dataDir, log })).rejects.toThrow(/damaged \(SQLITE_NOTADB\)/);
+    const text = log.join('\n');
+    expect(text).toContain('move state.db');
+    expect(text).toContain('ops-console doctor');
+    await expect(stat(path.join(dataDir, 'daemon.lock'))).rejects.toThrow(/ENOENT/);
+  });
+
   it('allows a fresh start on the same folder after a clean stop', async () => {
     const dataDir = await tempDir();
     const first = await startTestDaemon({ dataDir });

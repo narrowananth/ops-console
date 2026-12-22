@@ -28,6 +28,7 @@ import { readGoogleClient } from './connectors/google-client';
 import { startDaemon } from './daemon';
 import { DevicesModule } from './devices/devices.module';
 import { DevtoolsModule } from './devtools/devtools.module';
+import { FeedbackModule } from './feedback/feedback.module';
 import { HealthWatchModule } from './health-watch/health-watch.module';
 import { IssuesModule } from './issues/issues.module';
 import { KeybindingsModule } from './keybindings/keybindings.module';
@@ -198,6 +199,7 @@ const daemon = await startDaemon({
   startup: { delayMs: 3000, gapMs: 1000 },
   writeLog: (line) => process.stdout.write(`${line}\n`),
   lan: lanFromEnv(process.env.OPS_CONSOLE_LAN),
+  logFile: process.env.OPS_CONSOLE_LOG_FILE || null,
   ignoredServiceEnv,
   modules: [
     AgentModule.forRoot({
@@ -214,6 +216,7 @@ const daemon = await startDaemon({
     PrivacyModule.forRoot(),
     WelcomeModule.forRoot(),
     DevicesModule.forRoot(),
+    FeedbackModule.forRoot(),
     KeybindingsModule.forRoot(),
     ThemesModule.forRoot(),
     SetupToolsModule.forRoot(),

@@ -177,25 +177,38 @@ export function programCommand(
 
 const execFileAsync = promisify(execFile);
 
+/** How long a tree asked to stop by a timeout or an abort has before SIGKILL. */
+export const KILL_GRACE_MS = 2_000;
+
 /**
- * On Windows a timeout or an abort ends the whole tree with `taskkill`: Node's own kill ends only the program it
- * started, such as cmd.exe, and npm or the server under it would run on. Elsewhere Node's own kill is kept.
+ * A timeout or an abort ends the whole tree the program started: Node's own kill ends only the program, such as
+ * cmd.exe or `sh -c`, and npm or a server under it would run on. Windows ends the tree with `taskkill`. macOS and
+ * Linux start the program in a process group of its own and signal the group: SIGTERM, then SIGKILL after
+ * `KILL_GRACE_MS` for whatever is still there.
  */
-function treeKillOnWindows<T extends SpawnOptions | ExecFileOptions>(
+function treeKill<T extends SpawnOptions | ExecFileOptions>(
   options: T,
-): { options: T; watch: (child: ChildProcess) => { why: () => 'timeout' | 'abort' | null } } {
-  if (process.platform !== 'win32' || (options.timeout === undefined && options.signal === undefined)) {
-    return { options, watch: () => ({ why: () => null }) };
+): { options: T; group: boolean; watch: (child: ChildProcess) => { why: () => 'timeout' | 'abort' | null } } {
+  if (options.timeout === undefined && options.signal === undefined) {
+    return { options, group: false, watch: () => ({ why: () => null }) };
   }
   const { timeout, signal, ...rest } = options;
+  const windows = process.platform === 'win32';
   return {
-    options: rest as T,
+    options: (windows ? rest : { ...rest, detached: true }) as T,
+    group: !windows,
     watch: (child) => {
       let why: 'timeout' | 'abort' | null = null;
       const end = (reason: 'timeout' | 'abort') => {
         if (why !== null || child.pid === undefined || child.exitCode !== null) return;
         why = reason;
-        killTree(child.pid, 'SIGKILL');
+        const pid = child.pid;
+        if (windows) {
+          killTree(pid, 'SIGKILL');
+          return;
+        }
+        killTree(pid, 'SIGTERM');
+        setTimeout(() => killTree(pid, 'SIGKILL'), KILL_GRACE_MS).unref();
       };
       const timer = timeout ? setTimeout(() => end('timeout'), timeout) : undefined;
       const abort = () => end('abort');
@@ -210,6 +223,57 @@ function treeKillOnWindows<T extends SpawnOptions | ExecFileOptions>(
   };
 }
 
+const DEFAULT_MAX_BUFFER = 1024 * 1024;
+
+/**
+ * `execFile` as a promise for a program in a process group of its own, which `execFile` can't start: it drops
+ * `detached`. Resolves and rejects as `execFile` does, with `code`, `signal`, `stdout` and `stderr` on the error.
+ */
+function execInGroup(
+  file: string,
+  args: readonly string[],
+  options: ExecFileOptions & { detached?: boolean },
+): PromiseWithChild<{ stdout: string; stderr: string }> {
+  const { maxBuffer = DEFAULT_MAX_BUFFER, encoding: _encoding, ...rest } = options;
+  const child = spawn(file, args, { ...rest, stdio: 'pipe' });
+  const out: Buffer[] = [];
+  const err: Buffer[] = [];
+  let size = 0;
+  let overflow = false;
+  const take = (into: Buffer[]) => (chunk: Buffer) => {
+    if (overflow) return;
+    size += chunk.length;
+    if (size > maxBuffer) {
+      overflow = true;
+      if (child.pid !== undefined) killTree(child.pid, 'SIGKILL');
+      return;
+    }
+    into.push(chunk);
+  };
+  child.stdout?.on('data', take(out));
+  child.stderr?.on('data', take(err));
+  const promise = new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
+    child.once('error', (error) => reject(Object.assign(error, { stdout: '', stderr: '' })));
+    child.once('close', (code, signal) => {
+      const stdout = Buffer.concat(out).toString('utf8');
+      const stderr = Buffer.concat(err).toString('utf8');
+      if (code === 0 && !overflow) return resolve({ stdout, stderr });
+      const cmd = [file, ...args].join(' ');
+      reject(
+        Object.assign(new Error(overflow ? 'stdout maxBuffer length exceeded' : `Command failed: ${cmd}\n${stderr}`), {
+          code: overflow ? 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' : code,
+          killed: signal !== null,
+          signal,
+          cmd,
+          stdout,
+          stderr,
+        }),
+      );
+    });
+  });
+  return Object.assign(promise, { child });
+}
+
 /** `execFile` as a promise, through `programCommand`: a Windows batch file such as `npx.cmd` runs too. */
 export function execProgram(
   file: string,
@@ -217,8 +281,9 @@ export function execProgram(
   options: ExecFileOptions = {},
 ): PromiseWithChild<{ stdout: string; stderr: string }> {
   const command = programCommand(file, args, process.platform, options.env ?? process.env);
-  const guard = treeKillOnWindows(options);
-  const pending = execFileAsync(command.file, command.args, {
+  const guard = treeKill(options);
+  const run = guard.group ? execInGroup : execFileAsync;
+  const pending = run(command.file, command.args, {
     ...guard.options,
     encoding: 'utf8',
     ...(command.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
@@ -239,7 +304,7 @@ export function execProgram(
 export const spawnProgram = ((file: string, args?: readonly string[] | SpawnOptions, options?: SpawnOptions) => {
   const [argv, opts] = Array.isArray(args) ? [args, options ?? {}] : [[], (args as SpawnOptions | undefined) ?? {}];
   const command = programCommand(file, argv, process.platform, opts.env ?? process.env);
-  const guard = treeKillOnWindows(opts);
+  const guard = treeKill(opts);
   const child = spawn(command.file, command.args, {
     ...guard.options,
     ...(command.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),

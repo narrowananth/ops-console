@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { mkdir, open, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Inject, Injectable } from '@nestjs/common';
@@ -23,6 +24,7 @@ import { extraRepoIds, type SessionRow, SessionsService } from '../agent/session
 import { TurnCheckpoints } from '../agent/turn-checkpoints';
 import { DATA_DIR } from '../common/data-dir';
 import { ApiError } from '../common/errors';
+import { IMAGE_LIMIT, imageTypeOf } from '../common/image-type';
 import type { ServedFile } from '../common/serve-file';
 import { refuseServerInternal } from '../common/server-internal';
 import { repos } from '../db/schema';
@@ -224,6 +226,36 @@ export class SessionDiffs {
       }
       parent = path.dirname(parent);
     }
+  }
+
+  /**
+   * An image in the Session's folder that a reply shows inline (`![](shots/home.png)`). Its type comes from its first
+   * bytes; anything that is not PNG, JPEG, GIF or WebP, or is over `IMAGE_LIMIT`, is refused. A link out of the folder
+   * is refused as for `file`.
+   */
+  async media(sessionId: string, file: string, repoId: string | undefined): Promise<ServedFile> {
+    const where = await this.target(this.sessions.get(sessionId), repoId, false);
+    if (where === null) throw new ApiError(409, ErrorCode.InvalidState, 'The Session has no folder yet');
+    const wanted = insideFolder(where.dir, file);
+    const [root, real] = await Promise.all([realpath(where.dir), realpath(wanted).catch(() => null)]);
+    if (real === null) throw new ApiError(404, ErrorCode.NotFound, 'No such image in the folder');
+    const relative = path.relative(root, real);
+    if (relative.startsWith('..') || path.isAbsolute(relative)) {
+      throw new ApiError(400, ErrorCode.ValidationFailed, 'path: a file inside the folder');
+    }
+    const info = await stat(real);
+    if (!info.isFile()) throw new ApiError(404, ErrorCode.NotFound, 'No such image in the folder');
+    if (info.size > IMAGE_LIMIT) throw new ApiError(400, ErrorCode.ValidationFailed, 'path: the image is too large');
+    const head = Buffer.alloc(12);
+    const handle = await open(real, 'r');
+    try {
+      await handle.read(head, 0, head.length, 0);
+    } finally {
+      await handle.close();
+    }
+    const type = imageTypeOf(head);
+    if (type === null) throw new ApiError(400, ErrorCode.ValidationFailed, 'path: not a PNG, JPEG, GIF or WebP image');
+    return { type, size: info.size, modifiedMs: info.mtimeMs, read: (range) => createReadStream(real, range) };
   }
 
   /** The file's bytes in the working tree; null when it is not there. A link that leads out of the folder is refused. */

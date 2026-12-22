@@ -9,6 +9,7 @@ import {
   type OtlpSignalState,
   OtlpSource,
 } from '@ops-console/shared';
+import type { MetricPoint } from './daemon-metrics';
 import { type OtlpEndpoint, type OtlpEnvironment, redactUrl, resolveEndpoint } from './otlp-config';
 import { type Span, SpanKind } from './trace-spans';
 
@@ -66,6 +67,31 @@ export function otlpLogRecord(line: LogLine) {
   };
 }
 
+/** Metrics as OTLP/JSON metrics, one per name, each point a series of it. Sums are cumulative from `startMs`. */
+export function otlpMetrics(points: MetricPoint[], startMs: number, atMs: number) {
+  const byName = new Map<string, MetricPoint[]>();
+  for (const point of points) byName.set(point.name, [...(byName.get(point.name) ?? []), point]);
+  return [...byName.values()].map((series) => {
+    const first = series[0] as MetricPoint;
+    const dataPoints = series.map((point) => ({
+      ...(first.type === 'sum' ? { startTimeUnixNano: nanos(startMs) } : {}),
+      timeUnixNano: nanos(atMs),
+      asDouble: point.value,
+      attributes: Object.entries(point.attributes).map(([key, value]) => attribute(key, value)),
+    }));
+    return {
+      name: first.name,
+      unit: first.unit,
+      description: first.description,
+      ...(first.type === 'sum'
+        ? { sum: { dataPoints, aggregationTemporality: AGGREGATION_CUMULATIVE, isMonotonic: true } }
+        : { gauge: { dataPoints } }),
+    };
+  });
+}
+
+const AGGREGATION_CUMULATIVE = 2;
+
 type Queue = {
   items: unknown[];
   sent: number;
@@ -85,7 +111,10 @@ export class OtlpExporter {
   private readonly queues: Record<OtlpSignal, Queue> = {
     [OtlpSignal.Traces]: emptyQueue(),
     [OtlpSignal.Logs]: emptyQueue(),
+    [OtlpSignal.Metrics]: emptyQueue(),
   };
+  private metrics: { collect(): MetricPoint[] } | null = null;
+  private readonly startedMs = Date.now();
   private timer: NodeJS.Timeout | undefined;
   private sending = false;
 
@@ -107,10 +136,23 @@ export class OtlpExporter {
     clearInterval(this.timer);
   }
 
+  /** Where each metrics export reads its points from. */
+  useMetrics(source: { collect(): MetricPoint[] }): void {
+    this.metrics = source;
+  }
+
   endpoint(signal: OtlpSignal): OtlpEndpoint | null {
     if (this.policyDenied !== null) return null;
-    const saved = this.saved();
-    return resolveEndpoint(this.env, signal, signal === OtlpSignal.Traces ? saved.traces_url : saved.logs_url);
+    return resolveEndpoint(this.env, signal, savedUrl(this.saved(), signal));
+  }
+
+  /** Items each signal failed to send since the start. */
+  failures(): Record<OtlpSignal, number> {
+    return {
+      [OtlpSignal.Traces]: this.queues[OtlpSignal.Traces].failed,
+      [OtlpSignal.Logs]: this.queues[OtlpSignal.Logs].failed,
+      [OtlpSignal.Metrics]: this.queues[OtlpSignal.Metrics].failed,
+    };
   }
 
   addSpan(span: Span): void {
@@ -137,15 +179,17 @@ export class OtlpExporter {
     if (this.sending) return;
     this.sending = true;
     try {
-      for (const signal of [OtlpSignal.Traces, OtlpSignal.Logs]) {
+      for (const signal of [OtlpSignal.Traces, OtlpSignal.Logs, OtlpSignal.Metrics]) {
         const queue = this.queues[signal];
         const endpoint = this.endpoint(signal);
         if (endpoint === null) {
           queue.items = [];
           continue;
         }
+        if (signal === OtlpSignal.Metrics && this.metrics)
+          queue.items = otlpMetrics(this.metrics.collect(), this.startedMs, Date.now());
         if (queue.items.length === 0) continue;
-        const batch = queue.items.splice(0, BATCH_SIZE);
+        const batch = queue.items.splice(0, signal === OtlpSignal.Metrics ? queue.items.length : BATCH_SIZE);
         const failure = await this.post(endpoint, this.body(signal, batch), SEND_TIMEOUT_MS).then(
           (status) => (status >= 200 && status < 300 ? null : `HTTP ${status}`),
           (error: unknown) => (error instanceof Error && error.name === 'TimeoutError' ? 'timed out' : 'unreachable'),
@@ -168,9 +212,9 @@ export class OtlpExporter {
       attributes: [attribute('service.name', 'ops-console'), attribute('service.version', this.version)],
     };
     const scope = { name: 'ops-console', version: this.version };
-    return signal === OtlpSignal.Traces
-      ? { resourceSpans: [{ resource, scopeSpans: [{ scope, spans: items }] }] }
-      : { resourceLogs: [{ resource, scopeLogs: [{ scope, logRecords: items }] }] };
+    if (signal === OtlpSignal.Traces) return { resourceSpans: [{ resource, scopeSpans: [{ scope, spans: items }] }] };
+    if (signal === OtlpSignal.Logs) return { resourceLogs: [{ resource, scopeLogs: [{ scope, logRecords: items }] }] };
+    return { resourceMetrics: [{ resource, scopeMetrics: [{ scope, metrics: items }] }] };
   }
 
   private async post(
@@ -200,7 +244,11 @@ export class OtlpExporter {
     if (target === null) return { result: 'unreachable', timed_out: false };
     const started = performance.now();
     try {
-      const empty = signal === OtlpSignal.Traces ? { resourceSpans: [] } : { resourceLogs: [] };
+      const empty = {
+        [OtlpSignal.Traces]: { resourceSpans: [] },
+        [OtlpSignal.Logs]: { resourceLogs: [] },
+        [OtlpSignal.Metrics]: { resourceMetrics: [] },
+      }[signal];
       const status = await this.post(target, empty, CHECK_TIMEOUT_MS);
       if (status < 200 || status >= 300) return { result: 'rejected', status };
       return { result: 'accepted', latency_ms: Math.round(performance.now() - started) };
@@ -236,6 +284,13 @@ export class OtlpExporter {
       traces: one(OtlpSignal.Traces, saved.traces_url),
       logs: one(OtlpSignal.Logs, saved.logs_url),
       policy_denied: this.policyDenied,
+      metrics: one(OtlpSignal.Metrics, saved.metrics_url),
     };
   }
+}
+
+function savedUrl(saved: OtlpExportSetting, signal: OtlpSignal): string | null {
+  if (signal === OtlpSignal.Traces) return saved.traces_url;
+  if (signal === OtlpSignal.Logs) return saved.logs_url;
+  return saved.metrics_url;
 }

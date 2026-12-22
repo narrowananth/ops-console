@@ -79,6 +79,18 @@ export function safeImageSrc(src: string): string | null {
   return href?.startsWith('http') ? href : null;
 }
 
+const IMAGE_FILE = /\.(?:png|jpe?g|gif|webp|avif|bmp|svg)$/i;
+
+/**
+ * An image's path in the Session's folder (`shots/home.png`, `./out/a.jpg`) when the address has no scheme and names an
+ * image file; null otherwise. The daemon checks that the path stays inside the folder.
+ */
+export function localImagePath(src: string): string | null {
+  const path = src.trim();
+  if (path === '' || path.startsWith('//') || /^[A-Za-z][\w+.-]*:/.test(path)) return null;
+  return IMAGE_FILE.test(path.split(/[?#]/)[0] ?? '') ? path : null;
+}
+
 const IMAGE = /!\[([^\]]*)\]\(\s*((?:[^\s()]|\([^\s()]*\))+)(?:\s+"[^"]*")?\s*\)/y;
 const LINK = /\[((?:[^[\]]|\[[^\]]*\])+)\]\(\s*((?:[^\s()]|\([^\s()]*\))+)(?:\s+"[^"]*")?\s*\)/y;
 // A span's opener is checked in `inlineAt` (what must follow it), so a failed search means no closer exists.

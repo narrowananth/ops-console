@@ -1,5 +1,5 @@
 import type { LoggerService } from '@nestjs/common';
-import { LOG_LEVEL_TEXT, LogLevel } from '@ops-console/shared';
+import { LOG_LEVEL_RANK, LOG_LEVEL_TEXT, LogLevel } from '@ops-console/shared';
 import { maskSecrets } from '../secrets/secret-values';
 
 export type WriteLog = (line: string) => void;
@@ -18,6 +18,9 @@ const QUIET_CONTEXTS = new Set([
 
 /** One line per entry: `<ISO time> <level> [<context>] <message>`. launchd sends stdout to the daemon log. */
 export class DaemonLogger implements LoggerService {
+  /** Lines below this level are left out; the operator sets it on Settings › Diagnostics. */
+  private level = LogLevel.Info;
+
   constructor(
     private readonly writeLog: WriteLog,
     private readonly keep: KeepLog = () => {},
@@ -35,7 +38,12 @@ export class DaemonLogger implements LoggerService {
     this.write(LogLevel.Error, message, rest);
   }
 
+  setLevel(level: LogLevel): void {
+    this.level = level;
+  }
+
   private write(level: LogLevel, message: unknown, rest: unknown[]): void {
+    if (LOG_LEVEL_RANK[level] < LOG_LEVEL_RANK[this.level]) return;
     const context = typeof rest.at(-1) === 'string' ? (rest.at(-1) as string) : 'daemon';
     if (level === LogLevel.Info && QUIET_CONTEXTS.has(context)) return;
     const stack = rest.find((part) => typeof part === 'string' && part.includes('\n    at '));
