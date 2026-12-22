@@ -99,12 +99,17 @@ export class OutputFiles implements FileSaver {
    * folder's reads do, the write never follows a symlink.
    */
   async writePlan(sessionId: string, markdown: string): Promise<OutputFile> {
-    const name = planFileName(markdown);
+    return this.write(sessionId, planFileName(markdown), `${markdown.trimEnd()}\n`);
+  }
+
+  /** Writes a file the console made for the operator, such as a Browser recording, over a file of that name. */
+  async write(sessionId: string, name: string, bytes: string | Uint8Array): Promise<OutputFile> {
+    if (!bare(name)) throw new ApiError(422, ErrorCode.ValidationFailed, 'An output file has a bare name');
     const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW;
     const handle = await open(path.join(this.ensure(sessionId), name), flags).catch(() => null);
     if (!handle) throw new ApiError(409, ErrorCode.InvalidState, `Cannot write ${name} in the output folder`);
     try {
-      await handle.writeFile(`${markdown.trimEnd()}\n`);
+      await handle.writeFile(bytes);
       const info = await handle.stat();
       return { name, size: info.size, modified_at: info.mtime.toISOString() };
     } finally {

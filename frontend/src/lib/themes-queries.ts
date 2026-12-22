@@ -61,7 +61,7 @@ export function useClearEnvironmentTheme() {
 
 export function useSetThemeBackground() {
   return useThemesMutation(({ id, image }: { id: string; image: Blob }) =>
-    apiUpload(`/themes/${encodeURIComponent(id)}/background`, image, stateBody, 'PUT'),
+    apiUpload(`/themes/${encodeURIComponent(id)}/background`, image, stateBody, { method: 'PUT' }),
   );
 }
 

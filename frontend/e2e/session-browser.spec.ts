@@ -96,8 +96,8 @@ test('a Session shows the page the operator opens, takes input on it, and lists 
   const panel = page.getByRole('complementary', { name: 'Browser' });
   await expect(panel.getByText('No server is running for this Session')).toBeVisible();
 
-  await panel.getByRole('textbox', { name: 'Address' }).fill(origin);
-  await panel.getByRole('textbox', { name: 'Address' }).press('Enter');
+  await panel.getByRole('combobox', { name: 'Address' }).fill(origin);
+  await panel.getByRole('combobox', { name: 'Address' }).press('Enter');
   // The first page waits on a cold Chrome start, slow on a CI runner.
   await expect(panel.getByRole('tab', { name: /Dev shop/ })).toBeVisible({ timeout: 30_000 });
 
@@ -132,8 +132,8 @@ test('a dropped page stream says so while the last frame stays, and the notice g
   await openSession(page, await newSession(request));
   await browserButton(page).click();
   const panel = page.getByRole('complementary', { name: 'Browser' });
-  await panel.getByRole('textbox', { name: 'Address' }).fill(origin);
-  await panel.getByRole('textbox', { name: 'Address' }).press('Enter');
+  await panel.getByRole('combobox', { name: 'Address' }).fill(origin);
+  await panel.getByRole('combobox', { name: 'Address' }).press('Enter');
   await expect(panel.getByRole('tab', { name: /Dev shop/ })).toBeVisible({ timeout: 30_000 });
   const lost = panel.getByRole('status').filter({ hasText: 'Reconnecting' });
   await expect(lost).toHaveCount(0);
@@ -164,8 +164,8 @@ test.describe('on a Retina screen', () => {
     await openSession(page, await newSession(request));
     await browserButton(page).click();
     const panel = page.getByRole('complementary', { name: 'Browser' });
-    await panel.getByRole('textbox', { name: 'Address' }).fill(`${origin}/corners`);
-    await panel.getByRole('textbox', { name: 'Address' }).press('Enter');
+    await panel.getByRole('combobox', { name: 'Address' }).fill(`${origin}/corners`);
+    await panel.getByRole('combobox', { name: 'Address' }).press('Enter');
     await expect(panel.getByRole('tab', { name: /Corners/ })).toBeVisible({ timeout: 30_000 });
 
     const canvas = panel.locator('canvas');
@@ -218,8 +218,8 @@ test('a port with no server says so (8)', async ({ page, request }) => {
       probe.close(() => resolve(port));
     });
   })) as number;
-  await panel.getByRole('textbox', { name: 'Address' }).fill(String(unused));
-  await panel.getByRole('textbox', { name: 'Address' }).press('Enter');
+  await panel.getByRole('combobox', { name: 'Address' }).fill(String(unused));
+  await panel.getByRole('combobox', { name: 'Address' }).press('Enter');
   await expect(panel.getByText(`Nothing is listening on :${unused}`)).toBeVisible();
 });
 
@@ -339,8 +339,8 @@ test('a file the page asks for is chosen in the panel and handed to the page by 
   await openSession(page, await newSession(request));
   await browserButton(page).click();
   const panel = page.getByRole('complementary', { name: 'Browser' });
-  await panel.getByRole('textbox', { name: 'Address' }).fill(`${origin}/upload`);
-  await panel.getByRole('textbox', { name: 'Address' }).press('Enter');
+  await panel.getByRole('combobox', { name: 'Address' }).fill(`${origin}/upload`);
+  await panel.getByRole('combobox', { name: 'Address' }).press('Enter');
   await expect(panel.getByRole('tab', { name: /Upload/ })).toBeVisible();
   const box = await panel.locator('canvas').boundingBox();
   if (!box) throw new Error('the page is not drawn');

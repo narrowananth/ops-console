@@ -164,6 +164,7 @@ export function useLiveEvents(): void {
       }
       if (event.event === 'browser.tabs_changed') refetch(queryKeys.browser(event.data.session_id));
       if (event.event === 'browser.servers_changed') refetch(queryKeys.localServers(event.data.session_id));
+      if (event.event === 'browser.file_saved') refetch(queryKeys.outputs(event.data.session_id));
       if (event.event === 'process.changed' || event.event === 'process.removed') {
         refetch(queryKeys.processes(event.data.session_id));
       }

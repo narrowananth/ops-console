@@ -13,6 +13,7 @@ export type SettingsTab =
   | 'worktrees'
   | 'git-hosts'
   | 'trackers'
+  | 'browser'
   | 'remote'
   | 'mcp'
   | 'storage'
@@ -180,6 +181,18 @@ export const TABS: { id: SettingsTab; group: SettingsGroup; label: string; sub: 
       <>
         <circle cx="12" cy="12" r="9" />
         <circle cx="12" cy="12" r="1.5" />
+      </>,
+    ),
+  },
+  {
+    id: 'browser',
+    group: CODE,
+    label: 'Browser',
+    sub: 'agent access, links, search, new tabs, cookie profiles',
+    icon: icon(
+      <>
+        <rect x="3" y="4" width="18" height="16" rx="2" />
+        <path d="M3 9h18M7 6.5h.01M10 6.5h.01" />
       </>,
     ),
   },

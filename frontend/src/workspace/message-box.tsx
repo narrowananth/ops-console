@@ -13,7 +13,7 @@ import {
 import { type CSSProperties, type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { consoleRect, consoleWindow } from '../app/ui-store';
-import { useIncomingPicks } from '../browser/element-picks';
+import { useIncomingFiles, useIncomingPicks } from '../browser/element-picks';
 import { AttachmentViewer, attachmentAddress, type Viewed } from '../components/ui/attachment-viewer';
 import { Dropdown } from '../components/ui/dropdown';
 import { apiBlob } from '../lib/api';
@@ -302,6 +302,8 @@ export function MessageBox({
   };
   // An element picked in the Browser panel or a tab's window lands here with its crop attached.
   useIncomingPicks(id, elements.add, takesPicks);
+  // So does a screenshot marked up there.
+  useIncomingFiles(id, addFiles, takesPicks);
   // Side chats ask beside a Session that works in a folder of its own (docs/specs/side-chats.md).
   const sideChats =
     (session.kind === SessionKind.Repo || session.kind === SessionKind.Anonymous) && session.pr_action === null;

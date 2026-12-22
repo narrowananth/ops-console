@@ -1,5 +1,6 @@
 import { type Tab, TabOpener } from '@ops-console/shared';
 import { useState } from 'react';
+import { useFavicons } from './history';
 import { isBlank } from './tabs';
 
 /** One tab's face: its favicon, or a grey square while there is none. */
@@ -36,6 +37,8 @@ export function TabStrip({
   onClose: (id: string) => void;
   onNew: () => void;
 }) {
+  // A page that has not shown its favicon yet shows the one its site showed last.
+  const favicon = useFavicons();
   return (
     <div role="tablist" aria-label="Browser tabs" className="flex items-end gap-1 overflow-x-auto bg-surface px-2 pt-2">
       {tabs.length === 0 && (
@@ -61,7 +64,7 @@ export function TabStrip({
               onClick={() => onPick(tab.id)}
               className="flex min-w-0 cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-left text-inherit"
             >
-              <Favicon src={tab.favicon} />
+              <Favicon key={tab.favicon ?? tab.url} src={tab.favicon ?? (isBlank(tab) ? null : favicon(tab.url))} />
               <span className="min-w-0 truncate">{tab.title || (isBlank(tab) ? 'New tab' : tab.url)}</span>
               {tab.opened_by === TabOpener.Agent && (
                 <span

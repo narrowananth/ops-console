@@ -239,7 +239,7 @@ export function FindBar({
   );
 }
 
-function FindButton({
+export function FindButton({
   label,
   disabled = false,
   onClick,

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { chromeCandidates } from '@ops-console/shared';
 import { findOnPath, openExternal } from '../common/platform';
 import { commandLines } from '../processes/process-tree';
+import type { CookieImportOptions } from './cookie-import';
 
 export const BROWSER_OPTIONS = Symbol('BROWSER_OPTIONS');
 
@@ -16,6 +17,8 @@ export type BrowserOptions = {
   idleMs?: number;
   /** The command lines of the processes running on this machine; default `ps`, or CIM on Windows. */
   processes?: () => Promise<string[]>;
+  /** Where cookie import looks for the operator's browsers, and how it reads their keys; tests point it at fixtures. */
+  cookieImport?: CookieImportOptions;
 };
 
 /**

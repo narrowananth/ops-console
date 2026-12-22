@@ -5,6 +5,7 @@ export * from './api';
 export * from './appearance';
 export * from './background-activity';
 export * from './browser';
+export * from './browser-settings';
 export * from './cli-args';
 export * from './connections';
 export * from './connectors';

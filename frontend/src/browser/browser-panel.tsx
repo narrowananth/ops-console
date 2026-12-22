@@ -1,12 +1,11 @@
-import { ChromeState, Scope, type Tab, TabAction, type Viewport } from '@ops-console/shared';
+import { ChromeState, type PatchTabBody, Scope, SESSION_PROFILE, type Tab, TabAction } from '@ops-console/shared';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Button } from '../components/ui/button';
-import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { Empty } from '../components/ui/empty';
 import { PREVIEW_ATTR, useCommand } from '../keybindings/commands';
+import { useRecordTab } from '../lib/browser-queries';
 import {
   useBrowserState,
-  useClearBrowserData,
   useCloseTab,
   useCreateTab,
   useLocalServers,
@@ -18,10 +17,18 @@ import {
 } from '../lib/queries';
 import { useScopes } from '../lib/remote-queries';
 import { deliverPick, usePickEnds } from './element-picks';
+import { useRecordVisits } from './history';
 import { InspectorLayout, useDockedTabs } from './inspector-dock';
 import { openInspector } from './inspector-window';
 import { LocalServers } from './local-servers';
+import { openPictureInPicture, type PictureInPicture } from './mini-player';
+import { PageFindBar } from './page-find-bar';
 import { PageStage } from './page-stage';
+import { openThroughTunnel, tunnelPort } from './preview-tunnel';
+import { ProfileMenu } from './profile-menu';
+import { RecentPages } from './recent-pages';
+import { useScreenshotMarkup } from './screenshot-annotator';
+import { useTabShortcuts } from './tab-shortcuts';
 import { TabStrip } from './tab-strip';
 import { blankTabFor, isBlank, tabOnSite } from './tabs';
 import { Toolbar } from './toolbar';
@@ -47,6 +54,7 @@ export function BrowserPanel({
   onHandled,
   onClose,
   onTabClosed,
+  onPictureInPicture,
 }: {
   sessionId: string;
   request: OpenRequest | null;
@@ -57,6 +65,8 @@ export function BrowserPanel({
   onClose: () => void;
   /** A tab the operator closed, with its address, so `view.reopenClosed` can open it again. */
   onTabClosed?: (url: string) => void;
+  /** A tab the operator floated in a picture-in-picture window; the Session's mini player draws it there. */
+  onPictureInPicture?: (pip: PictureInPicture) => void;
 }) {
   const state = useBrowserState(sessionId, true);
   // Without `browser` a Paired device watches the page and sends it nothing.
@@ -68,18 +78,34 @@ export function BrowserPanel({
   const patch = usePatchTab(sessionId);
   const close = useCloseTab(sessionId);
   const external = useOpenExternal();
-  const clear = useClearBrowserData(sessionId);
   const storeTab = useStoreTab(sessionId);
   const [picked, setPicked] = useState<string | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
-  const [clearing, setClearing] = useState(false);
+  // Find in the page, and a count that moves the focus back to its field on each `mod+f`.
+  const [finding, setFinding] = useState(false);
+  const [findRequest, setFindRequest] = useState(0);
   // The tab in pick mode: leaving it for another tab ends the mode.
   const [pickTab, setPickTab] = useState<string | null>(null);
   const windows = usePopOuts('ops-console-tab-');
+  const record = useRecordTab();
+  // Where the last recording went, until the next one starts.
+  const [recorded, setRecorded] = useState<string | null>(null);
+  const screenshot = useScreenshotMarkup(sessionId, setRefused);
 
   const tabs = state.data?.tabs ?? [];
   const active = tabs.find((tab) => tab.id === picked) ?? tabs[0];
   const missing = state.data?.chrome === ChromeState.Missing;
+  useRecordVisits(tabs, state.data?.profile);
+
+  // A tab the agent starts on comes forward, so the operator watches what it does; pick mode keeps the operator's tab.
+  const agentTabs = useRef(new Set<string>());
+  // biome-ignore lint/correctness/useExhaustiveDependencies: follows the tabs' agent marks only
+  useEffect(() => {
+    const now = new Set(tabs.filter((tab) => tab.agent_active).map((tab) => tab.id));
+    const started = [...now].find((id) => !agentTabs.current.has(id));
+    agentTabs.current = now;
+    if (started && started !== active?.id && pickTab === null) setPicked(started);
+  }, [tabs]);
 
   /**
    * An address goes in the blank tab, else a new one. A page opened for the operator (a link, a Local servers row,
@@ -123,17 +149,6 @@ export function BrowserPanel({
     close.mutate(tab.id);
   };
   const aside = useRef<HTMLElement>(null);
-  // The page's own keys while the panel has the focus (t3code preview.refresh and preview.focusUrl).
-  useCommand('browser.refresh', () => {
-    if (!active) return false;
-    act({ action: TabAction.Reload });
-  });
-  useCommand('browser.focusUrl', () => {
-    const field = aside.current?.querySelector<HTMLInputElement>('input[aria-label="Address"]');
-    if (!field || field.disabled) return false;
-    field.focus();
-    field.select();
-  });
   useCommand('rightPanel.new', missing ? null : addTab);
   // The active tab closes; with none, the key goes on and closes the panel.
   useCommand('rightPanel.close', () => {
@@ -141,11 +156,17 @@ export function BrowserPanel({
     closeTab(active);
   });
 
-  const act = (body: { action?: TabAction; viewport?: Viewport }) => {
+  const act = (body: PatchTabBody) => {
     if (!active) return;
     setRefused(null);
     patch.mutate({ tabId: active.id, body }, { onError: (error) => setRefused(error.message) });
   };
+  // The page's own keys while the panel has the focus.
+  const openFind = () => {
+    setFinding(true);
+    setFindRequest((now) => now + 1);
+  };
+  useTabShortcuts({ root: aside, tab: active, change: act, onFind: openFind });
 
   /** A tab in a window shows there; the same button brings that window forward. */
   const openWindow = () => {
@@ -202,12 +223,28 @@ export function BrowserPanel({
           active.error !== null ? (
             <PageError tab={active} onReload={() => act({ action: TabAction.Reload })} />
           ) : isBlank(active) ? (
-            <LocalServers
-              servers={servers.data}
-              processes={processes.data ?? []}
-              error={servers.error?.message ?? null}
-              onOpen={(address) => open(address, true)}
-              onStop={(port) => stopServer.mutate(port)}
+            <>
+              <LocalServers
+                servers={servers.data}
+                processes={processes.data ?? []}
+                error={servers.error?.message ?? null}
+                onOpen={(address) => open(address, true)}
+                onStop={(port) => stopServer.mutate(port)}
+              />
+              <RecentPages onOpen={(address) => open(address)} />
+            </>
+          ) : undefined
+        }
+        findBar={
+          finding && !isBlank(active) ? (
+            <PageFindBar
+              key={active.id}
+              tab={active}
+              focusRequest={findRequest}
+              onClose={() => {
+                setFinding(false);
+                aside.current?.querySelector<HTMLElement>('textarea[aria-label$="(keyboard input)"]')?.focus();
+              }}
             />
           ) : undefined
         }
@@ -216,6 +253,8 @@ export function BrowserPanel({
         onPickEnd={stopPicking}
         onTab={storeTab}
         onClosed={() => void state.refetch()}
+        onViewport={(viewport) => act({ viewport })}
+        onDialog={(dialog) => act({ dialog })}
       />
     );
   }
@@ -260,6 +299,7 @@ export function BrowserPanel({
           onAction={(action) => act({ action })}
           onAddress={open}
           onViewport={(viewport) => act({ viewport })}
+          onZoom={(zoom) => act({ zoom })}
           onWindow={openWindow}
           picking={picking}
           onPick={() => {
@@ -268,8 +308,43 @@ export function BrowserPanel({
           }}
           inspecting={inspecting !== null}
           onInspect={inspect}
-          onExternal={() => active && external.mutate(active.id)}
-          onClear={() => setClearing(true)}
+          onExternal={() => {
+            if (!active) return;
+            setRefused(null);
+            // A Paired device's Desktop app opens a page of the console's machine through the Preview tunnel.
+            if (tunnelPort(active.url) !== null)
+              void openThroughTunnel(active.url).then((why) => why && setRefused(why));
+            else external.mutate(active.id);
+          }}
+          onRecord={() => {
+            if (!active) return;
+            setRefused(null);
+            setRecorded(null);
+            record.mutate(
+              { tabId: active.id, on: active.recording === null },
+              {
+                onSuccess: (file) => file && setRecorded(file.name),
+                onError: (error) => setRefused(error.message),
+              },
+            );
+          }}
+          onScreenshot={() => {
+            if (!active) return;
+            setRefused(null);
+            screenshot.start(active.id);
+          }}
+          onPictureInPicture={
+            onPictureInPicture &&
+            (() => {
+              if (!active) return;
+              setRefused(null);
+              void openPictureInPicture().then(
+                (window) => onPictureInPicture({ tabId: active.id, window }),
+                (error: Error) => setRefused(error.message),
+              );
+            })
+          }
+          cookies={<ProfileMenu sessionId={sessionId} profile={state.data?.profile ?? SESSION_PROFILE} />}
         />
       )}
       {external.isError && (
@@ -286,22 +361,20 @@ export function BrowserPanel({
           {body}
         </div>
       </InspectorLayout>
-      {clearing && (
-        <ConfirmDialog
-          title="Clear this Session's cookies?"
-          action="Clear"
-          pending={clear.isPending}
-          error={clear.error?.message}
-          onConfirm={() => clear.mutate(undefined, { onSuccess: () => setClearing(false) })}
-          onCancel={() => {
-            clear.reset();
-            setClearing(false);
-          }}
-        >
-          Every site this Session signed in to forgets it, and the pages' stored data and cache go. Other Sessions are
-          not touched.
-        </ConfirmDialog>
+      {recorded && (
+        <p role="status" className="m-0 flex items-center gap-2 px-3.5 py-1.5 text-xs text-neutral-700">
+          <span className="min-w-0 flex-1 truncate">Saved {recorded} to the Output files.</span>
+          <button
+            type="button"
+            aria-label="Dismiss"
+            onClick={() => setRecorded(null)}
+            className="cursor-pointer border-0 bg-transparent p-0 text-neutral-600 hover:text-text"
+          >
+            ×
+          </button>
+        </p>
       )}
+      {screenshot.element}
     </aside>
   );
 }

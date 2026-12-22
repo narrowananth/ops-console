@@ -11,13 +11,15 @@ import {
   ErrorCode,
   FILL_VIEWPORT,
   frameHeader,
+  MAX_ZOOM,
+  MIN_ZOOM,
   type Tab,
   TabAction,
   type TabOpener,
   VIEWPORT_PRESETS,
   type Viewport,
 } from '@ops-console/shared';
-import type { BrowserContext, CDPSession, FileChooser, Page, Request } from 'playwright-core';
+import type { BrowserContext, CDPSession, Dialog, FileChooser, Page, Request } from 'playwright-core';
 import { WebSocket } from 'ws';
 import { ApiError, validationFailed } from '../common/errors';
 import { isLoopbackHost } from './addresses';
@@ -25,6 +27,8 @@ import { ElementPicker } from './element-picker';
 import { InspectorRelay } from './inspector-relay';
 import { jpegSize } from './jpeg-size';
 import { dropFiles, fillFocusedFileField, readSelection, stageFiles } from './page-transfer';
+import type { SelectRequest } from './select-menus';
+import { TabRecorder } from './tab-recorder';
 
 const RING = 200;
 const MAX_HOSTS = 50;
@@ -58,6 +62,21 @@ function within<T>(ms: number, work: Promise<T>): Promise<T> {
     );
   });
 }
+/** Frames on their way to viewers at once, at most, on a fast line. */
+const MAX_FRAME_WINDOW = 4;
+/** A frame its viewers took this fast widens the window; one this slow closes it to one. */
+const FAST_FRAME_MS = 30;
+const SLOW_FRAME_MS = 120;
+
+/** The frames that may be on their way at once after one took `ms` to go out. */
+export function nextFrameWindow(window: number, ms: number): number {
+  if (ms <= FAST_FRAME_MS) return Math.min(MAX_FRAME_WINDOW, window + 1);
+  if (ms >= SLOW_FRAME_MS) return 1;
+  return window;
+}
+
+/** A page that crashes again this soon after reloading by itself stays crashed. */
+const CRASH_WINDOW_MS = 60_000;
 /** Navigation events that arrive together are read once. */
 const READ_WAIT_MS = 150;
 type Fill = { width: number; height: number; dpr: number };
@@ -103,6 +122,37 @@ const push = <T>(ring: T[], item: T): void => {
 /** A history entry the operator can go to: the blank page a tab starts on is not one. */
 const isPage = (entry: { url: string }): boolean => entry.url !== 'about:blank';
 
+const MODIFIER_LABELS: [number, string][] = [
+  [2, 'Ctrl'],
+  [1, 'Alt'],
+  [8, 'Shift'],
+  [4, 'Cmd'],
+];
+const NAMED_KEYS = new Set([
+  'Enter',
+  'Tab',
+  'Escape',
+  'Backspace',
+  'Delete',
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+]);
+
+/**
+ * What a recording shows for a key press: a shortcut or a named key, such as `Cmd+K` or `Enter`. Plain typing shows
+ * nothing, so a recording does not spell out what was typed.
+ */
+export function keyLabel(message: { key: string; modifiers: number }): string | null {
+  const held = MODIFIER_LABELS.filter(([bit]) => message.modifiers & bit).map(([, name]) => name);
+  const chord = held.some((name) => name !== 'Shift');
+  if (!chord && !NAMED_KEYS.has(message.key)) return null;
+  if (['Control', 'Alt', 'Shift', 'Meta'].includes(message.key)) return null;
+  const key = message.key.length === 1 ? message.key.toUpperCase() : message.key.replace(/^Arrow/, '');
+  return [...held, key].join('+');
+}
+
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** What the operator reads when a page fails to load; null for a navigation that was only replaced by another. */
@@ -122,17 +172,26 @@ function describeFailure(text: string, url: string): string | null {
 
 const conflict = (message: string): ApiError => new ApiError(409, ErrorCode.InvalidState, message);
 
-/** The size, scale and touch mode a viewport asks for; `fill` is the panel's own size and pixel ratio. */
-function effective(viewport: Viewport, fill: Fill) {
+/**
+ * The size, scale and touch mode a viewport asks for; `fill` is the panel's own size and pixel ratio. Zoom works as
+ * Chrome's does: the page gets fewer CSS pixels, each drawn larger, so the frame keeps its device pixels.
+ */
+export function effective(viewport: Viewport, fill: Fill, zoom = 1) {
   const preset = VIEWPORT_PRESETS.find((p) => p.id === viewport.preset);
   const base =
     preset ??
     (viewport.width && viewport.height
       ? { width: viewport.width, height: viewport.height, scale: viewport.scale }
       : null);
-  if (!base) return { width: fill.width, height: fill.height, scale: fill.dpr, mobile: false };
+  const zoomed = (width: number, height: number, scale: number, mobile: boolean) => ({
+    width: Math.max(1, Math.round(width / zoom)),
+    height: Math.max(1, Math.round(height / zoom)),
+    scale: scale * zoom,
+    mobile,
+  });
+  if (!base) return zoomed(fill.width, fill.height, fill.dpr, false);
   const [width, height] = viewport.rotated ? [base.height, base.width] : [base.width, base.height];
-  return { width, height, scale: base.scale, mobile: /^(iphone|pixel)/.test(viewport.preset ?? '') };
+  return zoomed(width, height, base.scale, /^(iphone|pixel)/.test(viewport.preset ?? ''));
 }
 
 /** A viewport is a known preset, or a width and height, or neither (Fill). */
@@ -157,6 +216,10 @@ export class BrowserTab {
   closing = false;
   dead = false;
   private agentCalls = 0;
+  private lastCrash = 0;
+  /** Frames sent and not yet taken by every viewer, and how many may be. */
+  private inFlight = 0;
+  private frameWindow = 1;
   private buttons = 0;
   /** The page's CSS size and the device scale its frames are drawn at. */
   private size = { width: FILL_SIZE.width, height: FILL_SIZE.height, scale: FILL_SIZE.dpr };
@@ -207,6 +270,11 @@ export class BrowserTab {
       called_hosts: [],
       agent_active: false,
       file_chooser: null,
+      zoom: 1,
+      appearance: 'system',
+      dialog: null,
+      control: null,
+      recording: null,
     };
     this.picker = new ElementPicker({
       cdp,
@@ -259,7 +327,9 @@ export class BrowserTab {
       this.set({ loading: false, ...(message ? { url: request.url(), error: message } : {}) });
     });
     page.on('framenavigated', (frame) => {
-      if (frame !== page.mainFrame() || page.url().startsWith('chrome-error:')) return;
+      if (frame !== page.mainFrame()) return;
+      this.closeMenus();
+      if (page.url().startsWith('chrome-error:')) return;
       this.set({ url: page.url() === 'about:blank' ? '' : page.url(), error: null });
       this.refresh();
     });
@@ -271,10 +341,20 @@ export class BrowserTab {
     page.on('console', (message) => push(this.consoleEntries, { type: message.type(), text: message.text() }));
     page.on('pageerror', (error) => push(this.consoleEntries, { type: 'error', text: error.message }));
     page.on('dialog', (dialog) => {
-      this.send({ type: 'dialog', kind: dialog.type(), message: dialog.message() });
-      // A confirm or prompt the operator cannot answer is declined; the page's script goes on.
-      const decline = dialog.type() === 'confirm' || dialog.type() === 'prompt';
-      void (decline ? dialog.dismiss() : dialog.accept()).catch(() => {});
+      // The page's script waits on it, as in a browser, until the operator or the agent answers.
+      const kind = dialog.type();
+      // The page being left may raise more as its script runs on: the navigation would wait on them.
+      if (this.leaving) {
+        void dialog.dismiss().catch(() => {});
+        return;
+      }
+      if (kind !== 'alert' && kind !== 'confirm' && kind !== 'prompt' && kind !== 'beforeunload') {
+        void dialog.dismiss().catch(() => {});
+        return;
+      }
+      this.pendingDialog = dialog;
+      this.set({ dialog: { kind, message: dialog.message(), default_value: dialog.defaultValue() } });
+      for (const shown of this.dialogWaiters.splice(0)) shown();
     });
     page.on('filechooser', (chooser) => {
       this.chooser = chooser;
@@ -283,11 +363,11 @@ export class BrowserTab {
     page.on('download', (download) =>
       this.send({ type: 'dialog', kind: 'download', message: `Download refused: ${download.suggestedFilename()}` }),
     );
-    page.on('crash', () => {
-      if (!this.dead) this.set({ loading: false, error: 'The page crashed. Reload to try again.' });
-    });
+    page.on('crash', () => this.onCrash());
     page.on('popup', (popup) => this.hooks.popup(this, popup));
     page.on('close', () => {
+      this.closeMenus();
+      this.pendingDialog = null;
       clearTimeout(this.reading);
       clearTimeout(this.settling);
       for (const dir of [...this.chosenDirs, ...(this.staged ? [this.staged.dir] : [])]) {
@@ -308,10 +388,22 @@ export class BrowserTab {
         this.framedSeq = this.sizeSeq;
         for (const release of this.frameWaiters.splice(0)) release();
       }
-      // Chrome sends the next frame after this ack, so a slow viewer slows the page down instead of queueing frames.
-      void (ofPage ? this.sendFrame(data) : Promise.resolve())
-        .then(() => this.cdp.send('Page.screencastFrameAck', { sessionId }))
-        .catch(() => {});
+      const ack = () => this.cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
+      if (!ofPage) {
+        void ack();
+        return;
+      }
+      // Chrome sends the next frame after this ack, so a slow viewer slows the page down instead of queueing frames. On a
+      // fast line a few frames may be on their way at once: the window grows while viewers take frames quickly and
+      // drops to one when they lag.
+      this.recorder?.frame(data, this.size);
+      const sent = Date.now();
+      this.inFlight += 1;
+      const taken = this.sendFrame(data).then(() => {
+        this.inFlight -= 1;
+        this.frameWindow = nextFrameWindow(this.frameWindow, Date.now() - sent);
+      });
+      void (this.inFlight <= this.frameWindow ? Promise.resolve() : taken).then(ack);
     });
   }
 
@@ -336,6 +428,8 @@ export class BrowserTab {
 
   private async read(): Promise<void> {
     clearTimeout(this.reading);
+    // The page's script waits on its dialog, and a title read would wait with it.
+    if (this.pendingDialog) return;
     // Each read stands alone: a page that navigates under one of them must not lose the title.
     const [history, title, favicon] = await Promise.allSettled([
       this.cdp.send('Page.getNavigationHistory'),
@@ -360,7 +454,7 @@ export class BrowserTab {
    * on a timer, so the tab follows.
    */
   async pollTitleAndIcon(): Promise<void> {
-    if (this.dead || this.state.error) return;
+    if (this.dead || this.state.error || this.pendingDialog) return;
     const [title, favicon] = await Promise.all([
       this.page.title().catch(() => null),
       this.page
@@ -370,18 +464,105 @@ export class BrowserTab {
     this.set({ ...(title === null ? {} : { title }), ...(favicon === undefined ? {} : { favicon }) });
   }
 
+  /**
+   * A crashed page reloads once by itself; a second crash within a minute stays on the error, for the operator's
+   * Reload. A dialog it showed went with it.
+   */
+  private onCrash(): void {
+    if (this.dead) return;
+    void this.dropDialog();
+    const now = Date.now();
+    const again = now - this.lastCrash < CRASH_WINDOW_MS;
+    this.lastCrash = now;
+    if (again || !this.state.url) {
+      this.set({ loading: false, error: 'The page crashed. Reload to try again.' });
+      return;
+    }
+    void this.load(this.state.url);
+  }
+
+  // The page's dialogs
+
+  private pendingDialog: Dialog | null = null;
+  /** Loads that end when the page shows a dialog: the page's script waits on it, and so would the load. */
+  private dialogWaiters: (() => void)[] = [];
+  /** True from a load's start until its page commits: the old page's dialogs are dismissed meanwhile. */
+  private leaving = false;
+
+  /** Answers the dialog the page shows: OK, with a prompt's text, or Cancel. */
+  async answerDialog(accept: boolean, promptText?: string): Promise<void> {
+    const dialog = this.pendingDialog;
+    if (!dialog) throw conflict('The page shows no dialog');
+    this.pendingDialog = null;
+    this.set({ dialog: null });
+    await (accept ? dialog.accept(dialog.type() === 'prompt' ? promptText : undefined) : dialog.dismiss()).catch(
+      () => {},
+    );
+  }
+
+  /**
+   * Resolves when the page shows a dialog, or at once when it shows one now: an agent action the dialog holds ends with
+   * it. `cancel` stops waiting.
+   */
+  whenDialog(): { shown: Promise<void>; cancel: () => void } {
+    if (this.pendingDialog) return { shown: Promise.resolve(), cancel: () => {} };
+    let waiter = () => {};
+    const shown = new Promise<void>((resolve) => {
+      waiter = resolve;
+      this.dialogWaiters.push(waiter);
+    });
+    return { shown, cancel: () => (this.dialogWaiters = this.dialogWaiters.filter((one) => one !== waiter)) };
+  }
+
+  /** A dialog the page no longer shows, after a crash or a navigation the operator started. Resolves once dismissed. */
+  private async dropDialog(): Promise<void> {
+    const dialog = this.pendingDialog;
+    this.pendingDialog = null;
+    if (this.state.dialog) this.set({ dialog: null });
+    if (dialog) await dialog.dismiss().catch(() => {});
+  }
+
   /** Navigates and answers the failure the operator reads, or null. Never throws. */
   async load(url: string, timeout = 30_000): Promise<string | null> {
+    // A dialog holds the page's script, and a navigation under it would wait for its answer.
+    this.leaving = this.pendingDialog !== null;
+    // Navigating before the dismissal lands races it: Chrome may hold the navigation behind the dialog.
+    await this.dropDialog();
     this.set({ url, error: null, loading: true });
+    let shown = false;
+    let waiter = () => {};
+    const dialog = new Promise<void>((resolve) => {
+      waiter = () => {
+        shown = true;
+        resolve();
+      };
+      this.dialogWaiters.push(waiter);
+    });
     try {
       // The page is usable once its document is parsed; `loading` ends at the `load` event, which a slow image can hold.
-      await this.page.goto(url, { waitUntil: 'domcontentloaded', timeout });
+      if (this.leaving) {
+        const committed = this.page.waitForEvent('framenavigated', {
+          predicate: (frame) => frame === this.page.mainFrame(),
+          timeout,
+        });
+        const left = () => {
+          this.leaving = false;
+        };
+        void committed.then(left, left);
+      }
+      const loaded = this.page.goto(url, { waitUntil: 'domcontentloaded', timeout });
+      loaded.catch(() => {});
+      await Promise.race([loaded, dialog]);
       await this.read().catch(() => {});
       return null;
     } catch (error) {
+      if (shown) return null;
       const message = describeFailure(errorText(error), url);
       this.set({ loading: false, ...(message ? { error: message } : {}) });
       return message;
+    } finally {
+      this.leaving = false;
+      this.dialogWaiters = this.dialogWaiters.filter((one) => one !== waiter);
     }
   }
 
@@ -425,6 +606,7 @@ export class BrowserTab {
   }
 
   async act(action: TabAction): Promise<void> {
+    if (action !== TabAction.Stop) await this.dropDialog();
     if (action === TabAction.Reload) {
       if (this.state.url) void this.load(this.state.url);
     } else if (action === TabAction.Stop) {
@@ -453,6 +635,16 @@ export class BrowserTab {
     return this.agentCalls > 0;
   }
 
+  /** True takes the tab from the agent, whose tools then leave it alone; false hands it back. */
+  takeControl(take: boolean): void {
+    this.set({ control: take ? 'operator' : null });
+  }
+
+  /** Tells the tab's viewers something that is not the tab's state. */
+  announce(message: BrowserServerMessage): void {
+    this.send(message);
+  }
+
   markOpenedBy(opener: TabOpener): void {
     this.set({ opened_by: opener });
   }
@@ -469,6 +661,21 @@ export class BrowserTab {
     checkViewport(viewport);
     this.set({ viewport });
     await this.applyMetrics();
+  }
+
+  /** The page's zoom, 1 for 100%: the page lays out in fewer CSS pixels, each drawn larger. */
+  async setZoom(zoom: number): Promise<void> {
+    if (!(zoom >= MIN_ZOOM && zoom <= MAX_ZOOM)) throw validationFailed(`zoom is between ${MIN_ZOOM} and ${MAX_ZOOM}`);
+    this.set({ zoom });
+    await this.applyMetrics();
+  }
+
+  /** The `prefers-color-scheme` the page sees; `system` leaves Chrome's own. */
+  async setAppearance(appearance: Tab['appearance']): Promise<void> {
+    await this.cdp.send('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-color-scheme', value: appearance === 'system' ? '' : appearance }],
+    });
+    this.set({ appearance });
   }
 
   private turn<T>(work: () => Promise<T>): Promise<T> {
@@ -489,7 +696,7 @@ export class BrowserTab {
   }
 
   private async applyNow(): Promise<void> {
-    const { width, height, scale, mobile } = effective(this.state.viewport, this.fill);
+    const { width, height, scale, mobile } = effective(this.state.viewport, this.fill, this.state.zoom);
     await Promise.all([
       this.cdp.send('Emulation.setDeviceMetricsOverride', {
         width,
@@ -605,7 +812,13 @@ export class BrowserTab {
       this.lastInput = null;
       this.takeover = null;
     }
-    if (this.viewers.size === 0 && this.screencasting && !this.dead) {
+    if (this.viewers.size === 0) this.closeMenus();
+    await this.stopScreencastIfUnused();
+  }
+
+  /** The screencast runs while someone watches or a recording takes its frames. */
+  private async stopScreencastIfUnused(): Promise<void> {
+    if (this.viewers.size === 0 && !this.recorder && this.screencasting && !this.dead) {
       this.screencasting = false;
       await this.cdp.send('Page.stopScreencast').catch(() => {});
     }
@@ -642,11 +855,84 @@ export class BrowserTab {
     this.inspectors.add(relay);
   }
 
+  // The page's <select> menus
+
+  private readonly menus = new Map<string, { viewer: WebSocket; answer: (index: number) => void }>();
+
+  /**
+   * A select the page asked to open: the viewer that sent input last draws the menu, and the page gets the index chosen,
+   * or -1 when it closed unchanged. With no viewer, the select stays as it is.
+   */
+  selectMenu(request: SelectRequest): Promise<number> {
+    const viewer =
+      this.lastInput && this.viewers.has(this.lastInput) ? this.lastInput : this.viewers.values().next().value;
+    if (!viewer) return Promise.resolve(-1);
+    this.closeMenus();
+    const id = randomUUID();
+    return new Promise((answer) => {
+      this.menus.set(id, { viewer, answer });
+      this.send({ type: 'select_menu', id, ...request }, viewer);
+    });
+  }
+
+  private chooseOption(viewer: WebSocket, id: string, index: number): void {
+    const menu = this.menus.get(id);
+    if (!menu || menu.viewer !== viewer) return;
+    this.menus.delete(id);
+    menu.answer(index);
+  }
+
+  /** Menus the page no longer waits on: it navigated, closed, or lost its viewers. */
+  private closeMenus(): void {
+    for (const [id, menu] of this.menus) {
+      menu.answer(-1);
+      this.send({ type: 'select_closed', id }, menu.viewer);
+    }
+    this.menus.clear();
+  }
+
+  // The agent's pointer and recording
+
+  /** Shows viewers, and a recording, where the agent acts, in the page's CSS pixels. */
+  pointAgent(x: number, y: number, action: Extract<BrowserServerMessage, { type: 'agent_cursor' }>['action']): void {
+    this.send({ type: 'agent_cursor', x, y, action });
+    this.recorder?.mark({ kind: 'agent', x, y });
+  }
+
+  private recorder: TabRecorder | null = null;
+
+  get recording(): boolean {
+    return this.recorder !== null;
+  }
+
+  /** Starts recording the page; `onFull` runs when the recording reaches its size cap. */
+  async startRecording(options: { fps: number; showInput: boolean }, onFull: () => void): Promise<void> {
+    if (this.recorder) throw conflict('This tab is already being recorded');
+    const recorder = await TabRecorder.start(this.page.context(), options, onFull);
+    this.recorder = recorder;
+    this.set({ recording: { started_at: recorder.startedAt.toISOString() } });
+    if (!this.screencasting) await this.startScreencast();
+    // A still page sends no screencast frame: the recording starts from a screenshot.
+    const shot = await this.still().catch(() => null);
+    if (shot) recorder.frame(shot.data, shot);
+  }
+
+  /** Ends the recording and answers its WebM bytes. */
+  async stopRecording(): Promise<Buffer> {
+    const recorder = this.recorder;
+    if (!recorder) throw conflict('This tab is not being recorded');
+    this.recorder = null;
+    this.set({ recording: null });
+    await this.stopScreencastIfUnused();
+    return recorder.stop();
+  }
+
   // Input from a viewer
 
   async input(viewer: WebSocket, message: BrowserClientMessage): Promise<void> {
     if (message.type === 'resize')
       return this.resize(viewer, { width: message.width, height: message.height, dpr: message.dpr });
+    if (message.type === 'select_choose') return this.chooseOption(viewer, message.id, message.index);
     this.takeInput(viewer);
     if (message.type === 'focus') return;
     if (message.type === 'pick') return this.pick(viewer, message);
@@ -660,6 +946,12 @@ export class BrowserTab {
         await this.flushMove();
       });
     }
+    if (message.type === 'mouse' && message.action === 'down')
+      this.recorder?.mark({ kind: 'click', x: message.x, y: message.y });
+    if (message.type === 'key' && message.action === 'down') {
+      const label = keyLabel(message);
+      if (label) this.recorder?.mark({ kind: 'key', label });
+    }
     // Everything else goes one at a time in the order it came: a release never overtakes its press, nor a key its click.
     return this.inOrder(async () => {
       if (message.type === 'mouse') {
@@ -669,7 +961,7 @@ export class BrowserTab {
         await this.cdp.send('Input.insertText', { text: message.text });
       } else if (message.type === 'paste') {
         await this.paste(message);
-      } else {
+      } else if (message.type === 'key') {
         await this.key(viewer, message);
       }
       // A press that is not yet released must not see the page change under it.

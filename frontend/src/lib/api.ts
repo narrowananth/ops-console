@@ -75,14 +75,14 @@ export async function apiCommand<T extends z.ZodType>(
   }
 }
 
-/** Sends a file as the raw request body: POST adds it, PUT puts it in place of the one there. */
+/** Sends a file as the raw request body, as `type`: POST adds it, PUT puts it in place of the one there. */
 export function apiUpload<T extends z.ZodType>(
   path: string,
   file: Blob,
   schema: T,
-  method: 'POST' | 'PUT' = 'POST',
+  { method = 'POST', type = 'application/octet-stream' }: { method?: 'POST' | 'PUT'; type?: string } = {},
 ): Promise<z.infer<T>> {
-  return request(method, path, undefined, schema, file);
+  return request(method, path, undefined, schema, file, undefined, undefined, type);
 }
 
 /** GETs a file the daemon serves, such as an attached screenshot, as bytes. */
@@ -107,6 +107,7 @@ async function request<T extends z.ZodType>(
   file?: Blob,
   signal?: AbortSignal,
   extraHeaders?: Record<string, string>,
+  fileType = 'application/octet-stream',
 ): Promise<z.infer<T>> {
   let response: Response;
   const credential = await credentialHeaders(method, `/api${path}`);
@@ -118,7 +119,7 @@ async function request<T extends z.ZodType>(
         ...credential,
         ...extraHeaders,
         ...(file !== undefined
-          ? { 'Content-Type': 'application/octet-stream' }
+          ? { 'Content-Type': fileType }
           : json === undefined
             ? {}
             : { 'Content-Type': 'application/json' }),

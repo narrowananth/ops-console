@@ -38,6 +38,8 @@ export const wsEventSchema = z.discriminatedUnion('event', [
   event('repo.branches_changed', z.object({ repo_id: z.string() })),
   event('browser.tabs_changed', z.object({ session_id: z.string() })),
   event('browser.servers_changed', z.object({ session_id: z.string() })),
+  /** The Browser panel saved a recording or a screenshot in the Session's Output files. */
+  event('browser.file_saved', z.object({ session_id: z.string(), name: z.string() })),
   event('process.changed', z.object({ session_id: z.string(), process: sessionProcessSchema })),
   event('process.removed', z.object({ session_id: z.string(), process_id: z.string() })),
   /** A program in a terminal opened an address through `$BROWSER`: a page showing the Session opens it in its Browser panel. */

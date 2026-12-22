@@ -21,6 +21,7 @@ import { useAppearance } from '../appearance/settings';
 import { BrowserLinksProvider } from '../browser/browser-links';
 import { BROWSER_PANEL, BrowserPanel, type OpenRequest } from '../browser/browser-panel';
 import { MenuButton, MenuItem } from '../browser/menu-button';
+import { MiniPlayer, type PictureInPicture } from '../browser/mini-player';
 import { freshServers, serverAddress, sessionPort } from '../browser/servers';
 import { useTerminalsOpen } from '../browser/terminal-layout';
 import { Button, buttonClasses } from '../components/ui/button';
@@ -252,6 +253,8 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   const [sideChatOpenIn] = useSideChatOpenIn();
   // The link the operator last clicked in the conversation, for the panel to open.
   const [openRequest, setOpenRequest] = useState<OpenRequest | null>(null);
+  // A tab floating in a picture-in-picture window, from the mini player or the panel.
+  const [pip, setPip] = useState<PictureInPicture | null>(null);
   const requests = useRef(0);
   const processes = useProcesses(id, hasBrowser);
   // A dot on the Browser button needs the Session's servers, and only while there is no tab to show them in.
@@ -990,6 +993,16 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                 </section>
                 <ConversationMap messages={messages.data ?? []} timeline={timeline} onJump={latest.release} />
                 <ScrollToEnd show={!latest.atEnd} onClick={latest.scrollToEnd} />
+                {hasBrowser && (
+                  <MiniPlayer
+                    key={id}
+                    sessionId={id}
+                    panelOpen={rightPanel === 'browser'}
+                    pip={pip}
+                    onPip={setPip}
+                    onOpen={openBrowserPanel}
+                  />
+                )}
                 <SelectionActions container={latest.scroller} actions={selectionActions} />
               </div>
               {hasDiff && <WorktreeSetupCard sessionId={id} />}
@@ -1088,6 +1101,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                         onHandled={(what) => (what === 'request' ? setOpenRequest(null) : setNewTab(null))}
                         onClose={closeShown}
                         onTabClosed={panelTabs.rememberUrl}
+                        onPictureInPicture={setPip}
                       />
                     ) : shown.kind === 'side' && sideChat ? (
                       <SideChatPane

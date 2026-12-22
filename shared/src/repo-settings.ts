@@ -62,6 +62,7 @@ export const REPO_SETTINGS = {
     schema: z.boolean(),
   },
   continue_after_restart: { setting: 'continue_after_restart', field: null, schema: z.boolean() },
+  'browser.agent_access': { setting: 'browser', field: 'agent_access', schema: z.boolean() },
 } as const satisfies Record<string, { setting: string; field: string | null; schema: z.ZodType }>;
 
 export type RepoSettingId = keyof typeof REPO_SETTINGS;

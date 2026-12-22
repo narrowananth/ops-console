@@ -369,3 +369,35 @@ export const MoreIcon = () => (
     <path d="M5 12h.01M12 12h.01M19 12h.01" />
   </Icon>
 );
+
+/** A camera, for a screenshot of the page. */
+export const CameraIcon = () => (
+  <Icon>
+    <path d="M4 8a2 2 0 0 1 2-2h1.5l1.5-2h6l1.5 2H18a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z" />
+    <circle cx="12" cy="12.5" r="3.5" />
+  </Icon>
+);
+
+/** A dot in a ring, for recording; solid while it records. */
+export const RecordIcon = ({ solid = false }: { solid?: boolean }) => (
+  <Icon>
+    <circle cx="12" cy="12" r="8.5" />
+    <circle cx="12" cy="12" r="4" fill={solid ? 'currentColor' : 'none'} />
+  </Icon>
+);
+
+/** A small window in the corner of a larger one, for picture in picture. */
+export const PictureInPictureIcon = () => (
+  <Icon>
+    <rect x="3" y="5" width="18" height="14" rx="2" />
+    <rect x="12" y="11" width="7" height="6" rx="1" fill="currentColor" />
+  </Icon>
+);
+
+/** A person, for the browser's cookie profile. */
+export const PersonIcon = () => (
+  <Icon>
+    <circle cx="12" cy="8" r="4" />
+    <path d="M4 21c0-4 4-6 8-6s8 2 8 6" />
+  </Icon>
+);

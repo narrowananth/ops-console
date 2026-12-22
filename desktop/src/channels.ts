@@ -45,3 +45,8 @@ export const DRAG_OUT_CHANNEL = 'ops-console:drag-out';
 export const LANGUAGE_CHANNEL = 'ops-console:language';
 /** Whether a middle click pastes the primary selection, as the Linux desktop sets it (sync). */
 export const PRIMARY_PASTE_CHANNEL = 'ops-console:primary-paste';
+/** A paired console's page opens a Preview tunnel to one of its loopback ports (invoke); the answer is the local port. */
+export const TUNNEL_OPEN_CHANNEL = 'ops-console:tunnel-open';
+/** The app asks a paired console's page for a Socket ticket for one tunnel connection; the page answers on the reply. */
+export const TUNNEL_TICKET_CHANNEL = 'ops-console:tunnel-ticket';
+export const TUNNEL_TICKET_REPLY_CHANNEL = 'ops-console:tunnel-ticket-reply';

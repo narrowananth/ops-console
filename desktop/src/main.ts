@@ -72,6 +72,9 @@ import {
   SYSTEM_LOCALES_CHANNEL,
   TEXT_MENU_ACTION_CHANNEL,
   TEXT_MENU_CHANNEL,
+  TUNNEL_OPEN_CHANNEL,
+  TUNNEL_TICKET_CHANNEL,
+  TUNNEL_TICKET_REPLY_CHANNEL,
   UPDATES_CHANNEL,
   UPDATES_STATE_CHANNEL,
   WEB_LINK_CHANNEL,
@@ -98,6 +101,7 @@ import { applyNotificationBadge, type NotificationBadge, notificationBadgeSchema
 import { openTarget } from './open-policy';
 import { PairedConsoles } from './paired-consoles';
 import { CrashReloads, isPopOutName, popOutSize } from './popouts';
+import { PreviewTunnels } from './preview-tunnels';
 import { makeQuitShortcutHandler } from './quit-hold';
 import { DesktopSettings } from './settings';
 import { permissionPane, runTool, shortcutLabel, takeSnapShot } from './snapshot';
@@ -301,6 +305,7 @@ function start(): void {
 
 /** The bridge's calls, each taken only from the main window's own page. */
 function wireIpc(): void {
+  wireTunnels();
   const fromMain = (event: IpcMainEvent | IpcMainInvokeEvent) => main !== null && event.sender === main.webContents;
   ipcMain.on(READY_CHANNEL, (event: IpcMainEvent, on: unknown) => {
     if (on === true) listening.add(event.sender.id);
@@ -989,11 +994,72 @@ async function pair(url: string): Promise<void> {
   openConsoleWindow(origin, url);
 }
 
-/** Another machine's console in a window: no desktop bridge, and the same rule for links as the main window. */
+/** The paired consoles' windows, by their page, with the console's origin: only they open Preview tunnels. */
+const consoleWindows = new Map<number, string>();
+const previewTunnels = new PreviewTunnels();
+let ticketAsks = 0;
+const ticketWaits = new Map<number, (ticket: string | null) => void>();
+const TICKET_WAIT_MS = 10_000;
+
+/**
+ * Another machine's console in a window: no desktop bridge but the Preview tunnel, and the same rule for links as the
+ * main window. Its tunnels close with it.
+ */
 function openConsoleWindow(origin: string, url: string): void {
-  const win = new BrowserWindow({ width: 1280, height: 860, minWidth: 720, minHeight: 480, webPreferences: secure });
+  const win = new BrowserWindow({
+    width: 1280,
+    height: 860,
+    minWidth: 720,
+    minHeight: 480,
+    webPreferences: { ...secure, preload: path.join(__dirname, 'tunnel-preload.cjs') },
+  });
+  const id = win.webContents.id;
+  consoleWindows.set(id, origin);
+  win.on('closed', () => {
+    consoleWindows.delete(id);
+    if (![...consoleWindows.values()].includes(origin)) previewTunnels.closeOrigin(origin);
+  });
   guard(win, () => origin, false);
   void win.loadURL(url);
+}
+
+/** Asks a paired console's page for one Socket ticket; null when it has none or does not answer in time. */
+function askTicket(sender: Electron.WebContents): Promise<string | null> {
+  if (sender.isDestroyed()) return Promise.resolve(null);
+  const id = ++ticketAsks;
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      ticketWaits.delete(id);
+      resolve(null);
+    }, TICKET_WAIT_MS);
+    ticketWaits.set(id, (ticket) => {
+      clearTimeout(timer);
+      ticketWaits.delete(id);
+      resolve(ticket);
+    });
+    sender.send(TUNNEL_TICKET_CHANNEL, id);
+  });
+}
+
+/** A paired console's page opens a Preview tunnel to its machine's `port`; it opens the local address itself. */
+function wireTunnels(): void {
+  ipcMain.handle(TUNNEL_OPEN_CHANNEL, async (event, port: unknown) => {
+    const origin = consoleWindows.get(event.sender.id);
+    if (origin === undefined || new URL(event.senderFrame?.url ?? 'about:blank').origin !== origin) return null;
+    if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65_535)
+      return { error: 'No such port.' };
+    try {
+      const local = await previewTunnels.open(origin, port, () => askTicket(event.sender));
+      return { url: `http://localhost:${local}` };
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : String(error) };
+    }
+  });
+  ipcMain.on(TUNNEL_TICKET_REPLY_CHANNEL, (event, id: unknown, ticket: unknown) => {
+    if (!consoleWindows.has(event.sender.id) || typeof id !== 'number') return;
+    ticketWaits.get(id)?.(typeof ticket === 'string' ? ticket : null);
+  });
+  app.on('before-quit', () => previewTunnels.closeAll());
 }
 
 let intercepting = false;
