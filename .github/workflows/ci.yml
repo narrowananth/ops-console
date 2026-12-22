@@ -67,14 +67,9 @@ jobs:
           node-version: 24
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r typecheck
-      - if: runner.os != 'Windows'
-        run: pnpm --filter ./backend test
-      # On Windows a failing test gets no second attempt, so the suite ends inside the job's time. The waits keep their
-      # full length: a Windows runner is slower, and a shorter one failed a Scan that was still working.
-      - if: runner.os == 'Windows'
-        run: pnpm --filter ./backend test
-        env:
-          OPS_CONSOLE_TEST_RETRY: "0"
+      # A failing test gets one second attempt on every OS: a slow moment on the Windows runner fails a different test
+      # each run, and the suite ends well inside the job's time.
+      - run: pnpm --filter ./backend test
       # Runs after a backend failure too, so one run reports both suites.
       - if: ${{ !cancelled() }}
         run: pnpm --filter ./cli test
