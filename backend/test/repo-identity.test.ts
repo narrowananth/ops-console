@@ -173,7 +173,11 @@ describe('Repo identity (21-28)', () => {
     const tree = path.join(daemon.dataDir, 'session-worktrees', created.body.data.id as string);
     const env = path.join(tree, '.env');
     await until(
-      () => stat(env).then(() => true, () => false),
+      () =>
+        stat(env).then(
+          () => true,
+          () => false,
+        ),
       (copied) => copied,
       'the .env copy',
     );

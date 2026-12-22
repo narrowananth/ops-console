@@ -108,7 +108,14 @@ async function session(
     const reply = options.answer?.(body, sent.length - 1) ?? {
       status: 200,
       json: {
-        data: { action: body.action, branch: 'fix/total', commit: null, pushed: false, pull_request: null, pulled: null },
+        data: {
+          action: body.action,
+          branch: 'fix/total',
+          commit: null,
+          pushed: false,
+          pull_request: null,
+          pulled: null,
+        },
       },
     };
     return route.fulfill(reply);
@@ -255,7 +262,14 @@ test('a push that would run an unapproved pre-push hook shows the hook, and Appr
         : {
             status: 200,
             json: {
-              data: { action: body.action, branch: 'fix/total', commit: null, pushed: true, pull_request: null, pulled: null },
+              data: {
+                action: body.action,
+                branch: 'fix/total',
+                commit: null,
+                pushed: true,
+                pull_request: null,
+                pulled: null,
+              },
             },
           },
   });
