@@ -11,6 +11,14 @@ export enum ReleaseChannel {
 /** The repository every release, nightly or stable, is published in. */
 export const RELEASE_REPO = 'narrowananth/ops-console';
 
+/** Triage an issue: the title of the Session with no Repo the palette and `ops-console triage` start. */
+export const TRIAGE_TITLE = 'Triage an Ops Console problem';
+
+/** Its first message: the agent looks into a problem with Ops Console itself and drafts an issue. */
+export const TRIAGE_PROMPT = `Something in Ops Console is not working and I want to file an issue at https://github.com/${RELEASE_REPO}/issues.
+
+Ask me what I did and what I saw. Read the console's own log with \`ops-console logs\`, check \`ops-console status\`, and try to make it happen again. Then draft the issue: what I did, what happened, what should have happened, the version, and the log lines that show it. Leave out secrets, hostnames and anything private, and show me the draft before anything is filed.`;
+
 /**
  * The newest nightly's pointer, `{ tag_name, name, body }`, which the nightly job keeps in the `update-feed` release:
  * a download that costs no API quota, as t3code's `nightly.json`.

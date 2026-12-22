@@ -52,6 +52,8 @@ const storedSchema = z.object({
   port: z.number().int().min(1).max(65535).nullable(),
   // Off by default, as t3code: a Pairing code alone lets a device in.
   require_approval: z.boolean().default(false),
+  /** The Machine name every device shows; null is the host name. */
+  machine_name: z.string().nullable().default(null),
 });
 type Stored = z.infer<typeof storedSchema>;
 
@@ -70,7 +72,7 @@ export class RemoteAccess {
   private readonly log = new Logger('remote-access');
   private handler: RequestListener | null = null;
   private server: Server | null = null;
-  private stored: Stored = { mode: RemoteAccessMode.Off, port: null, require_approval: false };
+  private stored: Stored = { mode: RemoteAccessMode.Off, port: null, require_approval: false, machine_name: null };
   private error: string | null = null;
   private tailscaleAddress: string | null = null;
   /** What the last read of Tailscale found: the MagicDNS name, its exit node and SSH; null when it is not up. */
@@ -102,9 +104,9 @@ export class RemoteAccess {
     return this.stored.mode;
   }
 
-  /** The console's machine as a Loopback client names it. A Paired device names it by the address it reached. */
+  /** The console's machine as a Loopback client names it: the Machine name, else the host name. */
   machine(): string {
-    return hostname().replace(/\.local$/, '');
+    return this.stored.machine_name ?? hostname().replace(/\.local$/, '');
   }
 
   port(): number {
@@ -148,7 +150,10 @@ export class RemoteAccess {
       active_devices: device === null ? this.devices.count(PairedDeviceState.Active) : null,
       pending_devices: device === null ? this.devices.count(PairedDeviceState.Pending) : null,
       require_approval: this.stored.require_approval,
-      machine: device === null || host === null ? this.machine() : machineFromHost(host),
+      // A Paired device names it by the address it reached, unless the operator named it: that name shows everywhere.
+      machine:
+        device === null || host === null || this.stored.machine_name !== null ? this.machine() : machineFromHost(host),
+      machine_name: device === null ? this.stored.machine_name : null,
       device,
     };
   }
@@ -169,6 +174,23 @@ export class RemoteAccess {
   /** Whether a device that pairs waits for approval here. Devices already in stay in; devices waiting keep waiting. */
   requiresApproval(): boolean {
     return this.stored.require_approval;
+  }
+
+  /** Names the console's machine on every device; null goes back to the host name. */
+  setMachineName(name: string | null): RemoteAccessView {
+    if (name !== this.stored.machine_name) {
+      this.save({ ...this.stored, machine_name: name });
+      const id = this.actions.start({
+        sessionId: null,
+        kind: ActionKind.Access,
+        target: 'remote access',
+        command: name === null ? 'machine name reset to the host name' : `machine name ${name}`,
+        actor: ActionActor.Operator,
+      });
+      this.actions.finish(id, ActionOutcome.Ok);
+      this.announce();
+    }
+    return this.view(null);
   }
 
   setRequireApproval(required: boolean): RemoteAccessView {

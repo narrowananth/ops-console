@@ -80,8 +80,10 @@ export const remoteAccessSchema = z.object({
   pending_devices: z.number().int().nullable(),
   /** A device that pairs waits until it is approved on the console's machine. */
   require_approval: z.boolean(),
-  /** The console's machine, as other devices name it. */
+  /** The console's machine, as other devices name it: the Machine name the operator set, else its host name. */
   machine: z.string(),
+  /** The Machine name the operator set; null names it by its host name. Null for a Paired device. */
+  machine_name: z.string().nullable().default(null),
   /** The Paired device asking; null for a Loopback client. */
   device: pairedDeviceSchema.nullable(),
 });
@@ -113,7 +115,13 @@ export const putRemoteAccessSchema = z.object({
 });
 export type PutRemoteAccess = z.infer<typeof putRemoteAccessSchema>;
 
-export const patchRemoteAccessSchema = z.object({ require_approval: z.boolean() });
+/** `PATCH /remote-access`: Require approval, the Machine name (null goes back to the host name), or both. */
+export const patchRemoteAccessSchema = z
+  .object({
+    require_approval: z.boolean().optional(),
+    machine_name: z.string().trim().min(1).max(64).nullable().optional(),
+  })
+  .refine((body) => body.require_approval !== undefined || body.machine_name !== undefined, 'at least one field');
 export type PatchRemoteAccess = z.infer<typeof patchRemoteAccessSchema>;
 
 export const createPairingCodeSchema = z.object({

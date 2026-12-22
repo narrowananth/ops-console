@@ -5,11 +5,12 @@ import {
   KEYBINDING_COMMANDS,
   type KeybindingCommand,
   MODEL_PICKER_JUMP_COMMANDS,
-  RELEASE_REPO,
   type Repo,
   SESSION_JUMP_COMMANDS,
   type Session,
   SessionKind,
+  TRIAGE_PROMPT,
+  TRIAGE_TITLE,
 } from '@ops-console/shared';
 import { useQuery } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -79,11 +80,6 @@ export const NEW_SESSION_IN = 'new-session-in';
 export const CHANGE_THEME = 'change-theme';
 export const FORWARDED_PORTS = 'forwarded-ports';
 export const ADD_REPO = 'add-repo';
-
-/** Triage an issue: the prompt a new Session with no Repo starts with, for a problem with Ops Console itself. */
-const TRIAGE_PROMPT = `Something in Ops Console is not working and I want to file an issue at https://github.com/${RELEASE_REPO}/issues.
-
-Ask me what I did and what I saw. Read the console's own log with \`ops-console logs\`, check \`ops-console status\`, and try to make it happen again. Then draft the issue: what I did, what happened, what should have happened, the version, and the log lines that show it. Leave out secrets, hostnames and anything private, and show me the draft before anything is filed.`;
 
 /**
  * Commands the palette lists by their own rows, or that only make sense as a key: jumps, the palette's own, and those
@@ -266,7 +262,7 @@ export function usePaletteSources(query: string, open: boolean): PaletteSources 
     searchTerms: ['triage', 'bug', 'issue', 'report', 'broken', 'debug', 'help', 'support'],
     run: () =>
       anonymous.mutate(
-        { title: 'Triage an Ops Console problem' },
+        { title: TRIAGE_TITLE },
         {
           onSuccess: (session) => {
             setStored(sessionDraftKey(session.id), z.string(), '', TRIAGE_PROMPT);

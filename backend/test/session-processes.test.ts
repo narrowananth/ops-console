@@ -217,7 +217,8 @@ describe('what a process runs with', () => {
       // The operator's home: HOME on macOS and Linux, USERPROFILE on Windows.
       expect(all).toContain(WINDOWS ? `USERPROFILE=${process.env.USERPROFILE}` : `HOME=${process.env.HOME}`);
       expect(all).toMatch(/PATH=/i);
-      // On Linux the one console variable is the process `$BROWSER` names, which is the process's own.
+      // The one console variable is the process's own id, which `ops-console browser open` reads.
+      expect(all).toContain(`OPS_CONSOLE_PROCESS_ID=${started.id}`);
       expect(all.replace(/OPS_CONSOLE_PROCESS_ID=\S+/, '')).not.toContain('OPS_CONSOLE');
       expect(all).not.toContain('sentinel');
     } finally {

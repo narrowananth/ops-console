@@ -11,6 +11,31 @@ export enum ProcessState {
   Stopped = 'stopped',
 }
 
+/** Where Google Chrome lives on macOS. */
+const MAC_CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+/** The names Chrome and Chromium install under on Linux, Google's first. */
+export const LINUX_CHROMES = ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser'];
+
+/**
+ * Where the Browser panel looks for Chrome when `OPS_CONSOLE_CHROME_PATH` names none: full paths on macOS and Windows,
+ * program names on the PATH on Linux. The daemon and `ops-console browser setup` look in the same places.
+ */
+export function chromeCandidates(
+  platform: string,
+  env: Record<string, string | undefined>,
+  join: (...parts: string[]) => string = (...parts) => parts.join(platform === 'win32' ? '\\' : '/'),
+): { paths: string[]; onPath: string[] } {
+  if (platform === 'linux') return { paths: [], onPath: LINUX_CHROMES };
+  if (platform === 'win32') {
+    // For every user, either Program Files, else for the user alone.
+    const roots = [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA].filter(
+      (root): root is string => !!root,
+    );
+    return { paths: roots.map((root) => join(root, 'Google', 'Chrome', 'Application', 'chrome.exe')), onPath: [] };
+  }
+  return { paths: [MAC_CHROME], onPath: [] };
+}
+
 export enum ChromeState {
   Ready = 'ready',
   Missing = 'missing',

@@ -68,12 +68,18 @@ export class RemoteAccessController {
     await this.remote.openTailscale();
   }
 
-  /** Require approval for new devices, on or off. */
+  /** Require approval for new devices, on or off, and the Machine name. */
   @Patch('remote-access')
   @RequiresScope(LOOPBACK_ONLY)
   patch(@Body() body: unknown): { data: RemoteAccessView } {
     const input = parseInput(patchRemoteAccessSchema, body, 'body');
-    return { data: this.remote.setRequireApproval(input.require_approval) };
+    if (input.machine_name !== undefined) this.remote.setMachineName(input.machine_name);
+    return {
+      data:
+        input.require_approval === undefined
+          ? this.remote.view(null)
+          : this.remote.setRequireApproval(input.require_approval),
+    };
   }
 
   @Post('pairing-codes')
