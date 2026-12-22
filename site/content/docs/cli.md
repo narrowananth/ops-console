@@ -29,6 +29,22 @@ Every `ops-console` command, the environment variables it reads, and where the c
 | `ops-console admin on --password-stdin` | The same, reading the password from a pipe |
 | `ops-console admin off` | Turn Administrator access off |
 | `ops-console admin status` | Print `on` or `off` and how it works (exit code 3 while off) |
+| `ops-console service install` | Install and start the background service, or repair it |
+| `ops-console service status` | Show the service's state, its log and its health checks |
+| `ops-console service restart` | Restart the service, as a change to `service.env` needs |
+| `ops-console service uninstall` | Stop the service and take it out of startup |
+| `ops-console service protect [--undo] [--yes]` | Linux: systemd settings so the system ends agents before the console when memory runs out. Asks for sudo. `--undo` removes them. See [Background work](/docs/maintenance/) |
+| `ops-console up` | Start the service if it is not running, and print how other devices reach it |
+| `ops-console up --lan` | The same, and open the console to this network: sets `OPS_CONSOLE_LAN=true` in `service.env` and turns [Remote access](/docs/remote-access/) to This network. `--no-lan` turns it off again |
+| `ops-console remote` | Print Remote access: the mode, the Remote port, the addresses and the devices |
+| `ops-console remote off`, `lan` or `tailscale` | Set Remote access: this machine only, this network over plain HTTP, or your tailnet over HTTPS. `--port <n>` sets the Remote port |
+| `ops-console remote approval on` or `off` | Turn Require approval for new devices on or off |
+| `ops-console pair [--scope <scope>]… [--name <label>]` | Make a Pairing code for another device: a QR code, a link and a code to type, valid 10 minutes, once. `read` is always on; add `sessions`, `connections`, `terminal` or `settings` |
+| `ops-console devices` | List Paired devices with their Verification codes |
+| `ops-console devices approve <code-or-id>` | Let in the waiting device that shows that Verification code |
+| `ops-console devices deny <code-or-id>` | Turn a waiting device away |
+| `ops-console devices revoke <code-or-id>` | End a Paired device at once |
+| `ops-console trace summary` | The busiest spans in the trace files. `--since 30m` keeps the last half hour; `--limit <n>` lists more than 25. See [Diagnostics](/docs/diagnostics/) |
 | `ops-console --version` | Print the installed version |
 
 Any other command prints the usage and exits with code 2.
@@ -50,6 +66,7 @@ Any other command prints the usage and exits with code 2.
 | `OPS_CONSOLE_NO_ADMIN` | Installers | Turn Administrator access off at install (it is on by default) |
 | `OPS_CONSOLE_NO_LINK` | Installers | Add no command link or PATH entry |
 | `OPS_CONSOLE_CHROME_PATH` | The console | The Chrome the Browser panel runs |
+| `OPS_CONSOLE_LAN` | The console, from `service.env` | `true` starts the console with Remote access on This network; `false` keeps This network off. `ops-console up --lan` sets it |
 
 ## Files and folders
 

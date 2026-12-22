@@ -37,7 +37,14 @@ Log lines, request bodies, pull request text and database rows can be written by
 
 ## The console is local
 
-The server listens on `127.0.0.1` only, and every request carries a session token made at startup. There is no tunnel. What leaves your machine is on [Data flow](/docs/data-flow/).
+The server listens on `127.0.0.1`, and every request carries a session token made at startup. What leaves your machine is on [Data flow](/docs/data-flow/).
+
+[Remote access](/docs/remote-access/) is off until you turn it on from this machine. It then opens a second port, the Remote port, on your network or behind Tailscale Serve. The Remote port never takes the session token: each other device pairs once with a code you make here, and holds only the Scopes you pick. Only someone at this machine turns Remote access on, makes codes, approves devices and revokes them.
+
+- A device with the Sessions Scope can have the agent run any command on this machine as you. Scopes limit what the device calls, not what the agent does.
+- On This network, codes and tokens cross the network in plain HTTP, and the console refuses a Masked field typed there. Tailscale is the safer route.
+- A run's commands can read the session token in `runtime.json`, so a run can turn Remote access on or make a Pairing code. Each change writes an Action Log entry and shows on every browser on this machine.
+- The Console relay, CLIProxy and the console's own tool routes never answer on the Remote port.
 
 ## Secrets
 

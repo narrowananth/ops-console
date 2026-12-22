@@ -101,3 +101,17 @@ See [Skills and Triggers](/docs/skills-and-triggers/).
 | Start at login | The Service manager starting the console when you log in |
 
 See [Platforms](/docs/platforms/) and [Administrator access](/docs/administrator-access/).
+
+## Remote access
+
+| Term | Meaning |
+| ---- | ------- |
+| Remote access | Whether other devices reach the console: Off, This network or Tailscale |
+| Remote port | The second port Remote access opens, which never takes the console's own sign-in |
+| Pairing code | A one-time link, QR code and typed code that lets one device in, valid 10 minutes |
+| Paired device | A browser on another machine that paired, with its own Scopes |
+| Pending device | A paired device waiting for you to approve it |
+| Verification code | The 8-character code a Pending device and this machine both show |
+| Scope | What a Paired device may do: read, sessions, connections, terminal, settings |
+
+See [Remote access and devices](/docs/remote-access/).

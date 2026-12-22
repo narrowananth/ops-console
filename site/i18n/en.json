@@ -51,7 +51,7 @@
     "connectorsBody": "Sign in once for every agent: GitHub, Jira, Slack, Sentry and more.",
     "connectorsMore": "Connectors",
     "localTitle": "Runs on your machine",
-    "localBody": "The server listens on 127.0.0.1 until you turn on Remote access. Secrets stay in your OS secret store, and Administrator access is yours to turn off.",
+    "localBody": "The server listens on 127.0.0.1. Turn on Remote access to reach it from your other devices over Tailscale or your network, each paired with the Scopes you pick. Secrets stay in your OS secret store.",
     "localMore": "Data flow",
     "platforms": "Platforms",
     "macBody": "13.5 or later, Apple silicon or Intel. launchd starts it at login.",
