@@ -1,6 +1,6 @@
 # Managed policy and outside MCP clients
 
-**Status:** ready
+**Status:** shipped
 **Design:** none. Settings › MCP clients sits in the Access group beside Remote access. The approval page and the
 Managed by notes use the existing Settings rows and the `components/ui` kit.
 
