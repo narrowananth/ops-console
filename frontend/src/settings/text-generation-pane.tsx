@@ -94,6 +94,7 @@ function ChoiceSection({ state }: { state: TextGeneration }) {
       sub="What writes Session titles, branch names, commit messages and pull request text. A generator is a model API: faster and cheaper than an agent run."
       aside={
         <Dropdown
+          className="min-w-40"
           label="Applying settings for"
           value={repo === null ? CONSOLE : repo.id}
           options={[
@@ -202,6 +203,7 @@ function ConsoleChoices({ state }: { state: TextGeneration }) {
         text="Writes Session titles, and the rest unless Source control says otherwise. Default keeps the console's own text. When the chosen generator is off or fails, Default writes instead."
       >
         <Dropdown
+          className="min-w-40"
           label="Text generator"
           value={state.generator_id ?? DEFAULT}
           options={[
@@ -218,6 +220,7 @@ function ConsoleChoices({ state }: { state: TextGeneration }) {
       )}
       <Row title="Source control" text="What writes commit messages, branch names and pull request text.">
         <Dropdown
+          className="min-w-40"
           label="Source control generator"
           value={state.source_control_generator_id ?? SAME}
           options={[
@@ -302,6 +305,7 @@ function RepoChoices({
         text="Writes this Repo's Session titles, and the rest unless Source control says otherwise."
       >
         <Dropdown
+          className="min-w-40"
           label="Text generator"
           value={current.generator_id ?? INHERIT}
           options={[
@@ -314,6 +318,7 @@ function RepoChoices({
       </Row>
       <Row title="Source control" text="What writes this Repo's commit messages, branch names and pull request text.">
         <Dropdown
+          className="min-w-40"
           label="Source control generator"
           value={current.source_control_generator_id ?? INHERIT}
           options={[

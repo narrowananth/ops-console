@@ -230,7 +230,7 @@ export function PrivacyPane() {
               }
               options={KEEP_SESSIONS}
               onChange={choose('delete_ended_sessions_after_days')}
-              className="w-44"
+              className="min-w-40"
             />
           </Row>
           <Row title="Delete every Session" text="Stops each run that is going first. Asks you to type DELETE.">
@@ -276,7 +276,7 @@ export function PrivacyPane() {
               value={days}
               options={MONITOR_DAYS}
               onChange={setDays}
-              className="w-48"
+              className="min-w-40"
               disabled={sampled.resolved_with_samples === 0}
             />
             <Button
@@ -297,7 +297,7 @@ export function PrivacyPane() {
               }
               options={KEEP_SAMPLES}
               onChange={choose('clear_resolved_alert_samples_after_days')}
-              className="w-44"
+              className="min-w-40"
             />
           </Row>
         </div>

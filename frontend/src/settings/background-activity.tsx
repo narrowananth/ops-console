@@ -93,8 +93,7 @@ function Choice({
   return (
     <Dropdown
       label={label}
-      compact
-      className="w-36"
+      className="min-w-40"
       value={String(value)}
       onChange={(picked) => onChange(Number(picked))}
       options={all.map((option) => ({ value: String(option.value), label: option.label }))}

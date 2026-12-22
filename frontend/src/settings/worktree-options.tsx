@@ -57,8 +57,7 @@ export function WorktreeOptions() {
         <RuleRow title="This machine" text={`Inherit leaves it to each Repo's ${PROJECT_FILE_NAME}.`}>
           <Dropdown
             label="Submodules on this machine"
-            compact
-            className="w-36"
+            className="min-w-40"
             value={machine.data ?? 'inherit'}
             disabled={machine.isPending || patch.isPending}
             onChange={(picked) => patch.mutate(picked === 'inherit' ? null : picked)}
@@ -102,8 +101,7 @@ function RepoSubmodules({ repo, machine }: { repo: Repo; machine: WorktreeSubmod
       <RuleRow title={repo.name} text={`${labelOf(resolved.value)}, from ${FROM[resolved.from]}.`}>
         <Dropdown
           label={`Submodules for ${repo.name}`}
-          compact
-          className="w-36"
+          className="min-w-40"
           value={repo.worktree_submodules ?? 'inherit'}
           disabled={patch.isPending}
           onChange={(picked) => patch.mutate({ id: repo.id, value: picked })}

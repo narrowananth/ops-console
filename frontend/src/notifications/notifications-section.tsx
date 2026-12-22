@@ -148,8 +148,7 @@ export function NotificationsSection() {
           >
             <Dropdown
               label="Session notifications"
-              compact
-              className="w-56"
+              className="min-w-40"
               value={mode}
               disabled={asking}
               onChange={(next) => void choose(next)}
@@ -238,8 +237,7 @@ export function ScreenReaderSection() {
           >
             <Dropdown
               label="Screen reader announcements"
-              compact
-              className="w-48"
+              className="min-w-40"
               value={level}
               onChange={setLevel}
               options={SCREEN_READER_LEVELS.map((one) => ({ value: one, label: SCREEN_READER_LABELS[one] }))}

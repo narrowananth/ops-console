@@ -189,8 +189,7 @@ export function CleanupRules({
           <RuleRow title="Keep worktrees with local changes" text={keep?.help ?? ''}>
             <Dropdown
               label="Keep worktrees with local changes"
-              compact
-              className="w-48"
+              className="min-w-40"
               value={rules.keep_when}
               disabled={disabled}
               onChange={(keep_when) => set({ keep_when })}

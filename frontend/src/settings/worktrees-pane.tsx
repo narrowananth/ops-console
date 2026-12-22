@@ -102,8 +102,7 @@ function RepoCleanup({ repo, global }: { repo: Repo; global: WorktreeCleanupRule
       <RuleRow title={repo.name} text={help}>
         <Dropdown
           label={`Automatic worktree cleanup for ${repo.name}`}
-          compact
-          className="w-32"
+          className="min-w-40"
           value={mode}
           disabled={patch.isPending}
           onChange={(next) =>

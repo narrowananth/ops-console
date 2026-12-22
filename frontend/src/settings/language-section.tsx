@@ -52,8 +52,7 @@ export function LanguageSection() {
           >
             <Dropdown
               label={t('language.language')}
-              compact
-              className="w-44"
+              className="min-w-40"
               value={languageValue}
               onChange={setLanguage}
               options={[
@@ -72,8 +71,7 @@ export function LanguageSection() {
           >
             <Dropdown
               label={t('language.timeFormat')}
-              compact
-              className="w-44"
+              className="min-w-40"
               value={format}
               onChange={setFormat}
               options={timestampFormatSchema.options.map((option) => ({ value: option, label: formatLabels[option] }))}
