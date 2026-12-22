@@ -19,6 +19,7 @@ export * from './git-host-accounts';
 export * from './health-watch';
 export * from './html-render';
 export * from './issue-trackers';
+export * from './issues';
 export * from './jsonc';
 export * from './keybindings';
 export * from './local-databases';

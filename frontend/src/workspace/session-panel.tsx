@@ -36,6 +36,8 @@ import {
   TrashIcon,
   VsCodeIcon,
 } from '../components/ui/icons';
+import { useIssuesReachable } from '../issues/issue-parts';
+import { SessionIssues } from '../issues/session-issues';
 import { ApiError } from '../lib/api';
 import { useLinkPullRequest } from '../lib/pr-host-queries';
 import { useRunAction, useSessionActions } from '../lib/project-file-queries';
@@ -509,6 +511,7 @@ export function SessionPanel({
   onClose: () => void;
 }) {
   const own = servers.filter((server) => server.session_id === session.id);
+  const issuesReachable = useIssuesReachable(session.repo_id);
   const update = useUpdateSession(session.id);
   const allRepos = useRepos().data?.data ?? [];
   const noun = changeRequestNoun(allRepos.find((repo) => repo.id === session.repo_id)?.host ?? GitHost.Github);
@@ -642,6 +645,11 @@ export function SessionPanel({
             {session.kind === SessionKind.Repo && <LinkPullRequest sessionId={session.id} noun={noun} />}
             {git?.row}
             {git?.workspace}
+          </Section>
+        )}
+        {session.repo_id !== null && issuesReachable && (
+          <Section label="Issues">
+            <SessionIssues sessionId={session.id} repoId={session.repo_id} />
           </Section>
         )}
         {own.length > 0 && (

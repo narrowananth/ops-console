@@ -21,7 +21,7 @@ export function ListPage({
   rail,
   children,
 }: {
-  page: 'sessions' | 'pull-requests' | 'settings';
+  page: 'sessions' | 'pull-requests' | 'issues' | 'settings';
   title: string;
   tip: string;
   icon: ReactNode;

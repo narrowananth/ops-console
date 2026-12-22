@@ -5,6 +5,7 @@ import {
   KEYBINDING_COMMANDS,
   type KeybindingCommand,
   MODEL_PICKER_JUMP_COMMANDS,
+  parseIssueRef,
   RELEASE_REPO,
   type Repo,
   SESSION_JUMP_COMMANDS,
@@ -29,6 +30,7 @@ import {
 import { hasHandler, runCommand } from '../keybindings/commands';
 import { copyText } from '../lib/clipboard';
 import { desktopBridge } from '../lib/desktop';
+import { lookupIssue } from '../lib/issue-queries';
 import { useIssueTracker } from '../lib/palette-queries';
 import {
   useAgentRuns,
@@ -99,6 +101,7 @@ const OWN_ROWS = new Set<KeybindingCommand>([
   'session.newWithoutRepo',
   'session.find',
   'usage.open',
+  'issues.open',
   'appearance.cycle',
   'theme.select',
   'workspace.focusNext',
@@ -505,16 +508,56 @@ export function usePaletteSources(query: string, open: boolean): PaletteSources 
       run: go('/pull-requests'),
     },
   );
+  actions.push({
+    kind: 'action',
+    value: 'action:issues',
+    title: 'Open issues',
+    description: tracker.data
+      ? repo
+        ? `${repo.name} · ${ISSUE_TRACKER_LABELS[tracker.data.kind]}`
+        : ISSUE_TRACKER_LABELS[tracker.data.kind]
+      : undefined,
+    searchTerms: [
+      'issues',
+      'issue',
+      'bugs',
+      'tracker',
+      'tickets',
+      'triage',
+      ...(tracker.data ? [tracker.data.kind] : []),
+    ],
+    shortcutCommand: 'issues.open',
+    run: go(repo ? `/issues?${new URLSearchParams({ repo: repo.id })}` : '/issues'),
+  });
   if (tracker.data) {
     const found = tracker.data;
     actions.push({
       kind: 'action',
-      value: 'action:issues',
-      title: 'Open issues',
+      value: 'action:issues-web',
+      title: 'Open issues on the tracker',
       description: repo ? `${repo.name} · ${ISSUE_TRACKER_LABELS[found.kind]}` : ISSUE_TRACKER_LABELS[found.kind],
-      searchTerms: ['issues', 'issue', 'bugs', 'tracker', 'tickets', 'triage', found.kind],
+      searchTerms: ['issues', 'issue', 'tracker', 'web', found.kind],
       icon: <ExternalIcon />,
       run: () => void window.open(found.url, '_blank', 'noopener'),
+    });
+  }
+  const typedRef = parseIssueRef(query);
+  if (typedRef !== null && (typedRef.prefix !== null || typedRef.shortcut)) {
+    const ref = typedRef.shortcut ? `sc-${typedRef.key}` : typedRef.key;
+    actions.push({
+      kind: 'action',
+      value: `action:issue-ref:${ref}`,
+      title: `Open issue ${ref}`,
+      description: 'Finds the Repo whose Jira, Linear or Shortcut tracker has it',
+      searchTerms: [query.trim(), ref, 'issue'],
+      run: async () => {
+        try {
+          const found = await lookupIssue(ref);
+          navigate(`/issues?${new URLSearchParams({ repo: found.repo_id, issue: found.issue.key })}`);
+        } catch (error) {
+          showPaletteNotice(error instanceof Error ? error.message : `Couldn't find ${ref}`, true);
+        }
+      },
     });
   }
   actions.push(

@@ -1128,6 +1128,46 @@ export const sessionPullRequests = sqliteTable(
   (table) => [primaryKey({ columns: [table.sessionId, table.number] })],
 );
 
+/** The issues linked to a Session, by hand or because the Session started from one (docs/specs/issues.md). */
+export const sessionIssues = sqliteTable(
+  'session_issues',
+  {
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'cascade' }),
+    /** The Repo whose issue tracker holds the issue. */
+    repoId: text('repo_id')
+      .notNull()
+      .references(() => repos.id, { onDelete: 'cascade' }),
+    /** The tracker's own id: `12`, `OPS-7`. */
+    key: text().notNull(),
+    /** `IssueTrackerKind` when it was linked. */
+    tracker: text().notNull(),
+    url: text().notNull(),
+    title: text().notNull(),
+    createdAt: text('created_at').notNull().default(nowIso),
+  },
+  (table) => [
+    primaryKey({ columns: [table.sessionId, table.repoId, table.key] }),
+    index('session_issues_issue_idx').on(table.repoId, table.key),
+  ],
+);
+
+/** A token the operator gave the console for one issue tracker account; the token itself is in the Keychain. */
+export const issueTrackerAccounts = sqliteTable(
+  'issue_tracker_accounts',
+  {
+    /** `IssueTrackerKind`. */
+    kind: text().notNull(),
+    /** The host, organization or workspace the token is for. */
+    account: text().notNull(),
+    /** Jira Cloud's sign-in email; null elsewhere. Not a secret. */
+    email: text(),
+    createdAt: text('created_at').notNull().default(nowIso),
+  },
+  (table) => [primaryKey({ columns: [table.kind, table.account] })],
+);
+
 /**
  * The worktree of a deleted Session, left for Worktree cleanup to remove once it is safe ("Delete worktrees with
  * deleted Sessions"). The row goes when the folder does.

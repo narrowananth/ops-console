@@ -104,6 +104,12 @@ const ICONS = {
       <path d="M6 7v10M18 17V10a3 3 0 0 0-3-3h-3M14 4l-2 3 2 3" />
     </>,
   ),
+  issues: icon(
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <circle cx="12" cy="12" r="1.5" fill="currentColor" />
+    </>,
+  ),
   integrations: icon(<path d="M9 7V3M15 7V3M7 7h10v5a5 5 0 0 1-10 0zM12 17v4" />),
   repos: icon(<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />),
   settings: icon(
@@ -119,6 +125,7 @@ const ICONS = {
 const PAGES = [
   { group: 'Work', path: '/sessions', label: 'Sessions', icon: ICONS.sessions },
   { group: 'Work', path: '/pull-requests', label: 'Pull requests', icon: ICONS.pullRequests },
+  { group: 'Work', path: '/issues', label: 'Issues', icon: ICONS.issues },
   { group: 'Work', path: '/monitor', label: 'Monitor', icon: ICONS.monitor },
   { group: 'Set up', path: '/repos', label: 'Repos', icon: ICONS.repos },
   { group: 'Set up', path: '/integrations', label: 'Integrations', icon: ICONS.integrations },
