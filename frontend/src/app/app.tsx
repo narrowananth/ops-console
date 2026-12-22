@@ -1,6 +1,7 @@
 import { ErrorCode, PairedDeviceState, UpdateStatus } from '@ops-console/shared';
 import { lazy, Suspense, useEffect, useRef } from 'react';
 import { matchPath, useLocation, useMatch, useNavigate } from 'react-router-dom';
+import { AskFirstLayer } from '../components/ui/ask-first';
 import { Button } from '../components/ui/button';
 import { ContextMenuLayer } from '../components/ui/context-menu';
 import { Empty } from '../components/ui/empty';
@@ -170,6 +171,7 @@ export function App() {
       </CrashBoundary>
       <TipLayer />
       <ContextMenuLayer />
+      <AskFirstLayer />
     </div>
   );
 }

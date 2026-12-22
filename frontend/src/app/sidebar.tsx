@@ -17,6 +17,7 @@ import { useRemoteAccess } from '../lib/remote-queries';
 import { remoteOrigin } from '../lib/session';
 import { accountsToSignIn } from '../mcp/sign-in-section';
 import { openPalette } from '../palette/palette-store';
+import { useHiddenPagesValue } from '../settings/general-preferences';
 import { settingsTabPath, TAB_GROUPS, tabOf } from '../settings/tabs';
 import { useSessionNavigation } from '../workspace/session-navigation';
 import { lastAddress } from './last-address';
@@ -382,7 +383,10 @@ export function Sidebar() {
   const collapsed = chosen || narrow;
   const badges = useBadges();
   const [tip, setTip] = useState<Tip | null>(null);
-  const groups = [...new Set(PAGES.map((page) => page.group))];
+  // Pages this browser hid in Settings › General; their addresses and the palette still reach them.
+  const hidden = useHiddenPagesValue();
+  const shown = PAGES.filter((page) => !(hidden as string[]).includes(page.path));
+  const groups = [...new Set(shown.map((page) => page.group))];
   // Each link goes back to its page's last address; moving re-reads them.
   useLocation();
   const sidebarKey = useShortcutLabel('sidebar.toggle');
@@ -420,17 +424,19 @@ export function Sidebar() {
                 {group}
               </div>
             )}
-            {PAGES.filter((page) => page.group === group).map((page) => (
-              <NavItem
-                key={page.path}
-                to={lastAddress(page.path)}
-                label={page.label}
-                icon={page.icon}
-                badge={badges[page.path]}
-                collapsed={collapsed}
-                onTip={setTip}
-              />
-            ))}
+            {shown
+              .filter((page) => page.group === group)
+              .map((page) => (
+                <NavItem
+                  key={page.path}
+                  to={lastAddress(page.path)}
+                  label={page.label}
+                  icon={page.icon}
+                  badge={badges[page.path]}
+                  collapsed={collapsed}
+                  onTip={setTip}
+                />
+              ))}
           </div>
         ))}
       </nav>

@@ -3,6 +3,7 @@ import { Fragment, type PointerEvent, type ReactNode, useRef, useState } from 'r
 import { z } from 'zod';
 import { consolePx, consoleWindow } from '../app/ui-store';
 import { ActionIcon } from '../components/ui/action-icon';
+import { askFirst } from '../components/ui/ask-first';
 import { Button } from '../components/ui/button';
 import { useNow } from '../components/ui/elapsed';
 import {
@@ -22,6 +23,7 @@ import { useCommand, useShortcutLabel } from '../keybindings/commands';
 import { useProcessAction, useProcesses, useScripts, useStartProcess } from '../lib/queries';
 import { useStored } from '../lib/remember';
 import { ascending } from '../lib/sort';
+import { readConfirmations } from '../settings/general-preferences';
 import { useBrowserPanel } from './browser-links';
 import { MenuButton, MenuHeading, MenuItem } from './menu-button';
 import { bySource, isRunning, stateLabel, stateSentence, stateTone } from './processes';
@@ -128,6 +130,18 @@ export function TerminalsDock({
   const scripts = useScripts(sessionId, true);
   const start = useStartProcess(sessionId);
   const act = useProcessAction(sessionId);
+  // A running terminal asks before it goes, while Settings › General says to.
+  const closeProcess = async (process: SessionProcess) => {
+    if (isRunning(process) && readConfirmations().terminal_close) {
+      const yes = await askFirst({
+        title: `Delete ${process.name}?`,
+        body: 'It is still running: deleting stops it and removes it with its output.',
+        action: 'Delete',
+      });
+      if (!yes) return;
+    }
+    act.mutate({ id: process.id, action: 'close' });
+  };
   const [stored, setStored] = useStored(TERMINALS_DOCK.key, z.number(), TERMINALS_DOCK.initial);
   const widest = Math.max(TERMINALS_DOCK.shortest, Math.floor(consoleWindow().height * 0.7));
   const [maximized, setMaximized] = useState(false);
@@ -171,7 +185,7 @@ export function TerminalsDock({
   };
   useCommand('terminal.new', newTerminal);
   useCommand('terminal.split', current === undefined ? null : () => run({ name: 'shell' }, true));
-  useCommand('terminal.close', current === undefined ? null : () => act.mutate({ id: current.id, action: 'close' }));
+  useCommand('terminal.close', current === undefined ? null : () => void closeProcess(current));
   useCommand('terminal.next', () => step(1));
   useCommand('terminal.previous', () => step(-1));
   const newKey = useShortcutLabel('terminal.new');
@@ -331,7 +345,7 @@ export function TerminalsDock({
                 closeKey,
               )}
               disabled={act.isPending}
-              onClick={() => act.mutate({ id: current.id, action: 'close' })}
+              onClick={() => void closeProcess(current)}
             >
               <TrashIcon />
             </IconButton>
@@ -411,7 +425,7 @@ export function TerminalsDock({
                       selected={one.id === current.id}
                       glyph={group.length === 1 ? null : index === 0 ? '┌' : index === group.length - 1 ? '└' : '├'}
                       onPick={() => setPicked(one.id)}
-                      onDelete={() => act.mutate({ id: one.id, action: 'close' })}
+                      onDelete={() => void closeProcess(one)}
                     />
                   );
                 }),

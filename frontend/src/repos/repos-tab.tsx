@@ -5,7 +5,7 @@ import { Empty } from '../components/ui/empty';
 import { Segmented } from '../components/ui/segmented';
 import { cardColumns } from '../lib/card-columns';
 import { useRepos } from '../lib/queries';
-import { ascending } from '../lib/sort';
+import { orderRepos, useRepoOrder } from '../settings/general-preferences';
 import { AddRepo } from './add-repo';
 import { RepoCard } from './repo-card';
 
@@ -26,9 +26,10 @@ export function ReposTab() {
   const [query, setQuery] = useState('');
   const [show, setShow] = useState<Show>('all');
   const all = repos.data?.data ?? [];
+  const [order] = useRepoOrder();
   const attention = all.filter(needsAttention).length;
   const needle = query.trim().toLowerCase();
-  const listed = ascending(all, (repo) => repo.name).filter(
+  const listed = orderRepos(all, order).filter(
     (repo) => (show === 'all' || needsAttention(repo)) && (needle === '' || matches(repo, needle)),
   );
 

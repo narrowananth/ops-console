@@ -43,9 +43,9 @@ import {
 } from '../lib/queries';
 import { readStored, setStored } from '../lib/remember';
 import { useSessionGroupActions, useSessionGroups } from '../lib/session-groups-queries';
-import { ascending } from '../lib/sort';
 import { useRegenerateTitle } from '../lib/text-generation-queries';
 import { GENERAL_SECTION_LABELS } from '../settings/general-pane';
+import { orderRepos, useRepoOrder } from '../settings/general-preferences';
 import { TABS } from '../settings/tabs';
 import { pullRequestPath, sessionDraftKey, sessionPath } from '../workspace/links';
 import { limitResetOf, settleBlocker, useLifecycleAct } from '../workspace/session-lifecycle';
@@ -166,9 +166,10 @@ export function usePaletteSources(query: string, open: boolean): PaletteSources 
   const cloneFolder = useCloneFolder();
   const pickFolder = usePickFolder();
   const importRepo = useImportRepo();
-  const usable = ascending(
+  const [repoOrder] = useRepoOrder();
+  const usable = orderRepos(
     (repos.data?.data ?? []).filter((repo) => !repo.missing),
-    (repo) => repo.name,
+    repoOrder,
   );
   const allSessions = sessions.data ?? [];
   const activeSession = allSessions.find((session) => session.id === activeId) ?? null;

@@ -375,3 +375,20 @@ test('with CLIProxy on, the button shows its status and the popover pauses Refre
     'CLIProxy picks the account',
   );
 });
+
+test('Usage bars set to Remaining in Settings › General fill with what is left', async ({ page }) => {
+  await listAccounts(page, four(), 'a2');
+  await page.goto(`${daemon.url}/settings#token=${daemon.token}`);
+  await page.getByRole('group', { name: 'Usage bars' }).getByText('Remaining').click();
+  const { pill, popover } = await open(page);
+  await pill.click();
+  const ops = popover.getByRole('listitem', { name: 'ops@example.com' });
+  await expect(ops).toContainText('24% left · resets in');
+  await expect(ops).toContainText('42% left · resets in');
+
+  await page.goto(`${daemon.url}/settings#token=${daemon.token}`);
+  await page.getByRole('group', { name: 'Usage bars' }).getByText('Used').click();
+  await open(page);
+  await pill.click();
+  await expect(ops).toContainText('76% · resets in');
+});

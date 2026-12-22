@@ -258,11 +258,14 @@ test('the Terminals dock explains itself when empty, runs a shell the operator t
   expect((await processesOf(request, id)).map((p) => p.state)).toEqual(['running', 'running']);
   await page.getByRole('button', { name: 'Terminals' }).click();
 
-  // Delete is the one way to end a terminal: a running one is stopped and taken off the list in one step.
+  // Delete is the one way to end a terminal: a running one asks first, then is stopped and taken off the list.
   await expect(dock.getByRole('button', { name: 'Stop' })).toHaveCount(0);
+  const ask = page.getByRole('alertdialog');
   await dock.getByRole('button', { name: 'Delete terminal' }).click();
+  await ask.getByRole('button', { name: 'Delete' }).click();
   await expect.poll(async () => (await processesOf(request, id)).map((p) => p.name)).toEqual(['shell-2']);
   await dock.getByRole('button', { name: 'Delete terminal' }).click();
+  await ask.getByRole('button', { name: 'Delete' }).click();
   await expect.poll(async () => (await processesOf(request, id)).length).toBe(0);
   await expect(dock.getByRole('heading', { name: 'No terminals yet' })).toBeVisible();
 });
@@ -392,8 +395,9 @@ test("Run lists the folder's package.json scripts and starts one; Restart runs i
   await expect(dock.locator('.xterm-rows:visible')).toContainText('hello-from-script');
   expect((await processesOf(request, id)).find((p) => p.name === 'hello')?.state).toBe('running');
 
-  // Deleting a running script ends it and takes it off the list.
+  // Deleting a running script asks, then ends it and takes it off the list.
   await dock.getByRole('button', { name: 'Delete terminal' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
   await expect.poll(async () => (await processesOf(request, id)).some((p) => p.name === 'hello')).toBe(false);
 });
 

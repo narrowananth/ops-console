@@ -221,7 +221,11 @@ test('Add an account: Name it first sends the name with the new account, and Ski
 }) => {
   const sent = await routeAccounts(page, [CLAUDE(), CODEX()]);
   await page.goto(`${daemon.url}/settings?tab=accounts#token=${daemon.token}`);
-  await page.getByRole('button', { name: 'Add a Codex account' }).click();
+  const add = page.getByRole('button', { name: 'Add a Codex account' });
+  // The card sits below the fold; a scroll that lands after the click would close its menu.
+  await add.scrollIntoViewIfNeeded();
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await add.click();
   await page.getByRole('menuitem', { name: 'Name it first…' }).click();
   const naming = page.getByRole('alertdialog', { name: 'Add a Codex account' });
   await naming.getByRole('textbox', { name: 'Account name' }).fill('Side project');

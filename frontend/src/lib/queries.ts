@@ -1715,8 +1715,9 @@ export function useDeleteSession() {
         () => forgetSessions((one) => one === id),
       ),
     onSuccess: (_none, { id }) => {
-      client.setQueriesData<Session[]>({ queryKey: queryKeys.sessions }, (list) =>
-        list?.filter((session) => session.id !== id),
+      // The Archive's pages share the key but are not a list; the read after this redraws them.
+      client.setQueriesData<unknown>({ queryKey: queryKeys.sessions }, (list: unknown) =>
+        Array.isArray(list) ? list.filter((session: Session) => session.id !== id) : list,
       );
       void client.invalidateQueries({ queryKey: queryKeys.sessions });
     },

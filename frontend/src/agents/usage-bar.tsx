@@ -1,3 +1,5 @@
+import { useUsageBarModeValue } from '../settings/general-preferences';
+
 /** From this percent used, a window's bar turns to the accent colour. */
 export const FIVE_HOUR_HOT = 90;
 export const WEEKLY_HOT = 80;
@@ -36,20 +38,22 @@ export function UsageBar({
   accentAt: number;
 }) {
   const hot = pct !== null && pct >= accentAt;
+  // Settings › General: fill with what is used, or with what is left.
+  const remaining = useUsageBarModeValue() === 'remaining';
+  const shown = pct === null ? 0 : remaining ? Math.max(0, 100 - pct) : Math.min(pct, 100);
   return (
     <div className="grid grid-cols-[48px_minmax(0,1fr)_auto] items-center gap-2.5">
       <span title={tip} className="text-xs text-neutral-700">
         {label}
       </span>
       <span className="block h-1.5 overflow-hidden rounded-full bg-neutral-200" aria-hidden>
-        <span
-          className={`block h-1.5 rounded-full ${hot ? 'bg-accent' : 'bg-text'}`}
-          style={{ width: `${Math.min(pct ?? 0, 100)}%` }}
-        />
+        <span className={`block h-1.5 rounded-full ${hot ? 'bg-accent' : 'bg-text'}`} style={{ width: `${shown}%` }} />
       </span>
-      {/* 24ch holds the longest, "100% · resets in 23h 59m", on one line, so every row's bar ends at the same place. */}
-      <span className={`w-[24ch] font-mono text-xs whitespace-nowrap ${hot ? 'text-accent-700' : 'text-neutral-800'}`}>
-        {pct === null ? 'no usage yet' : `${Math.round(pct)}% · ${resetsIn(resetsAt)}`}
+      {/* 24ch holds the longest, "100% · resets in 23h 59m" (29ch with " left"), on one line, so every row's bar ends at the same place. */}
+      <span
+        className={`${remaining ? 'w-[29ch]' : 'w-[24ch]'} font-mono text-xs whitespace-nowrap ${hot ? 'text-accent-700' : 'text-neutral-800'}`}
+      >
+        {pct === null ? 'no usage yet' : `${Math.round(shown)}%${remaining ? ' left' : ''} · ${resetsIn(resetsAt)}`}
       </span>
     </div>
   );

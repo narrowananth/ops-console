@@ -52,7 +52,7 @@ export const TABS: { id: SettingsTab; group: SettingsGroup; label: string; sub: 
     id: 'general',
     group: PREFERENCES,
     label: 'General',
-    sub: 'language, time format, quit shortcut, background work, this machine',
+    sub: 'language, time format, confirmations, sidebar, background work, this machine',
     icon: icon(
       <>
         <rect x="3" y="4" width="18" height="12" rx="2" />

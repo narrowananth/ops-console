@@ -1,6 +1,6 @@
 # Settings pages: the rest of t3code's rows
 
-**Status:** draft
+**Status:** shipped
 **Design:** Settings (`design/ops-console-sidebar.html`), with the pages below added to its list
 
 ## Problem
