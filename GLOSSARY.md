@@ -1227,10 +1227,36 @@ that drags the window, with the macOS traffic lights inset on its left, or the W
 right in the page's theme. Session windows and browser tabs have the system's bar or none.
 _Avoid_: title bar, drag region
 
-**Theme**:
+**Appearance mode**:
 Light, Dark or System, which follows the machine's setting as it changes. Set in Settings › Appearance; the sidebar's
 light/dark button picks Light or Dark. Kept by the browser.
-_Avoid_: color scheme, mode
+_Avoid_: theme, color scheme
+
+**Theme**:
+A named set of colours the console draws in, for light, dark or both, with optional Custom CSS. Settings › Appearance
+picks one for light and one for dark from the standard theme, the built-ins, the Published themes and the Custom themes.
+Kept by the browser.
+_Avoid_: skin, palette
+
+**Custom theme**:
+A Theme this browser keeps: made in the Theme editor, duplicated, or imported from a file or Open VSX. Other browsers
+don't see it until it is exported or published.
+
+**Published theme**:
+A Theme in a file in the data folder's `themes/`, with an optional background image beside it. Every browser of the
+console lists it. Written by the API, `ops-console theme set`, the agent's `set_theme` or by hand.
+
+**Environment theme**:
+The Theme, and the Appearance mode, set for every browser of the console. Each browser switches to it once when it is
+set, then keeps whatever the operator picks there afterwards.
+
+**Theme editor**:
+The floating window that makes and edits Custom themes over any page, so the colours show in place as they change.
+Opened from Create theme, Edit, or its shortcut.
+
+**Session row layout**:
+Which pieces of a Session row show on which of its three lines in the Sessions list, and which are hidden. Set in
+Settings › Appearance › Session rows, and kept by the browser.
 
 **Desktop link**:
 An `ops-console://` link the Desktop app opens: a Session, a pull request, or the pairing link of a console on another
