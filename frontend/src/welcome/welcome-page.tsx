@@ -1,6 +1,6 @@
 import { AGENT_NAME, type PastProject, RUNNABLE_AGENTS, type WelcomeImportResult } from '@ops-console/shared';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { z } from 'zod';
 import { AddAccountGrid, ProviderSignInDialog, type SignInDialogState } from '../agents/agent-sign-in';
 import { SignInLinkDialog } from '../agents/sign-in-link-dialog';
@@ -238,7 +238,7 @@ function ProjectsStep({ onImported }: { onImported: (result: WelcomeImportResult
   );
 }
 
-function ImportSummary({ result }: { result: WelcomeImportResult }) {
+export function ImportSummary({ result }: { result: WelcomeImportResult }) {
   return (
     <div role="status" className="mt-4 rounded-lg border border-line bg-bg px-4 py-3 text-[13px]">
       <div className="font-semibold">
@@ -305,6 +305,13 @@ export function WelcomePage() {
       >
         <ProjectsStep onImported={setResult} />
         {result && <ImportSummary result={result} />}
+        <p className="mt-3 mb-0 text-xs text-neutral-700">
+          To pick conversations one by one, open{' '}
+          <Link to="/import-history" className="text-accent-700">
+            Import history
+          </Link>
+          .
+        </p>
       </Step>
       <Step n={3} title="Start" sub="Settings › About opens this page again.">
         <div className="flex items-center gap-3">

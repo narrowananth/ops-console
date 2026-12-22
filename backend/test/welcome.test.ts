@@ -201,4 +201,44 @@ describe('Welcome', () => {
     const { daemon } = await start();
     expect((await api(daemon).post('/welcome/import', { paths: [], conversations: true })).status).toBe(400);
   });
+
+  it("imports the conversations picked one by one, each in its own folder's Repo, once", async () => {
+    const { daemon, claude, codex } = await start();
+    const orders = await makeRepo('orders-api');
+    const billing = await makeRepo('billing-api');
+    await claudeConversation(claude, orders, 'c1', 'Fix the login');
+    await claudeConversation(claude, orders, 'c2', 'Left behind');
+    await claudeConversation(claude, billing, 'c3', 'Refund flow');
+    await codexConversation(codex, billing, 'x1', 'Codex task');
+    const picked = {
+      conversations: [
+        { agent: 'claude', id: 'c1' },
+        { agent: 'claude', id: 'c3' },
+        { agent: 'codex', id: 'x1' },
+        { agent: 'claude', id: 'gone' },
+      ],
+    };
+
+    const answer = await api(daemon).post('/welcome/import-conversations', picked);
+    expect(answer.status).toBe(200);
+    expect(answer.body.data).toEqual({
+      repos: 2,
+      sessions: 2,
+      skipped: [
+        { path: billing, reason: '1 Codex conversation: no Codex account to hold them' },
+        { path: 'claude:gone', reason: "Not found in the agent's history" },
+      ],
+    });
+    const titles = (await api(daemon).get('/sessions?kind=repo')).body.data.map((one: { title: string }) => one.title);
+    expect(titles.sort()).toEqual(['Fix the login', 'Refund flow']);
+
+    const again = await api(daemon).post('/welcome/import-conversations', picked);
+    expect(again.body.data).toMatchObject({ repos: 0, sessions: 0 });
+    expect((await api(daemon).get('/sessions?kind=repo')).body.data).toHaveLength(2);
+  });
+
+  it('refuses an empty pick', async () => {
+    const { daemon } = await start();
+    expect((await api(daemon).post('/welcome/import-conversations', { conversations: [] })).status).toBe(400);
+  });
 });

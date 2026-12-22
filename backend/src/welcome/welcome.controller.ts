@@ -1,5 +1,6 @@
 import { Body, Controller, Get, HttpCode, Inject, Post } from '@nestjs/common';
 import {
+  conversationImportSchema,
   type PastWork,
   Scope,
   type WelcomeImportResult,
@@ -36,5 +37,12 @@ export class WelcomeController {
   @HttpCode(200)
   async import(@Body() body: unknown): Promise<{ data: WelcomeImportResult }> {
     return { data: await this.welcome.import(parseInput(welcomeImportSchema, body, 'body')) };
+  }
+
+  /** The past conversations picked one by one, each a Session in its folder's Repo. */
+  @Post('import-conversations')
+  @HttpCode(200)
+  async importConversations(@Body() body: unknown): Promise<{ data: WelcomeImportResult }> {
+    return { data: await this.welcome.importConversations(parseInput(conversationImportSchema, body, 'body')) };
   }
 }

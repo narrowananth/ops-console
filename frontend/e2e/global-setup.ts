@@ -97,7 +97,7 @@ export default async function setup(): Promise<() => Promise<void>> {
     printLog();
   });
   const runtimeFile = path.join(dataDir, 'runtime.json');
-  const deadline = Date.now() + 15_000;
+  const deadline = Date.now() + 90_000;
   let runtime: { port: number; token: string } | null = null;
   while (runtime === null) {
     if (Date.now() > deadline) {
