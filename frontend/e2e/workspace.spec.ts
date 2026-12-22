@@ -178,7 +178,7 @@ test('+ New picks a Repo and a branch, or no Repo, and starts a Session there', 
   await page.getByRole('option', { name: /^release/ }).click();
   await expect(branch).toContainText('release');
   await page.getByRole('button', { name: 'Start', exact: true }).click();
-  await expect.poll(() => started).toEqual([{ repo_id: 'r1', branch: 'release' }]);
+  await expect.poll(() => started).toEqual([{ repo_id: 'r1', branch: 'release', workspace_mode: 'worktree' }]);
 
   // With no Repo there is no branch to pick.
   await page.getByRole('button', { name: '+ New' }).click();
@@ -213,7 +213,9 @@ test('+ New starts on a branch only origin has, or on a new branch typed into th
   await expect(page.getByRole('option', { name: /^teammate-fix/ })).toContainText('on origin');
   await page.getByRole('option', { name: /^teammate-fix/ }).click();
   await page.getByRole('button', { name: 'Start', exact: true }).click();
-  await expect.poll(() => started).toEqual([{ repo_id: 'r1', branch: 'teammate-fix', from_origin: true }]);
+  await expect
+    .poll(() => started)
+    .toEqual([{ repo_id: 'r1', branch: 'teammate-fix', from_origin: true, workspace_mode: 'worktree' }]);
 
   await page.getByRole('button', { name: '+ New' }).click();
   await branch.click();
@@ -221,7 +223,14 @@ test('+ New starts on a branch only origin has, or on a new branch typed into th
   await page.getByRole('option', { name: /Create brand-new/ }).click();
   await expect(branch).toContainText('brand-new');
   await page.getByRole('button', { name: 'Start', exact: true }).click();
-  await expect.poll(() => started.at(-1)).toEqual({ repo_id: 'r1', branch: 'brand-new', new_branch: true });
+  await expect
+    .poll(() => started.at(-1))
+    .toEqual({
+      repo_id: 'r1',
+      branch: 'brand-new',
+      new_branch: true,
+      workspace_mode: 'worktree',
+    });
 });
 
 test('the state chips, the Repo filter and a search narrow the list; a search matches Repo, branch and title', async ({
