@@ -49,6 +49,10 @@ async function runAsApp() {
   await chmod(plistFile, 0o600);
   await writeFile(log, '');
   launchctl('bootout', `${domain}/${label}`);
+  // bootout only asks the last dev backend to stop: bootstrap fails with error 5 until launchd has let the label go.
+  for (const until = Date.now() + 15_000; launchctl('list', label).status === 0 && Date.now() < until; ) {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
   const started = launchctl('bootstrap', domain, plistFile);
   if (started.status !== 0) {
     console.error(`launchd did not start ${name}: ${`${started.stdout}${started.stderr}`.trim()}`);
