@@ -1,9 +1,11 @@
 import { type BrowserProfile, INCOGNITO_PROFILE, SESSION_PROFILE } from '@ops-console/shared';
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { PersonIcon } from '../components/ui/icons';
 import { useBrowserProfiles, useChooseProfile, useClearProfile, useCreateProfile } from '../lib/browser-queries';
 import { useClearBrowserData } from '../lib/queries';
+import { settingsTabPath } from '../settings/tabs';
 import { MenuButton, MenuHeading, MenuItem } from './menu-button';
 
 /** What the operator asked for, waiting on the confirm dialog. */
@@ -18,7 +20,8 @@ export function profileName(choice: string, profiles: BrowserProfile[]): string 
 
 /**
  * The toolbar's cookie profile menu: the Session's own jar, Incognito (nothing kept after its Chrome closes), or a named
- * profile shared with the Sessions that pick it; a new profile; and clearing the jar in use. Switching closes the Session's tabs, so it asks first, as clearing does.
+ * profile shared with the Sessions that pick it; a new profile; clearing the jar in use; and Settings › Browser to
+ * manage them. Switching closes the Session's tabs, so it asks first, as clearing does.
  */
 export function ProfileMenu({ sessionId, profile }: { sessionId: string; profile: string }) {
   const profiles = useBrowserProfiles();
@@ -26,6 +29,7 @@ export function ProfileMenu({ sessionId, profile }: { sessionId: string; profile
   const create = useCreateProfile();
   const clearSession = useClearBrowserData(sessionId);
   const clearProfile = useClearProfile();
+  const navigate = useNavigate();
   const [asked, setAsked] = useState<Asked | null>(null);
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState('');
@@ -129,6 +133,14 @@ export function ProfileMenu({ sessionId, profile }: { sessionId: string; profile
               }}
             >
               {named ? `Clear ${current}'s cookies` : "Clear this Session's cookies"}
+            </MenuItem>
+            <MenuItem
+              onClick={() => {
+                close();
+                navigate(settingsTabPath('browser'));
+              }}
+            >
+              Manage profiles…
             </MenuItem>
           </>
         )}

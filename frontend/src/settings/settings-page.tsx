@@ -12,6 +12,7 @@ import { AboutPane } from './about-pane';
 import { AgentClisSection } from './agent-clis';
 import { AppearancePane } from './appearance-pane';
 import { ArchivePane } from './archive-pane';
+import { BrowserPane } from './browser-pane';
 import { ChatPane } from './chat-pane';
 import { DiagnosticsPane } from './diagnostics-pane';
 import { DiffsPane } from './diffs-pane';
@@ -172,6 +173,7 @@ function SettingsTabs() {
             {tab === 'text' && <TextGenerationPane />}
             {tab === 'sessions' && <SessionsSettingsPane />}
             {tab === 'worktrees' && <WorktreesPane />}
+            {tab === 'browser' && <BrowserPane />}
             {tab === 'storage' && <StoragePane />}
             {tab === 'archive' && <ArchivePane />}
           </div>

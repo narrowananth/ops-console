@@ -1,6 +1,6 @@
 import { type ReactNode, useRef } from 'react';
-import { useBrowserPanel } from '../browser/browser-links';
-import { isLoopbackUrl, isWebUrl } from '../browser/loopback';
+import { useBrowserPanel, useOpensInPanel } from '../browser/browser-links';
+import { isWebUrl } from '../browser/loopback';
 import { useLinkMenu } from './reply-links';
 
 const PIECES = /(\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\([^)\s]+\)|https?:\/\/[^\s<>`]+)/;
@@ -9,12 +9,14 @@ const MARKDOWN_LINK = /^\[([^\]]+)\]\(([^)\s]+)\)$/;
 const TRAILING = /[.,;:!?)\]'"]+$/;
 
 /**
- * A link in agent text. A loopback page opens in the Session's Browser panel when the Session has one; any other link,
+ * A link in agent text. A link opens in the Session's Browser panel when the Session has one and Settings › Browser's "Open links in" takes
+ * it (by default, a page on this machine); any other link,
  * and a click with Cmd, Ctrl, Shift or Alt, opens a new tab of the operator's own browser. A right click offers both,
  * and copying it.
  */
 export function TextLink({ href, children }: { href: string; children: ReactNode }) {
   const panel = useBrowserPanel();
+  const inPanel = useOpensInPanel();
   const link = useRef<HTMLAnchorElement>(null);
   const menu = useLinkMenu(href, () => link.current?.textContent ?? '');
   return (
@@ -27,7 +29,7 @@ export function TextLink({ href, children }: { href: string; children: ReactNode
       rel="noopener noreferrer"
       className="text-info underline break-all"
       onClick={(event) => {
-        if (!panel || !isLoopbackUrl(href)) return;
+        if (!panel || !inPanel(href)) return;
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         panel.open(href);
