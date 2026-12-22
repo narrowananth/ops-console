@@ -340,6 +340,12 @@ describe('runs', () => {
     const hold = gate();
     daemon.sdk.script({ wait: hold.promise });
     await api(daemon).post(`/sessions/${first}/messages`, { text: 'one' });
+    // The fake hands out scripts in call order: the second Session's run must not reach it first and take the hold.
+    await until(
+      () => daemon.sdk.calls.length,
+      (calls) => calls === 1,
+      'the first run to reach the agent',
+    );
 
     const busy = await api(daemon).post(`/sessions/${first}/messages`, { text: 'again' });
     expect(busy.status).toBe(409);

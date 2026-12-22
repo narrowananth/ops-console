@@ -4,6 +4,7 @@ import { getSessionMessages, type SessionStore, type SessionStoreEntry } from '@
 import { Logger } from '@nestjs/common';
 import type { Message } from '@ops-console/shared';
 import { autoMemoryRestores, isAutoMemoryPath, undoAutoMemoryWrites } from './claude-auto-memory';
+import { withBackgroundOutput } from './claude-tasks';
 import { type ServerLabel, toMessages } from './parts';
 
 /** The folder name Claude Code files a working directory's transcripts under. */
@@ -159,10 +160,11 @@ export class Transcripts {
     const skipped = skip?.size ?? 0;
     const kept = parsed?.messages;
     if (kept && kept.entries === entries && kept.skipped === skipped && kept.label === (label ?? null))
-      return kept.value;
+      return withBackgroundOutput(kept.value, sdkSessionId);
     const value = toMessages(entries, skip, label);
     if (parsed) parsed.messages = { entries, skipped, label: label ?? null, value };
-    return value;
+    // A background shell's output lives in its own file, which may grow after the transcript last changed.
+    return withBackgroundOutput(value, sdkSessionId);
   }
 
   /**
@@ -229,6 +231,41 @@ export class Transcripts {
     const tail = Buffer.alloc(cached.tail.length);
     await handle.read(tail, 0, tail.length, cached.offset - tail.length);
     return tail.equals(cached.tail);
+  }
+
+  /**
+   * What one subagent of the conversation said and did, oldest first: its own transcript, which Claude Code keeps
+   * beside the conversation's (`<sdk session id>/subagents/agent-<id>.jsonl`). Null when there is none.
+   */
+  async subagentMessages(
+    sdkSessionId: string,
+    configDir: string,
+    agentId: string,
+    label: ServerLabel | null | undefined,
+  ): Promise<Message[] | null> {
+    if (!/^[A-Za-z0-9_-]+$/.test(agentId)) return null;
+    const key = await this.find(sdkSessionId, configDir);
+    if (key === null) return null;
+    const file = path.join(configDir, 'projects', key, sdkSessionId, 'subagents', `agent-${agentId}.jsonl`);
+    const text = await readFile(file, 'utf8').catch(() => null);
+    if (text === null) return null;
+    // The subagent's own entries are its main line; the fields `toMessages` reads take the SDK's names.
+    const entries = text.split('\n').flatMap((line) => {
+      const entry = entryOf(line);
+      if (entry === null || (entry.type !== 'user' && entry.type !== 'assistant')) return [];
+      return [
+        {
+          type: entry.type,
+          uuid: entry.uuid,
+          message: entry.message,
+          parent_tool_use_id: null,
+          timestamp: entry.timestamp,
+          is_meta: entry.isMeta === true,
+          isCompactSummary: entry.isCompactSummary === true,
+        },
+      ];
+    });
+    return toMessages(entries, undefined, label);
   }
 
   /** The newest name Claude Code gave the conversation (`ai-title` entries); null when it has not named it yet. */

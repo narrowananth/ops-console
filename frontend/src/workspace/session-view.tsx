@@ -15,6 +15,7 @@ import { ReplyFilesProvider } from '../agents/reply-links';
 import { SubagentRow } from '../agents/subagent-row';
 import { Timeline, type TimelineHandle } from '../agents/timeline';
 import { FindActive, WorkFolder } from '../agents/timeline-context';
+import { TodoPanel } from '../agents/todo-panel';
 import { outputsByMessage } from '../agents/transcript';
 import { BROWSE_PARAM, setActiveBrowserPanel } from '../app/web-links';
 import { useAppearance } from '../appearance/settings';
@@ -981,7 +982,11 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                               footer={
                                 // The Session keeps the latest run's subagents, so the row ends the last agent turn.
                                 messages.data.at(-1)?.role === 'agent' && (
-                                  <SubagentRow subagents={session.subagents} branch={session.branch} />
+                                  <SubagentRow
+                                    sessionId={session.id}
+                                    subagents={session.subagents}
+                                    branch={session.branch}
+                                  />
                                 )
                               }
                             />
@@ -1006,6 +1011,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                 <SelectionActions container={latest.scroller} actions={selectionActions} />
               </div>
               {hasDiff && <WorktreeSetupCard sessionId={id} />}
+              <TodoPanel messages={messages.data ?? NO_MESSAGES} />
               <SubagentApprovals session={session} />
               <SubagentWait subagents={session.subagents} stopping={stop.isPending} onStop={() => stop.mutate()} />
               {messages.isPending && <SyncingMessages />}

@@ -234,6 +234,7 @@ export const queryKeys = {
   awsProfiles: ['aws-profiles'] as const,
   alert: (id: string) => ['monitor', 'alert', id] as const,
   messages: (id: string) => ['messages', id] as const,
+  subagentMessages: (id: string, agentId: string) => ['messages', id, 'subagent', agentId] as const,
   outputs: (id: string) => ['outputs', id] as const,
   sessionDiff: (id: string) => ['session-diff', id] as const,
   browser: (id: string) => ['session-browser', id] as const,
@@ -1924,6 +1925,19 @@ export function useMessages(sessionId: string) {
   });
 }
 
+/** A subagent's own transcript; read again while it works. */
+export function useSubagentMessages(sessionId: string, agentId: string, working: boolean) {
+  return useQuery({
+    queryKey: queryKeys.subagentMessages(sessionId, agentId),
+    queryFn: () =>
+      apiGet(
+        `/sessions/${sessionId}/subagents/${encodeURIComponent(agentId)}/messages`,
+        z.object({ data: z.array(messageSchema) }),
+      ).then((b) => b.data),
+    refetchInterval: working ? 2000 : false,
+  });
+}
+
 /**
  * Puts one streamed part into the cached transcript, so a run's output needs no read of the whole file. False when the
  * part cannot be placed (a part before it is missing): the caller reads the transcript instead.
@@ -2143,6 +2157,8 @@ export type DiffRequest = {
   base?: string | null;
   commit?: string | null;
   turn?: number | null;
+  /** The first turn of a range ending at `turn`; left out, `turn` alone. */
+  from_turn?: number | null;
   ignore_whitespace?: boolean;
 };
 
@@ -2153,6 +2169,7 @@ function diffParams(query: DiffRequest): string {
   if (query.base) params.set('base', query.base);
   if (query.commit) params.set('commit', query.commit);
   if (query.turn !== undefined && query.turn !== null) params.set('turn', String(query.turn));
+  if (query.from_turn !== undefined && query.from_turn !== null) params.set('from_turn', String(query.from_turn));
   if (query.ignore_whitespace) params.set('ignore_whitespace', 'true');
   return params.toString();
 }

@@ -61,6 +61,7 @@ import { RUN_HOST_ENV, type RunHostEnv } from '../../workspace/host-access';
 import { AGENT_CONFIG, type AgentConfig } from '../agent-config';
 import { AgentRuntimeSettings } from '../agent-runtime-settings';
 import { Attachments } from '../attachments';
+import { ClaudeTasks } from '../claude-tasks';
 import { CompactedCopies } from '../compacted-copies';
 import { ConnectionLookup } from '../connection-lookup';
 import { goalOf, goalRow, isGoalAcknowledgement, nextClaudeGoal } from '../goals';
@@ -77,6 +78,7 @@ import {
   contentSchema,
   EDIT_TOOLS,
   questionInputSchema,
+  resultText,
   stepText,
   streamingStep,
   toolResults,
@@ -231,6 +233,8 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
   /** Each run's query, once its Claude Code process said it serves MCP Apps. */
   private readonly appQueries = new WeakMap<Run, ClaudeAppQuery>();
   private closing = false;
+  /** Background shells and workflows of the runs under way. */
+  private readonly tasks = new ClaudeTasks<Run>((run, index) => this.host.output(run, index));
 
   constructor(
     @Inject(STORE) private readonly store: Store,
@@ -612,6 +616,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       unwatch();
       detachApps();
       this.abandonCalls(run);
+      this.tasks.stop(run);
       this.appQueries.delete(run);
       // A reply that needed no tool never waited for the code update: the run still ends after it.
       await run.fetching;
@@ -952,6 +957,12 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     }
     if (message.type === 'system' && (message.subtype === 'task_started' || message.subtype === 'task_notification')) {
       this.trackSubagent(run, message);
+      if (message.subtype === 'task_started') this.tasks.started(run, message);
+      else void this.tasks.ended(run, message);
+      return;
+    }
+    if (message.type === 'system' && message.subtype === 'task_progress') {
+      this.tasks.progress(run, message);
       return;
     }
     if (message.type === 'system' && message.subtype === 'background_tasks_changed') {
@@ -1011,6 +1022,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       for (const result of toolResults(contentSchema.safeParse(message.message.content).data ?? [])) {
         const index = attachResult(run.parts, result.id, result.content, result.failed);
         if (index >= 0) this.host.output(run, index);
+        this.tasks.toolResult(run, result.id, resultText(result.content));
       }
     }
   }

@@ -78,3 +78,19 @@ export type WelcomeImportResult = z.infer<typeof welcomeImportResultSchema>;
 /** Picked at first when it has this many conversations or more in the last `RECENT_DAYS`. */
 export const RECENT_CONVERSATIONS = 3;
 export const RECENT_DAYS = 30;
+
+/** One past conversation, by its agent and the CLI's own id. */
+export const pastConversationRefSchema = z.strictObject({ agent: z.enum(IMPORT_AGENTS), id: z.string().min(1) });
+
+export type PastConversationRef = z.infer<typeof pastConversationRefSchema>;
+
+/**
+ * `POST /welcome/import-conversations`: the conversations picked one by one, each a Session in the Repo of the folder
+ * it ran in (that folder's repository becomes a Repo when it is none yet). One already imported is skipped, so a retry
+ * lands once.
+ */
+export const conversationImportSchema = z.strictObject({
+  conversations: z.array(pastConversationRefSchema).min(1).max(500),
+});
+
+export type ConversationImport = z.infer<typeof conversationImportSchema>;

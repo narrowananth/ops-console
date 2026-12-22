@@ -1,4 +1,10 @@
-import { pastWorkSchema, type WelcomeImport, welcomeImportResultSchema, welcomeStateSchema } from '@ops-console/shared';
+import {
+  type ConversationImport,
+  pastWorkSchema,
+  type WelcomeImport,
+  welcomeImportResultSchema,
+  welcomeStateSchema,
+} from '@ops-console/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { apiGet, apiSend } from './api';
@@ -49,5 +55,21 @@ export function useCompleteWelcome() {
     mutationFn: () =>
       apiSend('POST', '/welcome/complete', undefined, z.object({ data: welcomeStateSchema })).then((body) => body.data),
     onSuccess: (state) => client.setQueryData(WELCOME, state),
+  });
+}
+
+/** Imports past conversations picked one by one, each as a Session in its folder's Repo. */
+export function useConversationImport() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: ConversationImport) =>
+      apiSend('POST', '/welcome/import-conversations', input, z.object({ data: welcomeImportResultSchema })).then(
+        (body) => body.data,
+      ),
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: PAST_WORK });
+      void client.invalidateQueries({ queryKey: queryKeys.repos });
+      void client.invalidateQueries({ queryKey: queryKeys.sessions });
+    },
   });
 }

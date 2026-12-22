@@ -8,6 +8,7 @@ import {
   splitElementPicks,
 } from '@ops-console/shared';
 import { memo, type ReactNode, useCallback, useContext, useId, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { AttachmentViewer, outputAddress, size, type Viewed } from '../components/ui/attachment-viewer';
 import { Spinner } from '../components/ui/button';
 import { CodeBlock } from '../components/ui/code-block';
@@ -24,7 +25,7 @@ import { useConnections, useRepos } from '../lib/queries';
 import { when } from '../monitor/scan-scope';
 import { KindBadge } from '../skills/kind-badge';
 import { rememberCopy } from '../workspace/copied-message';
-import { messageLink } from '../workspace/links';
+import { messageLink, sessionPath } from '../workspace/links';
 import { MentionChip } from '../workspace/mention-chip';
 import { type KnownNames, mentionsIn } from '../workspace/mentions';
 import { unpackMessage } from '../workspace/queued-message';
@@ -38,6 +39,7 @@ import { SpawnCard } from './spawn-card';
 import { FindActive, MessagePagesContext, type Placement, placedProps, TimelinePagesContext } from './timeline-context';
 import { messageSegments, type Segment } from './timeline-model';
 import { WorkGroup } from './work-log';
+import { BackgroundTask, TodoList, WorkflowProgress } from './work-parts';
 
 /** One part of a Session's transcript: text, a tool step, a file change, a code block, a question, a plan or a Dev tools table. */
 const PartView = memo(function PartView({
@@ -95,6 +97,9 @@ const PartView = memo(function PartView({
     );
   }
   if (part.kind === 'html_render' || part.kind === 'mcp_app') return <AgentPage part={part} />;
+  if (part.kind === 'todos') return <TodoList items={part.items} />;
+  if (part.kind === 'background') return <BackgroundTask part={part} />;
+  if (part.kind === 'workflow') return <WorkflowProgress part={part} />;
   return (
     <div className="flex flex-col gap-1 rounded-lg bg-accent-100 px-3.5 py-2.5 text-[13px] text-accent-900">
       {part.header && <span className="text-xs font-semibold tracking-wide uppercase">{part.header}</span>}
@@ -232,6 +237,7 @@ function MessageItem({
   onRewind?: (message: Message) => void;
 }) {
   const agent = message.role === 'agent';
+  const from = message.from_session ?? null;
   const text = message.parts.map((part) => ('text' in part ? part.text : '')).join('\n');
   const divider = message.parts.length === 1 && message.parts[0]?.kind === 'divider' ? message.parts[0] : null;
   const [copied, copy] = useCopy();
@@ -278,7 +284,7 @@ function MessageItem({
     );
   return (
     <li
-      aria-label={agent ? undefined : 'Your message'}
+      aria-label={agent ? undefined : from ? `Message from the Session ${from.title}` : 'Your message'}
       data-message-id={message.id}
       data-role={message.role}
       data-message-role={agent ? 'assistant' : 'user'}
@@ -294,7 +300,16 @@ function MessageItem({
       )}
       <div className="flex min-h-5 items-center gap-1">
         <span className="text-xs tracking-[0.08em] text-neutral-700 uppercase">
-          {agent ? 'Agent' : 'You'}
+          {agent ? 'Agent' : from ? 'From Session ' : 'You'}
+          {from && (
+            <Link
+              to={sessionPath(from.id)}
+              title={`Its agent sent this. Open the Session "${from.title}"`}
+              className="font-semibold text-accent-700 normal-case tracking-normal no-underline hover:underline"
+            >
+              {from.title}
+            </Link>
+          )}
           {message.status === 'streaming' && ' · working'}
           {message.status === 'failed' && ' · failed'}
         </span>

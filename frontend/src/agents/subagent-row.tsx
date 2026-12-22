@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Elapsed } from '../components/ui/elapsed';
 import { ChevronIcon } from '../components/ui/icons';
 import { isRunning, SUBAGENT_WORD, SubagentAvatar, SubagentStatusLine, WithSubagentCard } from './subagent-look';
+import { SubagentTranscript } from './subagent-transcript';
 
 const SHOWN_AVATARS = 3;
 
@@ -37,8 +38,17 @@ function endOf(subagents: Subagent[]): string | null {
  * The row that ends a turn which started subagents: a stack of their avatars, how many, how they stand and the time
  * since the first started. Opened, it lists each one, with a card on hover.
  */
-export function SubagentRow({ subagents, branch }: { subagents: Subagent[]; branch: string | null }) {
+export function SubagentRow({
+  sessionId,
+  subagents,
+  branch,
+}: {
+  sessionId: string;
+  subagents: Subagent[];
+  branch: string | null;
+}) {
   const [open, setOpen] = useState(false);
+  const [reading, setReading] = useState<Subagent | null>(null);
   const first = subagents.map((one) => one.started_at).sort()[0];
   if (first === undefined) return null;
   const working = subagents.some(isRunning);
@@ -78,11 +88,26 @@ export function SubagentRow({ subagents, branch }: { subagents: Subagent[]; bran
                     </span>
                   </span>
                   <Elapsed from={one.started_at} to={one.finished_at} running={isRunning(one)} className="flex-none" />
+                  <button
+                    type="button"
+                    aria-label={`Open the transcript of ${one.description}`}
+                    onClick={() => setReading(one)}
+                    className="flex-none cursor-pointer rounded-md border border-line bg-transparent px-2 py-0.5 text-xs text-neutral-700 hover:bg-neutral-200 hover:text-text"
+                  >
+                    Transcript
+                  </button>
                 </div>
               </WithSubagentCard>
             </li>
           ))}
         </ul>
+      )}
+      {reading && (
+        <SubagentTranscript
+          sessionId={sessionId}
+          subagent={subagents.find((one) => one.id === reading.id) ?? reading}
+          onClose={() => setReading(null)}
+        />
       )}
     </li>
   );

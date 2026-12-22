@@ -70,6 +70,7 @@ import {
   mcpToolName,
   threadMessages,
   threadReadSchema,
+  todosOfPlan,
 } from './codex-items';
 import { codexAppHost } from './codex-mcp-apps';
 import { CATALOG_WAIT_MS, type CodexModel, CodexModels, nearestEffort, readCatalog, within } from './codex-models';
@@ -861,6 +862,18 @@ export class CodexDriver implements AgentDriver {
       case 'item/completed': {
         const item = itemOf(itemNoteSchema.safeParse(params).data?.item);
         if (item) this.itemCompleted(run, state, item);
+        return;
+      }
+      case 'turn/plan/updated': {
+        // One list per turn, redrawn in place as Codex ticks its steps off.
+        const todos = todosOfPlan(params);
+        if (!todos) return;
+        const index = run.parts.findLastIndex((part) => part.kind === 'todos');
+        if (index < 0) this.addPart(run, todos);
+        else {
+          run.parts[index] = todos;
+          this.host.output(run, index);
+        }
         return;
       }
       case 'item/agentMessage/delta': {

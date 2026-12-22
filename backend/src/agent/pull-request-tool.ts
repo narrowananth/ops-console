@@ -5,11 +5,19 @@ import {
   PrAction,
   ReplyVerdict,
   ReviewVerdict,
+  SpawnRole,
   ThreadOutcome,
 } from '@ops-console/shared';
 import { z } from 'zod';
 import { ApiError } from '../common/errors';
 import type { Store } from '../db/store';
+import {
+  delegationTools,
+  type SessionDelegation,
+  WAIT_DEFAULT_SECONDS,
+  WAIT_MAX_SECONDS,
+  waitNote,
+} from './delegation-tools';
 import { type DeviceTools, deviceTools } from './device-tools';
 import { type HtmlRenderTools, htmlRenderTools } from './html-render-tool';
 import { type IntegrationRunner, integrationInputSchema } from './integration-cli';
@@ -132,12 +140,20 @@ export const spawnSessionsInputSchema = z.object({
         task: z.string().trim().min(1),
         /** A model the operator named with `@model:<id>`; this Session's model when left out. */
         model: modelIdSchema.optional(),
+        /** The kind of work: implementation (the default) opens a pull request; research, review and test report back. */
+        role: z.enum(SpawnRole).optional(),
       }),
     )
     .min(1),
+  /** Waits for the Sessions' results before the call returns, as `wait_for_sessions` does. */
+  wait: z.boolean().optional(),
+  timeout_seconds: z.number().int().min(1).max(WAIT_MAX_SECONDS).optional(),
 });
 
 export type SpawnSessionsInput = z.infer<typeof spawnSessionsInputSchema>;
+
+/** The most Spawned Sessions of one Session that may work at once (t3code's launch limit). */
+export const SPAWN_LIMIT = 8;
 
 /** What became of one entry of a `spawn_sessions` call. */
 export type SpawnedEntry = { repo: string; sessionId: string | null; error: string | null };
@@ -215,6 +231,8 @@ export async function runSpawnSessions(
   sessionId: string,
   input: SpawnSessionsInput,
   callId: string,
+  delegation: SessionDelegation | null = null,
+  signal?: AbortSignal,
 ): Promise<{ content: { type: 'text'; text: string }[]; isError?: boolean }> {
   try {
     const entries = await spawner.spawn(sessionId, input, callId);
@@ -223,11 +241,22 @@ export async function runSpawnSessions(
         ? `failed ${entry.repo}: ${entry.error ?? 'did not start'}`
         : `started ${entry.repo} as Session ${entry.sessionId}`,
     );
+    const started = entries.flatMap((entry) => (entry.sessionId === null ? [] : [entry.sessionId]));
+    if (input.wait && delegation !== null && started.length > 0) {
+      const result = await delegation.wait(
+        sessionId,
+        started,
+        (input.timeout_seconds ?? WAIT_DEFAULT_SECONDS) * 1000,
+        signal,
+      );
+      const read = JSON.stringify({ ...result, next: waitNote(result) }, null, 2);
+      return { content: [{ type: 'text', text: `${lines.join('\n')}\n${read}` }] };
+    }
     return {
       content: [
         {
           type: 'text',
-          text: `${lines.join('\n')}\nEach Session works alone and opens its own pull request. Reply with one short line: the console shows their progress under this turn. Do not wait for them.`,
+          text: `${lines.join('\n')}\nEach Session works alone; the console shows their progress under this turn. Each one's result reaches you as a message when it finishes, and so does a question it asks. Carry on with other work and end your turn when none is left; call wait_for_sessions only when this turn needs their results.`,
         },
       ],
     };
@@ -259,6 +288,8 @@ export function consoleToolsServer(
     reader?: SessionReader | null;
     /** The store `list_sessions` reads, offered with `read_session`. */
     sessionList?: Store | null;
+    /** Who follows the Sessions this one started and messages other Sessions. */
+    delegation?: SessionDelegation | null;
     /** The Session group tools, while groups are on. */
     groups?: SessionGroupToolsDeps | null;
     /** `html_preview` and `html_render`; `localImages` in Full access, `callId` the `html_render` call being run. */
@@ -286,6 +317,7 @@ export function consoleToolsServer(
     setup = null,
     reader = null,
     sessionList = null,
+    delegation = null,
     groups = null,
     html = null,
     theme = null,
@@ -320,9 +352,9 @@ export function consoleToolsServer(
         ? [
             tool(
               'spawn_sessions',
-              "Starts a Session in each of several imported Repos at once, so the Repos' tasks run in parallel. Give one entry per Repo: the Repo's name, path or Git URL, and the task for its Session, written so the agent there needs nothing else (it does not see this conversation). Each Session works on its own branch and opens its own pull request. Not for the Repo this Session works in: do that work here.",
+              `Starts a Session in each of several imported Repos at once, so the Repos' tasks run in parallel. Give one entry per Repo: the Repo's name, path or Git URL, the task for its Session, written so the agent there needs nothing else (it does not see this conversation), and its role: implementation (the default) works on its own branch and opens its own pull request; research, review and test change nothing and report back. Each Session's result reaches you as a message when it finishes; set wait for this call to return their results instead. At most ${SPAWN_LIMIT} of this Session's started Sessions work at once. Not for the Repo this Session works in: do that work here.`,
               spawnSessionsInputSchema.shape,
-              (args) => runSpawnSessions(spawner, sessionId, args, spawnCallId()),
+              (args) => runSpawnSessions(spawner, sessionId, args, spawnCallId(), delegation, signal),
             ),
           ]
         : []),
@@ -364,6 +396,7 @@ export function consoleToolsServer(
       ...sessionTools(browser, processes, sessionId, signal),
       ...(reader ? [readSessionTool(reader, sessionId)] : []),
       ...(sessionList ? [listSessionsTool(sessionList)] : []),
+      ...(delegation ? delegationTools(delegation, sessionId, signal) : []),
       ...(html ? htmlRenderTools(html.tools, sessionId, html.localImages, html.callId) : []),
       ...(theme ? themeTools(theme) : []),
       ...(devices ? deviceTools(devices, signal) : []),

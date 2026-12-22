@@ -126,6 +126,11 @@ const PAGES: { path: string; title: string; terms: string[] }[] = [
   { path: '/connections', title: 'Open Connections', terms: ['connections', 'databases', 'db', 'sql'] },
   { path: '/repos', title: 'Open Repos', terms: ['repos', 'repositories', 'folders', 'projects'] },
   { path: '/skills', title: 'Open Skills', terms: ['skills', 'playbooks', 'methods'] },
+  {
+    path: '/import-history',
+    title: 'Import Claude Code and Codex history',
+    terms: ['import', 'history', 'past conversations', 'claude code', 'codex', 'transcripts', 'resume'],
+  },
 ];
 
 const APPEARANCE: { mode: AppearanceMode; label: string }[] = [

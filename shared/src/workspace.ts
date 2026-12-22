@@ -461,8 +461,10 @@ export const sessionDiffSchema = z.object({
   source: z.enum(DiffSource).default(DiffSource.Branch),
   /** The commit shown, for the Commits source. */
   commit: z.object({ sha: z.string(), subject: z.string() }).nullable().default(null),
-  /** The turn shown, for the Turn changes source. */
+  /** The turn shown, for the Turn changes source; the last of a range. */
   turn: z.number().int().nullable().default(null),
+  /** The first turn of a range of turns; null for one turn. */
+  from_turn: z.number().int().nullable().default(null),
   /** Files the patch was cut before; the totals count only the files shown. */
   truncated: z.boolean().default(false),
 });
@@ -471,8 +473,8 @@ export type SessionDiff = z.infer<typeof sessionDiffSchema>;
 
 /**
  * `GET /sessions/:id/diff`: which changes. `repo_id` picks an Opened Repo's folder (the repository picker); left out,
- * the Session's own folder. `base` is the ref Changes compares with, `automatic` when left out. Turn changes read the
- * Session's own folder only.
+ * the Session's own folder. `base` is the ref Changes compares with, `automatic` when left out. Turn changes read
+ * `from_turn` to `turn` (one turn when `from_turn` is left out), from the checkpoint before `from_turn`.
  */
 export const sessionDiffQuerySchema = z.object({
   source: z.enum(DiffSource).default(DiffSource.Branch),
@@ -483,6 +485,7 @@ export const sessionDiffQuerySchema = z.object({
     .regex(/^[0-9a-f]{7,64}$/i)
     .optional(),
   turn: z.coerce.number().int().min(1).optional(),
+  from_turn: z.coerce.number().int().min(1).optional(),
   ignore_whitespace: z.enum(['true', 'false']).optional(),
 });
 export type SessionDiffQuery = z.infer<typeof sessionDiffQuerySchema>;

@@ -54,6 +54,7 @@ const PullRequestsPage = load(() => import('../workspace/pull-requests-page'), '
 const SessionsPage = load(() => import('../workspace/sessions-page'), 'SessionsPage');
 const SettingsPage = load(() => import('../settings/settings-page'), 'SettingsPage');
 const WelcomePage = load(() => import('../welcome/welcome-page'), 'WelcomePage');
+const HistoryImportPage = load(() => import('../welcome/history-import-page'), 'HistoryImportPage');
 
 /** A page's body while its code loads; the header's own buttons simply appear when theirs does. */
 function Loading({ children }: { children: ReactNode }) {
@@ -237,6 +238,19 @@ export function Shell() {
                 <Page title="Welcome" sub="Sign in to an agent and bring in your projects and past work">
                   <Loading>
                     <WelcomePage />
+                  </Loading>
+                </Page>
+              }
+            />
+            <Route
+              path="/import-history"
+              element={
+                <Page
+                  title="Import history"
+                  sub="Past Claude Code and Codex conversations on this machine, as Sessions"
+                >
+                  <Loading>
+                    <HistoryImportPage />
                   </Loading>
                 </Page>
               }

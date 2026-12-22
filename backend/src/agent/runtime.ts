@@ -38,6 +38,7 @@ import {
   type Subagent,
   SubagentStatus,
   splitAttachments,
+  splitSessionMessage,
 } from '@ops-console/shared';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
@@ -59,6 +60,7 @@ import { TriggersService } from '../triggers/triggers.service';
 import { refuseAboveCeiling } from './access-ceiling';
 import { AGENT_CONFIG, type AgentConfig } from './agent-config';
 import { conversationText } from './conversation-text';
+import type { SessionDelegation } from './delegation-tools';
 import type { DeviceTools } from './device-tools';
 import {
   AGENT_EFFORTS,
@@ -88,7 +90,6 @@ import { HandoffSettings } from './handoff-settings';
 import { McpApps, withMcpApps } from './mcp-apps';
 import { type Intercepted, MessageInterceptors } from './message-interceptors';
 import type { NewRelicQuery } from './new-relic-tool';
-import { toMessages } from './parts';
 import {
   PR_ACTION_TOOLS,
   type PrActionTools,
@@ -293,9 +294,6 @@ function outcomeOf(result: RunResult, paused: boolean): RunOutcome {
   }
 }
 
-const asRecord = (value: unknown): Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-
 /** Two sets of a run's lines as one, either of which may be absent. */
 const joinLines = (one: string | null, two: string | null): string | null =>
   [one, two].filter((lines): lines is string => lines !== null && lines.trim() !== '').join('\n\n') || null;
@@ -314,6 +312,14 @@ const othersOf = (turns: Record<Conversation, Message[]>, own: Conversation): Me
   (['claude', 'codex', 'cursor'] as const)
     .filter((store) => store !== own)
     .reduce<Message[]>((all, store) => inTimeOrder(turns[store], all), []);
+
+/** A user message another Session's agent sent, unwrapped and marked with that Session. */
+function withSender(message: Message): Message {
+  const [only] = message.parts;
+  if (message.role !== 'user' || message.parts.length !== 1 || only?.kind !== 'text') return message;
+  const { from, text } = splitSessionMessage(only.text);
+  return from === null ? message : { ...message, parts: [{ kind: 'text', text }], from_session: from };
+}
 
 @Injectable()
 export class AgentRuntime implements OnModuleDestroy {
@@ -433,6 +439,11 @@ export class AgentRuntime implements OnModuleDestroy {
   /** Who runs the device tools. Set once by the Devices module. */
   setDeviceTools(tools: DeviceTools): void {
     this.tools.deviceTools = tools;
+  }
+
+  /** Who follows Spawned Sessions and messages other Sessions when the agent asks. Set once by the Workspace. */
+  setSessionDelegation(delegation: SessionDelegation): void {
+    this.tools.delegation = delegation;
   }
 
   /** Who runs the browser tools. Set once by the Browser module. */
@@ -827,9 +838,9 @@ export class AgentRuntime implements OnModuleDestroy {
       const why = error instanceof Error && error.message ? error.message : 'the agent refused';
       throw new ApiError(502, ErrorCode.UpstreamFailed, `the conversation did not rewind: ${why}`);
     }
-    const reverted = target === null ? null : await this.checkpoints.restore(session, target);
+    const restored = target === null ? null : await this.checkpoints.restore(session, target);
     await this.checkpoints.discard(session, prompts.slice(at));
-    return { reverted, unrestored: target === null ? [] : this.checkpoints.unrestored(session) };
+    return { reverted: restored?.reverted ?? null, unrestored: restored?.unrestored ?? [] };
   }
 
   /** The ids of the Session's prompts in its agent's conversation store, oldest first. */
@@ -1353,7 +1364,23 @@ export class AgentRuntime implements OnModuleDestroy {
 
   /** The transcript, oldest first, with the in-flight message last while a run streams. */
   async messages(sessionId: string): Promise<Message[]> {
-    return [...this.clearedMessages(sessionId), ...(await this.currentMessages(sessionId))];
+    return [...this.clearedMessages(sessionId), ...(await this.currentMessages(sessionId))].map(withSender);
+  }
+
+  /** What a subagent of the Session's Claude Code conversation said and did; 404 when it left no transcript. */
+  async subagentMessages(sessionId: string, agentId: string): Promise<Message[]> {
+    const session = this.sessions.get(sessionId);
+    const said =
+      session.sdkSessionId === null
+        ? null
+        : await this.transcripts.subagentMessages(
+            session.sdkSessionId,
+            await this.transcriptDir(session.sdkSessionId, session.accountId),
+            agentId,
+            this.serverLabel,
+          );
+    if (said === null) throw new ApiError(404, ErrorCode.NotFound, 'no transcript for that subagent');
+    return said;
   }
 
   /** The conversations `/clear` closed, oldest first, each followed by its New session line. */

@@ -1335,11 +1335,13 @@ export function parseRemote(
 /** The files with their totals, as the Diff panel shows them. */
 export function diffOf(
   files: SessionDiffFile[],
-  rest: Pick<SessionDiff, 'branch' | 'base' | 'source'> & Partial<Pick<SessionDiff, 'commit' | 'turn' | 'truncated'>>,
+  rest: Pick<SessionDiff, 'branch' | 'base' | 'source'> &
+    Partial<Pick<SessionDiff, 'commit' | 'turn' | 'from_turn' | 'truncated'>>,
 ): SessionDiff {
   return {
     commit: null,
     turn: null,
+    from_turn: null,
     truncated: false,
     ...rest,
     files,

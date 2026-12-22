@@ -312,6 +312,26 @@ export enum SubagentStatus {
   Interrupted = 'interrupted',
 }
 
+/** The kind of work a Spawned Session is given: it shapes what its agent is told to hand back. */
+export enum SpawnRole {
+  /** Changes code on a branch and opens a pull request. */
+  Implementation = 'implementation',
+  /** Reads and reports; changes nothing. */
+  Research = 'research',
+  /** Reviews code and reports findings; changes nothing. */
+  Review = 'review',
+  /** Runs or writes tests and reports what passed and failed. */
+  Test = 'test',
+  General = 'general',
+}
+
+/** The step in a todo list the agent keeps (Claude Code's `TodoWrite`, Codex's plan). */
+export enum TodoStatus {
+  Pending = 'pending',
+  InProgress = 'in_progress',
+  Completed = 'completed',
+}
+
 /** What the Agent runs page says about a run: whether to look at it. */
 export enum RunHealth {
   OnTrack = 'on_track',
@@ -498,7 +518,42 @@ export const partSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('spawn'),
     call_id: z.string(),
-    entries: z.array(z.object({ repo: z.string(), task: z.string() })),
+    entries: z.array(z.object({ repo: z.string(), task: z.string(), role: z.enum(SpawnRole).optional() })),
+  }),
+  /** The agent's todo list as its last update left it (Claude Code's `TodoWrite`, Codex's plan). */
+  z.object({
+    kind: z.literal('todos'),
+    items: z.array(z.object({ text: z.string(), status: z.enum(TodoStatus) })),
+  }),
+  /**
+   * A shell the agent started in the background: its command, the end of what it printed so far, and whether it still
+   * runs. The console reads its output file while the run goes.
+   */
+  z.object({
+    kind: z.literal('background'),
+    task_id: z.string(),
+    command: z.string(),
+    output: z.string(),
+    status: z.enum(['running', 'done', 'failed', 'stopped']),
+  }),
+  /**
+   * A Claude Code workflow the agent runs in the background: its phases and each agent's state, as its last progress
+   * report left them.
+   */
+  z.object({
+    kind: z.literal('workflow'),
+    task_id: z.string(),
+    name: z.string(),
+    status: z.enum(['running', 'done', 'failed', 'stopped']),
+    phases: z.array(z.object({ index: z.number().int(), title: z.string() })),
+    agents: z.array(
+      z.object({
+        index: z.number().int(),
+        label: z.string(),
+        state: z.enum(['queued', 'running', 'completed', 'failed']),
+        phase: z.number().int().nullable(),
+      }),
+    ),
   }),
   /** The rows one Connection gave for one question (`10-dev-tools-compare`). */
   z.object({
@@ -542,9 +597,30 @@ export const messageSchema = z.object({
   ended_at: z.string().nullable().optional(),
   /** The operator stopped the turn before it finished. */
   stopped: z.boolean().optional(),
+  /** The Session whose agent sent this user message (`send_to_session`, a Spawned Session's report); absent for the operator's. */
+  from_session: z.object({ id: z.string(), title: z.string() }).nullable().optional(),
 });
 
 export type Message = z.infer<typeof messageSchema>;
+
+const SESSION_MESSAGE = /^<session_message from="([^"]+)" title="([^"]*)">\n([\s\S]*)\n<\/session_message>\s*$/;
+const escapeTitle = (title: string) => title.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/\n/g, ' ');
+const unescapeTitle = (title: string) => title.replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+
+/**
+ * A message one Session's agent sends another Session, wrapped so the receiving agent and the Session page both know
+ * which Session sent it.
+ */
+export function sessionMessageText(from: { id: string; title: string }, text: string): string {
+  return `<session_message from="${from.id}" title="${escapeTitle(from.title)}">\n${text}\n</session_message>`;
+}
+
+/** The sender and the words of a message `sessionMessageText` wrapped; `from` is null for any other text. */
+export function splitSessionMessage(text: string): { from: { id: string; title: string } | null; text: string } {
+  const found = SESSION_MESSAGE.exec(text);
+  if (!found) return { from: null, text };
+  return { from: { id: found[1] ?? '', title: unescapeTitle(found[2] ?? '') }, text: found[3] ?? '' };
+}
 
 /** A Session the agent started from another through `spawn_sessions`. */
 const spawnedSessionSchema = z.object({
@@ -557,6 +633,12 @@ const spawnedSessionSchema = z.object({
   state: z.enum(SessionState),
   run_outcome: z.enum(RunOutcome).nullable(),
   pull_request: z.object({ number: z.number().int(), url: z.string() }).nullable(),
+  /** The work it was given; null for a Session spawned before roles. */
+  role: z.enum(SpawnRole).nullable().default(null),
+  /** The start of its reply when its last run ended; null while none has. */
+  result_preview: z.string().nullable().default(null),
+  /** Whether the starting Session's agent has its latest result. */
+  delivered: z.boolean().default(false),
 });
 
 export type SpawnedSession = z.infer<typeof spawnedSessionSchema>;
@@ -1349,7 +1431,7 @@ export function namesInText(text: string): string[] {
 export const rewoundMessageSchema = z.object({
   /** Files put back from the Turn checkpoint before the prompt, with their line counts; null when they were left. */
   reverted: z.object({ files: z.array(z.string()), insertions: z.number(), deletions: z.number() }).nullable(),
-  /** Opened Repos the Session's checkpoints do not hold: their files stayed as they are. */
+  /** Opened Repos left as they are: no ready checkpoint at that turn holds them, or another Session works in them. */
   unrestored: z.array(z.string()),
 });
 export type RewoundMessage = z.infer<typeof rewoundMessageSchema>;
@@ -1384,6 +1466,18 @@ export const sessionCheckpointSchema = z.object({
   additions: z.number(),
   deletions: z.number(),
   created_at: z.string(),
+  /** The Opened Repos' checkpoints at the same ordinal, one per Repo opened to the Session then. */
+  repos: z
+    .array(
+      z.object({
+        repo_id: z.string(),
+        status: z.enum(['ready', 'missing']),
+        files: z.array(z.object({ path: z.string(), additions: z.number(), deletions: z.number() })),
+        additions: z.number(),
+        deletions: z.number(),
+      }),
+    )
+    .default([]),
 });
 export type SessionCheckpoint = z.infer<typeof sessionCheckpointSchema>;
 

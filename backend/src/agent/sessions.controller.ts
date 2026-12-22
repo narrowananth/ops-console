@@ -74,6 +74,7 @@ import { TurnCheckpoints } from './turn-checkpoints';
 const idParams = z.object({ id: z.string().min(1) });
 const editParams = idParams.extend({ message_id: z.string().min(1) });
 const fileParams = idParams.extend({ file: z.string().min(1) });
+const subagentTranscriptParams = idParams.extend({ agent_id: z.string().regex(/^[A-Za-z0-9_-]+$/) });
 const questionParams = idParams.extend({ request_id: z.string().min(1) });
 const checkpointParams = idParams.extend({ ordinal: z.coerce.number().int().min(0) });
 /** `restore_files` on a delete; left out, the files go back when they can. */
@@ -463,6 +464,13 @@ export class SessionsController {
   async messages(@Param() params: unknown): Promise<{ data: Message[]; meta: { next_cursor: null } }> {
     const data = await this.runtime.messages(parseInput(idParams, params, 'params').id);
     return { data, meta: { next_cursor: null } };
+  }
+
+  /** A subagent's own transcript, for the Session page's subagent view. */
+  @Get(':id/subagents/:agent_id/messages')
+  async subagentMessages(@Param() params: unknown): Promise<{ data: Message[]; meta: { next_cursor: null } }> {
+    const { id, agent_id } = parseInput(subagentTranscriptParams, params, 'params');
+    return { data: await this.runtime.subagentMessages(id, agent_id), meta: { next_cursor: null } };
   }
 
   /** Saves the request body as a file for the Session's next message; `name` is the operator's file name. */

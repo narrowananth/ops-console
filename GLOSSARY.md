@@ -638,13 +638,16 @@ checkpoint before the prompt can restore, the files go back from it. No run star
 **Turn checkpoint**:
 The Session's folder after one turn, saved by the console as a commit in a hidden ref,
 `refs/ops-console/checkpoints/<session>/<n>`. Checkpoint 0 is the folder before the first turn. Each keeps the files its
-turn changed itself, leaving out what a pull, merge or rebase in the turn brought in.
+turn changed itself, leaving out what a pull, merge or rebase in the turn brought in. Each Opened Repo gets one too, at
+the same number, in a hidden ref of its own repository; a Repo opened later starts from the turn before its first.
 _Avoid_: snapshot
 
 **Edit from here**:
 Rewinding a Session's conversation to just before any sent prompt, which goes back into the composer to edit. Revert and
 keep changes leaves the files. Revert files too puts them back from the Turn checkpoint before the prompt, the operator's
-own edits since included; it is offered only where that checkpoint exists and no other Session works in the folder.
+own edits since included; it is offered only where that checkpoint exists and no other Session works in the folder. Each
+Opened Repo goes back too from its own checkpoint at that turn, unless it has none or another Session works in it; the
+note names the ones left.
 _Avoid_: undo
 
 **Review comment**:
@@ -862,8 +865,34 @@ _Avoid_: annotation, selection
 **Spawned Session**:
 A Session the agent started in an imported Repo through `spawn_sessions`, with a task the agent wrote. One call starts
 one for each Repo on its list, at once. It is a `repo` Session in every other way: its own worktree, branch and pull request, in
-the starting Session's model, effort and Access mode. It cannot start others. Its header names the Session that started it.
+the starting Session's model, effort and Access mode, with a Spawn role. It cannot start others. Its header names the
+Session that started it. The starting Session's agent can read its state, wait for it, stop it and answer its Agent
+questions, except one asking for a secret.
 _Avoid_: child chat, subtask
+
+**Spawn role**:
+The kind of work a Spawned Session is given, which shapes what it hands back: Implementation changes code and opens a
+pull request; Research, Review and Test change nothing and report.
+
+**Spawned Session result**:
+A Spawned Session's last reply when its run ended, masked and cut. It reaches the starting Session's agent once: from a
+wait, a status read, or else as a message from the Spawned Session.
+_Avoid_: report, output
+
+**Session-to-Session message**:
+A message one Session's agent sends another with `send_to_session`, shown as From Session with a link to the sender. It
+cannot reach a Session whose Access mode allows more than the sender's.
+_Avoid_: thread message
+
+**Todo list**:
+The agent's own list of steps and their status, from Claude Code's TodoWrite or Codex's plan. The latest stays above the
+composer.
+_Avoid_: plan, tasks
+
+**Imported conversation**:
+A Claude Code or Codex conversation brought from the CLI's own store into a Session of its folder's Repo, by Welcome or
+Import history, that resumes where it left off. One conversation maps to one Session; the CLI's files are not changed.
+_Avoid_: history sync
 
 **Subagent**:
 An agent the main agent starts inside a run with the Agent tool, for one independent part of the work or for work that prints a lot. The console registers `explorer`, `test-runner` and `reviewer` in every run. The main agent waits for all of them and gives the operator one merged answer. A Session keeps the subagents of its latest run, and the row under the agent's turn, the waiting row and the Session panel show them. One still working when its run ends unfinished is interrupted: Play, Retry and the resume after a limit tell the agent to resume it by its id, so it carries on from its own transcript; one follow-up names any the agent left unresumed, and Resume in the tray does it for one. Not a Spawned Session, which is a Session of its own.
@@ -875,8 +904,9 @@ which opens the Session diff, its servers, opened Repos and Output files, and it
 the Sessions it started and its subagents.
 
 **Batch card**:
-What the starting Session's transcript shows for a `spawn_sessions` call: each Spawned Session with its state, branch and
-pull request, and a button that opens it.
+What the starting Session's transcript shows for a `spawn_sessions` call: each Spawned Session with its Spawn role, state,
+branch, pull request and result, whether the starting agent has read it, a button that opens it, and Stop per run and
+for all.
 
 **Running tray**:
 The sidebar popup of agent runs, filtered and grouped: the ones that need the operator, the ones going with the
@@ -975,8 +1005,8 @@ _Avoid_: Changes panel
 **Diff source**:
 Where the Diff panel's changes come from. Changes: the branch against its base (the default branch on origin unless the
 operator picks another), committed or not. Uncommitted: the working tree against HEAD. A Turn: its Turn checkpoint
-against the one before; Latest turn is the newest. A Commit: one of the branch's newest 100 against its parent. The git
-sources read the Session's folder or one of its Opened Repos.
+against the one before; Latest turn is the newest; a Turn range shows an earlier turn up to it together. A Commit: one
+of the branch's newest 100 against its parent. Every source reads the Session's folder or one of its Opened Repos.
 
 **Anonymous Session**:
 A Session with no imported Repo. It works in a folder of its own in the data directory, and the agent may clone a

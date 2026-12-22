@@ -5,6 +5,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import {
   AGENT_NAME,
   Agent,
+  type ConversationImport,
   IMPORT_AGENTS,
   type ImportAgent,
   type PastProject,
@@ -170,6 +171,63 @@ export class WelcomeService {
         }
       }
     }
+    return result;
+  }
+
+  /**
+   * Makes each picked conversation a Session in the Repo of the folder it ran in, as `import` does for a whole folder:
+   * the folder's repository becomes a Repo when it is none yet. A conversation already imported is skipped; one no
+   * longer in the CLI's history is named in `skipped`.
+   */
+  async importConversations(input: ConversationImport): Promise<WelcomeImportResult> {
+    const found = await findConversations(this.folders);
+    const result: WelcomeImportResult = { repos: 0, sessions: 0, skipped: [] };
+    const imported = this.importedIds();
+    const byFolder = new Map<string, FoundConversation[]>();
+    const missing: string[] = [];
+    for (const ref of input.conversations) {
+      const key = `${ref.agent}:${ref.id}`;
+      if (imported.has(key)) continue;
+      const one = found.find((candidate) => candidate.agent === ref.agent && candidate.id === ref.id);
+      if (one === undefined) {
+        missing.push(key);
+        continue;
+      }
+      const list = byFolder.get(one.cwd) ?? [];
+      if (!list.includes(one)) byFolder.set(one.cwd, [...list, one]);
+    }
+    for (const [folder, here] of byFolder) {
+      const top = (await folderExists(folder)) ? await this.git.topFolder(folder) : null;
+      if (top === null) {
+        result.skipped.push({ path: folder, reason: 'Not a git repository' });
+        continue;
+      }
+      let repoId = this.repoAt(top)?.id;
+      if (repoId === undefined) {
+        repoId = (await this.repos.import(top)).id;
+        result.repos++;
+      }
+      const branch = (await this.git.currentBranch(top)) ?? (await this.git.defaultBranch(top)) ?? 'main';
+      for (const agent of IMPORT_AGENTS) {
+        const mine = here.filter((one) => one.agent === agent);
+        if (mine.length === 0) continue;
+        const account = this.accountFor(agent);
+        if (account === null) {
+          result.skipped.push({
+            path: folder,
+            reason: `${mine.length} ${AGENT_NAME[agent]} conversation${mine.length === 1 ? '' : 's'}: no ${AGENT_NAME[agent]} account to hold them`,
+          });
+          continue;
+        }
+        for (const one of mine) {
+          await this.copyInto(one, account.configDir, top);
+          this.createSession(one, { repoId, branch, accountId: account.id, plan: account.plan });
+          imported.set(`${one.agent}:${one.id}`, '');
+          result.sessions++;
+        }
+      }
+    }
+    for (const key of missing) result.skipped.push({ path: key, reason: "Not found in the agent's history" });
     return result;
   }
 

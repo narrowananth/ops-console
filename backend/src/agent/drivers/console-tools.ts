@@ -3,6 +3,13 @@ import { Inject, Injectable } from '@nestjs/common';
 import { AccessMode, ActionKind, type LogSource, RunPurpose } from '@ops-console/shared';
 import { redact } from '../../action-log/redact';
 import { STORE, type Store } from '../../db/store';
+import {
+  ANSWER_SESSION_QUESTION_TOOL,
+  CANCEL_SESSIONS_TOOL,
+  SEND_TO_SESSION_TOOL,
+  type SessionDelegation,
+  sendToSessionInputSchema,
+} from '../delegation-tools';
 import { DEVICE_TOOL_NAMES, type DeviceTools } from '../device-tools';
 import { HTML_RENDER_TOOL_NAME } from '../html-render-tool';
 import { HtmlRenders } from '../html-renders';
@@ -85,6 +92,8 @@ export class ConsoleTools {
   themeTools: ThemeTools | null = null;
   /** Who runs the device tools. Set once by the Devices module. */
   deviceTools: DeviceTools | null = null;
+  /** Who follows Spawned Sessions and messages other Sessions. Set once by the Workspace. */
+  delegation: SessionDelegation | null = null;
 
   constructor(
     @Inject(OutputFiles) private readonly outputs: OutputFiles,
@@ -152,6 +161,8 @@ export class ConsoleTools {
     const theme = operatorChat ? this.themeTools : null;
     // Simulators and emulators: the operator's chat, while Agent device access is on.
     const devices = operatorChat && this.deviceTools?.offers() ? this.deviceTools : null;
+    // Following Spawned Sessions and messaging other Sessions: the operator's chat, a Spawned Session's included.
+    const delegation = operatorChat ? this.delegation : null;
     const offered = {
       devices,
       opener,
@@ -166,6 +177,7 @@ export class ConsoleTools {
       setup,
       reader,
       sessionList,
+      delegation,
       groups,
       html,
       theme,
@@ -200,6 +212,19 @@ export class ConsoleTools {
       run.spawnCallIds.push(stepId);
       const repos = parsed.data.sessions.map((entry) => entry.repo);
       return { kind: ActionKind.Query, target: repos.join(', '), command: `spawn_sessions ${repos.join(', ')}` };
+    }
+    if (toolName === SEND_TO_SESSION_TOOL) {
+      const parsed = sendToSessionInputSchema.safeParse(toolInput);
+      return parsed.success
+        ? {
+            kind: ActionKind.Message,
+            target: `session ${parsed.data.session_id}`,
+            command: `send_to_session ${parsed.data.session_id}: ${redact(parsed.data.text).slice(0, 500)}`,
+          }
+        : null;
+    }
+    if (toolName === CANCEL_SESSIONS_TOOL || toolName === ANSWER_SESSION_QUESTION_TOOL) {
+      return { kind: ActionKind.Query, target: 'spawned sessions', command: stepText(toolName, toolInput) };
     }
     if (toolName === HTML_RENDER_TOOL_NAME) {
       // The tool reads its call id from here: the page is kept under it, and the Session page finds it by it.

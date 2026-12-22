@@ -1154,7 +1154,8 @@ function RevertNote({
                 ? 'Prompt deleted. No files to put back.'
                 : 'No files to put back. The edited message runs again.'
             : `Put back ${reverted.files.length} ${reverted.files.length === 1 ? 'file' : 'files'} (+${reverted.insertions} −${reverted.deletions}): ${reverted.files.join(', ')}`}
-        {result.unrestored.length > 0 && ` Not put back, no checkpoint holds them: ${result.unrestored.join(', ')}.`}
+        {result.unrestored.length > 0 &&
+          ` Not put back, with no checkpoint at that turn or another Session working in them: ${result.unrestored.join(', ')}.`}
       </span>
       <button
         type="button"
