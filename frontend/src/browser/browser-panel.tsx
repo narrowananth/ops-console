@@ -18,12 +18,14 @@ import {
 } from '../lib/queries';
 import { useScopes } from '../lib/remote-queries';
 import { deliverPick, usePickEnds } from './element-picks';
+import { useRecordVisits } from './history';
 import { InspectorLayout, useDockedTabs } from './inspector-dock';
 import { openInspector } from './inspector-window';
 import { LocalServers } from './local-servers';
 import { PageFindBar } from './page-find-bar';
 import { PageStage } from './page-stage';
 import { openThroughTunnel, tunnelPort } from './preview-tunnel';
+import { RecentPages } from './recent-pages';
 import { useTabShortcuts } from './tab-shortcuts';
 import { TabStrip } from './tab-strip';
 import { blankTabFor, isBlank, tabOnSite } from './tabs';
@@ -86,6 +88,7 @@ export function BrowserPanel({
   const tabs = state.data?.tabs ?? [];
   const active = tabs.find((tab) => tab.id === picked) ?? tabs[0];
   const missing = state.data?.chrome === ChromeState.Missing;
+  useRecordVisits(tabs, state.data?.profile);
 
   /**
    * An address goes in the blank tab, else a new one. A page opened for the operator (a link, a Local servers row,
@@ -203,13 +206,16 @@ export function BrowserPanel({
           active.error !== null ? (
             <PageError tab={active} onReload={() => act({ action: TabAction.Reload })} />
           ) : isBlank(active) ? (
-            <LocalServers
-              servers={servers.data}
-              processes={processes.data ?? []}
-              error={servers.error?.message ?? null}
-              onOpen={(address) => open(address, true)}
-              onStop={(port) => stopServer.mutate(port)}
-            />
+            <>
+              <LocalServers
+                servers={servers.data}
+                processes={processes.data ?? []}
+                error={servers.error?.message ?? null}
+                onOpen={(address) => open(address, true)}
+                onStop={(port) => stopServer.mutate(port)}
+              />
+              <RecentPages onOpen={(address) => open(address)} />
+            </>
           ) : undefined
         }
         findBar={
