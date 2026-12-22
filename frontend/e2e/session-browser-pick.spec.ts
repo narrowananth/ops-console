@@ -148,7 +148,7 @@ test.describe('the toolbar', () => {
       'Pick an element',
       'Inspect',
       'Open in your browser',
-      "Clear this Session's cookies",
+      'Cookie profile',
     ]) {
       await expect(panel.getByRole('button', { name, exact: true })).toBeVisible();
     }
@@ -156,7 +156,7 @@ test.describe('the toolbar', () => {
     const external = panel.getByRole('button', { name: 'Open in your browser' });
     await expect(external).toHaveAttribute('title', 'Open in your browser');
     await expect(external).toHaveText('');
-    await expect(panel.getByRole('button', { name: "Clear this Session's cookies" })).toHaveText('');
+    await expect(panel.getByRole('button', { name: 'Cookie profile' })).toHaveText('');
     await expect(panel.getByRole('button', { name: 'Browser menu' })).toHaveCount(0);
     await expect(panel.getByText('Open links')).toHaveCount(0);
     await expect(panel.getByText('In the external browser')).toHaveCount(0);
@@ -168,20 +168,27 @@ test.describe('the toolbar', () => {
     expect(Math.abs((await row('Open in your browser')) - address)).toBeLessThan(10);
     await shoot(panel.locator('div.border-b').first(), 'toolbar-panel');
 
-    // Clearing the cookies still asks first: Cancel sends nothing, Clear does.
+    // Clearing the cookies, from the cookie profile menu, still asks first: Cancel sends nothing, Clear does.
     const clearCall = (request: { url(): string; method(): string }) =>
       request.method() === 'POST' && request.url().endsWith('/browser/clear');
     let cleared = 0;
     page.on('request', (call) => {
       if (clearCall(call)) cleared += 1;
     });
-    await panel.getByRole('button', { name: "Clear this Session's cookies" }).click();
+    const clearItem = async () => {
+      await panel.getByRole('button', { name: 'Cookie profile' }).click();
+      await page
+        .getByRole('menu', { name: 'Cookie profile' })
+        .getByRole('menuitem', { name: "Clear this Session's cookies" })
+        .click();
+    };
+    await clearItem();
     const confirm = page.getByRole('alertdialog', { name: "Clear this Session's cookies?" });
     await expect(confirm).toBeVisible();
     await confirm.getByRole('button', { name: 'Cancel' }).click();
     await expect(confirm).toHaveCount(0);
     expect(cleared).toBe(0);
-    await panel.getByRole('button', { name: "Clear this Session's cookies" }).click();
+    await clearItem();
     const done = page.waitForResponse((response) => clearCall(response.request()));
     await confirm.getByRole('button', { name: 'Clear' }).click();
     expect((await done).status()).toBe(204);
@@ -199,13 +206,7 @@ test.describe('the toolbar', () => {
     const area = await panel.boundingBox();
     if (!area) throw new Error('no panel');
     expect(area.width).toBeLessThan(400);
-    for (const name of [
-      'Open in a window',
-      'Pick an element',
-      'Inspect',
-      'Open in your browser',
-      "Clear this Session's cookies",
-    ]) {
+    for (const name of ['Open in a window', 'Pick an element', 'Inspect', 'Open in your browser', 'Cookie profile']) {
       const box = await panel.getByRole('button', { name, exact: true }).boundingBox();
       expect(box, name).not.toBeNull();
       expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(area.x + area.width);
