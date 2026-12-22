@@ -39,6 +39,7 @@ import { ProcessesModule } from './processes/processes.module';
 import { ReposModule } from './repos/repos.module';
 import { RestartContinuation } from './settings/restart-continuation';
 import { SetupToolsModule } from './setup-tools/setup-tools.module';
+import { ThemesModule } from './themes/themes.module';
 import { ScriptInstaller } from './updates/installer';
 import { GithubReleases } from './updates/releases';
 import { FileUpdateSafety } from './updates/update-safety';
@@ -199,6 +200,7 @@ const daemon = await startDaemon({
     MachineModule.forRoot(),
     PrivacyModule.forRoot(),
     KeybindingsModule.forRoot(),
+    ThemesModule.forRoot(),
     SetupToolsModule.forRoot(),
     BrowserModule.forRoot(),
     ProcessesModule.forRoot(),

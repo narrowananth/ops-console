@@ -44,6 +44,8 @@ export const wsEventSchema = z.discriminatedUnion('event', [
   event('repo_settings.updated', z.object({ repo_ids: z.array(z.string()), setting_ids: z.array(z.string()) })),
   /** `keybindings.json` changed, by a save on Settings › Keybindings or by hand; read `GET /keybindings` again. */
   event('keybindings.changed', z.object({})),
+  /** A Published theme, a background beside one, or the Environment theme changed; read `GET /themes` again. */
+  event('themes.changed', z.object({})),
   /** A program's row on On this Mac changed while Homebrew installs it: a new line, the end, the failure. */
   event('local_tool.changed', z.object({ tool: localToolSchema })),
   /** A resource level, the Keep awake hold or a reclaim changed. */
