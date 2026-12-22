@@ -25,7 +25,8 @@ Repo, what applies to it, and could not put it back in one place.
    Restore defaults gives way to **Reset all for <Repo>**, which makes the Repo inherit every setting again.
 4. Each scoped row shows the value in force for the Repo. A row the Repo sets itself is marked **Overridden** with
    Reset beside it; Reset makes the Repo inherit that row again. Any other row is marked **Inherited**. Changing a row
-   saves the Repo's own value, and the row turns Overridden.
+   saves the Repo's own value, and the row turns Overridden. Hovering either mark lists where the value comes from,
+   nearest first: the Repo's own, the console's, then the default, each level that inherits saying Inherits.
 5. On Every Repo, a scoped row that some Repos set themselves says how many ("2 Repos set their own"), naming them on
    hover. A click asks first, then makes every one of them inherit it again.
 6. A change made in another browser, or by the agent, shows at once: `repo_settings.updated` reads the overrides again.

@@ -94,3 +94,14 @@ test('a changed row shows Reset; Restore defaults lists what changes and puts th
   await all.getByRole('button', { name: 'Cancel' }).click();
   await expect(all).toHaveCount(0);
 });
+
+test('an old Settings address opens where that page or section lives now', async ({ page }) => {
+  await page.goto(`${daemon.url}/settings?tab=privacy#token=${daemon.token}`);
+  await expect(page).toHaveURL(/\/settings\?tab=storage/);
+  await page.goto(`${daemon.url}/settings#display`);
+  await expect(page).toHaveURL(/\/settings\?tab=appearance#display$/);
+  await page.goto(`${daemon.url}/settings?tab=usage`);
+  await expect(page).toHaveURL(/\/usage$/);
+  await page.goto(`${daemon.url}/settings?tab=runs`);
+  await expect(page).toHaveURL(/\/activity$/);
+});

@@ -1,4 +1,4 @@
-import type { Repo, RepoSettingId } from '@ops-console/shared';
+import { type Repo, type RepoSettingId, type SettingLayer, SettingSource } from '@ops-console/shared';
 import { useState } from 'react';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { Dropdown } from '../components/ui/dropdown';
@@ -130,13 +130,33 @@ export function SettingTools({ setting }: { setting: string }) {
   );
 }
 
+/** A value as a layer line shows it: short, and words for empty, on and off. */
+function layerValue(value: unknown): string {
+  if (value === null || value === undefined || value === '') return 'None';
+  if (typeof value === 'boolean') return value ? 'On' : 'Off';
+  const text = typeof value === 'string' ? value : JSON.stringify(value);
+  return text.length > 40 ? `${text.slice(0, 39)}…` : text;
+}
+
+/**
+ * Where a Repo's value of a row comes from, nearest first, as t3code's inheritance layers: the Repo's own, the
+ * console's, then the default; a level that inherits says so. A row holding more than one Repo setting reads its first.
+ */
+export function layersText(repo: Repo, layers: SettingLayer[]): string {
+  const name = { [SettingSource.Repo]: repo.name, [SettingSource.Daemon]: 'Console', [SettingSource.Default]: 'Default' };
+  return layers.map((one) => `${name[one.source]}: ${one.set ? layerValue(one.value) : 'Inherits'}`).join(' · ');
+}
+
 function RepoMark({ ids, repo, label }: { ids: RepoSettingId[]; repo: Repo; label: string }) {
   const overrides = useRepoOverrides().data ?? [];
   const own = overrides.some((one) => one.repo_id === repo.id && ids.includes(one.setting_id));
   const reset = useResetRepo();
+  const first = ids[0] as RepoSettingId;
+  const layers = useRepoSetting(repo.id, first).resolved?.layers;
+  const from = layers ? `\n${layersText(repo, layers)}` : '';
   return own ? (
     <span className="flex items-center gap-2">
-      <span className={`${MARK} bg-accent-200 text-accent-900`} title={`${repo.name} sets its own ${label}`}>
+      <span className={`${MARK} bg-accent-200 text-accent-900`} title={`${repo.name} sets its own ${label}${from}`}>
         Overridden
       </span>
       <button
@@ -151,7 +171,7 @@ function RepoMark({ ids, repo, label }: { ids: RepoSettingId[]; repo: Repo; labe
       </button>
     </span>
   ) : (
-    <span className={`${MARK} bg-neutral-200 text-neutral-700`} title={`${repo.name} follows the console's ${label}`}>
+    <span className={`${MARK} bg-neutral-200 text-neutral-700`} title={`${repo.name} follows the console's ${label}${from}`}>
       Inherited
     </span>
   );
