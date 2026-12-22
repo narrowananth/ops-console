@@ -12,7 +12,15 @@ import {
 } from '@ops-console/shared';
 import { useId, useState } from 'react';
 import { duration, useNow } from '../components/ui/elapsed';
-import { CameraIcon, CodeIcon, CookieIcon, ExternalIcon, PointerIcon, RecordIcon } from '../components/ui/icons';
+import {
+  CameraIcon,
+  CodeIcon,
+  CookieIcon,
+  ExternalIcon,
+  PictureInPictureIcon,
+  PointerIcon,
+  RecordIcon,
+} from '../components/ui/icons';
 import { useShortcutLabel } from '../keybindings/commands';
 import { clampSide, customViewport, isFill, presetViewport, rotateViewport, viewportLabel } from './geometry';
 import { forgetVisit, suggest, useFavicons, useHistory } from './history';
@@ -27,7 +35,7 @@ const PRESSED = 'aria-pressed:bg-neutral-200 aria-pressed:text-accent-700';
 
 /**
  * Back, forward and reload (stop while loading), the address field, then one icon button per action: the device menu,
- * the window button, Pick an element, Inspect, Screenshot, Record, Open in your browser and Clear cookies. With no tab, only the address
+ * the window button, Picture in picture, Pick an element, Inspect, Screenshot, Record, Open in your browser and Clear cookies. With no tab, only the address
  * field works: an address makes the first tab. A tab's own window passes neither `onWindow` nor `onClear`: it has no
  * window button, and clearing the Session's cookies stays the panel's. In a narrow row the address field shrinks to its
  * least first, and then the buttons wrap to a second row together.
@@ -48,6 +56,7 @@ export function Toolbar({
   onExternal,
   onScreenshot,
   onRecord,
+  onPictureInPicture,
   onClear,
 }: {
   tab: Tab | undefined;
@@ -70,6 +79,8 @@ export function Toolbar({
   onScreenshot: () => void;
   /** Starts recording the tab, or ends it while `tab.recording` is set. */
   onRecord: () => void;
+  /** Floats the tab in a picture-in-picture window; a tab's own window has none. */
+  onPictureInPicture?: () => void;
   onClear?: () => void;
 }) {
   const [custom, setCustom] = useState(false);
@@ -182,6 +193,18 @@ export function Toolbar({
               className={ROUND}
             >
               ⛶
+            </button>
+          )}
+          {onPictureInPicture && (
+            <button
+              type="button"
+              aria-label="Picture in picture"
+              title="Float this tab over every window"
+              disabled={blank}
+              onClick={onPictureInPicture}
+              className={ROUND}
+            >
+              <PictureInPictureIcon />
             </button>
           )}
           <button

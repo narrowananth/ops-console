@@ -1,7 +1,49 @@
-import { type FindBody, findResultSchema, outputFileSchema } from '@ops-console/shared';
-import { useMutation } from '@tanstack/react-query';
+import {
+  BROWSER_SETTING,
+  BROWSER_SETTING_DEFAULT,
+  type BrowserSetting,
+  browserSettingSchema,
+  type FindBody,
+  findResultSchema,
+  outputFileSchema,
+} from '@ops-console/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
-import { apiBlob, apiSend, apiUpload } from './api';
+import { apiBlob, apiGet, apiSend, apiUpload } from './api';
+import { queryKeys } from './queries';
+
+/** Under `settings`, so a `settings.updated` event reads it again. */
+const BROWSER_SETTING_KEY = [...queryKeys.settings, BROWSER_SETTING] as const;
+
+/** Settings › Browser; the defaults until the daemon answers. */
+export function useBrowserSetting() {
+  return useQuery({
+    queryKey: BROWSER_SETTING_KEY,
+    queryFn: () =>
+      apiGet('/settings', z.object({ data: z.object({ [BROWSER_SETTING]: browserSettingSchema.optional() }) })).then(
+        (body) => body.data[BROWSER_SETTING] ?? BROWSER_SETTING_DEFAULT,
+      ),
+  });
+}
+
+/** Saves the whole setting; the page shows the change at once and the answer settles it. */
+export function usePatchBrowserSetting() {
+  const client = useQueryClient();
+  return useMutation({
+    scope: { id: 'patch-browser-setting' },
+    mutationFn: (setting: BrowserSetting) => apiSend('PATCH', '/settings', { [BROWSER_SETTING]: setting }, z.unknown()),
+    onMutate: async (setting) => {
+      await client.cancelQueries({ queryKey: BROWSER_SETTING_KEY });
+      const previous = client.getQueryData<BrowserSetting>(BROWSER_SETTING_KEY);
+      client.setQueryData(BROWSER_SETTING_KEY, setting);
+      return { previous };
+    },
+    onError: (_error, _setting, context) => {
+      if (context?.previous) client.setQueryData(BROWSER_SETTING_KEY, context.previous);
+    },
+    onSettled: () => void client.invalidateQueries({ queryKey: BROWSER_SETTING_KEY }),
+  });
+}
 
 /** Finds text in the tab's page; the daemon marks every match and scrolls to the current one. */
 export function useFindInPage(tabId: string) {

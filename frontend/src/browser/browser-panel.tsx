@@ -23,6 +23,7 @@ import { useRecordVisits } from './history';
 import { InspectorLayout, useDockedTabs } from './inspector-dock';
 import { openInspector } from './inspector-window';
 import { LocalServers } from './local-servers';
+import { openPictureInPicture, type PictureInPicture } from './mini-player';
 import { PageFindBar } from './page-find-bar';
 import { PageStage } from './page-stage';
 import { openThroughTunnel, tunnelPort } from './preview-tunnel';
@@ -54,6 +55,7 @@ export function BrowserPanel({
   onHandled,
   onClose,
   onTabClosed,
+  onPictureInPicture,
 }: {
   sessionId: string;
   request: OpenRequest | null;
@@ -64,6 +66,8 @@ export function BrowserPanel({
   onClose: () => void;
   /** A tab the operator closed, with its address, so `view.reopenClosed` can open it again. */
   onTabClosed?: (url: string) => void;
+  /** A tab the operator floated in a picture-in-picture window; the Session's mini player draws it there. */
+  onPictureInPicture?: (pip: PictureInPicture) => void;
 }) {
   const state = useBrowserState(sessionId, true);
   // Without `terminal` a Paired device watches the page and sends it nothing.
@@ -330,6 +334,17 @@ export function BrowserPanel({
             setRefused(null);
             screenshot.start(active.id);
           }}
+          onPictureInPicture={
+            onPictureInPicture &&
+            (() => {
+              if (!active) return;
+              setRefused(null);
+              void openPictureInPicture().then(
+                (window) => onPictureInPicture({ tabId: active.id, window }),
+                (error: Error) => setRefused(error.message),
+              );
+            })
+          }
           onClear={() => setClearing(true)}
         />
       )}
