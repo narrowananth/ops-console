@@ -143,7 +143,11 @@ function layerValue(value: unknown): string {
  * console's, then the default; a level that inherits says so. A row holding more than one Repo setting reads its first.
  */
 export function layersText(repo: Repo, layers: SettingLayer[]): string {
-  const name = { [SettingSource.Repo]: repo.name, [SettingSource.Daemon]: 'Console', [SettingSource.Default]: 'Default' };
+  const name = {
+    [SettingSource.Repo]: repo.name,
+    [SettingSource.Daemon]: 'Console',
+    [SettingSource.Default]: 'Default',
+  };
   return layers.map((one) => `${name[one.source]}: ${one.set ? layerValue(one.value) : 'Inherits'}`).join(' · ');
 }
 
@@ -171,7 +175,10 @@ function RepoMark({ ids, repo, label }: { ids: RepoSettingId[]; repo: Repo; labe
       </button>
     </span>
   ) : (
-    <span className={`${MARK} bg-neutral-200 text-neutral-700`} title={`${repo.name} follows the console's ${label}${from}`}>
+    <span
+      className={`${MARK} bg-neutral-200 text-neutral-700`}
+      title={`${repo.name} follows the console's ${label}${from}`}
+    >
       Inherited
     </span>
   );

@@ -85,7 +85,10 @@ test('picking a Repo shows its own values, marked Overridden or Inherited, each 
     .poll(() => state.overrides)
     .toEqual([{ repo_id: 'r1', setting_id: MERGE, value: !was, updated_at: NOW }]);
   await expect(merge.getByText('Overridden')).toBeVisible();
-  await expect(merge.getByText('Overridden')).toHaveAttribute('title', new RegExp(`orders-api: ${was ? 'Off' : 'On'} · `));
+  await expect(merge.getByText('Overridden')).toHaveAttribute(
+    'title',
+    new RegExp(`orders-api: ${was ? 'Off' : 'On'} · `),
+  );
   await expect(toggle).toBeChecked({ checked: !was });
 
   await page.getByRole('button', { name: 'Reset Settle when the pull request merges for orders-api' }).click();
