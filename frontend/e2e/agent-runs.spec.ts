@@ -1438,7 +1438,8 @@ test('Insights adds up the range, every mark filters every panel, and a failed c
   await expect(region('Every split')).toHaveCount(0);
 
   // A subagent row filters every panel; its chip removes it, and Esc clears them all.
-  await scorecard.filter({ hasText: 'Explore' }).click();
+  // On its name: the middle of the row can be its "failed" button, which opens Failed runs.
+  await scorecard.filter({ hasText: 'Explore' }).getByRole('cell').first().click();
   await expect.poll(() => insights.at(-1)?.searchParams.get('agent_type')).toBe('Explore');
   await expect(page).toHaveURL(/agent=Explore/);
   await region('Where tool calls fail')
