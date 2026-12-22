@@ -9,7 +9,7 @@ import { ApiError } from '../lib/api';
 import { desktopBridge, openMessage } from '../lib/desktop';
 import { useHealth, useUpdates } from '../lib/queries';
 import { useRemoteAccess } from '../lib/remote-queries';
-import { forgetToken, machineName, remoteOrigin, sessionToken } from '../lib/session';
+import { forgetToken, machineName, remoteOrigin, sessionToken, signInError } from '../lib/session';
 import { pageIcon } from '../notifications/badge';
 import { WaitingForApproval } from '../remote/device-approval';
 import { PairPage } from '../remote/pair-page';
@@ -144,8 +144,10 @@ function useReloadOnNewVersion(version: string | undefined) {
 function SignIn() {
   // The desktop app signs its window in again with the daemon's current token, as after a daemon restart.
   useEffect(() => desktopBridge()?.signIn(), []);
+  const failure = signInError();
   return (
     <Panel>
+      {failure !== null && <p className="m-0 mb-2 text-accent-700">{failure}</p>}
       Run <code>ops-console open</code> to sign in.
     </Panel>
   );

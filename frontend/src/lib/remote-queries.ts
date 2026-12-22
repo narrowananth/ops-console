@@ -17,7 +17,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { ApiError, apiGet, apiSend } from './api';
 import { queryKeys } from './queries';
-import { forgetDevice, keepDevice, remoteOrigin, sessionToken } from './session';
+import { bindingHeaders, forgetDevice, keepDevice, remoteOrigin, sessionToken } from './session';
 
 /** How often a device waiting for approval asks whether it got in: it has no socket until then. */
 const WAITING_POLL_MS = 2000;
@@ -132,8 +132,11 @@ export function useForgetThisConsole() {
  * `pending` when the console requires approval for new devices.
  */
 export async function pair(code: string, name: string): Promise<PairedDevice> {
-  const body = await apiSend('POST', '/pairings', { code, name }, z.object({ data: pairingSchema }));
-  keepDevice(body.data.token);
+  const body = await apiSend('POST', '/pairings', { code, name }, z.object({ data: pairingSchema }), undefined, {
+    // Where the page has WebCrypto, the Device token is bound to a new Device key, so a copy of it alone is refused.
+    headers: await bindingHeaders('POST', '/api/pairings'),
+  });
+  keepDevice(body.data.token, body.data.device.bound);
   return body.data.device;
 }
 
