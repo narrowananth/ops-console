@@ -155,6 +155,7 @@ export class ProjectFileService {
       sparse_patterns_path: file.worktreeSparsePatternsPath ?? null,
       ignore_repositories: file.ignoreRepositories ?? [],
       layout,
+      worktree_copy: file.worktreeCopy ?? [],
     };
   }
 

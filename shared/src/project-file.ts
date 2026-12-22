@@ -102,6 +102,13 @@ export const projectFileSchema = z.object({
     .optional()
     .describe('Repositories inside this folder, as relative paths, that an import of the folder leaves out.'),
   worktreeLayout: worktreeLayoutSchema.optional(),
+  worktreeCopy: z
+    .array(trimmed(PATH_MAX))
+    .max(50)
+    .optional()
+    .describe(
+      'Repo-relative files git ignores, such as ".env", copied from the Repo folder into each new Session worktree. A missing one is skipped.',
+    ),
   scripts: z
     .array(projectFileScriptSchema)
     .max(MAX_PROJECT_SCRIPTS)
@@ -323,6 +330,8 @@ export const repoProjectFileSchema = z.object({
   sparse_patterns_path: z.string().nullable(),
   ignore_repositories: z.array(z.string()),
   layout: z.array(layoutCommandSchema),
+  /** Ignored files copied into each new Session worktree. */
+  worktree_copy: z.array(z.string()).default([]),
 });
 export type RepoProjectFile = z.infer<typeof repoProjectFileSchema>;
 
@@ -337,6 +346,7 @@ export const MISSING_PROJECT_FILE: RepoProjectFile = {
   sparse_patterns_path: null,
   ignore_repositories: [],
   layout: [],
+  worktree_copy: [],
 };
 
 /** `PATCH /settings` key `worktree_submodules`: the machine's choice; null inherits each Repo's file. */

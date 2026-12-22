@@ -8,6 +8,7 @@ import { FileMenuService } from './file-menu.service';
 import { FOLDER_OPENER, type FolderOpener, openFolder } from './folder-opener';
 import { GitActionsService } from './git-actions.service';
 import { HookCommits } from './hook-commits';
+import { WorktreeSetups } from './worktree-setups';
 import { GIT_HOSTS, type GitHosts } from './git-host';
 import { PrActionsService } from './pr-actions.service';
 import { PrHostWrites } from './pr-host-writes';
@@ -42,6 +43,7 @@ export class WorkspaceModule {
         PullRequestsService,
         AgentReviewsService,
         HookCommits,
+        WorktreeSetups,
         PrHostWrites,
         PrActionsService,
         WorkspaceSessionsService,

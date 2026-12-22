@@ -18,12 +18,23 @@ const TAIL_LINES = 40;
 export function streamProcess(
   bin: string,
   args: string[],
-  options: { cwd: string; env: NodeJS.ProcessEnv; onLine?: (line: OutputLine) => void; timeout?: number },
+  options: {
+    cwd: string;
+    env: NodeJS.ProcessEnv;
+    onLine?: (line: OutputLine) => void;
+    timeout?: number;
+    signal?: AbortSignal;
+  },
 ): Promise<Streamed> {
   return new Promise((resolve) => {
     const tail: string[] = [];
     let timedOut = false;
-    const child = spawn(bin, args, { cwd: options.cwd, env: options.env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(bin, args, {
+      cwd: options.cwd,
+      env: options.env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
     const timer =
       options.timeout === undefined
         ? null

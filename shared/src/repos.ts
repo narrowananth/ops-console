@@ -1,4 +1,7 @@
 import { z } from 'zod';
+import { ACCENT_COLOR } from './account-identity';
+import { AccessMode } from './agents';
+import { WorkspaceMode } from './git-actions';
 import { issueTrackerUrlSchema } from './issue-trackers';
 import { MISSING_PROJECT_FILE, repoActionInputSchema, repoProjectFileSchema, WorktreeSubmodules } from './project-file';
 import { repoWorktreeCleanupPatchSchema, repoWorktreeCleanupSchema } from './storage-cleanup';
@@ -57,9 +60,24 @@ export const repoSchema = z.object({
   actions: z.array(repoActionInputSchema).default([]),
   /** The Repo's own Submodules choice: null inherits this machine's, then the file's. */
   worktree_submodules: z.enum(WorktreeSubmodules).nullable().default(null),
+  /** Its badge's `#RRGGBB` Accent colour; null for the default. */
+  color: z.string().nullable().default(null),
+  /** An emoji or two letters its badge shows instead of the monogram; null for the monogram. */
+  icon: z.string().nullable().default(null),
+  /** Pinned Repos sort first. */
+  pinned_at: z.string().nullable().default(null),
+  /** Hidden Repos stay out of New Session and the Repo filter. */
+  hidden_at: z.string().nullable().default(null),
+  /** The Repo group it lists under; null for none. */
+  group_name: z.string().nullable().default(null),
+  /** Moves the clean folder forward to origin's default branch after each background fetch. */
+  auto_pull: z.boolean().default(false),
+  /** New Session's choices for this Repo; null takes the console's. */
+  default_workspace_mode: z.enum(WorkspaceMode).nullable().default(null),
+  default_access_mode: z.enum(AccessMode).nullable().default(null),
 });
 
-export type Repo = z.infer<typeof repoSchema>;
+export type Repo =z.infer<typeof repoSchema>;
 
 /** What removing a Repo does with its Sessions. */
 export enum RemovedRepoSessions {
@@ -140,7 +158,20 @@ export type NewRepoResult = z.infer<typeof newRepoResultSchema>;
 export const cloneRepoSchema = z.object({
   url: z.string().trim().min(1).max(1000),
   name: z.string().trim().min(1).max(100).optional(),
+  /** The client's own id: `repo.clone_progressed` carries it, and `DELETE /repos/clones/:clone_id` cancels the clone. */
+  clone_id: z.string().trim().min(1).max(100).optional(),
 });
+
+/** WebSocket `repo.clone_progressed`: git's own progress of a running clone. */
+export const cloneProgressSchema = z.object({
+  clone_id: z.string(),
+  /** git's phase, such as `Receiving objects`. */
+  phase: z.string(),
+  /** Of that phase, 0 to 100. */
+  percent: z.number().int().min(0).max(100),
+});
+
+export type CloneProgress = z.infer<typeof cloneProgressSchema>;
 
 export type CloneAddress =
   | { ok: true; url: string; protocol: 'ssh' | 'https'; hostname: string; host: GitHost; name: string }
@@ -207,6 +238,19 @@ export function parseCloneAddress(input: string): CloneAddress {
   return { ok: true, url, protocol, hostname, host: gitHostOf(hostname), name };
 }
 
+/**
+ * The same repository over the other protocol, for a Git host the console knows: `git@host:owner/name.git` for an https
+ * address and `https://host/owner/name.git` for an ssh one. Null for any other host, which may serve only one.
+ */
+export function otherProtocolUrl(address: Extract<CloneAddress, { ok: true }>): string | null {
+  if (address.host === GitHost.Local) return null;
+  const match = /^(?:[a-z]+:\/\/(?:[^/@]*@)?[^/]+\/|[^@/\s]+@[^:]+:)(.+?)(?:\.git)?$/i.exec(address.url);
+  const slug = match?.[1];
+  if (!slug) return null;
+  const host = address.host === GitHost.Bitbucket ? 'bitbucket.org' : address.hostname;
+  return address.protocol === 'https' ? `git@${host}:${slug}.git` : `https://${host}/${slug}.git`;
+}
+
 /** `PATCH /repos/:id`: a new name, the Repo's Worktree cleanup, its Issue tracker address, or several. */
 export const renameRepoSchema = z
   .object({
@@ -215,15 +259,29 @@ export const renameRepoSchema = z
     issue_tracker_url: issueTrackerUrlSchema.optional(),
     /** `inherit` drops the Repo's own Submodules choice. */
     worktree_submodules: z.union([z.enum(WorktreeSubmodules), z.literal('inherit')]).optional(),
+    color: z.string().regex(ACCENT_COLOR, 'a #RRGGBB colour').nullable().optional(),
+    /** One emoji or up to two letters. */
+    icon: z.string().trim().min(1).max(8).nullable().optional(),
+    pinned: z.boolean().optional(),
+    hidden: z.boolean().optional(),
+    group_name: z.string().trim().max(60).nullable().optional(),
+    auto_pull: z.boolean().optional(),
+    default_workspace_mode: z.enum(WorkspaceMode).nullable().optional(),
+    default_access_mode: z.enum(AccessMode).nullable().optional(),
   })
-  .refine(
-    (body) =>
-      body.name !== undefined ||
-      body.worktree_cleanup !== undefined ||
-      body.worktree_submodules !== undefined ||
-      body.issue_tracker_url !== undefined,
-    'name, worktree_cleanup, worktree_submodules or issue_tracker_url',
-  );
+  .refine((body) => Object.values(body).some((value) => value !== undefined), 'at least one field');
+
+export type RepoPatch = z.infer<typeof renameRepoSchema>;
+
+/** `POST /repos/:id/publish`: a private GitHub repository for a Repo with no `origin`, set as `origin` and pushed. */
+export const publishRepoSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(100)
+    .regex(/^[A-Za-z0-9._-]+$/, 'letters, digits, dots, dashes and underscores'),
+});
 
 /** `POST /repos/folder-imports`: a folder that is no repository, whose repositories are imported. */
 export const importFolderSchema = z.object({ path: z.string().trim().min(1) });

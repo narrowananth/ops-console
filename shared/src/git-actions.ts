@@ -203,3 +203,32 @@ export function quickGitAction(status: GitStatusForAction): QuickGitAction {
   if (status.canOpenPullRequest) return run(GitAction.CreatePr);
   return { action: null, label: 'Commit', hint: 'The branch is up to date' };
 }
+
+/** Where the making of a Session worktree stands, for the Setup card. */
+export enum WorktreeSetupState {
+  /** The console is making the worktree. */
+  Making = 'making',
+  /** The worktree is made and its Setup script runs. */
+  Setup = 'setup',
+  Done = 'done',
+  Failed = 'failed',
+  Cancelled = 'cancelled',
+}
+
+/** `GET /sessions/:id/worktree-setup` and WebSocket `worktree_setup.changed`. */
+export const worktreeSetupSchema = z.object({
+  session_id: z.string(),
+  state: z.enum(WorktreeSetupState),
+  /** When the console began making the worktree. */
+  started_at: z.string(),
+  /** The Setup script's Session process; null before it starts, or for a Repo with none. */
+  script: z
+    .object({ process_id: z.string(), name: z.string(), command: z.string(), exit_code: z.number().int().nullable() })
+    .nullable(),
+  /** The script's last lines of output. */
+  lines: z.array(z.string()),
+  /** Why making the worktree failed. */
+  error: z.string().nullable(),
+});
+
+export type WorktreeSetup = z.infer<typeof worktreeSetupSchema>;

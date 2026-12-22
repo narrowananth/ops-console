@@ -466,25 +466,41 @@ export class Git {
    * Clones `url` into `dir`, which must be empty or missing, and makes any missing folder above it. Throws with git's
    * first line when it refuses, and with "Cancelled" when `signal` aborts: git then removes the folder it made.
    */
-  async clone(url: string, dir: string, signal?: AbortSignal): Promise<void> {
-    try {
-      await run(this.bin, [...NO_PROGRAMS, 'clone', '--quiet', '--', url, dir], {
-        maxBuffer: 10 * 1024 * 1024,
-        timeout: CLONE_TIMEOUT_MS,
-        signal,
-        env: {
-          ...process.env,
-          // No prompt for a password: a clone the operator's git cannot do alone fails instead of hanging.
-          GIT_TERMINAL_PROMPT: '0',
-          // Nor for an ssh passphrase or an unknown host key, unless the operator set their own ssh command.
-          GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND ?? 'ssh -o BatchMode=yes',
-        },
-      });
-    } catch (error) {
-      if (signal?.aborted) throw new GitFailed('Cancelled');
-      const { stderr } = error as { stderr?: unknown };
-      throw new GitFailed(typeof stderr === 'string' ? (stderr.trim().split('\n').at(-1) ?? '') : '');
+  async clone(
+    url: string,
+    dir: string,
+    signal?: AbortSignal,
+    progress?: (phase: string, percent: number) => void,
+  ): Promise<void> {
+    const done = await streamProcess(this.bin, [...NO_PROGRAMS, 'clone', '--progress', '--', url, dir], {
+      cwd: process.cwd(),
+      env: {
+        ...process.env,
+        // No prompt for a password: a clone the operator's git cannot do alone fails instead of hanging.
+        GIT_TERMINAL_PROMPT: '0',
+        // Nor for an ssh passphrase or an unknown host key, unless the operator set their own ssh command.
+        GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND ?? 'ssh -o BatchMode=yes',
+      },
+      timeout: CLONE_TIMEOUT_MS,
+      signal,
+      onLine: ({ text }) => {
+        const step = /^(?:remote: )?([A-Za-z ]+):\s+(\d{1,3})%/.exec(text);
+        if (step && progress) progress(step[1] ?? '', Math.min(100, Number(step[2])));
+      },
+    });
+    if (signal?.aborted) {
+      await rm(dir, { recursive: true, force: true });
+      throw new GitFailed('Cancelled');
     }
+    if (done.code !== 0) {
+      const last = done.tail.filter((line) => !/^(?:remote: )?[A-Za-z ]+:\s+\d{1,3}%/.test(line)).at(-1);
+      throw new GitFailed(done.timedOut ? 'git clone timed out' : (last ?? ''));
+    }
+  }
+
+  /** Moves the checkout's branch forward to `ref` when that is a fast-forward. Throws with git's first line. */
+  async fastForwardTo(dir: string, ref: string): Promise<void> {
+    await this.must(dir, ['merge', '--ff-only', '--quiet', ref]);
   }
 
   /**

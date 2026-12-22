@@ -4,6 +4,7 @@ import {
   Injectable,
   Logger,
   type OnApplicationBootstrap,
+  Optional,
 } from '@nestjs/common';
 import {
   BACKGROUND_ACTIVITY_DEFAULT,
@@ -26,7 +27,9 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { AccountsService } from '../accounts/accounts.service';
 import { repos } from '../db/schema';
 import { STORE, type Store } from '../db/store';
+import { ReposService } from '../repos/repos.service';
 import { SettingsRegistry } from '../settings/settings.registry';
+import { WorkspaceSessionsService } from '../workspace/workspace-sessions.service';
 import { SettingsService } from '../settings/settings.service';
 import { type HostPowerProbe, MachineHostPower } from './host-power';
 import { GitRepoFetcher, type RepoFetcher } from './repo-fetcher';
@@ -72,6 +75,8 @@ export class BackgroundActivityService implements OnApplicationBootstrap, Before
     @Inject(AccountsService) private readonly accounts: AccountsService,
     @Inject(SettingsRegistry) registry: SettingsRegistry,
     @Inject(BACKGROUND_OPTIONS) private readonly options: BackgroundOptions,
+    @Optional() @Inject(ReposService) private readonly repos?: ReposService,
+    @Optional() @Inject(WorkspaceSessionsService) private readonly workspace?: WorkspaceSessionsService,
   ) {
     this.power = options.power ?? new MachineHostPower();
     this.fetcher = options.fetcher ?? new GitRepoFetcher();
@@ -205,6 +210,9 @@ export class BackgroundActivityService implements OnApplicationBootstrap, Before
         state.quiet = 0;
         state.nextAt = Date.now() + intervalMs;
         this.store.emit('repo.branches_changed', { repo_id: repoId });
+        // Auto-pull moves a clean folder forward; the Sessions in the Repo read their counts against origin again.
+        await this.repos?.autoPull(row.path);
+        this.workspace?.repoFetched(repoId);
       } else {
         state.quiet += 1;
         state.nextAt = Date.now() + fetchIdleDelay(intervalMs, state.quiet);

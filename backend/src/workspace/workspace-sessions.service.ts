@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { readdir, realpath, rm, stat } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
@@ -35,6 +35,7 @@ import { GIT, Git, GitFailed } from '../repos/git';
 import { ProjectFileService } from '../repos/project-file.service';
 import { cleanupOf, ReposService } from '../repos/repos.service';
 import { FOLDER_OPENER, type FolderOpener } from './folder-opener';
+import { WorktreeSetups } from './worktree-setups';
 
 export type RepoRow = typeof repos.$inferSelect;
 
@@ -71,6 +72,7 @@ export class WorkspaceSessionsService {
     @Inject(SessionKinds) kinds: SessionKinds,
     @Optional() @Inject(ReposService) private readonly reposService?: ReposService,
     @Optional() @Inject(ProjectFileService) private readonly projectFile?: ProjectFileService,
+    @Optional() @Inject(WorktreeSetups) private readonly setups?: WorktreeSetups,
   ) {
     kinds.register(SessionKind.Repo, {
       workingDir: (session) => this.dirOf(session),
@@ -166,6 +168,16 @@ export class WorkspaceSessionsService {
     this.store.emit('session.git_changed', { session_id: sessionId });
   }
 
+  /** A background fetch brought the Repo new commits: its Sessions read their counts against origin again. */
+  repoFetched(repoId: string): void {
+    const rows = this.store.db
+      .select({ id: sessions.id })
+      .from(sessions)
+      .where(and(eq(sessions.repoId, repoId), isNull(sessions.archivedAt)))
+      .all();
+    for (const row of rows) this.gitChanged(row.id);
+  }
+
   async create(input: CreateRepoSession): Promise<Session> {
     const folder = this.folder(input.repo_id);
     const repoRow = this.repoRow(input.repo_id);
@@ -229,7 +241,20 @@ export class WorkspaceSessionsService {
     if (await isWorktree(dir)) return dir;
     const running = this.making.get(session.id);
     if (running) return running;
-    const work = this.make(session, dir, fetch).finally(() => this.making.delete(session.id));
+    const card = session.prActionHeadSha === null ? this.setups : undefined;
+    card?.making(session.id);
+    const work = this.make(session, dir, fetch)
+      .then(
+        (made) => {
+          card?.done(session.id);
+          return made;
+        },
+        (error: unknown) => {
+          card?.done(session.id, error instanceof Error ? error.message : 'The worktree could not be made');
+          throw error;
+        },
+      )
+      .finally(() => this.making.delete(session.id));
     this.making.set(session.id, work);
     return work;
   }
@@ -284,7 +309,10 @@ export class WorkspaceSessionsService {
         `The Repo folder has uncommitted changes on ${status.branch ?? 'a detached HEAD'}: commit or stash them before working on ${branch} there, or start in a worktree`,
       );
     }
-    await this.logged(null, folder, `git checkout ${branch}`, () => this.git.checkout(folder, branch, false));
+    // A branch another Session's worktree holds is shared, as worktrees share it among themselves.
+    await this.logged(null, folder, `git checkout --ignore-other-worktrees ${branch}`, () =>
+      this.git.checkout(folder, branch, false, undefined, true),
+    );
   }
 
   /** Another Session's run works in `dir` now: a Git action or a branch switch there waits for it. */
@@ -453,6 +481,7 @@ export class WorkspaceSessionsService {
         },
       );
       await this.fillSubmodules(session.id, dir, plan.submodules.value);
+      await this.copyIgnored(session.id, repo.path, dir, plan.file?.worktreeCopy ?? []);
       this.announceMade(session, row, dir);
       return dir;
     }
@@ -483,6 +512,28 @@ export class WorkspaceSessionsService {
 
   private announceMade(session: SessionRow, repo: RepoRow, dir: string): void {
     for (const listener of this.madeListeners) listener({ session, repo, dir });
+  }
+
+  /**
+   * Copies the Project file's `worktreeCopy` files, such as `.env`, from the Repo folder into a new worktree, each a file
+   * inside both folders. A missing one, or one the worktree already has, is skipped; the Action Log row lists the copies.
+   */
+  private async copyIgnored(sessionId: string, from: string, to: string, files: string[]): Promise<void> {
+    const inside = files.filter((file) => {
+      const relative = path.normalize(file);
+      return !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`);
+    });
+    if (inside.length === 0) return;
+    await this.logged(sessionId, to, `copy ${inside.join(', ')} from the Repo folder`, async () => {
+      for (const file of inside) {
+        const source = path.join(from, file);
+        const target = path.join(to, file);
+        if (!(await stat(source).then((info) => info.isFile(), () => false))) continue;
+        if (await stat(target).then(() => true, () => false)) continue;
+        await mkdir(path.dirname(target), { recursive: true });
+        await copyFile(source, target);
+      }
+    }).catch(() => undefined);
   }
 
   /**

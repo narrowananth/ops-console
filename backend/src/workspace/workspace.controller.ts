@@ -33,6 +33,7 @@ import {
   type SessionPullRequest,
   sessionDiffQuerySchema,
   startPrActionSchema,
+  type WorktreeSetup,
 } from '@ops-console/shared';
 import type { Response } from 'express';
 import { z } from 'zod';
@@ -40,6 +41,7 @@ import { ApiError, parseInput } from '../common/errors';
 import { RequiresScope } from '../remote/route-scope';
 import { AgentReviewsService } from './agent-reviews.service';
 import { GitActionsService } from './git-actions.service';
+import { WorktreeSetups } from './worktree-setups';
 import { PrActionsService } from './pr-actions.service';
 import { PullRequestOpeningService } from './pull-request-opening.service';
 import { PullRequestsService } from './pull-requests.service';
@@ -64,6 +66,7 @@ export class WorkspaceSessionsController {
     @Inject(PullRequestOpeningService) private readonly opening: PullRequestOpeningService,
     @Inject(SessionDiffs) private readonly diffs: SessionDiffs,
     @Inject(GitActionsService) private readonly actions: GitActionsService,
+    @Inject(WorktreeSetups) private readonly setups: WorktreeSetups,
   ) {}
 
   @Post(':id/checkout')
@@ -114,6 +117,21 @@ export class WorkspaceSessionsController {
     const { id } = parseInput(sessionParams, params, 'params');
     const { repo_id } = parseInput(diffTargetQuery, query ?? {}, 'query');
     return { data: await this.actions.pushHooks(id, repo_id) };
+  }
+
+  /** The Setup card: the making of the Session's worktree and its Setup script; null when there is nothing to show. */
+  @Get(':id/worktree-setup')
+  worktreeSetup(@Param() params: unknown): { data: WorktreeSetup | null } {
+    const { id } = parseInput(sessionParams, params, 'params');
+    return { data: this.setups.read(id) };
+  }
+
+  /** Stops the Session's running Setup script. */
+  @Post(':id/worktree-setup/cancel')
+  @HttpCode(200)
+  async cancelWorktreeSetup(@Param() params: unknown): Promise<{ data: WorktreeSetup | null }> {
+    const { id } = parseInput(sessionParams, params, 'params');
+    return { data: await this.setups.cancel(id) };
   }
 
   /** Moves the Session between its Session worktree and the Repo folder. */

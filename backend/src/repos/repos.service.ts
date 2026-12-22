@@ -1,4 +1,4 @@
-import { readdir, stat } from 'node:fs/promises';
+import { readdir, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { Inject, Injectable, type OnApplicationBootstrap, Optional } from '@nestjs/common';
@@ -12,13 +12,14 @@ import {
   issueTrackerFromRemote,
   issueTrackerKindOf,
   type NewRepoResult,
+  otherProtocolUrl,
   parseCloneAddress,
   REPOS_SETTING,
   REPOS_SETTING_DEFAULT,
   RemovedRepoSessions,
   type Repo,
+  type RepoPatch,
   type RepoWorktreeCleanup,
-  type RepoWorktreeCleanupPatch,
   reposSettingSchema,
   repoWorktreeCleanupSchema,
   SessionState,
@@ -64,6 +65,8 @@ export class ReposService implements OnApplicationBootstrap {
   /** Each Repo's last read of origin's branches, and the one going now. */
   private readonly branchReads = new Map<string, { at: number; running: Promise<void> | null }>();
   private readonly facts = new Map<string, { at: number; path: string; value: Facts }>();
+  /** Clones running, by the client's id, so Cancel on the Repos page stops one. */
+  private readonly clones = new Map<string, AbortController>();
   private syncedAt = 0;
 
   constructor(
@@ -127,6 +130,46 @@ export class ReposService implements OnApplicationBootstrap {
 
   async get(id: string): Promise<Repo> {
     return this.view(this.row(id), true);
+  }
+
+  /**
+   * Publishes a Repo with no `origin` as a private GitHub repository named `name`, through the operator's `gh`: it is
+   * set as `origin` and the current branch pushed. The Repo then follows that `origin`.
+   */
+  async publish(id: string, name: string): Promise<Repo> {
+    const row = this.row(id);
+    if ((await this.git.originUrl(row.path)) !== null) {
+      throw new ApiError(409, ErrorCode.InvalidState, `${row.name} already has an origin`);
+    }
+    try {
+      await this.git.publishToGithub(row.path, name);
+    } catch (error) {
+      const why = error instanceof GitFailed && error.message ? `: ${error.message}` : '';
+      throw new ApiError(502, ErrorCode.UpstreamFailed, `Not published to GitHub${why}`);
+    }
+    const { host, slug } = parseRemote(await this.git.originUrl(row.path));
+    const defaultBranch = (await this.git.branchName(row.path)) ?? row.defaultBranch;
+    this.store.write((tx) => {
+      tx.update(repos).set({ host, remoteSlug: slug, originSlug: slug, defaultBranch }).where(eq(repos.id, id)).run();
+    });
+    return this.get(id);
+  }
+
+  /**
+   * After a background fetch: each Repo with Auto-pull on whose folder sits on its default branch with no changes
+   * moves forward to origin's, when that is a fast-forward. Anything else leaves the folder as it is. Never throws.
+   */
+  async autoPull(folder: string): Promise<void> {
+    const row = this.store.db
+      .select()
+      .from(repos)
+      .where(and(eq(repos.path, folder), isNull(repos.removedAt)))
+      .get();
+    if (!row?.autoPull) return;
+    const status = await this.git.status(row.path).catch(() => null);
+    if (status === null || status.dirty || status.branch !== row.defaultBranch) return;
+    await this.git.fastForwardTo(row.path, `refs/remotes/origin/${row.defaultBranch}`).catch(() => undefined);
+    this.facts.delete(row.id);
   }
 
   /**
@@ -215,7 +258,7 @@ export class ReposService implements OnApplicationBootstrap {
    * is checked first (https and ssh only, no password in it). The clone runs with the operator's own git login; an
    * aborted `signal` stops it.
    */
-  async clone(input: { url: string; name?: string }, signal?: AbortSignal): Promise<Repo> {
+  async clone(input: { url: string; name?: string; clone_id?: string }, signal?: AbortSignal): Promise<Repo> {
     const address = parseCloneAddress(input.url);
     if (!address.ok) throw validationFailed(address.reason);
     const { clone_folder: folder } = this.settings.get(REPOS_SETTING, reposSettingSchema);
@@ -226,13 +269,40 @@ export class ReposService implements OnApplicationBootstrap {
     }
     const dir = path.join(path.resolve(folder), name);
     if (await isTaken(dir)) throw new ApiError(409, ErrorCode.Duplicate, `${dir} already exists`);
+    const id = input.clone_id;
+    const stop = new AbortController();
+    if (id !== undefined) this.clones.set(id, stop);
+    signal?.addEventListener('abort', () => stop.abort(), { once: true });
+    const progress =
+      id === undefined
+        ? undefined
+        : (phase: string, percent: number) => this.store.emit('repo.clone_progressed', { clone_id: id, phase, percent });
     try {
-      await this.git.clone(address.url, dir, signal);
+      try {
+        await this.git.clone(address.url, dir, stop.signal, progress);
+      } catch (error) {
+        // An address over the other protocol may work where this one cannot sign in: ssh without a key, https without a token.
+        const other = otherProtocolUrl(address);
+        if (stop.signal.aborted || other === null) throw error;
+        await rm(dir, { recursive: true, force: true });
+        await this.git.clone(other, dir, stop.signal, progress).catch(() => {
+          throw error;
+        });
+      }
     } catch (error) {
       const why = error instanceof GitFailed && error.message ? `: ${error.message}` : '';
       throw new ApiError(502, ErrorCode.UpstreamFailed, `Could not clone${why}`);
+    } finally {
+      if (id !== undefined) this.clones.delete(id);
     }
     return this.import(dir);
+  }
+
+  /** Stops the clone the client named `cloneId`; false when none of that id runs. */
+  cancelClone(cloneId: string): boolean {
+    const running = this.clones.get(cloneId);
+    running?.abort();
+    return running !== undefined;
   }
 
   /**
@@ -294,21 +364,17 @@ export class ReposService implements OnApplicationBootstrap {
     };
   }
 
-  /** Changes the display name, the Repo's own Worktree cleanup, or both. */
-  async update(
-    id: string,
-    patch: {
-      name?: string;
-      worktree_cleanup?: RepoWorktreeCleanupPatch;
-      worktree_submodules?: WorktreeSubmodules | 'inherit';
-      issue_tracker_url?: string | null;
-    },
-  ): Promise<Repo> {
+  /**
+   * Changes what the operator sets on a Repo: its display name, Worktree cleanup, Submodules, Issue tracker, its look
+   * (colour, icon), pin, hide, Repo group, Auto-pull and New Session defaults.
+   */
+  async update(id: string, patch: RepoPatch): Promise<Repo> {
     const row = this.row(id);
     const cleanup =
       patch.worktree_cleanup === undefined
         ? undefined
         : applyRepoWorktreeCleanup(this.worktreeCleanupRules(), cleanupOf(row), patch.worktree_cleanup);
+    const now = new Date().toISOString();
     this.store.write((tx) => {
       tx.update(repos)
         .set({
@@ -318,6 +384,16 @@ export class ReposService implements OnApplicationBootstrap {
           ...(patch.worktree_submodules === undefined
             ? {}
             : { worktreeSubmodules: patch.worktree_submodules === 'inherit' ? null : patch.worktree_submodules }),
+          ...(patch.color === undefined ? {} : { color: patch.color }),
+          ...(patch.icon === undefined ? {} : { icon: patch.icon }),
+          ...(patch.pinned === undefined ? {} : { pinnedAt: patch.pinned ? (row.pinnedAt ?? now) : null }),
+          ...(patch.hidden === undefined ? {} : { hiddenAt: patch.hidden ? (row.hiddenAt ?? now) : null }),
+          ...(patch.group_name === undefined ? {} : { groupName: patch.group_name || null }),
+          ...(patch.auto_pull === undefined ? {} : { autoPull: patch.auto_pull }),
+          ...(patch.default_workspace_mode === undefined
+            ? {}
+            : { defaultWorkspaceMode: patch.default_workspace_mode }),
+          ...(patch.default_access_mode === undefined ? {} : { defaultAccessMode: patch.default_access_mode }),
         })
         .where(eq(repos.id, id))
         .run();
@@ -438,6 +514,14 @@ export class ReposService implements OnApplicationBootstrap {
       project_file: await this.projectFile.view(row),
       actions: repoActionsOf(row),
       worktree_submodules: row.worktreeSubmodules ?? null,
+      color: row.color,
+      icon: row.icon,
+      pinned_at: row.pinnedAt,
+      hidden_at: row.hiddenAt,
+      group_name: row.groupName,
+      auto_pull: row.autoPull,
+      default_workspace_mode: row.defaultWorkspaceMode,
+      default_access_mode: row.defaultAccessMode,
     };
   }
 

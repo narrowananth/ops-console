@@ -49,6 +49,16 @@
       "required": ["create"],
       "description": "Lets the Repo make and remove a Session's worktree itself."
     },
+    "worktreeCopy": {
+      "description": "Repo-relative files git ignores, such as \".env\", copied from the Repo folder into each new Session worktree. A missing one is skipped.",
+      "maxItems": 50,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512
+      }
+    },
     "scripts": {
       "description": "Up to 50 Actions shared with everyone who opens this Repo in Ops Console.",
       "maxItems": 50,
