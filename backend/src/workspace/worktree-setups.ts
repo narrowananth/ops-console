@@ -41,7 +41,7 @@ export class WorktreeSetups {
   }
 
   /** The card; null for a Session whose worktree the console has not made since it started. */
-  read(sessionId: string): WorktreeSetup | null {
+  async read(sessionId: string): Promise<WorktreeSetup | null> {
     const kept = this.made.get(sessionId);
     const script = this.processes?.setupStates(sessionId).at(-1) ?? null;
     if (!kept && script === null) return null;
@@ -51,7 +51,8 @@ export class WorktreeSetups {
     if (kept?.state === 'failed') return { ...base, state: WorktreeSetupState.Failed, script: null, lines: [] };
     if (script === null) return { ...base, state: WorktreeSetupState.Done, script: null, lines: [] };
     const running = script.state === ProcessState.Running;
-    const lines = (this.processes?.outputOf(sessionId, script.name, CARD_LINES) ?? '').split('\n').filter(Boolean);
+    const output = this.processes ? await this.processes.outputOf(sessionId, script.name, CARD_LINES) : '';
+    const lines = output.split('\n').filter(Boolean);
     const state = running
       ? WorktreeSetupState.Setup
       : kept?.cancelled
@@ -80,7 +81,8 @@ export class WorktreeSetups {
   }
 
   private changed(sessionId: string): void {
-    const card = this.read(sessionId);
-    if (card) this.store.emit('worktree_setup.changed', card);
+    void this.read(sessionId).then((card) => {
+      if (card) this.store.emit('worktree_setup.changed', card);
+    });
   }
 }

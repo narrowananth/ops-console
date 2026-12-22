@@ -121,9 +121,9 @@ export class WorkspaceSessionsController {
 
   /** The Setup card: the making of the Session's worktree and its Setup script; null when there is nothing to show. */
   @Get(':id/worktree-setup')
-  worktreeSetup(@Param() params: unknown): { data: WorktreeSetup | null } {
+  async worktreeSetup(@Param() params: unknown): Promise<{ data: WorktreeSetup | null }> {
     const { id } = parseInput(sessionParams, params, 'params');
-    return { data: this.setups.read(id) };
+    return { data: await this.setups.read(id) };
   }
 
   /** Stops the Session's running Setup script. */
