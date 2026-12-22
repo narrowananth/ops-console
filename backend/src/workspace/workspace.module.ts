@@ -14,7 +14,10 @@ import { GitHostAccountsService } from './git-host-accounts.service';
 import { HookCommits } from './hook-commits';
 import { CliHostSignIns, HOST_SIGN_INS, type HostSignIns } from './host-sign-ins';
 import { PrActionsService } from './pr-actions.service';
+import { PrHostActionsController } from './pr-host-actions.controller';
+import { PrHostActionsService } from './pr-host-actions.service';
 import { PrHostWrites } from './pr-host-writes';
+import { PrSavedViewsService } from './pr-saved-views.service';
 import { PullRequestOpeningService } from './pull-request-opening.service';
 import { PullRequestsService } from './pull-requests.service';
 import { RepoJoinService } from './repo-join.service';
@@ -42,6 +45,7 @@ export class WorkspaceModule {
         ProjectSearchController,
         StorageCleanupController,
         GitHostAccountsController,
+        PrHostActionsController,
       ],
       providers: [
         { provide: HOST_SIGN_INS, useValue: config.signIns ?? new CliHostSignIns() },
@@ -58,6 +62,8 @@ export class WorkspaceModule {
         WorktreeSetups,
         PrHostWrites,
         PrActionsService,
+        PrHostActionsService,
+        PrSavedViewsService,
         WorkspaceSessionsService,
         FileMenuService,
         PullRequestOpeningService,

@@ -83,6 +83,9 @@ export class HookFailed extends GitFailed {}
 /** The branch moved on the remote and rebasing onto it conflicts. The rebase was aborted and the branch is as it was. */
 export class RebaseConflict extends BranchMoved {}
 
+/** Reverting a commit conflicts with what came after it on the branch. The revert was undone. */
+export class RevertConflict extends GitFailed {}
+
 /**
  * Where a job reads the code: a branch at a commit. `fetched` is false when origin could not be reached and the
  * Repo's local branch stands in; `error` is then why, and the code may be behind origin.
@@ -772,6 +775,82 @@ export class Git {
   /** Fetches `ref` from `origin` into no branch, so its commits are in the repository. Throws with git's first line. */
   async fetchRef(dir: string, ref: string, reuse = false): Promise<void> {
     await this.fetchOnce(dir, `ref:${ref}`, [ref], reuse);
+  }
+
+  /**
+   * What commit `to` changes against `from`, both in `dir`; `from` null compares with `to`'s first parent (a root commit
+   * with the empty tree). For a pull request's one commit, or its head against the commit the operator last reviewed.
+   */
+  async rangeDiff(
+    dir: string,
+    from: string | null,
+    to: string,
+    options: { ignoreWhitespace?: boolean } = {},
+  ): Promise<SessionDiffFile[]> {
+    const end = await this.commitOf(dir, to);
+    if (end === null) throw new GitFailed(`no commit ${to} in this repository`);
+    const start =
+      from === null ? ((await this.commitOf(dir, `${end}^1`)) ?? EMPTY_TREE) : await this.commitOf(dir, from);
+    if (start === null) throw new GitFailed(`no commit ${from} in this repository`);
+    const diff = await this.read(dir, [
+      '-c',
+      'core.quotePath=false',
+      'diff',
+      '--no-color',
+      '--no-ext-diff',
+      '-M',
+      ...(options.ignoreWhitespace ? ['-w'] : []),
+      start,
+      end,
+    ]);
+    return parseDiff(diff);
+  }
+
+  /**
+   * Commits, in the worktree `dir`, a revert of `sha`: a merge commit against its first parent. A revert that conflicts
+   * is undone and throws `RevertConflict`. Returns the new commit.
+   */
+  async revert(dir: string, sha: string, message: string): Promise<string> {
+    const parents = (await this.read(dir, ['rev-list', '--parents', '-n', '1', sha])).trim().split(' ').length - 1;
+    const identity = await this.identityArgs(dir);
+    try {
+      await this.must(dir, [
+        ...identity,
+        'revert',
+        '--no-edit',
+        '--no-commit',
+        ...(parents > 1 ? ['-m', '1'] : []),
+        sha,
+      ]);
+    } catch (error) {
+      await this.try(dir, ['revert', '--abort']);
+      if (error instanceof GitFailed && /could not revert|conflict/i.test(error.message))
+        throw new RevertConflict(`reverting ${sha.slice(0, 7)} conflicts with later commits`);
+      throw error;
+    }
+    await this.must(dir, [...identity, 'commit', '--quiet', '-m', message]);
+    return (await this.read(dir, ['rev-parse', 'HEAD'])).trim();
+  }
+
+  /** The full message of every commit `to` has that `from` lacks, oldest first, at most 100; empty when git cannot tell. */
+  async messagesBetween(dir: string, from: string, to: string): Promise<string[]> {
+    const out = await this.try(dir, ['log', '--reverse', '--max-count=100', '--format=%B%x1e', `${from}..${to}`]);
+    return (out ?? '')
+      .split('\x1e')
+      .map((entry) => entry.trim())
+      .filter((entry) => entry !== '');
+  }
+
+  /** `-c user.name=… -c user.email=…` when the repository names nobody, so a commit the console makes still lands. */
+  private async identityArgs(dir: string): Promise<string[]> {
+    const [name, email] = await Promise.all([
+      this.try(dir, ['config', 'user.name']),
+      this.try(dir, ['config', 'user.email']),
+    ]);
+    return [
+      ...(name?.trim() ? [] : ['-c', 'user.name=Ops Console']),
+      ...(email?.trim() ? [] : ['-c', 'user.email=ops-console@localhost']),
+    ];
   }
 
   /** Whether `sha` is a commit the repository has. */

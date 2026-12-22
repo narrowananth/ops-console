@@ -9,6 +9,8 @@ import {
   FindingSeverity,
   GitHost,
   HealthStatus,
+  type MergePullRequest,
+  type PendingComment,
   PR_HOSTS,
   type PrAction,
   type PrActionSession,
@@ -19,7 +21,7 @@ import {
   type PrComment,
   type PrConflicts,
   type PrFileContent,
-  type PrMergeMethod,
+  PrMergeMethod,
   PrMergeState,
   PrReviewEvent,
   PrReviewState,
@@ -28,6 +30,7 @@ import {
   type PullRequestDetail,
   type PullRequestSummary,
   SessionKind,
+  withoutAgentCredit,
 } from '@ops-console/shared';
 import { and, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { ActionLogService } from '../action-log/action-log.service';
@@ -56,6 +59,7 @@ import {
   type OwnedPullRequest,
 } from './git-host';
 import { GitHostAccountsService } from './git-host-accounts.service';
+import { headMoved } from './host-access';
 
 type RepoRow = typeof repos.$inferSelect;
 type ReviewRow = typeof prAgentReviews.$inferSelect;
@@ -247,6 +251,15 @@ export function stackOf(pr: HostPullRequest, open: HostPullRequest[]): PrStackEn
   if (below.length === 0 && above.length === 0) return [];
   return [...below, pr, ...above].map(entry);
 }
+
+/** The merge as the route parsed it. */
+export type MergeInput = Required<
+  Pick<MergePullRequest, 'expected_head_sha' | 'delete_branch' | 'remove_agent_credit'>
+> &
+  Pick<MergePullRequest, 'method'>;
+
+/** Whether a full commit id and one the operator gave, perhaps short, name the same commit. */
+export const sameCommit = (full: string, given: string) => full.toLowerCase().startsWith(given.toLowerCase());
 
 /** A Repo read through its own server or Git host account rather than the host CLI's public sign-in. */
 const ownSignIn = (repo: RepoRow) => repo.hostServer !== null || repo.hostAccountId !== null;
@@ -683,31 +696,54 @@ export class PullRequestsService implements OpenPrBranches {
     );
   }
 
-  /** Approve and request changes are refused on the operator's own pull request. */
+  /**
+   * Approve and request changes are refused on the operator's own pull request. With `expected_head_sha`, a review of a
+   * pull request that moved on since is refused; `comments` go out with it as one batch where the host can.
+   */
   async review(
     repoId: string,
     number: number,
     event: PrReviewEvent,
     body: string | undefined,
+    extra: { comments?: PendingComment[]; expected_head_sha?: string } = {},
   ): Promise<PullRequestDetail> {
-    if (event !== PrReviewEvent.Approve && !body) throw validationFailed('invalid body: body');
+    const comments = extra.comments ?? [];
+    if (event !== PrReviewEvent.Approve && !body && comments.length === 0) throw validationFailed('invalid body: body');
     const repo = this.hosted(repoId);
     const adapter = this.adapter(repo);
     const slug = repo.remoteSlug as string;
-    if (event !== PrReviewEvent.Comment) {
-      const { pr } = await this.detail(repo, number);
+    let head: string | null = null;
+    if (event !== PrReviewEvent.Comment || extra.expected_head_sha !== undefined || comments.length > 0) {
+      const { pr } =
+        extra.expected_head_sha === undefined ? await this.detail(repo, number) : await this.recent(repo, number);
+      head = pr.head_sha;
+      if (extra.expected_head_sha !== undefined && !sameCommit(pr.head_sha, extra.expected_head_sha)) throw headMoved();
       const login = this.loginFor(repo);
-      if (login !== null && pr.author === login) {
+      if (event !== PrReviewEvent.Comment && login !== null && pr.author === login) {
         throw new ApiError(409, ErrorCode.InvalidState, 'You cannot review your own pull request');
       }
     }
-    await adapter.review(slug, number, event, body ?? '');
+    if (comments.length > 0 && !adapter.capabilities.includes(PrCapability.BatchReview)) {
+      // The host takes line comments one by one: they go first, then the review.
+      for (const comment of comments) {
+        await adapter.postComment(slug, number, { ...comment, head_sha: head ?? '' });
+      }
+      await adapter.review(slug, number, event, body ?? '');
+    } else {
+      await adapter.review(slug, number, event, body ?? '', {
+        ...(comments.length > 0 ? { comments } : {}),
+        ...(head !== null ? { head_sha: head } : {}),
+      });
+    }
     await this.reload(repo, number);
     return this.get(repoId, number);
   }
 
-  /** The operator's merge: the host's review state must read `approved`. The agent has no such path (ADR 0002). */
-  async merge(repoId: string, number: number): Promise<PullRequestDetail> {
+  /**
+   * The operator's merge, at the commit they read: the host's review state must read `approved`, and the head must not
+   * have moved since. The agent has no such path (ADR 0002).
+   */
+  async merge(repoId: string, number: number, input: MergeInput): Promise<PullRequestDetail> {
     const repo = this.hosted(repoId);
     const adapter = this.adapter(repo);
     const slug = repo.remoteSlug as string;
@@ -715,24 +751,53 @@ export class PullRequestsService implements OpenPrBranches {
     if (pr.state !== PrState.Open || pr.review_state !== PrReviewState.Approved) {
       throw new ApiError(409, ErrorCode.InvalidState, 'Only an open, approved pull request can be merged');
     }
+    if (!sameCommit(pr.head_sha, input.expected_head_sha)) throw headMoved();
+    const method = input.method ?? null;
+    if (method !== null && !(await adapter.mergeMethods(slug)).includes(method)) {
+      throw new ApiError(400, ErrorCode.ValidationFailed, `${repo.name} does not allow a ${method} merge`);
+    }
+    const message =
+      input.remove_agent_credit && method === PrMergeMethod.Squash ? await this.squashMessage(repo, pr) : null;
     const row = this.actionLog.start({
       sessionId: null,
       kind: ActionKind.Pr,
       target: `${slug}#${number}`,
-      command: `merge ${slug}#${number}`,
+      command: `merge ${slug}#${number}${method ? ` (${method})` : ''} at ${pr.head_sha.slice(0, 7)}`,
       actor: ActionActor.Operator,
     });
     try {
-      await adapter.merge(slug, number);
+      await adapter.merge(slug, number, { method, expected_head_sha: pr.head_sha, message });
     } catch (error) {
       this.actionLog.finish(row, ActionOutcome.Failed, error instanceof Error ? error.message : 'merge failed');
-      throw error instanceof ApiError && error.code === ErrorCode.RateLimited
+      throw error instanceof ApiError && (error.code === ErrorCode.RateLimited || error.code === ErrorCode.HeadMoved)
         ? error
         : new ApiError(502, ErrorCode.UpstreamFailed, 'The host rejected the merge');
     }
     this.actionLog.finish(row, ActionOutcome.Ok);
+    if (input.delete_branch && adapter.capabilities.includes(PrCapability.DeleteBranch) && adapter.deleteBranch) {
+      // The merge stands either way; a branch the host keeps can be deleted from the pull request later.
+      await adapter.deleteBranch(slug, pr.branch).catch((error: unknown) => {
+        this.logger.warn(`delete ${pr.branch} after merging ${slug}#${number}: ${String(error)}`);
+      });
+    }
     await this.reload(repo, number);
     return this.get(repoId, number);
+  }
+
+  /** The squash commit's message without the lines that credit an agent: the branch's commit messages, else the body. */
+  private async squashMessage(repo: RepoRow, pr: HostPullRequest): Promise<string> {
+    let messages: string[] = [];
+    try {
+      const base = await this.git.remoteHead(repo.path, pr.base_branch, true);
+      if (!(await this.git.hasCommit(repo.path, pr.head_sha))) {
+        await this.git.fetchRef(repo.path, this.adapter(repo).headRef(pr.number, pr.branch), true);
+      }
+      messages = await this.git.messagesBetween(repo.path, base, pr.head_sha);
+    } catch {
+      // The Repo's folder cannot reach origin: the description stands in.
+    }
+    const text = messages.length > 0 ? messages.map((message) => `* ${message}`).join('\n\n') : pr.body;
+    return withoutAgentCredit(text);
   }
 
   /** Who the console reads a Repo's pull requests as: its Git host account's login, else the host's Connector's. */
@@ -928,7 +993,7 @@ export class PullRequestsService implements OpenPrBranches {
   }
 
   /** The pull request as the host has it now: replaces the kept detail and updates the kept lists. */
-  private async reload(repo: RepoRow, number: number): Promise<HostDetail> {
+  async reload(repo: RepoRow, number: number): Promise<HostDetail> {
     const value = await this.asking(repo.host, () => this.adapter(repo).get(repo.remoteSlug as string, number));
     this.details.set(`${repo.id}:#${number}`, { at: Date.now(), value });
     this.place(repo, value.pr);
