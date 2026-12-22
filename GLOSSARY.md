@@ -686,7 +686,7 @@ A folder in the data folder that was kept for a Session, such as its attached fi
 _Avoid_: orphan, garbage
 
 **Connector program**:
-A program a Connector runs or installs with, such as `pup`, `gh`, `bkt` or `npx`. The console finds it on the login PATH and lists it under On this machine beside the Local tools, with the Connectors that use it. A run is not told about it: a `gh` or `pup` command runs in the run's shell or as an Integration command. The console installs the ones it has a route for on this OS (Homebrew, winget, `apt-get` or `dnf` with Administrator access, or the program's own release); for the rest the tile says where to get it.
+A program a Connector runs or installs with, such as `pup`, `gh`, `bkt` or `npx`, or that the console runs itself, as Tailscale for Remote access. The console finds it on the login PATH and lists it under On this machine beside the Local tools, with the Connectors that use it. A run is not told about it: a `gh` or `pup` command runs in the run's shell or as an Integration command. The console installs the ones it has a route for on this OS (Homebrew, winget, `apt-get` or `dnf` with Administrator access, or the program's own release); for the rest the tile says where to get it.
 _Avoid_: dependency, local tool
 
 **Local server**:
@@ -1161,6 +1161,11 @@ The setting that lets machines other than the console's own reach it: `off` (the
 Remote port on every interface, plain HTTP) or `tailscale` (the Remote port behind Tailscale Serve, HTTPS on the
 operator's tailnet). Only a Loopback client sets it.
 _Avoid_: remote mode, sharing
+
+**Tailscale card**:
+What the Remote access tab shows when the operator picks Tailscale and Tailscale is not installed, not running or signed
+out: what Tailscale is for, then the next step (Install Tailscale, or start it and sign in), and Check again, which turns
+Remote access on through Tailscale once it runs.
 
 **Remote port**:
 The second listener Remote access opens, by default the daemon's port plus one. It never accepts the session token:

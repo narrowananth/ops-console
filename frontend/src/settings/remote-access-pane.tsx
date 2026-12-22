@@ -1,20 +1,23 @@
 import {
   desktopPairingLink,
+  ErrorCode,
   type PairedDevice,
   PairedDeviceState,
   type PairingCode,
   type RemoteAccess,
   RemoteAccessMode,
   Scope,
+  TailscaleState,
 } from '@ops-console/shared';
 import qrcode from 'qrcode-generator';
-import { type ReactNode, useEffect, useId, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useState } from 'react';
 import { Section } from '../app/page';
 import { Button, Spinner } from '../components/ui/button';
 import { Checkbox } from '../components/ui/checkbox';
 import { Empty } from '../components/ui/empty';
 import { Segmented } from '../components/ui/segmented';
 import { Toggle } from '../components/ui/toggle';
+import { ApiError } from '../lib/api';
 import { copyLabel, useCopy } from '../lib/clipboard';
 import {
   useForgetThisConsole,
@@ -24,9 +27,11 @@ import {
   useRemoteAccess,
   useSetRemoteAccess,
   useSetRequireApproval,
+  useTailscaleCheck,
 } from '../lib/remote-queries';
 import { remoteOrigin } from '../lib/session';
 import { PendingDeviceRow } from '../remote/device-approval';
+import { TailscaleSetup } from './tailscale-setup';
 
 const SMALL = 'px-3 py-1.25 text-xs';
 const INPUT =
@@ -136,13 +141,37 @@ function ModeSection({ access }: { access: RemoteAccess }) {
   // The choice shows at once; turning on Tailscale can take seconds, and a failure puts the old mode back. It is held
   // here, as the mutation reads pending only on its next tick and the radio would show the old mode until then.
   const [picked, setPicked] = useState<RemoteAccessMode | null>(null);
-  const apply = (mode: RemoteAccessMode) => {
-    setPicked(mode);
-    set.mutate(portValid && portNumber !== access.port ? { mode, port: portNumber } : { mode }, {
-      onSettled: () => setPicked(null),
+  // Picked Tailscale, which could not serve: the mode went back, and the setup card walks through installing it,
+  // starting it and signing in.
+  const [wantsTailscale, setWantsTailscale] = useState(false);
+  const { mutate } = set;
+  const apply = useCallback(
+    (mode: RemoteAccessMode) => {
+      setPicked(mode);
+      if (mode !== RemoteAccessMode.Tailscale) setWantsTailscale(false);
+      mutate(portValid && portNumber !== access.port ? { mode, port: portNumber } : { mode }, {
+        onError: (failure) => {
+          if (failure instanceof ApiError && failure.code === ErrorCode.TailscaleUnavailable) {
+            setWantsTailscale(mode === RemoteAccessMode.Tailscale);
+          }
+        },
+        onSettled: () => setPicked(null),
+      });
+    },
+    [mutate, portValid, portNumber, access.port],
+  );
+  const tailscaleTrouble =
+    wantsTailscale || (access.mode === RemoteAccessMode.Tailscale && access.error !== null && !set.isPending);
+  const check = useTailscaleCheck(tailscaleTrouble);
+  const { refetch } = check;
+  const checkAgain = useCallback(() => {
+    void refetch().then((result) => {
+      if (result.data?.state === TailscaleState.Running) apply(RemoteAccessMode.Tailscale);
     });
-  };
+  }, [refetch, apply]);
+  const setupShown = tailscaleTrouble && check.data?.state !== TailscaleState.Running;
   const error = set.error?.message ?? approval.error?.message ?? access.error;
+  const retryMode = wantsTailscale ? RemoteAccessMode.Tailscale : access.mode;
   const mode = picked ?? access.mode;
   const requireApproval = approval.isPending ? approval.variables.require_approval : access.require_approval;
   return (
@@ -196,13 +225,21 @@ function ModeSection({ access }: { access: RemoteAccess }) {
           )}
         </Row>
         <Addresses addresses={access.addresses} />
-        {error && (
+        {setupShown && (
+          <TailscaleSetup
+            check={check.data}
+            checking={check.isFetching || set.isPending}
+            error={check.error?.message ?? null}
+            onCheckAgain={checkAgain}
+          />
+        )}
+        {error && !setupShown && (
           <div className="flex flex-wrap items-center gap-3 px-5 py-3">
             <p role="alert" className="m-0 min-w-0 flex-1 text-xs text-accent-700">
               {error}
             </p>
-            {access.mode !== RemoteAccessMode.Off && (
-              <Button className={SMALL} onClick={() => apply(access.mode)} disabled={set.isPending}>
+            {retryMode !== RemoteAccessMode.Off && (
+              <Button className={SMALL} onClick={() => apply(retryMode)} disabled={set.isPending}>
                 Try again
               </Button>
             )}

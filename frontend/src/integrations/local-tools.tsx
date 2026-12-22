@@ -27,6 +27,7 @@ const TOOL_BRAND: Record<LocalToolId, BrandSlug> = {
   npx: 'nodejs',
   brew: 'homebrew',
   'cursor-agent': 'cursor',
+  tailscale: 'tailscale',
 };
 
 function ToolIcon({ tool }: { tool: LocalTool }) {
@@ -48,7 +49,7 @@ function InstallButton({ tool, disabled, onInstall }: { tool: LocalTool; disable
 }
 
 /** The installer's last lines, while it installs the program or after its install failed. */
-function InstallOutput({ tool }: { tool: LocalTool }) {
+export function InstallOutput({ tool }: { tool: LocalTool }) {
   if (tool.output.length === 0) return null;
   return (
     <pre
@@ -62,7 +63,7 @@ function InstallOutput({ tool }: { tool: LocalTool }) {
 }
 
 /** The vendor's commands for this OS, each with a Copy button, for the operator to run in a terminal. */
-function Commands({ tool }: { tool: LocalTool }) {
+export function Commands({ tool }: { tool: LocalTool }) {
   return (
     <ul aria-label={`Commands that install ${tool.name}`} className="m-0 flex list-none flex-col gap-1.5 p-0">
       {tool.commands.map((one) => (

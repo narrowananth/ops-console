@@ -14,6 +14,7 @@ import {
   renamePairedDeviceSchema,
   Scope,
   type SocketTicket,
+  type TailscaleCheck,
 } from '@ops-console/shared';
 import type { Request } from 'express';
 import { z } from 'zod';
@@ -50,6 +51,21 @@ export class RemoteAccessController {
   async set(@Body() body: unknown): Promise<{ data: RemoteAccessView }> {
     const input = parseInput(putRemoteAccessSchema, body, 'body');
     return { data: await this.remote.set(input.mode, input.port) };
+  }
+
+  /** Whether Tailscale is installed, running and signed in, for the setup card. */
+  @Get('remote-access/tailscale')
+  @RequiresScope(LOOPBACK_ONLY)
+  async tailscale(): Promise<{ data: TailscaleCheck }> {
+    return { data: await this.remote.tailscaleCheck() };
+  }
+
+  /** Opens Tailscale's app on macOS, where the operator signs in and connects. */
+  @Post('remote-access/tailscale/open')
+  @RequiresScope(LOOPBACK_ONLY)
+  @HttpCode(204)
+  async openTailscale(): Promise<void> {
+    await this.remote.openTailscale();
   }
 
   /** Require approval for new devices, on or off. */

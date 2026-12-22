@@ -50,8 +50,21 @@ const PROGRAM_ANSWERS = {
   'npx --version': '11.17.0',
   'brew --version': 'Homebrew 7.0.15-119-gb7bb7b0',
   'cursor-agent --version': '2026.12.15-99da7c2',
+  'tailscale version': '1.92.1\n  tailscale commit: 1a2b3c4d\n  go version: go1.25.4',
 };
-const PROGRAMS = ['pup', 'gh', 'github-mcp-server', 'glab', 'bkt', 'slashdocs', 'uvx', 'npx', 'brew', 'cursor-agent'];
+const PROGRAMS = [
+  'pup',
+  'gh',
+  'github-mcp-server',
+  'glab',
+  'bkt',
+  'slashdocs',
+  'uvx',
+  'npx',
+  'brew',
+  'cursor-agent',
+  'tailscale',
+];
 
 describe('Local tools on this Mac', () => {
   it('lists each tool as found or not, with its version and the one fact worth showing', async () => {
@@ -646,10 +659,10 @@ describe('Local tools on this Mac', () => {
       expect(none.brewed).toEqual([]);
     });
 
-    it('takes only known ids, one to nineteen of them', async () => {
+    it('takes only known ids, one to twenty of them', async () => {
       const { host, brewed } = await mac({}, ['brew']);
       const daemon = await start(host);
-      const tooMany = { ids: new Array(20).fill('helm') };
+      const tooMany = { ids: new Array(21).fill('helm') };
       for (const body of [
         { ids: [] },
         { ids: ['rm -rf /'] },
@@ -672,7 +685,7 @@ describe('Connector programs on this Mac', () => {
     (await api(daemon).get('/machine/local-tools')).body.data;
   const row = (list: LocalTool[], id: string) => list.find((tool) => tool.id === id);
 
-  it('lists the ten after the nine tools, each with its version and the Connectors that use it', async () => {
+  it('lists the eleven after the nine tools, each with its version and the Connectors that use it', async () => {
     const { host } = await mac(PROGRAM_ANSWERS, PROGRAMS);
     const daemon = await start(host);
     const list = await listOf(daemon);
@@ -703,6 +716,8 @@ describe('Connector programs on this Mac', () => {
       brew: ['7.0.15', ['GitHub', 'GitLab']],
       // Cursor's CLI is an agent's, not a Connector's.
       'cursor-agent': ['2026.12.15', []],
+      // Remote access runs Tailscale; no Connector does.
+      tailscale: ['1.92.1', []],
     });
   });
 

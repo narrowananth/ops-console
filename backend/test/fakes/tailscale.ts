@@ -1,5 +1,6 @@
 import {
   type ServeHolder,
+  TAILSCALE_MISSING,
   type Tailscale,
   type TailscaleStatus,
   TailscaleUnavailable,
@@ -9,6 +10,7 @@ import {
 export class FakeTailscale implements Tailscale {
   state: TailscaleStatus = {
     running: true,
+    signedOut: false,
     dnsName: 'devbox.example-tailnet.ts.net',
     ipv4: ['100.64.0.1'],
     https: true,
@@ -16,7 +18,7 @@ export class FakeTailscale implements Tailscale {
   };
   /** Whether Tailscale SSH is on. */
   ssh = false;
-  /** Whether the CLI is on the login PATH at all. */
+  /** Whether the CLI is on this machine at all. */
   installed = true;
   /** The local port Serve's root route on 443 proxies to; `other` for a route another program set. */
   served: number | 'other' | null = null;
@@ -53,9 +55,12 @@ export class FakeTailscale implements Tailscale {
     return this.ssh;
   }
 
+  async openApp(): Promise<void> {
+    this.calls.push('open');
+    this.need();
+  }
+
   private need(): void {
-    if (!this.installed) {
-      throw new TailscaleUnavailable('No `tailscale` command on the login PATH. Install Tailscale, then try again.');
-    }
+    if (!this.installed) throw new TailscaleUnavailable(TAILSCALE_MISSING, 'missing');
   }
 }

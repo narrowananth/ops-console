@@ -616,7 +616,7 @@ describe('remote access over tailscale', () => {
     const daemon = await start(tailscale);
     const missing = await request(daemon.url).put('/api/remote-access').set(local(daemon)).send({ mode: 'tailscale' });
     expect(missing.status).toBe(424);
-    expect(missing.body.error.message).toContain('No `tailscale` command');
+    expect(missing.body.error.message).toContain('Tailscale is not installed');
 
     tailscale.installed = true;
     tailscale.state = { ...tailscale.state, https: false };
@@ -624,6 +624,36 @@ describe('remote access over tailscale', () => {
     expect(https.body.error.message).toContain('Enable HTTPS certificates');
     const view = await request(daemon.url).get('/api/remote-access').set(local(daemon));
     expect(view.body.data).toMatchObject({ mode: 'off', error: expect.stringContaining('HTTPS') });
+  });
+
+  it('says whether Tailscale is missing, stopped, signed out or running, and opens its app for a Loopback client', async () => {
+    const tailscale = new FakeTailscale();
+    tailscale.installed = false;
+    const daemon = await start(tailscale);
+    const read = async () =>
+      (await request(daemon.url).get('/api/remote-access/tailscale').set(local(daemon))).body.data;
+    expect(await read()).toMatchObject({ state: 'missing', detail: null });
+
+    tailscale.installed = true;
+    tailscale.state = { ...tailscale.state, running: false, signedOut: true };
+    expect(await read()).toMatchObject({ state: 'signed_out' });
+    const signedOut = await request(daemon.url)
+      .put('/api/remote-access')
+      .set(local(daemon))
+      .send({ mode: 'tailscale' });
+    expect(signedOut.body.error).toMatchObject({
+      code: 'tailscale_unavailable',
+      message: expect.stringContaining('signed out'),
+    });
+
+    tailscale.state = { ...tailscale.state, signedOut: false };
+    expect(await read()).toMatchObject({ state: 'stopped' });
+    tailscale.state = { ...tailscale.state, running: true };
+    expect(await read()).toMatchObject({ state: 'running', detail: null });
+
+    const open = await request(daemon.url).post('/api/remote-access/tailscale/open').set(local(daemon));
+    expect(open.status).toBe(204);
+    expect(tailscale.calls).toContain('open');
   });
 
   it('sets the Serve route again on a start when it no longer points at the Remote port', async () => {

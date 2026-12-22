@@ -36,6 +36,7 @@ import {
   userBinDir,
   wingetInstall,
 } from './package-manager';
+import { findTailscale } from './tailscale-bin';
 import { registryPath } from './windows-path';
 
 const run = promisify(execFile);
@@ -117,6 +118,8 @@ export interface LocalToolsHost {
   nginxLogFolders: readonly string[];
   /** Linux's `/etc/os-release`, which names the distribution; empty where there is none. */
   osRelease?(): Promise<string>;
+  /** Where a program is when the login PATH may not hold it, as Tailscale's app on macOS; else the PATH alone decides. */
+  locate?(id: LocalToolId, searchPath: string): Promise<string | null>;
 }
 
 /** Reads `lsof -F pcn`: a `p` line starts a process, `c` names its command, each `n` is `address:port`. */
@@ -202,6 +205,10 @@ export class MachineHost implements LocalToolsHost {
     } catch {
       return process.env.PATH ?? '';
     }
+  }
+
+  async locate(id: LocalToolId, searchPath: string): Promise<string | null> {
+    return id === 'tailscale' ? findTailscale(searchPath, this.platform) : onPath(id, searchPath);
   }
 
   async osRelease(): Promise<string> {
@@ -422,6 +429,7 @@ const PROBES: Record<LocalToolId, Probe> = {
     ],
   },
   'cursor-agent': { name: "Cursor's CLI (cursor-agent)", versionArgs: ['--version'] },
+  tailscale: { name: 'Tailscale', versionArgs: ['version'] },
   brew: {
     name: 'Homebrew',
     versionArgs: ['--version'],
@@ -533,7 +541,7 @@ export class LocalToolsScanner {
   private async one(id: LocalToolId, searchPath: string, env: NodeJS.ProcessEnv, routes: Routes): Promise<LocalTool> {
     const probe = PROBES[id];
     const limit = probe.limitMs ?? CHECK_MS;
-    const bin = await onPath(id, searchPath);
+    const bin = this.host.locate ? await this.host.locate(id, searchPath) : await onPath(id, searchPath);
     const [route, commands] = [routes.route(id), routes.commands(id)];
     if (!bin) return blank(id, false, route, commands);
     const tool = blank(id, true, route, commands);

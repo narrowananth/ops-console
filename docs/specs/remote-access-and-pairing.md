@@ -19,7 +19,13 @@ Turning it on
 2. A Loopback client, and nothing else, sets Remote access, on the Remote access tab or with `ops-console remote off|lan|tailscale`. The setting survives restarts and updates.
 3. `lan` opens a second listener, the Remote port (by default the daemon's port plus one, so 4546), on every interface. Plain HTTP. The Remote access tab and the CLI show each address it answers on: LAN addresses and the Tailscale `100.x` address when Tailscale runs. Pairing codes and Device tokens cross the network unencrypted, and the tab says so in one line beside the choice.
 4. `tailscale` opens the Remote port on `127.0.0.1` only and runs `tailscale serve --bg --https=443 http://127.0.0.1:<remote port>`. The tab and the CLI show the HTTPS address, `https://<machine>.<tailnet>.ts.net`. Only devices on the operator's tailnet reach it, and the certificate is Tailscale's.
-5. `tailscale` with no `tailscale` CLI on the login PATH, Tailscale stopped, or a tailnet without HTTPS certificates fails at once with the reason and how to fix it ("Tailscale Serve needs HTTPS enabled on the tailnet. Enable HTTPS certificates in the Tailscale admin console's DNS page."). The mode stays as it was.
+5. `tailscale` with Tailscale not installed, stopped or signed out, or a tailnet without HTTPS certificates fails at once with the reason and how to fix it ("Tailscale Serve needs HTTPS enabled on the tailnet. Enable HTTPS certificates in the Tailscale admin console's DNS page."). The mode stays as it was.
+5a. The daemon finds the `tailscale` CLI on the login PATH, else in Tailscale's usual places: on macOS Homebrew's `/opt/homebrew/bin` and `/usr/local/bin`, and the app's own binary, `/Applications/Tailscale.app/Contents/MacOS/Tailscale` (or under `~/Applications`), which works as the CLI for the standalone and App Store builds; on Linux `/usr/bin`, `/usr/local/bin` and `/snap/bin`; on Windows `Tailscale\tailscale.exe` under Program Files. It looks again at each use, so installing Tailscale needs no restart.
+5b. Tailscale is a program the console installs, listed under On this machine with the Connector programs: on macOS Homebrew's `tailscale-app` cask, on Windows winget's `Tailscale.Tailscale`, on Fedora and Arch the distribution's `tailscale` package through the console's `sudo` while Administrator access is on. Elsewhere on Linux the tile shows `curl -fsSL https://tailscale.com/install.sh | sh` to run by hand.
+5c. When `tailscale` fails because Tailscale is missing, stopped or signed out, the tab shows a Tailscale card in place of the error line. The card says what Tailscale is for here, then the next step:
+    - Missing: Install Tailscale, the installer's last line while it runs, and on failure the reason, its last lines and the command to run by hand. Once installed, the card reads Tailscale's state again.
+    - Stopped or signed out: on macOS, Open Tailscale (the app, where the operator allows the network extension, signs in and connects); on Linux `sudo systemctl enable --now tailscaled` and `sudo tailscale up`; on Windows the Start menu or `tailscale up`.
+    - Check again reads the state. Once Tailscale runs and is signed in, it turns Remote access on through Tailscale; a remaining failure (HTTPS off, port 443 taken) shows as the error line with Try again.
 6. On a start in `tailscale` mode the daemon checks that the Serve route still points at its Remote port and sets it again when it does not. A failure there leaves the Remote port listening on loopback with nothing forwarding to it. The tab shows the failure with Try again.
 7. `off` closes the Remote port, closes every remote socket, and in `tailscale` mode removes the Serve route this console added. A route on 443 that points elsewhere is left alone. Paired devices stay paired and work again when Remote access comes back, unless revoked or expired.
 8. A Remote port taken by another process fails the change with "port <n> is in use". The operator sets another port on the tab or with `ops-console remote lan --port <n>`.
@@ -192,7 +198,7 @@ A route marked Loopback only refuses a Paired device with 403 `loopback_only`.
 | 403 | `secret_needs_https` | A Paired device sent a Masked field's value over `lan` |
 | 409 | `remote_access_off` | Pairing code asked for while Remote access is `off` |
 | 409 | `port_in_use` | The Remote port is taken |
-| 424 | `tailscale_unavailable` | No CLI, Tailscale stopped, or HTTPS off on the tailnet; `message` says which |
+| 424 | `tailscale_unavailable` | Tailscale not installed, stopped or signed out, or HTTPS off on the tailnet; `message` says which, and `GET /remote-access/tailscale` gives the state |
 | 429 | `rate_limited` | Ten wrong codes in the last minute |
 
 ### `GET /remote-access`
@@ -202,6 +208,14 @@ Any client with `read`. `{ data: RemoteAccess }`. A Paired device gets `active_d
 ### `PUT /remote-access` (Loopback only)
 
 Body `{ "mode": "off" | "lan" | "tailscale", "port"?: number }`. Applies the mode, then answers `{ data: RemoteAccess }`. Errors: `port_in_use`, `tailscale_unavailable`, 400 `validation_failed`.
+
+### `GET /remote-access/tailscale` (Loopback only)
+
+Reads Tailscale's state now, for the Tailscale card. Answers `{ data: { "state": "missing" | "stopped" | "signed_out" | "running", "detail": string | null, "platform": "darwin" | "linux" | "win32" } }`. `detail` holds the CLI's failure when it gave no clearer state. A CLI that is there but cannot answer, as the macOS app before its first start, reads as `stopped`.
+
+### `POST /remote-access/tailscale/open` (Loopback only)
+
+Opens Tailscale's app on macOS (`open -a Tailscale`). 204. 424 `tailscale_unavailable` on another OS or with Tailscale not installed.
 
 ### `PATCH /remote-access` (Loopback only)
 
@@ -249,7 +263,7 @@ Server to client, to Loopback clients only: `{ "id", "state", "change", "name" }
 
 ## UI
 
-- **Settings, Remote access tab** (Loopback client): the mode as three choices (Off, This network, Tailscale), each with one line on who can reach it. Below it the addresses with Copy, the error with Try again, Pair a device, and the Paired devices list. Pair a device opens a panel with Scope checkboxes and their one-line meanings, the `sessions` warning, then the QR, link and code with a 10-minute countdown. Empty list: "No devices paired." Loading and error states as on other tabs.
+- **Settings, Remote access tab** (Loopback client): the mode as three choices (Off, This network, Tailscale), each with one line on who can reach it. Below it the addresses with Copy, the Tailscale card (5c) or the error with Try again, Pair a device, and the Paired devices list. Pair a device opens a panel with Scope checkboxes and their one-line meanings, the `sessions` warning, then the QR, link and code with a 10-minute countdown. Empty list: "No devices paired." Loading and error states as on other tabs.
 - **Same tab on a Paired device**: the mode and address, read-only, this device's own Scopes, and Forget this console.
 - **Sidebar**: on a Loopback client with Remote access on, a chip in the footer, "Remote access on · 2 devices", opening the tab. On a Paired device the footer names the machine with a Remote chip.
 - **Pair page**: the machine's name, the code field, the device name, Pair. Errors under the field. On `lan` it notes the connection isn't encrypted. After a denial or an ended wait it says so above the field.
@@ -268,11 +282,14 @@ Server to client, to Loopback clients only: `{ "id", "state", "change", "name" }
 - **DPoP-bound tokens**: binds the token to a key the browser holds, so a stolen token alone fails. More than this change needs while Tailscale gives HTTPS. Left for later (Out of scope).
 - **Pairing and revoking from any device with a management Scope**: t3code allows it. Here only someone at the machine hands out access.
 - **Approving a Pending device from another paired device**: t3code allows it. Same reason: approval is the person at the machine checking the code.
+- **Homebrew's `tailscale` formula on macOS**: it installs the CLI and `tailscaled` without a password, but `tailscaled` must run as root, so the operator would still need `sudo brew services start tailscale`, and there is no app to sign in from. The `tailscale-app` cask brings the app, its network extension and its sign-in window. Its installer asks for an administrator password once, which the console's `sudo` answers while Administrator access is on; with it off, the install fails with sudo's reason and the card shows the command to run in a terminal.
+- **Running `tailscale.com/install.sh` from the console**: it would run a downloaded script as root. The console installs only through fixed routes, so the script is shown to copy.
 - **Cookies for the Device token**: they ride with every request the browser makes, so a page on another site could use them. A header sent by the console's own code doesn't.
 
 ## Glossary
 
 - **Remote access**: the setting that lets machines other than the console's own reach it: `off` (the default, loopback only), `lan` (the Remote port on every interface, plain HTTP) or `tailscale` (the Remote port behind Tailscale Serve, HTTPS on the operator's tailnet).
+- **Tailscale card**: what the Remote access tab shows when Tailscale is not installed, not running or signed out: what Tailscale is for, the next step, and Check again.
 - **Remote port**: the second listener Remote access opens. It never accepts the session token. Every request there needs a Device token or a Socket ticket.
 - **Loopback client**: a browser or the CLI on the console's own machine, signed in with the session token from the runtime file. It holds every Scope and alone changes Remote access and hands out or revokes access.
 - **Paired device**: a browser on another machine that swapped a Pairing code for a Device token. It has a name, Scopes and a route. It expires after 30 days unused, and Revoke ends it at once.
@@ -300,6 +317,7 @@ Server to client, to Loopback clients only: `{ "id", "state", "change", "name" }
 - **CLI against a test daemon** (cli): 2, 8, 12, 17a, 17e to 17g, 22, 25.
 - **Approval** (backend, `remote-access.test.ts`): 17a to 17c, 17e, 17f, 17h. Browser (`remote-access.spec.ts`): 17b, 17d to 17f.
 - **Browser, two origins** (Playwright, one page on the daemon's port and one on the Remote port): 12 to 14, 16, 20, 24, 27 to 29, 32, 33.
+- **Tailscale setup**: 5a and 5b in `install-routes.test.ts` (the CLI found inside the app and in Program Files, each OS's route) and `local-tools.test.ts`; the states in `remote-access.test.ts` with the fake CLI; 5c in `remote-access.spec.ts` with the API mocked: install, its failure, sign in, Check again.
 - **Manual on a tailnet**: 4 to 6 with a real Tailscale, pairing a second machine by QR.
 
 ## Out of scope
