@@ -78,7 +78,8 @@ const box = (page: Page) => page.getByRole('textbox', { name: 'Message' });
 async function stored(page: Page, values: Record<string, unknown>) {
   await page.addInitScript((entries) => {
     if (sessionStorage.getItem('composer-rich-set')) return;
-    for (const [key, value] of Object.entries(entries)) localStorage.setItem(`ops-console:${key}`, JSON.stringify(value));
+    for (const [key, value] of Object.entries(entries))
+      localStorage.setItem(`ops-console:${key}`, JSON.stringify(value));
     sessionStorage.setItem('composer-rich-set', '1');
   }, values);
 }
