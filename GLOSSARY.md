@@ -880,6 +880,21 @@ or one the console swapped out of a file, page or Keychain item it read. The dae
 Session and swaps it back in only inside a call it runs itself, such as a connection test or a save. Masking covers what
 the operator sees; a Secret placeholder covers what the agent gets.
 
+**Secret reference**:
+A stored value that names where a secret lives instead of holding it: 1Password's `op://<vault>/<item>/<field>`. It
+may stand for a whole Keychain item or for a string inside one, such as an MCP Server's env var or a Connection's
+password. The Keychain keeps the reference; the daemon reads the secret through its Secret provider at each use, keeps
+it in memory for five minutes and masks it from then on. The reference itself is not masked.
+_Avoid_: secret link, vault path
+
+**Secret provider**:
+A password manager the console reads Secret references through, picked by the reference's prefix. 1Password, through
+its `op` CLI, is the one there is. Settings › Secrets shows whether it is installed and signed in, and the account it
+reads from.
+
+**Secret check**:
+Reading one Secret reference afresh to see that it resolves. It says how long the secret is, never what it is.
+
 **PR Session**:
 The one Session of a pull request, in a detached worktree at its head commit, where Review PR, Check replies, Address
 comments and a thread's own buttons run, one Round after another, until the operator deletes it. The first press makes it and
