@@ -350,10 +350,10 @@ describe('saved views', () => {
     const ctx = await start();
     const created = await ctx.http.post('/pull-request-views', {
       name: 'Failing',
-      filters: { mine: false, checks: 'failed' },
+      filters: { whose: 'others', checks: 'failed' },
     });
     expect(created.status).toBe(201);
-    expect(created.body.data.filters).toMatchObject({ mine: false, checks: 'failed', group: 'next', q: '' });
+    expect(created.body.data.filters).toMatchObject({ whose: 'others', checks: 'failed', group: 'next', q: '' });
     expect((await ctx.http.post('/pull-request-views', { name: 'failing', filters: {} })).status).toBe(409);
     expect((await ctx.http.get('/pull-request-views')).body.data.map((one: { name: string }) => one.name)).toEqual([
       'Failing',

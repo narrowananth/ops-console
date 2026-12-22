@@ -253,10 +253,18 @@ export enum PrListGroup {
   None = 'none',
 }
 
+/** Whose pull requests the list shows: the operator's, other people's to review, or every one. */
+export enum PrWhose {
+  Mine = 'mine',
+  Others = 'others',
+  All = 'all',
+}
+
 /** The Pull requests list's filters; null and empty leave a filter off. */
 export const prListFiltersSchema = z.object({
-  mine: z.boolean().default(true),
+  whose: z.enum(PrWhose).default(PrWhose.Mine),
   q: z.string().max(200).default(''),
+  /** The repository, as `<host>:<owner/name>`. */
   repo: z.string().nullable().default(null),
   author: z.string().nullable().default(null),
   label: z.string().nullable().default(null),
