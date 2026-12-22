@@ -37,6 +37,7 @@ import {
 } from '../lib/diagnostics-queries';
 import { useScopes } from '../lib/remote-queries';
 import { ascending } from '../lib/sort';
+import { FeedbackSection } from './feedback-section';
 
 const SMALL = 'px-3 py-1.25 text-xs';
 const INPUT =
@@ -57,7 +58,10 @@ const KIND_LABEL: Record<ProcessKind, string> = {
   [ProcessKind.Other]: 'Other',
 };
 
-/** Settings › Diagnostics: the daemon's own log, its Trace spans, what it and its Child processes use, and OTLP export. */
+/**
+ * Settings › Diagnostics: the daemon's own log, its Trace spans, what it and its Child processes use, OTLP export and
+ * Feedback.
+ */
 export function DiagnosticsPane() {
   const canChange = useScopes().holds(Scope.Settings);
   return (
@@ -82,6 +86,7 @@ export function DiagnosticsPane() {
       <ResourcesSection canChange={canChange} />
       <ProcessesSection canChange={canChange} />
       <OtlpSection canChange={canChange} />
+      <FeedbackSection canChange={canChange} />
     </div>
   );
 }
