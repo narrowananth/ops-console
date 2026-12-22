@@ -655,6 +655,19 @@ The panel beside a Session's conversation that shows pages from the Session's Ch
 agent drive the same tabs. It blocks no request the page makes; the panel lists the outside hosts the page called. The agent
 opens only loopback pages in it.
 
+**Cookie profile**:
+The cookie jar a Session's Chrome uses: the Session's own, Incognito (nothing kept after its Chrome closes) or a named
+profile that every Session picking it shares, so a sign-in made in one holds in the others. Picked from the Browser
+panel's person button; named ones are managed in Settings › Browser.
+
+**Mini player**:
+The tab the agent drives, drawn in the corner of the conversation while the Browser panel is closed, until a moment
+after the agent lets go. It opens the panel or floats the tab in a picture-in-picture window.
+
+**Preview tunnel**:
+The way a Paired device's Desktop app opens a loopback page of the console's machine in the device's own browser: each
+connection is carried to the port as raw bytes, so the page keeps its origin and hot reload.
+
 **Browser window**:
 One tab of the Browser panel in a popup window of the operator's own browser, with the toolbar and the page. The panel
 shows a placeholder for that tab until the window closes.
