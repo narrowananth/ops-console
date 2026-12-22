@@ -55,8 +55,8 @@ async function openPanelOn(page: Page, request: APIRequestContext, address: stri
   await page.goto(`${daemon.url}/sessions?session=${id}#token=${daemon.token}`);
   await browserButton(page).click();
   const panel = page.getByRole('complementary', { name: 'Browser' });
-  await panel.getByRole('textbox', { name: 'Address' }).fill(address);
-  await panel.getByRole('textbox', { name: 'Address' }).press('Enter');
+  await panel.getByRole('combobox', { name: 'Address' }).fill(address);
+  await panel.getByRole('combobox', { name: 'Address' }).press('Enter');
   await expect(panel.getByRole('tab', { name: /Corners/ })).toBeVisible({ timeout: 30_000 });
   return { id, panel };
 }
@@ -154,8 +154,8 @@ test('the window button waits for a tab, and a blocked popup says so (35)', asyn
   const panel = page.getByRole('complementary', { name: 'Browser' });
   await expect(panel.getByRole('button', { name: 'Open in a window' })).toBeDisabled();
 
-  await panel.getByRole('textbox', { name: 'Address' }).fill(`${origin}/`);
-  await panel.getByRole('textbox', { name: 'Address' }).press('Enter');
+  await panel.getByRole('combobox', { name: 'Address' }).fill(`${origin}/`);
+  await panel.getByRole('combobox', { name: 'Address' }).press('Enter');
   await expect(panel.getByRole('tab', { name: /Corners/ })).toBeVisible({ timeout: 30_000 });
   await panel.getByRole('button', { name: 'Open in a window' }).click();
   await expect(panel.getByText('The browser blocked the window. Allow pop-ups for this page.')).toBeVisible();

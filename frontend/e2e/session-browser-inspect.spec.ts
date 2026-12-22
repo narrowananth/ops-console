@@ -61,8 +61,8 @@ async function openPanelOn(page: Page, request: APIRequestContext, address: stri
   await page.goto(`${daemon.url}/sessions?session=${id}#token=${daemon.token}`);
   await page.getByRole('button', { name: /^Browser( :\d+)?$/ }).click();
   const panel = page.getByRole('complementary', { name: 'Browser' });
-  await panel.getByRole('textbox', { name: 'Address' }).fill(address);
-  await panel.getByRole('textbox', { name: 'Address' }).press('Enter');
+  await panel.getByRole('combobox', { name: 'Address' }).fill(address);
+  await panel.getByRole('combobox', { name: 'Address' }).press('Enter');
   await expect(panel.getByRole('tab', { name: /Inspect me/ })).toBeVisible({ timeout: 30_000 });
   return { id, panel };
 }
@@ -142,7 +142,7 @@ test('Inspect docks Chrome DevTools under the page, which keeps the area that is
   expect(source).toMatch(/^\/devtools-frontend\/devtools_app\.html\?ws=127\.0\.0\.1:\d+\/browser\/[^/?#]+\/devtools$/);
   expect(source).not.toContain(daemon.token);
   await expect(panel.getByRole('tab', { name: /Inspect me/ })).toBeVisible();
-  await expect(panel.getByRole('textbox', { name: 'Address' })).toBeVisible();
+  await expect(panel.getByRole('combobox', { name: 'Address' })).toBeVisible();
 
   // The real DevTools run inside the panel: Elements shows the page's DOM, and the Console takes keys and runs script.
   const devtools = await insideDevtools(page);
@@ -282,8 +282,8 @@ test('Inspect waits for a page, and a blocked window says so (39, 41)', async ({
   const panel = page.getByRole('complementary', { name: 'Browser' });
   await expect(inspect(panel)).toBeDisabled();
 
-  await panel.getByRole('textbox', { name: 'Address' }).fill(`${origin}/`);
-  await panel.getByRole('textbox', { name: 'Address' }).press('Enter');
+  await panel.getByRole('combobox', { name: 'Address' }).fill(`${origin}/`);
+  await panel.getByRole('combobox', { name: 'Address' }).press('Enter');
   await expect(panel.getByRole('tab', { name: /Inspect me/ })).toBeVisible({ timeout: 30_000 });
   await inspect(panel).click();
   await panel.getByRole('button', { name: 'Open DevTools in a window' }).click();
