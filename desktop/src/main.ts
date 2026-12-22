@@ -403,8 +403,9 @@ function createMain(): BrowserWindow {
     drawsBar.delete(id);
     listening.delete(id);
     webLinks.setReady(false);
-    closePopOuts();
+    // The window is gone by now: let go of it before anything reads it.
     if (main === win) main = null;
+    closePopOuts();
   });
   win.webContents.on('did-start-navigation', (event) => {
     if (!event.isMainFrame || event.isSameDocument) return;
@@ -472,7 +473,7 @@ function holdToQuit(win: BrowserWindow): void {
 function closePopOuts(): void {
   for (const win of popOuts.values()) if (!win.isDestroyed()) win.destroy();
   popOuts.clear();
-  main?.webContents.setBackgroundThrottling(true);
+  if (main && !main.isDestroyed()) main.webContents.setBackgroundThrottling(true);
 }
 
 /** A console page's path, query and nothing else: the token never rides along. */
