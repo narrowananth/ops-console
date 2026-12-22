@@ -533,6 +533,20 @@ export class SessionsController {
     return this.lifecycleView(this.lifecycle.unarchive(parseInput(idParams, params, 'params').id));
   }
 
+  /** The operator saw the Session: its finished turns read as read. */
+  @Post(':id/read')
+  @HttpCode(200)
+  read(@Param() params: unknown): { data: Session } {
+    return this.lifecycleView(this.lifecycle.markRead(parseInput(idParams, params, 'params').id));
+  }
+
+  /** Unread again until the operator next opens it; 409 `invalid_state` with no finished turn. */
+  @Post(':id/unread')
+  @HttpCode(200)
+  unread(@Param() params: unknown): { data: Session } {
+    return this.lifecycleView(this.lifecycle.markUnread(parseInput(idParams, params, 'params').id));
+  }
+
   /** Regenerate title: the text generator writes the title again from the whole conversation. */
   @Post(':id/title/regenerate')
   @HttpCode(200)

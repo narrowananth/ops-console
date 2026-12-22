@@ -308,6 +308,11 @@ export const sessions = sqliteTable(
     /** The operator reopened it; auto-settle skips it until the next run starts. */
     reopenedAt: text('reopened_at'),
     archivedAt: text('archived_at'),
+    /**
+     * When the operator last saw the Session: a run that finished after it leaves the Session unread. Null is marked
+     * unread, or never read.
+     */
+    readAt: text('read_at'),
     /** False is the per-Session Never. */
     autoSettle: bool('auto_settle').notNull().default(true),
     /** The Session group it lists in (docs/specs/session-groups.md); null for none. */

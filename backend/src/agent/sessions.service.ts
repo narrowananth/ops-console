@@ -142,6 +142,7 @@ export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[], qu
     settled_by: row.settledBy,
     reopened_at: row.reopenedAt,
     archived_at: row.archivedAt,
+    unread: unreadOf(row),
     auto_settle: row.autoSettle,
     group_id: row.groupId,
     group_order: row.groupOrder,
@@ -149,6 +150,22 @@ export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[], qu
     side_chats: [],
     goal: goalOf(row.goal),
   };
+}
+
+/** Whether the Session's last finished turn can read as unread: it ended on its own, not by Stop or Pause. */
+export function hasReadableTurn(row: Pick<SessionRow, 'runFinishedAt' | 'runOutcome' | 'state'>): boolean {
+  return (
+    row.runFinishedAt !== null &&
+    row.state !== SessionState.Working &&
+    row.runOutcome !== RunOutcome.Stopped &&
+    row.runOutcome !== RunOutcome.Paused
+  );
+}
+
+/** A readable turn finished after the operator last saw the Session, or it was marked unread. */
+export function unreadOf(row: Pick<SessionRow, 'runFinishedAt' | 'runOutcome' | 'state' | 'readAt'>): boolean {
+  if (!hasReadableTurn(row)) return false;
+  return row.readAt === null || row.readAt < (row.runFinishedAt ?? '');
 }
 
 /** The Session's Model options as the operator set them; the defaults for a row with none or one that cannot be read. */

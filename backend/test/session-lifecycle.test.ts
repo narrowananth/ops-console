@@ -2,6 +2,7 @@ import {
   GitHost,
   PrState,
   planUndo,
+  RunOutcome,
   SessionKind,
   SessionSection,
   sessionSection,
@@ -9,6 +10,7 @@ import {
 } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
+import { listSessions } from '../src/agent/session-list-tool';
 import { SessionsService } from '../src/agent/sessions.service';
 import { ConnectorsModule } from '../src/connectors/connectors.module';
 import { repos, sessionPullRequests, sessions } from '../src/db/schema';
@@ -418,5 +420,70 @@ describe('sections and undo', () => {
     ]);
     expect(planUndo('unpin', pinned)).toEqual([{ action: 'pin', order: 5 }]);
     expect(planUndo('archive', pinned)).toEqual([{ action: 'unarchive' }]);
+  });
+});
+
+describe('read and unread (docs/specs/cli-and-keys.md)', () => {
+  it('reads as unread once a turn finishes, as read once marked, and unread again on asking (15, 17)', async () => {
+    const daemon = await start();
+    const id = daemon.createSession();
+    // No turn yet: nothing to read, and nothing to mark unread.
+    expect((await read(daemon, id)).unread).toBe(false);
+    const refused = await api(daemon).post(`/sessions/${id}/unread`);
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.code).toBe('invalid_state');
+
+    expect(await converse(daemon, id, 'hello')).toMatchObject({ unread: true });
+    expect((await api(daemon).post(`/sessions/${id}/read`)).body.data.unread).toBe(false);
+    expect((await read(daemon, id)).unread).toBe(false);
+
+    expect((await api(daemon).post(`/sessions/${id}/unread`)).body.data.unread).toBe(true);
+    expect((await read(daemon, id)).unread).toBe(true);
+    await api(daemon).post(`/sessions/${id}/read`);
+
+    // The next turn that finishes leaves it unread again.
+    expect(await converse(daemon, id, 'and again')).toMatchObject({ unread: true });
+  });
+
+  it('never leaves a Session unread for a turn the operator stopped (15)', async () => {
+    const daemon = await start();
+    const id = daemon.createSession();
+    const store = daemon.app.get<Store>(STORE);
+    store.write((tx) => {
+      tx.update(sessions)
+        .set({ runFinishedAt: new Date().toISOString(), runOutcome: RunOutcome.Stopped, readAt: null })
+        .where(eq(sessions.id, id))
+        .run();
+    });
+    expect((await read(daemon, id)).unread).toBe(false);
+    expect((await api(daemon).post(`/sessions/${id}/unread`)).status).toBe(409);
+  });
+});
+
+describe('list_sessions (docs/specs/cli-and-keys.md)', () => {
+  it('lists the inbox newest first, archived ones on asking, narrowed by query (28)', async () => {
+    const daemon = await start();
+    const [a, b] = [daemon.createSession(), daemon.createSession()];
+    const store = daemon.app.get<Store>(STORE);
+    store.write((tx) => {
+      tx.update(sessions)
+        .set({ lastActiveAt: ago(2), title: 'Fix checkout' })
+        .where(eq(sessions.id, a))
+        .run();
+      tx.update(sessions)
+        .set({ lastActiveAt: ago(1), title: 'Read logs' })
+        .where(eq(sessions.id, b))
+        .run();
+    });
+    expect(listSessions(store, {}).map((one) => one.id)).toEqual([b, a]);
+    expect(listSessions(store, { query: 'checkout' }).map((one) => one.id)).toEqual([a]);
+    expect(listSessions(store, { repo: 'no such repo' })).toEqual([]);
+
+    await api(daemon).post(`/sessions/${a}/archive`);
+    expect(listSessions(store, {}).map((one) => one.id)).toEqual([b]);
+    const archived = listSessions(store, { archived: true });
+    expect(archived.map((one) => one.id)).toEqual([a]);
+    expect(archived[0]).toMatchObject({ title: 'Fix checkout', unread: false, settled: false });
+    expect(archived[0]?.archived_at).not.toBeNull();
   });
 });
