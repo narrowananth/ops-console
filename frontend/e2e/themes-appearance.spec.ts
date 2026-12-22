@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { injectHtmlRenderBootstrap } from '@ops-console/shared';
 import { expect, type Page, test } from '@playwright/test';
 import { fakeSession } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
@@ -158,4 +159,169 @@ test('the Sessions list draws rows as the saved Session row layout places their 
   await page.goto(`${daemon.url}/sessions#token=${daemon.token}`);
   await expect(row.locator('[data-row-line="middle"]')).toContainText('Checkout 502');
   await expect(row).toContainText(/opus/i);
+});
+
+const T0 = '2026-12-21T10:00:00.000Z';
+const PREVIEW = '<!doctype html><html><body><h1>Weekly chart</h1><div style="height:200px"></div></body></html>';
+
+/** Opens Session s1 in Repo r1, its conversation `parts` from the agent after one message, or empty with `started` false. */
+async function openSession(page: Page, { parts = [], started = true }: { parts?: object[]; started?: boolean } = {}) {
+  await page.route('**/api/repos', (route) =>
+    route.fulfill({
+      json: {
+        data: [
+          {
+            id: 'r1',
+            name: 'apis',
+            path: '/work/apis',
+            host: 'github',
+            remote_slug: 'example/apis',
+            origin_slug: null,
+            default_branch: 'main',
+            created_at: T0,
+            branch: 'main',
+            dirty: false,
+            missing: false,
+            session_count: 1,
+          },
+        ],
+        meta: { next_cursor: null },
+      },
+    }),
+  );
+  await page.route(/\/api\/sessions\?kind=repo/, (route) =>
+    route.fulfill({ json: { data: [fakeSession({ title: 'pages', created_at: T0, last_active_at: T0 })] } }),
+  );
+  await page.route('**/api/sessions/s1/messages', (route) =>
+    route.fulfill({
+      json: {
+        data: started
+          ? [
+              { id: 'u1', role: 'user', status: 'done', created_at: T0, parts: [{ kind: 'text', text: 'Show me' }] },
+              {
+                id: 'm1',
+                role: 'agent',
+                status: 'done',
+                created_at: T0,
+                parts: [...parts, { kind: 'text', text: 'Done.' }],
+              },
+            ]
+          : [],
+      },
+    }),
+  );
+  await page.route('**/api/sessions/s1/outputs', (route) => route.fulfill({ json: { data: [] } }));
+  await page.route('**/api/sessions/s1/diff', (route) =>
+    route.fulfill({ json: { data: { branch: 'main', base: 'origin/main', additions: 0, deletions: 0, files: [] } } }),
+  );
+  await page.route('**/api/sessions/s1/html-renders/r-1', (route) =>
+    route.fulfill({
+      json: { data: { call_id: 'r-1', title: 'Weekly chart', height: 240, heights: [], created_at: T0 } },
+    }),
+  );
+  await page.route('**/api/sessions/s1/html-renders/r-1/document', (route) =>
+    route.fulfill({ contentType: 'text/html', body: injectHtmlRenderBootstrap(PREVIEW) }),
+  );
+  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
+}
+
+const pick = (page: Page, group: string, option: string) =>
+  page.getByRole('group', { name: group }).getByText(option, { exact: true }).click();
+
+test('HTML preview width Wide lets a published page grow past a Comfortable chat; Match chat keeps it in', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1920, height: 1000 });
+  await openAppearance(page);
+  await pick(page, 'Chat width', 'Comfortable');
+  await pick(page, 'HTML preview width', 'Wide');
+  await expect(page.locator('html')).toHaveAttribute('data-html-preview-width', 'wide');
+
+  await openSession(page, { parts: [{ kind: 'html_render', call_id: 'r-1', title: 'Weekly chart' }] });
+  const preview = page.locator('[data-html-render="r-1"]');
+  await expect(preview).toBeVisible();
+  const width = async () => (await preview.boundingBox())?.width ?? 0;
+  await expect.poll(width).toBeGreaterThan(48 * 16 + 100);
+
+  await openAppearance(page);
+  await pick(page, 'HTML preview width', 'Match chat');
+  await expect(page.locator('html')).not.toHaveAttribute('data-html-preview-width', /.*/);
+  await openSession(page, { parts: [{ kind: 'html_render', call_id: 'r-1', title: 'Weekly chart' }] });
+  await expect(preview).toBeVisible();
+  await expect.poll(width).toBeLessThanOrEqual(48 * 16);
+});
+
+test('Effort display Bars shows the Session’s effort as bars on the composer’s model button', async ({ page }) => {
+  await openAppearance(page);
+  await pick(page, 'Effort display', 'Bars');
+  await openSession(page);
+  const bars = page.locator('[data-effort-bars]');
+  await expect(bars).toHaveAttribute('aria-label', /^Medium effort$/i);
+  expect(await bars.locator('[data-filled]').count()).toBeGreaterThan(0);
+  expect(await bars.locator('[data-filled]').count()).toBeLessThan(await bars.locator('span').count());
+
+  await openAppearance(page);
+  await pick(page, 'Effort display', 'Word');
+  await openSession(page);
+  await expect(page.locator('[data-effort-bars]')).toHaveCount(0);
+});
+
+test('Environment marker draws a band or a pill on a nightly, and nothing with None', async ({ page }) => {
+  await page.route('**/api/health', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.data.version = '1.4.1-nightly.20261222.1';
+    await route.fulfill({ response, json: body });
+  });
+  await openAppearance(page);
+  const brand = page.locator('[data-environment-marker]');
+  await expect(brand).toHaveAttribute('data-environment-marker', 'band');
+  await expect(page.getByText('This console is a nightly')).toBeVisible();
+
+  await pick(page, 'Environment marker', 'Pill');
+  await expect(brand).toHaveAttribute('data-environment-marker', 'pill');
+  await expect(brand.getByText('Nightly', { exact: true })).toBeVisible();
+
+  await pick(page, 'Environment marker', 'None');
+  await expect(brand).toHaveCount(0);
+});
+
+test('the branch strip shows under a new Session’s composer, and stays after the first message only when kept', async ({
+  page,
+}) => {
+  const strip = page.getByRole('group', { name: 'Branch and folder' });
+  await openSession(page, { started: false });
+  await expect(strip).toContainText('Session worktree');
+
+  await page.unrouteAll();
+  await openAppearance(page);
+  await openSession(page);
+  await expect(page.getByText('Done.')).toBeVisible();
+  await expect(strip).toHaveCount(0);
+
+  await openAppearance(page);
+  await page.getByRole('switch', { name: 'Keep the branch strip' }).click();
+  await openSession(page);
+  await expect(strip).toBeVisible();
+});
+
+test('with Shared right-panel width off, a Session keeps the width it was dragged to for itself', async ({ page }) => {
+  // Wide enough that the Session panel may grow past its starting width.
+  await page.setViewportSize({ width: 1920, height: 1000 });
+  await openAppearance(page);
+  await page.getByRole('switch', { name: 'Shared right-panel width' }).click();
+  await openSession(page);
+  const handle = page.getByRole('separator', { name: 'Resize the Session panel' });
+  await expect(handle).toHaveAttribute('aria-valuenow', '380');
+  await handle.press('ArrowLeft');
+  await expect(handle).toHaveAttribute('aria-valuenow', '412');
+  const stored = (key: string) => page.evaluate((one) => localStorage.getItem(one), key);
+  expect(await stored('ops-console:workspace.session-card-width:s1')).toBe('412');
+  expect(await stored('ops-console:workspace.session-card-width')).toBeNull();
+
+  // Shared again, every Session takes the one shared width.
+  await openAppearance(page);
+  await page.getByRole('switch', { name: 'Shared right-panel width' }).click();
+  await openSession(page);
+  await expect(handle).toHaveAttribute('aria-valuenow', '380');
 });
