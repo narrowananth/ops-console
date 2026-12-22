@@ -31,6 +31,7 @@ import { runningDaemon } from './daemon';
 import { runDoctor } from './doctor';
 import { followLog } from './follow-log';
 import { launchd } from './launchd';
+import { mcp } from './mcp';
 import {
   BIN_LINK,
   DATA_DIR,
@@ -132,6 +133,9 @@ const USAGE = `Usage: ops-console <command>
   devices [approve|deny|revoke <code-or-id>]
               List Paired devices with their verification codes. approve lets in the waiting device
               that shows the code, deny turns it away, revoke ends a device at once.
+  mcp url     Print the MCP URL agents outside the console (Claude Desktop, Cursor, a script) call
+              to reach its Sessions; they sign in with your Allow, or with a Client token from
+              Settings › MCP clients
   policy show | check <file> | settings | templates <folder> [--policy <file>]
               The Managed policy an administrator deployed: show prints it and whether the running
               daemon loaded it; check validates a draft before deploying it (exit 1 when the daemon
@@ -990,6 +994,7 @@ const commands: Record<string, () => Promise<number> | number> = {
   remote: withDaemon(remote),
   pair: withDaemon(pair),
   devices: withDaemon(devices),
+  mcp: withDaemon(mcp),
   policy: () =>
     policyCommand(process.argv.slice(3), {
       installed: () => readManagedPolicy(policyIo()),
