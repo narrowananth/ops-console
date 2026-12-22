@@ -46,6 +46,14 @@ export function viewKind(type: string, name: string): ViewKind {
   return 'other';
 }
 
+const VIDEO_NAME = /\.(mp4|m4v|mov|webm|ogv)$/i;
+const AUDIO_NAME = /\.(mp3|m4a|aac|wav|ogg|oga|opus|flac)$/i;
+
+/** A daemon file the Viewer streams by its name, without loading it whole first; null for one it loads. */
+export function streamedKind(name: string): 'video' | 'audio' | null {
+  return VIDEO_NAME.test(name) ? 'video' : AUDIO_NAME.test(name) ? 'audio' : null;
+}
+
 /** Kinds the Viewer reads as text and parses to draw them, so a size limit applies. */
 export const PARSED: ReadonlySet<ViewKind> = new Set(['markdown', 'json', 'jsonl', 'csv', 'tsv', 'mermaid', 'dot']);
 
