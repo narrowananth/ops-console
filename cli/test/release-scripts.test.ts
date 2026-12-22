@@ -73,3 +73,104 @@ describe('the Desktop app in Homebrew and Scoop', () => {
     expect(manifest.architecture.arm64.installer.script[0]).toContain('app-arm64.7z');
   });
 });
+
+const aur = async () =>
+  (await import(path.join(REPO, 'scripts/aur/render.mjs'))) as {
+    renderPkgbuild(input: { version: string; sha256X64: string; sha256Arm64: string; entrySha256: string }): string;
+    renderSrcinfo(input: { version: string; sha256X64: string; sha256Arm64: string; entrySha256: string }): string;
+  };
+const npmLauncher = async () =>
+  (await import(path.join(REPO, 'scripts/npm/launcher.mjs'))) as {
+    installedPaths(platform: string, home: string, env: Record<string, string>): { command: string; version: string };
+    launchPlan(input: { platform: string; installed: boolean; version: string; args: string[] }): {
+      kind: string;
+      file?: string;
+      args?: string[];
+      text?: string;
+    }[];
+  };
+const npmBuild = async () =>
+  (await import(path.join(REPO, 'scripts/npm/build.mjs'))) as {
+    packageJson(version: string): { name: string; bin: Record<string, string>; publishConfig: { tag: string } };
+  };
+
+describe('the AUR package', () => {
+  const input = {
+    version: '3.2.0',
+    sha256X64: 'a'.repeat(64),
+    sha256Arm64: 'b'.repeat(64),
+    entrySha256: 'c'.repeat(64),
+  };
+
+  it('keeps each architecture its own tarball and the shared entry command', async () => {
+    const { renderPkgbuild } = await aur();
+    const text = renderPkgbuild(input);
+    expect(text).toContain('pkgname=ops-console-bin');
+    expect(text).toContain('pkgver=3.2.0');
+    expect(text).toContain("arch=('x86_64' 'aarch64')");
+    expect(text).toContain(
+      "source_x86_64=('ops-console-linux-x64.tar.gz::https://github.com/narrowananth/ops-console/releases/download/v3.2.0/ops-console-linux-x64.tar.gz')",
+    );
+    expect(text).toContain(`sha256sums_aarch64=('${'b'.repeat(64)}')`);
+    expect(text).toContain('scripts/homebrew/entry.sh');
+    expect(text).toContain('ln -s /usr/lib/ops-console/bin/ops-console "$pkgdir/usr/bin/ops-console"');
+  });
+
+  it('writes a .SRCINFO that agrees with the PKGBUILD', async () => {
+    const { renderSrcinfo } = await aur();
+    const text = renderSrcinfo(input);
+    expect(text).toMatch(/^pkgbase = ops-console-bin\n/);
+    expect(text).toContain('\tpkgver = 3.2.0');
+    expect(text).toContain(`\tsha256sums_x86_64 = ${'a'.repeat(64)}`);
+    expect(text).toContain('\npkgname = ops-console-bin\n');
+  });
+
+  it('refuses a nightly or a bad checksum', async () => {
+    const { renderPkgbuild } = await aur();
+    expect(() => renderPkgbuild({ ...input, version: '3.2.1-nightly.20261222.1' })).toThrow();
+    expect(() => renderPkgbuild({ ...input, sha256X64: 'zz' })).toThrow();
+  });
+});
+
+describe('the npm launcher', () => {
+  it('installs the pinned release first when none is there, then runs the command', async () => {
+    const { launchPlan } = await npmLauncher();
+    const plan = launchPlan({ platform: 'linux', installed: false, version: '3.2.0', args: ['status'] });
+    expect(plan[0]).toMatchObject({ kind: 'install', file: 'sh' });
+    expect(plan[0]?.args?.[1]).toContain('/v3.2.0/install.sh | sh');
+    expect(plan[1]).toEqual({ kind: 'run', args: ['status'] });
+  });
+
+  it('starts and opens the console with no arguments, and installs nothing when one is there', async () => {
+    const { launchPlan } = await npmLauncher();
+    expect(launchPlan({ platform: 'darwin', installed: true, version: '3.2.0', args: [] })).toEqual([
+      { kind: 'run', args: ['start'] },
+      { kind: 'run', args: ['open'] },
+    ]);
+  });
+
+  it('uses PowerShell and the install folder under LOCALAPPDATA on Windows', async () => {
+    const { launchPlan, installedPaths } = await npmLauncher();
+    const plan = launchPlan({ platform: 'win32', installed: false, version: '3.2.0', args: ['start'] });
+    expect(plan[0]).toMatchObject({ kind: 'install', file: 'powershell.exe' });
+    expect(plan[0]?.args?.at(-1)).toContain('/v3.2.0/install.ps1 | iex');
+    expect(installedPaths('win32', 'C:\\Users\\op', { LOCALAPPDATA: 'C:\\Users\\op\\AppData\\Local' }).command).toBe(
+      'C:\\Users\\op\\AppData\\Local\\ops-console\\current\\bin\\ops-console.cmd',
+    );
+  });
+
+  it('has nothing to remove when the console is not installed', async () => {
+    const { launchPlan } = await npmLauncher();
+    expect(launchPlan({ platform: 'linux', installed: false, version: '3.2.0', args: ['uninstall'] })).toEqual([
+      { kind: 'say', text: 'ops-console is not installed; nothing to remove' },
+    ]);
+  });
+
+  it('publishes a nightly under the nightly tag', async () => {
+    const { packageJson } = await npmBuild();
+    expect(packageJson('3.2.0')).toMatchObject({ name: 'ops-console', publishConfig: { tag: 'latest' } });
+    expect(packageJson('3.2.1-nightly.20261222.4').publishConfig.tag).toBe('nightly');
+    expect(packageJson('3.2.0').bin['ops-console']).toBe('bin/ops-console.mjs');
+    expect(() => packageJson('3.2.0-dryrun.5')).toThrow();
+  });
+});

@@ -444,3 +444,75 @@ jobs:
             commit -m "Chore: ops-console formula and Scoop manifest ${GITHUB_REF_NAME#v}"
           git pull --rebase origin main
           git push origin HEAD:main
+
+  # `npx ops-console`: the launcher package, under `latest` for a stable release and `nightly` for a nightly. A
+  # repository without an NPM_TOKEN secret skips it.
+  npm:
+    needs: [plan, publish]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # npm's provenance statement is signed with the run's OIDC token.
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Build and publish the launcher
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -eu
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "No NPM_TOKEN secret: the npm launcher is not published."
+            exit 0
+          fi
+          node scripts/npm/build.mjs "$VERSION" out/npm
+          cd out/npm
+          npm publish --provenance
+
+  # The AUR's ops-console-bin, on the Stable track like Homebrew. A repository without an AUR_SSH_KEY secret skips it.
+  aur:
+    needs: [plan, publish]
+    if: needs.plan.outputs.channel == 'stable' && needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Render and push the package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+        run: |
+          set -eu
+          if [ -z "${AUR_SSH_KEY:-}" ]; then
+            echo "No AUR_SSH_KEY secret: ops-console-bin is not published."
+            exit 0
+          fi
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern checksums.txt
+          mkdir -p ~/.ssh
+          printf '%s\n' "$AUR_SSH_KEY" > ~/.ssh/aur
+          chmod 600 ~/.ssh/aur
+          ssh-keyscan -t ed25519 aur.archlinux.org >> ~/.ssh/known_hosts
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/aur -o IdentitiesOnly=yes"
+          git clone ssh://aur@aur.archlinux.org/ops-console-bin.git aur
+          node scripts/aur/render.mjs "${GITHUB_REF_NAME#v}" checksums.txt aur
+          cd aur
+          git add PKGBUILD .SRCINFO
+          if git diff --cached --quiet; then
+            echo "ops-console-bin already holds ${GITHUB_REF_NAME}"
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "ops-console-bin ${GITHUB_REF_NAME#v}"
+          git push origin HEAD:master
