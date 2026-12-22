@@ -147,11 +147,14 @@ test('Storage & privacy sits in More after Remote access, is reached by the arro
   await expect(tab(page, 'Diagnostics')).toHaveAttribute('aria-current', 'page');
   await tab(page, 'Diagnostics').press('Home');
   await expect(tab(page, 'General')).toHaveAttribute('aria-current', 'page');
+  const licenses = tab(page, 'Open-source licenses');
   await tab(page, 'General').press('ArrowUp');
-  await expect(tab(page, 'About')).toHaveAttribute('aria-current', 'page');
-  await tab(page, 'About').press('ArrowDown');
+  await expect(licenses).toHaveAttribute('aria-current', 'page');
+  await licenses.press('ArrowDown');
   await expect(tab(page, 'General')).toHaveAttribute('aria-current', 'page');
   await tab(page, 'General').press('End');
+  await expect(licenses).toHaveAttribute('aria-current', 'page');
+  await licenses.press('ArrowUp');
   await expect(tab(page, 'About')).toHaveAttribute('aria-current', 'page');
   await tab(page, 'About').press('ArrowUp');
   await expect(tab(page, 'Archive')).toHaveAttribute('aria-current', 'page');

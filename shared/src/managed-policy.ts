@@ -40,7 +40,8 @@ const updatesLimitSchema = z.strictObject({
 const policyDocumentSchema = z.looseObject({
   schemaVersion: z.literal(1),
   organization: z.string().trim().min(1),
-  supportUrl: z.string().trim().min(1).optional(),
+  /** Where the About page's Get help goes: an `https:` page or a `mailto:` address. */
+  supportUrl: z.url({ protocol: /^(https|mailto)$/ }).optional(),
   limits: z
     .looseObject({ updates: updatesLimitSchema.optional(), maxAccessMode: z.enum(AccessMode).optional() })
     .optional(),
@@ -53,6 +54,8 @@ export type UpdatePolicy = {
   allowNightly: boolean;
   /** Who manages this machine; null when unmanaged or the policy cannot be read. */
   organization: string | null;
+  /** The policy's `supportUrl`, for Get help. */
+  supportUrl: string | null;
   /** Why updates are restricted, shown in place of update actions; null when unmanaged. */
   message: string | null;
 };
@@ -62,6 +65,7 @@ export const UNMANAGED_UPDATE_POLICY: UpdatePolicy = {
   feedUrl: null,
   allowNightly: true,
   organization: null,
+  supportUrl: null,
   message: null,
 };
 
@@ -87,12 +91,13 @@ export function updatePolicyFrom(text: string | null, path: string): UpdatePolic
     return unusablePolicy(path, reason);
   }
   const updates = parsed.limits?.updates;
-  if (updates === undefined) return UNMANAGED_UPDATE_POLICY;
+  const who = { organization: parsed.organization, supportUrl: parsed.supportUrl ?? null };
+  if (updates === undefined) return { ...UNMANAGED_UPDATE_POLICY, ...who };
   return {
     mode: updates.mode,
     feedUrl: updates.feedUrl ?? null,
     allowNightly: updates.allowNightly ?? true,
-    organization: parsed.organization,
+    ...who,
     message: managedUpdatesMessage(parsed.organization),
   };
 }
@@ -104,6 +109,7 @@ export function unusablePolicy(path: string, reason: string): UpdatePolicy {
     feedUrl: null,
     allowNightly: false,
     organization: null,
+    supportUrl: null,
     message: `Updates are off because Ops Console cannot use the managed policy at ${path} (${reason}). Contact your administrator.`,
   };
 }

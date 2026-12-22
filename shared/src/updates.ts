@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { Agent } from './agents';
 import { UpdateMode } from './managed-policy';
-import { ReleaseChannel } from './release-channels';
+import { channelOfVersion, compareVersions, ReleaseChannel } from './release-channels';
 
 /** Where the installed console stands against the newest release of its track. */
 export enum UpdateStatus {
@@ -41,6 +41,10 @@ export const updatePolicyViewSchema = z.object({
   feed_url: z.string().nullable(),
   /** Shown in place of update actions; null when unmanaged. */
   message: z.string().nullable(),
+  /** Who manages this machine, from the policy file, even when it leaves updates alone. */
+  organization: z.string().nullable(),
+  /** Where Get help goes. */
+  support_url: z.string().nullable(),
 });
 export type UpdatePolicyView = z.infer<typeof updatePolicyViewSchema>;
 
@@ -197,4 +201,63 @@ export function schemaRefused(target: string): string {
 
 export function rolledBackMessage(rollback: { from: string; to: string; reason: string }): string {
   return `ops-console ${rollback.to} did not start (${rollback.reason}), so the console went back to ${rollback.from} and restored its database from before the update.`;
+}
+
+export const RELEASE_CHANNEL_LABEL: Record<ReleaseChannel, string> = {
+  [ReleaseChannel.Stable]: 'Stable',
+  [ReleaseChannel.Nightly]: 'Nightly',
+};
+
+/** What switching the Update track to `target` would move, and why it cannot when it cannot. */
+export type TrackSwitchPlan = {
+  /** The daemon installs `found` from `target`. */
+  daemon: boolean;
+  /** The Desktop app saves `target` and updates from it. */
+  desktop: boolean;
+  /** Still reading `target`'s newest build: confirm waits. */
+  looking: boolean;
+  /** Why confirming would do nothing or the wrong thing; null when it may go ahead. */
+  blocked: string | null;
+  /** Something the operator should know before confirming. */
+  note: string | null;
+};
+
+/**
+ * The plan for Settings › About's track switch. The daemon moves when it may update and runs another track; the build
+ * it would install must be on `target` and, toward Nightly, newer than the running one. The Desktop app moves when it
+ * keeps another track. With neither moving there is nothing to do.
+ */
+export function trackSwitchPlan(input: {
+  target: ReleaseChannel;
+  current: string;
+  /** The track the daemon's version is on. */
+  channel: ReleaseChannel;
+  /** False for a development build or with updates off. */
+  daemonUpdates: boolean;
+  /** `target`'s newest build: undefined while it is read, null when there is none. */
+  found: Release | null | undefined;
+  /** The Desktop app's saved track; null in a browser. */
+  desktopChannel: ReleaseChannel | null;
+}): TrackSwitchPlan {
+  const label = RELEASE_CHANNEL_LABEL[input.target];
+  const daemon = input.daemonUpdates && input.channel !== input.target;
+  const desktop = input.desktopChannel !== null && input.desktopChannel !== input.target;
+  const plan: TrackSwitchPlan = { daemon, desktop, looking: false, blocked: null, note: null };
+  if (!daemon && !desktop) return { ...plan, blocked: `Ops Console is already on ${label}.` };
+  if (!daemon && input.channel !== input.target) {
+    plan.note = `Only this app moves. The daemon does not update itself here and stays on ${input.current}.`;
+  }
+  if (!daemon) return plan;
+  if (input.found === undefined) return { ...plan, looking: true };
+  if (input.found === null) return { ...plan, blocked: `No ${label} build was found. Try again in a few minutes.` };
+  if (channelOfVersion(input.found.version) !== input.target) {
+    return { ...plan, blocked: `${input.found.version} is not a ${label} build. Try again in a few minutes.` };
+  }
+  if (input.target === ReleaseChannel.Nightly && compareVersions(input.found.version, input.current) <= 0) {
+    return {
+      ...plan,
+      blocked: `The newest ${label} build, ${input.found.version}, is not newer than ${input.current}. Try again after the next one comes out.`,
+    };
+  }
+  return plan;
 }

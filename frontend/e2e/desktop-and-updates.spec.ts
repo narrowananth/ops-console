@@ -23,7 +23,15 @@ const updatesState = {
   continue_after_restart: true,
   updated: null,
   rolled_back: null,
-  policy: { managed: false, mode: 'auto', allow_nightly: true, feed_url: null, message: null },
+  policy: {
+    managed: false,
+    mode: 'auto',
+    allow_nightly: true,
+    feed_url: null,
+    message: null,
+    organization: null,
+    support_url: null,
+  },
 };
 const clis = {
   clis: [
@@ -183,7 +191,7 @@ test('About shows the version and the Update track, and no agent CLI', async ({ 
 
   await about.getByText('Nightly', { exact: true }).click();
   const confirm = page.getByRole('alertdialog', { name: 'Switch to Nightly?' });
-  await expect(confirm).toContainText('The newest nightly build is 2.3.1-nightly.20261221.4.');
+  await expect(confirm).toContainText('The newest Nightly build is 2.3.1-nightly.20261221.4.');
   await confirm.getByRole('button', { name: 'Switch to Nightly' }).click();
   await expect
     .poll(() => sent.find((one) => one.path === '/api/updates' && one.method === 'POST')?.body)
