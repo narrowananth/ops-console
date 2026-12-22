@@ -85,6 +85,7 @@ import { HandoffSettings } from './handoff-settings';
 import { McpApps, withMcpApps } from './mcp-apps';
 import { type Intercepted, MessageInterceptors } from './message-interceptors';
 import type { NewRelicQuery } from './new-relic-tool';
+import type { SessionDelegation } from './delegation-tools';
 import { toMessages } from './parts';
 import {
   PR_ACTION_TOOLS,
@@ -423,6 +424,11 @@ export class AgentRuntime implements OnModuleDestroy {
   /** Who starts Sessions in several Repos when the agent asks. Set once by the Workspace. */
   setSessionSpawner(spawner: SessionSpawner): void {
     this.tools.spawner = spawner;
+  }
+
+  /** Who follows Spawned Sessions and messages other Sessions when the agent asks. Set once by the Workspace. */
+  setSessionDelegation(delegation: SessionDelegation): void {
+    this.tools.delegation = delegation;
   }
 
   /** Who runs the browser tools. Set once by the Browser module. */

@@ -23,6 +23,7 @@ import {
   SessionKind,
   type SessionPatch,
   SessionState,
+  type SpawnRole,
   type Subagent,
   sessionDefaultsSchema,
   type sessionListQuerySchema,
@@ -85,17 +86,17 @@ export type NewSession = {
   /** A PR Session: the button its first Round was started from, the pull request's head commit it works at, and what it keeps. */
   prAction?: { action: PrAction; headSha: string; threads: string | null };
   /** The Session whose agent started this one, and the `spawn_sessions` call that did. */
-  spawnedBy?: { sessionId: string; callId: string };
+  spawnedBy?: { sessionId: string; callId: string; role?: SpawnRole };
   /** A side chat: the Session it asks beside. */
   sideChatOf?: string;
   /** A `repo` Session: its Session worktree (the default) or the Repo folder. */
   workspaceMode?: WorkspaceMode;
 };
 
-/** The Sessions a Session links to: the one that spawned it and those it spawned, its side chats' Session and its own. */
 /** How much of a Spawned Session's result its starting Session's batch card shows. */
 const RESULT_PREVIEW = 280;
 
+/** The Sessions a Session links to: the one that spawned it and those it spawned, its side chats' Session and its own. */
 type SessionLinks = Pick<Session, 'spawned_by' | 'spawned' | 'side_chat_of' | 'side_chats'>;
 const noLinks = (): SessionLinks => ({ spawned_by: null, spawned: [], side_chat_of: null, side_chats: [] });
 
@@ -298,6 +299,7 @@ export class SessionsService {
           prActionThreads: input.prAction?.threads ?? null,
           spawnedBySessionId: input.spawnedBy?.sessionId ?? null,
           spawnCallId: input.spawnedBy?.callId ?? null,
+          spawnRole: input.spawnedBy?.role ?? null,
           sideChatOf: input.sideChatOf ?? null,
           ...(input.workspaceMode ? { workspaceMode: input.workspaceMode } : {}),
         })
