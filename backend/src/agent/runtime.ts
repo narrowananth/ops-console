@@ -50,6 +50,7 @@ import { StartupQueue } from '../common/startup-queue';
 import { clearedConversations, cursorTurns, messageSkills, nowIso, repos, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { KeychainTimeout } from '../keychain/keychain';
+import { ManagedPolicy } from '../policy/managed-policy';
 import { maskSecrets } from '../secrets/secret-values';
 import { RestartContinuation } from '../settings/restart-continuation';
 import { TextGenerationService, type TitleRepo } from '../text-generation/text-generation.service';
@@ -318,6 +319,7 @@ export class AgentRuntime implements OnModuleDestroy {
 
   constructor(
     @Inject(STORE) private readonly store: Store,
+    @Inject(ManagedPolicy) private readonly policy: ManagedPolicy,
     @Inject(AGENT_CONFIG) private readonly config: AgentConfig,
     @Inject(SessionsService) private readonly sessions: SessionsService,
     @Inject(AccountsService) private readonly accounts: AccountsService,
@@ -862,7 +864,8 @@ export class AgentRuntime implements OnModuleDestroy {
     refuseArchived(session, 'messages');
     if (this.runs.get(sessionId)) throw new ApiError(409, ErrorCode.SessionBusy, "the session's run is still going");
     if (this.held !== null) throw new ApiError(409, ErrorCode.InvalidState, this.held);
-    refuseAboveCeiling(session.accessMode, true);
+    refuseAboveCeiling(this.policy, session.accessMode, true);
+    this.policy.refuseAgent(this.agentOfSession(session));
     // The Session's agent has no account that can take the run: it moves to the agent the switching rules hold first.
     const carrier = this.accounts.carrierFor(this.agentOfSession(session), this.relay.refusedNow(), session.model);
     if (carrier !== null) {

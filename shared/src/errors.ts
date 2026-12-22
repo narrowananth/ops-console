@@ -87,6 +87,10 @@ export enum ErrorCode {
   HookFailed = 'hook_failed',
   /** The Session's Access mode allows more than the Managed policy's Access ceiling. */
   AccessModeAboveCeiling = 'access_mode_above_ceiling',
+  /** The Managed policy does not allow this; the message names the organization and what. */
+  PolicyDenied = 'policy_denied',
+  /** A setting or field the Managed policy locks. */
+  SettingLocked = 'setting_locked',
   /** The Session's agent has no signed-in, enabled account to run on; the message names the agent. */
   NoAccount = 'no_account',
   /** A file save named a version the file on disk no longer has: someone, or the agent, changed it since. */

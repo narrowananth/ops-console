@@ -210,7 +210,12 @@ export const otlpSignalStateSchema = z.object({
 });
 export type OtlpSignalState = z.infer<typeof otlpSignalStateSchema>;
 
-export const otlpExportSchema = z.object({ traces: otlpSignalStateSchema, logs: otlpSignalStateSchema });
+export const otlpExportSchema = z.object({
+  traces: otlpSignalStateSchema,
+  logs: otlpSignalStateSchema,
+  /** Why the Managed policy keeps export off, whatever the settings or environment say; null when it allows it. */
+  policy_denied: z.string().nullable(),
+});
 export type OtlpExport = z.infer<typeof otlpExportSchema>;
 
 export const otlpCheckBodySchema = z.object({

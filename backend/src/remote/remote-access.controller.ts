@@ -8,6 +8,7 @@ import {
   type Pairing,
   type PairingCode,
   patchRemoteAccessSchema,
+  policyDeniedMessage,
   putRemoteAccessSchema,
   RemoteAccessMode,
   type RemoteAccess as RemoteAccessView,
@@ -19,6 +20,7 @@ import {
 import type { Request } from 'express';
 import { z } from 'zod';
 import { ApiError, parseInput } from '../common/errors';
+import { ManagedPolicy } from '../policy/managed-policy';
 import { PairedDevices } from './paired-devices';
 import { PairingCodes, SocketTickets } from './pairing-codes';
 import { principalOf } from './principal';
@@ -35,6 +37,7 @@ export class RemoteAccessController {
     @Inject(PairedDevices) private readonly devices: PairedDevices,
     @Inject(PairingCodes) private readonly codes: PairingCodes,
     @Inject(SocketTickets) private readonly tickets: SocketTickets,
+    @Inject(ManagedPolicy) private readonly policy: ManagedPolicy,
   ) {}
 
   @Get('remote-access')
@@ -83,6 +86,16 @@ export class RemoteAccessController {
     const view = this.remote.view(null);
     if (view.mode === RemoteAccessMode.Off) {
       throw new ApiError(409, ErrorCode.RemoteAccessOff, 'Turn on Remote access first');
+    }
+    const allowed = this.policy.pairingScopes();
+    const beyond =
+      allowed === null ? [] : input.scopes.filter((scope) => scope !== Scope.Read && !allowed.includes(scope));
+    if (beyond.length > 0) {
+      throw new ApiError(
+        403,
+        ErrorCode.PolicyDenied,
+        policyDeniedMessage(this.policy.organization ?? '', `pairing a device with the ${beyond.join(', ')} Scope`),
+      );
     }
     const made = this.codes.make(input.scopes, input.label ?? null);
     const address = view.addresses[0] ?? `http://${view.machine}:${view.port}`;

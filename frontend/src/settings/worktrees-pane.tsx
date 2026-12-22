@@ -59,6 +59,7 @@ export function WorktreesPane() {
     <div>
       <NewSessionOptions />
       <Section
+        setting="worktree_cleanup"
         title="Cleanup"
         sub={
           <>

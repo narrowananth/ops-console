@@ -18,6 +18,7 @@ import { Section } from '../app/page';
 import { Button, Spinner } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { Empty } from '../components/ui/empty';
+import { ManagedNote } from '../components/ui/managed-note';
 import { Segmented } from '../components/ui/segmented';
 import { formatBytes } from '../lib/bytes';
 import {
@@ -30,6 +31,7 @@ import {
   useSignalProcess,
   useTraceSummary,
 } from '../lib/diagnostics-queries';
+import { usePolicy } from '../lib/queries';
 import { useScopes } from '../lib/remote-queries';
 import { ascending } from '../lib/sort';
 
@@ -513,6 +515,7 @@ const SOURCE_LINE: Record<OtlpSource, string> = {
 function OtlpSection({ canChange }: { canChange: boolean }) {
   const otlp = useOtlpExport();
   const save = useSaveOtlp();
+  const organization = usePolicy().data?.organization ?? null;
   const [traces, setTraces] = useState<string | null>(null);
   const [logs, setLogs] = useState<string | null>(null);
   const data = otlp.data;
@@ -530,6 +533,8 @@ function OtlpSection({ canChange }: { canChange: boolean }) {
       </Section>
     );
   }
+  const denied = data.policy_denied;
+  const writable = canChange && denied === null;
   const tracesValue = traces ?? data.traces.saved_url ?? '';
   const logsValue = logs ?? data.logs.saved_url ?? '';
   const blank = (text: string) => (text.trim() === '' ? null : text.trim());
@@ -539,13 +544,21 @@ function OtlpSection({ canChange }: { canChange: boolean }) {
       sub="Send Trace spans and log lines to an OpenTelemetry collector, over HTTP as JSON, every 10 seconds. Headers, such as an API key, come only from OPS_CONSOLE_OTLP_HEADERS."
     >
       <div className="divide-y divide-line">
+        {denied !== null && (
+          <div role="note" className="flex items-center gap-2 px-5 py-3 text-xs">
+            {organization && <ManagedNote organization={organization} reason={denied} />}
+            <span className="text-neutral-700">
+              {denied} Nothing is sent, whatever is set here or in the environment.
+            </span>
+          </div>
+        )}
         <SignalRow
           label="Traces"
           signal={OtlpSignal.Traces}
           state={data.traces}
           value={tracesValue}
           onChange={setTraces}
-          canChange={canChange}
+          canChange={writable}
         />
         <SignalRow
           label="Logs"
@@ -553,7 +566,7 @@ function OtlpSection({ canChange }: { canChange: boolean }) {
           state={data.logs}
           value={logsValue}
           onChange={setLogs}
-          canChange={canChange}
+          canChange={writable}
         />
         <div className="flex items-center justify-end gap-3 px-5 py-3">
           {save.isError && <span className="text-xs text-accent-700">{save.error.message}</span>}
@@ -561,7 +574,7 @@ function OtlpSection({ canChange }: { canChange: boolean }) {
           <Button
             variant="primary"
             className={SMALL}
-            disabled={!canChange || save.isPending}
+            disabled={!writable || save.isPending}
             onClick={() =>
               save.mutate(
                 { traces_url: blank(tracesValue), logs_url: blank(logsValue) },

@@ -32,6 +32,7 @@ import { tuneListener } from '../common/http-guard';
 import { WsHub } from '../common/ws-hub';
 import { nowIso, settings } from '../db/schema';
 import { STORE, type Store } from '../db/store';
+import { ManagedPolicy } from '../policy/managed-policy';
 import { isPrivateAddress, lanAddresses } from './networks';
 import { PairedDevices } from './paired-devices';
 import { SocketTickets } from './pairing-codes';
@@ -90,6 +91,7 @@ export class RemoteAccess {
     @Inject(SocketTickets) tickets: SocketTickets,
     @Inject(DATA_DIR) private readonly dataDir: string,
     @Inject(REMOTE_LAN) private readonly lan: boolean | null,
+    @Inject(ManagedPolicy) private readonly policy: ManagedPolicy,
   ) {
     devices.onEnd((id) => hub.closeRemote(id));
     hub.useTickets((ticket) => {
@@ -122,6 +124,15 @@ export class RemoteAccess {
     } else if (this.lan === false && this.stored.mode === RemoteAccessMode.Lan) {
       this.save({ ...this.stored, mode: RemoteAccessMode.Off });
     }
+    // A mode the Managed policy leaves out stays closed, and a Tailscale route this console added comes down.
+    const denied = this.policy.remoteModeDenial(this.stored.mode);
+    if (denied !== null) {
+      if (this.stored.mode === RemoteAccessMode.Tailscale) await this.unpublish(this.port());
+      this.save({ ...this.stored, mode: RemoteAccessMode.Off });
+      this.error = denied;
+      this.log.warn(`Remote access is off: ${denied}`);
+      return;
+    }
     if (this.stored.mode === RemoteAccessMode.Off) return;
     try {
       await this.open(this.stored.mode, this.port());
@@ -147,7 +158,7 @@ export class RemoteAccess {
       tailnet: this.tailnetView(),
       active_devices: device === null ? this.devices.count(PairedDeviceState.Active) : null,
       pending_devices: device === null ? this.devices.count(PairedDeviceState.Pending) : null,
-      require_approval: this.stored.require_approval,
+      require_approval: this.requiresApproval(),
       machine: device === null || host === null ? this.machine() : machineFromHost(host),
       device,
     };
@@ -168,10 +179,17 @@ export class RemoteAccess {
 
   /** Whether a device that pairs waits for approval here. Devices already in stay in; devices waiting keep waiting. */
   requiresApproval(): boolean {
-    return this.stored.require_approval;
+    return this.stored.require_approval || this.policy.requiresApproval();
   }
 
   setRequireApproval(required: boolean): RemoteAccessView {
+    if (!required && this.policy.requiresApproval()) {
+      throw new ApiError(
+        409,
+        ErrorCode.SettingLocked,
+        `${this.policy.organization} requires approval for every new device.`,
+      );
+    }
     if (required !== this.stored.require_approval) {
       this.save({ ...this.stored, require_approval: required });
       const id = this.actions.start({
@@ -199,6 +217,8 @@ export class RemoteAccess {
   }
 
   private async apply(mode: RemoteAccessMode, port: number | undefined): Promise<RemoteAccessView> {
+    const denied = this.policy.remoteModeDenial(mode);
+    if (denied !== null) throw new ApiError(403, ErrorCode.PolicyDenied, denied);
     const before = { mode: this.stored.mode, port: this.port() };
     const next: Stored = { ...this.stored, mode, port: port ?? this.stored.port };
     const nextPort = next.port ?? this.address.port + 1;

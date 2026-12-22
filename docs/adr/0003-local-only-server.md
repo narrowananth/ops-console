@@ -20,6 +20,14 @@ approves it on the Remote access tab, from the card any local page shows, or wit
 after checking both screens show the same code. A wait not approved in 10 minutes ends, and the device must pair again.
 Only a Loopback client approves or denies.
 
+Agents outside the console reach its Sessions through the MCP endpoint, `/mcp`, on both listeners. On the daemon's own
+port it takes an MCP client's OAuth access token or a Client token in place of the session token; such a client acts as
+a Loopback client limited to the endpoint's six tools. The daemon is its own OAuth authorization server there, and a
+client signs in only after the operator clicks Allow on the approval page on this machine. On the Remote port `/mcp`
+takes a Device token and nothing else, with its Scopes, and the OAuth routes answer 403 `loopback_only`, so the Remote
+port still trusts only Device tokens and Socket tickets. The daemon keeps only hashes of these tokens; an access token
+lasts an hour, a refresh token 30 days unused, and Revoke ends either at once. A Managed policy can close the endpoint.
+
 Sharing the console with a team still means a separate deployment with real sign-in. Remote access serves one operator's
 own devices.
 
@@ -52,6 +60,10 @@ only, so a run that reads the token can stop the daemon too, and a Paired device
 A run's relay key reaches its environment, so its commands can read it; the key reaches only the relay and dies with the
 run.
 
+An MCP client starts and messages Sessions as the operator, so allowing one is the same as handing it the agent. Its
+token sits wherever the client keeps it, outside the console's control; Settings › MCP clients shows when each was last
+used.
+
 ## Considered Options
 
 - **Local only, no remote access**: the previous design. The backend listened on `127.0.0.1` only, with no tunnel and
@@ -68,3 +80,6 @@ run.
 - **Pairing from any device with a management Scope**, as t3code allows: only someone at the machine hands out access.
 - **Approving a Pending device from another paired device**, as t3code allows: the same reason. Approval is one more
   check by the person at the machine, and a paired device that could approve could let in anyone who saw a code.
+- **OAuth sign-in on the Remote port**: a Paired device already has a Device token with Scopes; a second credential
+  there would widen what the Remote port accepts.
+- **The session token for MCP clients**: it changes at every start and grants every route, not just the six tools.

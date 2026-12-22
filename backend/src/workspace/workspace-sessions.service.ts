@@ -610,6 +610,7 @@ export class WorkspaceSessionsService {
     command: string,
   ): Promise<void> {
     const files = this.projectFile as ProjectFileService;
+    files.refuseLayout();
     if (!files.isApproved(row.id, LayoutCommandKind.Create, command)) {
       throw new ApiError(
         409,

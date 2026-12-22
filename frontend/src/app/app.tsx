@@ -10,6 +10,7 @@ import { desktopBridge, openMessage } from '../lib/desktop';
 import { useHealth, useUpdates } from '../lib/queries';
 import { useRemoteAccess } from '../lib/remote-queries';
 import { forgetToken, machineName, remoteOrigin, sessionToken } from '../lib/session';
+import { MCP_AUTHORIZE_PATH, McpAuthorizePage } from '../mcp-clients/mcp-authorize-page';
 import { pageIcon } from '../notifications/badge';
 import { WaitingForApproval } from '../remote/device-approval';
 import { PairPage } from '../remote/pair-page';
@@ -73,11 +74,14 @@ function Gate() {
   const sessionWindow = useMatch(SESSION_WINDOW);
   const sendingAway = useSendAwayFromSessionWindow();
   const remote = useRemoteAccess();
+  const authorize = useMatch(MCP_AUTHORIZE_PATH);
   useReloadOnNewVersion(health.data?.data.version);
+  // An MCP client's sign-in is answered on the console's machine only; a Paired device is told so.
+  if (authorize?.params.id && remoteOrigin()) return <McpAuthorizePage id={authorize.params.id} />;
   // A page from the Remote port without a Device token pairs; it never signs in with the session token (ADR 0003).
   if (remoteOrigin() && (pairing || sessionToken() === null)) return <PairPage />;
   if (sessionToken() === null) {
-    return <SignIn />;
+    return <SignIn again={authorize !== null} />;
   }
   if (health.isPending) return <Empty>Connecting to the daemon…</Empty>;
   if (health.error instanceof ApiError && health.error.code === ErrorCode.Unauthorized) {
@@ -120,6 +124,7 @@ function Gate() {
       </Suspense>
     );
   }
+  if (authorize?.params.id) return <McpAuthorizePage id={authorize.params.id} />;
   if (sessionWindow?.params.sessionId) {
     return (
       <Suspense fallback={<Empty>Loading the Session…</Empty>}>
@@ -141,12 +146,21 @@ function useReloadOnNewVersion(version: string | undefined) {
   }, [version]);
 }
 
-function SignIn() {
+/** `again`: an MCP client's sign-in opened this browser, which must sign in to the console before it can answer. */
+function SignIn({ again = false }: { again?: boolean }) {
   // The desktop app signs its window in again with the daemon's current token, as after a daemon restart.
   useEffect(() => desktopBridge()?.signIn(), []);
   return (
     <Panel>
-      Run <code>ops-console open</code> to sign in.
+      {again ? (
+        <>
+          Run <code>ops-console open --browser</code> to sign in this browser, then sign in again from the MCP client.
+        </>
+      ) : (
+        <>
+          Run <code>ops-console open</code> to sign in.
+        </>
+      )}
     </Panel>
   );
 }

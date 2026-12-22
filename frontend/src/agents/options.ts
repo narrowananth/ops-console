@@ -4,6 +4,7 @@ import {
   AGENT_NAME,
   AGENT_ORDER,
   Agent,
+  agentDeniedBy,
   capabilitiesOf,
   Effort,
   Model,
@@ -12,7 +13,7 @@ import {
 } from '@ops-console/shared';
 import type { DropdownOption } from '../components/ui/dropdown';
 import { modelFullName } from '../lib/model-names';
-import { useAgentAccounts, useAgentModels } from '../lib/queries';
+import { useAgentAccounts, useAgentModels, usePolicy } from '../lib/queries';
 
 /** What each model is for, under its name in the pickers. */
 const MODEL_USE: Partial<Record<string, string>> = {
@@ -114,6 +115,7 @@ const waitingRow = (agent: Agent): ModelOption => {
 export function useModelOptions(agent: Agent | null = null, withWaiting = true): ModelOption[] {
   const models = useAgentModels();
   const accounts = useAgentAccounts().data?.data ?? [];
+  const policy = usePolicy().data;
   // A Custom model says in its tip which accounts list it.
   const served = models.isSuccess
     ? models.data.data.map((model) => {
@@ -123,6 +125,14 @@ export function useModelOptions(agent: Agent | null = null, withWaiting = true):
     : null;
   const signedIn = (one: Agent) => accounts.some((account) => account.agent === one && account.signed_in);
   return AGENTS.filter((one) => agent === null || one === agent).flatMap((one) => {
+    // An agent the Managed policy leaves out shows its models greyed, with the reason.
+    const denied = agentDeniedBy(policy, one);
+    return denied === null
+      ? offeredOf(one)
+      : offeredOf(one).map((model) => ({ ...model, disabled: true, description: denied }));
+  });
+
+  function offeredOf(one: Agent): ModelOption[] {
     if (!RUNNABLE_AGENTS.includes(one)) return withWaiting && (signedIn(one) || one === agent) ? [waitingRow(one)] : [];
     const listed = served?.filter((model) => model.agent === one) ?? [];
     // Claude Code keeps every model it has always listed, under the endpoint's names where it gives them.
@@ -135,7 +145,7 @@ export function useModelOptions(agent: Agent | null = null, withWaiting = true):
     if (listed.length > 0) return listed;
     // Another agent's models wait for a signed-in account, and for its plan's list once that has come.
     return served === null && signedIn(one) ? MODELS.filter((model) => model.agent === one) : [];
-  });
+  }
 }
 
 export const EFFORTS: DropdownOption<Effort>[] = [

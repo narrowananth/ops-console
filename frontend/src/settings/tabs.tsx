@@ -14,6 +14,7 @@ export type SettingsTab =
   | 'git-hosts'
   | 'trackers'
   | 'remote'
+  | 'mcp'
   | 'storage'
   | 'diagnostics'
   | 'archive'
@@ -192,6 +193,18 @@ export const TABS: { id: SettingsTab; group: SettingsGroup; label: string; sub: 
         <rect x="2" y="4" width="13" height="9" rx="1.5" />
         <rect x="16" y="9" width="6" height="11" rx="1.5" />
         <path d="M5 17h8M9 13v4" />
+      </>,
+    ),
+  },
+  {
+    id: 'mcp',
+    group: ACCESS,
+    label: 'MCP clients',
+    sub: 'outside agents, Client tokens, the MCP URL',
+    icon: icon(
+      <>
+        <path d="M9 7 5 11l4 4M15 7l4 4-4 4" />
+        <path d="M13 5l-2 14" />
       </>,
     ),
   },

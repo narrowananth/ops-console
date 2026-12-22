@@ -146,6 +146,7 @@ export function PrivacyPane() {
   return (
     <div className="text-sm">
       <Section
+        setting="privacy"
         title="What this machine keeps"
         sub={
           report

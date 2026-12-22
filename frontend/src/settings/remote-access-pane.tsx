@@ -4,6 +4,7 @@ import {
   type PairedDevice,
   PairedDeviceState,
   type PairingCode,
+  policyDeniedMessage,
   type RemoteAccess,
   RemoteAccessMode,
   Scope,
@@ -15,10 +16,12 @@ import { Section } from '../app/page';
 import { Button, Spinner } from '../components/ui/button';
 import { Checkbox } from '../components/ui/checkbox';
 import { Empty } from '../components/ui/empty';
+import { ManagedNote } from '../components/ui/managed-note';
 import { Segmented } from '../components/ui/segmented';
 import { Toggle } from '../components/ui/toggle';
 import { ApiError } from '../lib/api';
 import { copyLabel, useCopy } from '../lib/clipboard';
+import { usePolicy } from '../lib/queries';
 import {
   useForgetThisConsole,
   useMakePairingCode,
@@ -37,7 +40,7 @@ const SMALL = 'px-3 py-1.25 text-xs';
 const INPUT =
   'rounded-md border border-divider bg-card px-2.5 py-1.5 font-mono text-xs text-text outline-none focus:border-accent-400';
 
-const MODES: { value: RemoteAccessMode; label: string; title: string }[] = [
+const MODES: { value: RemoteAccessMode; label: string; title: string; disabled?: boolean }[] = [
   { value: RemoteAccessMode.Off, label: 'Off', title: 'Only this machine reaches the console' },
   { value: RemoteAccessMode.Lan, label: 'This network', title: 'Devices on the same network, over plain HTTP' },
   { value: RemoteAccessMode.Tailscale, label: 'Tailscale', title: "Devices on your tailnet, over Tailscale's HTTPS" },
@@ -174,6 +177,23 @@ function ModeSection({ access }: { access: RemoteAccess }) {
   const retryMode = wantsTailscale ? RemoteAccessMode.Tailscale : access.mode;
   const mode = picked ?? access.mode;
   const requireApproval = approval.isPending ? approval.variables.require_approval : access.require_approval;
+  const policy = usePolicy().data;
+  const organization = policy?.organization ?? null;
+  const allowedModes = policy?.limits.remote_access_modes ?? null;
+  const modeOptions = MODES.map((one) =>
+    allowedModes === null || allowedModes.includes(one.value) || organization === null
+      ? one
+      : {
+          ...one,
+          disabled: true,
+          title: policyDeniedMessage(
+            organization,
+            one.value === RemoteAccessMode.Lan ? 'Remote access on this network' : 'Remote access through Tailscale',
+          ),
+        },
+  );
+  const modesLimited = organization !== null && allowedModes !== null && modeOptions.some((one) => one.disabled);
+  const approvalLocked = organization !== null && policy?.limits.require_approval === true;
   return (
     <Section
       title="Remote access"
@@ -183,7 +203,8 @@ function ModeSection({ access }: { access: RemoteAccess }) {
         <Row title="Who can reach the console" text={MODE_LINES[mode]}>
           <div className="flex items-center gap-2">
             {set.isPending && <Spinner />}
-            <Segmented label="Remote access" hideLabel value={mode} options={MODES} onChange={apply} />
+            {modesLimited && organization !== null && <ManagedNote organization={organization} />}
+            <Segmented label="Remote access" hideLabel value={mode} options={modeOptions} onChange={apply} />
           </div>
         </Row>
         <Row
@@ -196,9 +217,16 @@ function ModeSection({ access }: { access: RemoteAccess }) {
         >
           <div className="flex items-center gap-2">
             {approval.isPending && <Spinner />}
+            {approvalLocked && organization !== null && (
+              <ManagedNote
+                organization={organization}
+                reason={`${organization} requires approval for every new device.`}
+              />
+            )}
             <Toggle
               label="Require approval for new devices"
               checked={requireApproval}
+              disabled={approvalLocked}
               onChange={(on) => approval.mutate({ require_approval: on })}
             />
           </div>
@@ -293,6 +321,12 @@ function Countdown({ until }: { until: string }) {
 /** Pair a device: pick Scopes, then the QR, the link and the typed code. */
 function PairSection({ machine }: { machine: string }) {
   const make = useMakePairingCode();
+  const policy = usePolicy().data;
+  const allowedScopes = policy?.limits.pairing_scopes ?? null;
+  const scopeDenied = (scope: Scope): string | null =>
+    scope === Scope.Read || allowedScopes === null || allowedScopes.includes(scope) || !policy?.organization
+      ? null
+      : policyDeniedMessage(policy.organization, `pairing a device with the ${scope} Scope`);
   const [open, setOpen] = useState(false);
   const [scopes, setScopes] = useState<Scope[]>([]);
   const [label, setLabel] = useState('');
@@ -324,16 +358,25 @@ function PairSection({ machine }: { machine: string }) {
           <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
             <legend className="mb-1 p-0 text-xs font-semibold">Scopes</legend>
             {SCOPES.map((one) => (
-              <label key={one.scope} className="flex items-start gap-2 text-[13px]">
+              <label
+                key={one.scope}
+                className="flex items-start gap-2 text-[13px]"
+                title={scopeDenied(one.scope) ?? undefined}
+              >
                 <Checkbox
                   checked={one.scope === Scope.Read || scopes.includes(one.scope)}
-                  disabled={one.scope === Scope.Read}
+                  disabled={one.scope === Scope.Read || scopeDenied(one.scope) !== null}
                   onChange={() => toggle(one.scope)}
                   className="mt-0.5"
                 />
                 <span>
                   <span className="font-semibold">{one.label}</span>{' '}
                   <span className="text-xs text-neutral-700">{one.line}</span>
+                  {scopeDenied(one.scope) !== null && policy?.organization && (
+                    <span className="ml-1">
+                      <ManagedNote organization={policy.organization} reason={scopeDenied(one.scope) ?? undefined} />
+                    </span>
+                  )}
                   {one.scope === Scope.Sessions && scopes.includes(Scope.Sessions) && (
                     <span className="block text-xs text-accent-700">
                       The agent can run commands on {machine} for this device.

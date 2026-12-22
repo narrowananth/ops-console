@@ -287,6 +287,8 @@ export const wsEventSchema = z.discriminatedUnion('event', [
   ),
   /** To every client; a Paired device's copy has no device count and no `device`. */
   event('remote_access.changed', remoteAccessSchema.omit({ device: true })),
+  /** An MCP client signed in, a Client token was made, or either was revoked (docs/specs/mcp-policy.md). */
+  event('mcp_clients.changed', z.object({})),
   /** To Loopback clients only. */
   event(
     'paired_device.changed',

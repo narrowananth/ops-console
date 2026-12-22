@@ -16,6 +16,7 @@ import {
 import { z } from 'zod';
 import { parseInput, validationFailed } from '../common/errors';
 import { SESSION, type Session } from '../common/session';
+import { ManagedPolicy } from '../policy/managed-policy';
 import { RequiresScope } from '../remote/route-scope';
 import { SettingsService } from '../settings/settings.service';
 import { DaemonLogs } from './daemon-logs';
@@ -38,6 +39,7 @@ export class DiagnosticsController {
     @Inject(OtlpExporter) private readonly exporter: OtlpExporter,
     @Inject(SettingsService) private readonly settings: SettingsService,
     @Inject(SESSION) private readonly session: Session,
+    @Inject(ManagedPolicy) private readonly policy: ManagedPolicy,
   ) {}
 
   @Get('logs')
@@ -90,6 +92,7 @@ export class DiagnosticsController {
     if (!parsed.success) {
       throw validationFailed(parsed.error.issues.map((issue) => `${issue.path.join('.')} ${issue.message}`).join('; '));
     }
+    this.policy.refuse('otlpExport');
     this.settings.update({ otlp_export: parsed.data });
     return { data: this.exporter.state() };
   }
@@ -98,6 +101,7 @@ export class DiagnosticsController {
   @HttpCode(200)
   async check(@Body() body: unknown): Promise<{ data: OtlpCheckResult }> {
     const input = parseInput(otlpCheckBodySchema, body, 'body');
+    this.policy.refuse('otlpExport');
     return { data: await this.exporter.check(input.signal, input.url) };
   }
 }

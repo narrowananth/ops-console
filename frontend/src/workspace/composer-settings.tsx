@@ -3,6 +3,7 @@ import {
   AGENT_NAME,
   type Agent,
   aboveCeiling,
+  agentDeniedBy,
   agentOf,
   arrangeModels,
   Effort,
@@ -26,7 +27,7 @@ import { LockIcon, PencilIcon, ShieldOffIcon, SparkleIcon } from '../components/
 import { item } from '../components/ui/item';
 import { MODEL_PICKER_ATTR, useCommand, useShortcutLabel } from '../keybindings/commands';
 import { modelFullName, modelShortName } from '../lib/model-names';
-import { useAccessCeiling, useAgentSettings, usePatchSettings, useUpdateSession } from '../lib/queries';
+import { useAccessCeiling, useAgentSettings, usePatchSettings, usePolicy, useUpdateSession } from '../lib/queries';
 import { toggleModel } from './model-selection';
 
 /** Several picked models on the pill: two by name, the rest counted (t3code). */
@@ -208,6 +209,7 @@ export function ComposerSettings({
   const preferences = settings?.model_preferences ?? NO_MODEL_PREFERENCES;
   const patchSettings = usePatchSettings();
   const ceiling = useAccessCeiling().data;
+  const policy = usePolicy().data;
   // Star: a favourite lists first in every picker (t3code's model favourites).
   const toggleFavorite = (id: string) => {
     const favorites = preferences.favorites.includes(id)
@@ -392,6 +394,7 @@ export function ComposerSettings({
               >
                 {agents.map((one) => {
                   const on = one === shown;
+                  const denied = agentDeniedBy(policy, one);
                   return (
                     <button
                       key={one}
@@ -399,13 +402,13 @@ export function ComposerSettings({
                       role="tab"
                       aria-selected={on}
                       aria-label={AGENT_NAME[one]}
-                      title={AGENT_NAME[one]}
+                      title={denied ?? AGENT_NAME[one]}
                       tabIndex={on ? 0 : -1}
                       onClick={() => {
                         setAgent(one);
                         setQuery('');
                       }}
-                      className={`flex w-full items-center justify-center gap-2 px-2 py-1.5 @[30rem]:justify-start text-[13px] outline-none focus-visible:bg-neutral-200 ${item(on)} ${on ? 'font-semibold' : ''}`}
+                      className={`flex w-full items-center justify-center gap-2 px-2 py-1.5 @[30rem]:justify-start text-[13px] outline-none focus-visible:bg-neutral-200 ${item(on)} ${on ? 'font-semibold' : ''} ${denied ? 'opacity-50' : ''}`}
                     >
                       <AgentMark agent={one} />
                       <span className="hidden min-w-0 flex-1 truncate @[30rem]:inline">{AGENT_NAME[one]}</span>
@@ -452,7 +455,11 @@ export function ComposerSettings({
                 }}
                 className="flex flex-col gap-0.5"
               >
-                {matching.length === 0 && <p className="m-0 px-2.5 py-2 text-xs text-neutral-700">No match</p>}
+                {matching.length === 0 && (
+                  <p className="m-0 px-2.5 py-2 text-xs text-neutral-700">
+                    {agentDeniedBy(policy, shown) ?? 'No match'}
+                  </p>
+                )}
                 {matching.map((one) => {
                   const selected = several?.selected
                     ? several.selected.includes(one.value)

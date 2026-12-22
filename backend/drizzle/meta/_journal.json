@@ -715,6 +715,13 @@
       "when": 1797923520809,
       "tag": "0101_issues",
       "breakpoints": true
+    },
+    {
+      "idx": 102,
+      "version": "6",
+      "when": 1797923620809,
+      "tag": "0102_mcp_clients",
+      "breakpoints": true
     }
   ]
 }

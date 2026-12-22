@@ -3,10 +3,12 @@ import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { DynamicModule } from '@nestjs/common';
+import { parsePolicyDocument } from '@ops-console/shared';
 import { type Daemon, startDaemon } from '../src/daemon';
 import type { KeychainHandoverTracker } from '../src/keychain/handover-state';
 import type { Keychain } from '../src/keychain/keychain';
 import type { KeychainWaitTracker } from '../src/keychain/keychain-wait';
+import { ManagedPolicy, UNMANAGED } from '../src/policy/managed-policy';
 import type { Tailscale } from '../src/remote/tailscale';
 import { FakeKeychain } from './fakes/keychain';
 import { FakeTailscale } from './fakes/tailscale';
@@ -91,6 +93,8 @@ export async function startTestDaemon(
     lan?: boolean | null;
     /** The version the daemon reports; `1.2.3-test` by default. */
     version?: string;
+    /** A Managed policy document, as an administrator would deploy it; none by default, whatever this machine has. */
+    policy?: object;
   } = {},
 ): Promise<TestDaemon> {
   const log = options.log ?? [];
@@ -108,10 +112,19 @@ export async function startTestDaemon(
     otlpEnv: options.otlpEnv ?? {},
     lan: options.lan ?? null,
     traceEnv: options.traceEnv ?? {},
+    policy: options.policy === undefined ? UNMANAGED : testPolicy(options.policy),
     ...(options.keychainWait ? { keychainWait: options.keychainWait } : {}),
     ...(options.keychainHandover ? { keychainHandover: options.keychainHandover } : {}),
   });
   return Object.assign(daemon, { log });
+}
+
+/** A policy document as the daemon would load it from `/test/policy.json`. */
+export function testPolicy(document: object): ManagedPolicy {
+  return new ManagedPolicy({
+    source: '/test/policy.json',
+    document: parsePolicyDocument(document, '/test/policy.json'),
+  });
 }
 
 export async function removeDir(dir: string): Promise<void> {

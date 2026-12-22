@@ -19,6 +19,7 @@ import { httpGuard, tuneListener } from './common/http-guard';
 import { DaemonLogger, type WriteLog } from './common/logger';
 import { watchLoopLag } from './common/loop-lag';
 import { StartupRecovery } from './common/recovery';
+import { RootRoutes } from './common/root-routes';
 import { Session } from './common/session';
 import { timeShutdownHooks } from './common/shutdown-timing';
 import { StartupQueue, type StartupTiming } from './common/startup-queue';
@@ -36,6 +37,7 @@ import { type Keychain, LoginKeychain } from './keychain/keychain';
 import { KeychainWaitTracker } from './keychain/keychain-wait';
 import { MachineHost } from './machine/local-tools';
 import { findTailscale } from './machine/tailscale-bin';
+import { ManagedPolicy } from './policy/managed-policy';
 import { RemoteAccess } from './remote/remote-access.service';
 import { type Tailscale, TailscaleCli } from './remote/tailscale';
 import { Scheduler } from './scheduler/scheduler';
@@ -69,6 +71,8 @@ export type DaemonOptions = {
   traceEnv?: NodeJS.ProcessEnv;
   /** `OPS_CONSOLE_LAN` from `service.env`; null or left out when unset. */
   lan?: boolean | null;
+  /** The Managed policy; the machine's, read now, by default. One that cannot be enforced stops the start. */
+  policy?: ManagedPolicy;
   /** Names `service.env` set that it may not, logged once the logger runs. */
   ignoredServiceEnv?: string[];
 };
@@ -113,6 +117,10 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   };
 
   try {
+    const policy = options.policy ?? ManagedPolicy.load();
+    if (policy.loaded !== null) {
+      log.log(`managed policy from ${policy.loaded.source} applies (${policy.loaded.document.organization})`);
+    }
     await mkdir(options.dataDir, { recursive: true });
     cleanups.push(await lockDataDir(options.dataDir));
 
@@ -160,6 +168,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
             log.warn(message),
           ),
         },
+        policy,
         modules: options.modules ?? [],
       }),
       new ExpressAdapter(expressApp),
@@ -176,6 +185,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     app.use(requestSpans(spans));
     // Matters over Remote access, where a Session's transcript crosses a LAN or the tailnet.
     app.use(compression());
+    // `/mcp` and the OAuth routes, before the built UI's fallback to `index.html`.
+    app.use(app.get(RootRoutes).handler());
     if (options.uiDir) serveUi(app, options.uiDir);
     await app.init();
 

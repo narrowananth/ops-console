@@ -36,7 +36,11 @@ function useRuntimeSetting(): {
 export function UsageLimitsSection() {
   const { setting, save, error } = useRuntimeSetting();
   return (
-    <Section title="Usage limits" sub="What happens to a Session whose run every account's usage limit stopped.">
+    <Section
+      setting="agent_runtime"
+      title="Usage limits"
+      sub="What happens to a Session whose run every account's usage limit stopped."
+    >
       <div className="divide-y divide-line">
         {error && (
           <p role="alert" className="m-0 px-5 pt-3 text-xs text-accent-700">
@@ -68,6 +72,7 @@ export function CompactionSection() {
     parsed === null || (Number.isInteger(parsed) && parsed >= AUTO_COMPACT_MIN && parsed <= AUTO_COMPACT_MAX);
   return (
     <Section
+      setting="agent_runtime"
       title="Compaction"
       sub="When Claude Code shortens a long conversation. /compact in the composer always does it at once."
     >

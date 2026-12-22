@@ -330,6 +330,8 @@ export const repoProjectFileSchema = z.object({
   sparse_patterns_path: z.string().nullable(),
   ignore_repositories: z.array(z.string()),
   layout: z.array(layoutCommandSchema),
+  /** Why the Managed policy keeps the layout commands from running, approved or not; null when it allows them. */
+  layout_denied: z.string().nullable().default(null),
   /** Ignored files copied into each new Session worktree. */
   worktree_copy: z.array(z.string()).default([]),
 });
@@ -346,6 +348,7 @@ export const MISSING_PROJECT_FILE: RepoProjectFile = {
   sparse_patterns_path: null,
   ignore_repositories: [],
   layout: [],
+  layout_denied: null,
   worktree_copy: [],
 };
 

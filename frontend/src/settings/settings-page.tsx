@@ -19,6 +19,8 @@ import { GeneralPane } from './general-pane';
 import { GitHostsPane } from './git-hosts-pane';
 import { IssueTrackersPane } from './issue-trackers-pane';
 import { KeybindingsPane } from './keybindings-pane';
+import { ManagedBanner } from './managed-setting';
+import { McpClientsPane } from './mcp-clients-pane';
 import { REPO_SCOPED_TABS, type SettingEntry, settingEntry } from './registry';
 import { RemoteAccessPane } from './remote-access-pane';
 import { RepoAutoSettleSection, RepoBackgroundSection, RepoSessionDefaultsSection } from './repo-scope-sections';
@@ -224,6 +226,7 @@ function SettingsTabs() {
           {shownRepo === null && <RestoreDefaults tab={tab} />}
         </div>
         <section aria-label={current?.label} className="min-w-0 motion-safe:animate-rise-in" key={tab}>
+          <ManagedBanner />
           {shownRepo && <RepoScopeNote repo={shownRepo} />}
           {readOnly && (
             <p className="m-0 mb-4 text-xs text-neutral-700">
@@ -260,6 +263,7 @@ function SettingsTabs() {
             {tab === 'archive' && <ArchivePane />}
           </div>
           {tab === 'remote' && <RemoteAccessPane />}
+          {tab === 'mcp' && <McpClientsPane />}
           {tab === 'diagnostics' && <DiagnosticsPane />}
           {tab === 'about' && <AboutPane />}
         </section>

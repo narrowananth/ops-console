@@ -1,7 +1,13 @@
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-import { lanFromEnv, PlannedRestartReason, parseServiceEnv, SERVICE_ENV_FILE } from '@ops-console/shared';
+import {
+  lanFromEnv,
+  ManagedPolicyError,
+  PlannedRestartReason,
+  parseServiceEnv,
+  SERVICE_ENV_FILE,
+} from '@ops-console/shared';
 import { z } from 'zod';
 import { SdkUsageSource } from './accounts/usage-source';
 import { AgentModule } from './agent/agent.module';
@@ -34,6 +40,7 @@ import { MaintenanceModule } from './maintenance/maintenance.module';
 import { defaultLauncher } from './mcp/launcher';
 import { McpServersModule } from './mcp/mcp-servers.module';
 import { SdkProbe } from './mcp/probe';
+import { McpClientsModule } from './mcp-clients/mcp-clients.module';
 import { MonitorModule } from './monitor/monitor.module';
 import { PrivacyModule } from './privacy/privacy.module';
 import { ProcessesModule } from './processes/processes.module';
@@ -215,6 +222,7 @@ const daemon = await startDaemon({
     }),
     HealthWatchModule.forRoot(),
     MaintenanceModule.forRoot(),
+    McpClientsModule.forRoot(),
     McpServersModule.forRoot({
       probe: new SdkProbe(),
       launcher: defaultLauncher(),
@@ -222,7 +230,8 @@ const daemon = await startDaemon({
       claudeCredentials: systemClaudeCredentials(),
     }),
   ],
-}).catch(() => process.exit(1));
+  // A policy the daemon cannot enforce exits with EX_CONFIG, so a service manager's log shows a configuration fault.
+}).catch((error: unknown) => process.exit(error instanceof ManagedPolicyError ? 78 : 1));
 
 /** A stop that takes longer than this ends the process: an update must not leave the console down for minutes. */
 const STOP_DEADLINE_MS = 20_000;

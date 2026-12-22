@@ -78,6 +78,7 @@ function ChoiceSection({ state }: { state: TextGeneration }) {
   const own = repo === null ? null : (state.repos.find((one) => one.repo_id === repo.id) ?? null);
   return (
     <Section
+      setting="text_generation"
       title="Text generation"
       sub="What writes Session titles, branch names, commit messages and pull request text. A generator is a model API: faster and cheaper than an agent run."
     >
