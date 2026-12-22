@@ -207,6 +207,11 @@ export class BrowserTab {
       called_hosts: [],
       agent_active: false,
       file_chooser: null,
+      zoom: 1,
+      appearance: 'system',
+      dialog: null,
+      control: null,
+      recording: null,
     };
     this.picker = new ElementPicker({
       cdp,
@@ -669,7 +674,7 @@ export class BrowserTab {
         await this.cdp.send('Input.insertText', { text: message.text });
       } else if (message.type === 'paste') {
         await this.paste(message);
-      } else {
+      } else if (message.type === 'key') {
         await this.key(viewer, message);
       }
       // A press that is not yet released must not see the page change under it.

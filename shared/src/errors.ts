@@ -27,6 +27,10 @@ export enum ErrorCode {
   ChromeMissing = 'chrome_missing',
   ChromeUpdateWaiting = 'chrome_update_waiting',
   NothingLoaded = 'nothing_loaded',
+  /** The operator took the tab from the agent; the agent's tools leave it alone until handed back. */
+  TabControlled = 'tab_controlled',
+  /** The page shows a dialog that waits for an answer. */
+  DialogOpen = 'dialog_open',
   FolderNotFound = 'folder_not_found',
   ToolMissing = 'tool_missing',
   LogGroupNotFound = 'log_group_not_found',
