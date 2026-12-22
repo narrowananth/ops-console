@@ -75,17 +75,34 @@ browser on the machine, and the agent couldn't restyle the console when asked.
     prompt uses the interface font and the terminal uses the code font. Font smoothing switches grayscale smoothing
     on macOS. A family that is not installed falls back to the default stack. Reset fonts puts back the defaults.
 
+### Session view
+
+21. Session view sets HTML preview width: Match chat keeps a page the agent published in the message column, Wide lets
+    it grow to 80rem and Full to the conversation's width, centred on the messages either way.
+22. Effort display shows the Session's effort on the composer's model button as its word (Opus High) or as bars, one
+    per step the model takes, filled up to the Session's.
+23. The strip under a Repo Session's composer, with its branch and whether it works in a Session worktree or the Repo
+    folder, shows until the first message. Keep the branch strip keeps it after.
+24. Shared right-panel width, on by default, gives the right panel (Session, Diff, Browser, side chat) one width in
+    every Session. Off, each Session keeps the width it was dragged to, starting from the shared one.
+
+### Environment marker
+
+25. Look's Environment marker marks a console that is not a stable release in the sidebar: a dev build (the daemon runs
+    from source, or the page is a dev build) or a nightly (by its version). Band draws stripes behind the name, Pill a
+    pill beside it, None nothing. A stable release draws no marker, and the row says so.
+
 ### Session rows
 
-21. Session rows arranges a Session row's pieces (Repo icon, Repo name, Status, Last active, State dot, Title, Branch,
+26. Session rows arranges a Session row's pieces (Repo icon, Repo name, Status, Last active, State dot, Title, Branch,
     Pull request, Model, Spacer) on three lines or hides them. The Sessions list draws rows that way. The default
     layout draws the row as it looked before.
 
 ### What must not regress
 
-22. Everything in items 1–13 and 19–21 is kept per browser, as the light/dark choice is. A stored value that a later
+27. Everything in items 1–13 and 19–26 is kept per browser, as the light/dark choice is. A stored value that a later
     build can't read falls back to its default and never stops the page from drawing.
-23. Display size keeps working as before.
+28. Display size keeps working as before.
 
 ## Settled
 
@@ -160,9 +177,10 @@ the CLI or a change on disk. Clients read `GET /themes` again.
 
 ## UI
 
-Settings › Appearance, top to bottom: Theme, Themes, Community themes, Look, Fonts, Session rows, Display. The Theme
-editor is a floating window over any page. The Sessions list draws rows from the Session row layout. Every control is
-from `components/ui`, including the colour picker (HSV, hex, RGB).
+Settings › Appearance, top to bottom: Theme, Themes, Community themes, Look, Session view, Fonts, Session rows,
+Display. The Theme editor is a floating window over any page. The Sessions list draws rows from the Session row
+layout. The sidebar's name carries the Environment marker; the composer carries the effort bars and the branch strip.
+Every control is from `components/ui`, including the colour picker (HSV, hex, RGB).
 
 ## Rejected
 
