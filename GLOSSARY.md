@@ -250,7 +250,8 @@ pasted Session link, or a Session dragged from the Sessions list onto the compos
 **Cite**:
 A passage the operator selected in an agent reply and set in the composer with Cite, as a chip above the box with an
 optional comment. It goes with the next message, before the operator's words, as `> ` lines with the comment under
-them. The chip goes back to the reply; the stash keeps it with the draft.
+them. The chip goes back to the reply; the stash keeps it with the draft. Add to chat on a terminal's selection makes one
+too, naming the terminal and its line numbers, and its lines go in a block under that name.
 
 **Multiple-model send**:
 A new Repo Session's first message sent to several models picked with Shift in the model picker. The Session runs the
@@ -724,15 +725,35 @@ Each runs only once the operator approved its exact text on this machine.
 
 **Terminals dock**:
 The panel under a Session's conversation and Browser panel for its Session processes, laid out as an editor's terminal
-panel. One bar of icons holds the selected process's name and state, New terminal (with a menu of scripts and folders), Split,
-Restart, Delete (a running process is stopped first), Maximize and Hide; below it sit the output and, from the second process on, a process list at the
-right. Hiding the dock ends nothing.
+panel. One bar of icons holds the selected process's name and state, New terminal (with a menu of scripts and folders), Split
+right and Split down, Restart, Delete (a running process is stopped first), the move into the Right panel, Maximize and
+Hide; below it sit the output and, from the second process on, a process list at the right. A right click on a terminal
+offers Add to chat, Copy, Paste, Select all, Find, Clear and Jump to latest, and Cmd-click opens an address in the
+Browser panel or a file position in the editor. Its splits and the process in focus are kept per Session. Hiding the dock
+ends nothing.
 
 **Fork from this response**:
 The icon under a finished agent response that opens a new Session holding the conversation up to the end of that response. The new Session has the same kind, Repo, branch, model, effort and Access mode and a working folder of its own, so code the source left uncommitted is not carried over. The source goes on as it was. Only `repo` and `anonymous` Sessions fork.
 
 **Split**:
-A button of the Terminals dock that opens a new shell beside the selected process, so two show side by side.
+A button of the Terminals dock that opens a new shell beside the selected process (Split right) or under it (Split down),
+so the two show together.
+
+**Right panel**:
+The strip of tabs beside a Session's conversation: the Session panel, the Diff panel, the Browser panel, the Files tab,
+the Terminals, one tab per Side chat and one per File tab. The tabs, the one on show and the newest 20 closed ones, which
+Reopen closed view brings back, are a Remembered view kept per Session. Under a 980px window it slides over the
+conversation.
+_Avoid_: sidebar, drawer
+
+**Files tab**:
+The Right panel tab that lists the Session folder's files, narrowed by typing a name. A click opens one in a File tab.
+
+**File tab**:
+One file of the Session's folder or an Opened Repo in the Right panel, its lines numbered and highlighted. The operator
+edits and saves it there; a save that finds the file changed on disk since asks to Overwrite or Reload. Preview opens it
+in the Viewer. A `path:line` link in a reply opens one at that line.
+_Avoid_: editor, file viewer
 
 **Element pick**:
 The operator's click on an element of a tab's page in pick mode (the toolbar's pointer-arrow button). The element, with a
