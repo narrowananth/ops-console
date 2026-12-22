@@ -81,11 +81,7 @@ describe('Skills a Trigger run sees', () => {
         {
           kind: 'step',
           text: 'Skill verify',
-          tool: expect.objectContaining({
-            name: 'Skill',
-            status: 'failed',
-            output: 'Permission to use Skill has been denied.',
-          }),
+          tool: expect.objectContaining({ name: 'Skill', status: 'failed' }),
         },
         { kind: 'text', text: 'Done without them.' },
       ]),

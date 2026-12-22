@@ -244,7 +244,7 @@ describe('child processes', () => {
 
     const signal = (target: number, body: object) =>
       request(daemon.url).post(`/api/diagnostics/processes/${target}/signals`).set(auth(daemon)).send(body);
-    const own = await signal(process.pid, { signal: 'SIGINT', start_time_ms: 0 });
+    const own = await signal(process.pid, { signal: list.signals[0], start_time_ms: 0 });
     expect([own.status, own.body.error.code]).toEqual([403, 'not_console_process']);
     const stale = await signal(pid, { signal: 'SIGKILL', start_time_ms: found.start_time_ms - 60_000 });
     expect([stale.status, stale.body.error.code]).toEqual([404, 'not_found']);

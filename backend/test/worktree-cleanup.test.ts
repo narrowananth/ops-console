@@ -293,7 +293,7 @@ describe('Worktree cleanup', () => {
     const gone = await ctx.session('work');
     expect((await ctx.http.delete(`/sessions/${kept.id}?worktree=keep`)).status).toBe(204);
     expect((await ctx.http.delete(`/sessions/${gone.id}`)).status).toBe(204);
-    await expect.poll(() => existsSync(gone.tree)).toBe(false);
+    await expect.poll(() => existsSync(gone.tree), { timeout: 15_000 }).toBe(false);
     expect(existsSync(kept.tree)).toBe(true);
     expect((await ctx.http.delete('/sessions/x?worktree=maybe')).status).toBe(400);
   });

@@ -200,7 +200,7 @@ test('a table copies as Markdown, CSV and for chat apps; a details block opens',
       '| Name | Port |\n| :--- | ---: |\n| web, api | 3000 |\n| db | 5432 |\n\n<details><summary>Logs</summary>\n\nHidden line\n\n</details>',
     ),
   ]);
-  const copy = page.getByRole('button', { name: 'Copy table' });
+  const copy = page.getByRole('button', { name: /^(Copy table|Copied)$/ });
   const read = () => page.evaluate(() => navigator.clipboard.readText());
   await copy.click();
   await page.getByRole('menuitem', { name: 'Copy as Markdown' }).click();
@@ -243,9 +243,9 @@ test('a long conversation draws only what is near the screen; find and the map s
 
   const marks = page.getByRole('navigation', { name: 'Conversation map' }).getByRole('button');
   await expect(marks).toHaveCount(300);
-  // 300 marks share the rail at about 2px each, too close for a pointer to pick one: the keyboard reaches each.
-  await marks.nth(150).focus();
-  await page.keyboard.press('Enter');
+  // 300 marks share the rail, so each is a pixel or two tall and its neighbour's bar covers its middle: the click goes
+  // to the mark itself.
+  await marks.nth(150).dispatchEvent('click');
   await expect(page.getByText('message number 150', { exact: true })).toBeInViewport();
   await expect(marks.nth(150)).toHaveAttribute('aria-current', 'location');
 });

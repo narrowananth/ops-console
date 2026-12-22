@@ -322,7 +322,9 @@ test('Settings › Accounts reads CLIProxy, Agent accounts with a group per agen
   await expect(page.getByRole('button', { name: /^\+ Add/ })).toHaveCount(0);
   await expect(claude.getByRole('button', { name: 'Refresh all' })).toBeVisible();
   await expect(pane.getByRole('region', { name: 'CLIProxy' })).toContainText('Use CLIProxy');
-  await expect(pane.getByRole('region', { name: 'Account switching' })).toContainText("each agent's own accounts");
+  await expect(pane.getByRole('region', { name: 'Account switching' })).toContainText(
+    "apply to every agent's accounts",
+  );
   await expect(page.getByText('Claude account hub')).toHaveCount(0);
   await expect(pane.getByRole('region', { name: 'Display' })).toHaveCount(0);
   await expect(pane.getByRole('region', { name: 'Notifications' })).toHaveCount(0);
@@ -720,11 +722,11 @@ test("every agent's rows have Claude Code's actions; a harness agent's says it n
   await expect(row.getByRole('button', { name: 'Sign in again' })).toBeVisible();
 
   // The sidebar card names the active account, of Codex; the popover has the one ACTIVE pill.
-  const card = page.getByRole('button', { name: 'Agent accounts', exact: true });
-  await expect(card).toHaveAttribute('title', /^dev is active on Codex\./);
+  const card = page.getByRole('link', { name: 'Usage', exact: true });
+  await expect(card).toHaveAttribute('title', /^Open Usage\. dev is active on Codex\./);
   await expect(card.getByTitle('Codex', { exact: true }).first()).toBeVisible();
   // The sidebar lists every agent with a signed-in account, each with its own group.
-  await card.click();
+  await page.getByRole('button', { name: 'Agent accounts', exact: true }).click();
   const popover = page.getByRole('dialog', { name: 'Agent accounts' });
   await expect(popover.getByText('ACTIVE', { exact: true })).toHaveCount(1);
   await expect(popover.getByRole('heading', { level: 3 })).toHaveText(['Claude Code', 'Codex', 'Google Gemini']);
@@ -831,10 +833,10 @@ test('the sidebar card opens Agent accounts, with each agent that has an account
   await routeAccounts(page, TWO);
   await page.goto(`${daemon.url}/#token=${daemon.token}`);
 
-  const pill = page.getByRole('button', { name: 'Agent accounts', exact: true });
-  await expect(pill).toContainText('ops');
-  await expect(pill).toHaveAttribute('title', /^ops is active on Claude Code\./);
-  await pill.click();
+  const card = page.getByRole('link', { name: 'Usage', exact: true });
+  await expect(card).toContainText('ops');
+  await expect(card).toHaveAttribute('title', /^Open Usage\. ops is active on Claude Code\./);
+  await page.getByRole('button', { name: 'Agent accounts', exact: true }).click();
   const popover = page.getByRole('dialog', { name: 'Agent accounts' });
   await expect(popover.getByText('Agent accounts', { exact: true })).toBeVisible();
   await expect(popover.getByRole('button', { name: 'Refresh all' })).toBeVisible();

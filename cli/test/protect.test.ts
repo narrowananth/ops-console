@@ -48,7 +48,7 @@ async function host(options: { remote?: string[]; sudoWorks?: boolean; answers?:
   return { fake, place, root, lines, scripts };
 }
 
-describe('ops-console service protect', () => {
+describe.skipIf(process.platform === 'win32')('ops-console service protect', () => {
   it('writes the root drop-ins through one sudo script and the user ones as the operator', async () => {
     const { fake, place, lines, scripts } = await host();
     expect(await protect(fake, false)).toBe(0);

@@ -537,8 +537,8 @@ test('a Mermaid block in a Markdown file has Expand, which opens the diagram ove
   await open(page);
   await chip(page, 'diagram.md').click();
   const file = page.getByRole('dialog', { name: 'diagram.md' });
-  const block = file.locator('pre', { hasText: 'flowchart LR' }).locator('xpath=..');
-  await block.hover();
+  // The block draws its diagram in place; its header keeps Expand.
+  const block = file.locator('[data-code-block="mermaid"]');
   await block.getByRole('button', { name: 'Expand' }).click();
   const diagram = page.getByRole('dialog', { name: 'block.mmd' });
   await expect(diagram.getByRole('img', { name: 'block.mmd' })).toBeVisible();
@@ -640,8 +640,8 @@ test('the drawing code loads only when a Mermaid or Graphviz file opens, each wi
   expect(loaded.slice(initial)).toEqual([]);
   await chip(page, 'flow.mmd').click();
   await expect(page.getByRole('dialog', { name: 'flow.mmd' }).getByRole('img', { name: 'flow.mmd' })).toBeVisible();
+  // No new code for it: the Mermaid block in the Session's transcript drew itself, so Mermaid came with the page.
   const afterMermaid = loaded.length;
-  expect(afterMermaid).toBeGreaterThan(initial);
   await page.keyboard.press('Escape');
   // Graphviz's code was not in Mermaid's: it comes in when its file opens.
   await chip(page, 'graph.dot').click();
@@ -729,7 +729,7 @@ test('a code block of a drawn language has Expand beside Copy and opens the View
   const json = page.locator('pre', { hasText: '{"a": [1, 2]}' });
   await json.hover();
   await expect(json.locator('xpath=..').getByRole('button', { name: 'Expand' })).toBeVisible();
-  await expect(json.locator('xpath=..').getByRole('button', { name: 'Copy' })).toBeVisible();
+  await expect(json.locator('xpath=..').getByRole('button', { name: 'Copy code' })).toBeVisible();
   // A language the Viewer does not draw gets no Expand.
   const ts = page.locator('pre', { hasText: 'const a = 1;' });
   await expect(ts.locator('xpath=..').getByRole('button', { name: 'Expand' })).toHaveCount(0);
@@ -742,8 +742,8 @@ test('a code block of a drawn language has Expand beside Copy and opens the View
   await expect(viewer.getByRole('link', { name: 'Download' })).toHaveAttribute('download', 'block.json');
   await page.keyboard.press('Escape');
 
-  const diagram = page.locator('pre', { hasText: 'flowchart LR' });
-  await diagram.locator('xpath=..').getByRole('button', { name: 'Expand' }).click();
+  const diagram = page.locator('[data-code-block="mermaid"]');
+  await diagram.getByRole('button', { name: 'Expand' }).click();
   await expect(page.getByRole('dialog', { name: 'block.mmd' }).getByRole('img')).toBeVisible();
   await page.keyboard.press('Escape');
 

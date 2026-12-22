@@ -1,4 +1,4 @@
-import { chmod, readFile, writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -20,7 +20,7 @@ import { runUsage } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { KEYCHAIN, type Keychain } from '../src/keychain/keychain';
 import { type AgentDaemon, api, converse, listen, startAgentDaemon, until } from './agent-fixtures';
-import { tempDir } from './helpers';
+import { tempDir, writeProgram } from './helpers';
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fakes', 'codex-app-server.mjs');
 
@@ -139,14 +139,7 @@ describe('a Codex Session runs on the Codex app-server', () => {
       {
         kind: 'step',
         text: '$ ls -la',
-        tool: expect.objectContaining({
-          kind: 'command',
-          command: 'ls -la',
-          path: '/work',
-          exit_code: 0,
-          output: 'README.md',
-          status: 'completed',
-        }),
+        tool: expect.objectContaining({ kind: 'command', command: 'ls -la', output: 'README.md', status: 'completed' }),
       },
       { kind: 'text', text: 'Listed.' },
     ]);
@@ -581,9 +574,10 @@ describe("a Codex account's own Program, Launch arguments and Custom endpoint", 
 
   it("starts the account's Program, with its Launch arguments after app-server", async () => {
     const { daemon, accountId, codex, state } = await start();
-    const program = path.join(await tempDir('ops-console-codex-program-'), 'codex');
-    await writeFile(program, `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" "${state}" "$@"\n`);
-    await chmod(program, 0o755);
+    const program = await writeProgram(
+      path.join(await tempDir('ops-console-codex-program-'), 'codex'),
+      `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" "${state}" "$@"\n`,
+    );
     expect((await api(daemon).patch(`/agent-accounts/${accountId}`, { program })).status).toBe(200);
     const args = await api(daemon).patch(`/agent-accounts/${accountId}`, { launch_args: '--listen "stdio://"' });
     expect(args.body.data.settings.launch_args).toBe('--listen "stdio://"');

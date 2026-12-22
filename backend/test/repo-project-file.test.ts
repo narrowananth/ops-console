@@ -80,6 +80,12 @@ async function start(files: Record<string, string> = {}) {
 
 const file = (value: unknown) => JSON.stringify(value, null, 2);
 
+/** Scripts run in PowerShell on Windows, which reads a variable as `$env:NAME`, and in `sh` elsewhere. */
+const WINDOWS = process.platform === 'win32';
+const ENV_ACTION = WINDOWS
+  ? 'echo "$($env:OPS_CONSOLE_SESSION_ID):$env:NO_COLOR"; (Get-Location).Path'
+  : 'echo "$OPS_CONSOLE_SESSION_ID:$NO_COLOR"; pwd -P';
+
 describe('the Project file as text', () => {
   it('reads comments, trailing commas and a byte-order mark, and keeps // inside strings', () => {
     const text = `﻿{
@@ -201,7 +207,7 @@ describe('Actions', () => {
     const { http, repo, session, processes } = await start({
       'ops-console.json': file({
         scripts: [
-          { name: 'Env', command: 'echo "$OPS_CONSOLE_SESSION_ID:$NO_COLOR"; pwd -P', icon: 'debug' },
+          { name: 'Env', command: ENV_ACTION, icon: 'debug' },
           { name: 'Lint', command: 'echo from-file' },
         ],
       }),
@@ -222,7 +228,7 @@ describe('Actions', () => {
     const listed = await http.get(`/sessions/${id}/actions`);
     expect(listed.body.data.map((action: ProjectAction) => [action.id, action.source, action.command])).toEqual([
       ['lint', 'repo', 'echo mine'],
-      ['env', 'ops-console.json', 'echo "$OPS_CONSOLE_SESSION_ID:$NO_COLOR"; pwd -P'],
+      ['env', 'ops-console.json', ENV_ACTION],
     ]);
     const scripts = (await http.get(`/sessions/${id}/scripts`)).body.data.scripts;
     expect(
@@ -263,7 +269,13 @@ describe('the Setup script', () => {
     const { daemon, session, processes } = await start({
       'ops-console.json': file({
         scripts: [
-          { name: 'Install', command: 'echo "$OPS_CONSOLE_WORKTREE_PATH" > installed.txt', runOnWorktreeCreate: true },
+          {
+            name: 'Install',
+            command: WINDOWS
+              ? 'echo $env:OPS_CONSOLE_WORKTREE_PATH | Out-File -Encoding ascii installed.txt'
+              : 'echo "$OPS_CONSOLE_WORKTREE_PATH" > installed.txt',
+            runOnWorktreeCreate: true,
+          },
           { name: 'Other', command: 'true', runOnWorktreeCreate: true },
         ],
       }),
@@ -287,7 +299,9 @@ describe('the Setup script', () => {
         scripts: [
           {
             name: 'Wait',
-            command: `while [ ! -f "${'$'}OPS_CONSOLE_PROJECT_ROOT/go" ]; do sleep 0.05; done`,
+            command: WINDOWS
+              ? 'while (-not (Test-Path "$env:OPS_CONSOLE_PROJECT_ROOT/go")) { Start-Sleep -Milliseconds 50 }'
+              : 'while [ ! -f "$OPS_CONSOLE_PROJECT_ROOT/go" ]; do sleep 0.05; done',
             runOnWorktreeCreate: true,
             async: false,
           },
@@ -344,7 +358,11 @@ describe('a settle', () => {
       'ops-console.json': file({
         scripts: [
           { name: 'Dev', command: 'sleep 30', stopOnSettle: true, previewUrl: 'http://localhost:3000' },
-          { name: 'Clean', command: 'rm -f built.txt', runOnSettle: true },
+          {
+            name: 'Clean',
+            command: WINDOWS ? 'if (Test-Path built.txt) { Remove-Item built.txt }' : 'rm -f built.txt',
+            runOnSettle: true,
+          },
         ],
       }),
     });
@@ -420,9 +438,12 @@ describe('making the worktree', () => {
 });
 
 describe('a Worktree layout', () => {
-  const create =
-    'git worktree add --detach "$OPS_CONSOLE_WORKTREE_PROJECT_PATH" "${OPS_CONSOLE_WORKTREE_BASE:-HEAD}" && echo laid > "$OPS_CONSOLE_WORKTREE_ROOT/layout.txt"';
-  const remove = 'echo "$OPS_CONSOLE_WORKTREE_BRANCH" > "$OPS_CONSOLE_PROJECT_ROOT/removed.txt"';
+  const create = WINDOWS
+    ? 'git worktree add --detach "$env:OPS_CONSOLE_WORKTREE_PROJECT_PATH" $(if ($env:OPS_CONSOLE_WORKTREE_BASE) { $env:OPS_CONSOLE_WORKTREE_BASE } else { "HEAD" }); if ($LASTEXITCODE) { exit $LASTEXITCODE }; [IO.File]::WriteAllText("$env:OPS_CONSOLE_WORKTREE_ROOT/layout.txt", "laid`n")'
+    : 'git worktree add --detach "$OPS_CONSOLE_WORKTREE_PROJECT_PATH" "${OPS_CONSOLE_WORKTREE_BASE:-HEAD}" && echo laid > "$OPS_CONSOLE_WORKTREE_ROOT/layout.txt"';
+  const remove = WINDOWS
+    ? 'Set-Content -Path "$env:OPS_CONSOLE_PROJECT_ROOT/removed.txt" -Value $env:OPS_CONSOLE_WORKTREE_BRANCH'
+    : 'echo "$OPS_CONSOLE_WORKTREE_BRANCH" > "$OPS_CONSOLE_PROJECT_ROOT/removed.txt"';
 
   it('waits for the operator to approve its exact text, then makes the worktree with it', async () => {
     const { daemon, http, dir, repo, session } = await start({
@@ -464,7 +485,9 @@ describe('a Worktree layout', () => {
   });
 
   it('rolls back a layout that makes something other than a worktree of the Repo', async () => {
-    const clone = 'git clone -q "$OPS_CONSOLE_PROJECT_ROOT" "$OPS_CONSOLE_WORKTREE_PROJECT_PATH/inner" && echo x';
+    const clone = WINDOWS
+      ? 'git clone -q "$env:OPS_CONSOLE_PROJECT_ROOT" "$env:OPS_CONSOLE_WORKTREE_PROJECT_PATH/inner"; if ($LASTEXITCODE) { exit $LASTEXITCODE }; echo x'
+      : 'git clone -q "$OPS_CONSOLE_PROJECT_ROOT" "$OPS_CONSOLE_WORKTREE_PROJECT_PATH/inner" && echo x';
     const { daemon, http, repo, session } = await start({
       'ops-console.json': file({ worktreeLayout: { create: clone } }),
     });

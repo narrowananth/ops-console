@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { chmod, readFile, rm, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AccessMode, Agent, Model } from '@ops-console/shared';
@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { AccountsService } from '../src/accounts/accounts.service';
 import { type AgentDaemon, api, converse, signIn, startAgentDaemon, until } from './agent-fixtures';
 import { FakeKeychain } from './fakes/keychain';
-import { tempDir } from './helpers';
+import { tempDir, writeProgram } from './helpers';
 
 const FAKE_CURSOR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fakes', 'cursor-agent.mjs');
 
@@ -58,10 +58,10 @@ async function secondClaude(daemon: AgentDaemon): Promise<{ id: string; configDi
 /** A program that runs the fake `cursor-agent`, and says it did through `VIA_PROGRAM`. */
 async function cursorProgram(): Promise<string> {
   const folder = await tempDir('ops-console-program-');
-  const program = path.join(folder, 'cursor-agent-beta');
-  await writeFile(program, `#!/bin/sh\nVIA_PROGRAM=1 exec "${process.execPath}" "${FAKE_CURSOR}" "$@"\n`);
-  await chmod(program, 0o755);
-  return program;
+  return writeProgram(
+    path.join(folder, 'cursor-agent-beta'),
+    `#!/bin/sh\nVIA_PROGRAM=1 exec "${process.execPath}" "${FAKE_CURSOR}" "$@"\n`,
+  );
 }
 
 async function startCursor() {
@@ -124,8 +124,8 @@ describe('Account settings over HTTP', () => {
   it('takes a Program for any agent, and only an absolute path to a file that runs', async () => {
     const daemon = await startCursor();
     const claude = await claudeId(daemon);
-    const own = await api(daemon).patch(`/agent-accounts/${claude}`, { program: '/bin/sh' });
-    expect(own.body.data.settings.program).toBe('/bin/sh');
+    const own = await api(daemon).patch(`/agent-accounts/${claude}`, { program: process.execPath });
+    expect(own.body.data.settings.program).toBe(process.execPath);
 
     const cursor: string = (await api(daemon).post('/agent-accounts', { agent: Agent.Cursor })).body.data.account.id;
     for (const program of ['cursor-agent', '/nonexistent/cursor-agent', '/tmp']) {
@@ -237,13 +237,13 @@ describe('a Display name, an Accent colour and Launch arguments', () => {
     running.push(daemon);
     const id = await claudeId(daemon);
     await api(daemon).patch(`/agent-accounts/${id}`, {
-      program: '/bin/sh',
+      program: process.execPath,
       launch_args: "--chrome --max-turns 30 --name 'two words'",
     });
     daemon.sdk.script({ text: 'Done.' });
     await converse(daemon, daemon.createSession({ access_mode: AccessMode.Full }), 'hi');
     const options = daemon.sdk.calls.at(-1)?.options;
-    expect(options?.pathToClaudeCodeExecutable).toBe('/bin/sh');
+    expect(options?.pathToClaudeCodeExecutable).toBe(process.execPath);
     expect(options?.extraArgs).toEqual({ chrome: null, 'max-turns': '30', name: 'two words' });
   });
 });
@@ -331,7 +331,8 @@ describe('the Environment reaches the processes the console starts for the accou
     const session = daemon.createSession({ model: Model.CursorAuto, access_mode: AccessMode.Full });
     const ended = await converse(daemon, session, 'hi');
     expect(ended.state).toBe('failed');
-    expect(JSON.stringify(ended)).toContain(program);
+    // JSON escapes a Windows path's backslashes, so the path is looked for as JSON writes it.
+    expect(JSON.stringify(ended)).toContain(JSON.stringify(program).slice(1, -1));
 
     const signIn = await api(daemon).post(`/agent-accounts/${id}/logins`, { via: 'link' });
     expect([signIn.status, signIn.body.error.code]).toEqual([409, 'tool_missing']);

@@ -156,6 +156,7 @@ test('Storage & privacy sits in More after Remote access, is reached by the arro
   await tab(page, 'About').press('ArrowUp');
   await expect(tab(page, 'Archive')).toHaveAttribute('aria-current', 'page');
   await tab(page, 'Archive').press('ArrowUp');
+  await expect(tab(page, 'Diagnostics')).toHaveAttribute('aria-current', 'page');
   await tab(page, 'Diagnostics').press('ArrowUp');
   await expect(storage).toHaveAttribute('aria-current', 'page');
   await expect(page).toHaveURL(/tab=storage/);

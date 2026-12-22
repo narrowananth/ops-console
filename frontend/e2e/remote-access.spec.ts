@@ -19,7 +19,10 @@ test('Remote access: turn on This network, pair a device by typed code, it sees 
 }) => {
   await page.goto(`${daemon.url}/settings?tab=remote#token=${daemon.token}`);
   await expect(page.getByText('No devices paired.')).toBeVisible();
-  await page.getByRole('radio', { name: 'This network' }).check({ force: true });
+  // The radio reads the mode back from the request it starts, a render later than check() looks: click, then wait.
+  const lan = page.getByRole('radio', { name: 'This network' });
+  await lan.click({ force: true });
+  await expect(lan).toBeChecked();
   await expect(page.getByText('cross the network unencrypted')).toBeVisible();
 
   const access = (await (await fetch(`${daemon.url}/api/remote-access`, { headers })).json()) as {

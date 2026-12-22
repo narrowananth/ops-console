@@ -75,13 +75,14 @@ async function openSession(page: Page, outputs: object[]) {
 
 test('a code block header copies the whole block and shows a check', async ({ page }) => {
   await openSession(page, []);
-  // A fence with no language reads as `text` in its header.
-  const block = page.locator('[data-code-block="text"]');
-  await expect(block.locator('pre')).toContainText('mv /private/tmp/out/flow.pdf');
-  const actions = block.getByRole('toolbar', { name: 'Code block actions' });
-  const icon = actions.locator('button[title="Copy code"], button[title="Copied"]');
-  // The header's actions show without a hover.
-  await expect(icon).toHaveAttribute('title', 'Copy code');
+  const block = page.locator('pre', { hasText: 'mv /private/tmp/out/flow.pdf' });
+  await expect(block).toBeVisible();
+  // In the block's header with its language, as t3code's: always in view.
+  const icon = block
+    .locator('..')
+    .getByRole('toolbar', { name: 'Code block actions' })
+    // Its name turns to Copied and back, so the locator takes either.
+    .getByRole('button', { name: /^(Copy code|Copied)$/ });
   await expect(icon).toBeVisible();
   await icon.click();
   await expect(icon).toHaveAttribute('title', 'Copied');

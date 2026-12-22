@@ -174,7 +174,10 @@ export class WorkspaceSessionsService {
       this.sessions.remove(row.id);
       throw error;
     }
-    void asBackground(() => this.followOrigin(row));
+    const follow = asBackground(() => this.followOrigin(row))
+      .catch(() => undefined)
+      .finally(() => this.following.delete(row.id));
+    this.following.set(row.id, follow);
     return this.sessions.view(row);
   }
 
@@ -439,6 +442,9 @@ export class WorkspaceSessionsService {
     else await this.git.remoteHead(repo.path, repo.defaultBranch).catch(() => undefined);
   }
 
+  /** A new Session's pull of the newest commits, still going; its `git` works in the worktree. */
+  private readonly following = new Map<string, Promise<void>>();
+
   private readonly deferredListeners: (() => void)[] = [];
 
   /** Hears a deleted Session's worktree left for Worktree cleanup to remove once it is safe. */
@@ -482,6 +488,8 @@ export class WorkspaceSessionsService {
       return;
     }
     if (choice === 'keep') return;
+    // Windows keeps a folder a running process works in, so the pull ends before the folder goes.
+    await this.following.get(session.id);
     await this.layoutRemove(session.repoId, session.id, dir, session.branch);
     await this.git.removeWorktree(dir);
   }

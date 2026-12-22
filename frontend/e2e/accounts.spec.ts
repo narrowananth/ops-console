@@ -104,6 +104,11 @@ test('Add by sign-in link shows the link and signs in with the pasted code', asy
     .getByRole('group', { name: 'Settings' })
     .getByRole('link', { name: /^Settings/ })
     .click();
+  // Settings opens on General; the accounts have their own tab.
+  await page
+    .getByRole('navigation', { name: 'Settings' })
+    .getByRole('button', { name: /^Accounts\b/ })
+    .click();
 
   // The card scrolls into view before the click: a scroll closes a menu, and Playwright's own would land just after it.
   const card = page.getByRole('button', { name: 'Add a Claude Code account' });
@@ -246,8 +251,8 @@ test('Use CLIProxy needs a key first, then pauses the accounts and switching and
   for (const agent of ['Claude Code', 'Codex', 'Google Gemini', 'Grok', 'DeepSeek', 'Antigravity']) {
     await expect(page.getByRole('button', { name: `Add a ${agent} account` })).toBeDisabled();
   }
-  await expect(page.getByRole('button', { name: 'Agent accounts', exact: true })).toContainText('CLIProxy');
-  await expect(page.getByRole('button', { name: 'Agent accounts', exact: true })).toContainText('connected');
+  await expect(page.getByRole('link', { name: 'Usage', exact: true })).toContainText('CLIProxy');
+  await expect(page.getByRole('link', { name: 'Usage', exact: true })).toContainText('connected');
 
   await page.getByLabel('CLIProxy address').fill('https://proxy.example.com');
   await expect(page.getByRole('button', { name: 'Save' }).first()).toBeDisabled();

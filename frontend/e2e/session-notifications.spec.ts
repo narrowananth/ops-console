@@ -190,7 +190,8 @@ test('with the page behind, each Session event shows one system notification, an
       ['Session completed', 'Fix the cart'],
     ]);
   const options = await page.evaluate(() => (window as unknown as Recorded).__shown[0]?.[1]);
-  expect(options).toMatchObject({ silent: true, tag: expect.stringMatching(/^[0-9a-f]{16}$/) });
+  // Windows adds a sequence: it closes a toast that reuses a tag as soon as it shows.
+  expect(options).toMatchObject({ silent: true, tag: expect.stringMatching(/^[0-9a-f]{16}(-\d+)?$/) });
 
   // Two Sessions have unread notifications: the tab's icon carries the count.
   await expect(badge(page)).toHaveCount(1);

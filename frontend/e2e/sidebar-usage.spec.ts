@@ -109,6 +109,8 @@ const four = () => [
 const open = async (page: Page) => {
   await page.goto(`${daemon.url}/#token=${daemon.token}`);
   return {
+    // The card opens the Usage page; its arrow, the pill, opens the popover.
+    card: page.getByRole('link', { name: 'Usage', exact: true }),
     pill: page.getByRole('button', { name: 'Agent accounts' }),
     popover: page.getByRole('dialog', { name: 'Agent accounts' }),
   };
@@ -118,16 +120,18 @@ test('the open sidebar has one card with the active account, its two windows as 
   page,
 }) => {
   await listAccounts(page, four(), 'a2');
-  const { pill, popover } = await open(page);
+  const { card, pill, popover } = await open(page);
 
-  await expect(pill).toContainText('ops');
-  await expect(pill).toContainText(/5-hour\s*76%/);
-  await expect(pill).toContainText(/Weekly\s*58%/);
-  await expect(pill).toContainText('4 accounts');
-  await expect(pill).toHaveAttribute(
+  await expect(card).toContainText('ops');
+  await expect(card).toContainText(/5-hour\s*76%/);
+  await expect(card).toContainText(/Weekly\s*58%/);
+  await expect(card).toContainText('4 accounts');
+  await expect(card).toHaveAttribute('href', '/usage');
+  await expect(card).toHaveAttribute(
     'title',
-    /ops is active on Claude Code\. 5-hour 76%, resets in .*\. Weekly 58%, resets in .*\. 4 accounts\./,
+    /^Open Usage\. ops is active on Claude Code\. 5-hour 76%, resets in .*\. Weekly 58%, resets in .*\. 4 accounts\./,
   );
+  await expect(pill).toHaveAttribute('title', /^Agent accounts beside the sidebar\. ops is active on Claude Code\./);
   await expect(page.getByRole('list', { name: 'Claude Code accounts' })).toHaveCount(0);
   await expect(popover).toHaveCount(0);
 });
@@ -144,13 +148,13 @@ test('the popover opens beside the sidebar, never over it, with the active accou
   // One header row: the title, Refresh all and the link out sit on the same line, with the status line under it.
   const title = await popover.getByText('Agent accounts', { exact: true }).boundingBox();
   const refreshAll = await popover.getByRole('button', { name: 'Refresh all' }).boundingBox();
-  const out = popover.getByRole('link', { name: 'Open Settings' });
+  const out = popover.getByRole('link', { name: 'Open Accounts' });
   const outBox = await out.boundingBox();
   const middle = (box: typeof title) => (box?.y ?? 0) + (box?.height ?? 0) / 2;
   expect(Math.abs(middle(title) - middle(refreshAll))).toBeLessThan(4);
   expect(Math.abs(middle(refreshAll) - middle(outBox))).toBeLessThan(4);
-  await expect(out).toHaveAttribute('title', 'Open Settings');
-  await expect(out).toHaveAttribute('href', '/settings');
+  await expect(out).toHaveAttribute('title', 'Open Accounts in Settings');
+  await expect(out).toHaveAttribute('href', '/settings?tab=accounts');
   await expect(popover.getByRole('status').first()).toContainText('Usage seen just now');
   const items = popover.getByRole('listitem');
   expect(await items.evaluateAll((els) => els.map((el) => el.getAttribute('aria-label')))).toEqual([
@@ -271,8 +275,8 @@ test('the popover closes after its link to the page already open', async ({ page
 
   await pill.click();
   await expect(popover).toBeVisible();
-  await popover.getByRole('link', { name: 'Open Settings' }).click();
-  await expect(page).toHaveURL(/\/settings$/);
+  await popover.getByRole('link', { name: 'Open Accounts' }).click();
+  await expect(page).toHaveURL(/\/settings\?tab=accounts$/);
   await expect(popover).toHaveCount(0);
   await expect(pill).toHaveAttribute('aria-expanded', 'false');
 
@@ -305,8 +309,8 @@ test('twelve accounts scroll inside the popover, and its header stays in view', 
     account(`id-${name}`, `${name}@example.com`, { is_active: index === 0, weekly_pct: 10 + index }),
   );
   await listAccounts(page, many, null);
-  const { pill, popover } = await open(page);
-  await expect(pill).toContainText('12 accounts');
+  const { card, pill, popover } = await open(page);
+  await expect(card).toContainText('12 accounts');
   await pill.click();
 
   await expect(popover.getByRole('listitem')).toHaveCount(12);
@@ -320,49 +324,46 @@ test('twelve accounts scroll inside the popover, and its header stays in view', 
   await expect(popover.getByRole('listitem', { name: 'l@example.com' })).toBeInViewport();
 });
 
-test('the collapsed rail has one gauge button with the numbers in its tooltip, a dot for the active level, and the popover beside the rail', async ({
+test('the collapsed rail has one gauge with the numbers in its tooltip and a dot for the active level, and it opens Usage', async ({
   page,
 }) => {
   const list = four();
   list[0] = account('a1', 'ops@example.com', { is_active: true, five_hour_pct: 95 });
   await listAccounts(page, list, 'a2');
-  const { pill, popover } = await open(page);
+  const { card, pill } = await open(page);
   await page.getByRole('button', { name: 'Collapse sidebar' }).click();
 
-  await expect(pill).toHaveText('');
-  await expect(pill).toHaveAttribute(
+  await expect(card).toHaveText('');
+  await expect(card).toHaveAttribute(
     'title',
     /ops is active on Claude Code\. 5-hour 95%, resets in .*\. Weekly 40%, resets in .*\. 4 accounts\./,
   );
   // Past the 5-hour mark the dot takes the accent colour of the bars.
-  await expect(pill.locator('.bg-accent')).toHaveCount(1);
+  await expect(card.locator('.bg-accent')).toHaveCount(1);
+  // The rail has no room for the arrow: the gauge is the way to Usage.
+  await expect(pill).toHaveCount(0);
 
-  await pill.click();
-  await expect(popover.getByRole('listitem')).toHaveCount(4);
-  const side = await page.locator('aside').boundingBox();
-  const box = await popover.boundingBox();
-  expect((box?.x ?? 0) >= (side?.x ?? 0) + (side?.width ?? 0)).toBe(true);
-  await page.keyboard.press('Escape');
-  await expect(popover).toHaveCount(0);
+  await card.click();
+  await expect(page).toHaveURL(/\/usage$/);
 });
 
 test("under both marks the rail dot is the bars' dark colour", async ({ page }) => {
   await listAccounts(page, four(), 'a2');
-  const { pill } = await open(page);
+  const { card } = await open(page);
   await page.getByRole('button', { name: 'Collapse sidebar' }).click();
 
-  await expect(pill.locator('.bg-text')).toHaveCount(1);
-  await expect(pill.locator('.bg-accent')).toHaveCount(0);
+  await expect(card.locator('.bg-text')).toHaveCount(1);
+  await expect(card.locator('.bg-accent')).toHaveCount(0);
 });
 
 test('with CLIProxy on, the button shows its status and the popover pauses Refresh, Use and the switches', async ({
   page,
 }) => {
   await listAccounts(page, four(), 'a2', true);
-  const { pill, popover } = await open(page);
+  const { card, pill, popover } = await open(page);
 
-  await expect(pill).toContainText('CLIProxy');
-  await expect(pill).toContainText('connected');
+  await expect(card).toContainText('CLIProxy');
+  await expect(card).toContainText('connected');
   await pill.click();
   await expect(popover).toContainText('CLIProxy picks the account and tracks the quota');
   await expect(popover.getByRole('button', { name: 'Refresh all' })).toBeDisabled();

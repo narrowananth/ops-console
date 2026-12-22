@@ -384,11 +384,8 @@ test('a prompt has Copy prompt link; the link carries no #, and opening it shows
   await routeList(page, [session('s1')], { messages: { s1: messages } });
   await open(page, '/sessions?session=s1');
 
-  // The conversation draws only what is near the screen: the map's mark brings the prompt in.
-  await page
-    .getByRole('navigation', { name: 'Conversation map' })
-    .getByRole('button', { name: 'You: question 8' })
-    .click();
+  // The transcript draws only what is near the screen: the conversation map brings message 8 in.
+  await page.getByRole('navigation', { name: 'Conversation map' }).getByRole('button').nth(8).click();
   const prompt = page.getByRole('listitem', { name: 'Your message' }).filter({ hasText: 'question 8' });
   await expect(prompt).toBeInViewport();
   await prompt.hover();
