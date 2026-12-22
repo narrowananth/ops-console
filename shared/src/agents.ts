@@ -120,6 +120,18 @@ export const RUNNABLE_AGENTS: readonly Agent[] = AGENT_ORDER;
  */
 export const HARNESS_AGENTS: readonly Agent[] = [Agent.Gemini, Agent.Grok, Agent.DeepSeek, Agent.Antigravity];
 
+/**
+ * The usage windows the console shows for an account of `agent`, by label: the short window (`five_hour_*`) and the long
+ * one (`weekly_*`), null where the agent names none. Cursor's long window is its monthly billing cycle; Antigravity names
+ * only a 5-hour quota; Gemini, Grok and DeepSeek name none.
+ */
+export function usageWindows(agent: Agent): { short: string | null; long: string | null } {
+  if (agent === Agent.Cursor) return { short: null, long: 'Monthly' };
+  if (agent === Agent.Antigravity) return { short: '5-hour', long: null };
+  if (HARNESS_AGENTS.includes(agent)) return { short: null, long: null };
+  return { short: '5-hour', long: 'Weekly' };
+}
+
 /** Whether a run of `agent` is Claude Code: Claude's own, or a harness agent's. */
 export const runsOnClaudeCode = (agent: Agent): boolean => agent === Agent.Claude || HARNESS_AGENTS.includes(agent);
 

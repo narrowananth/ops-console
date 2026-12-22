@@ -12,6 +12,7 @@ import {
 } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
+import { AccountsService } from '../src/accounts/accounts.service';
 import { CLIPROXY_KEY } from '../src/accounts/cliproxy.service';
 import { AgentSignIns } from '../src/accounts/sign-in/agent-sign-ins';
 import { AgentRuntime } from '../src/agent/runtime';
@@ -300,6 +301,29 @@ describe('a Codex Session runs on the Codex app-server', () => {
     expect((await api(daemon).get(`/sessions/${id}`)).body.data.queued_messages).toEqual([
       expect.objectContaining({ id: steer.body.data.id, text: 'and the tests' }),
     ]);
+  });
+
+  it("reads a Codex account's windows outside runs, on the Accounts timer", async () => {
+    const { daemon, codex, accountId } = await start();
+    const reset = Math.floor(Date.now() / 1000) + 3600;
+    await codex.script([], {
+      rateLimits: {
+        primary: { usedPercent: 12, windowDurationMins: 300, resetsAt: reset },
+        secondary: { usedPercent: 34, windowDurationMins: 10080, resetsAt: reset + 86_400 },
+      },
+    });
+
+    await daemon.app.get(AccountsService).pollUsage();
+
+    const account = (await api(daemon).get('/agent-accounts')).body.data.find(
+      (one: { id: string }) => one.id === accountId,
+    );
+    expect(account).toMatchObject({
+      five_hour_pct: 12,
+      five_hour_resets_at: new Date(reset * 1000).toISOString(),
+      weekly_pct: 34,
+    });
+    expect(await codex.sent('account/rateLimits/read')).toHaveLength(1);
   });
 
   it('ends a turn over the usage limit rate limited when no other agent has room, keeping the windows and the reset', async () => {

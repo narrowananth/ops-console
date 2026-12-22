@@ -129,7 +129,8 @@ Asking Anthropic, through Claude Code under a Claude account's folder, for the a
 weekly usage. The console reads every signed-in account on a timer and after a sign-in; Refresh asks on the
 operator's click (Refresh all, or one account's Refresh), at most once per account every 30 seconds. Through the Console
 relay, the rate-limit headers of each answer from Anthropic update the account's usage too. A failed read stays on the
-account with its reason.
+account with its reason. The same timer and Refresh read Codex accounts (their 5-hour and weekly windows, from Codex's
+app-server), Cursor accounts (their monthly plan usage, labelled Monthly) and Antigravity accounts (their 5-hour quota).
 
 **Health check**:
 The console's own scheduled check of a Connection, Connector or MCP server, kept as a history, and

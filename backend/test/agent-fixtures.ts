@@ -97,6 +97,8 @@ export async function startAgentDaemon(
     cursor?: CodexCommand;
     /** What starts the Console tools bridge for a Codex run: from source in a test. */
     consoleToolsBridge?: CodexCommand;
+    /** Cursor's API, for a Cursor account's usage read: a stand-in. */
+    cursorApi?: string;
   } = {},
 ): Promise<AgentDaemon> {
   const dataDir = options.dataDir ?? (await tempDir());
@@ -122,6 +124,7 @@ export async function startAgentDaemon(
         ...(options.codex === undefined ? {} : { codex: options.codex }),
         ...(options.cursor === undefined ? {} : { cursor: options.cursor }),
         ...(options.consoleToolsBridge === undefined ? {} : { consoleToolsBridge: options.consoleToolsBridge }),
+        ...(options.cursorApi === undefined ? {} : { cursorApi: options.cursorApi }),
       }),
       ...(options.fixtureKinds === false ? [] : [{ module: KindsFixtureModule }]),
       ...(options.modules ?? []),

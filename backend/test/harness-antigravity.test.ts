@@ -229,6 +229,26 @@ describe('Antigravity through the Claude Code harness', () => {
     ]);
   });
 
+  it("reads an Antigravity account's 5-hour quota outside runs, from the model with least left", async () => {
+    const { daemon, google } = await start();
+    const id = await addAntigravity(daemon, 'ag-one');
+    const reset = new Date(Date.now() + 3_600_000).toISOString();
+    google.availableModels = {
+      'gemini-3-flash': { displayName: 'Gemini 3 Flash', quotaInfo: { remainingFraction: 0.8, resetTime: reset } },
+      'claude-opus-5-5-high': {
+        displayName: 'Claude Opus 5.5 (High)',
+        quotaInfo: { remainingFraction: 0.25, resetTime: reset },
+      },
+    };
+
+    await daemon.app.get(AccountsService).pollUsage();
+
+    const account = ((await api(daemon).get('/agent-accounts')).body.data as { id: string }[]).find(
+      (one) => one.id === id,
+    );
+    expect(account).toMatchObject({ five_hour_pct: 75, five_hour_resets_at: reset, weekly_pct: null });
+  });
+
   it("lists Antigravity's models from fetchAvailableModels with the console's prefix, and the console's own when that fails", async () => {
     const { daemon, google } = await start();
     const id = await addAntigravity(daemon, 'ag-one');
