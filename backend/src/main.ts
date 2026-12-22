@@ -43,6 +43,7 @@ import { ScriptInstaller } from './updates/installer';
 import { GithubReleases } from './updates/releases';
 import { FileUpdateSafety } from './updates/update-safety';
 import { UpdatesModule } from './updates/updates.module';
+import { WelcomeModule } from './welcome/welcome.module';
 import { WorkspaceModule } from './workspace/workspace.module';
 
 quietShadowedPrompt();
@@ -198,6 +199,7 @@ const daemon = await startDaemon({
     DevtoolsModule.forRoot(),
     MachineModule.forRoot(),
     PrivacyModule.forRoot(),
+    WelcomeModule.forRoot(),
     KeybindingsModule.forRoot(),
     SetupToolsModule.forRoot(),
     BrowserModule.forRoot(),

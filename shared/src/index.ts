@@ -55,5 +55,6 @@ export * from './trace-files';
 export * from './triggers';
 export * from './updates';
 export * from './vscode-theme-import';
+export * from './welcome';
 export * from './workspace';
 export * from './ws';
