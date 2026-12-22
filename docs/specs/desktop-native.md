@@ -1,6 +1,6 @@
 # Desktop app: native touches, remote updates and more ways to install
 
-**Status:** draft
+**Status:** shipped
 **Design:** none. The design has no desktop shell. Settings › General gains a SnapShot section in the Desktop app,
 Settings › Notifications two switches, Settings › About a Desktop app on this machine card outside the app.
 
