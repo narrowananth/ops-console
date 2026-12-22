@@ -1,10 +1,8 @@
+import { LAUNCH_MARKER } from '@ops-console/shared';
 import { z } from 'zod';
 
 /** The installer a missing console is installed with, at this console's version. */
 export const INSTALL_URL = 'https://raw.githubusercontent.com/narrowananth/ops-console/main/install.sh';
-
-/** The line `ops-console __ssh-helper launch` ends with: its JSON follows the marker. */
-export const LAUNCH_MARKER = 'OPS_CONSOLE_LAUNCH ';
 
 const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 

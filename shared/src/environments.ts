@@ -451,6 +451,9 @@ export function remoteOpenTargets(
   }));
 }
 
+/** The line `ops-console __ssh-helper launch` ends with, over SSH or in WSL: its JSON follows the marker. */
+export const LAUNCH_MARKER = 'OPS_CONSOLE_LAUNCH ';
+
 /** Where an environment's API and sockets are reached through this console. */
 export const environmentApiPrefix = (id: string): string => `/environments/${encodeURIComponent(id)}/proxy`;
 export const environmentSocketPrefix = (id: string): string => `/environments/${encodeURIComponent(id)}/socket`;
