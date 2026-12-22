@@ -1,11 +1,13 @@
 import DOMPurify from 'dompurify';
 import { createElement, Fragment, memo, type ReactNode, useMemo } from 'react';
 import { TextLink } from '../../agents/inline-text';
+import { FileLink, SessionLinkChip, sessionIdOfHref, useIsFileRef } from '../../agents/reply-links';
 import { Checkbox } from './checkbox';
 import { FencedBlock, StillStreaming } from './fenced-block';
 import { MarkdownDetails, MarkdownTable } from './markdown-blocks';
+import { copyAsMarkdown } from './markdown-copy';
 import { type Block, type HostRefs, type Inline, parseMarkdown, safeHref, safeImageSrc } from './markdown-parse';
-import { copyWithTex, MathFormula } from './math';
+import { MathFormula } from './math';
 
 /**
  * The HTML GitHub lets through in a comment, minus what styles or scripts the page. Anything else is dropped and its
@@ -72,6 +74,7 @@ const ALLOWED_ATTR = [
   'data-lang',
   'data-math',
   'data-person',
+  'data-ref',
   'data-task',
   'height',
   'href',
@@ -95,6 +98,7 @@ function inlineHtml(nodes: Inline[]): string {
       if (node.t === 'html') return node.html;
       if (node.t === 'code') return `<code>${escapeHtml(node.text)}</code>`;
       if (node.t === 'link') return `<a href="${escapeHtml(node.href)}">${inlineHtml(node.children)}</a>`;
+      if (node.t === 'ref') return `<a data-ref="${escapeHtml(node.href)}">${inlineHtml(node.children)}</a>`;
       if (node.t === 'image') return `<img src="${escapeHtml(node.src)}" alt="${escapeHtml(node.alt)}">`;
       if (node.t === 'commit') return `<a href="${escapeHtml(node.href)}"><tt>${escapeHtml(node.sha)}</tt></a>`;
       if (node.t === 'person') return `<span data-person="">@${escapeHtml(node.name)}</span>`;
@@ -231,7 +235,27 @@ function draw(node: Node, key: number): ReactNode {
       .map((child, at) => draw(child, at));
 
   if (tag === 'a') {
+    const ref = attr('data-ref');
+    if (ref !== null) {
+      const session = sessionIdOfHref(ref);
+      return session ? (
+        <SessionLinkChip key={key} sessionId={session}>
+          {kids()}
+        </SessionLinkChip>
+      ) : (
+        <FileLink key={key} refText={ref}>
+          {kids()}
+        </FileLink>
+      );
+    }
     const href = safeHref(attr('href') ?? '');
+    const session = href ? sessionIdOfHref(href) : null;
+    if (session)
+      return (
+        <SessionLinkChip key={key} sessionId={session}>
+          {kids()}
+        </SessionLinkChip>
+      );
     return href ? (
       <TextLink key={key} href={href}>
         {kids()}
@@ -277,11 +301,14 @@ function draw(node: Node, key: number): ReactNode {
     );
   }
   if (tag === 'code') {
-    return (
-      <code key={key} className={CODE}>
-        {kids()}
-      </code>
-    );
+    // A link around it already says where it goes.
+    if (node.parentElement?.closest('a'))
+      return (
+        <code key={key} className={CODE}>
+          {kids()}
+        </code>
+      );
+    return <InlineCode key={key} text={node.textContent ?? ''} />;
   }
   const heading = /^h([1-6])$/.exec(tag);
   if (heading) {
@@ -399,7 +426,7 @@ export const Markdown = memo(function Markdown({
   const nodes = useMemo(() => sanitized(source, refs, math), [source, refs, math]);
   return (
     <div
-      onCopy={math ? copyWithTex : undefined}
+      onCopy={copyAsMarkdown}
       className={`flex min-w-0 flex-col gap-2.5 text-[13px] leading-relaxed wrap-anywhere ${className}`}
     >
       <StillStreaming.Provider value={streaming}>
@@ -408,3 +435,9 @@ export const Markdown = memo(function Markdown({
     </div>
   );
 });
+
+/** Inline code; a path in it (`src/a.ts:12`) opens the file when a Session's conversation draws it. */
+function InlineCode({ text }: { text: string }) {
+  const code = <code className={CODE}>{text}</code>;
+  return useIsFileRef(text) ? <FileLink refText={text}>{code}</FileLink> : code;
+}

@@ -2,6 +2,7 @@ import { ErrorCode, PairedDeviceState, UpdateStatus } from '@ops-console/shared'
 import { lazy, Suspense, useEffect, useRef } from 'react';
 import { matchPath, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import { Button } from '../components/ui/button';
+import { ContextMenuLayer } from '../components/ui/context-menu';
 import { Empty } from '../components/ui/empty';
 import { TipLayer } from '../components/ui/tip';
 import { ApiError } from '../lib/api';
@@ -168,6 +169,7 @@ export function App() {
         <Gate />
       </CrashBoundary>
       <TipLayer />
+      <ContextMenuLayer />
     </div>
   );
 }

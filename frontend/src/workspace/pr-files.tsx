@@ -5,6 +5,7 @@ import { DiffStat } from '../components/ui/diff';
 import { item } from '../components/ui/item';
 import { useStored } from '../lib/remember';
 import { ago } from '../monitor/scan-scope';
+import { useIgnoreWhitespace } from './diff-settings';
 import { PrFileView, type useViewed } from './pr-file';
 import { firstLine } from './pr-jobs';
 import { Avatar } from './pr-meta';
@@ -380,6 +381,7 @@ export function PrFiles({ pr, viewed }: { pr: PullRequestDetail; viewed: ReturnT
             </button>
           </span>
         )}
+        {pr.files.length > 0 && <WhitespaceToggle />}
         {pr.files.length > 0 && (
           <span
             title="Files you ticked Viewed, kept in this browser. A file whose change changes reads unviewed again."
@@ -442,5 +444,22 @@ export function PrFiles({ pr, viewed }: { pr: PullRequestDetail; viewed: ReturnT
         </section>
       </div>
     </div>
+  );
+}
+
+/** Hide whitespace changes for the page, as the Diff panel's toolbar sets it; Settings › Diffs gives the default. */
+function WhitespaceToggle() {
+  const [ignoreWhitespace, setIgnoreWhitespace] = useIgnoreWhitespace();
+  return (
+    <button
+      type="button"
+      aria-pressed={ignoreWhitespace}
+      aria-label={ignoreWhitespace ? 'Show whitespace changes' : 'Hide whitespace changes'}
+      title="Draw a change that only moved spaces as an unchanged line"
+      onClick={() => setIgnoreWhitespace(!ignoreWhitespace)}
+      className={`${FOLD_ALL} ${ignoreWhitespace ? 'bg-neutral-200 text-text' : ''}`}
+    >
+      ¶ Whitespace
+    </button>
   );
 }

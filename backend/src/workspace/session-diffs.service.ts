@@ -1,4 +1,4 @@
-import { realpath } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { Inject, Injectable } from '@nestjs/common';
 import {
@@ -7,8 +7,11 @@ import {
   DiffSource,
   ErrorCode,
   type FolderTarget,
+  SESSION_FILE_LIMIT,
   type SessionDiff,
   type SessionDiffQuery,
+  type SessionFile,
+  type SessionFileQuery,
   SessionKind,
 } from '@ops-console/shared';
 import { and, eq, isNull } from 'drizzle-orm';
@@ -19,7 +22,7 @@ import { ApiError } from '../common/errors';
 import { repos } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { diffOf, GIT, Git, GitFailed } from '../repos/git';
-import { FOLDER_OPENER, type FolderOpener } from './folder-opener';
+import { FOLDER_OPENER, type FolderOpener, type OpenAt } from './folder-opener';
 
 /** The folder a diff reads, the default branch Changes falls back to, and the branch it names on a detached HEAD. */
 type Target = { dir: string; fallback: string; branch: string | null };
@@ -86,21 +89,66 @@ export class SessionDiffs {
    * Opens the Session's folder, or an Opened Repo's, in the editor or the file manager; with `file`, a path inside it,
    * that file. A path that leaves the folder is refused: the daemon opens only folders it chose itself (ADR 0003).
    */
-  async open(sessionId: string, target: FolderTarget, file?: string, repoId?: string): Promise<void> {
+  async open(sessionId: string, target: FolderTarget, file?: string, repoId?: string, at: OpenAt = {}): Promise<void> {
     const session = this.sessions.get(sessionId);
     const where = await this.target(session, repoId, false);
     if (where === null) throw new ApiError(409, ErrorCode.InvalidState, 'The Session has no folder yet');
-    let inside: string | undefined;
-    if (file !== undefined) {
-      inside = path.resolve(where.dir, file);
-      const relative = path.relative(where.dir, inside);
-      if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
-        throw new ApiError(400, ErrorCode.ValidationFailed, 'path: a file inside the folder');
-      }
-    }
-    await this.opener(where.dir, target, inside).catch(() => {
+    const inside = file === undefined ? undefined : insideFolder(where.dir, file);
+    await this.opener(where.dir, target, inside, at).catch(() => {
       throw new ApiError(502, ErrorCode.UpstreamFailed, 'Could not open the folder on this machine');
     });
+  }
+
+  /**
+   * One file of the Session's folder, or an Opened Repo's: the working tree's version, a commit's, or a turn's
+   * checkpoint's. Text is null for a file that is not there or is binary; past `SESSION_FILE_LIMIT` bytes it is cut.
+   */
+  async file(sessionId: string, query: SessionFileQuery): Promise<SessionFile> {
+    const session = this.sessions.get(sessionId);
+    let dir: string;
+    let bytes: Buffer | null;
+    if (query.source === DiffSource.Turn || query.source === DiffSource.Commit) {
+      let ref: string;
+      if (query.source === DiffSource.Turn) {
+        if (query.turn === undefined) throw new ApiError(400, ErrorCode.ValidationFailed, 'turn: name the turn');
+        const checkpoint = this.checkpoints.commitOf(sessionId, query.turn);
+        dir = checkpoint.dir;
+        ref = checkpoint.sha;
+      } else {
+        if (query.commit === undefined) throw new ApiError(400, ErrorCode.ValidationFailed, 'commit: name the commit');
+        const where = await this.target(session, query.repo_id);
+        if (where === null) throw new ApiError(409, ErrorCode.InvalidState, 'The Session has no folder yet');
+        dir = where.dir;
+        ref = query.commit;
+      }
+      const relative = path.relative(dir, insideFolder(dir, query.path)).split(path.sep).join('/');
+      const text = await this.read(() => this.git.showFile(dir, ref, relative));
+      bytes = text === null ? null : Buffer.from(text, 'utf8');
+    } else {
+      const where = await this.target(session, query.repo_id, false);
+      if (where === null) throw new ApiError(409, ErrorCode.InvalidState, 'The Session has no folder yet');
+      dir = where.dir;
+      bytes = await this.workingFile(dir, insideFolder(dir, query.path));
+    }
+    const relative = path.relative(dir, insideFolder(dir, query.path)).split(path.sep).join('/');
+    if (bytes === null) return { path: relative, text: null, binary: false, truncated: false };
+    if (bytes.subarray(0, 8192).includes(0)) return { path: relative, text: null, binary: true, truncated: false };
+    const truncated = bytes.length > SESSION_FILE_LIMIT;
+    const text = (truncated ? bytes.subarray(0, SESSION_FILE_LIMIT) : bytes).toString('utf8');
+    return { path: relative, text, binary: false, truncated };
+  }
+
+  /** The file's bytes in the working tree; null when it is not there. A link that leads out of the folder is refused. */
+  private async workingFile(dir: string, file: string): Promise<Buffer | null> {
+    const [root, real] = await Promise.all([realpath(dir), realpath(file).catch(() => null)]);
+    if (real === null) return null;
+    const relative = path.relative(root, real);
+    if (relative.startsWith('..') || path.isAbsolute(relative)) {
+      throw new ApiError(400, ErrorCode.ValidationFailed, 'path: a file inside the folder');
+    }
+    const kind = await stat(real);
+    if (!kind.isFile()) return null;
+    return readFile(real);
   }
 
   /**
@@ -164,4 +212,14 @@ export class SessionDiffs {
     if (!row) throw new ApiError(404, ErrorCode.NotFound, 'no such Repo');
     return row;
   }
+}
+
+/** `file` resolved inside `dir`; a path that leaves it is the caller's 400. */
+function insideFolder(dir: string, file: string): string {
+  const inside = path.resolve(dir, file);
+  const relative = path.relative(dir, inside);
+  if (relative === '' || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    throw new ApiError(400, ErrorCode.ValidationFailed, 'path: a file inside the folder');
+  }
+  return inside;
 }

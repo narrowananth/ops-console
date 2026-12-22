@@ -317,7 +317,10 @@ test('the Diff panel folds files, shows a file tree, finds text with mod+f and o
   await expect(panel).toContainText('1 of 3');
 
   await panel.getByRole('button', { name: 'Open src/auth/login.ts, modified, in the editor' }).click();
-  await expect.poll(() => seen.opened).toEqual([{ target: 'editor', path: 'src/auth/login.ts' }]);
+  // At the file's first changed line, in the editor picked or the first one this machine has.
+  await expect
+    .poll(() => seen.opened)
+    .toEqual([expect.objectContaining({ target: 'editor', path: 'src/auth/login.ts', line: 1 })]);
 
   await panel.getByRole('button', { name: 'Wrap' }).click();
   await expect(panel.getByRole('button', { name: 'Enable diff line wrapping' })).toHaveAttribute(

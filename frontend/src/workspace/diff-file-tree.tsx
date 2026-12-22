@@ -1,5 +1,6 @@
 import type { SessionDiffFile } from '@ops-console/shared';
 import { useState } from 'react';
+import { type ContextMenuEntry, contextMenuHandlers } from '../components/ui/context-menu';
 
 type Folder = { name: string; path: string; folders: Folder[]; files: SessionDiffFile[] };
 
@@ -42,11 +43,14 @@ export function DiffFileTree({
   selected,
   label,
   onSelect,
+  menu,
 }: {
   files: SessionDiffFile[];
   selected: string | null;
   label: string;
   onSelect: (path: string) => void;
+  /** A file row's right-click menu. */
+  menu?: (path: string) => ContextMenuEntry[];
 }) {
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const toggle = (path: string) =>
@@ -82,6 +86,7 @@ export function DiffFileTree({
             aria-current={selected === file.name ? 'true' : undefined}
             title={file.name}
             onClick={() => onSelect(file.name)}
+            {...(menu ? contextMenuHandlers(`File ${file.name}`, () => menu(file.name)) : {})}
             style={{ paddingLeft: `${depth * 12 + 6}px` }}
             className={`${ROW} ${selected === file.name ? 'bg-neutral-200 font-semibold' : ''}`}
           >

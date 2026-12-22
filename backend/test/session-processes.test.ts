@@ -564,7 +564,7 @@ describe('a terminal', () => {
   });
 
   it('opens a file it printed in the editor, at its line, from the folder the shell is in', async () => {
-    const opened: { dir: string; file?: string; at?: { line: number; column?: number } }[] = [];
+    const opened: { dir: string; file?: string; at?: { line?: number; column?: number } }[] = [];
     const daemon = await startProcessDaemon(undefined, async (dir, _target, file, at) => {
       opened.push({ dir, ...(file ? { file } : {}), ...(at ? { at } : {}) });
     });

@@ -1,3 +1,5 @@
+import { parseFileRef } from '@ops-console/shared';
+
 /**
  * The console's Markdown reader, GitHub flavoured. It makes a tree of text and elements; raw HTML in it stays an `html`
  * node for the renderer to sanitise, and a link keeps its address only when it is http, https or mailto.
@@ -10,6 +12,8 @@ export type Inline =
   | { t: 'em'; children: Inline[] }
   | { t: 'del'; children: Inline[] }
   | { t: 'link'; href: string; children: Inline[] }
+  /** A link to a file (`src/a.ts:12`) or a Session (`session:<id>`): the renderer decides what it opens. */
+  | { t: 'ref'; href: string; children: Inline[] }
   | { t: 'image'; alt: string; src: string }
   | { t: 'html'; html: string }
   | { t: 'commit'; sha: string; href: string }
@@ -61,6 +65,12 @@ export function safeHref(href: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** A link's address when it names a file (`src/a.ts:12`, `./b.md`) or a Session (`session:<id>`); null otherwise. */
+export function localRef(href: string): string | null {
+  if (/^session:[\w-]+$/.test(href)) return href;
+  return parseFileRef(href) ? href : null;
 }
 
 /** An image's address, written out in full, when it is http or https; null for anything else, `data:` included. */
@@ -290,7 +300,9 @@ function inlineAt(text: string, at: number, scan: Scan): [Inline[], number] | nu
     if (!link) return null;
     const href = safeHref(link[2] ?? '');
     const children = parseInline(link[1] ?? '', null, scan.math);
-    return [href ? [{ t: 'link', href, children }] : children, link[0].length];
+    if (href) return [[{ t: 'link', href, children }], link[0].length];
+    const ref = localRef(link[2] ?? '');
+    return [ref ? [{ t: 'ref', href: ref, children }] : children, link[0].length];
   }
   if ((char === '*' || char === '_') && text[at + 1] === char && solid(text[at + 2])) {
     const strong = span(scan, char + char, STRONG, text, at);

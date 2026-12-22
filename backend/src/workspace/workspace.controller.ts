@@ -30,8 +30,10 @@ import {
   Scope,
   type Session,
   type SessionDiff,
+  type SessionFile,
   type SessionPullRequest,
   sessionDiffQuerySchema,
+  sessionFileQuerySchema,
   startPrActionSchema,
   type WorktreeSetup,
 } from '@ops-console/shared';
@@ -152,8 +154,16 @@ export class WorkspaceSessionsController {
   async openFolder(@Param() params: unknown, @Body() body: unknown): Promise<void> {
     const { id } = parseInput(sessionParams, params, 'params');
     const input = parseInput(openFolderSchema, body, 'body');
-    if (input.path === undefined && input.repo_id === undefined) await this.workspace.openFolder(id, input.target);
-    else await this.diffs.open(id, input.target, input.path, input.repo_id);
+    const at = { editor: input.editor, line: input.line, column: input.column };
+    if (input.path === undefined && input.repo_id === undefined) await this.workspace.openFolder(id, input.target, at);
+    else await this.diffs.open(id, input.target, input.path, input.repo_id, at);
+  }
+
+  /** One file of the Session's folder or an Opened Repo's: the working tree's, a commit's or a turn's version. */
+  @Get(':id/file')
+  async file(@Param() params: unknown, @Query() query: unknown): Promise<{ data: SessionFile }> {
+    const { id } = parseInput(sessionParams, params, 'params');
+    return { data: await this.diffs.file(id, parseInput(sessionFileQuerySchema, query ?? {}, 'query')) };
   }
 
   /** The Diff panel's changes: Changes (the default), Uncommitted, one commit, or one turn. */

@@ -1,12 +1,20 @@
 import { GitHost, type PrFile, type PullRequestDetail } from '@ops-console/shared';
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { z } from 'zod';
 import { MenuButton, MenuItem } from '../browser/menu-button';
 import { Checkbox } from '../components/ui/checkbox';
-import { DiffLines, DiffStat, FullFileDiff, type LineComments, SplitDiff } from '../components/ui/diff';
+import {
+  DiffLines,
+  DiffStat,
+  FullFileDiff,
+  type LineComments,
+  SplitDiff,
+  withoutWhitespaceChanges,
+} from '../components/ui/diff';
 import { item } from '../components/ui/item';
 import { usePostComment, usePrFile } from '../lib/queries';
 import { useStored } from '../lib/remember';
+import { DIFF_SETTINGS, useDiffSetting, useIgnoreWhitespace } from './diff-settings';
 import { CommentComposer, Thread } from './pr-thread';
 import { newSideLines } from './pr-threads';
 
@@ -185,6 +193,10 @@ function ChangedFile({
   // A jump draws the lines at once, so the thread it names exists to scroll to.
   const [jump, setJump] = useState<string | null>(null);
   const near = useNearScreen(section, file.lines.length < LAZY_LINES) || jump !== null;
+  // Settings › Diffs: stacked or side by side, and Hide whitespace changes. A pull request's files start open, as a
+  // review reads them all; Viewed folds one.
+  const [layout] = useDiffSetting(DIFF_SETTINGS.layout);
+  const [ignoreWhitespace] = useIgnoreWhitespace();
   const [open, setOpen] = useStored(`workspace.pr-file-open.${at}`, z.boolean(), !viewed);
   useEffect(() => {
     if (bulk) setOpen(bulk.open);
@@ -205,7 +217,11 @@ function ChangedFile({
     section.current?.querySelector(`[data-thread="${CSS.escape(jump)}"]`)?.scrollIntoView({ block: 'center' });
     setJump(null);
   }, [jump, open]);
-  const [split, setSplit] = useStored(`workspace.pr-file-split.${at}`, z.boolean(), false);
+  const [split, setSplit] = useStored(`workspace.pr-file-split.${at}`, z.boolean(), layout === 'split');
+  const lines = useMemo(
+    () => (ignoreWhitespace ? withoutWhitespaceChanges(file.lines) : file.lines),
+    [file.lines, ignoreWhitespace],
+  );
   const [full, setFull] = useStored(`workspace.pr-file-full.${at}`, z.boolean(), false);
   const whole = usePrFile(pr.repo_id, pr.number, file.name, pr.head_sha, full);
   const post = usePostComment(pr.repo_id, pr.number);
@@ -346,12 +362,12 @@ function ChangedFile({
           ) : whole.data.text === null ? (
             <div className="px-3 py-2 text-xs text-neutral-700">The file is deleted at this commit.</div>
           ) : (
-            <FullFileDiff lines={file.lines} text={whole.data.text} />
+            <FullFileDiff lines={lines} text={whole.data.text} />
           )
         ) : split ? (
-          <SplitDiff lines={file.lines} />
+          <SplitDiff lines={lines} path={file.name} />
         ) : (
-          <DiffLines lines={file.lines} comments={lineComments} />
+          <DiffLines lines={lines} comments={lineComments} path={file.name} />
         ))}
       {open && loose.length > 0 && (
         <div className="flex flex-col gap-2 border-t border-divider bg-surface px-3 py-2.5">

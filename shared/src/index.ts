@@ -12,6 +12,7 @@ export * from './css-color';
 export * from './desktop-bridge';
 export * from './desktop-links';
 export * from './diagnostics';
+export * from './editors';
 export * from './errors';
 export * from './git-actions';
 export * from './health-watch';
