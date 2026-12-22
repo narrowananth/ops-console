@@ -46,6 +46,7 @@ export function issueBranch(issue: Pick<Issue, 'key' | 'title'>): string {
   const words = issue.title
     .toLowerCase()
     .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 40)
