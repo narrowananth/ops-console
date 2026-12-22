@@ -95,6 +95,7 @@ export const KEYBINDING_COMMANDS = [
   'commandPalette.toggle',
   'filePicker.toggle',
   'projectSearch.toggle',
+  'settings.search',
 ] as const;
 export type FixedKeybindingCommand = (typeof KEYBINDING_COMMANDS)[number];
 
@@ -185,6 +186,7 @@ export const KEYBINDING_COMMAND_LABELS: Record<FixedKeybindingCommand, string> =
   'commandPalette.toggle': 'Open or close the command palette',
   'filePicker.toggle': 'Go to a file',
   'projectSearch.toggle': "Search the Repo's files",
+  'settings.search': 'Search settings',
 };
 
 /** What a command does, as Settings › Keybindings names it; an Action's command names its id. */
@@ -204,6 +206,7 @@ export const KEYBINDING_WHEN_VARIABLES = [
   'rightPanelOpen',
   'modelPickerOpen',
   'usagePageOpen',
+  'settingsPageOpen',
   'composerFocus',
   'turnRunning',
   'composerEmpty',
@@ -324,6 +327,9 @@ export const DEFAULT_KEYBINDINGS: readonly KeybindingRule[] = [
   { key: 'mod+n', command: 'session.new', when: '!terminalFocus' },
   { key: 'mod+shift+o', command: 'session.new', when: '!terminalFocus' },
   { key: 'mod+alt+n', command: 'session.newWithoutRepo', when: '!terminalFocus' },
+  // On the Settings page, mod+F and / find a setting (t3code's settings search).
+  { key: 'mod+f', command: 'settings.search', when: 'settingsPageOpen && !terminalFocus' },
+  { key: '/', command: 'settings.search', when: 'settingsPageOpen && !editableFocus' },
   { key: 'mod+f', command: 'session.find', when: '!terminalFocus && !previewFocus' },
   { key: 'mod+shift+m', command: 'modelPicker.toggle', when: '!terminalFocus' },
   { key: 'mod+shift+e', command: 'composer.effort', when: '!terminalFocus' },

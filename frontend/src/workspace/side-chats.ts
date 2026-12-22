@@ -10,9 +10,11 @@ export enum SideChatOpenIn {
   Main = 'main',
 }
 
+export const SIDE_CHAT_OPEN_IN_KEY = 'side-chat-open-in';
+
 /** Settings › Chat: "Open side chats in", kept per browser as t3code keeps it per client. */
 export function useSideChatOpenIn() {
-  return useStored('side-chat-open-in', z.enum(SideChatOpenIn), SideChatOpenIn.Panel);
+  return useStored(SIDE_CHAT_OPEN_IN_KEY, z.enum(SideChatOpenIn), SideChatOpenIn.Panel);
 }
 
 /** The side chat a Session shows in its right panel, kept per browser. */
