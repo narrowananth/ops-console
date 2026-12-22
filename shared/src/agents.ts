@@ -1592,6 +1592,8 @@ export const claudeAccountSchema = z.object({
   /** The last read's failure and when it happened; `null` once a read works. Held in memory. */
   usage_error: usageErrorSchema.extend({ at: z.string() }).nullable().default(null),
   last_checked_at: z.string().nullable(),
+  /** Off, the console never reads this account's usage from its provider; runs still report theirs. */
+  read_usage: z.boolean().default(true),
   created_at: z.string(),
   is_active: z.boolean(),
   smart_note: z.string().optional(),
@@ -1621,6 +1623,7 @@ export const startLoginSchema = z.object({
 export const accountPatchSchema = z
   .object({
     enabled: z.boolean().optional(),
+    read_usage: z.boolean().optional(),
     display_name: z.string().trim().min(1).max(60).nullable().optional(),
     accent_color: z.string().regex(ACCENT_COLOR, 'a colour as #RRGGBB').nullable().optional(),
     launch_args: z.string().trim().min(1).max(LAUNCH_ARGS_MAX).nullable().optional(),
@@ -1700,7 +1703,20 @@ export const usageReadSchema = z.object({
 export type UsageRead = z.infer<typeof usageReadSchema>;
 
 /** `POST /agent-accounts`. */
-export const addAccountSchema = z.object({ agent: z.enum(Agent).default(Agent.Claude) });
+export const addAccountSchema = z.object({
+  agent: z.enum(Agent).default(Agent.Claude),
+  /** The Display name it shows by from the start; none keeps its email once signed in. */
+  display_name: z.string().trim().min(1).max(60).optional(),
+});
+
+/** `DELETE /agent-accounts/:id/logins?keep=true`: Skip for now keeps a new account that has not signed in. */
+export const cancelLoginQuerySchema = z.object({ keep: z.enum(['true', 'false']).optional() });
+
+/** Where an agent's provider shows the plan's usage, for an account's Manage usage link. */
+export const MANAGE_USAGE_URL: Partial<Record<Agent, string>> = {
+  [Agent.Codex]: 'https://chatgpt.com/codex/settings/usage',
+  [Agent.Claude]: 'https://claude.ai/settings/usage',
+};
 
 /** An account of an agent other than Claude Code has no command: it signs in through the console. */
 export const addedAccountSchema = z.object({ account: claudeAccountSchema, sign_in_command: z.string().nullable() });

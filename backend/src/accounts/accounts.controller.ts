@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Put } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import {
   AGENT_MODELS,
   Agent,
@@ -11,6 +11,7 @@ import {
   addAccountSchema,
   agentOf,
   type ClaudeAccount,
+  cancelLoginQuerySchema,
   capabilitiesOf,
   Effort,
   HARNESS_AGENTS,
@@ -127,8 +128,8 @@ export class AccountsController {
 
   @Post()
   async add(@Body() body: unknown) {
-    const { agent } = parseInput(addAccountSchema, body ?? {}, 'body');
-    return { data: await this.accounts.add(agent) };
+    const { agent, display_name } = parseInput(addAccountSchema, body ?? {}, 'body');
+    return { data: await this.accounts.add(agent, display_name) };
   }
 
   @Patch(':id')
@@ -181,6 +182,23 @@ export class AccountsController {
     const { models } = parseInput(accountModelsPutSchema, body, 'body');
     this.settings.putModels(this.accounts.get(id), models);
     return { data: this.accounts.settingsChanged(id) };
+  }
+
+  /** The operator's Check all: every signed-in account's sign-in, Claude Code's usage after it. */
+  @Post('checks')
+  @HttpCode(200)
+  async checkAll(): Promise<{ data: ClaudeAccount[] }> {
+    this.codexModels.forget(null);
+    this.harnessModels.forget(null);
+    void this.claudeModels.refresh();
+    return { data: await this.accounts.checkAll() };
+  }
+
+  /** Reset to defaults: clears every Account setting of the account. */
+  @Delete(':id/settings')
+  @HttpCode(200)
+  async resetSettings(@Param() params: unknown): Promise<{ data: ClaudeAccount }> {
+    return { data: await this.accounts.resetSettings(parseInput(idParams, params, 'params').id) };
   }
 
   @Post(':id/checks')
@@ -236,8 +254,9 @@ export class AccountsController {
 
   @Delete(':id/logins')
   @HttpCode(204)
-  async cancelLogin(@Param() params: unknown): Promise<void> {
-    await this.accounts.cancelLogin(parseInput(idParams, params, 'params').id);
+  async cancelLogin(@Param() params: unknown, @Query() query: unknown): Promise<void> {
+    const { keep } = parseInput(cancelLoginQuerySchema, query ?? {}, 'query');
+    await this.accounts.cancelLogin(parseInput(idParams, params, 'params').id, keep === 'true');
   }
 
   @Post(':id/activate')

@@ -101,6 +101,22 @@ and Usage. The operator wants each of those rows built the console's way.
 37. Paired devices says how many are active and ended. Expired and revoked devices fold under Show N ended devices.
 38. Revoke asks first, and offers to require approval for new devices too when that is off.
 
+### Accounts
+
+39. Each account row says when its sign-in was last checked. Check all, above the agents, checks every signed-in
+    account one after another, then reads Claude Code's usage.
+40. Codex and Claude Code rows link Manage usage to the provider's own usage page for the plan.
+41. A Claude Code account's settings hold Read usage from Anthropic. Off, the console never asks the provider for that
+    account's usage, the row says usage reading off, and runs still report theirs.
+42. Reset to defaults, in an account's settings, asks first, then clears every Account setting and takes its secrets out
+    of the Keychain. The sign-in stays.
+43. An agent card's menu has Name it first…: the Display name the account shows by from the start, and how it signs in.
+    Empty keeps the email it signs in with.
+44. Skip for now, on a sign-in that is waiting, stops it and keeps the new account, not signed in, to sign in later.
+45. Settings › Accounts › Agent CLIs offers Remove for a CLI a package manager installed. It asks first and names the
+    command; it waits while runs use the CLI.
+46. On a Paired device without the settings Scope, Accounts says what that device can't do there.
+
 ## Settled
 
 - **All kinds in the Archive**: PR Sessions archived from the inbox show there too.
@@ -130,3 +146,6 @@ No change. Every action here was already the operator's own.
   `GET /remote-access/tailscale` gives `dns_name` while Tailscale runs.
 - `GET /diagnostics/system`, `GET /diagnostics/trace-file`, `POST /diagnostics/resources/samples`,
   `POST /diagnostics/logs-folder/open` (Settings scope); `POST /background-activity/power-readings`.
+- `POST /agent-accounts` takes `display_name?`. `DELETE /agent-accounts/:id/logins?keep=true` is Skip for now.
+- `POST /agent-accounts/checks` checks every signed-in account. `DELETE /agent-accounts/:id/settings` resets one.
+- `PATCH /agent-accounts/:id` takes `read_usage`. `DELETE /updates/agent-clis/:id` removes a CLI.

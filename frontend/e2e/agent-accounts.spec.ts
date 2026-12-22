@@ -415,7 +415,11 @@ test('Add an account has a card per agent, whose menu starts the sign-in it name
   await card.focus();
   await page.keyboard.press('Enter');
   const menu = page.getByRole('menu', { name: 'Add a Claude Code account' });
-  await expect(menu.getByRole('menuitem')).toHaveText(['Sign in in this browser', 'Get a sign-in link']);
+  await expect(menu.getByRole('menuitem')).toHaveText([
+    'Sign in in this browser',
+    'Get a sign-in link',
+    'Name it first…',
+  ]);
   await expect(menu.getByRole('menuitem', { name: 'Sign in in this browser' })).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(menu.getByRole('menuitem', { name: 'Get a sign-in link' })).toBeFocused();
@@ -556,7 +560,7 @@ test('Google Gemini and Antigravity sign in in this browser only: no sign-in lin
   for (const agent of ['Google Gemini', 'Antigravity']) {
     await openMenu(page, page.getByRole('button', { name: `Add a ${agent} account` }));
     const menu = page.getByRole('menu', { name: `Add a ${agent} account` });
-    await expect(menu.getByRole('menuitem')).toHaveText(['Sign in in this browser']);
+    await expect(menu.getByRole('menuitem')).toHaveText(['Sign in in this browser', 'Name it first…']);
     await page.keyboard.press('Escape');
   }
 });

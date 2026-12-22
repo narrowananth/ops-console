@@ -152,6 +152,8 @@ export const agentCliSchema = z.object({
   command: z.string().nullable(),
   /** For a manual install: how to update it by hand. */
   manual: z.string().nullable(),
+  /** What Remove runs, by how it was installed; null when the console cannot remove it (its own installer, manual). */
+  remove_command: z.string().nullable(),
   updating: z.boolean(),
   /** The last Update's outcome. */
   last: z.object({ ok: z.boolean(), message: z.string(), at: z.string(), output: z.string() }).nullable(),

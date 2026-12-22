@@ -6,6 +6,7 @@ import {
   type ClaudeAccount,
   Effort,
   HARNESS_AGENTS,
+  MANAGE_USAGE_URL,
   Model,
   RUNNABLE_AGENTS,
   type SessionDefaults,
@@ -41,7 +42,7 @@ import {
 } from '../lib/queries';
 import { useScopes } from '../lib/remote-queries';
 import { ascending } from '../lib/sort';
-import { ICON_BUTTON, Icon, RefreshAll, RefreshIcon, UseIcon } from './account-actions';
+import { CheckAll, ICON_BUTTON, Icon, RefreshAll, RefreshIcon, UseIcon } from './account-actions';
 import { AccountSettingsPanel } from './account-settings-panel';
 import { AccountSwitch, AllDisabledBanner, allDisabled, successorOf } from './account-switch';
 import {
@@ -271,13 +272,34 @@ function AccountRow({
             · {ago(account.usage_error.at)}
           </div>
         )}
-        {account.signed_in && (runnable || !account.enabled) && (
-          <div className="text-xs text-neutral-700">
-            {account.enabled
-              ? [account.smart_note, account.usage_seen_at && `usage seen ${ago(account.usage_seen_at)}`]
-                  .filter(Boolean)
-                  .join(' · ')
-              : 'Disabled: skipped by Use, Smart pick and failover. Runs going on it finish.'}
+        {account.signed_in && (
+          <div className="flex flex-wrap items-center gap-x-1 text-xs text-neutral-700">
+            <span>
+              {!account.enabled
+                ? 'Disabled: skipped by Use, Smart pick and failover. Runs going on it finish.'
+                : [
+                    runnable && account.smart_note,
+                    claude && !account.read_usage && 'usage reading off',
+                    runnable && account.usage_seen_at && `usage seen ${ago(account.usage_seen_at)}`,
+                    account.last_checked_at && `checked ${ago(account.last_checked_at)}`,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+            </span>
+            {MANAGE_USAGE_URL[account.agent] && (
+              <>
+                <span aria-hidden>·</span>
+                <a
+                  href={MANAGE_USAGE_URL[account.agent]}
+                  target="_blank"
+                  rel="noreferrer"
+                  title={`Open ${name}'s own usage page for this plan`}
+                  className="text-accent-700 underline-offset-2 hover:underline"
+                >
+                  Manage usage
+                </a>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -304,6 +326,16 @@ function AccountRow({
               ) : (
                 <Button className={ROW_BUTTON} disabled={login.isPending} onClick={startLogin}>
                   Sign in again
+                </Button>
+              )}
+              {!account.signed_in && (
+                <Button
+                  className={ROW_BUTTON}
+                  title="Stop this sign-in and keep the account, not signed in, to sign in later"
+                  disabled={cancel.isPending}
+                  onClick={() => cancel.mutate({ id: account.id, keep: true })}
+                >
+                  Skip for now
                 </Button>
               )}
               <Button
@@ -950,11 +982,14 @@ export function AccountsPane() {
         </div>
       )}
       <section aria-label="Agent accounts" className="mb-8">
-        <div className="mb-4 px-1">
-          <h2 className="m-0 text-[15px]">Agent accounts</h2>
-          <p className="mt-1 mb-0 text-xs text-neutral-700">
-            Each agent runs on its own accounts. Add one below; it joins its agent's group.
-          </p>
+        <div className="mb-4 flex flex-wrap items-start gap-3 px-1">
+          <div className="min-w-0 flex-1">
+            <h2 className="m-0 text-[15px]">Agent accounts</h2>
+            <p className="mt-1 mb-0 text-xs text-neutral-700">
+              Each agent runs on its own accounts. Add one below; it joins its agent's group.
+            </p>
+          </div>
+          {list.some((account) => account.signed_in) && !proxied && <CheckAll list={list} />}
         </div>
         <AddAccountGrid list={list} proxied={proxied} onClaudeLink={setLinkFor} onDialog={setSignIn} />
         {AGENTS.map((agent) => {

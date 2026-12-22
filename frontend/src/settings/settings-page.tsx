@@ -31,6 +31,12 @@ import { WorktreesPane } from './worktrees-pane';
  */
 const SETTINGS_SCOPED: SettingsTab[] = ['accounts', 'storage', 'text', 'keybindings', 'worktrees'];
 
+/** What a Paired device without the `settings` Scope can't do on a tab, said in the tab's own terms. */
+const READ_ONLY_NOTE: Partial<Record<SettingsTab, string>> = {
+  accounts:
+    "This device can see the agent accounts and their usage, but can't add, sign in, sign out, switch, enable or set up an account, or update the agent CLIs.",
+};
+
 /** A section a link names after `#` scrolls into view once its tab is drawn. */
 function useScrollToSection(tab: SettingsTab) {
   const { hash } = useLocation();
@@ -146,8 +152,9 @@ function SettingsTabs() {
       <div className="mx-auto w-full max-w-[1400px] px-8 py-6 max-[900px]:px-4 max-[900px]:py-4">
         <section aria-label={current?.label} className="min-w-0 motion-safe:animate-rise-in" key={tab}>
           {readOnly && (
-            <p className="m-0 mb-4 text-xs text-neutral-700">
-              This device can read this tab but not change it. Pair it with the settings scope to change it.
+            <p role="note" className="m-0 mb-4 text-xs text-neutral-700">
+              {READ_ONLY_NOTE[tab] ?? 'This device can read this tab but not change it.'} Pair it with the settings
+              scope to change it.
             </p>
           )}
           <div ref={(node) => node?.toggleAttribute('inert', readOnly)} className="contents">

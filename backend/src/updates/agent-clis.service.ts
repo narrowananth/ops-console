@@ -125,6 +125,33 @@ export function installHow(cli: CliSpec, found: string, platform: NodeJS.Platfor
   return { install: AgentCliInstall.Own, command: [cli.id, 'update'], manual: null };
 }
 
+/**
+ * How Remove takes the CLI off the machine, by the package manager that put it there; null for the CLI's own installer
+ * and a manual install, which the operator removes by hand.
+ */
+export function removeCommand(cli: CliSpec, how: InstallHow): string[] | null {
+  const pkg = cli.npm;
+  const [tool, , ...rest] = how.command ?? [];
+  switch (how.install) {
+    case AgentCliInstall.Homebrew:
+      return tool === 'brew' ? ['brew', 'uninstall', ...rest] : null;
+    case AgentCliInstall.Npm:
+      return pkg === null || !how.command
+        ? null
+        : how.command.map((part) => (part === 'install' ? 'uninstall' : part === `${pkg}@latest` ? pkg : part));
+    case AgentCliInstall.Pnpm:
+      return pkg === null ? null : ['pnpm', 'remove', '-g', pkg];
+    case AgentCliInstall.Bun:
+      return pkg === null ? null : ['bun', 'remove', '-g', pkg];
+    case AgentCliInstall.Yarn:
+      return pkg === null ? null : ['yarn', 'global', 'remove', pkg];
+    case AgentCliInstall.Volta:
+      return pkg === null ? null : ['volta', 'uninstall', pkg];
+    default:
+      return null;
+  }
+}
+
 /** The version in what `--version` printed: `2.1.4`, or Cursor's dated `2026.01.15-1a2b3c`. */
 export function parseVersion(text: string): string | null {
   return /\d{4}\.\d{2}\.\d{2}-[0-9a-f]+|\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.]+)?/.exec(text)?.[0] ?? null;
@@ -311,6 +338,7 @@ export class AgentClisService implements OnApplicationBootstrap, OnModuleDestroy
         install: row?.how?.install ?? null,
         command: row?.how?.command?.join(' ') ?? null,
         manual: row?.how?.manual ?? null,
+        remove_command: row?.how ? (removeCommand(spec, row.how)?.join(' ') ?? null) : null,
         updating: this.updating.has(spec.id),
         last: this.last.get(spec.id) ?? null,
         runs_going: going.get(spec.agent) ?? 0,
@@ -386,6 +414,63 @@ export class AgentClisService implements OnApplicationBootstrap, OnModuleDestroy
     const done = this.queue.then(() => this.runUpdate(row, options.dropIfBusy === true));
     this.queue = done.catch(() => undefined);
     return this.state();
+  }
+
+  /**
+   * Removes one CLI with the package manager that installed it. Refused as Update is: while it updates, for an install
+   * the console cannot remove, and while a run of its agent goes. Its outcome follows as events.
+   */
+  async remove(id: AgentCliId): Promise<AgentClis> {
+    if (this.rows.size === 0) await this.check();
+    const row = this.rows.get(id);
+    const name = AGENT_NAME[CLI_SPECS[id].agent];
+    if (!row?.path || !row.how) throw new ApiError(409, ErrorCode.InvalidState, `${name}'s CLI is not installed.`);
+    if (this.updating.has(id)) {
+      throw new ApiError(409, ErrorCode.InvalidState, 'An update is already running for this CLI.');
+    }
+    const command = removeCommand(row.spec, row.how);
+    if (command === null) {
+      throw new ApiError(
+        409,
+        ErrorCode.InvalidState,
+        `The console can't remove this CLI: remove it with ${row.how.install === AgentCliInstall.Own ? 'its own installer' : 'the tool that installed it'}.`,
+      );
+    }
+    if ((this.runsByAgent().get(row.spec.agent) ?? 0) > 0) {
+      throw new ApiError(409, ErrorCode.InvalidState, `Runs are using ${name}. Finish or stop them, then remove it.`);
+    }
+    this.updating.add(id);
+    this.changed();
+    const done = this.queue.then(() => this.runRemove(row, command));
+    this.queue = done.catch(() => undefined);
+    return this.state();
+  }
+
+  private async runRemove(row: Row, [command, ...args]: string[]): Promise<void> {
+    const id = row.spec.id;
+    try {
+      if (!command) return;
+      const searchPath = await this.host.loginPath();
+      this.log.log(`removing ${id}: ${[command, ...args].join(' ')}`);
+      const result = await this.host.run(command, args, searchPath);
+      const after = await this.read(row.spec, searchPath, false);
+      this.rows.set(id, after);
+      const lastLine = result.output.trim().split(/\r?\n/).at(-1) ?? '';
+      this.last.set(id, {
+        ok: result.code === 0 && after.path === null,
+        message:
+          result.code !== 0
+            ? `The removal failed${lastLine ? `: ${lastLine}` : ` (exit code ${result.code})`}.`
+            : after.path === null
+              ? 'Removed.'
+              : `The removal finished, but another copy is still at ${after.path}.`,
+        at: new Date().toISOString(),
+        output: result.output,
+      });
+    } finally {
+      this.updating.delete(id);
+      this.changed();
+    }
   }
 
   /** Waits for every update started so far; for tests and Update everything's end. */
