@@ -116,6 +116,7 @@ import type { SetupTools } from './setup-tools';
 import { SIDE_CHAT_TITLE, sideChatNote } from './side-chat-note';
 import { type ResolvedSkill, SkillMenuService } from './skill-menu.service';
 import { type CutSubagent, carryOnText, MOVED_TEXT, REFUSED_TEXT, SWITCHED_TEXT } from './subagents';
+import type { ThemeTools } from './theme-tools';
 import { Transcripts } from './transcripts';
 import { SHARED_FOLDER_MESSAGE, TurnCheckpoints } from './turn-checkpoints';
 
@@ -443,6 +444,11 @@ export class AgentRuntime implements OnModuleDestroy {
   /** Who runs the process tools. Set once by the Processes module. */
   setProcessTools(tools: ProcessTools): void {
     this.tools.processTools = tools;
+  }
+
+  /** Who reads and sets the Environment theme for `read_theme` and `set_theme`. Set once by the Themes module. */
+  setThemeTools(tools: ThemeTools): void {
+    this.tools.themeTools = tools;
   }
 
   /** The Session's agent: the one it ran on, or the one its model names before its first run. */

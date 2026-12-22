@@ -40,6 +40,7 @@ import {
   startProcessInputSchema,
 } from '../session-tools';
 import { parseSetupCall, type SetupTools, setupToolOf } from '../setup-tools';
+import { SET_THEME_TOOL, setThemeInputSchema, type ThemeTools } from '../theme-tools';
 
 /** The console's own tools one run gets, whichever agent runs it. */
 export type RunConsoleTools = {
@@ -79,6 +80,8 @@ export class ConsoleTools {
   processTools: ProcessTools | null = null;
   /** Who reads a Session's conversation for `read_session`. Set once by the runtime. */
   sessionReader: SessionReader | null = null;
+  /** Who reads and sets the Environment theme. Set once by the Themes module. */
+  themeTools: ThemeTools | null = null;
 
   constructor(
     @Inject(OutputFiles) private readonly outputs: OutputFiles,
@@ -140,6 +143,8 @@ export class ConsoleTools {
           callId: () => run.renderCallIds.shift() ?? '',
         }
       : null;
+    // The theme tools: the operator's chat, which restyles the console when asked.
+    const theme = operatorChat ? this.themeTools : null;
     const offered = {
       opener,
       prAction,
@@ -154,6 +159,7 @@ export class ConsoleTools {
       reader,
       groups,
       html,
+      theme,
     };
     const names = Object.entries(offered)
       .filter(([, one]) => one)
@@ -190,6 +196,16 @@ export class ConsoleTools {
       // The tool reads its call id from here: the page is kept under it, and the Session page finds it by it.
       run.renderCallIds.push(stepId);
       return null;
+    }
+    if (toolName === SET_THEME_TOOL) {
+      const parsed = setThemeInputSchema.safeParse(toolInput);
+      if (!parsed.success) return null;
+      const { theme_id, theme, appearance } = parsed.data;
+      const parts = [
+        theme_id === undefined ? null : `${theme ? 'publish and use' : 'use'} theme ${theme_id}`,
+        appearance === undefined ? null : `mode ${appearance}`,
+      ].filter((part) => part !== null);
+      return { kind: ActionKind.Query, target: 'theme', command: `set_theme ${parts.join(', ')}` };
     }
     if (SESSION_GROUP_WRITE_TOOLS.has(toolName)) {
       return { kind: ActionKind.Query, target: 'session groups', command: stepText(toolName, toolInput) };

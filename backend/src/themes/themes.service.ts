@@ -2,7 +2,14 @@ import { createReadStream, type FSWatcher, watch } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
-import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  type OnApplicationBootstrap,
+  type OnModuleDestroy,
+  Optional,
+} from '@nestjs/common';
 import {
   BUILT_IN_THEME_IDS,
   EMPTY_THEME_DEFAULTS,
@@ -25,6 +32,8 @@ import {
   type ThemesState,
   themeDefaultsSchema,
 } from '@ops-console/shared';
+import { AgentRuntime } from '../agent/runtime';
+import type { ThemeTools } from '../agent/theme-tools';
 import { DATA_DIR } from '../common/data-dir';
 import { ApiError, validationFailed } from '../common/errors';
 import type { ServedFile } from '../common/serve-file';
@@ -55,7 +64,7 @@ const BUILT_IN_IDS: ReadonlySet<string> = new Set([STANDARD_THEME_ID, ...BUILT_I
  * by the API, the CLI or by hand, sends `themes.changed`.
  */
 @Injectable()
-export class ThemesService implements OnApplicationBootstrap, OnModuleDestroy {
+export class ThemesService implements ThemeTools, OnApplicationBootstrap, OnModuleDestroy {
   private readonly log = new Logger('themes');
   readonly dir: string;
   private readonly defaultsFile: string;
@@ -65,7 +74,9 @@ export class ThemesService implements OnApplicationBootstrap, OnModuleDestroy {
   constructor(
     @Inject(DATA_DIR) private readonly dataDir: string,
     @Inject(WsHub) private readonly hub: WsHub,
+    @Optional() @Inject(AgentRuntime) runtime: AgentRuntime | null = null,
   ) {
+    runtime?.setThemeTools(this);
     this.dir = path.join(dataDir, THEMES_DIR);
     this.defaultsFile = path.join(dataDir, THEME_DEFAULTS_FILE);
   }
