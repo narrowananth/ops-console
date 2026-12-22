@@ -115,6 +115,7 @@ palette's Open issue and Open issues on the tracker. Keybinding `issues.open`, M
 
 - **Issue tracker**: where a Repo's issues live.
 - **Tracker account**: a tracker host, organization or workspace the console keeps a token for.
+- **Linked issue**: an issue tied to a Session, by starting from it or linking it in the Session panel.
 
 ## ADR
 
