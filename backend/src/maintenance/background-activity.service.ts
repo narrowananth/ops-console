@@ -48,7 +48,7 @@ const TICK_MS = 1000;
 /** Lapsed leases go at this pace (t3code's sweep). */
 const SWEEP_MS = 15_000;
 
-type Lease = { repoIds: string[]; foreground: boolean; expiresAt: number };
+type Lease = { repoIds: string[]; foreground: boolean; lowPower: boolean; expiresAt: number };
 type FetchState = { nextAt: number; failures: number; quiet: number; running: boolean };
 
 /**
@@ -86,7 +86,8 @@ export class BackgroundActivityService implements OnApplicationBootstrap, Before
       default: BACKGROUND_ACTIVITY_DEFAULT,
       onChange: () => {
         this.applyProviderChecks();
-        this.publish();
+        // A new reading interval takes effect from a reading now.
+        void this.readPower();
       },
     });
   }
@@ -121,8 +122,10 @@ export class BackgroundActivityService implements OnApplicationBootstrap, Before
     return pauseReasons(this.knobs(), this.host);
   }
 
+  /** An interval of 0 turns the timed checks off; a sign-in or a run still reads an account. */
   private applyProviderChecks(): void {
-    this.accounts.setUsagePolling(this.knobs().provider_check_minutes * 60_000, () => this.paused().length > 0);
+    const minutes = this.knobs().provider_check_minutes;
+    this.accounts.setUsagePolling(minutes === 0 ? null : minutes * 60_000, () => this.paused().length > 0);
   }
 
   /** Reads the machine once, then again after the profile's interval: the longer one while it is locked. */
@@ -138,10 +141,14 @@ export class BackgroundActivityService implements OnApplicationBootstrap, Before
     }
     this.publish();
     if (this.stopped || (this.options.tickMs ?? TICK_MS) === 0) return;
-    const { poll } = this.knobs();
-    const seconds = this.host.locked === true ? poll.idle_seconds : poll.active_seconds;
-    this.powerTimer = setTimeout(() => void this.readPower(), seconds * 1000);
+    this.powerTimer = setTimeout(() => void this.readPower(), this.nextPowerReadSeconds() * 1000);
     this.powerTimer.unref();
+  }
+
+  /** Seconds to the next reading of the machine: the locked interval while it is locked. */
+  nextPowerReadSeconds(): number {
+    const knobs = this.knobs();
+    return this.host.locked === true ? knobs.power_idle_seconds : knobs.power_active_seconds;
   }
 
   /** A tab says it shows these Repos for `ttl_ms`; no Repos ends its lease. */
@@ -151,6 +158,7 @@ export class BackgroundActivityService implements OnApplicationBootstrap, Before
       this.leases.set(clientId, {
         repoIds: [...new Set(lease.repo_ids)],
         foreground: lease.foreground,
+        lowPower: lease.low_power === true,
         expiresAt: now + (lease.ttl_ms ?? LEASE_DEFAULT_TTL_MS),
       });
     }
@@ -159,7 +167,8 @@ export class BackgroundActivityService implements OnApplicationBootstrap, Before
 
   /**
    * The Repos fetched now: held by a live lease, from a tab in the foreground unless the profile is Performance, while
-   * nothing pauses background work and the interval is not 0.
+   * nothing pauses background work and the interval is not 0. With Pause on browser low power, a lease from a browser
+   * low on battery holds nothing.
    */
   fetchingRepoIds(now = Date.now()): string[] {
     const setting = this.setting();
@@ -169,6 +178,7 @@ export class BackgroundActivityService implements OnApplicationBootstrap, Before
     const ids = new Set<string>();
     for (const lease of this.leases.values()) {
       if (lease.expiresAt <= now || !(lease.foreground || anyTab)) continue;
+      if (knobs.pause_on_client_low_power && lease.lowPower) continue;
       for (const id of lease.repoIds) ids.add(id);
     }
     return [...ids].sort();
@@ -228,7 +238,7 @@ export class BackgroundActivityService implements OnApplicationBootstrap, Before
 
   snapshot(now = Date.now()): BackgroundActivity {
     const setting = this.setting();
-    const { poll: _poll, ...knobs } = resolveBackground(setting);
+    const knobs = resolveBackground(setting);
     return {
       setting,
       knobs,

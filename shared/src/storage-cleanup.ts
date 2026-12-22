@@ -102,10 +102,15 @@ export const STORAGE_CLEANUP_SETTING = 'storage_cleanup';
 export const storageCleanupSettingSchema = z.object({
   /** Rotated log and trace files older than this many days go; null keeps them until rotation drops them. */
   logs_after_days: afterDays,
+  /**
+   * A Session's browser panel data (cookies, cache, local storage) unused this many days goes; its tabs open signed
+   * out. Null keeps it until the Session goes.
+   */
+  browser_after_days: afterDays.default(null),
 });
 export type StorageCleanupSetting = z.infer<typeof storageCleanupSettingSchema>;
 
-export const STORAGE_CLEANUP_DEFAULT: StorageCleanupSetting = { logs_after_days: null };
+export const STORAGE_CLEANUP_DEFAULT: StorageCleanupSetting = { logs_after_days: null, browser_after_days: null };
 
 export enum CleanupTrigger {
   Automatic = 'automatic',
@@ -119,6 +124,8 @@ export enum CleanupEntryKind {
   Folder = 'folder',
   /** Rotated log or trace files. */
   Logs = 'logs',
+  /** A Session's browser panel data. */
+  Browser = 'browser',
 }
 
 export enum CleanupOutcome {

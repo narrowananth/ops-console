@@ -2,6 +2,7 @@ import {
   type AccountEndpointPut,
   type AdminAccessChange,
   AGENT_CLI_AUTO_UPDATE,
+  AGENT_CLI_UPDATE_CHECKS,
   type Agent,
   type AgentAccountsSetting,
   type AgentCliId,
@@ -336,6 +337,15 @@ export function useAgentCliAutoUpdate() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (on: boolean) => apiSend('PATCH', '/settings', { [AGENT_CLI_AUTO_UPDATE]: on }, z.unknown()),
+    onSettled: () => void client.invalidateQueries({ queryKey: queryKeys.agentClis }),
+  });
+}
+
+/** The Check for newer agent CLIs switch. */
+export function useAgentCliUpdateChecks() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (on: boolean) => apiSend('PATCH', '/settings', { [AGENT_CLI_UPDATE_CHECKS]: on }, z.unknown()),
     onSettled: () => void client.invalidateQueries({ queryKey: queryKeys.agentClis }),
   });
 }

@@ -276,4 +276,19 @@ describe('agent CLI updates', () => {
     await service.settled();
     expect(host.runs).toHaveLength(2);
   });
+
+  it('with Check for newer agent CLIs off, the timed sweep reads nothing and updates nothing; a manual check still reads', async () => {
+    const { api, host, service } = await start();
+    await api.patch('/settings', { agent_cli_auto_update: true, agent_cli_update_checks: false });
+    const now = Date.now();
+    await service.sweep(now);
+    await service.sweep(now + 2 * RELEASE_AGE_MS);
+    await service.settled();
+    expect(host.runs).toEqual([]);
+    const first = (await api.get('/updates/agent-clis')).body.data;
+    expect(first.update_checks).toBe(false);
+    expect(first.clis.every((cli: { latest: string | null }) => cli.latest === null)).toBe(true);
+    const checked = await api.post('/updates/agent-clis/checks');
+    expect(checked.body.data.clis.some((cli: { latest: string | null }) => cli.latest !== null)).toBe(true);
+  });
 });

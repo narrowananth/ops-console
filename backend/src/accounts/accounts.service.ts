@@ -231,17 +231,23 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   /** How often the scheduled usage and sign-in reads run, and whether one is skipped: Background activity's to set. */
-  private usagePolling: { everyMs: number; paused: () => boolean } = { everyMs: USAGE_POLL_MS, paused: () => false };
+  private usagePolling: { everyMs: number | null; paused: () => boolean } = {
+    everyMs: USAGE_POLL_MS,
+    paused: () => false,
+  };
+  private usagePollsArmed = false;
 
-  /** Sets the provider check interval and the pause; the next scheduled read waits the new interval. */
-  setUsagePolling(everyMs: number, paused: () => boolean): void {
+  /** Sets the provider check interval, null for none, and the pause; the next scheduled read waits the new interval. */
+  setUsagePolling(everyMs: number | null, paused: () => boolean): void {
     const changed = everyMs !== this.usagePolling.everyMs;
     this.usagePolling = { everyMs, paused };
-    if (changed && this.usageTimer !== undefined) this.armUsagePolls();
+    if (changed && this.usagePollsArmed) this.armUsagePolls();
   }
 
   private armUsagePolls(): void {
+    this.usagePollsArmed = true;
     clearInterval(this.usageTimer);
+    if (this.usagePolling.everyMs === null) return;
     this.usageTimer = setInterval(() => {
       if (!this.usagePolling.paused()) void this.pollUsage(true);
     }, this.usagePolling.everyMs);

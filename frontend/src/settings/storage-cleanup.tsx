@@ -86,7 +86,9 @@ export function StorageCleanupRows() {
     global !== undefined &&
     (cleanupOn(global) ||
       (repos.data?.data ?? []).some((repo) => cleanupOn(resolveWorktreeCleanup(global, repo.worktree_cleanup))) ||
-      settings.data?.storage_cleanup.logs_after_days !== null);
+      settings.data?.storage_cleanup.logs_after_days !== null ||
+      settings.data?.storage_cleanup.browser_after_days !== null);
+  const storage = settings.data?.storage_cleanup;
   const running = run.isPending || state.data?.running === true;
   const report = state.data ? latest(state.data.automatic, state.data.manual) : null;
   const failed = report?.counts.failed ?? 0;
@@ -98,14 +100,24 @@ export function StorageCleanupRows() {
         value={settings.data?.storage_cleanup.logs_after_days ?? null}
         min={1}
         disabled={!settings.data}
-        onChange={(logs_after_days) => patch.mutate({ storage_cleanup: { logs_after_days } })}
+        onChange={(logs_after_days) => storage && patch.mutate({ storage_cleanup: { ...storage, logs_after_days } })}
+      />
+      <DaysRule
+        title="Delete old browser data"
+        text="A Session's browser panel data (cookies, cache, local storage) unused this long goes; its pages open signed out. A browser that is open keeps its data."
+        value={storage?.browser_after_days ?? null}
+        min={1}
+        disabled={!settings.data}
+        onChange={(browser_after_days) =>
+          storage && patch.mutate({ storage_cleanup: { ...storage, browser_after_days } })
+        }
       />
       <RuleRow
         title="Delete now"
         text={
           <>
-            Run the worktree cleanup rules and log retention now, and see what was removed, kept, or orphaned. Folders
-            no Session uses are listed and never deleted.
+            Run the worktree cleanup rules and log and browser data retention now, and see what was removed, kept, or
+            orphaned. Folders no Session uses are listed and never deleted.
             {report && (
               <span className="mt-1 block" data-testid="cleanup-summary">
                 Last run {new Date(report.finished_at).toLocaleString()}. {formatBytes(report.freed_bytes)} recovered.

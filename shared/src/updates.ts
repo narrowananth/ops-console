@@ -164,12 +164,16 @@ export const agentClisSchema = z.object({
   clis: z.array(agentCliSchema),
   /** Settings › About › Update agent CLIs automatically. */
   auto_update: z.boolean(),
+  /** Check for newer agent CLIs: off, the console looks only when the operator asks. */
+  update_checks: z.boolean(),
   checked_at: z.string().nullable(),
 });
 export type AgentClis = z.infer<typeof agentClisSchema>;
 
 /** The Update agent CLIs automatically setting's key. Off by default, as t3code's. */
 export const AGENT_CLI_AUTO_UPDATE = 'agent_cli_auto_update';
+/** The Check for newer agent CLIs setting's key. On by default. */
+export const AGENT_CLI_UPDATE_CHECKS = 'agent_cli_update_checks';
 
 /** In the data folder: the copy of the database an update keeps until the new version answers, one at a time. */
 export const DB_BACKUP_DIR = 'db-backup';

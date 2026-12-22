@@ -3,6 +3,7 @@ import os from 'node:os';
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
 import {
   AGENT_CLI_AUTO_UPDATE,
+  AGENT_CLI_UPDATE_CHECKS,
   AGENT_NAME,
   Agent,
   type AgentCli,
@@ -264,6 +265,7 @@ export class AgentClisService implements OnApplicationBootstrap, OnModuleDestroy
     @Inject(SettingsRegistry) registry: SettingsRegistry,
   ) {
     registry.register({ key: AGENT_CLI_AUTO_UPDATE, schema: z.boolean(), default: false });
+    registry.register({ key: AGENT_CLI_UPDATE_CHECKS, schema: z.boolean(), default: true });
     registry.register({ key: AUTO_RECORD, schema: autoRecordSchema, default: {} });
   }
 
@@ -278,6 +280,11 @@ export class AgentClisService implements OnApplicationBootstrap, OnModuleDestroy
 
   autoUpdate(): boolean {
     return this.settings.get(AGENT_CLI_AUTO_UPDATE, z.boolean());
+  }
+
+  /** Off, the timed sweep neither looks for newer CLIs nor updates one; Check the CLIs again still does. */
+  updateChecks(): boolean {
+    return this.settings.get(AGENT_CLI_UPDATE_CHECKS, z.boolean());
   }
 
   state(): AgentClis {
@@ -309,32 +316,41 @@ export class AgentClisService implements OnApplicationBootstrap, OnModuleDestroy
         runs_going: going.get(spec.agent) ?? 0,
       };
     });
-    return { clis, auto_update: this.autoUpdate(), checked_at: this.checkedAt };
+    return { clis, auto_update: this.autoUpdate(), update_checks: this.updateChecks(), checked_at: this.checkedAt };
   }
 
-  /** Finds each CLI again and reads its version and the newest one. */
-  check(): Promise<AgentClis> {
-    this.checking ??= this.readAll().finally(() => {
+  /**
+   * Finds each CLI again and reads its version, and the newest one when `newest` is true: by default while Check for
+   * newer agent CLIs is on. The operator's own Check passes true.
+   */
+  check(newest = this.updateChecks()): Promise<AgentClis> {
+    this.checking ??= this.readAll(newest).finally(() => {
       this.checking = null;
     });
     return this.checking.then(() => this.state());
   }
 
-  private async readAll(): Promise<void> {
+  private async readAll(newest: boolean): Promise<void> {
     const searchPath = await this.host.loginPath();
-    const rows = await Promise.all(Object.values(CLI_SPECS).map((spec) => this.read(spec, searchPath)));
+    const rows = await Promise.all(
+      Object.values(CLI_SPECS).map(async (spec) => {
+        const row = await this.read(spec, searchPath, newest);
+        // Not looked up this time: keep what the last lookup found.
+        return newest ? row : { ...row, latest: this.rows.get(spec.id)?.latest ?? null };
+      }),
+    );
     this.rows = new Map(rows.map((row) => [row.spec.id, row]));
     this.checkedAt = new Date().toISOString();
     this.changed();
   }
 
-  private async read(spec: CliSpec, searchPath: string): Promise<Row> {
+  private async read(spec: CliSpec, searchPath: string, newest = true): Promise<Row> {
     const found = await this.host.find(spec.id, searchPath);
     if (found === null) return { spec, path: null, version: null, latest: null, how: null };
     const how = installHow(spec, found, this.host.platform);
     const [version, latest] = await Promise.all([
       this.host.version(found, searchPath),
-      this.host.latest(spec, how, searchPath),
+      newest ? this.host.latest(spec, how, searchPath) : null,
     ]);
     return { spec, path: found, version, latest, how };
   }
@@ -425,11 +441,12 @@ export class AgentClisService implements OnApplicationBootstrap, OnModuleDestroy
   }
 
   /**
-   * The automatic sweep: reads the CLIs again, then updates each one behind whose newest release has been out a day,
+   * The automatic sweep, while Check for newer agent CLIs is on: reads the CLIs again, then updates each one behind whose newest release has been out a day,
    * while no agent run is going, at most `AUTO_ATTEMPTS` times per version, a day apart.
    */
   async sweep(now = Date.now()): Promise<void> {
-    await this.check();
+    if (!this.updateChecks()) return;
+    await this.check(true);
     const record: AutoRecord = { ...this.settings.get(AUTO_RECORD, autoRecordSchema) };
     for (const cli of this.state().clis) {
       if (cli.latest === null) continue;

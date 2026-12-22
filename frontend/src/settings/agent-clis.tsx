@@ -2,7 +2,13 @@ import { AgentCliInstall, AgentCliStatus } from '@ops-console/shared';
 import { Section } from '../app/page';
 import { Button, Spinner } from '../components/ui/button';
 import { Toggle } from '../components/ui/toggle';
-import { useAgentCliAutoUpdate, useAgentClis, useCheckAgentClis, useUpdateAgentCli } from '../lib/queries';
+import {
+  useAgentCliAutoUpdate,
+  useAgentClis,
+  useAgentCliUpdateChecks,
+  useCheckAgentClis,
+  useUpdateAgentCli,
+} from '../lib/queries';
 import { Row } from './about-updates';
 
 const INSTALL_NAMES: Record<AgentCliInstall, string> = {
@@ -25,6 +31,7 @@ export function AgentClisSection() {
   const check = useCheckAgentClis();
   const update = useUpdateAgentCli();
   const auto = useAgentCliAutoUpdate();
+  const checks = useAgentCliUpdateChecks();
   if (!clis) return null;
   return (
     <Section title="Agent CLIs" sub="The agent programs on this machine, and how they stay up to date.">
@@ -63,12 +70,27 @@ export function AgentClisSection() {
           </Row>
         ))}
         <Row
+          title="Check for newer agent CLIs"
+          text="Looks up the newest release of each CLI every few hours. Off, the console looks only when you press Check the CLIs again."
+        >
+          <Toggle
+            label="Check for newer agent CLIs"
+            checked={clis.update_checks}
+            onChange={(on) => checks.mutate(on)}
+          />
+        </Row>
+        <Row
           title="Update agent CLIs automatically"
-          text="Installs a newer CLI once it has been out a day and no agent is working. Pinned or manually installed CLIs are left alone."
+          text={
+            clis.update_checks
+              ? 'Installs a newer CLI once it has been out a day and no agent is working. Pinned or manually installed CLIs are left alone.'
+              : 'Needs Check for newer agent CLIs on.'
+          }
         >
           <Toggle
             label="Update agent CLIs automatically"
-            checked={clis.auto_update}
+            checked={clis.auto_update && clis.update_checks}
+            disabled={!clis.update_checks}
             onChange={(on) => auto.mutate(on)}
           />
         </Row>

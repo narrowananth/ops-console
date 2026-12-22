@@ -23,7 +23,7 @@ export class AgentClisController {
   @Post('checks')
   @HttpCode(200)
   async check(): Promise<{ data: AgentClis }> {
-    return { data: await this.clis.check() };
+    return { data: await this.clis.check(true) };
   }
 
   /** Starts the update; `agent_clis.changed` follows as it ends. */

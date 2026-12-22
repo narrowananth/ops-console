@@ -52,9 +52,23 @@ const FETCH_OPTIONS = [
   { value: 300, label: '5 min' },
 ];
 const PROVIDER_OPTIONS = [
+  { value: 0, label: 'Off' },
   { value: 1, label: '1 min' },
   { value: 5, label: '5 min' },
   { value: 15, label: '15 min' },
+];
+
+const POWER_ACTIVE_OPTIONS = [
+  { value: 15, label: '15 s' },
+  { value: 30, label: '30 s' },
+  { value: 60, label: '1 min' },
+  { value: 300, label: '5 min' },
+];
+const POWER_IDLE_OPTIONS = [
+  { value: 120, label: '2 min' },
+  { value: 300, label: '5 min' },
+  { value: 600, label: '10 min' },
+  { value: 1800, label: '30 min' },
 ];
 
 const repos = (count: number) => (count === 1 ? '1 Repo' : `${count} Repos`);
@@ -192,6 +206,17 @@ export function BackgroundActivityRows() {
           {pauseRow('Pause when this machine is locked', 'pause_when_locked')}
           {pauseRow('Pause in Low Power Mode', 'pause_on_low_power')}
           {pauseRow('Pause on battery', 'pause_on_battery')}
+          <RuleRow
+            title="Pause for a browser low on battery"
+            text="A tab in a browser running on battery at 20% or less fetches nothing in the background. Browsers without a battery reading never count as low."
+          >
+            <Toggle
+              label="Pause for a browser low on battery"
+              checked={knobs?.pause_on_client_low_power ?? false}
+              disabled={!knobs}
+              onChange={(pause_on_client_low_power) => override({ pause_on_client_low_power })}
+            />
+          </RuleRow>
           <RuleRow title="Git fetch interval" text="How often a Repo open in a visible tab is fetched from origin.">
             {knobs && (
               <Choice
@@ -202,13 +227,42 @@ export function BackgroundActivityRows() {
               />
             )}
           </RuleRow>
-          <RuleRow title="Agent check interval" text="How often the agents' sign-ins and usage are read.">
+          <RuleRow
+            title="Agent check interval"
+            text="How often the agents' sign-ins and usage are read. Off reads them only at sign-in and while a run goes."
+          >
             {knobs && (
               <Choice
                 label="Agent check interval"
                 value={knobs.provider_check_minutes}
                 options={PROVIDER_OPTIONS}
                 onChange={(provider_check_minutes) => override({ provider_check_minutes })}
+              />
+            )}
+          </RuleRow>
+          <RuleRow
+            title="Power reading interval"
+            text="How often the machine's lock, Low Power Mode and battery are read while it is in use."
+          >
+            {knobs && (
+              <Choice
+                label="Power reading interval"
+                value={knobs.power_active_seconds}
+                options={POWER_ACTIVE_OPTIONS}
+                onChange={(power_active_seconds) => override({ power_active_seconds })}
+              />
+            )}
+          </RuleRow>
+          <RuleRow
+            title="Power reading interval while locked"
+            text="How often they are read while the machine is locked."
+          >
+            {knobs && (
+              <Choice
+                label="Power reading interval while locked"
+                value={knobs.power_idle_seconds}
+                options={POWER_IDLE_OPTIONS}
+                onChange={(power_idle_seconds) => override({ power_idle_seconds })}
               />
             )}
           </RuleRow>

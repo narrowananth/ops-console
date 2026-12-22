@@ -67,6 +67,7 @@ const clis = {
     },
   ],
   auto_update: false,
+  update_checks: true,
   checked_at: new Date().toISOString(),
 };
 
@@ -179,6 +180,10 @@ test('Accounts shows the agent CLIs by how each updates, and their automatic opt
   await expect
     .poll(() => sent.map((one) => `${one.method} ${one.path}`))
     .toEqual(expect.arrayContaining(['POST /api/updates/agent-clis/claude', 'PATCH /api/settings']));
+  await clis.getByRole('switch', { name: 'Check for newer agent CLIs' }).click();
+  await expect
+    .poll(() => sent.map((one) => one.body))
+    .toEqual(expect.arrayContaining([{ agent_cli_update_checks: false }]));
 });
 
 test('About shows the version and the Update track, and no agent CLI', async ({ page }) => {

@@ -94,3 +94,18 @@ test('Settings › Storage & privacy › Database offers Reclaim from 1 GiB', as
   await expect(section.getByRole('button', { name: 'Reclaiming…' })).toBeDisabled();
   expect(state.reclaims).toBe(1);
 });
+
+test('Dismiss hides the Reclaim offer in this browser until another 1 GiB is free', async ({ page }) => {
+  const state = await maintenance(page, calm);
+  await open(page, '/settings?tab=storage');
+  const section = page.getByRole('region', { name: 'Database' });
+  await section.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(section.getByRole('button', { name: 'Reclaim' })).toHaveCount(0);
+  await expect(section).toContainText('Reclaim dismissed');
+  await page.reload();
+  await expect(section).toContainText('Reclaim dismissed');
+
+  state.current = { ...calm, database: { ...calm.database, reclaimable_bytes: 3 * GiB + 1 } };
+  await page.reload();
+  await expect(section.getByRole('button', { name: 'Reclaim' })).toBeVisible();
+});

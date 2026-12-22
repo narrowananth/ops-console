@@ -198,10 +198,14 @@ export class StorageCleanupService implements OnApplicationBootstrap {
     return this.settings.get(STORAGE_CLEANUP_SETTING, storageCleanupSettingSchema).logs_after_days;
   }
 
-  /** Whether a rule is on anywhere, or logs retention. */
+  private browserAfterDays(): number | null {
+    return this.settings.get(STORAGE_CLEANUP_SETTING, storageCleanupSettingSchema).browser_after_days;
+  }
+
+  /** Whether a rule is on anywhere, or logs or browser data retention. */
   private anythingOn(): boolean {
     const global = this.globalRules();
-    if (cleanupOn(global) || this.logsAfterDays() !== null) return true;
+    if (cleanupOn(global) || this.logsAfterDays() !== null || this.browserAfterDays() !== null) return true;
     return this.store.db
       .select()
       .from(repos)
@@ -343,6 +347,9 @@ export class StorageCleanupService implements OnApplicationBootstrap {
     const logs = await this.oldLogs(now);
     for (const entry of logs) freed += entry.bytes ?? 0;
     entries.push(...logs);
+    const browser = await this.oldBrowserData(now, allSessions);
+    for (const entry of browser) freed += entry.bytes ?? 0;
+    entries.push(...browser);
 
     const ordered = orderEntries(entries);
     const report: CleanupReport = {
@@ -760,6 +767,51 @@ export class StorageCleanupService implements OnApplicationBootstrap {
       }
     };
     for (const folder of ['traces', 'logs']) await walk(path.join(this.dataDir, folder));
+    return found;
+  }
+
+  /**
+   * Browser panel folders (`browser/<session id>`) last written before the retention, newest file first. A folder
+   * Chromium holds open (its `SingletonLock`) is in use and stays.
+   */
+  private async oldBrowserData(now: number, allSessions: SessionRow[]): Promise<CleanupEntry[]> {
+    const days = this.browserAfterDays();
+    if (days === null) return [];
+    const cutoff = now - days * DAY_MS;
+    const root = path.join(this.dataDir, 'browser');
+    const titles = new Map(allSessions.map((row) => [row.id, row]));
+    const found: CleanupEntry[] = [];
+    for (const entry of await readdir(root, { withFileTypes: true }).catch(() => [])) {
+      if (!entry.isDirectory()) continue;
+      const dir = path.join(root, entry.name);
+      const names = await readdir(dir).catch(() => [] as string[]);
+      if (names.includes('SingletonLock')) continue;
+      let newest = (await stat(dir).catch(() => null))?.mtimeMs ?? 0;
+      for (const name of names) {
+        const info = await lstat(path.join(dir, name)).catch(() => null);
+        if (info && info.mtimeMs > newest) newest = info.mtimeMs;
+      }
+      if (newest >= cutoff) continue;
+      const size = await folderSize(dir);
+      const removed = await rm(dir, { recursive: true, force: true }).then(
+        () => true,
+        () => false,
+      );
+      const session = titles.get(entry.name);
+      found.push({
+        kind: CleanupEntryKind.Browser,
+        outcome: removed ? CleanupOutcome.Removed : CleanupOutcome.Failed,
+        reason: removed ? `browser data unused for over ${plural(days, 'day')}` : 'could not remove it',
+        path: dir,
+        repo_id: session?.repoId ?? null,
+        repo_name: null,
+        session_id: session ? session.id : null,
+        session_title: session?.title ?? null,
+        branch: null,
+        bytes: removed ? (size?.bytes ?? null) : null,
+        files: removed ? (size?.files ?? null) : null,
+      });
+    }
     return found;
   }
 }
