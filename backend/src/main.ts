@@ -185,6 +185,7 @@ const daemon = await startDaemon({
   startup: { delayMs: 3000, gapMs: 1000 },
   writeLog: (line) => process.stdout.write(`${line}\n`),
   lan: lanFromEnv(process.env.OPS_CONSOLE_LAN),
+  logFile: process.env.OPS_CONSOLE_LOG_FILE || null,
   ignoredServiceEnv,
   modules: [
     AgentModule.forRoot({

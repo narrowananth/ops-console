@@ -20,6 +20,8 @@ export function daemonEnv(): Record<string, string> {
     OPS_CONSOLE_DATA_DIR: DATA_DIR,
     UV_THREADPOOL_SIZE: '16',
     NODE_COMPILE_CACHE: COMPILE_CACHE,
+    // The daemon rotates the log the service manager appends its output to.
+    OPS_CONSOLE_LOG_FILE: LOG_FILE,
   };
   if (process.env.OPS_CONSOLE_PORT) env.OPS_CONSOLE_PORT = process.env.OPS_CONSOLE_PORT;
   return env;

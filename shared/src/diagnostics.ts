@@ -232,3 +232,7 @@ export const otlpCheckResultSchema = z.discriminatedUnion('result', [
   z.object({ result: z.literal('unreachable'), timed_out: z.boolean() }),
 ]);
 export type OtlpCheckResult = z.infer<typeof otlpCheckResultSchema>;
+
+/** A heap snapshot the daemon wrote: where, and how big. */
+export const heapSnapshotSchema = z.object({ path: z.string(), bytes: z.number().int() });
+export type HeapSnapshot = z.infer<typeof heapSnapshotSchema>;

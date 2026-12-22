@@ -1,6 +1,8 @@
+import { stat } from 'node:fs/promises';
 import { Body, Controller, Get, HttpCode, Inject, Param, Post, Put, Query } from '@nestjs/common';
 import {
   type ChildProcesses,
+  type HeapSnapshot,
   type LogLine,
   logsQuerySchema,
   type OtlpCheckResult,
@@ -14,6 +16,8 @@ import {
   type TraceSummary,
 } from '@ops-console/shared';
 import { z } from 'zod';
+import { DATA_DIR } from '../common/data-dir';
+import { heapSnapshotDir, takeHeapSnapshot } from '../common/defects';
 import { parseInput, validationFailed } from '../common/errors';
 import { SESSION, type Session } from '../common/session';
 import { RequiresScope } from '../remote/route-scope';
@@ -38,7 +42,16 @@ export class DiagnosticsController {
     @Inject(OtlpExporter) private readonly exporter: OtlpExporter,
     @Inject(SettingsService) private readonly settings: SettingsService,
     @Inject(SESSION) private readonly session: Session,
+    @Inject(DATA_DIR) private readonly dataDir: string,
   ) {}
+
+  /** Writes a heap snapshot of the daemon to the logs folder, for Chrome DevTools' Memory tab. */
+  @Post('heap-snapshots')
+  @HttpCode(201)
+  async heapSnapshot(): Promise<{ data: HeapSnapshot }> {
+    const file = await takeHeapSnapshot(heapSnapshotDir(this.dataDir));
+    return { data: { path: file, bytes: (await stat(file)).size } };
+  }
 
   @Get('logs')
   tail(@Query() query: unknown): {

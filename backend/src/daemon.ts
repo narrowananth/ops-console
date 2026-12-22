@@ -15,7 +15,9 @@ import { AppModule } from './app.module';
 import { bundledClaudeBin } from './claude-cli/bundled-claude';
 import { DaemonAddress } from './common/daemon-address';
 import { lockDataDir, writeRuntimeFile } from './common/data-dir';
+import { heapSnapshotDir, heapSnapshotOnSignal, watchDefects } from './common/defects';
 import { httpGuard, tuneListener } from './common/http-guard';
+import { watchLogSize } from './common/log-rotation';
 import { DaemonLogger, type WriteLog } from './common/logger';
 import { watchLoopLag } from './common/loop-lag';
 import { StartupRecovery } from './common/recovery';
@@ -69,6 +71,8 @@ export type DaemonOptions = {
   traceEnv?: NodeJS.ProcessEnv;
   /** `OPS_CONSOLE_LAN` from `service.env`; null or left out when unset. */
   lan?: boolean | null;
+  /** The service log the service manager appends the daemon's output to, rotated by size; none outside a service. */
+  logFile?: string | null;
   /** Names `service.env` set that it may not, logged once the logger runs. */
   ignoredServiceEnv?: string[];
 };
@@ -101,8 +105,11 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     }
   };
 
+  cleanups.push(watchDefects((message) => log.error(message)));
   try {
     await mkdir(options.dataDir, { recursive: true });
+    if (options.logFile) cleanups.push(watchLogSize(options.logFile, (message) => log.warn(message)));
+    cleanups.push(heapSnapshotOnSignal(heapSnapshotDir(options.dataDir), (message) => log.log(message)));
     cleanups.push(await lockDataDir(options.dataDir));
 
     const sqlite: Database.Database = openSqlite(options.dataDir);
