@@ -20,7 +20,7 @@ import { STORE, type Store } from '../src/db/store';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { ReposModule } from '../src/repos/repos.module';
 import { WorkspaceModule } from '../src/workspace/workspace.module';
-import { type AgentDaemon, api, startAgentDaemon } from './agent-fixtures';
+import { type AgentDaemon, api, startAgentDaemon, until } from './agent-fixtures';
 import { FakeConnectorTools } from './fakes/connector-tools';
 import { FakeGitHost, hostPr } from './fakes/git-host';
 import { FakeProbe } from './fakes/probe';
@@ -37,6 +37,7 @@ const git = (cwd: string, ...args: string[]) =>
     .trim();
 
 type Ctx = {
+  daemon: AgentDaemon;
   host: FakeGitHost;
   repoId: string;
   dir: string;
@@ -97,7 +98,7 @@ async function start(): Promise<Ctx> {
     { sha: one, message: 'raise the rate', author: 'colleague', created_at: '2026-11-01T10:00:00.000Z' },
     { sha: two, message: 'add the tax', author: 'colleague', created_at: '2026-11-01T10:01:00.000Z' },
   ] as typeof host.commits;
-  return { host, repoId, dir, remote, commits: [one, two], http, pr: `/repos/${repoId}/pull-requests/1` };
+  return { daemon, host, repoId, dir, remote, commits: [one, two], http, pr: `/repos/${repoId}/pull-requests/1` };
 }
 
 describe('editing a pull request', () => {
@@ -359,5 +360,43 @@ describe('saved views', () => {
     ]);
     expect((await ctx.http.delete(`/pull-request-views/${created.body.data.id}`)).status).toBe(204);
     expect((await ctx.http.get('/pull-request-views')).body.data).toEqual([]);
+  });
+});
+
+describe('fix sessions', () => {
+  const failing = (name: string, required: boolean): PrCheck => ({
+    name,
+    state: PrCheckState.Failed,
+    url: `https://ci.example.com/${name}`,
+    required,
+    description: `${name} exited 1`,
+    run_id: null,
+  });
+
+  it('opens a Repo Session on the branch that is told which checks fail, with their links', async () => {
+    const ctx = await start();
+    ctx.host.checkList = [
+      failing('lint', false),
+      failing('test', true),
+      { ...failing('build', false), state: PrCheckState.Passed },
+    ];
+    const started = await ctx.http.post(`${ctx.pr}/fix-sessions`, { kind: 'failing_checks', checks: ['test'] });
+    expect(started.status).toBe(201);
+    expect(started.body.data).toMatchObject({ kind: 'repo', branch: 'feature-1', title: 'Fix test on #1' });
+    const call = await until(
+      async () => ctx.daemon.sdk.calls[0],
+      (found) => found !== undefined,
+      'the Session to start',
+    );
+    expect(call?.prompt).toContain('- test (required): test exited 1 (https://ci.example.com/test)');
+    expect(call?.prompt).not.toContain('lint');
+  });
+
+  it('refuses when no check fails, and a finding with no text', async () => {
+    const ctx = await start();
+    ctx.host.checkList = [{ ...failing('build', false), state: PrCheckState.Passed }];
+    const none = await ctx.http.post(`${ctx.pr}/fix-sessions`, { kind: 'failing_checks' });
+    expect([none.status, none.body.error.code]).toEqual([409, 'invalid_state']);
+    expect((await ctx.http.post(`${ctx.pr}/fix-sessions`, { kind: 'finding' })).status).toBe(400);
   });
 });

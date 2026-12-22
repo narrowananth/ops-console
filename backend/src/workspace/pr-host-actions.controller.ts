@@ -15,15 +15,18 @@ import {
   type PullRequestView,
   reactSchema,
   Scope,
+  type Session,
   setLabelsSchema,
   setReviewersSchema,
   setStarSchema,
   setViewedSchema,
+  startPrFixSchema,
   updateBranchSchema,
 } from '@ops-console/shared';
 import { z } from 'zod';
 import { parseInput } from '../common/errors';
 import { RequiresScope } from '../remote/route-scope';
+import { PrFixSessionsService } from './pr-fix-sessions.service';
 import { PrHostActionsService } from './pr-host-actions.service';
 import { PrSavedViewsService } from './pr-saved-views.service';
 
@@ -48,6 +51,7 @@ export class PrHostActionsController {
   constructor(
     @Inject(PrHostActionsService) private readonly actions: PrHostActionsService,
     @Inject(PrSavedViewsService) private readonly views: PrSavedViewsService,
+    @Inject(PrFixSessionsService) private readonly fixes: PrFixSessionsService,
   ) {}
 
   /** Title, description, draft or ready, closed or open. */
@@ -138,6 +142,14 @@ export class PrHostActionsController {
   async checks(@Param() params: unknown): Promise<{ data: PrCheck[]; meta: { next_cursor: null } }> {
     const { repo, number } = parseInput(pullParams, params, 'params');
     return { data: await this.actions.checks(repo, number), meta: { next_cursor: null } };
+  }
+
+  /** Fix failing checks, Resolve conflicts or Fix this finding: a Repo Session on the branch, told what to fix. */
+  @Post('repos/:repo/pull-requests/:number/fix-sessions')
+  @HttpCode(201)
+  async fix(@Param() params: unknown, @Body() body: unknown): Promise<{ data: Session }> {
+    const { repo, number } = parseInput(pullParams, params, 'params');
+    return { data: await this.fixes.start(repo, number, parseInput(startPrFixSchema, body, 'body')) };
   }
 
   @Get('repos/:repo/pull-requests/:number/artifacts')

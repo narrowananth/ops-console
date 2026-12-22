@@ -14,6 +14,7 @@ import { GitHostAccountsService } from './git-host-accounts.service';
 import { HookCommits } from './hook-commits';
 import { CliHostSignIns, HOST_SIGN_INS, type HostSignIns } from './host-sign-ins';
 import { PrActionsService } from './pr-actions.service';
+import { PrFixSessionsService } from './pr-fix-sessions.service';
 import { PrHostActionsController } from './pr-host-actions.controller';
 import { PrHostActionsService } from './pr-host-actions.service';
 import { PrHostWrites } from './pr-host-writes';
@@ -64,6 +65,7 @@ export class WorkspaceModule {
         PrActionsService,
         PrHostActionsService,
         PrSavedViewsService,
+        PrFixSessionsService,
         WorkspaceSessionsService,
         FileMenuService,
         PullRequestOpeningService,
