@@ -382,6 +382,26 @@ describe('a secret never reaches the agent', () => {
     seen.close();
   });
 
+  it('keeps a secret pasted into the composer: the message carries a placeholder the tools swap back', async () => {
+    const ctx = await start();
+    const id = await ctx.session();
+    const seen = await listen(ctx.daemon);
+    const kept = await ctx.http.post(`/sessions/${id}/pasted-secrets`, { value: 'pasted-pw-789' });
+    expect(kept.status).toBe(201);
+    expect(kept.body).toEqual({ data: { placeholder: '{{secret:1}}' } });
+    // The same value pasted again is the same placeholder.
+    expect((await ctx.http.post(`/sessions/${id}/pasted-secrets`, { value: 'pasted-pw-789' })).body.data).toEqual({
+      placeholder: '{{secret:1}}',
+    });
+    const test = await ctx.call(id, 'test_connection', { ...PG, secret: '{{secret:1}}' });
+    await test.run();
+    expect(ctx.tester.runs.at(-1)?.launch.env.DSN).toContain('pasted-pw-789');
+    expect(await everywhere(ctx, id, seen.events)).not.toContain('pasted-pw-789');
+    expect((await ctx.http.post('/sessions/no-such/pasted-secrets', { value: 'x' })).status).toBe(404);
+    expect((await ctx.http.post(`/sessions/${id}/pasted-secrets`, { value: '' })).status).toBe(400);
+    seen.close();
+  });
+
   it('masks the secrets of a file and a page it reads, and a test still gets the real one', async () => {
     const dir = await mkdtemp(path.join(tmpdir(), 'local-source-'));
     const file = path.join(dir, 'connections.json');

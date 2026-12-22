@@ -1,7 +1,7 @@
 import { type DynamicModule, Module } from '@nestjs/common';
 import { LOCAL_KEYCHAIN, type LocalKeychain } from './local-sources';
 import { systemLocalKeychain } from './os-keychains';
-import { SetupToolsController } from './setup-tools.controller';
+import { PastedSecretsController, SetupToolsController } from './setup-tools.controller';
 import { SetupToolsService } from './setup-tools.service';
 
 /** The Setup tools of every Session's chat: Connections, Connectors, MCP Servers, local reads, masked secrets. */
@@ -11,7 +11,7 @@ export class SetupToolsModule {
   static forRoot(options: { localKeychain?: LocalKeychain } = {}): DynamicModule {
     return {
       module: SetupToolsModule,
-      controllers: [SetupToolsController],
+      controllers: [SetupToolsController, PastedSecretsController],
       providers: [
         SetupToolsService,
         { provide: LOCAL_KEYCHAIN, useValue: options.localKeychain ?? systemLocalKeychain() },

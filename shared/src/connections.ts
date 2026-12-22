@@ -105,6 +105,15 @@ export type SecretRequest = z.infer<typeof secretRequestSchema>;
 export const answerSecretRequestSchema = z.object({ value: z.string().min(1) });
 
 /**
+ * `POST /sessions/:id/pasted-secrets`: a secret the operator pasted into the composer. The daemon keeps it for the
+ * Session and answers with the Secret placeholder the message carries in its place.
+ */
+export const keepPastedSecretSchema = z.object({ value: z.string().min(1).max(16_384) });
+
+export const pastedSecretSchema = z.object({ placeholder: z.string() });
+export type PastedSecret = z.infer<typeof pastedSecretSchema>;
+
+/**
  * Whether the daemon has macOS Full Disk Access, so an Anonymous Session's agent can read every folder on the machine.
  * `granted` is null off macOS. `app_path` is the `Ops Console.app` the daemon runs as, which the operator adds in
  * System Settings; null when it runs any other way, as under `pnpm dev`.

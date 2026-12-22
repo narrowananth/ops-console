@@ -103,7 +103,7 @@ export class SetupToolsService implements SetupTools {
 
   constructor(
     @Inject(STORE) private readonly store: Store,
-    @Inject(SessionsService) sessions: SessionsService,
+    @Inject(SessionsService) private readonly sessions: SessionsService,
     @Inject(ConnectionsService) private readonly connections: ConnectionsService,
     @Inject(ConnectorsService) private readonly connectors: ConnectorsService,
     @Inject(McpServersService) private readonly mcp: McpServersService,
@@ -112,7 +112,7 @@ export class SetupToolsService implements SetupTools {
     @Optional() @Inject(LocalDatabasesService) private readonly localDatabases: LocalDatabasesService | null = null,
   ) {
     runtime.setSetupTools(this);
-    sessions.onRemoved((id) => this.forget(id));
+    this.sessions.onRemoved((id) => this.forget(id));
   }
 
   /** Every Session's chat: the operator sets up and looks after Connections by asking the agent. */
@@ -336,6 +336,12 @@ export class SetupToolsService implements SetupTools {
     this.requests.delete(requestId);
     request.resolve(this.keepSecret(sessionId, value));
     this.store.emit('secret.settled', { session_id: sessionId, request_id: requestId });
+  }
+
+  /** A secret the operator pasted into the Session's composer: kept like a masked field's, its placeholder returned. */
+  keepPasted(sessionId: string, value: string): string {
+    this.sessions.get(sessionId);
+    return this.keepSecret(sessionId, value);
   }
 
   keepSecret(sessionId: string, value: string): string {
