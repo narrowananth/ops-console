@@ -1,4 +1,3 @@
-import { useSyncExternalStore } from 'react';
 import { useUi } from '../app/ui-store';
 
 /**
@@ -15,10 +14,6 @@ export type PaletteTheme = {
   mode: 'light' | 'dark' | null;
 };
 
-const THEME_KEY = 'ops-console-theme';
-
-const systemDark = () => window.matchMedia('(prefers-color-scheme: dark)').matches;
-
 /** The themes the palette offers. */
 export function listThemes(): PaletteTheme[] {
   return [{ id: 'standard', label: 'Ops Console', mode: null }];
@@ -34,30 +29,17 @@ export function applyTheme(id: string): boolean {
   return listThemes().some((theme) => theme.id === id);
 }
 
-function readMode(): AppearanceMode {
-  const stored = localStorage.getItem(THEME_KEY);
-  return stored === 'light' || stored === 'dark' ? stored : 'system';
-}
-
-const listeners = new Set<() => void>();
-
-/** System, Light or Dark, as stored; System follows the operating system. */
+/** System, Light or Dark, as Settings › Appearance shows it; System follows the operating system. */
 export function useAppearanceMode(): AppearanceMode {
-  return useSyncExternalStore((notify) => {
-    listeners.add(notify);
-    return () => void listeners.delete(notify);
-  }, readMode);
+  return useUi((state) => state.themeChoice);
 }
 
-/** Sets System, Light or Dark; false when the browser would not store it. */
+/** Sets System, Light or Dark where Settings › Appearance and the sidebar read it; false when it cannot be stored. */
 export function setAppearanceMode(mode: AppearanceMode): boolean {
   try {
-    if (mode === 'system') localStorage.removeItem(THEME_KEY);
-    else localStorage.setItem(THEME_KEY, mode);
+    useUi.getState().setThemeChoice(mode);
   } catch {
     return false;
   }
-  useUi.setState({ theme: mode === 'system' ? (systemDark() ? 'dark' : 'light') : mode });
-  for (const notify of listeners) notify();
   return true;
 }
