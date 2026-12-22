@@ -192,9 +192,12 @@ test('the card shows the pull request title with its CI state', async ({ page })
 
 test('Delete asks first, and Cancel leaves the Session alone', async ({ page }) => {
   let deleted = 0;
-  await page.route(/\/api\/sessions\/s1$/, (route) => {
+  const worktree: (string | null)[] = [];
+  // Delete carries what happens to the worktree in its query.
+  await page.route(/\/api\/sessions\/s1(\?|$)/, (route) => {
     if (route.request().method() !== 'DELETE') return route.fallback();
     deleted += 1;
+    worktree.push(new URL(route.request().url()).searchParams.get('worktree'));
     return route.fulfill({ status: 204, body: '' });
   });
   await open(page, 0);
@@ -205,8 +208,10 @@ test('Delete asks first, and Cancel leaves the Session alone', async ({ page }) 
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   expect(deleted).toBe(0);
   await card.getByRole('button', { name: 'Delete' }).click();
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
+  // A repo Session alone on its worktree also asks whether the worktree goes.
+  await dialog.getByRole('button', { name: 'Delete worktree' }).click();
   await expect.poll(() => deleted).toBe(1);
+  expect(worktree).toEqual(['remove']);
 });
 
 test('the composer and the card have rounded corners, and a chip list opens inside the window', async ({ page }) => {
