@@ -123,7 +123,7 @@ export function PanelTabs({
               </button>
               <button
                 type="button"
-                aria-label={`Close the ${name} tab`}
+                aria-label={`Close tab ${name}`}
                 title="Close the tab"
                 onClick={() => onClose(key)}
                 className={`flex size-4 flex-none cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-neutral-600 hover:bg-neutral-300 hover:text-text [&_svg]:size-3 ${

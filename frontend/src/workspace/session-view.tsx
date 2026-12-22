@@ -7,7 +7,7 @@ import {
   SessionState,
   type SkillRef,
 } from '@ops-console/shared';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { z } from 'zod';
 import { ReplyFilesProvider } from '../agents/reply-links';
@@ -105,6 +105,15 @@ const FILE_PANEL = { key: 'workspace.file-panel-width', initial: 520, narrowest:
 /** The terminals as a panel tab. */
 const TERMINAL_PANEL = { key: 'workspace.terminal-panel-width', initial: 520, narrowest: 320, keep: 360 };
 const NO_MESSAGES: Message[] = [];
+
+/** Under this window width the right panel draws over the conversation, as t3code's sheet does. */
+const PANEL_SHEET = '(max-width: 979px)';
+
+const onSheet = (change: () => void) => {
+  const query = window.matchMedia(PANEL_SHEET);
+  query.addEventListener('change', change);
+  return () => query.removeEventListener('change', change);
+};
 
 /** The bar beside the right panel, named for what it resizes. */
 const RESIZE_LABEL: Record<PanelKind, string> = {
@@ -464,7 +473,8 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
               : [panel, DIFF_PANEL];
   // A window too narrow for the conversation and the panel side by side draws the panel over the conversation.
   const room = useWidth(body);
-  const over = rightPanel !== null && !wide && room !== null && room < size.narrowest + size.keep;
+  const sheet = useSyncExternalStore(onSheet, () => window.matchMedia(PANEL_SHEET).matches);
+  const over = rightPanel !== null && !wide && sheet;
   // The Desktop app as the default browser opens a web page in this Session's Browser panel while it is open.
   const browsing = hasBrowser && rightPanel === 'browser';
   const openLink = useRef(openInBrowser);
