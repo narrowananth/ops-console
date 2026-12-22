@@ -117,7 +117,10 @@ hardware, and can't show a teammate one Session without pairing a whole device.
 ### Remote open targets
 
 25. For a folder on an SSH or WSL environment, the console builds `vscode://`, `cursor://` and `windsurf://` links that
-    open it in an editor here through Remote-SSH or Remote-WSL.
+    open it in an editor here through Remote-SSH or Remote-WSL. While the tab shows such an environment, the Session
+    panel lists Open in VS Code, Open in Cursor and Open in Windsurf in place of Open in VS Code and the folder button.
+    The Open in editor shortcut follows the picked editor, and a file named in a reply or the Diff panel opens the same
+    way, at its line.
 
 ## Settled
 

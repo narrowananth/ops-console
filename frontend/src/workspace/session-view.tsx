@@ -30,6 +30,7 @@ import { SessionEnvironmentCards, useSessionEnvironmentMenu } from '../environme
 import { useCommand, useKeybindingContext, useShortcutLabel } from '../keybindings/commands';
 import { useShowsRepo } from '../lib/background-lease';
 import { copyLabel, useCopy } from '../lib/clipboard';
+import { usePreferredEditor, useRemoteOpenTargets } from '../lib/editors';
 import {
   useAlert,
   useBrowserTabCount,
@@ -270,6 +271,14 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   const [confirmDelete, setConfirmDelete] = useState(false);
   const push = usePushSession(id);
   const openFolder = useOpenFolder(id);
+  // On an SSH or WSL environment an editor here opens the folder over Remote-SSH or Remote-WSL, by link.
+  const remoteOpen = useRemoteOpenTargets(session?.folder ?? null);
+  const [preferredEditor] = usePreferredEditor();
+  const openEditor = () => {
+    const link = remoteOpen.find((one) => one.editor === preferredEditor) ?? remoteOpen[0];
+    if (link) window.location.assign(link.url);
+    else openFolder.mutate(FolderTarget.Editor);
+  };
   // The branch in the Session's own worktree. While the agent works it may make one for its fix; after the run the
   // Session follows it.
   const branch = (working ? diff.data?.branch : null) ?? session?.branch ?? null;
@@ -548,7 +557,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   useCommand('session.copyReference', () => copy(externalPull?.url ?? sessionLink));
   useCommand('pullRequest.copyNumber', externalPull ? () => copy(`#${externalPull.number}`) : null);
   useCommand('session.popOut', onPopOut ?? null);
-  useCommand('editor.openFavorite', hasDiff ? () => openFolder.mutate(FolderTarget.Editor) : null);
+  useCommand('editor.openFavorite', hasDiff ? openEditor : null);
   useCommand(
     'composer.branch',
     session?.kind === SessionKind.Repo
@@ -1046,8 +1055,9 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                         hasDiff
                           ? {
                               disabled: openFolder.isPending,
-                              onEditor: () => openFolder.mutate(FolderTarget.Editor),
+                              onEditor: openEditor,
                               onFolder: () => openFolder.mutate(FolderTarget.Folder),
+                              remote: remoteOpen,
                               error: openFolder.isError ? openFolder.error.message : null,
                             }
                           : null

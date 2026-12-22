@@ -419,9 +419,10 @@ export const guestProposalSchema = z.object({
 export type GuestProposal = z.infer<typeof guestProposalSchema>;
 
 /** The machine's editor links to a folder on a Linked environment: VS Code and its kin open it over SSH or WSL. */
-export type RemoteOpenTarget = { editor: string; label: string; url: string };
+export type RemoteOpenTarget = { editor: (typeof REMOTE_OPEN_EDITORS)[number]['editor']; label: string; url: string };
 
-const REMOTE_EDITORS = [
+/** The editors remoteOpenTargets builds links for, in the order it lists them. */
+export const REMOTE_OPEN_EDITORS = [
   { editor: 'vscode', label: 'VS Code', scheme: 'vscode' },
   { editor: 'cursor', label: 'Cursor', scheme: 'cursor' },
   { editor: 'windsurf', label: 'Windsurf', scheme: 'windsurf' },
@@ -444,7 +445,7 @@ export function remoteOpenTargets(
     .split('/')
     .map((segment) => encodeURIComponent(segment))
     .join('/');
-  return REMOTE_EDITORS.map(({ editor, label, scheme }) => ({
+  return REMOTE_OPEN_EDITORS.map(({ editor, label, scheme }) => ({
     editor,
     label,
     url: `${scheme}://vscode-remote/${authority}${path}`,

@@ -3,6 +3,7 @@ import {
   type LocalServer,
   PrChecks,
   type PrState,
+  type RemoteOpenTarget,
   type Session,
   type SessionDiff,
   type Subagent,
@@ -35,6 +36,7 @@ import {
   VsCodeIcon,
 } from '../components/ui/icons';
 import { ApiError } from '../lib/api';
+import { EditorMark } from '../lib/editors';
 import { useRunAction, useSessionActions } from '../lib/project-file-queries';
 import { useOutputFiles, useRepos, useUpdateSession } from '../lib/queries';
 import { sessionPath } from './links';
@@ -515,8 +517,17 @@ export function SessionPanel({
   publish: Publish | null;
   /** The branch picker, drawn where the branch name goes. */
   branchControl: ReactNode;
-  /** Opens the Session's worktree in the editor or the file manager of this machine. */
-  folder: { disabled: boolean; onEditor: () => void; onFolder: () => void; error: string | null } | null;
+  /**
+   * Opens the Session's worktree in the editor or the file manager of this machine. `remote` holds the editor links for
+   * a folder on an SSH or WSL environment, drawn instead.
+   */
+  folder: {
+    disabled: boolean;
+    onEditor: () => void;
+    onFolder: () => void;
+    error: string | null;
+    remote?: RemoteOpenTarget[];
+  } | null;
   diff: SessionDiff | undefined;
   servers: LocalServer[];
   hasBrowser: boolean;
@@ -540,6 +551,7 @@ export function SessionPanel({
   onClose: () => void;
 }) {
   const own = servers.filter((server) => server.session_id === session.id);
+  const remoteLinks = folder?.remote ?? [];
   const update = useUpdateSession(session.id);
   const allRepos = useRepos().data?.data ?? [];
   // The other Repos tagged with `&name`, A to Z; a Repo that is gone or removed is not listed.
@@ -567,7 +579,24 @@ export function SessionPanel({
             <CloseIcon />
           </button>
         </div>
-        {folder && (
+        {remoteLinks.length > 0 && (
+          <Section>
+            {remoteLinks.map((link) => (
+              <a
+                key={link.editor}
+                href={link.url}
+                title={`Open this Session's folder in ${link.label} here, over the link to that machine`}
+                className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm text-text no-underline hover:bg-neutral-200"
+              >
+                <span className="flex w-4 flex-none justify-center text-neutral-700">
+                  <EditorMark id={link.editor} />
+                </span>
+                Open in {link.label}
+              </a>
+            ))}
+          </Section>
+        )}
+        {folder && remoteLinks.length === 0 && (
           <Section>
             <div className="flex items-center">
               <div className="min-w-0 flex-1">
