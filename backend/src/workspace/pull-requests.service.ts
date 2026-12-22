@@ -14,13 +14,16 @@ import {
   type PrActionSession,
   PrActionState,
   type PrAgentReview,
+  PrCapability,
   PrChecks,
   type PrComment,
   type PrConflicts,
   type PrFileContent,
+  type PrMergeMethod,
   PrMergeState,
   PrReviewEvent,
   PrReviewState,
+  type PrStackEntry,
   PrState,
   type PullRequestDetail,
   type PullRequestSummary,
@@ -32,7 +35,15 @@ import { turnRunning } from '../agent/sessions.service';
 import { ApiError, validationFailed } from '../common/errors';
 import { asBackground } from '../common/spawn-pool';
 import { ConnectorsService } from '../connectors/connectors.service';
-import { agentComments, connectors, prAgentReviews, repos, sessionPullRequests, sessions } from '../db/schema';
+import {
+  agentComments,
+  connectors,
+  prAgentReviews,
+  prViewedFiles,
+  repos,
+  sessionPullRequests,
+  sessions,
+} from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { GIT, Git } from '../repos/git';
 import type { OpenPrBranches } from '../repos/open-pr-branches';
@@ -201,6 +212,40 @@ const detailChanged = (before: HostDetail, after: HostDetail) =>
     const other = after.comments[at];
     return other === undefined || other.id !== comment.id || other.resolved !== comment.resolved;
   });
+
+/**
+ * The stack a pull request sits in, bottom first: the open pull requests below it, each the base of the next, and those
+ * above it while exactly one builds on each. Empty when nothing stacks with it.
+ */
+export function stackOf(pr: HostPullRequest, open: HostPullRequest[]): PrStackEntry[] {
+  const entry = (one: HostPullRequest): PrStackEntry => ({
+    number: one.number,
+    title: one.title,
+    branch: one.branch,
+    base_branch: one.base_branch,
+  });
+  const others = open.filter((one) => one.number !== pr.number);
+  const below: HostPullRequest[] = [];
+  const seen = new Set<number>([pr.number]);
+  for (let at = pr; ; ) {
+    const under = others.find((one) => one.branch === at.base_branch && !seen.has(one.number));
+    if (!under) break;
+    seen.add(under.number);
+    below.unshift(under);
+    at = under;
+  }
+  const above: HostPullRequest[] = [];
+  for (let at = pr; ; ) {
+    const over = others.filter((one) => one.base_branch === at.branch && !seen.has(one.number));
+    if (over.length !== 1) break;
+    const [next] = over as [HostPullRequest];
+    seen.add(next.number);
+    above.push(next);
+    at = next;
+  }
+  if (below.length === 0 && above.length === 0) return [];
+  return [...below, pr, ...above].map(entry);
+}
 
 /** Pull requests live on the Git host. This keeps list reads in memory for 30 minutes and adds what only the console knows. */
 /** A pull request's state, when it finished, and its head and base as the host last reported them. */
@@ -453,7 +498,50 @@ export class PullRequestsService implements OpenPrBranches {
       action_sessions: actions.map((row) => toPrActionSession(row, pr.head_sha)),
       commits,
       conflicts: this.conflictsOf(repo, pr),
+      ...(await this.extras(repo, pr)),
     };
+  }
+
+  /** What the host lets the operator do to the pull request, the files ticked Viewed, and its stack. */
+  private async extras(
+    repo: RepoRow,
+    pr: HostPullRequest,
+  ): Promise<Pick<PullRequestDetail, 'capabilities' | 'merge_methods' | 'viewed_files' | 'stack'>> {
+    const adapter = this.adapter(repo);
+    const slug = repo.remoteSlug as string;
+    const [methods, viewed, open] = await Promise.all([
+      adapter.mergeMethods(slug).catch(() => [] as PrMergeMethod[]),
+      this.viewedFiles(repo, pr.number),
+      pr.state === PrState.Open
+        ? this.read(repo, PrState.Open)
+            .then((read) => read.prs)
+            .catch(() => [] as HostPullRequest[])
+        : Promise.resolve([] as HostPullRequest[]),
+    ]);
+    return {
+      capabilities: [...adapter.capabilities],
+      merge_methods: methods,
+      viewed_files: viewed,
+      stack: stackOf(pr, open),
+    };
+  }
+
+  /** Files ticked Viewed: on the host where it keeps them, else kept by the console. */
+  async viewedFiles(repo: RepoRow, number: number): Promise<string[]> {
+    const adapter = this.adapter(repo);
+    if (adapter.capabilities.includes(PrCapability.ViewedOnHost) && adapter.viewedFiles) {
+      return adapter.viewedFiles(repo.remoteSlug as string, number).catch(() => this.keptViewed(repo.id, number));
+    }
+    return this.keptViewed(repo.id, number);
+  }
+
+  private keptViewed(repoId: string, number: number): string[] {
+    return this.store.db
+      .select({ path: prViewedFiles.path })
+      .from(prViewedFiles)
+      .where(and(eq(prViewedFiles.repoId, repoId), eq(prViewedFiles.prNumber, number)))
+      .all()
+      .map((row) => row.path);
   }
 
   /**
@@ -667,8 +755,9 @@ export class PullRequestsService implements OpenPrBranches {
     return repo;
   }
 
-  adapter(repo: RepoRow) {
-    return this.hosts.for(repo.host);
+  /** The Repo's host adapter, through its Git host account and on its server when it has them. */
+  adapter(repo: RepoRow): GitHostAdapter {
+    return this.hosts.forRepo({ host: repo.host, hostServer: repo.hostServer, hostAccountId: repo.hostAccountId });
   }
 
   /** The host's adapter when it has landed; null for a host the console cannot read yet. */
@@ -945,6 +1034,7 @@ export class PullRequestsService implements OpenPrBranches {
     );
     return comments.map((comment) => ({
       ...comment,
+      reactions: comment.reactions ?? [],
       by_agent: mine.has(comment.id),
       is_mine: mine.has(comment.id) || (login !== null && comment.author === login),
       reply_count: comments.filter((other) => other.parent_id === comment.id).length,
@@ -1160,8 +1250,14 @@ export class PullRequestsService implements OpenPrBranches {
   private decorate(repo: RepoRow | null, host: GitHost, slug: string, prs: HostPullRequest[]): PullRequestSummary[] {
     const login = this.login(host);
     const listed = (pr: HostPullRequest) => {
-      const { slug: _slug, body: _body, ...fields } = pr as OwnedPullRequest;
-      return fields;
+      const { slug: _slug, body: _body, merge_commit_sha: _merge, ...fields } = pr as OwnedPullRequest;
+      return {
+        ...fields,
+        draft: pr.draft ?? false,
+        labels: pr.labels ?? [],
+        reviewers: pr.reviewers ?? [],
+        auto_merge: pr.auto_merge ?? null,
+      };
     };
     if (repo === null) {
       return prs.map((pr) => ({

@@ -155,7 +155,7 @@ export interface GitHostAdapter {
   /** `ApproveWorkflows`. */
   approveRuns?(slug: string, runIds: string[]): Promise<void>;
   /** `Artifacts`: what the commit's CI runs kept. */
-  artifacts?(slug: string, headSha: string): Promise<PrArtifact[]>;
+  artifacts?(slug: string, number: number, headSha: string): Promise<PrArtifact[]>;
   /** Whether the signed-in account starred the repository, and starring it; left out by a host without stars. */
   starred?(slug: string): Promise<boolean>;
   star?(slug: string, on: boolean): Promise<void>;

@@ -68,6 +68,34 @@ export function commitPageUrl(
   return `${site}/${org}/${project}/_git/${name}/commit/${sha}`;
 }
 
+const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** The repository and number a pull request's web address names on a Repo's server; null for another address. */
+export function pullRequestInUrl(
+  host: GitHost,
+  server: string | null,
+  url: string,
+): { slug: string; number: number } | null {
+  const site = serverUrl(host, server);
+  if (site === null) return null;
+  const at = escapeRe(site);
+  const pattern =
+    host === GitHost.Github || host === GitHost.Forgejo
+      ? new RegExp(`^${at}/([^/]+/[^/]+)/pulls?/(\\d+)`, 'i')
+      : host === GitHost.Gitlab
+        ? new RegExp(`^${at}/(.+?)/-/merge_requests/(\\d+)`, 'i')
+        : host === GitHost.Bitbucket
+          ? new RegExp(`^${at}/([^/]+/[^/]+)/pull-requests/(\\d+)`, 'i')
+          : new RegExp(`^${at}/([^/]+)/([^/]+)/_git/([^/]+)/pullrequest/(\\d+)`, 'i');
+  const match = pattern.exec(url);
+  if (!match) return null;
+  if (host === GitHost.AzureDevops) {
+    const [, org, project, name, number] = match as unknown as [string, string, string, string, string];
+    return { slug: [org, project, name].map((part) => decodeURIComponent(part)).join('/'), number: Number(number) };
+  }
+  return { slug: match[1] as string, number: Number(match[2]) };
+}
+
 /** What a host calls a pull request: GitLab says merge request. */
 export function changeRequestNoun(host: GitHost): { long: string; short: string } {
   return host === GitHost.Gitlab ? { long: 'merge request', short: 'MR' } : { long: 'pull request', short: 'PR' };

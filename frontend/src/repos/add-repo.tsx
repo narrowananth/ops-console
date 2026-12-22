@@ -12,6 +12,8 @@ const HOST_LABEL: Record<GitHost, string> = {
   [GitHost.Github]: 'GitHub',
   [GitHost.Gitlab]: 'GitLab',
   [GitHost.Bitbucket]: 'Bitbucket',
+  [GitHost.AzureDevops]: 'Azure DevOps',
+  [GitHost.Forgejo]: 'Forgejo',
   [GitHost.Local]: '',
 };
 

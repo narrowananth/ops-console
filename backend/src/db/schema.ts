@@ -24,6 +24,8 @@ import {
   type GitHost,
   type Harness,
   type HealthStatus,
+  type HostAccountStatus,
+  type HostAuth,
   InteractionMode,
   type LayoutCommandKind,
   type LogSource,
@@ -720,6 +722,49 @@ export const repos = sqliteTable('repos', {
   /** New Session's choices for this Repo; null takes the console's. */
   defaultWorkspaceMode: text('default_workspace_mode').$type<WorkspaceMode>(),
   defaultAccessMode: text('default_access_mode').$type<AccessMode>(),
+  /** The self-hosted server it lives on; null on the host's public server. */
+  hostServer: text('host_server'),
+  /** The Git host account its pull requests go through; null for the host CLI's own sign-in. */
+  hostAccountId: text('host_account_id').references((): AnySQLiteColumn => gitHostAccounts.id, {
+    onDelete: 'set null',
+  }),
+});
+
+/**
+ * A Git host account: one sign-in on one server. A token account's token is in the Keychain as
+ * `git-host-token:<id>` (ADR 0005); a CLI account names the CLI's login.
+ */
+export const gitHostAccounts = sqliteTable('git_host_accounts', {
+  id: text().primaryKey().notNull(),
+  host: text().$type<GitHost>().notNull(),
+  server: text().notNull(),
+  login: text(),
+  auth: text().$type<HostAuth>().notNull(),
+  status: text().$type<HostAccountStatus>().notNull(),
+  error: text(),
+  createdAt: text('created_at').notNull().default(nowIso),
+});
+
+/** Files of a pull request the operator ticked Viewed, on a host that keeps no ticks of its own. */
+export const prViewedFiles = sqliteTable(
+  'pr_viewed_files',
+  {
+    repoId: text('repo_id')
+      .notNull()
+      .references(() => repos.id, { onDelete: 'cascade' }),
+    prNumber: integer('pr_number').notNull(),
+    path: text().notNull(),
+    viewedAt: text('viewed_at').notNull().default(nowIso),
+  },
+  (table) => [primaryKey({ columns: [table.repoId, table.prNumber, table.path] })],
+);
+
+/** A saved view of the Pull requests list: a name and its filters, as JSON (`PrListFilters`). */
+export const prSavedViews = sqliteTable('pr_saved_views', {
+  id: text().primaryKey().notNull(),
+  name: text().notNull(),
+  filters: text().notNull(),
+  createdAt: text('created_at').notNull().default(nowIso),
 });
 
 /**

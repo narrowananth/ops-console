@@ -1,4 +1,4 @@
-import { GitHost, type Repo } from '@ops-console/shared';
+import { GitHost, pullRequestInUrl, type Repo } from '@ops-console/shared';
 import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { z } from 'zod';
@@ -20,21 +20,15 @@ export function setActiveBrowserPanel(open: ((url: string) => void) | null): voi
 /** A Session to open with a page in its Browser panel: `?browse=<url>` on the Session's address. */
 export const BROWSE_PARAM = 'browse';
 
-const PULL_PATTERNS: Record<GitHost, RegExp | null> = {
-  [GitHost.Github]: /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/,
-  [GitHost.Gitlab]: /^https:\/\/gitlab\.com\/(.+?)\/-\/merge_requests\/(\d+)/,
-  [GitHost.Bitbucket]: /^https:\/\/bitbucket\.org\/([^/]+\/[^/]+)\/pull-requests\/(\d+)/,
-  [GitHost.Local]: null,
-};
-
 /** The imported Repo and number a pull request link names; null for a link of no imported Repo. */
 export function pullRequestOf(url: string, repos: readonly Repo[]): { repoId: string; number: number } | null {
   for (const repo of repos) {
-    const match = PULL_PATTERNS[repo.host]?.exec(url);
-    if (!match?.[1] || !match[2]) continue;
-    const slug = match[1].toLowerCase();
+    if (repo.host === GitHost.Local) continue;
+    const found = pullRequestInUrl(repo.host, repo.host_server, url);
+    if (!found) continue;
+    const slug = found.slug.toLowerCase();
     if (slug === repo.remote_slug?.toLowerCase() || slug === repo.origin_slug?.toLowerCase()) {
-      return { repoId: repo.id, number: Number(match[2]) };
+      return { repoId: repo.id, number: found.number };
     }
   }
   return null;

@@ -11,6 +11,7 @@ import {
   DiffSource,
   GitHost,
   gitHostOf,
+  type HostServer,
   type SessionDiff,
   type SessionDiffFile,
   SessionDiffStatus,
@@ -1207,12 +1208,42 @@ function splitRemote(url: string | null): { hostname: string | null; slug: strin
   return { hostname: match?.[1]?.toLowerCase() ?? null, slug: match?.[2] ?? null };
 }
 
-/** The host and `owner/name` an `origin` URL points at; any other host is `local`. */
-export function parseRemote(url: string | null): { host: GitHost; slug: string | null } {
-  if (url === null) return { host: GitHost.Local, slug: null };
+/**
+ * Azure DevOps names a repository `organization/project/repository` across its address forms:
+ * `dev.azure.com/org/project/_git/name`, `org.visualstudio.com/project/_git/name` and `ssh.dev.azure.com:v3/org/project/name`.
+ */
+function azureSlug(hostname: string, path: string): string | null {
+  const parts = path.split('/').filter((part) => part !== '');
+  if (parts[0] === 'v3') parts.shift();
+  const git = parts.indexOf('_git');
+  if (git >= 0) parts.splice(git, 1);
+  if (hostname.endsWith('.visualstudio.com') && !hostname.startsWith('vs-ssh')) {
+    parts.unshift(hostname.slice(0, -'.visualstudio.com'.length));
+  }
+  if (parts.length !== 3) return null;
+  return parts.map((part) => decodeURIComponent(part)).join('/');
+}
+
+/**
+ * The host, `owner/name` and self-hosted server an `origin` URL points at. `servers` are the self-hosted servers the
+ * operator added a Git host account for; any other host is `local`. `server` is null on a host's public server.
+ */
+export function parseRemote(
+  url: string | null,
+  servers: readonly HostServer[] = [],
+): { host: GitHost; slug: string | null; server: string | null } {
+  if (url === null) return { host: GitHost.Local, slug: null, server: null };
   const { hostname, slug } = splitRemote(url);
-  const host = hostname === null ? GitHost.Local : gitHostOf(hostname);
-  return host === GitHost.Local ? { host, slug: null } : { host, slug };
+  const host = hostname === null ? GitHost.Local : gitHostOf(hostname, servers);
+  if (host === GitHost.Local || hostname === null || slug === null)
+    return { host: GitHost.Local, slug: null, server: null };
+  const own = servers.some((one) => one.server === hostname);
+  const server = own ? hostname : null;
+  if (host === GitHost.AzureDevops) {
+    const azure = azureSlug(hostname, slug);
+    return azure === null ? { host: GitHost.Local, slug: null, server: null } : { host, slug: azure, server };
+  }
+  return { host, slug, server };
 }
 
 /** The files with their totals, as the Diff panel shows them. */
