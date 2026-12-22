@@ -350,3 +350,21 @@ test('mod+Shift+M opens the model picker, and Ctrl+Shift+. raises the effort wit
   await page.keyboard.press('Control+Shift+.');
   await expect.poll(() => daemonState.effort).toBe('high');
 });
+
+test('a Session whose agent has no account shows an alert naming that agent, with the way to Settings › Accounts', async ({
+  page,
+}) => {
+  await open(page, { state: 'idle' });
+  const message = 'No Codex account is signed in. Add one in Settings › Accounts to send messages in this Session.';
+  await page.route(/\/api\/sessions\/s1\/messages$/, (route) =>
+    route.request().method() === 'POST'
+      ? route.fulfill({ status: 409, json: { error: { code: 'no_account', message } } })
+      : route.fallback(),
+  );
+  await box(page).fill('add the guard');
+  await box(page).press('Enter');
+  const alert = page.getByRole('alert').filter({ hasText: message });
+  await expect(alert).toBeVisible();
+  await alert.getByRole('link', { name: 'Open Accounts' }).click();
+  await expect(page).toHaveURL(/\/settings\?tab=accounts/);
+});

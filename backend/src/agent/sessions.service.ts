@@ -228,8 +228,11 @@ export class SessionsService {
   /** Why each Session's last run failed; a restart or the next run clears it. */
   private readonly failures = new Map<string, string>();
   private readonly removedListeners: ((id: string, row: SessionRow, cleared: string[]) => Promise<void> | void)[] = [];
-  /** The model a Session that names none starts on, from the Session defaults' model; Accounts sets it. */
-  private defaultModel: (model: ModelId) => ModelId = (model) => model;
+  /**
+   * The model a Session that names none starts on, from a Repo's own model (`repoOwn`) or the Session defaults' model,
+   * moved to an agent that has an account to run on; Accounts sets it.
+   */
+  private defaultModel: (model: ModelId, repoOwn: boolean) => ModelId = (model) => model;
 
   constructor(
     @Inject(STORE) private readonly store: Store,
@@ -255,7 +258,7 @@ export class SessionsService {
   }
 
   /** `pick` gives the model of a Session that names none: the active account's agent's (Accounts). */
-  useDefaultModel(pick: (model: ModelId) => ModelId): void {
+  useDefaultModel(pick: (model: ModelId, repoOwn: boolean) => ModelId): void {
     this.defaultModel = pick;
   }
 
@@ -280,7 +283,8 @@ export class SessionsService {
           id: crypto.randomUUID(),
           kind: input.kind,
           title: NEW_SESSION_TITLE,
-          model: input.model ?? own?.model ?? this.defaultModel(defaults.model),
+          model:
+            input.model ?? (own?.model ? this.defaultModel(own.model, true) : this.defaultModel(defaults.model, false)),
           effort: input.effort ?? own?.effort ?? defaults.effort,
           accessMode: input.access_mode ?? withinCeiling(defaults.access_mode),
           repoId: input.repoId ?? null,

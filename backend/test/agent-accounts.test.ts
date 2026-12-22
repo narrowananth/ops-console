@@ -118,7 +118,10 @@ describe('a fresh install', () => {
     const daemon = await start({ signedIn: false });
     const sent = await api(daemon).post(`/sessions/${daemon.createSession()}/messages`, { text: 'hello' });
     expect(sent.status).toBe(409);
-    expect(sent.body.error.code).toBe('invalid_state');
+    expect(sent.body.error).toEqual({
+      code: 'no_account',
+      message: 'No Claude Code account is signed in. Add one in Settings › Accounts to send messages in this Session.',
+    });
   });
 
   it('makes the first account to sign in the active one, without a switch event', async () => {
@@ -1298,8 +1301,8 @@ describe('disabling an account', () => {
 
     const sent = await api(daemon).post(`/sessions/${daemon.createSession()}/messages`, { text: 'hello' });
     expect(sent.status).toBe(409);
-    expect(sent.body.error.code).toBe('invalid_state');
-    expect(sent.body.error.message).toContain('every Claude account is disabled');
+    expect(sent.body.error.code).toBe('no_account');
+    expect(sent.body.error.message).toContain('Every Claude Code account is turned off');
   });
 
   it('makes an account active when it is enabled while none is, and not otherwise', async () => {
