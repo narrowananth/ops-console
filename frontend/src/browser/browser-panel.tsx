@@ -256,6 +256,7 @@ export function BrowserPanel({
         onPickEnd={stopPicking}
         onTab={storeTab}
         onClosed={() => void state.refetch()}
+        onViewport={(viewport) => act({ viewport })}
       />
     );
   }

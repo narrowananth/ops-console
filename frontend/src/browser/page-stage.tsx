@@ -1,9 +1,9 @@
-import type { BrowserServerMessage, ElementCapture, Tab } from '@ops-console/shared';
+import type { BrowserServerMessage, ElementCapture, Tab, Viewport } from '@ops-console/shared';
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { dispatchPress } from '../keybindings/commands';
 import { useChooseFiles } from '../lib/queries';
 import { createPainter, frameCache } from './frame-painter';
-import { clampRatio, fillSize, fitScale, isFill, type Size, toPagePoint } from './geometry';
+import { clampRatio, clampSide, customViewport, fillSize, fitScale, isFill, type Size, toPagePoint } from './geometry';
 import { buttonName, isComposingKey, keyMessage, modifiersOf, onMac, pasteShortcut, wheelPixels } from './input';
 import { readPastedFiles } from './pasted-files';
 import { zoomLabel } from './tab-shortcuts';
@@ -45,6 +45,7 @@ export function PageStage({
   onPickEnd,
   onTab,
   onClosed,
+  onViewport,
 }: {
   tab: Tab;
   overlay?: ReactNode;
@@ -55,6 +56,8 @@ export function PageStage({
   onPickEnd?: () => void;
   onTab: (tab: Tab) => void;
   onClosed: () => void;
+  /** A device page's new size, from its resize handles; without it the page has none. */
+  onViewport?: (viewport: Viewport) => void;
 }) {
   const stage = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -459,6 +462,15 @@ export function PageStage({
           window.addEventListener('mouseup', release);
         }}
       />
+      {onViewport && page && drawn && !overlay && (
+        <ResizeHandles
+          stage={box}
+          drawn={drawn}
+          page={page}
+          scale={scale}
+          onSize={(size) => onViewport(customViewport(size.width, size.height))}
+        />
+      )}
       {overlay && <div className="absolute inset-0 overflow-auto bg-card">{overlay}</div>}
       {agentPointer && <AgentCursor pointer={agentPointer} />}
       {findBar}
@@ -578,6 +590,135 @@ function AgentCursor({ pointer }: { pointer: AgentPointer }) {
         Agent · {pointer.action}
       </span>
     </div>
+  );
+}
+
+type Edge = 'right' | 'bottom' | 'corner';
+
+const HANDLES: {
+  edge: Edge;
+  label: string;
+  className: string;
+  place: (left: number, top: number, drawn: Size) => { left: number; top: number };
+}[] = [
+  {
+    edge: 'right',
+    label: "Resize the page's width",
+    className: 'h-10 w-1.5 cursor-ew-resize',
+    place: (left, top, drawn) => ({ left: left + drawn.width + 8, top: top + drawn.height / 2 - 20 }),
+  },
+  {
+    edge: 'bottom',
+    label: "Resize the page's height",
+    className: 'h-1.5 w-10 cursor-ns-resize',
+    place: (left, top, drawn) => ({ left: left + drawn.width / 2 - 20, top: top + drawn.height + 8 }),
+  },
+  {
+    edge: 'corner',
+    label: 'Resize the page',
+    className: 'size-3 cursor-nwse-resize',
+    place: (left, top, drawn) => ({ left: left + drawn.width + 4, top: top + drawn.height + 4 }),
+  },
+];
+
+/**
+ * Handles on a device page's right edge, bottom edge and corner (t3code's BrowserViewportResizeHandles): a drag shows
+ * the new size in CSS pixels, and the release sets it as a custom size. The page is centred, so an edge moves half as
+ * far as the drag grows it. A focused handle takes the arrow keys, 10 pixels a press, 50 with Shift.
+ */
+function ResizeHandles({
+  stage,
+  drawn,
+  page,
+  scale,
+  onSize,
+}: {
+  stage: Size;
+  drawn: Size;
+  page: Size;
+  scale: number;
+  onSize: (size: Size) => void;
+}) {
+  const [dragging, setDragging] = useState<Size | null>(null);
+  const left = (stage.width - drawn.width) / 2;
+  const top = (stage.height - drawn.height) / 2;
+  const start = (edge: Edge, event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const handle = event.currentTarget;
+    handle.setPointerCapture(event.pointerId);
+    const from = { x: event.clientX, y: event.clientY };
+    const sizeAt = (next: PointerEvent): Size => ({
+      width: edge === 'bottom' ? page.width : clampSide(page.width + ((next.clientX - from.x) * 2) / scale),
+      height: edge === 'right' ? page.height : clampSide(page.height + ((next.clientY - from.y) * 2) / scale),
+    });
+    let last: Size = page;
+    const move = (next: PointerEvent) => {
+      last = sizeAt(next);
+      setDragging(last);
+    };
+    const end = () => {
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', end);
+      handle.removeEventListener('pointercancel', end);
+      setDragging(null);
+      if (last.width !== page.width || last.height !== page.height) onSize(last);
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', end);
+    handle.addEventListener('pointercancel', end);
+  };
+  const shown = dragging && { width: dragging.width * scale, height: dragging.height * scale };
+  return (
+    <>
+      {HANDLES.map((handle) => (
+        // biome-ignore lint/a11y/useSemanticElements: a grip that resizes is a separator; <hr> cannot take focus or drags
+        <div
+          key={handle.edge}
+          role="separator"
+          tabIndex={0}
+          aria-orientation={handle.edge === 'bottom' ? 'horizontal' : 'vertical'}
+          aria-label={handle.label}
+          aria-valuenow={handle.edge === 'bottom' ? page.height : page.width}
+          aria-valuemin={240}
+          aria-valuemax={3840}
+          title={`${handle.label}: drag, or use the arrow keys`}
+          onPointerDown={(event) => start(handle.edge, event)}
+          onKeyDown={(event) => {
+            const step = event.shiftKey ? 50 : 10;
+            const dx = event.key === 'ArrowRight' ? step : event.key === 'ArrowLeft' ? -step : 0;
+            const dy = event.key === 'ArrowDown' ? step : event.key === 'ArrowUp' ? -step : 0;
+            const width = handle.edge === 'bottom' ? 0 : dx;
+            const height = handle.edge === 'right' ? 0 : dy;
+            if (width === 0 && height === 0) return;
+            event.preventDefault();
+            onSize({ width: clampSide(page.width + width), height: clampSide(page.height + height) });
+          }}
+          style={handle.place(left, top, drawn)}
+          className={`absolute z-10 touch-none rounded-full bg-neutral-500 opacity-60 outline-none hover:bg-accent hover:opacity-100 focus-visible:bg-accent focus-visible:opacity-100 ${handle.className}`}
+        />
+      ))}
+      {dragging && shown && (
+        <>
+          <div
+            aria-hidden
+            style={{
+              left: (stage.width - shown.width) / 2,
+              top: (stage.height - shown.height) / 2,
+              width: shown.width,
+              height: shown.height,
+            }}
+            className="pointer-events-none absolute z-10 rounded-3xl border-2 border-dashed border-accent"
+          />
+          <div
+            role="status"
+            className="pointer-events-none absolute top-3 left-1/2 z-20 -translate-x-1/2 rounded-full bg-neutral-900 px-3 py-1 font-mono text-xs text-bg"
+          >
+            {dragging.width}×{dragging.height}
+          </div>
+        </>
+      )}
+    </>
   );
 }
 
