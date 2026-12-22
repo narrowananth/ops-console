@@ -60,6 +60,19 @@ function within<T>(ms: number, work: Promise<T>): Promise<T> {
     );
   });
 }
+/** Frames on their way to viewers at once, at most, on a fast line. */
+const MAX_FRAME_WINDOW = 4;
+/** A frame its viewers took this fast widens the window; one this slow closes it to one. */
+const FAST_FRAME_MS = 30;
+const SLOW_FRAME_MS = 120;
+
+/** The frames that may be on their way at once after one took `ms` to go out. */
+export function nextFrameWindow(window: number, ms: number): number {
+  if (ms <= FAST_FRAME_MS) return Math.min(MAX_FRAME_WINDOW, window + 1);
+  if (ms >= SLOW_FRAME_MS) return 1;
+  return window;
+}
+
 /** A page that crashes again this soon after reloading by itself stays crashed. */
 const CRASH_WINDOW_MS = 60_000;
 /** Navigation events that arrive together are read once. */
@@ -171,6 +184,9 @@ export class BrowserTab {
   dead = false;
   private agentCalls = 0;
   private lastCrash = 0;
+  /** Frames sent and not yet taken by every viewer, and how many may be. */
+  private inFlight = 0;
+  private frameWindow = 1;
   private buttons = 0;
   /** The page's CSS size and the device scale its frames are drawn at. */
   private size = { width: FILL_SIZE.width, height: FILL_SIZE.height, scale: FILL_SIZE.dpr };
@@ -329,10 +345,21 @@ export class BrowserTab {
         this.framedSeq = this.sizeSeq;
         for (const release of this.frameWaiters.splice(0)) release();
       }
-      // Chrome sends the next frame after this ack, so a slow viewer slows the page down instead of queueing frames.
-      void (ofPage ? this.sendFrame(data) : Promise.resolve())
-        .then(() => this.cdp.send('Page.screencastFrameAck', { sessionId }))
-        .catch(() => {});
+      const ack = () => this.cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
+      if (!ofPage) {
+        void ack();
+        return;
+      }
+      // Chrome sends the next frame after this ack, so a slow viewer slows the page down instead of queueing frames. On a
+      // fast line a few frames may be on their way at once: the window grows while viewers take frames quickly and
+      // drops to one when they lag.
+      const sent = Date.now();
+      this.inFlight += 1;
+      const taken = this.sendFrame(data).then(() => {
+        this.inFlight -= 1;
+        this.frameWindow = nextFrameWindow(this.frameWindow, Date.now() - sent);
+      });
+      void (this.inFlight <= this.frameWindow ? Promise.resolve() : taken).then(ack);
     });
   }
 
