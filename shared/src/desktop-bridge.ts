@@ -68,3 +68,58 @@ export type DesktopFrontendState = {
   /** Saved on this device, which may differ from `active` while the saved source is missing. */
   saved: DesktopFrontendSource | null;
 };
+
+/** Cmd+Shift+Option+S on macOS, Ctrl+Shift+Alt+S elsewhere: Electron's accelerator for the SnapShot shortcut. */
+export const SNAPSHOT_ACCELERATOR = 'CommandOrControl+Shift+Alt+S';
+/** The file a SnapShot's window text goes into, beside its image. */
+export const SNAPSHOT_TEXT_NAME = 'snapshot-text.txt';
+/** A SnapShot's window text is cut at this many characters. */
+export const SNAPSHOT_TEXT_LIMIT = 200_000;
+
+/** Settings › General › SnapShot as the Desktop app keeps it. */
+export type SnapShotSettings = {
+  enabled: boolean;
+  /** The shortcut as the OS writes it, such as `Cmd+Shift+Option+S`. */
+  shortcut: string;
+  /** False when the switch is on but another app owns the shortcut. */
+  registered: boolean;
+};
+
+/** What a SnapShot gives the page: the capture, a permission it lacks (macOS), or why it could not run. */
+export type SnapShotEvent =
+  /** `image` is a PNG in base64; `text` the window's accessibility text, or null where none was read. */
+  | { kind: 'captured'; image: string; text: string | null }
+  /** macOS lacks Screen Recording or Accessibility; the page draws its dialog. */
+  | { kind: 'permission'; screen: boolean; accessibility: boolean }
+  | { kind: 'failed'; message: string };
+
+/** The System Settings pane a SnapShot permission lives in, on macOS. */
+export type SnapShotPermission = 'screen' | 'accessibility';
+
+/** The facts of a right click the Desktop app hands the page, which draws the text-field menu from them. */
+export type TextMenuFacts = {
+  /** Where the click was, in the window's CSS pixels. */
+  x: number;
+  y: number;
+  /** The click was in a text field. */
+  editable: boolean;
+  /** The misspelled word under the click, or empty. */
+  misspelled: string;
+  /** Up to five suggestions for `misspelled`. */
+  suggestions: string[];
+  canCut: boolean;
+  canCopy: boolean;
+  canPaste: boolean;
+  canSelectAll: boolean;
+  /** The link under a click outside a field, or empty. */
+  link: string;
+  /** Text selected outside a field. */
+  selection: string;
+};
+
+/** What the page asks the window to do from the text-field menu. */
+export type TextMenuAction =
+  | { action: 'replace'; word: string }
+  | { action: 'learn'; word: string }
+  | { action: 'cut' | 'copy' | 'paste' | 'selectAll' }
+  | { action: 'copyLink'; url: string };

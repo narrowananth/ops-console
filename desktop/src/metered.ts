@@ -34,7 +34,9 @@ const WINDOWS_COST =
 export async function isMetered(platform: NodeJS.Platform, run: Run = runProgram): Promise<boolean> {
   try {
     if (platform === 'win32') {
-      return windowsCostIsMetered(await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_COST]));
+      return windowsCostIsMetered(
+        await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_COST]),
+      );
     }
     if (platform === 'linux') {
       return networkManagerIsMetered(

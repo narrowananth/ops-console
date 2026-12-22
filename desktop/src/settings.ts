@@ -24,6 +24,10 @@ const fileSchema = z.object({
   cli_first_launch: z.boolean().default(false),
   /** Cmd+Q / Ctrl+Q: hold, press twice or quit at once. The main process reads it, as the keys never reach the page. */
   quit_shortcut: quitShortcutModeSchema.optional(),
+  /** Settings › General › SnapShot: the global shortcut is registered while on. */
+  snapshot: z.boolean().default(true),
+  /** The console's interface language as the page last said, for the menus and dialogs before a page loads. */
+  language: z.string().max(20).nullable().default(null),
 });
 export type DesktopSettingsFile = z.infer<typeof fileSchema>;
 
@@ -64,8 +68,24 @@ export class DesktopSettings {
     return this.value.quit_shortcut ?? DEFAULT_QUIT_SHORTCUT_MODE;
   }
 
+  get snapshot(): boolean {
+    return this.value.snapshot;
+  }
+
+  get language(): string | null {
+    return this.value.language;
+  }
+
   setQuitShortcut(mode: QuitShortcutMode): void {
     this.update({ quit_shortcut: mode });
+  }
+
+  setSnapshot(enabled: boolean): void {
+    this.update({ snapshot: enabled });
+  }
+
+  setLanguage(language: string | null): void {
+    this.update({ language });
   }
 
   /** Writes through a temporary file, so a crash never leaves half a file. Throws when the folder is not writable. */

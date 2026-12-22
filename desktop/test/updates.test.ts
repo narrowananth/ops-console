@@ -173,7 +173,11 @@ describe('the Desktop app updates', () => {
     h.updates.start();
     await h.advance(FIRST_CHECK_MS);
     expect(h.calls).not.toContain('download');
-    expect(h.updates.current()).toMatchObject({ status: 'available', available_version: '2.3.0', error: METERED_PAUSE });
+    expect(h.updates.current()).toMatchObject({
+      status: 'available',
+      available_version: '2.3.0',
+      error: METERED_PAUSE,
+    });
     await h.updates.download(true);
     expect(h.updates.current()).toMatchObject({ status: 'downloaded', error: null });
   });

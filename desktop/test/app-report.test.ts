@@ -49,7 +49,7 @@ describe('the Desktop app report', () => {
     await h.report.send();
     expect(h.sent[0]?.url).toBe('http://127.0.0.1:4545/api/desktop-app');
     expect(h.sent[0]?.init.method).toBe('PUT');
-    expect((h.sent[0]?.init.headers as Record<string, string>).authorization).toBe('Bearer tok');
+    expect((h.sent[0]?.init.headers as Record<string, string> | undefined)?.authorization).toBe('Bearer tok');
     expect(JSON.parse(String(h.sent[0]?.init.body))).toEqual({ state });
     expect(h.acted).toEqual([DesktopAppAction.Check, DesktopAppAction.Install]);
   });
