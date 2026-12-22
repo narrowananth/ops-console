@@ -25,9 +25,18 @@ import {
 } from '@ops-console/shared';
 import { z } from 'zod';
 import { adminCall, hasTerminal, mechanismName, readPassword, readStdin, STATE_LINES, stateOf } from './admin';
-import { installedDesktop, openTarget, rememberBrowser, rememberedBrowser } from './browser';
+import {
+  chromeInstallCommand,
+  findChrome,
+  installedDesktop,
+  onPath,
+  openTarget,
+  rememberBrowser,
+  rememberedBrowser,
+} from './browser';
 import { runningDaemon } from './daemon';
 import { runDoctor } from './doctor';
+import { feedback } from './feedback';
 import { followLog } from './follow-log';
 import { launchd } from './launchd';
 import {
@@ -52,6 +61,7 @@ import { systemd } from './systemd';
 import { taskScheduler } from './task-scheduler';
 import { traceSummary } from './trace';
 import { checkBackupSpace, pointCurrent, readsDatabase, settleUpdate, snapshotDatabase } from './update-safety';
+import { environment, repo, session, triage, usage, type WorkContext } from './work';
 
 const manager: ServiceManager = { darwin: launchd, linux: systemd, win32: taskScheduler }[PLATFORM];
 
@@ -106,6 +116,12 @@ const USAGE = `Usage: ops-console <command>
   browser [<name>|default|show]
               Remember the browser open uses (an app name on macOS, a program elsewhere), go back to the
               default one, or show which it uses
+  browser setup [--yes]
+              Check for a Chrome the Browser panel can run. On Linux with none, print the install
+              command; --yes runs it under sudo
+  browser open <url>
+              In a Session's terminal, open the address in that Session's Browser panel; elsewhere in
+              this machine's browser
   logs        Follow the daemon log
   update [<version>] [--channel stable|nightly] [--allow-downgrade] [--yes]
               Install the newest release of the installed version's track, or the version named,
@@ -129,6 +145,21 @@ const USAGE = `Usage: ops-console <command>
   devices [approve|deny|revoke <code-or-id>]
               List Paired devices with their verification codes. approve lets in the waiting device
               that shows the code, deny turns it away, revoke ends a device at once.
+  session list|start|send|show|configure|archive|unarchive|read|unread …
+              List Sessions, start one, send it a message (--wait prints the reply; exit 0 done,
+              1 failed, 3 waiting on you), show or change one. ops-console session shows each form
+  repo list|add|rename|hide|unhide|remove …
+              List, import, rename, hide or remove Repos, named by id, name or a path inside
+  usage [cost|tokens|limits] [--range today|7d|30d|90d|all] [--json]
+              What the Usage page shows: cost or tokens per day, or each account's limits
+  feedback --kind bug|confusing|missing --subject <what> --expected <text> --actual <text> [--workaround <text>]
+              Save a report in the data folder and print a GitHub issue link with it filled in.
+              Nothing is sent. feedback list lists the saved ones
+  triage [--no-open]
+              Start a Session whose agent looks into an Ops Console problem and drafts an issue
+  environment [--json] | environment name <name>|--reset
+              This console: name, version, port, data folder, Remote access. name sets the name every
+              device shows; --reset goes back to the host name
   --version   Print the installed version
 
 service.env in the data folder holds KEY=VALUE lines the daemon reads at each start (not PATH or the
@@ -479,7 +510,6 @@ async function up(): Promise<number> {
 }
 
 async function open(): Promise<number> {
-  const args = process.argv.slice(3);
   const running = await runningDaemon(BUSY_MS);
   if (!running) {
     console.error('The daemon is not running. Run `ops-console start`.');
@@ -487,6 +517,11 @@ async function open(): Promise<number> {
   }
   // Only the password: UAC belongs to start, which may register the task again.
   await completeAdmin(false);
+  return openOn(running, process.argv.slice(3), '/');
+}
+
+/** Opens the console signed in, at `page` in a browser; the desktop app opens where it was. */
+async function openOn(running: Runtime, args: string[], page: string): Promise<number> {
   const target = openTarget({
     named: args.find((arg) => !arg.startsWith('--')) ?? null,
     forceBrowser: args.includes('--browser'),
@@ -501,10 +536,10 @@ async function open(): Promise<number> {
     if (PLATFORM === 'darwin') return spawnSync('open', ['-a', target.app], { stdio: 'inherit' }).status ?? 1;
     return runDetached(target.app, []);
   }
-  const url = `http://127.0.0.1:${running.port}/#token=${running.token}`;
+  const url = `http://127.0.0.1:${running.port}${page}#token=${running.token}`;
   // A second browser signs in the same way, by name; the token never shows in the terminal.
   const browser = target.browser;
-  console.log(`Opening http://127.0.0.1:${running.port}${browser ? ` in ${browser}` : ''}`);
+  console.log(`Opening http://127.0.0.1:${running.port}${page === '/' ? '' : page}${browser ? ` in ${browser}` : ''}`);
   if (PLATFORM === 'darwin') {
     return spawnSync('open', browser ? ['-a', browser, url] : [url], { stdio: 'inherit' }).status ?? 1;
   }
@@ -539,6 +574,8 @@ function logs(): Promise<number> {
 /** `browser [<name>|default|show]`: the browser `open` uses, kept in the data folder. */
 async function browser(): Promise<number> {
   const [choice, ...extra] = process.argv.slice(3);
+  if (choice === 'setup') return browserSetup(extra);
+  if (choice === 'open') return browserOpen(extra);
   if (extra.length > 0 || choice === '') {
     console.error(USAGE);
     return 2;
@@ -568,6 +605,80 @@ async function browser(): Promise<number> {
   await rememberBrowser(DATA_DIR, choice);
   console.log(`ops-console open uses ${choice}. ops-console browser default goes back.`);
   return 0;
+}
+
+/**
+ * `browser setup [--yes]`: whether the Browser panel has a Chrome to run. On Linux with none, the package manager's
+ * install command, printed first and run under sudo only with `--yes`.
+ */
+async function browserSetup(args: string[]): Promise<number> {
+  const yes = args.includes('--yes');
+  if (args.some((arg) => arg !== '--yes')) {
+    console.error('Usage: ops-console browser setup [--yes]');
+    return 2;
+  }
+  const found = findChrome(PLATFORM, process.env);
+  if (found !== null) {
+    console.log(`The Browser panel runs ${found}.`);
+    return 0;
+  }
+  if (process.env.OPS_CONSOLE_CHROME_PATH !== undefined) {
+    console.error(`OPS_CONSOLE_CHROME_PATH names ${process.env.OPS_CONSOLE_CHROME_PATH}, which is not there.`);
+    return 1;
+  }
+  if (PLATFORM !== 'linux') {
+    console.error(
+      'No Google Chrome found. Install it from https://www.google.com/chrome/ and the Browser panel uses it.',
+    );
+    return 1;
+  }
+  const command = chromeInstallCommand((program) => onPath(program, PLATFORM, process.env) !== null);
+  if (command === null) {
+    console.error(
+      "No Chrome or Chromium found, and no package manager this knows. Install Chromium with your system's.",
+    );
+    return 1;
+  }
+  console.log(`No Chrome or Chromium found. It installs with:\n  ${command.join(' ')}`);
+  if (!yes) {
+    console.log('Run ops-console browser setup --yes to run it.');
+    return 1;
+  }
+  const result = spawnSync(command[0] as string, command.slice(1), { stdio: 'inherit' });
+  if (result.status !== 0) return result.status ?? 1;
+  const installed = findChrome(PLATFORM, process.env);
+  console.log(installed ? `The Browser panel runs ${installed}.` : 'Installed, but no Chromium is on the PATH yet.');
+  return installed ? 0 : 1;
+}
+
+/**
+ * `browser open <url>`: in a Session's terminal, which names its process by OPS_CONSOLE_PROCESS_ID, the address opens in
+ * that Session's Browser panel. Anywhere else it opens in this machine's browser.
+ */
+async function browserOpen(args: string[]): Promise<number> {
+  const [url, ...extra] = args;
+  if (url === undefined || extra.length > 0) {
+    console.error('Usage: ops-console browser open <url>');
+    return 2;
+  }
+  const processId = process.env.OPS_CONSOLE_PROCESS_ID;
+  if (processId) {
+    const running = await runningDaemon(BUSY_MS);
+    if (!running) {
+      console.error('The daemon is not running. Run `ops-console start`.');
+      return 1;
+    }
+    const answer = await call(running, 'POST', `/processes/${encodeURIComponent(processId)}/open-url`, null, { url });
+    if (!answer.ok) {
+      console.error(`Ops Console could not open ${url}: ${answer.message}`);
+      return 1;
+    }
+    console.log(`Opened ${url} in the Session's Browser panel.`);
+    return 0;
+  }
+  if (PLATFORM === 'darwin') return spawnSync('open', [url], { stdio: 'inherit' }).status ?? 1;
+  const [opener, ...openerArgs] = PLATFORM === 'linux' ? ['xdg-open'] : ['rundll32', 'url.dll,FileProtocolHandler'];
+  return spawnSync(opener ?? '', [...openerArgs, url], { stdio: 'inherit' }).status ?? 1;
 }
 
 /** The version the installed command belongs to. */
@@ -951,6 +1062,20 @@ function withDaemon(run: (runtime: Runtime, args: string[]) => Promise<number>):
   };
 }
 
+/** A work command against the running daemon: stdin, this folder, and opening the console at a page. */
+function withWork(
+  run: (runtime: Runtime, args: string[], context: WorkContext) => Promise<number>,
+): () => Promise<number> {
+  return withDaemon((runtime, args) =>
+    run(runtime, args, {
+      readStdin,
+      cwd: process.cwd(),
+      dataDir: DATA_DIR,
+      openPage: (page) => openOn(runtime, [], page),
+    }),
+  );
+}
+
 function version(): number {
   console.log(installedVersion());
   return 0;
@@ -982,6 +1107,17 @@ const commands: Record<string, () => Promise<number> | number> = {
   remote: withDaemon(remote),
   pair: withDaemon(pair),
   devices: withDaemon(devices),
+  session: withWork(session),
+  repo: withWork(repo),
+  usage: withDaemon(usage),
+  environment: withWork(environment),
+  triage: withWork(triage),
+  feedback: () =>
+    feedback(process.argv.slice(3), {
+      dataDir: DATA_DIR,
+      version: installedVersion(),
+      platform: `${PLATFORM} ${process.arch}`,
+    }),
   '--version': version,
 };
 
