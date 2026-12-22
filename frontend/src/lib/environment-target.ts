@@ -12,13 +12,13 @@ export function activeEnvironment(): string | null {
 }
 
 /**
- * Shows another environment in this tab, or this console again with null. The page loads afresh on the Sessions page,
- * since every list, socket and address it holds belongs to the environment it leaves.
+ * Shows another environment in this tab, or this console again with null. The page loads afresh, on the Sessions page or
+ * the page given, since every list, socket and address it holds belongs to the environment it leaves.
  */
-export function switchEnvironment(id: string | null): void {
+export function switchEnvironment(id: string | null, page = '/sessions'): void {
   if (id === null) sessionStorage.removeItem(KEY);
   else sessionStorage.setItem(KEY, id);
-  window.location.assign('/sessions');
+  window.location.assign(page);
 }
 
 /** Where an API call goes: this console's `/api`, or through it to the Linked environment the tab shows. */

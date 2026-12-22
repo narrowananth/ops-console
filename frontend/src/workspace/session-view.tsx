@@ -26,6 +26,7 @@ import { Empty } from '../components/ui/empty';
 import { BellIcon, BookIcon, CopyIcon, DockWindowIcon, PanelIcon } from '../components/ui/icons';
 import { type PathwayState, StatusPill } from '../components/ui/pathway';
 import { ResizeHandle, usePanelWidth } from '../components/ui/resize-handle';
+import { SessionEnvironmentCards, useSessionEnvironmentMenu } from '../environments/session-environment';
 import { useCommand, useKeybindingContext, useShortcutLabel } from '../keybindings/commands';
 import { useShowsRepo } from '../lib/background-lease';
 import { copyLabel, useCopy } from '../lib/clipboard';
@@ -572,6 +573,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   useCommand('session.pin', session ? () => void act(session, { action: session.pinned_at ? 'unpin' : 'pin' }) : null);
   useCommand('session.restartAgent', hasBrowser && !working ? restart : null);
   const restartKey = useShortcutLabel('session.restartAgent');
+  const environmentMenu = useSessionEnvironmentMenu();
   const panelKey = useShortcutLabel('sessionPanel.toggle');
   const popOutKey = useShortcutLabel('session.popOut');
   const copyKey = useShortcutLabel('session.copyReference');
@@ -660,23 +662,29 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
               placement="header"
               face={HEADER_MENU_BUTTON}
               first={
-                hasBrowser
+                hasBrowser || environmentMenu.on
                   ? (close) => (
-                      <MenuItem
-                        hint={restartKey ?? undefined}
-                        disabled={working}
-                        title="The next message starts a new agent process, which reads skills, plugins and MCP servers again"
-                        onClick={() => {
-                          close();
-                          restart();
-                        }}
-                      >
-                        Restart agent session
-                      </MenuItem>
+                      <>
+                        {hasBrowser && (
+                          <MenuItem
+                            hint={restartKey ?? undefined}
+                            disabled={working}
+                            title="The next message starts a new agent process, which reads skills, plugins and MCP servers again"
+                            onClick={() => {
+                              close();
+                              restart();
+                            }}
+                          >
+                            Restart agent session
+                          </MenuItem>
+                        )}
+                        {environmentMenu.items(session, close)}
+                      </>
                     )
                   : undefined
               }
             />
+            {environmentMenu.dialogs}
             <MenuButton
               label={copyLabel(copied, 'Copy')}
               title={
@@ -936,6 +944,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                 <SelectionActions container={latest.scroller} actions={selectionActions} />
               </div>
               <SubagentApprovals session={session} />
+              <SessionEnvironmentCards session={session} />
               <SubagentWait subagents={session.subagents} stopping={stop.isPending} onStop={() => stop.mutate()} />
               {messages.isPending && <SyncingMessages />}
               {scopes.holds(Scope.Sessions) && (
