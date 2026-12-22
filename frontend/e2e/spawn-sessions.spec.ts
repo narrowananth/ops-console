@@ -114,3 +114,62 @@ test('the batch card says nothing started when the call started no Session', asy
   await expect(card.getByText('2 Sessions asked for')).toBeVisible();
   await expect(card.getByText(/Not started: the list was refused/)).toBeVisible();
 });
+
+test('the batch card shows each role and result, stops a run, and a report names the Session that sent it', async ({
+  page,
+}) => {
+  const started = [
+    child('s2', 'web', { role: 'implementation' }),
+    child('s3', 'billing', {
+      role: 'research',
+      state: 'idle',
+      run_outcome: 'done',
+      result_preview: 'Invoices round in two places.',
+      delivered: true,
+    }),
+  ];
+  await route(page, [
+    session('s1', 'r1', { spawned: started }),
+    session('s2', 'r2', { spawned_by: { id: 's1', title: 'Session s1' } }),
+    session('s3', 'r3', { spawned_by: { id: 's1', title: 'Session s1' } }),
+  ]);
+  await page.route(/\/api\/sessions\/s1\/messages$/, (route) =>
+    route.fulfill({
+      json: {
+        data: [
+          SPAWN_MESSAGE,
+          {
+            id: 'm2',
+            role: 'user',
+            status: 'done',
+            created_at: NOW,
+            parts: [{ kind: 'text', text: 'The Session you started finished.' }],
+            from_session: { id: 's3', title: 'Session s3' },
+          },
+        ],
+      },
+    }),
+  );
+  const stops: string[] = [];
+  await page.route(/\/api\/sessions\/s\d\/stop$/, (route) => {
+    stops.push(new URL(route.request().url()).pathname);
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
+
+  const card = page.getByRole('region', { name: 'Sessions started together' });
+  const web = card.getByRole('listitem', { name: 'Session Session s2' });
+  const billing = card.getByRole('listitem', { name: 'Session Session s3' });
+  await expect(web.getByText('implement', { exact: true })).toBeVisible();
+  await expect(billing.getByText('research', { exact: true })).toBeVisible();
+  await expect(billing.getByText('Invoices round in two places.')).toBeVisible();
+  await expect(billing.getByText('· sent to this Session')).toBeVisible();
+  await expect(billing.getByRole('button', { name: 'Stop' })).toHaveCount(0);
+
+  await web.getByRole('button', { name: 'Stop' }).click();
+  await expect.poll(() => stops).toEqual(['/api/sessions/s2/stop']);
+
+  const report = page.getByRole('listitem', { name: 'Message from the Session Session s3' });
+  await expect(report.getByRole('link', { name: 'Session s3' })).toBeVisible();
+  await expect(report.getByText('The Session you started finished.')).toBeVisible();
+});

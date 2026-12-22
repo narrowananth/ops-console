@@ -8,6 +8,7 @@ import {
   splitElementPicks,
 } from '@ops-console/shared';
 import { memo, type ReactNode, useCallback, useContext, useId, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { AttachmentViewer, outputAddress, size, type Viewed } from '../components/ui/attachment-viewer';
 import { Spinner } from '../components/ui/button';
 import { CodeBlock } from '../components/ui/code-block';
@@ -23,7 +24,7 @@ import { useConnections, useRepos } from '../lib/queries';
 import { when } from '../monitor/scan-scope';
 import { KindBadge } from '../skills/kind-badge';
 import { rememberCopy } from '../workspace/copied-message';
-import { messageLink } from '../workspace/links';
+import { messageLink, sessionPath } from '../workspace/links';
 import { MentionChip } from '../workspace/mention-chip';
 import { type KnownNames, mentionsIn } from '../workspace/mentions';
 import { unpackMessage } from '../workspace/queued-message';
@@ -230,6 +231,7 @@ function MessageItem({
   onRewind?: (message: Message) => void;
 }) {
   const agent = message.role === 'agent';
+  const from = message.from_session ?? null;
   const text = message.parts.map((part) => ('text' in part ? part.text : '')).join('\n');
   const divider = message.parts.length === 1 && message.parts[0]?.kind === 'divider' ? message.parts[0] : null;
   const [copied, copy] = useCopy();
@@ -276,7 +278,7 @@ function MessageItem({
     );
   return (
     <li
-      aria-label={agent ? undefined : 'Your message'}
+      aria-label={agent ? undefined : from ? `Message from the Session ${from.title}` : 'Your message'}
       data-message-id={message.id}
       data-role={message.role}
       {...placedProps(placement)}
@@ -284,7 +286,16 @@ function MessageItem({
     >
       <div className="flex min-h-5 items-center gap-1">
         <span className="text-xs tracking-[0.08em] text-neutral-700 uppercase">
-          {agent ? 'Agent' : 'You'}
+          {agent ? 'Agent' : from ? 'From Session ' : 'You'}
+          {from && (
+            <Link
+              to={sessionPath(from.id)}
+              title={`Its agent sent this. Open the Session "${from.title}"`}
+              className="font-semibold text-accent-700 normal-case tracking-normal no-underline hover:underline"
+            >
+              {from.title}
+            </Link>
+          )}
           {message.status === 'streaming' && ' · working'}
           {message.status === 'failed' && ' · failed'}
         </span>
