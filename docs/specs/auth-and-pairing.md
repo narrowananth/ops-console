@@ -1,6 +1,6 @@
 # Sign-ins, finer Scopes and pairing you can manage
 
-**Status:** draft
+**Status:** shipped
 **Design:** Settings › Remote access (`design/ops-console-sidebar.html`), no new screen
 
 ## Problem
