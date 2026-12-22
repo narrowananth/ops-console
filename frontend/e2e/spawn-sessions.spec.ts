@@ -40,6 +40,9 @@ const child = (id: string, repoName: string, extra: Partial<FakeSpawnedSession> 
   state: 'working',
   run_outcome: null,
   pull_request: null,
+  role: null,
+  result_preview: null,
+  delivered: false,
   ...extra,
 });
 

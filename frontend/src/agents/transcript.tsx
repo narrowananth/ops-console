@@ -37,6 +37,7 @@ import { SpawnCard } from './spawn-card';
 import { FindActive, MessagePagesContext, type Placement, placedProps, TimelinePagesContext } from './timeline-context';
 import { messageSegments, type Segment } from './timeline-model';
 import { WorkGroup } from './work-log';
+import { BackgroundTask, TodoList } from './work-parts';
 
 /** One part of a Session's transcript: text, a tool step, a file change, a code block, a question, a plan or a Dev tools table. */
 const PartView = memo(function PartView({
@@ -94,6 +95,8 @@ const PartView = memo(function PartView({
     );
   }
   if (part.kind === 'html_render' || part.kind === 'mcp_app') return <AgentPage part={part} />;
+  if (part.kind === 'todos') return <TodoList items={part.items} />;
+  if (part.kind === 'background') return <BackgroundTask part={part} />;
   return (
     <div className="flex flex-col gap-1 rounded-lg bg-accent-100 px-3.5 py-2.5 text-[13px] text-accent-900">
       {part.header && <span className="text-xs font-semibold tracking-wide uppercase">{part.header}</span>}
