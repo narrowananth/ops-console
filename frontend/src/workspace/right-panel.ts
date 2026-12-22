@@ -3,13 +3,14 @@ import { readStored, setStored, useStored } from '../lib/remember';
 
 /**
  * One tab of a Session's right panel (t3code's right panel tabs): the Session panel, the Diff panel, the Browser
- * panel, the Files list, a side chat, or one file of the Session's folder.
+ * panel, the Files list, the terminals, a side chat, or one file of the Session's folder.
  */
 export const panelTabSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('session') }),
   z.object({ kind: z.literal('diff') }),
   z.object({ kind: z.literal('browser') }),
   z.object({ kind: z.literal('files') }),
+  z.object({ kind: z.literal('terminal') }),
   z.object({ kind: z.literal('side'), id: z.string() }),
   z.object({
     kind: z.literal('file'),
@@ -84,7 +85,7 @@ export function useRightPanel(sessionId: string) {
     setState((now) => {
       const next = change(now === EMPTY ? firstPanel() : now);
       const kind = next.tabs.find((tab) => tabKey(tab) === next.active)?.kind;
-      writeLast(kind === undefined ? 'none' : kind === 'side' || kind === 'file' ? null : kind);
+      writeLast(kind === undefined ? 'none' : kind === 'side' || kind === 'file' || kind === 'terminal' ? null : kind);
       return next;
     });
   return { state: current, ...panelActions(update) };

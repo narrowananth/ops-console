@@ -83,6 +83,8 @@ export enum ErrorCode {
   AccessModeAboveCeiling = 'access_mode_above_ceiling',
   /** The Session's agent has no signed-in, enabled account to run on; the message names the agent. */
   NoAccount = 'no_account',
+  /** A file save named a version the file on disk no longer has: someone, or the agent, changed it since. */
+  FileChanged = 'file_changed',
 }
 
 export const errorBodySchema = z.object({

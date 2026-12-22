@@ -205,6 +205,14 @@ describe('Sessions in a Repo', () => {
     expect(all.map((item) => item.repo).sort()).toEqual(['billing', 'orders-api']);
     expect(all.every((item) => path.isAbsolute(item.path))).toBe(true);
     expect((await ctx.http.get('/file-menu?session_id=nope')).status).toBe(404);
+
+    // The Files tab lists only an Anonymous Session's own folder, which git does not know.
+    const folder = (await ctx.http.get(`/sessions/${anonymous}`)).body.data.folder as string;
+    await mkdir(path.join(folder, 'src', 'node_modules'), { recursive: true });
+    await writeFile(path.join(folder, 'src', 'retry-notes.md'), 'x\n');
+    await writeFile(path.join(folder, 'src', 'node_modules', 'retry.js'), 'x\n');
+    const own = (await ctx.http.get(`/file-menu?session_id=${anonymous}&q=retry&own=true`)).body.data.items;
+    expect(own).toEqual([{ path: 'src/retry-notes.md', name: 'retry-notes.md', dir: 'src', repo: null }]);
   });
 
   it("searches the text of a Repo Session's files, any case, ignored and binary files left out", async () => {

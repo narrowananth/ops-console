@@ -17,6 +17,10 @@ export type ViewKind =
   | 'tsv'
   | 'mermaid'
   | 'dot'
+  | 'notebook'
+  | 'font'
+  | 'office'
+  | 'epub'
   | 'other';
 
 const BY_NAME: [ViewKind, RegExp][] = [
@@ -29,6 +33,10 @@ const BY_NAME: [ViewKind, RegExp][] = [
   ['dot', /\.(dot|gv)$/i],
   ['svg', /\.svg$/i],
   ['html', /\.html?$/i],
+  ['notebook', /\.ipynb$/i],
+  ['font', /\.(ttf|otf|woff2?)$/i],
+  ['office', /\.(docx|xlsx|pptx|odt|ods|odp)$/i],
+  ['epub', /\.epub$/i],
 ];
 const TEXT_NAME =
   /\.(log|sql|txt|xml|ya?ml|toml|ini|env|conf|sh|py|rb|go|rs|java|kt|swift|[cm]?[jt]sx?|css|scss|diff|patch)$/i;
@@ -46,8 +54,28 @@ export function viewKind(type: string, name: string): ViewKind {
   return 'other';
 }
 
+/** A notebook carries its pictures inline, so it is read whole up to this size, past the other parsed kinds' limit. */
+export const NOTEBOOK_LIMIT = 32 * 1024 * 1024;
+
+const MEDIA_NAME = /\.(png|jpe?g|gif|webp|avif|bmp|ico|pdf|mp4|webm|mov|m4v|mp3|wav|ogg|m4a|flac)$/i;
+
+/** Whether the Viewer draws a file of this name as more than its text: the File tab's Preview. */
+export function previewable(name: string): boolean {
+  const kind = viewKind('application/octet-stream', name);
+  return (kind !== 'text' && kind !== 'other') || MEDIA_NAME.test(name);
+}
+
 /** Kinds the Viewer reads as text and parses to draw them, so a size limit applies. */
-export const PARSED: ReadonlySet<ViewKind> = new Set(['markdown', 'json', 'jsonl', 'csv', 'tsv', 'mermaid', 'dot']);
+export const PARSED: ReadonlySet<ViewKind> = new Set([
+  'markdown',
+  'json',
+  'jsonl',
+  'csv',
+  'tsv',
+  'mermaid',
+  'dot',
+  'notebook',
+]);
 
 /** Kinds with a drawn view and a Source toggle: the parsed ones, and HTML and SVG, which the browser draws at any size. */
 export const DRAWN: ReadonlySet<ViewKind> = new Set([...PARSED, 'html', 'svg']);

@@ -532,6 +532,11 @@ export const PR_HOSTS: GitHost[] = [GitHost.Github, GitHost.Gitlab, GitHost.Bitb
 export const fileMenuQuerySchema = z.object({
   session_id: z.string().min(1),
   q: z.string().optional(),
+  /** The Files tab's list: only the Session's own folder, even for an Anonymous Session. */
+  own: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((value) => value === 'true'),
 });
 
 /** A row of the `@` menu. */
@@ -634,5 +639,23 @@ export const sessionFileSchema = z.object({
   binary: z.boolean(),
   /** Longer than `SESSION_FILE_LIMIT`: `text` holds its start. */
   truncated: z.boolean(),
+  /**
+   * The working tree's file as read, by its bytes' hash, for a save to name the version it edited; null for a commit's
+   * or a turn's version and for a file that is not there.
+   */
+  version: z.string().nullable().default(null),
 });
 export type SessionFile = z.infer<typeof sessionFileSchema>;
+
+/**
+ * `PUT /sessions/:id/file`: the operator's edit of a file of the Session's folder, or an Opened Repo's. `base_version`
+ * is the version the edit started from, null for a new file; a file changed on disk since is refused unless `force`.
+ */
+export const saveSessionFileBodySchema = z.object({
+  path: z.string().trim().min(1).max(4096),
+  repo_id: z.string().optional(),
+  text: z.string().max(SESSION_FILE_LIMIT),
+  base_version: z.string().nullable(),
+  force: z.boolean().default(false),
+});
+export type SaveSessionFileBody = z.infer<typeof saveSessionFileBodySchema>;

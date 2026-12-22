@@ -9,7 +9,7 @@ export type TerminalSource = z.infer<typeof terminalSourceSchema>;
 /**
  * A passage the operator cited from an agent reply, or lines added to chat from a terminal, waiting in the composer as
  * a chip until the message goes, with an optional comment (t3code's Cite and terminal context,
- * docs/specs/context-chips.md, docs/specs/terminal.md).
+ * docs/specs/context-chips.md, docs/specs/workspace-wiring.md).
  */
 export const citeSchema = z.object({
   id: z.string(),

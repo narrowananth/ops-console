@@ -5,11 +5,15 @@ import { copyLabel, useCopy } from '../../lib/clipboard';
 import { Button } from './button';
 import { CodeBlock } from './code-block';
 import { DiagramView } from './viewer/diagram-view';
+import { EpubView } from './viewer/epub-view';
+import { FontView } from './viewer/font-view';
 import { HtmlView } from './viewer/html-view';
 import { asOpsResult, parseJson } from './viewer/json';
 import { JsonTree } from './viewer/json-tree';
-import { DRAWN, PARSED, RENDER_LIMIT, TEXT_SHOWN, viewKind } from './viewer/kinds';
+import { DRAWN, NOTEBOOK_LIMIT, PARSED, RENDER_LIMIT, TEXT_SHOWN, viewKind } from './viewer/kinds';
 import { MarkdownView } from './viewer/markdown-view';
+import { NotebookView } from './viewer/notebook-view';
+import { OfficeView } from './viewer/office-view';
 import { PdfView } from './viewer/pdf-view';
 import { TableView } from './viewer/table-view';
 import { ZoomText } from './viewer/zoom-text';
@@ -82,8 +86,8 @@ function JsonView({ text, lines }: { text: string; lines: boolean }) {
 }
 
 /**
- * A file, or a code block's text, opened over the page by its type: a Markdown, JSON, CSV, Mermaid or Graphviz file
- * drawn, with a Source toggle; an image, PDF, HTML or SVG file as itself, in a frame that runs no script and reaches no
+ * A file, or a code block's text, opened over the page by its type: a Markdown, JSON, CSV, Mermaid, Graphviz or Jupyter
+ * file drawn, with a Source toggle; a font in its face; an Office file or an EPUB book as its text; an image, PDF, HTML or SVG file as itself, in a frame that runs no script and reaches no
  * network; text as text; anything else to download. Escape, Close and a click on the dimmed page close it.
  */
 export function AttachmentViewer({
@@ -132,7 +136,8 @@ export function AttachmentViewer({
   }, [viewed]);
   const kind = blob ? viewKind(blob.type, viewed.name) : null;
   // A drawn type is read whole up to 2 MB; a larger file, and any other text, shows only its first 256 KB as source.
-  const cut = blob !== null && (DRAWN.has(kind ?? 'other') ? blob.size > RENDER_LIMIT : blob.size > TEXT_SHOWN);
+  const limit = kind === 'notebook' ? NOTEBOOK_LIMIT : DRAWN.has(kind ?? 'other') ? RENDER_LIMIT : TEXT_SHOWN;
+  const cut = blob !== null && blob.size > limit;
   const readable = kind === 'text' || (kind !== null && DRAWN.has(kind));
   useEffect(() => {
     if (!blob) return;
@@ -247,6 +252,14 @@ export function AttachmentViewer({
           <JsonView text={text ?? ''} lines={kind === 'jsonl'} />
         ) : !source && (kind === 'csv' || kind === 'tsv') ? (
           <TableView text={text ?? ''} delimiter={kind === 'csv' ? ',' : '\t'} />
+        ) : !source && kind === 'notebook' ? (
+          <NotebookView text={text ?? ''} />
+        ) : kind === 'font' && blob ? (
+          <FontView file={blob} name={viewed.name} />
+        ) : kind === 'office' && blob ? (
+          <OfficeView file={blob} name={viewed.name} />
+        ) : kind === 'epub' && blob ? (
+          <EpubView file={blob} />
         ) : !source && (kind === 'mermaid' || kind === 'dot') ? (
           <DiagramView kind={kind} source={text ?? ''} name={viewed.name} />
         ) : readable ? (

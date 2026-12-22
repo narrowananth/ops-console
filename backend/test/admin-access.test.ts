@@ -3,6 +3,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { LocalToolsNote } from '../src/agent/local-tools-note';
 import { adminBin, setAdminBin } from '../src/common/admin-path';
+import { sudoAccepts } from '../src/machine/admin-access';
 import { ADMIN_PASSWORD_KEY, answerAskpass } from '../src/machine/admin-key';
 import { MachineHost } from '../src/machine/local-tools';
 import { MachineModule } from '../src/machine/machine.module';
@@ -114,6 +115,12 @@ describe.runIf(POSIX)('Administrator access with sudo', () => {
     const log = (await http.get('/action-log')).body.data as { command: string; outcome: string }[];
     expect(log.map((row) => row.outcome)).toEqual(['ok', 'failed']);
     expect(JSON.stringify(log)).not.toContain('right');
+  });
+
+  it('answers by exit code, and the daemon lives on, when sudo exits before it reads the password', async () => {
+    // A pipe nobody reads fails the write with EPIPE; with no listener on stdin that error stopped the daemon.
+    await expect(sudoAccepts('x'.repeat(1 << 20), '/usr/bin/true')).resolves.toBe(true);
+    await expect(sudoAccepts('x'.repeat(1 << 20), '/usr/bin/false')).resolves.toBe(false);
   });
 
   it('stays off once the operator turns it off, until they turn it on again', async () => {

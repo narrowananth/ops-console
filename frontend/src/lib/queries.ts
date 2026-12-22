@@ -94,6 +94,7 @@ import {
   messageSchema,
   modelPreferencesSchema,
   type OpenPullRequest,
+  type OpenTerminalFileBody,
   openedPullRequestSchema,
   outputFileSchema,
   PAGE_LIMIT_MAX,
@@ -2591,9 +2592,9 @@ export function useUninstallPack() {
 }
 
 /** The files the `@` menu lists for a Session, narrowed by `q`, the text after the `@`. */
-export function useFileMenu(sessionId: string, q: string, enabled: boolean) {
+export function useFileMenu(sessionId: string, q: string, enabled: boolean, own = false) {
   return useQuery({
-    queryKey: ['file-menu', sessionId, q],
+    queryKey: ['file-menu', sessionId, q, own],
     enabled,
     staleTime: 0,
     gcTime: 0,
@@ -2601,7 +2602,7 @@ export function useFileMenu(sessionId: string, q: string, enabled: boolean) {
     placeholderData: (previous) => previous,
     queryFn: () =>
       apiGet(
-        `/file-menu?session_id=${encodeURIComponent(sessionId)}&q=${encodeURIComponent(q)}`,
+        `/file-menu?session_id=${encodeURIComponent(sessionId)}&q=${encodeURIComponent(q)}${own ? '&own=true' : ''}`,
         z.object({ data: fileMenuSchema }),
       ).then((b) => b.data),
   });
@@ -2794,6 +2795,17 @@ export function useProcessAction(sessionId: string) {
         ? apiSend('DELETE', `/processes/${id}`, undefined, z.undefined())
         : apiSend('POST', `/processes/${id}/${action}`, undefined, processResponse),
     onSettled: () => void client.invalidateQueries({ queryKey: queryKeys.processes(sessionId) }),
+  });
+}
+
+/**
+ * Opens a file a terminal printed in the operator's editor at its line: the daemon reads each reading in turn from the
+ * folder the terminal's shell is in now, and opens the first that is a file.
+ */
+export function useOpenTerminalFile() {
+  return useMutation({
+    mutationFn: ({ processId, candidates }: { processId: string; candidates: OpenTerminalFileBody['candidates'] }) =>
+      apiSend('POST', `/processes/${processId}/open-file`, { candidates }, z.undefined()),
   });
 }
 

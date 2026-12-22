@@ -80,7 +80,7 @@ test.describe('files', () => {
       ['    at run (/w/my dir/a.js:3:9)', '/w/my dir/a.js:3:9', { path: '/w/my dir/a.js', line: 3, column: 9 }],
       [
         '  File "/w/my dir/app.py", line 3, in main',
-        '/w/my dir/app.py", line 3',
+        '"/w/my dir/app.py", line 3',
         { path: '/w/my dir/app.py', line: 3 },
       ],
       [' --> src/main.rs:2:18', 'src/main.rs:2:18', { path: 'src/main.rs', line: 2, column: 18 }],
@@ -96,6 +96,23 @@ test.describe('files', () => {
       ],
     ];
     for (const [line, text, file] of cases) expect(links(line), line).toEqual([{ text, file }]);
+  });
+
+  test('in formats no rule names: the marker ends the path and every start is a reading, longest first', () => {
+    expect(links('At C:\\My Repo\\build.ps1:3 char:5')).toEqual([
+      { text: 'C:\\My Repo\\build.ps1:3', file: { path: 'C:\\My Repo\\build.ps1', line: 3 } },
+    ]);
+    expect(links('PHP Fatal error:  Oops in /w/my dir/a.php on line 3')).toEqual([
+      { text: '/w/my dir/a.php on line 3', file: { path: '/w/my dir/a.php', line: 3 } },
+    ]);
+    expect(links('Died at /w/my dir/app.pl line 3.')[0]?.file).toEqual({ path: '/w/my dir/app.pl', line: 3 });
+    const [link] = findLinks('error: cannot open src/my dir/a.ts:3');
+    expect(link?.kind === 'file' && link.targets.map((one) => one.path)).toEqual([
+      'cannot open src/my dir/a.ts',
+      'open src/my dir/a.ts',
+      'src/my dir/a.ts',
+      'dir/a.ts',
+    ]);
   });
 
   test('beside an address on the same line each keep their own link', () => {

@@ -1,13 +1,20 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { ErrorCode } from '@ops-console/shared';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AttachmentViewer } from '../components/ui/attachment-viewer';
 import { contextMenuHandlers } from '../components/ui/context-menu';
 import { TokenText } from '../components/ui/diff-tokens';
 import { languageOfPath, useDualHighlighted } from '../components/ui/highlight';
+import { previewable } from '../components/ui/viewer/kinds';
+import { ApiError } from '../lib/api';
 import { useCopy } from '../lib/clipboard';
-import { EditorMark, type FileOpener, fileMenuEntries, useSessionFile } from '../lib/editors';
+import { EditorMark, type FileOpener, fileMenuEntries, useSaveSessionFile, useSessionFile } from '../lib/editors';
 
 /**
  * A file of the Session's folder in the right panel (t3code's file tab): its lines numbered and highlighted, the line a
- * link named marked and scrolled to, with Open in the editor and Copy path.
+ * link named marked and scrolled to, with Open in the editor and Copy path. Edit turns it into a text box; Save writes
+ * it back, and a file that changed on disk since it opened is said so, with Overwrite and Reload to choose from.
+ * Preview opens the Viewer on the file's bytes, for what the Viewer draws: a notebook, a font, an Office file, a book,
+ * Markdown, an image.
  */
 export function FileTab({
   sessionId,
@@ -40,6 +47,40 @@ export function FileTab({
     marked.current?.scrollIntoView({ block: 'center' });
   }, [line, lines.length]);
   const menu = contextMenuHandlers(`File ${path}`, () => fileMenuEntries(opener, target, { absolute }));
+  const save = useSaveSessionFile(sessionId);
+  // The edit while the box is open, and the version of the file it started from.
+  const [draft, setDraft] = useState<{ text: string; base: string | null } | null>(null);
+  const editable = file.data !== undefined && !file.data.binary && !file.data.truncated;
+  const changedOnDisk =
+    draft !== null &&
+    ((save.error instanceof ApiError && save.error.code === ErrorCode.FileChanged) ||
+      (file.data !== undefined && file.data.version !== draft.base));
+  const write = (force: boolean) => {
+    if (draft === null) return;
+    save.mutate(
+      { path, ...(repoId ? { repo_id: repoId } : {}), text: draft.text, base_version: draft.base, force },
+      { onSuccess: () => setDraft(null) },
+    );
+  };
+  const [previewing, setPreviewing] = useState(false);
+  const name = path.split('/').at(-1) ?? path;
+  // One object while the Viewer is open: a new one would have it read the file again.
+  const viewed = useMemo(
+    () => ({
+      name,
+      address: `/sessions/${encodeURIComponent(sessionId)}/file/raw?${new URLSearchParams({
+        path,
+        ...(repoId ? { repo_id: repoId } : {}),
+      })}`,
+    }),
+    [name, sessionId, path, repoId],
+  );
+  // Reads the disk again: the kept read may predate the change Save was refused for.
+  const reload = async () => {
+    save.reset();
+    const fresh = (await file.refetch()).data;
+    setDraft(fresh ? { text: fresh.text ?? '', base: fresh.version } : null);
+  };
   return (
     <section aria-label={`File ${path}`} className="flex min-h-0 min-w-0 flex-1 flex-col bg-bg">
       <div className="flex items-center gap-2 border-b border-line px-3 py-2" {...menu}>
@@ -56,6 +97,50 @@ export function FileTab({
           {opener.current && <EditorMark id={opener.current} />}
           Open
         </button>
+        {draft === null && previewable(path) && (
+          <button
+            type="button"
+            aria-label={`Preview ${name}`}
+            title={`Preview ${name}`}
+            onClick={() => setPreviewing(true)}
+            className={TOOL}
+          >
+            Preview
+          </button>
+        )}
+        {draft === null ? (
+          editable && (
+            <button
+              type="button"
+              title="Edit the file here"
+              onClick={() => setDraft({ text: file.data?.text ?? '', base: file.data?.version ?? null })}
+              className={TOOL}
+            >
+              Edit
+            </button>
+          )
+        ) : (
+          <>
+            <button
+              type="button"
+              disabled={save.isPending || draft.text === (file.data?.text ?? '')}
+              onClick={() => write(false)}
+              className={`${TOOL} font-semibold text-text disabled:cursor-default disabled:opacity-50`}
+            >
+              {save.isPending ? 'Saving…' : 'Save'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                save.reset();
+                setDraft(null);
+              }}
+              className={TOOL}
+            >
+              Cancel
+            </button>
+          </>
+        )}
         <button type="button" onClick={() => copy(absolute ?? path)} className={TOOL}>
           {copied === 'copied' ? 'Copied' : 'Copy path'}
         </button>
@@ -68,15 +153,50 @@ export function FileTab({
           {opener.error}
         </p>
       )}
+      {changedOnDisk && (
+        <div role="alert" className="flex items-center gap-2 border-b border-line bg-warn/10 px-3 py-1.5 text-xs">
+          <span className="min-w-0 flex-1">
+            {file.data?.version === null
+              ? 'The file was deleted on disk since you opened it.'
+              : 'The file changed on disk since you opened it. Saving now overwrites that change.'}
+          </span>
+          <button type="button" onClick={() => write(true)} className={TOOL}>
+            Overwrite
+          </button>
+          <button type="button" onClick={() => void reload()} className={TOOL}>
+            Reload
+          </button>
+        </div>
+      )}
+      {save.isError && !changedOnDisk && (
+        <p role="alert" className="m-0 border-b border-line px-3 py-1.5 text-xs text-accent-700">
+          Could not save the file: {save.error.message}
+        </p>
+      )}
       <div className="min-h-0 flex-1 overflow-auto">
-        {file.isPending ? (
+        {draft !== null ? (
+          <textarea
+            aria-label={`Edit ${path}`}
+            value={draft.text}
+            spellCheck={false}
+            onChange={(event) => setDraft({ ...draft, text: event.target.value })}
+            onKeyDown={(event) => {
+              if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+                event.preventDefault();
+                event.stopPropagation();
+                write(false);
+              }
+            }}
+            className="block h-full min-h-full w-full resize-none border-0 bg-bg p-3 font-mono text-xs leading-5 text-text outline-none"
+          />
+        ) : file.isPending ? (
           <Note>Reading the file…</Note>
         ) : file.isError ? (
           <p role="alert" className="m-0 px-3 py-2 text-xs text-accent-700">
             Could not read the file: {file.error.message}
           </p>
         ) : file.data.binary ? (
-          <Note>Binary file, not shown.</Note>
+          <Note>{previewable(path) ? 'Binary file: Preview draws it.' : 'Binary file, not shown.'}</Note>
         ) : text === null ? (
           <Note>The file is not in the Session’s folder.</Note>
         ) : lines.length === 1 && lines[0] === '' ? (
@@ -111,6 +231,7 @@ export function FileTab({
         )}
         {file.data?.truncated && <Note>Cut here: the file is longer than the panel reads.</Note>}
       </div>
+      {previewing && <AttachmentViewer viewed={viewed} onClose={() => setPreviewing(false)} />}
     </section>
   );
 }

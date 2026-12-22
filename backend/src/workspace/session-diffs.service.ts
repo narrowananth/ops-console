@@ -1,4 +1,5 @@
-import { readFile, realpath, stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, open, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Inject, Injectable } from '@nestjs/common';
 import {
@@ -7,6 +8,7 @@ import {
   DiffSource,
   ErrorCode,
   type FolderTarget,
+  type SaveSessionFileBody,
   SESSION_FILE_LIMIT,
   type SessionDiff,
   type SessionDiffQuery,
@@ -15,10 +17,12 @@ import {
   SessionKind,
 } from '@ops-console/shared';
 import { and, eq, isNull } from 'drizzle-orm';
+import { fileType } from '../agent/attachments';
 import { SessionKinds } from '../agent/session-kinds';
 import { extraRepoIds, type SessionRow, SessionsService } from '../agent/sessions.service';
 import { TurnCheckpoints } from '../agent/turn-checkpoints';
 import { ApiError } from '../common/errors';
+import type { ServedFile } from '../common/serve-file';
 import { repos } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { diffOf, GIT, Git, GitFailed } from '../repos/git';
@@ -131,11 +135,89 @@ export class SessionDiffs {
       bytes = await this.workingFile(dir, insideFolder(dir, query.path));
     }
     const relative = path.relative(dir, insideFolder(dir, query.path)).split(path.sep).join('/');
-    if (bytes === null) return { path: relative, text: null, binary: false, truncated: false };
-    if (bytes.subarray(0, 8192).includes(0)) return { path: relative, text: null, binary: true, truncated: false };
+    const working = query.source !== DiffSource.Turn && query.source !== DiffSource.Commit;
+    const version = working && bytes !== null ? versionOf(bytes) : null;
+    if (bytes === null) return { path: relative, text: null, binary: false, truncated: false, version };
+    if (bytes.subarray(0, 8192).includes(0)) {
+      return { path: relative, text: null, binary: true, truncated: false, version };
+    }
     const truncated = bytes.length > SESSION_FILE_LIMIT;
     const text = (truncated ? bytes.subarray(0, SESSION_FILE_LIMIT) : bytes).toString('utf8');
-    return { path: relative, text, binary: false, truncated };
+    return { path: relative, text, binary: false, truncated, version };
+  }
+
+  /**
+   * Writes the operator's edit of a file of the Session's folder, or an Opened Repo's, and reads it back. A file that
+   * changed on disk since the version the edit started from is refused unless `force`; a link that leads out of the
+   * folder is refused as a read is.
+   */
+  async save(sessionId: string, body: SaveSessionFileBody): Promise<SessionFile> {
+    const session = this.sessions.get(sessionId);
+    const where = await this.target(session, body.repo_id, false);
+    if (where === null) throw new ApiError(409, ErrorCode.InvalidState, 'The Session has no folder yet');
+    const file = insideFolder(where.dir, body.path);
+    const now = await this.workingFile(where.dir, file);
+    if (now === null) await this.parentInside(where.dir, file);
+    const version = now === null ? null : versionOf(now);
+    if (!body.force && version !== body.base_version) {
+      throw new ApiError(
+        409,
+        ErrorCode.FileChanged,
+        version === null ? 'The file was deleted since you opened it' : 'The file changed on disk since you opened it',
+      );
+    }
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, body.text);
+    return this.file(sessionId, { path: body.path, repo_id: body.repo_id, source: DiffSource.Uncommitted });
+  }
+
+  /**
+   * A file of the Session's folder, or an Opened Repo's, as bytes for the Viewer: a notebook, a font, an Office file or a
+   * book the File tab previews. A link that leads out of the folder is refused as a read is.
+   */
+  async raw(sessionId: string, query: { path: string; repo_id?: string }): Promise<ServedFile> {
+    const session = this.sessions.get(sessionId);
+    const where = await this.target(session, query.repo_id, false);
+    if (where === null) throw new ApiError(409, ErrorCode.InvalidState, 'The Session has no folder yet');
+    const [root, real] = await Promise.all([
+      realpath(where.dir),
+      realpath(insideFolder(where.dir, query.path)).catch(() => null),
+    ]);
+    if (real === null) throw new ApiError(404, ErrorCode.NotFound, `No such file: ${query.path}`);
+    const relative = path.relative(root, real);
+    if (relative.startsWith('..') || path.isAbsolute(relative)) {
+      throw new ApiError(400, ErrorCode.ValidationFailed, 'path: a file inside the folder');
+    }
+    const handle = await open(real, 'r');
+    const info = await handle.stat();
+    if (!info.isFile()) {
+      await handle.close();
+      throw new ApiError(404, ErrorCode.NotFound, `No such file: ${query.path}`);
+    }
+    return {
+      type: fileType(real),
+      size: info.size,
+      modifiedMs: info.mtimeMs,
+      read: (range) => handle.createReadStream(range),
+      close: () => void handle.close(),
+    };
+  }
+
+  /** A new file's nearest folder that exists is inside the Session's folder, not behind a link out of it. */
+  private async parentInside(dir: string, file: string): Promise<void> {
+    const root = await realpath(dir);
+    let parent = path.dirname(file);
+    for (;;) {
+      const real = await realpath(parent).catch(() => null);
+      if (real !== null) {
+        const relative = path.relative(root, real);
+        if (relative.startsWith('..') || path.isAbsolute(relative)) {
+          throw new ApiError(400, ErrorCode.ValidationFailed, 'path: a file inside the folder');
+        }
+        return;
+      }
+      parent = path.dirname(parent);
+    }
   }
 
   /** The file's bytes in the working tree; null when it is not there. A link that leads out of the folder is refused. */
@@ -223,3 +305,6 @@ function insideFolder(dir: string, file: string): string {
   }
   return inside;
 }
+
+/** A file's version as a save names it: the hash of its bytes. */
+const versionOf = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex').slice(0, 32);

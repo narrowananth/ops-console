@@ -85,6 +85,8 @@ export function sudoAccepts(password: string, sudo: string = realSudo()): Promis
     });
     child.once('error', () => resolve(false));
     child.once('close', (code) => resolve(code === 0));
+    // A sudo that exits before it reads (a missing one, a lockout) fails the write with EPIPE; its exit code answers.
+    child.stdin.on('error', () => {});
     child.stdin.end(`${password}\n`);
   });
 }

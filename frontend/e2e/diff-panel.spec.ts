@@ -131,7 +131,10 @@ const checkpoint = (
 type Seen = { diffs: URLSearchParams[]; sent: string[]; opened: unknown[]; rewound: unknown[] };
 
 /** A Repo Session with two turns, a branch of two files, one commit and an Opened Repo, all answered here. */
-async function routes(page: Page, options: { extraRepos?: boolean; refused?: string | null } = {}): Promise<Seen> {
+async function routes(
+  page: Page,
+  options: { extraRepos?: boolean; refused?: string | null; branchFiles?: ReturnType<typeof file>[] } = {},
+): Promise<Seen> {
   const seen: Seen = { diffs: [], sent: [], opened: [], rewound: [] };
   let rewoundTo: string | null = null;
   await page.route('**/api/repos', (route) =>
@@ -202,7 +205,7 @@ async function routes(page: Page, options: { extraRepos?: boolean; refused?: str
         json: diffOf('commit', [LOGIN], { commit: { sha: params.get('commit'), subject: 'Raise login retries' } }),
       });
     }
-    return route.fulfill({ json: diffOf('branch', [LOGIN, LOGIN_TEST]) });
+    return route.fulfill({ json: diffOf('branch', options.branchFiles ?? [LOGIN, LOGIN_TEST]) });
   });
   await page.route('**/api/sessions/s1/open-folder', (route) => {
     seen.opened.push(route.request().postDataJSON());
@@ -409,4 +412,38 @@ test('Settings › Diffs sets the layout, file state and colors the panel starts
   const panel = await open(page);
   await expect(panel.getByRole('button', { name: 'Split' })).toHaveAttribute('aria-pressed', 'true');
   await expect(panel.getByText('const backoff = 200;')).toBeVisible();
+});
+
+test('a long diff draws files as a scroll reaches them, and a too-long wrapped line has a screen-reader note', async ({
+  page,
+}) => {
+  const many = Array.from({ length: 14 }, (_, at) =>
+    file(`src/many/f${at}.ts`, [
+      [' ', '@@ -1,30 +1,30 @@'],
+      ...Array.from({ length: 30 }, (_, line): [string, string] => ['+', `line ${line} of file ${at}`]),
+    ]),
+  );
+  const long = file('src/huge.min.js', [
+    [' ', '@@ -0,0 +1 @@'],
+    ['+', 'x'.repeat(100_001)],
+  ]);
+  await routes(page, { branchFiles: [long, ...many] });
+  const panel = await open(page);
+  await panel.getByRole('button', { name: 'Expand all files' }).click();
+
+  // The wrapped line is hidden from screen readers; its number says why.
+  const number = panel.locator('[data-diff-file="src/huge.min.js"] td[data-line-number="1"]').last();
+  await expect(number).toHaveAttribute('aria-label', /too long for screen readers/);
+  await expect(panel.locator('[data-diff-file="src/huge.min.js"] td[aria-hidden="true"]')).toHaveCount(1);
+  // Unwrapped, the line reads as any other.
+  await panel.getByRole('button', { name: 'Wrap' }).click();
+  await expect(number).toHaveAttribute('aria-label', 'New line 1');
+
+  // Files far below wait for a scroll; the first ones draw at once.
+  const last = panel.locator('[data-diff-file="src/many/f13.ts"]');
+  await expect(panel.getByText('line 0 of file 0', { exact: true })).toBeAttached();
+  await expect(last.locator('[data-diff-pending]')).toHaveCount(1);
+  await last.scrollIntoViewIfNeeded();
+  await expect(last.locator('[data-diff-pending]')).toHaveCount(0);
+  await expect(last.getByText('line 29 of file 13', { exact: true })).toBeVisible();
 });
