@@ -240,6 +240,7 @@ export const queryKeys = {
   updates: ['updates'] as const,
   agentClis: ['updates', 'agent-clis'] as const,
   remoteAccess: ['remote-access'] as const,
+  desktopApp: ['desktop-app'] as const,
   tailscaleCheck: ['remote-access', 'tailscale'] as const,
   maintenance: ['maintenance'] as const,
   backgroundActivity: ['background-activity'] as const,

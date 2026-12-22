@@ -13,6 +13,7 @@ import {
 import { backgroundActivitySchema } from './background-activity';
 import { sessionProcessSchema } from './browser';
 import { connectionTypeStateSchema, keychainWaitSchema } from './connections';
+import { desktopAppSchema } from './desktop-app';
 import { gitActionProgressSchema, worktreeSetupSchema } from './git-actions';
 import { HealthArea } from './health-watch';
 import { localToolSchema } from './local-tools';
@@ -289,6 +290,8 @@ export const wsEventSchema = z.discriminatedUnion('event', [
       name: z.string(),
     }),
   ),
+  /** To every client: the Desktop app on the console's machine reported a new update state, or went away. */
+  event('desktop_app.changed', z.object({ app: desktopAppSchema.nullable() })),
 ]);
 
 export type WsEvent = z.infer<typeof wsEventSchema>;

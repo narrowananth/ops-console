@@ -1,9 +1,11 @@
-import { type DesktopUpdateState, RELEASE_REPO } from '@ops-console/shared';
+import { DesktopAppAction, type DesktopUpdateState, RELEASE_REPO } from '@ops-console/shared';
 import { useState } from 'react';
 import { Section } from '../app/page';
 import { Button } from '../components/ui/button';
 import { desktopBridge } from '../lib/desktop';
+import { useDesktopApp, useRequestDesktopApp } from '../lib/desktop-app-queries';
 import { useDesktopCli, useDesktopFrontend, useDesktopUpdates } from '../lib/desktop-state';
+import { machineName } from '../lib/session';
 import { Row } from './about-updates';
 
 function updateText(state: DesktopUpdateState): string {
@@ -178,5 +180,56 @@ export function AboutDesktop() {
         </div>
       </Section>
     </div>
+  );
+}
+
+/**
+ * Settings › About outside the Desktop app: the Desktop app on the console's machine, from its report, with Check,
+ * Download or Restart to update as its state allows. Absent while no app reports.
+ */
+export function AboutDesktopElsewhere() {
+  const inApp = desktopBridge() !== null;
+  const app = useDesktopApp(!inApp).data;
+  const ask = useRequestDesktopApp();
+  if (inApp || !app) return null;
+  const { state } = app;
+  const button = (action: DesktopAppAction, label: string, primary = false) => (
+    <Button
+      variant={primary ? 'primary' : undefined}
+      className="px-3 py-1.25 text-xs"
+      disabled={ask.isPending}
+      onClick={() => ask.mutate(action)}
+    >
+      {label}
+    </Button>
+  );
+  return (
+    <Section
+      title={`Desktop app on ${machineName()}`}
+      sub="The Desktop app's own update on the console's machine. It does what you ask here within five seconds."
+    >
+      <div className="divide-y divide-line rounded-lg border border-line bg-card">
+        <Row title={`Version ${state.version} (${state.channel})`} text={updateText(state)}>
+          {state.status === 'downloaded'
+            ? button(DesktopAppAction.Install, 'Restart to update', true)
+            : state.status === 'available'
+              ? button(DesktopAppAction.Download, 'Download')
+              : state.status === 'disabled'
+                ? null
+                : state.status === 'checking' || state.status === 'downloading'
+                  ? (
+                      <Button className="px-3 py-1.25 text-xs" disabled>
+                        {state.status === 'checking' ? 'Checking…' : 'Downloading…'}
+                      </Button>
+                    )
+                  : button(DesktopAppAction.Check, 'Check for Updates')}
+        </Row>
+        {ask.error && (
+          <p role="alert" className="px-4 py-2 text-xs text-warn">
+            {ask.error.message}
+          </p>
+        )}
+      </div>
+    </Section>
   );
 }

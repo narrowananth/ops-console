@@ -94,6 +94,7 @@ export function useLiveEvents(): void {
       }
       if (event.event === 'storage_cleanup.finished') refetch(queryKeys.storageCleanup);
       if (event.event === 'remote_access.changed') refetch(queryKeys.remoteAccess);
+      if (event.event === 'desktop_app.changed') client.setQueryData(queryKeys.desktopApp, event.data.app);
       if (event.event === 'paired_device.changed') {
         refetch(queryKeys.remoteAccess);
         refetch(queryKeys.pairedDevices);

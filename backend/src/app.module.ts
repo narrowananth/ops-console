@@ -14,6 +14,7 @@ import { SESSION, type Session } from './common/session';
 import { StartupQueue } from './common/startup-queue';
 import { WsHub } from './common/ws-hub';
 import { STORE, type Store } from './db/store';
+import { DesktopAppModule } from './desktop-app/desktop-app.module';
 import { DiagnosticsModule, type DiagnosticsParts } from './diagnostics/diagnostics.module';
 import type { KeychainHandoverTracker } from './keychain/handover-state';
 import type { Keychain } from './keychain/keychain';
@@ -55,6 +56,7 @@ export class AppModule {
         RemoteModule.forRoot(parts.tailscale, parts.lan),
         AuthModule,
         SettingsModule,
+        DesktopAppModule,
         DiagnosticsModule.forRoot(parts.diagnostics),
         SchedulerModule,
         KeychainModule.forRoot(parts.keychain, parts.keychainWait, parts.keychainHandover),

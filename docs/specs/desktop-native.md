@@ -107,11 +107,9 @@ What must not regress
   link) to the page; the page draws the menu and sends the chosen action back. Actions run on the window's own page.
 - **Desktop app report**: the app `PUT`s its update state to the daemon every 5 seconds and on each change, with the
   session token (Loopback only). The daemon keeps the last report in memory; none survives a restart. The answer names
-  the update requests asked since. A request also goes out as `desktop_app.update_requested`, which the app's own page
-  forwards to it at once; each request has an id and runs once.
-- **Shapes**: `shared/src/desktop-app.ts` matches the auth-and-pairing spec's (`GET /desktop-app`, `PUT /desktop-app`,
-  `desktop_app.changed`); the request route is `POST /desktop-app/update-requests`, and `POST /desktop-app/requests`
-  answers the same for that spec's callers.
+  the update actions asked since, each once; the app runs them, an install last.
+- **Shapes**: `shared/src/desktop-app.ts`: `GET /desktop-app`, `PUT /desktop-app`, `POST /desktop-app/requests`,
+  `desktop_app.changed`.
 - **Scope**: reading needs `read`; an update request needs `settings`, as the daemon's own updates do.
 - **Mute**: per browser, `notify.device-requests-muted-until`; the switch `notify.device-requests`; the Session switch
   `notify.needs-you-only`.
@@ -137,27 +135,23 @@ Loopback only; a Paired device reads it and asks for an update only with its Sco
 
 ### `PUT /desktop-app` (Loopback only)
 
-Body `{ "state": DesktopUpdateState }`. Answers `{ "data": { "requests": [{ "id", "action" }] } }`, the requests asked
-since the last report, which the daemon then forgets. Fires `desktop_app.changed` when the state moved.
+Body `{ "state": DesktopUpdateState }`. Answers `{ "data": { "actions": ["check" | "download" | "install"] } }`, the
+actions asked since the last report, which the daemon then forgets. Fires `desktop_app.changed` when the state moved.
 
 ### `GET /desktop-app` (`read`)
 
 `{ "data": { "state": DesktopUpdateState, "seen_at": "<ISO time>" } }`, or `{ "data": null }` with no report in the last
 15 seconds.
 
-### `POST /desktop-app/update-requests` (`settings`)
+### `POST /desktop-app/requests` (`settings`)
 
-Body `{ "action": "check" | "download" | "install" }`. Answers 202 `{ "data": { "id", "action" } }`. 409
-`desktop_app_absent` with no report in the last 15 seconds. Fires `desktop_app.update_requested`.
+Body `{ "action": "check" | "download" | "install" }`. Answers 202 `{ "data": { "action" } }`; the same action asked twice
+before the next report runs once. 409 `desktop_app_absent` with no report in the last 15 seconds.
 
 ### WebSocket `desktop_app.changed`
 
 Server to every client: `{ "app": { state, seen_at } | null }`, when a report moves the state, and when the app stops
 reporting.
-
-### WebSocket `desktop_app.update_requested`
-
-Server to Loopback clients: `{ "id", "action" }`, when a request is made. The Desktop app's page forwards it to the app.
 
 ## UI
 

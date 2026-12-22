@@ -8,6 +8,7 @@ import { readUpdatePolicy } from '@ops-console/cli/releases';
 import {
   DEFAULT_QUIT_SHORTCUT_MODE,
   DESKTOP_SCHEME,
+  DesktopAppAction,
   type DesktopUpdateState,
   quitShortcutModeSchema,
   ReleaseChannel,
@@ -32,6 +33,7 @@ import {
   shell,
 } from 'electron';
 import { autoUpdater } from 'electron-updater';
+import { AppReport } from './app-report';
 import {
   type AttachProblem,
   attachDaemon,
@@ -67,6 +69,7 @@ import { readChoice } from './custom-frontend';
 import { FrontendHost, type TrustQuestion } from './frontend-host';
 import { pickerAction, pickerPage } from './frontend-pages';
 import { menuTemplate } from './menu';
+import { isMetered } from './metered';
 import { applyNotificationBadge, type NotificationBadge, notificationBadgeSchema } from './notification-badge';
 import { openTarget } from './open-policy';
 import { PairedConsoles } from './paired-consoles';
@@ -112,6 +115,8 @@ const pairedThisRun = new Set<string>();
 let paired: PairedConsoles | null = null;
 let settings: DesktopSettings | null = null;
 let updates: DesktopUpdates | null = null;
+/** The Desktop app report to the daemon this app is signed in to, for other clients' Settings › About. */
+let report: AppReport | null = null;
 let frontend: FrontendHost | null = null;
 let cli: CliCommand | null = null;
 let supervisor: DaemonSupervisor | null = null;
@@ -976,14 +981,30 @@ function startUpdates(): void {
     now: () => Date.now(),
     setTimer: (run, ms) => setTimeout(run, ms),
     clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+    metered: () => isMetered(process.platform),
     onState: (state) => {
       main?.webContents.send(UPDATES_STATE_CHANNEL, state);
+      void report?.send();
       if (lastFailure) showRecovery(lastFailure.reason, lastFailure.output);
     },
     log: (line) => console.error(line),
   });
   updates.start();
   powerMonitor.on('resume', () => updates?.wake());
+  report = new AppReport({
+    console: () => consoleAt,
+    fetch: (url, init) => net.fetch(url, { ...init, bypassCustomProtocolHandlers: true }),
+    state: () => updates?.current() ?? null,
+    act: (action) => {
+      if (action === DesktopAppAction.Check) void updates?.check(true);
+      else if (action === DesktopAppAction.Download) void updates?.download(true);
+      else updates?.install();
+    },
+    setInterval: (run, ms) => setInterval(run, ms),
+    clearInterval: (timer) => clearInterval(timer as ReturnType<typeof setInterval>),
+    log: (line) => console.error(line),
+  });
+  report.start();
 }
 
 /** Where Check for Updates… shows the check: Settings › About, at the Desktop app's own version. */

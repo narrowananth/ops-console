@@ -42,6 +42,8 @@ export enum ErrorCode {
   ScopeMissing = 'scope_missing',
   /** A Paired device called a route only a Loopback client may call. */
   LoopbackOnly = 'loopback_only',
+  /** No Desktop app on the console's machine reported in the last 15 seconds. */
+  DesktopAppAbsent = 'desktop_app_absent',
   RemoteAccessOff = 'remote_access_off',
   /** A Paired device waits for approval on the console's machine and may do nothing else yet. */
   ApprovalPending = 'approval_pending',
