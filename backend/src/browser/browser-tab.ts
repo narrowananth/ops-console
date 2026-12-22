@@ -27,6 +27,8 @@ import { ElementPicker } from './element-picker';
 import { InspectorRelay } from './inspector-relay';
 import { jpegSize } from './jpeg-size';
 import { dropFiles, fillFocusedFileField, readSelection, stageFiles } from './page-transfer';
+import type { SelectRequest } from './select-menus';
+import { TabRecorder } from './tab-recorder';
 
 const RING = 200;
 const MAX_HOSTS = 50;
@@ -119,6 +121,37 @@ const push = <T>(ring: T[], item: T): void => {
 
 /** A history entry the operator can go to: the blank page a tab starts on is not one. */
 const isPage = (entry: { url: string }): boolean => entry.url !== 'about:blank';
+
+const MODIFIER_LABELS: [number, string][] = [
+  [2, 'Ctrl'],
+  [1, 'Alt'],
+  [8, 'Shift'],
+  [4, 'Cmd'],
+];
+const NAMED_KEYS = new Set([
+  'Enter',
+  'Tab',
+  'Escape',
+  'Backspace',
+  'Delete',
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+]);
+
+/**
+ * What a recording shows for a key press: a shortcut or a named key, such as `Cmd+K` or `Enter`. Plain typing shows
+ * nothing, so a recording does not spell out what was typed.
+ */
+export function keyLabel(message: { key: string; modifiers: number }): string | null {
+  const held = MODIFIER_LABELS.filter(([bit]) => message.modifiers & bit).map(([, name]) => name);
+  const chord = held.some((name) => name !== 'Shift');
+  if (!chord && !NAMED_KEYS.has(message.key)) return null;
+  if (['Control', 'Alt', 'Shift', 'Meta'].includes(message.key)) return null;
+  const key = message.key.length === 1 ? message.key.toUpperCase() : message.key.replace(/^Arrow/, '');
+  return [...held, key].join('+');
+}
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -294,7 +327,9 @@ export class BrowserTab {
       this.set({ loading: false, ...(message ? { url: request.url(), error: message } : {}) });
     });
     page.on('framenavigated', (frame) => {
-      if (frame !== page.mainFrame() || page.url().startsWith('chrome-error:')) return;
+      if (frame !== page.mainFrame()) return;
+      this.closeMenus();
+      if (page.url().startsWith('chrome-error:')) return;
       this.set({ url: page.url() === 'about:blank' ? '' : page.url(), error: null });
       this.refresh();
     });
@@ -325,6 +360,8 @@ export class BrowserTab {
     page.on('crash', () => this.onCrash());
     page.on('popup', (popup) => this.hooks.popup(this, popup));
     page.on('close', () => {
+      this.closeMenus();
+      this.pendingDialog = null;
       clearTimeout(this.reading);
       clearTimeout(this.settling);
       for (const dir of [...this.chosenDirs, ...(this.staged ? [this.staged.dir] : [])]) {
@@ -353,6 +390,7 @@ export class BrowserTab {
       // Chrome sends the next frame after this ack, so a slow viewer slows the page down instead of queueing frames. On a
       // fast line a few frames may be on their way at once: the window grows while viewers take frames quickly and
       // drops to one when they lag.
+      this.recorder?.frame(data, this.size);
       const sent = Date.now();
       this.inFlight += 1;
       const taken = this.sendFrame(data).then(() => {
@@ -711,7 +749,13 @@ export class BrowserTab {
       this.lastInput = null;
       this.takeover = null;
     }
-    if (this.viewers.size === 0 && this.screencasting && !this.dead) {
+    if (this.viewers.size === 0) this.closeMenus();
+    await this.stopScreencastIfUnused();
+  }
+
+  /** The screencast runs while someone watches or a recording takes its frames. */
+  private async stopScreencastIfUnused(): Promise<void> {
+    if (this.viewers.size === 0 && !this.recorder && this.screencasting && !this.dead) {
       this.screencasting = false;
       await this.cdp.send('Page.stopScreencast').catch(() => {});
     }
@@ -748,11 +792,84 @@ export class BrowserTab {
     this.inspectors.add(relay);
   }
 
+  // The page's <select> menus
+
+  private readonly menus = new Map<string, { viewer: WebSocket; answer: (index: number) => void }>();
+
+  /**
+   * A select the page asked to open: the viewer that sent input last draws the menu, and the page gets the index chosen,
+   * or -1 when it closed unchanged. With no viewer, the select stays as it is.
+   */
+  selectMenu(request: SelectRequest): Promise<number> {
+    const viewer =
+      this.lastInput && this.viewers.has(this.lastInput) ? this.lastInput : this.viewers.values().next().value;
+    if (!viewer) return Promise.resolve(-1);
+    this.closeMenus();
+    const id = randomUUID();
+    return new Promise((answer) => {
+      this.menus.set(id, { viewer, answer });
+      this.send({ type: 'select_menu', id, ...request }, viewer);
+    });
+  }
+
+  private chooseOption(viewer: WebSocket, id: string, index: number): void {
+    const menu = this.menus.get(id);
+    if (!menu || menu.viewer !== viewer) return;
+    this.menus.delete(id);
+    menu.answer(index);
+  }
+
+  /** Menus the page no longer waits on: it navigated, closed, or lost its viewers. */
+  private closeMenus(): void {
+    for (const [id, menu] of this.menus) {
+      menu.answer(-1);
+      this.send({ type: 'select_closed', id }, menu.viewer);
+    }
+    this.menus.clear();
+  }
+
+  // The agent's pointer and recording
+
+  /** Shows viewers, and a recording, where the agent acts, in the page's CSS pixels. */
+  pointAgent(x: number, y: number, action: Extract<BrowserServerMessage, { type: 'agent_cursor' }>['action']): void {
+    this.send({ type: 'agent_cursor', x, y, action });
+    this.recorder?.mark({ kind: 'agent', x, y });
+  }
+
+  private recorder: TabRecorder | null = null;
+
+  get recording(): boolean {
+    return this.recorder !== null;
+  }
+
+  /** Starts recording the page; `onFull` runs when the recording reaches its size cap. */
+  async startRecording(options: { fps: number; showInput: boolean }, onFull: () => void): Promise<void> {
+    if (this.recorder) throw conflict('This tab is already being recorded');
+    const recorder = await TabRecorder.start(this.page.context(), options, onFull);
+    this.recorder = recorder;
+    this.set({ recording: { started_at: recorder.startedAt.toISOString() } });
+    if (!this.screencasting) await this.startScreencast();
+    // A still page sends no screencast frame: the recording starts from a screenshot.
+    const shot = await this.still().catch(() => null);
+    if (shot) recorder.frame(shot.data, shot);
+  }
+
+  /** Ends the recording and answers its WebM bytes. */
+  async stopRecording(): Promise<Buffer> {
+    const recorder = this.recorder;
+    if (!recorder) throw conflict('This tab is not being recorded');
+    this.recorder = null;
+    this.set({ recording: null });
+    await this.stopScreencastIfUnused();
+    return recorder.stop();
+  }
+
   // Input from a viewer
 
   async input(viewer: WebSocket, message: BrowserClientMessage): Promise<void> {
     if (message.type === 'resize')
       return this.resize(viewer, { width: message.width, height: message.height, dpr: message.dpr });
+    if (message.type === 'select_choose') return this.chooseOption(viewer, message.id, message.index);
     this.takeInput(viewer);
     if (message.type === 'focus') return;
     if (message.type === 'pick') return this.pick(viewer, message);
@@ -765,6 +882,12 @@ export class BrowserTab {
         this.moveQueued = false;
         await this.flushMove();
       });
+    }
+    if (message.type === 'mouse' && message.action === 'down')
+      this.recorder?.mark({ kind: 'click', x: message.x, y: message.y });
+    if (message.type === 'key' && message.action === 'down') {
+      const label = keyLabel(message);
+      if (label) this.recorder?.mark({ kind: 'key', label });
     }
     // Everything else goes one at a time in the order it came: a release never overtakes its press, nor a key its click.
     return this.inOrder(async () => {

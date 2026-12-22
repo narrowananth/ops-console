@@ -36,11 +36,13 @@ import { killOrphanChromes } from './orphans';
 const TITLE_POLL_MS = 2000;
 /** Inspector windows one tab takes at once. */
 const MAX_INSPECTORS = 3;
-/** Chrome with nothing the console shows: no extensions, updates, sync or background requests. */
+/**
+ * Chrome with nothing the console shows: no updates, sync or background requests. Extensions stay on: Chrome's PDF
+ * viewer is one, and without it a PDF link showed nothing.
+ */
 const LAUNCH_ARGS = [
   '--no-first-run',
   '--no-default-browser-check',
-  '--disable-extensions',
   '--disable-component-update',
   '--disable-background-networking',
   '--disable-sync',
