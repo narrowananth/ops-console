@@ -239,3 +239,24 @@ test('Tailscale missing: the card installs it, shows the failure, then the next 
   await expect(signIn).toHaveCount(0);
   expect(puts.at(-1)).toEqual({ mode: 'tailscale' });
 });
+
+test('Remote access through Tailscale warns about an exit node and Tailscale SSH', async ({ page }) => {
+  const access = {
+    mode: 'tailscale',
+    port: 4546,
+    addresses: ['https://devbox.example-tailnet.ts.net'],
+    error: null,
+    tailnet: { exit_node: { name: 'exit.example-tailnet.ts.net', online: false }, ssh: true },
+    active_devices: 0,
+    pending_devices: 0,
+    require_approval: false,
+    machine: 'devbox',
+    device: null,
+  };
+  await page.route('**/api/remote-access', (route) => route.fulfill({ json: { data: access } }));
+  await page.route('**/api/paired-devices', (route) => route.fulfill({ json: { data: [] } }));
+  await page.goto(`${daemon.url}/settings?tab=remote#token=${daemon.token}`);
+  const notes = page.getByRole('list', { name: 'Tailscale warnings' });
+  await expect(notes).toContainText('exit node exit.example-tailnet.ts.net, which is offline');
+  await expect(notes).toContainText('Tailscale SSH is on');
+});
