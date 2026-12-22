@@ -43,3 +43,5 @@ export const TEXT_MENU_ACTION_CHANNEL = 'ops-console:text-menu-action';
 export const DRAG_OUT_CHANNEL = 'ops-console:drag-out';
 /** The console's interface language: the app's menus, dialogs and spelling follow it. */
 export const LANGUAGE_CHANNEL = 'ops-console:language';
+/** Whether a middle click pastes the primary selection, as the Linux desktop sets it (sync). */
+export const PRIMARY_PASTE_CHANNEL = 'ops-console:primary-paste';

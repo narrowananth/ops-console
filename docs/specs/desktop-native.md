@@ -90,9 +90,21 @@ Installing and building
 18. Windows installers come for x64 and arm64; the NSIS fix for an uninstaller that crashes at exit and empties the
     install folder on update is patched into electron-builder.
 
+Desktop settings the OS keeps
+
+19. On Linux the window's bar and the console's System theme follow the desktop's dark mode as the freedesktop
+    Settings portal reports it (GNOME, KDE), and change with it while the app runs. No portal, no change: Chromium's own
+    reading stays.
+20. In a GNOME session the console's times follow GNOME's 12-hour or 24-hour clock under the Time format setting's
+    Locale choice.
+21. On Linux, where the desktop turned middle-click paste off (`gtk-enable-primary-paste` false), a middle click in the
+    app pastes nothing.
+22. A link, a second launch or a SnapShot brings the window to the front on Windows past the focus-stealing rule, which
+    otherwise only flashes the taskbar button; on macOS it activates the app.
+
 What must not regress
 
-19. The Quit shortcut, Paste as Text, Check for Updates…, pairing, Custom frontend and pop-out windows work as before. A
+23. The Quit shortcut, Paste as Text, Check for Updates…, pairing, Custom frontend and pop-out windows work as before. A
     browser tab sees no SnapShot, drag-out or text-field menu: the browser's own stays.
 
 ## Settled

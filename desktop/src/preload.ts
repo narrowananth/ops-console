@@ -6,6 +6,7 @@ import {
   LANGUAGE_CHANNEL,
   NOTIFICATION_BADGE_CHANNEL,
   OPEN_CHANNEL,
+  PRIMARY_PASTE_CHANNEL,
   QUIT_HINT_CHANNEL,
   QUIT_MODE_GET_CHANNEL,
   QUIT_MODE_SET_CHANNEL,
@@ -147,3 +148,21 @@ ipcRenderer.on(QUIT_HINT_CHANNEL, (_event, hint: unknown) => {
   else if (hint.state === 'down' && 'mode' in hint && (hint.mode === 'hold' || hint.mode === 'double-press'))
     showQuitHint(document, { state: 'down', mode: hint.mode });
 });
+
+// Blink pastes the primary selection on a middle click's mouseup unless it is cancelled; the Linux desktop may turn
+// that off, and Electron does not read its setting.
+let primaryPaste = true;
+try {
+  primaryPaste = ipcRenderer.sendSync(PRIMARY_PASTE_CHANNEL) !== false;
+} catch {
+  primaryPaste = true;
+}
+if (!primaryPaste) {
+  window.addEventListener(
+    'mouseup',
+    (event) => {
+      if (event.button === 1) event.preventDefault();
+    },
+    true,
+  );
+}

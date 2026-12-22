@@ -58,6 +58,7 @@ import {
   LANGUAGE_CHANNEL,
   NOTIFICATION_BADGE_CHANNEL,
   OPEN_CHANNEL,
+  PRIMARY_PASTE_CHANNEL,
   QUIT_HINT_CHANNEL,
   QUIT_MODE_GET_CHANNEL,
   QUIT_MODE_SET_CHANNEL,
@@ -80,8 +81,17 @@ import {
 import { addWindowsPath, CliCommand } from './cli-command';
 import { readChoice } from './custom-frontend';
 import { dragOutFile } from './drag-out';
+import { bringToFront } from './foreground';
 import { FrontendHost, type TrustQuestion } from './frontend-host';
 import { pickerAction, pickerPage } from './frontend-pages';
+import {
+  gnomeHourCycle,
+  monitorPortal,
+  primaryPasteEnabled,
+  runSync,
+  watchColorScheme,
+  withHourCycle,
+} from './linux-desktop';
 import { menuTemplate } from './menu';
 import { isMetered } from './metered';
 import { applyNotificationBadge, type NotificationBadge, notificationBadgeSchema } from './notification-badge';
@@ -202,9 +212,29 @@ function start(): void {
   paired = new PairedConsoles(userFile('paired-consoles.json'));
   settings = new DesktopSettings(userFile('settings.json'), app.getVersion());
   // Electron pins `navigator.languages` to the app's own locale; the page's System default language reads the OS's.
+  // GNOME's 12h/24h clock rides in the regional locale, which the page formats times with.
+  const hourCycle = gnomeHourCycle(process.platform, process.env, runSync);
   ipcMain.on(SYSTEM_LOCALES_CHANNEL, (event) => {
-    event.returnValue = { languages: app.getPreferredSystemLanguages(), locale: app.getSystemLocale() };
+    event.returnValue = {
+      languages: app.getPreferredSystemLanguages(),
+      locale: withHourCycle(app.getSystemLocale(), hourCycle),
+    };
   });
+  // Read once, before any window: each page's preload asks it as it starts.
+  const primaryPaste = primaryPasteEnabled(process.platform, process.env, runSync);
+  ipcMain.on(PRIMARY_PASTE_CHANNEL, (event) => {
+    event.returnValue = primaryPaste;
+  });
+  if (process.platform === 'linux') {
+    const stop = watchColorScheme({
+      run: runSync,
+      monitor: monitorPortal,
+      apply: (scheme) => {
+        nativeTheme.themeSource = scheme ?? 'system';
+      },
+    });
+    app.on('will-quit', stop);
+  }
   ipcMain.handle(QUIT_MODE_GET_CHANNEL, () => settings?.quitShortcut());
   ipcMain.handle(QUIT_MODE_SET_CHANNEL, (_event, mode: unknown) => {
     const parsed = quitShortcutModeSchema.safeParse(mode);
@@ -289,9 +319,7 @@ function wireIpc(): void {
     if (!fromMain(event) || typeof name !== 'string') return;
     const win = popOuts.get(name);
     if (!win || win.isDestroyed()) return;
-    if (win.isMinimized()) win.restore();
-    win.show();
-    win.focus();
+    toFront(win);
   });
   ipcMain.handle(RESTART_DAEMON_CHANNEL, async (event) => {
     if (fromMain(event)) await restartDaemon();
@@ -737,11 +765,13 @@ function guard(win: BrowserWindow, origin: () => string | null, isMain: boolean)
   });
 }
 
+function toFront(win: BrowserWindow): void {
+  bringToFront(win, process.platform, () => app.focus({ steal: true }));
+}
+
 function revealMain(): BrowserWindow {
   const win = main ?? createMain();
-  if (win.isMinimized()) win.restore();
-  win.show();
-  win.focus();
+  toFront(win);
   return win;
 }
 
