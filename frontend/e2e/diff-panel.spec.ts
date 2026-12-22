@@ -118,6 +118,7 @@ const checkpoint = (
   ordinal: number,
   messageId: string | null,
   files: { path: string; additions: number; deletions: number }[] = [],
+  repos: { repo_id: string; files: { path: string; additions: number; deletions: number }[] }[] = [],
 ) => ({
   ordinal,
   message_id: messageId,
@@ -126,6 +127,12 @@ const checkpoint = (
   additions: files.reduce((sum, one) => sum + one.additions, 0),
   deletions: files.reduce((sum, one) => sum + one.deletions, 0),
   created_at: NOW,
+  repos: repos.map((one) => ({
+    ...one,
+    status: 'ready',
+    additions: one.files.reduce((sum, file) => sum + file.additions, 0),
+    deletions: one.files.reduce((sum, file) => sum + file.deletions, 0),
+  })),
 });
 
 type Seen = { diffs: URLSearchParams[]; sent: string[]; opened: unknown[]; rewound: unknown[] };
@@ -158,7 +165,12 @@ async function routes(page: Page, options: { extraRepos?: boolean; refused?: str
       json: {
         data: [
           checkpoint(0, null),
-          checkpoint(1, 'u1', [{ path: 'src/auth/login.ts', additions: 2, deletions: 1 }]),
+          checkpoint(
+            1,
+            'u1',
+            [{ path: 'src/auth/login.ts', additions: 2, deletions: 1 }],
+            options.extraRepos ? [{ repo_id: 'r2', files: [{ path: 'invoice.ts', additions: 4, deletions: 0 }] }] : [],
+          ),
           checkpoint(2, 'u2', [{ path: 'src/auth/token.ts', additions: 1, deletions: 1 }]),
         ],
         meta: { files_restore_refused: options.refused ?? null },
@@ -281,6 +293,33 @@ test('the Diff panel compares with a picked base, picks an Opened Repo, and hide
   await panel.getByRole('button', { name: 'Hide test files' }).click();
   await expect(panel.getByRole('button', { name: /^Open src\/auth\/login\.test\.ts/ })).toHaveCount(0);
   await expect(panel.getByRole('button', { name: /^Open src\/auth\/login\.ts/ })).toBeVisible();
+});
+
+test('the Diff panel shows several turns together, and an Opened Repo’s turns', async ({ page }) => {
+  const seen = await routes(page, { extraRepos: true });
+  const panel = await open(page);
+  const source = panel.getByRole('button', { name: /Diff source/ });
+  await source.click();
+  // The Session's own turn counts what its Opened Repos' checkpoints changed too.
+  await expect(page.getByRole('option', { name: /^Turn 1/ })).toContainText('1 more in Opened Repos');
+  await page.getByRole('option', { name: /Latest turn/ }).click();
+  await expect.poll(() => seen.diffs.at(-1)?.get('turn')).toBe('2');
+
+  await panel.getByRole('button', { name: /Turn range/ }).click();
+  await page.getByRole('option', { name: /From turn 1/ }).click();
+  await expect.poll(() => seen.diffs.at(-1)?.toString()).toBe('source=turn&turn=2&from_turn=1&ignore_whitespace=true');
+
+  // The same turns in the Opened Repo, read from its own checkpoints.
+  await panel.getByRole('button', { name: /Repository/ }).click();
+  await page.getByRole('option', { name: /billing/ }).click();
+  await expect
+    .poll(() => seen.diffs.at(-1)?.toString())
+    .toBe('source=turn&repo_id=r2&turn=2&from_turn=1&ignore_whitespace=true');
+  await source.click();
+  await expect(page.getByRole('option', { name: /^Turn 1/ })).toContainText('1 file +4 −0');
+  await page.getByRole('option', { name: /^Turn 1/ }).click();
+  // Picking one turn drops the range.
+  await expect.poll(() => seen.diffs.at(-1)?.toString()).toBe('source=turn&repo_id=r2&turn=1&ignore_whitespace=true');
 });
 
 test('the Diff panel folds files, shows a file tree, finds text with mod+f and opens a file in the editor', async ({

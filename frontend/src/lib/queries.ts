@@ -1999,6 +1999,8 @@ export type DiffRequest = {
   base?: string | null;
   commit?: string | null;
   turn?: number | null;
+  /** The first turn of a range ending at `turn`; left out, `turn` alone. */
+  from_turn?: number | null;
   ignore_whitespace?: boolean;
 };
 
@@ -2009,6 +2011,7 @@ function diffParams(query: DiffRequest): string {
   if (query.base) params.set('base', query.base);
   if (query.commit) params.set('commit', query.commit);
   if (query.turn !== undefined && query.turn !== null) params.set('turn', String(query.turn));
+  if (query.from_turn !== undefined && query.from_turn !== null) params.set('from_turn', String(query.from_turn));
   if (query.ignore_whitespace) params.set('ignore_whitespace', 'true');
   return params.toString();
 }
