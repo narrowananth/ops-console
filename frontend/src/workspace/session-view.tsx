@@ -90,6 +90,7 @@ import {
   useSideChatOpenIn,
 } from './side-chats';
 import { SubagentApprovals, SyncingMessages } from './subagent-approval';
+import { WorkspaceChoice } from './workspace-choice';
 
 // xterm is a third of the page's code, and only an open dock needs it.
 const TerminalsDock = lazy(async () => ({ default: (await import('../browser/terminals-dock')).TerminalsDock }));
@@ -767,6 +768,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
             </Button>
           </span>
         </header>
+        <WorkspaceChoice session={session} working={working} />
         {confirmDelete && (
           <DeleteSessionDialog
             session={session}
