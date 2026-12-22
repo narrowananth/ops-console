@@ -2,20 +2,38 @@ import { WS_PROTOCOL } from '@ops-console/shared';
 import '@xterm/xterm/css/xterm.css';
 import type { ILink, Terminal } from '@xterm/xterm';
 import { type MutableRefObject, useEffect, useRef } from 'react';
-import { DISPLAY_ZOOM, useUi } from '../../app/ui-store';
+import { DISPLAY_ZOOM, type TerminalLook, useUi } from '../../app/ui-store';
 import { isMacPlatform } from '../../keybindings/match';
 import { sessionToken, socketCredential } from '../../lib/session';
 import { findLinks, type TerminalLink } from './terminal-links';
 
 const TERMINAL_BG = '#0f0e0e';
+const LIGHT_BG = '#fbfaf9';
+const LIGHT = {
+  background: LIGHT_BG,
+  foreground: '#1f1d1c',
+  cursor: '#1f1d1c',
+  cursorAccent: LIGHT_BG,
+  selectionBackground: '#cfd8e8',
+};
 /** Find's marks: xterm takes `#RRGGBB` only, so these cannot be theme variables. */
 const FIND_MATCH = '#5c4a1e';
 const FIND_ACTIVE = '#b5651d';
 
 const SCROLLBACK_LINES = 5000;
 
-/** The terminal's font at Large; Medium and Small draw it smaller, as the rest of the console. */
-const FONT_SIZE = 13;
+/** The font stack for the family the operator picked, falling back to the machine's monospace. */
+const fontStack = (family: string) => `"${family.replace(/"/g, '')}", ui-monospace, monospace`;
+
+/** The colours xterm draws in: dark, or light when the look follows the console and the console is light. */
+const colours = (light: boolean) => (light ? LIGHT : { background: TERMINAL_BG });
+
+/** Waits for the font to load, so xterm measures its cells in it; a family the machine lacks resolves at once. */
+const fontReady = (look: TerminalLook) =>
+  document.fonts.load(`${look.size}px ${fontStack(look.family)}`).then(
+    () => undefined,
+    () => undefined,
+  );
 
 /** A parsed message: its output, a clear, or null for anything else, which goes to `onMessage`. */
 function readMessage(message: unknown): { output: string } | 'clear' | null {
@@ -131,7 +149,11 @@ export function XtermView({
   const host = useRef<HTMLDivElement>(null);
   const latest = useRef({ onMessage, onLink, onTitle, onFindResults });
   latest.current = { onMessage, onLink, onTitle, onFindResults };
-  const screen = useRef<{ focus(): void; fit(): void; scale(zoom: number): void } | null>(null);
+  const screen = useRef<{
+    focus(): void;
+    fit(): void;
+    restyle(look: TerminalLook, zoom: number, light: boolean): void;
+  } | null>(null);
   const hiddenNow = useRef(hidden);
   hiddenNow.current = hidden;
   // xterm reads the pointer in window pixels and its cells in its own: it is drawn unzoomed, with the display size in
@@ -139,6 +161,12 @@ export function XtermView({
   const zoom = DISPLAY_ZOOM[useUi((state) => state.displaySize)];
   const zoomNow = useRef(zoom);
   zoomNow.current = zoom;
+  // The font is the operator's, at Large; Medium and Small draw it smaller, as the rest of the console.
+  const look = useUi((state) => state.terminal);
+  const consoleTheme = useUi((state) => state.theme);
+  const light = look.theme === 'console' && consoleTheme === 'light';
+  const styleNow = useRef({ look, light });
+  styleNow.current = { look, light };
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the socket belongs to the path; the refs are refs
   useEffect(() => {
@@ -160,6 +188,7 @@ export function XtermView({
         import('@xterm/xterm'),
         import('@xterm/addon-fit'),
         import('@xterm/addon-search'),
+        fontReady(styleNow.current.look),
       ]);
       if (disposed || credential === null) return;
       const ws = new WebSocket(url, [WS_PROTOCOL, credential]);
@@ -174,13 +203,14 @@ export function XtermView({
       });
       const terminal = new Terminal({
         convertEol: true,
-        fontSize: FONT_SIZE * zoomNow.current,
+        fontSize: styleNow.current.look.size * zoomNow.current,
+        fontFamily: fontStack(styleNow.current.look.family),
         disableStdin: !interactive,
         cursorBlink: interactive,
         scrollback: SCROLLBACK_LINES,
         // Find's marks are decorations.
         allowProposedApi: true,
-        theme: { background: TERMINAL_BG },
+        theme: colours(styleNow.current.light),
       });
       const fit = new FitAddon();
       const search = new SearchAddon();
@@ -195,11 +225,16 @@ export function XtermView({
       screen.current = {
         focus: () => terminal.focus(),
         fit: () => fit.fit(),
-        scale: (next) => {
-          const before = `${terminal.cols}x${terminal.rows}`;
-          terminal.options.fontSize = FONT_SIZE * next;
-          fit.fit();
-          if (`${terminal.cols}x${terminal.rows}` !== before) sendSize();
+        restyle: (next, scale, lightNow) => {
+          terminal.options.theme = colours(lightNow);
+          void fontReady(next).then(() => {
+            if (disposed) return;
+            const before = `${terminal.cols}x${terminal.rows}`;
+            terminal.options.fontFamily = fontStack(next.family);
+            terminal.options.fontSize = next.size * scale;
+            fit.fit();
+            if (`${terminal.cols}x${terminal.rows}` !== before) sendSize();
+          });
         },
       };
       ws.addEventListener('open', sendSize);
@@ -304,10 +339,10 @@ export function XtermView({
     };
   }, [path, interactive]);
 
-  // A new display size redraws the text at its font.
+  // A new display size, font or colour redraws the text in it.
   useEffect(() => {
-    screen.current?.scale(zoom);
-  }, [zoom]);
+    screen.current?.restyle(look, zoom, light);
+  }, [look, zoom, light]);
 
   // A view shown again takes the keyboard and the size its box has now.
   useEffect(() => {
@@ -320,7 +355,7 @@ export function XtermView({
     <div
       ref={host}
       className={`overflow-hidden ${hidden ? 'pointer-events-none invisible' : ''} ${className}`}
-      style={{ background: TERMINAL_BG, ...(zoom === 1 ? {} : { zoom: 1 / zoom }) }}
+      style={{ background: light ? LIGHT_BG : TERMINAL_BG, ...(zoom === 1 ? {} : { zoom: 1 / zoom }) }}
     />
   );
 }

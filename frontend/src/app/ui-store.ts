@@ -15,6 +15,35 @@ const THEME_KEY = 'ops-console-theme';
 const COLLAPSED_KEY = 'ops-console-sidebar-collapsed';
 const DISPLAY_SIZE_KEY = 'ops-console-ui-scale';
 
+const TERMINAL_KEY = 'ops-console-terminal';
+
+/**
+ * How this browser draws terminals: the font, its size at Large (the display size scales it as everything else), and
+ * the colours, dark always or the console's own light or dark.
+ */
+export type TerminalLook = { family: string; size: number; theme: 'dark' | 'console' };
+
+export const TERMINAL_SIZES = { min: 9, max: 24 };
+export const TERMINAL_DEFAULT: TerminalLook = { family: 'JetBrains Mono', size: 13, theme: 'dark' };
+
+function initialTerminal(): TerminalLook {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(TERMINAL_KEY) ?? 'null');
+    if (typeof stored !== 'object' || stored === null) return TERMINAL_DEFAULT;
+    const look = stored as Partial<TerminalLook>;
+    return {
+      family: typeof look.family === 'string' && look.family.trim() ? look.family : TERMINAL_DEFAULT.family,
+      size:
+        typeof look.size === 'number' && look.size >= TERMINAL_SIZES.min && look.size <= TERMINAL_SIZES.max
+          ? look.size
+          : TERMINAL_DEFAULT.size,
+      theme: look.theme === 'console' ? 'console' : 'dark',
+    };
+  } catch {
+    return TERMINAL_DEFAULT;
+  }
+}
+
 const DARK_QUERY = '(prefers-color-scheme: dark)';
 
 function initialThemeChoice(): ThemeChoice {
@@ -37,6 +66,7 @@ type UiState = {
   /** The sidebar shows icons only. */
   collapsed: boolean;
   displaySize: DisplaySize;
+  terminal: TerminalLook;
   /** The sidebar's light/dark button: the other theme than the one drawn, kept as the choice. */
   toggleTheme: () => void;
   setThemeChoice: (choice: ThemeChoice) => void;
@@ -44,6 +74,8 @@ type UiState = {
   followSystem: () => void;
   toggleCollapsed: () => void;
   setDisplaySize: (size: DisplaySize) => void;
+  /** Changes part of the terminal's look; the default look forgets the choice. */
+  setTerminal: (change: Partial<TerminalLook>) => void;
 };
 
 export const useUi = create<UiState>((set, get) => ({
@@ -51,6 +83,7 @@ export const useUi = create<UiState>((set, get) => ({
   themeChoice: initialThemeChoice(),
   collapsed: localStorage.getItem(COLLAPSED_KEY) === 'true',
   displaySize: initialDisplaySize(),
+  terminal: initialTerminal(),
   toggleTheme: () => get().setThemeChoice(get().theme === 'dark' ? 'light' : 'dark'),
   setThemeChoice: (themeChoice) => {
     if (themeChoice === 'system') localStorage.removeItem(THEME_KEY);
@@ -68,6 +101,17 @@ export const useUi = create<UiState>((set, get) => ({
   setDisplaySize: (displaySize) => {
     localStorage.setItem(DISPLAY_SIZE_KEY, displaySize);
     set({ displaySize });
+  },
+  setTerminal: (change) => {
+    const terminal = { ...get().terminal, ...change };
+    if (
+      terminal.family === TERMINAL_DEFAULT.family &&
+      terminal.size === TERMINAL_DEFAULT.size &&
+      terminal.theme === TERMINAL_DEFAULT.theme
+    )
+      localStorage.removeItem(TERMINAL_KEY);
+    else localStorage.setItem(TERMINAL_KEY, JSON.stringify(terminal));
+    set({ terminal });
   },
 }));
 
