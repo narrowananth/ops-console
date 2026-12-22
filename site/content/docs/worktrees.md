@@ -32,6 +32,6 @@ Each Repo takes Inherit (the Settings rules), Off, or Custom rules of its own, f
 
 A matched worktree is kept when its Session has a run, a queued message or a question going, a process running, a rebase or merge in progress, or local changes. What counts as local changes is your pick: Uncommitted changes (the default), Edited tracked files, or Any local files.
 
-The console sweeps once at start and then every hour. Settings › Storage & privacy › Maintenance has Delete now, and a report of the last sweep: what went, what stayed and why, and how much space came back. A folder no Session uses is listed but never removed.
+The console sweeps once at start and then every hour. Settings › Storage & privacy › Cleanup rules has Delete now, and a report of the last sweep: what went, what stayed and why, and how much space came back. A folder no Session uses is listed but never removed.
 
 A removed worktree comes back by itself at the Session's next run, process, commit or push. Ignored files, such as installed packages and `.env`, are not there, as in any new worktree.

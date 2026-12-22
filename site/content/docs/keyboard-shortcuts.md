@@ -53,8 +53,7 @@ Every default shortcut, how to change them in Settings or in `keybindings.json`,
 | `mod+j` | [Terminals](/docs/terminal/) |
 | `mod+u` | [Usage](/docs/usage/) |
 | `mod+o` | Open the Session's folder in your editor |
-| `mod+alt+a` | Pick a [theme](/docs/themes/) |
-| `mod+alt+shift+a` | Cycle light, dark and system |
+| `mod+alt+shift+a` | Switch between the light and dark [theme](/docs/themes/) |
 
 ## In a terminal
 
