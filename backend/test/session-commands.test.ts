@@ -1,9 +1,7 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import { AccessMode } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type AgentDaemon, api, gate, startAgentDaemon, until } from './agent-fixtures';
+import { tempDir } from './helpers';
 
 const running: AgentDaemon[] = [];
 async function start() {
@@ -14,7 +12,6 @@ async function start() {
 
 afterEach(async () => {
   for (const daemon of running.splice(0)) await daemon.stop();
-  delete process.env.OPS_CONSOLE_POLICY_FILE;
 });
 
 const stateOf = (daemon: AgentDaemon, id: string, state: string) =>
@@ -180,59 +177,44 @@ describe('Approval decisions', () => {
 });
 
 describe('Access ceiling', () => {
-  async function ceiling(max: string) {
-    const dir = await mkdtemp(path.join(tmpdir(), 'ops-policy-'));
-    const file = path.join(dir, 'policy.json');
-    await writeFile(
-      file,
-      JSON.stringify({ schemaVersion: 1, organization: 'Example Corp', limits: { maxAccessMode: max } }),
-    );
-    process.env.OPS_CONSOLE_POLICY_FILE = file;
-    return () => rm(dir, { recursive: true, force: true });
-  }
-
-  it('refuses a Session set above the ceiling, and a run of one left above it, and lowers new defaults', async () => {
-    const daemon = await start();
-    const before = daemon.createSession({ access_mode: AccessMode.Full });
-    const cleanup = await ceiling('accept_edits');
-    try {
-      expect((await api(daemon).get('/access-ceiling')).body.data).toEqual({
-        max_access_mode: 'accept_edits',
-        message: 'Example Corp limits Sessions to Accept edits.',
-      });
-      const raised = await api(daemon).patch(`/sessions/${before}`, { access_mode: 'auto' });
-      expect(raised.status).toBe(409);
-      expect(raised.body.error).toEqual({
-        code: 'access_mode_above_ceiling',
-        message: 'Example Corp limits Sessions to Accept edits.',
-      });
-      const run = await api(daemon).post(`/sessions/${before}/messages`, { text: 'go' });
-      expect(run.body.error.message).toBe(
-        "Example Corp limits Sessions to Accept edits. Switch this Session's Access mode to continue.",
-      );
-      expect(daemon.sdk.calls).toHaveLength(0);
-      expect((await api(daemon).patch(`/sessions/${before}`, { access_mode: 'supervised' })).status).toBe(200);
-
-      // The defaults name Full access; a new Session starts at the ceiling.
-      const fresh = (await api(daemon).get(`/sessions/${daemon.createSession()}`)).body.data;
-      expect(fresh.access_mode).toBe('accept_edits');
-    } finally {
-      await cleanup();
-    }
+  const ceiling = (max: string) => ({
+    schemaVersion: 1,
+    organization: 'Example Corp',
+    limits: { maxAccessMode: max },
   });
 
-  it('caps at Supervised when the policy file cannot be read, and has no ceiling with no file', async () => {
+  it('refuses a Session set above the ceiling, and a run of one left above it, and lowers new defaults', async () => {
+    const dataDir = await tempDir();
+    const before = await startAgentDaemon({ dataDir });
+    const id = before.createSession({ access_mode: AccessMode.Full });
+    await before.stop();
+    // The policy arrives with the next start, as an administrator's deploy does.
+    const daemon = await startAgentDaemon({ dataDir, policy: ceiling('accept_edits') });
+    running.push(daemon);
+    expect((await api(daemon).get('/access-ceiling')).body.data).toEqual({
+      max_access_mode: 'accept_edits',
+      message: 'Example Corp limits Sessions to Accept edits.',
+    });
+    const raised = await api(daemon).patch(`/sessions/${id}`, { access_mode: 'auto' });
+    expect(raised.status).toBe(409);
+    expect(raised.body.error).toEqual({
+      code: 'access_mode_above_ceiling',
+      message: 'Example Corp limits Sessions to Accept edits.',
+    });
+    const run = await api(daemon).post(`/sessions/${id}/messages`, { text: 'go' });
+    expect(run.body.error.message).toBe(
+      "Example Corp limits Sessions to Accept edits. Switch this Session's Access mode to continue.",
+    );
+    expect(daemon.sdk.calls).toHaveLength(0);
+    expect((await api(daemon).patch(`/sessions/${id}`, { access_mode: 'supervised' })).status).toBe(200);
+
+    // The defaults name Full access; a new Session starts at the ceiling.
+    const fresh = (await api(daemon).get(`/sessions/${daemon.createSession()}`)).body.data;
+    expect(fresh.access_mode).toBe('accept_edits');
+  });
+
+  it('has no ceiling without a policy', async () => {
     const daemon = await start();
-    process.env.OPS_CONSOLE_POLICY_FILE = path.join(tmpdir(), 'no-such-ops-policy.json');
     expect((await api(daemon).get('/access-ceiling')).body.data).toEqual({ max_access_mode: null, message: null });
-    const dir = await mkdtemp(path.join(tmpdir(), 'ops-policy-'));
-    const file = path.join(dir, 'policy.json');
-    await writeFile(file, 'not json');
-    process.env.OPS_CONSOLE_POLICY_FILE = file;
-    try {
-      expect((await api(daemon).get('/access-ceiling')).body.data.max_access_mode).toBe('supervised');
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
   });
 });

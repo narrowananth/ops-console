@@ -267,7 +267,8 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
 
   /** The account, or `null` once it is removed. */
   find(id: string): AccountRow | null {
-    return this.store.db.select().from(claudeAccounts).where(eq(claudeAccounts.id, id)).get() ?? null;
+    const row = this.store.db.select().from(claudeAccounts).where(eq(claudeAccounts.id, id)).get();
+    return row ? this.accountSettings.pinned(row) : null;
   }
 
   /** The accounts on a Custom endpoint: each serves only the runs started on it. */
@@ -285,7 +286,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   get(id: string): AccountRow {
     const row = this.store.db.select().from(claudeAccounts).where(eq(claudeAccounts.id, id)).get();
     if (!row) throw new ApiError(404, ErrorCode.NotFound, 'no such Claude account');
-    return row;
+    return this.accountSettings.pinned(row);
   }
 
   /**
@@ -1517,7 +1518,12 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
 
   /** Every account, of every agent, in list order. */
   private allRows(): AccountRow[] {
-    return this.store.db.select().from(claudeAccounts).orderBy(asc(claudeAccounts.position)).all();
+    return this.store.db
+      .select()
+      .from(claudeAccounts)
+      .orderBy(asc(claudeAccounts.position))
+      .all()
+      .map((row) => this.accountSettings.pinned(row));
   }
 
   /** The accounts of `agent`, else of every agent with a driver, in list order: the ones runs and switching work on. */

@@ -19,6 +19,8 @@ import type { KeychainHandoverTracker } from './keychain/handover-state';
 import type { Keychain } from './keychain/keychain';
 import { KeychainModule } from './keychain/keychain.module';
 import type { KeychainWaitTracker } from './keychain/keychain-wait';
+import { ManagedPolicy } from './policy/managed-policy';
+import { PolicyController } from './policy/policy.controller';
 import { RemoteModule } from './remote/remote.module';
 import type { Tailscale } from './remote/tailscale';
 import { SchedulerModule } from './scheduler/scheduler.module';
@@ -41,6 +43,8 @@ export type AppParts = {
   lan: boolean | null;
   /** The daemon's kept log lines and Trace spans, and the OTLP variables it started with. */
   diagnostics: DiagnosticsParts;
+  /** The Managed policy the daemon started with. */
+  policy: ManagedPolicy;
   /** Feature modules; each later spec adds its own. */
   modules: DynamicModule[];
 };
@@ -61,9 +65,10 @@ export class AppModule {
         ClaudeCliModule.forRoot(parts.claudeBin),
         ...parts.modules,
       ],
-      controllers: [HealthController, DaemonStopController],
+      controllers: [HealthController, DaemonStopController, PolicyController],
       providers: [
         { provide: DATA_DIR, useValue: parts.dataDir },
+        { provide: ManagedPolicy, useValue: parts.policy },
         { provide: DAEMON_ADDRESS, useValue: parts.address },
         { provide: SESSION, useValue: parts.session },
         { provide: STORE, useValue: parts.store },
@@ -76,7 +81,17 @@ export class AppModule {
         { provide: APP_GUARD, useClass: ScopeGuard },
         { provide: APP_INTERCEPTOR, useClass: MaskSecretsInterceptor },
       ],
-      exports: [DATA_DIR, DAEMON_ADDRESS, SESSION, STORE, WsHub, StartupRecovery, StartupQueue, DaemonStop],
+      exports: [
+        ManagedPolicy,
+        DATA_DIR,
+        DAEMON_ADDRESS,
+        SESSION,
+        STORE,
+        WsHub,
+        StartupRecovery,
+        StartupQueue,
+        DaemonStop,
+      ],
     };
   }
 }

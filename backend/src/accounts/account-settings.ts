@@ -14,6 +14,7 @@ import {
   ENDPOINT_AGENTS,
   EndpointAuth,
   ErrorCode,
+  lockedAccountFields,
   MODEL_PREFIX,
   modelIdSchema,
   PROGRAM_AGENTS,
@@ -27,6 +28,7 @@ import { ApiError } from '../common/errors';
 import { accountModels, accountVariables, claudeAccounts } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
+import { ManagedPolicy } from '../policy/managed-policy';
 import type { AccountRow } from './accounts.service';
 
 /** Where a secret variable's value is kept. */
@@ -136,7 +138,31 @@ export class AccountSettingsStore {
   constructor(
     @Inject(STORE) private readonly store: Store,
     @Inject(KEYCHAIN) private readonly keychain: Keychain,
+    @Inject(ManagedPolicy) private readonly policy: ManagedPolicy,
   ) {}
+
+  /**
+   * The row with the Managed policy's pins for its agent: a locked pin replaces the account's Program and Launch
+   * arguments, an unlocked one fills them only when empty.
+   */
+  pinned(row: AccountRow): AccountRow {
+    const pin = this.policy.agentPin(row.agent);
+    if (pin === null) return row;
+    const take = (own: string | null, pinned: string | undefined) =>
+      pinned === undefined || (!pin.locked && own !== null) ? own : pinned;
+    return { ...row, program: take(row.program, pin.program), launchArgs: take(row.launchArgs, pin.launchArgs) };
+  }
+
+  /** Refuses a change to a field the policy locks for the account's agent: `program`, `launch_args`, `variables.<NAME>`. */
+  refuseLocked(account: AccountRow, field: string): void {
+    const pin = this.policy.agentPin(account.agent);
+    if (pin === null || !lockedAccountFields(pin).includes(field)) return;
+    throw new ApiError(
+      409,
+      ErrorCode.SettingLocked,
+      `${this.policy.organization} manages ${field.replace('variables.', '')} for every ${AGENT_NAME[account.agent]} account.`,
+    );
+  }
 
   /** Every account's settings, by id; an account with none set is missing. */
   all(): Map<string, AccountSettings> {
@@ -151,7 +177,8 @@ export class AccountSettingsStore {
     };
     const rows = this.store.db.select().from(claudeAccounts).all();
     const agents = new Map(rows.map((row) => [row.id, row.agent]));
-    for (const row of rows) {
+    for (const stored of rows) {
+      const row = this.pinned(stored);
       const endpoint =
         row.endpointBaseUrl === null
           ? null
@@ -178,6 +205,16 @@ export class AccountSettingsStore {
       const agent = agents.get(row.accountId) ?? agentOf(row.model);
       of(row.accountId).models.push({ id: row.model, name: row.name, efforts: this.effortsOf(row.efforts, agent) });
     }
+    // A pinned variable shows as the administrator's, its value kept on the server.
+    for (const row of rows) {
+      for (const variable of this.policy.agentPin(row.agent)?.environment ?? []) {
+        const own = of(row.id);
+        own.variables = [
+          ...own.variables.filter((one) => one.name !== variable.name),
+          { name: variable.name, secret: true, value: null },
+        ];
+      }
+    }
     return settings;
   }
 
@@ -187,6 +224,7 @@ export class AccountSettingsStore {
 
   /** Sets or clears the account's Program: an absolute path to a file that runs, for an agent that takes one. */
   async setProgram(account: AccountRow, program: string | null): Promise<void> {
+    this.refuseLocked(account, 'program');
     if (program !== null) {
       if (!PROGRAM_AGENTS.includes(account.agent)) {
         throw new ApiError(
@@ -222,6 +260,7 @@ export class AccountSettingsStore {
    * would fight the run's own (t3code drops them for Claude; here the operator hears why at save).
    */
   setLaunchArgs(account: AccountRow, args: string | null): void {
+    this.refuseLocked(account, 'launch_args');
     if (args !== null) {
       const taken = launchArgsTaken(account.agent, tokenizeCliArgs(args));
       if (taken !== null) {
@@ -292,6 +331,7 @@ export class AccountSettingsStore {
 
   /** Creates or replaces one variable. A secret's value goes to the Keychain; a plain one to the row. */
   async putVariable(account: AccountRow, name: string, value: string, secret: boolean): Promise<void> {
+    this.refuseLocked(account, `variables.${name}`);
     if (reservedFor(account.agent, name)) {
       throw new ApiError(
         422,
@@ -328,6 +368,7 @@ export class AccountSettingsStore {
   }
 
   async deleteVariable(account: AccountRow, name: string): Promise<void> {
+    this.refuseLocked(account, `variables.${name}`);
     const had = this.variable(account.id, name);
     if (!had) throw new ApiError(404, ErrorCode.NotFound, `${account.label} has no variable ${name}`);
     this.store.write((tx) => {
@@ -391,6 +432,10 @@ export class AccountSettingsStore {
     for (const row of rows) {
       const value = row.secret ? await this.keychain.get(secretKey(account.id, row.name)) : row.value;
       if (value !== null) env[row.name] = value;
+    }
+    const pin = this.policy.agentPin(account.agent);
+    for (const variable of pin?.environment ?? []) {
+      if (pin?.locked || !(variable.name in env)) env[variable.name] = variable.value;
     }
     return env;
   }

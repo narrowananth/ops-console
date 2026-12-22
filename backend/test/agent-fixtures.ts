@@ -97,6 +97,8 @@ export async function startAgentDaemon(
     cursor?: CodexCommand;
     /** What starts the Console tools bridge for a Codex run: from source in a test. */
     consoleToolsBridge?: CodexCommand;
+    /** A Managed policy document; none by default. */
+    policy?: object;
   } = {},
 ): Promise<AgentDaemon> {
   const dataDir = options.dataDir ?? (await tempDir());
@@ -106,6 +108,7 @@ export async function startAgentDaemon(
   const usage = new FakeUsageSource();
   const daemon = await startTestDaemon({
     dataDir,
+    ...(options.policy === undefined ? {} : { policy: options.policy }),
     ...(options.keychain ? { keychain: options.keychain } : {}),
     ...(options.keychainWait ? { keychainWait: options.keychainWait } : {}),
     ...(options.keychainHandover ? { keychainHandover: options.keychainHandover } : {}),

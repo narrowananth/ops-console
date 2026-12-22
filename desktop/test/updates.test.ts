@@ -1,10 +1,11 @@
 import {
   type DesktopUpdateState,
+  parsePolicyDocument,
   ReleaseChannel,
   UNMANAGED_UPDATE_POLICY,
   UpdateMode,
   type UpdatePolicy,
-  updatePolicyFrom,
+  updatePolicyOf,
 } from '@ops-console/shared';
 import { describe, expect, it } from 'vitest';
 import {
@@ -31,7 +32,10 @@ const packaged: UpdateEnvironment = {
 };
 
 const managed = (updates: object): UpdatePolicy =>
-  updatePolicyFrom(JSON.stringify({ schemaVersion: 1, organization: 'Example Corp', limits: { updates } }), '/p.json');
+  updatePolicyOf({
+    source: '/p.json',
+    document: parsePolicyDocument({ schemaVersion: 1, organization: 'Example Corp', limits: { updates } }, '/p.json'),
+  });
 
 describe('whether the desktop app can update itself', () => {
   it('can as a signed macOS build, a Windows build or a Linux AppImage', () => {

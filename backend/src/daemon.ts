@@ -36,6 +36,7 @@ import { type Keychain, LoginKeychain } from './keychain/keychain';
 import { KeychainWaitTracker } from './keychain/keychain-wait';
 import { MachineHost } from './machine/local-tools';
 import { findTailscale } from './machine/tailscale-bin';
+import { ManagedPolicy } from './policy/managed-policy';
 import { RemoteAccess } from './remote/remote-access.service';
 import { type Tailscale, TailscaleCli } from './remote/tailscale';
 import { Scheduler } from './scheduler/scheduler';
@@ -69,6 +70,8 @@ export type DaemonOptions = {
   traceEnv?: NodeJS.ProcessEnv;
   /** `OPS_CONSOLE_LAN` from `service.env`; null or left out when unset. */
   lan?: boolean | null;
+  /** The Managed policy; the machine's, read now, by default. One that cannot be enforced stops the start. */
+  policy?: ManagedPolicy;
   /** Names `service.env` set that it may not, logged once the logger runs. */
   ignoredServiceEnv?: string[];
 };
@@ -102,6 +105,10 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   };
 
   try {
+    const policy = options.policy ?? ManagedPolicy.load();
+    if (policy.loaded !== null) {
+      log.log(`managed policy from ${policy.loaded.source} applies (${policy.loaded.document.organization})`);
+    }
     await mkdir(options.dataDir, { recursive: true });
     cleanups.push(await lockDataDir(options.dataDir));
 
@@ -149,6 +156,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
             log.warn(message),
           ),
         },
+        policy,
         modules: options.modules ?? [],
       }),
       new ExpressAdapter(expressApp),

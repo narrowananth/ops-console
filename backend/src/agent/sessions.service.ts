@@ -42,6 +42,7 @@ import {
   sessions,
 } from '../db/schema';
 import { type Emit, STORE, type Store } from '../db/store';
+import { ManagedPolicy } from '../policy/managed-policy';
 import { RepoSettingsService } from '../settings/repo-settings.service';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
@@ -236,6 +237,7 @@ export class SessionsService {
 
   constructor(
     @Inject(STORE) private readonly store: Store,
+    @Inject(ManagedPolicy) private readonly policy: ManagedPolicy,
     @Inject(SettingsService) private readonly settings: SettingsService,
     @Inject(RunRegistry) private readonly runs: RunRegistry,
     @Inject(SessionKinds) private readonly kinds: SessionKinds,
@@ -268,7 +270,7 @@ export class SessionsService {
    */
   create(input: NewSession): SessionRow {
     checkKindFields(input);
-    if (input.access_mode !== undefined) refuseAboveCeiling(input.access_mode);
+    if (input.access_mode !== undefined) refuseAboveCeiling(this.policy, input.access_mode);
     const repoId = input.repoId ?? null;
     const defaults = this.defaultsFor(repoId);
     // A Repo's own default model and effort come before the console's (t3code's project default model).
@@ -286,7 +288,7 @@ export class SessionsService {
           model:
             input.model ?? (own?.model ? this.defaultModel(own.model, true) : this.defaultModel(defaults.model, false)),
           effort: input.effort ?? own?.effort ?? defaults.effort,
-          accessMode: input.access_mode ?? withinCeiling(defaults.access_mode),
+          accessMode: input.access_mode ?? withinCeiling(this.policy, defaults.access_mode),
           repoId: input.repoId ?? null,
           branch: input.branch ?? null,
           prNumber: input.prNumber ?? null,
@@ -650,7 +652,7 @@ export class SessionsService {
   update(id: string, patch: SessionPatch): SessionRow {
     const row = this.get(id);
     // Every field is checked before any is written.
-    if (patch.access_mode !== undefined) refuseAboveCeiling(patch.access_mode);
+    if (patch.access_mode !== undefined) refuseAboveCeiling(this.policy, patch.access_mode);
     const extraRepos =
       patch.extra_repo_ids === undefined ? {} : { extraRepoIds: this.checkedExtraRepos(row, patch.extra_repo_ids) };
     // A run keeps its agent to its end: another agent's model waits for the run to end.

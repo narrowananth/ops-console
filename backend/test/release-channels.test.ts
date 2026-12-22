@@ -4,6 +4,7 @@ import {
   channelOfVersion,
   compareVersions,
   feedFileName,
+  parsePolicyDocument,
   type Release,
   ReleaseChannel,
   UNMANAGED_UPDATE_POLICY,
@@ -11,14 +12,15 @@ import {
   type UpdatePolicy,
   UpdateStatus,
   updatePolicyFrom,
+  updatePolicyOf,
 } from '@ops-console/shared';
 import Database from 'better-sqlite3';
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
 import { STORE, type Store } from '../src/db/store';
+import { policyIo } from '../src/policy/policy-io';
 import { CONTINUE_AFTER_RESTART, PLANNED_RESTART } from '../src/settings/restart-continuation';
 import type { Installer } from '../src/updates/installer';
-import { readUpdatePolicy } from '../src/updates/policy';
 import { GithubReleases, MirrorReleases, type ReleaseSource } from '../src/updates/releases';
 import {
   BACKUP_DIR,
@@ -134,7 +136,11 @@ const call = (ctx: Ctx) => ({
 });
 
 const managed = (json: object): UpdatePolicy =>
-  updatePolicyFrom(JSON.stringify({ schemaVersion: 1, organization: 'Example Corp', ...json }), '/etc/policy.json');
+  updatePolicyOf({
+    source: '/etc/policy.json',
+    document: parsePolicyDocument({ schemaVersion: 1, organization: 'Example Corp', ...json }, '/etc/policy.json'),
+  });
+const readUpdatePolicy = (file: string) => updatePolicyFrom(policyIo({ OPS_CONSOLE_POLICY_FILE: file }));
 
 describe('versions and tracks', () => {
   it('orders a nightly after the release it follows and before the next one, by date then run', () => {
@@ -257,7 +263,7 @@ describe('the Managed update policy', () => {
     expect(readUpdatePolicy(broken)).toMatchObject({
       mode: UpdateMode.Off,
       allowNightly: false,
-      message: `Updates are off because Ops Console cannot use the managed policy at ${broken} (not JSON). Contact your administrator.`,
+      message: `Updates are off because Ops Console cannot use the managed policy at ${broken} (it is not valid JSON). Contact your administrator.`,
     });
     await writeFile(
       broken,
