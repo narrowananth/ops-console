@@ -7,8 +7,11 @@ import { type AgentDaemon, api, startAgentDaemon, WORKING_DIR } from './agent-fi
 import { tempDir } from './helpers';
 
 const running: AgentDaemon[] = [];
+const savedConfigDir = process.env.CLAUDE_CONFIG_DIR;
 afterEach(async () => {
   for (const daemon of running.splice(0)) await daemon.stop();
+  if (savedConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+  else process.env.CLAUDE_CONFIG_DIR = savedConfigDir;
 });
 
 async function settings(dir: string, name: string, body: unknown): Promise<string> {
@@ -49,6 +52,8 @@ describe('Claude permission-mode availability', () => {
   });
 
   it("lists a Session's limits from its folder's settings and refuses a change to a mode they turn off", async () => {
+    // Its own Claude settings folder: the operator's ~/.claude must not decide what this test sees.
+    process.env.CLAUDE_CONFIG_DIR = await tempDir();
     const daemon = await startAgentDaemon();
     running.push(daemon);
     const id = daemon.createSession({ access_mode: AccessMode.Supervised });
