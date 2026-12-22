@@ -128,16 +128,13 @@ export async function routeInbox(page: Page, sessions: FakeSession[], groups: Gr
     change(id, { group_id: groupId, group_order: state.sessions.length });
     return route.fulfill(answer(id));
   });
-  await page.route(/\/api\/sessions\/[\w-]+\/(settle|unsettle|wake|snooze|pin|unpin|archive|unarchive)$/, (route) => {
+  await page.route(/\/api\/sessions\/[\w-]+\/(settle|unsettle|pin|unpin|archive|unarchive)$/, (route) => {
     const parts = new URL(route.request().url()).pathname.split('/');
     const id = parts.at(-2) ?? '';
     const action = parts.at(-1) ?? '';
-    const body = route.request().postDataJSON() as { until?: string } | null;
-    state.calls.push({ method: 'POST', path: `/sessions/${id}/${action}`, body });
+    state.calls.push({ method: 'POST', path: `/sessions/${id}/${action}`, body: route.request().postDataJSON() });
     if (action === 'settle') change(id, { settled_at: new Date().toISOString(), settled_by: 'operator' });
     if (action === 'unsettle') change(id, { settled_at: null, settled_by: null });
-    if (action === 'wake') change(id, { snoozed_until: null, snoozed_at: null });
-    if (action === 'snooze') change(id, { snoozed_until: body?.until ?? null, snoozed_at: NOW });
     if (action === 'pin') change(id, { pinned_at: NOW, pin_order: 0 });
     if (action === 'unpin') change(id, { pinned_at: null, pin_order: null });
     if (action === 'archive') change(id, { archived_at: new Date().toISOString() });

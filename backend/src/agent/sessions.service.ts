@@ -141,8 +141,6 @@ export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[], qu
     settled_at: row.settledAt,
     settled_by: row.settledBy,
     reopened_at: row.reopenedAt,
-    snoozed_at: row.snoozedAt,
-    snoozed_until: row.snoozedUntil,
     archived_at: row.archivedAt,
     auto_settle: row.autoSettle,
     group_id: row.groupId,
@@ -162,9 +160,6 @@ export function modelOptionsOf(row: Pick<SessionRow, 'modelOptions'>): ModelOpti
     return DEFAULT_MODEL_OPTIONS;
   }
 }
-
-/** The states that wake a snoozed Session early: a new question, Approval or failure for the operator. */
-const WAKING_STATES: SessionState[] = [SessionState.WaitingInput, SessionState.WaitingApproval, SessionState.Failed];
 
 /** Refuses what an archived Session may not take: messages and lifecycle changes. */
 export function refuseArchived(row: SessionRow, what: 'messages' | 'changes'): void {
@@ -740,12 +735,10 @@ export class SessionsService {
     return this.write(id, { state });
   }
 
-  /** Writes the row and sends `session.updated`. A move to a state that needs the operator wakes a snoozed Session. */
+  /** Writes the row and sends `session.updated`. */
   write(id: string, values: Partial<Omit<SessionRow, 'id'>>): SessionRow {
-    const wakes = values.state !== undefined && WAKING_STATES.includes(values.state);
-    const set = wakes ? { ...values, snoozedAt: null, snoozedUntil: null } : values;
     return this.store.write((tx, emit) => {
-      const row = tx.update(sessions).set(set).where(eq(sessions.id, id)).returning().get();
+      const row = tx.update(sessions).set(values).where(eq(sessions.id, id)).returning().get();
       if (!row) throw new ApiError(404, ErrorCode.NotFound, 'no such session');
       emitSessionUpdated(emit, row);
       return row;

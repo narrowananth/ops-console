@@ -825,9 +825,6 @@ export const sessionSchema = z.object({
   settled_by: z.enum(SettledBy).nullable(),
   /** The operator reopened it; auto-settle skips it until its next message. */
   reopened_at: z.string().nullable(),
-  snoozed_at: z.string().nullable(),
-  /** Hidden until then; `INDEFINITE_SNOOZE_UNTIL` until woken. An early wake clears it. */
-  snoozed_until: z.string().nullable(),
   /** Out of the inbox and the search; refuses messages until unarchived. */
   archived_at: z.string().nullable(),
   /** False is the per-Session Never of auto-settle. */

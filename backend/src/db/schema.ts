@@ -307,9 +307,6 @@ export const sessions = sqliteTable(
     settledBy: text('settled_by').$type<SettledBy>(),
     /** The operator reopened it; auto-settle skips it until the next run starts. */
     reopenedAt: text('reopened_at'),
-    snoozedAt: text('snoozed_at'),
-    /** `INDEFINITE_SNOOZE_UNTIL` until woken. */
-    snoozedUntil: text('snoozed_until'),
     archivedAt: text('archived_at'),
     /** False is the per-Session Never. */
     autoSettle: bool('auto_settle').notNull().default(true),

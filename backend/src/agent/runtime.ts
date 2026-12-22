@@ -523,8 +523,6 @@ export class AgentRuntime implements OnModuleDestroy {
         .update(sessions)
         .set({
           state: SessionState.Failed,
-          snoozedAt: null,
-          snoozedUntil: null,
           runOutcome: RunOutcome.Interrupted,
           runFinishedAt: new Date().toISOString(),
         })
@@ -914,12 +912,10 @@ export class AgentRuntime implements OnModuleDestroy {
       runLimitResetsAt: null,
       agent,
       harness,
-      // A new message reactivates a settled Session, wakes a snoozed one and brings it to the top of Active.
+      // A new message reactivates a settled Session and brings it to the top of Active.
       settledAt: null,
       settledBy: null,
       reopenedAt: null,
-      snoozedAt: null,
-      snoozedUntil: null,
       activeOrder: null,
     });
     const executing = this.execute(run, options.prompt ?? text).finally(() => this.executing.delete(executing));
@@ -1051,10 +1047,6 @@ export class AgentRuntime implements OnModuleDestroy {
       checked[question.id] = (checked[question.id] ?? []).map((value) => setup.keepSecret(sessionId, value));
     }
     open.settle(checked);
-    // The operator is back on it: an answer wakes a snoozed Session, as a new message does.
-    if (this.sessions.get(sessionId).snoozedUntil !== null) {
-      this.sessions.write(sessionId, { snoozedAt: null, snoozedUntil: null });
-    }
   }
 
   /** Ends one Agent question without an answer: the agent is told the operator dismissed it, and carries on. */
@@ -1955,8 +1947,6 @@ export class AgentRuntime implements OnModuleDestroy {
         .update(sessions)
         .set({
           state: failed ? SessionState.Failed : SessionState.Idle,
-          // A failure wakes a snoozed Session early.
-          ...(failed ? { snoozedAt: null, snoozedUntil: null } : {}),
           runFinishedAt: finishedAt,
           runOutcome: outcomeOf(result, run.paused),
           runSubagents: subagents.length > 0 ? JSON.stringify(subagents) : null,

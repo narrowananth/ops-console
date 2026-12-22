@@ -1,5 +1,5 @@
 import { tool } from '@anthropic-ai/claude-agent-sdk';
-import { ErrorCode, isSnoozed } from '@ops-console/shared';
+import { ErrorCode } from '@ops-console/shared';
 import { desc, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import { ApiError } from '../common/errors';
@@ -64,11 +64,10 @@ export function sessionGroupTools(deps: SessionGroupToolsDeps, sessionId: string
   return [
     tool(
       'list_session_groups',
-      "Lists the Session groups in the operator's inbox, each with its Sessions (id, title, Repo, state, and whether settled or snoozed), then up to 50 open Sessions in no group, and this Session's own id and group. Groups keep Sessions with a shared goal together, across Repos.",
+      "Lists the Session groups in the operator's inbox, each with its Sessions (id, title, Repo, state, and whether settled), then up to 50 open Sessions in no group, and this Session's own id and group. Groups keep Sessions with a shared goal together, across Repos.",
       {},
       () =>
         answer(() => {
-          const now = Date.now();
           const repoNames = new Map(
             store.db
               .select({ id: repos.id, name: repos.name })
@@ -88,7 +87,6 @@ export function sessionGroupTools(deps: SessionGroupToolsDeps, sessionId: string
             repo: row.repoId === null ? null : (repoNames.get(row.repoId) ?? null),
             state: row.state,
             settled: row.settledAt !== null,
-            snoozed: isSnoozed({ snoozed_until: row.snoozedUntil }, now),
           });
           const own = rows.find((row) => row.id === sessionId);
           return {

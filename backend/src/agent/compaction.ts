@@ -44,7 +44,7 @@ const onClaude = (row: SessionRow): boolean =>
  *
  * Idle: a Session left idle after a run that ended done, its conversation over `IDLE_COMPACTION_MIN_TOKENS`, gets
  * `/compact` two minutes before its prompt cache expires, as if the operator sent it. Pinned work is not skipped; an
- * archived, settled or snoozed Session, one with a run or a queued message, and one already compacted since are.
+ * archived or settled Session, one with a run or a queued message, and one already compacted since are.
  *
  * Background: after a run ends done with the conversation at 65% of its compaction point, a copy of the transcript is
  * compacted beside it. The next run starts on the copy once the conversation reaches 85% of the point, as long as the
@@ -97,7 +97,6 @@ export class Compaction implements OnApplicationBootstrap, OnModuleDestroy {
           eq(sessions.runOutcome, RunOutcome.Done),
           isNull(sessions.archivedAt),
           isNull(sessions.settledAt),
-          isNull(sessions.snoozedUntil),
         ),
       )
       .all();

@@ -41,7 +41,7 @@ function useRuntimeSetting(): {
   };
 }
 
-/** Settings › Sessions › Usage limits: Auto-resume and Snooze for a run a usage limit stopped (t3code's two switches). */
+/** Settings › Sessions › Usage limits: Auto-resume for a run a usage limit stopped. */
 export function UsageLimitsSection() {
   const { setting, save, error } = useRuntimeSetting();
   return (
@@ -60,16 +60,6 @@ export function UsageLimitsSection() {
             label="Auto-resume"
             checked={setting.auto_resume_limited}
             onChange={(on) => save({ auto_resume_limited: on })}
-          />
-        </Row>
-        <Row
-          title="Snooze until the reset"
-          text="The Session leaves the inbox until the limit resets. Turn on Auto-resume too for the agent to carry on then."
-        >
-          <Toggle
-            label="Snooze until the reset"
-            checked={setting.snooze_limited}
-            onChange={(on) => save({ snooze_limited: on })}
           />
         </Row>
       </div>

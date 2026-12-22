@@ -57,8 +57,6 @@ const session = (fields: object) => ({
   settled_at: null,
   settled_by: null,
   reopened_at: null,
-  snoozed_at: null,
-  snoozed_until: null,
   archived_at: null,
   auto_settle: true,
   ...fields,

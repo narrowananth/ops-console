@@ -54,8 +54,6 @@ const session = (id: string, title: string, order: number) => ({
   settled_at: null,
   settled_by: null,
   reopened_at: null,
-  snoozed_at: null,
-  snoozed_until: null,
   archived_at: null,
   auto_settle: true,
 });

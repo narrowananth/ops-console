@@ -1,8 +1,7 @@
-import { SessionKind, SessionState } from '@ops-console/shared';
+import { SessionKind } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { sessionGroupTools } from '../src/agent/session-group-tools';
 import { SessionGroups } from '../src/agent/session-groups';
-import { SessionsService } from '../src/agent/sessions.service';
 import { ConnectorsModule } from '../src/connectors/connectors.module';
 import { STORE, type Store } from '../src/db/store';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
@@ -27,8 +26,6 @@ async function start() {
   const session = async (id: string) => (await http.get(`/sessions/${id}`)).body.data;
   return { daemon, http, groupsOf, session, groups: daemon.app.get(SessionGroups) };
 }
-
-const AN_HOUR = 3_600_000;
 
 describe('Session groups', () => {
   it('makes a group, joins by name the open group of that name, and orders its Sessions', async () => {
@@ -67,23 +64,6 @@ describe('Session groups', () => {
     // Deleting the first group's last Session takes the group too.
     expect((await ctx.http.delete(`/sessions/${a}`)).status).toBe(204);
     expect(await ctx.groupsOf()).toEqual([]);
-  });
-
-  it('snoozes a Session that joins a group whose open Sessions all sleep, until the latest wake; one waiting on the operator stays awake', async () => {
-    const ctx = await start();
-    const [a, b, joiner, asking] = [0, 1, 2, 3].map(() => ctx.daemon.createSession());
-    const group = (await ctx.http.post('/session-groups', { name: 'Later', session_ids: [a, b] })).body.data.id;
-    const soon = new Date(Date.now() + AN_HOUR).toISOString();
-    const later = new Date(Date.now() + 3 * AN_HOUR).toISOString();
-    await ctx.http.post(`/sessions/${a}/snooze`, { until: soon });
-    await ctx.http.post(`/sessions/${b}/snooze`, { until: later });
-
-    const joined = await ctx.http.put(`/sessions/${joiner}/group`, { group_id: group });
-    expect(joined.body.data.snoozed_until).toBe(later);
-
-    ctx.daemon.app.get(SessionsService).write(asking as string, { state: SessionState.WaitingInput });
-    const awake = await ctx.http.put(`/sessions/${asking}/group`, { group_id: group });
-    expect(awake.body.data.snoozed_until).toBeNull();
   });
 
   it('renames, moves and ungroups; New Session in group joins it', async () => {

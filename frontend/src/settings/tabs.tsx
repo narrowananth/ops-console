@@ -132,7 +132,7 @@ export const TABS: { id: SettingsTab; group: SettingsGroup; label: string; sub: 
     id: 'sessions',
     group: AGENTS,
     label: 'Sessions',
-    sub: 'auto-settle, snooze presets, Working section',
+    sub: 'auto-settle, Working section',
     icon: icon(
       <>
         <path d="M4 6h16M4 12h16M4 18h10" />

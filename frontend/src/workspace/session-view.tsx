@@ -650,7 +650,6 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
           <span className="ml-auto flex flex-none items-center gap-1">
             <SessionMenu
               session={session}
-              snoozed={session.snoozed_until !== null && Date.parse(session.snoozed_until) > Date.now()}
               placement="header"
               first={
                 hasBrowser

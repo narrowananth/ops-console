@@ -18,10 +18,9 @@ const LIFECYCLE_SETTING = [...queryKeys.settings, 'session-lifecycle'] as const;
 /** One lifecycle route and its body (docs/specs/session-lifecycle.md). */
 export type LifecycleCall =
   | { action: 'pin'; order?: number | null }
-  | { action: 'unpin' | 'settle' | 'unsettle' | 'wake' | 'archive' | 'unarchive' }
+  | { action: 'unpin' | 'settle' | 'unsettle' | 'archive' | 'unarchive' }
   | { action: 'order'; after_id: string | null }
   | { action: 'order'; order: number }
-  | { action: 'snooze'; until: string }
   | { action: 'auto_settle'; on: boolean };
 
 const sessionBody = z.object({ data: sessionSchema });
@@ -33,7 +32,7 @@ export function sendLifecycle(id: string, call: LifecycleCall): Promise<Session>
     const patch: SessionPatch = { auto_settle: (call as { on: boolean }).on };
     return apiSend('PATCH', `/sessions/${id}`, patch, sessionBody).then((body) => body.data);
   }
-  const body = action === 'pin' || action === 'order' || action === 'snooze' ? rest : undefined;
+  const body = action === 'pin' || action === 'order' ? rest : undefined;
   return apiSend('POST', `/sessions/${id}/${action}`, body, sessionBody).then((answer) => answer.data);
 }
 
@@ -77,7 +76,7 @@ export function useArchivedSessions() {
   });
 }
 
-/** The auto-settle rules and snooze presets; the defaults until the daemon answers, or when it sends none. */
+/** The auto-settle rules; the defaults until the daemon answers, or when it sends none. */
 export function useSessionLifecycleSetting() {
   return useQuery({
     queryKey: LIFECYCLE_SETTING,

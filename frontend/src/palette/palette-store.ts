@@ -95,8 +95,8 @@ export function returnFocus(): void {
   else document.querySelector<HTMLElement>('[data-composer] [contenteditable], [data-composer] textarea')?.focus();
 }
 
-/** A dialog a palette command opens once the palette has closed: Add to group, or a custom Snooze. */
-export type PaletteDialog = { kind: 'group' | 'snooze'; session: Session };
+/** A dialog a palette command opens once the palette has closed: Add to group. */
+export type PaletteDialog = { kind: 'group'; session: Session };
 
 export const usePaletteDialog = create<{ dialog: PaletteDialog | null }>(() => ({ dialog: null }));
 

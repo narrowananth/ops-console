@@ -1,35 +1,21 @@
 import {
   type AgentRun,
-  type CustomSnooze,
   type JoinGroup,
   planUndo,
-  resolveCustomSnooze,
-  resolveSnoozeChoices,
   type Session,
   SessionState,
   type UndoableAction,
   type UndoStep,
-  undoStepApplies,
 } from '@ops-console/shared';
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { MenuButton, MenuItem } from '../browser/menu-button';
 import { Button } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
-import { DatePicker } from '../components/ui/date-picker';
-import { Dropdown, type DropdownOption } from '../components/ui/dropdown';
-import { Segmented } from '../components/ui/segmented';
-import { TimePicker } from '../components/ui/time-picker';
 import { useCommand, useShortcutLabel } from '../keybindings/commands';
 import { COPY_FAILED, copyText } from '../lib/clipboard';
 import { useAgentRuns, useRunControls } from '../lib/queries';
 import { useSessionGroupActions, useSessionGroups } from '../lib/session-groups-queries';
-import {
-  type LifecycleCall,
-  sendLifecycle,
-  useApplySession,
-  useLifecycle,
-  useSessionLifecycleSetting,
-} from '../lib/session-lifecycle-queries';
+import { type LifecycleCall, sendLifecycle, useApplySession, useLifecycle } from '../lib/session-lifecycle-queries';
 import { useRegenerateTitle } from '../lib/text-generation-queries';
 import { sessionPath } from './links';
 
@@ -56,7 +42,6 @@ const subscribe = (listener: () => void) => {
 /** What the toast says once an undoable action is done. */
 const DONE: Record<UndoableAction, string> = {
   settle: 'Settled',
-  snooze: 'Snoozed',
   unpin: 'Unpinned',
   archive: 'Archived',
 };
@@ -67,24 +52,18 @@ const stepCall = (step: UndoStep): LifecycleCall => {
     case 'unsettle':
     case 'unarchive':
       return { action: step.action };
-    case 'unsnooze':
-      return { action: 'wake' };
     case 'pin':
       return { action: 'pin', order: step.order };
     case 'order':
       return { action: 'order', order: step.order };
-    case 'snooze':
-      return { action: 'snooze', until: step.until };
   }
 };
 
 const undoable = (call: LifecycleCall): UndoableAction | null =>
-  call.action === 'settle' || call.action === 'snooze' || call.action === 'unpin' || call.action === 'archive'
-    ? call.action
-    : null;
+  call.action === 'settle' || call.action === 'unpin' || call.action === 'archive' ? call.action : null;
 
 /**
- * Runs one lifecycle call on a Session. Unpin, settle, snooze and archive offer Undo, planned from the Session as it was
+ * Runs one lifecycle call on a Session. Unpin, settle and archive offer Undo, planned from the Session as it was
  * before; a refusal shows its reason in the toast.
  */
 export function useLifecycleAct(): (session: Session, call: LifecycleCall) => Promise<Session | null> {
@@ -94,9 +73,7 @@ export function useLifecycleAct(): (session: Session, call: LifecycleCall) => Pr
       const after = await lifecycle.mutateAsync({ id: session.id, call });
       const action = undoable(call);
       if (action !== null) {
-        showNotice(`${DONE[action]} “${session.title}”`, [
-          { id: session.id, steps: planUndo(action, session, Date.now()) },
-        ]);
+        showNotice(`${DONE[action]} “${session.title}”`, [{ id: session.id, steps: planUndo(action, session) }]);
       }
       return after;
     } catch (error) {
@@ -119,7 +96,7 @@ export function useLifecycleBatch(): (sessions: Session[], call: LifecycleCall) 
     for (const session of sessions) {
       try {
         await lifecycle.mutateAsync({ id: session.id, call });
-        if (action !== null) undo.push({ id: session.id, steps: planUndo(action, session, Date.now()) });
+        if (action !== null) undo.push({ id: session.id, steps: planUndo(action, session) });
       } catch (error) {
         refused ??= error instanceof Error ? error.message : String(error);
       }
@@ -155,7 +132,6 @@ export function LifecycleNotice() {
     try {
       for (const { id, steps } of targets) {
         for (const step of steps) {
-          if (!undoStepApplies(step, Date.now())) continue;
           apply(await sendLifecycle(id, stepCall(step)));
         }
       }
@@ -207,13 +183,6 @@ export function settleBlocker(session: Session): string | null {
   return null;
 }
 
-/** Why a Session cannot snooze now; null when it can. */
-export function snoozeBlocker(session: Session): string | null {
-  if (session.state === SessionState.WaitingApproval) return 'Waiting on an Approval. Answer it before snoozing.';
-  if (session.queued_messages.length > 0) return 'Has a queued message. Send it or take it back before snoozing.';
-  return null;
-}
-
 /** Run a copy from a menu that closes on click: the toast says whether it took. */
 function copyNoticed(what: string, text: string) {
   copyText(text).then(
@@ -231,35 +200,29 @@ export function limitResetOf(run: AgentRun | undefined): string | null {
 const HEADING = 'px-2.5 pt-2 pb-1 text-[11px] font-semibold tracking-[0.06em] text-neutral-600 uppercase';
 
 /**
- * A Session's menu (t3code's thread menu): Pin, Settle, Snooze, Mark the usage limit's reset, Organize (groups),
+ * A Session's menu (t3code's thread menu): Pin, Settle, the usage limit's Resume, Organize (groups),
  * Rename-adjacent title work, Copy, Auto-settle and Archive. The row shows it on hover; the open Session's header shows it
  * too (`placement="header"`).
  */
 export function SessionMenu({
   session,
-  snoozed,
   placement = 'row',
   first,
 }: {
   session: Session;
-  snoozed: boolean;
   placement?: 'row' | 'header';
   /** Items the header's menu lists above the lifecycle ones, such as Restart agent session. */
   first?: (close: () => void) => ReactNode;
 }) {
   const act = useLifecycleAct();
-  const setting = useSessionLifecycleSetting();
   const regenerate = useRegenerateTitle();
   const groups = useSessionGroups();
   const groupActions = useSessionGroupActions();
   const run = useAgentRuns().data?.find((one) => one.session.id === session.id);
   const controls = useRunControls(session.id);
-  const [custom, setCustom] = useState(false);
   const [grouping, setGrouping] = useState(false);
   const settleWhy = settleBlocker(session);
-  const snoozeWhy = snoozeBlocker(session);
   const reset = limitResetOf(run);
-  const resetsLater = reset !== null && Date.parse(reset) > Date.now();
   const groupsOn = groups.data?.enabled ?? false;
   const grouped = session.group_id !== null;
   const perform = (close: () => void, call: LifecycleCall) => {
@@ -284,7 +247,7 @@ export function SessionMenu({
       >
         <MenuButton
           label={placement === 'row' ? `Actions for ${session.title}` : 'Session actions'}
-          title="Pin, settle, snooze, group, title, copy or archive"
+          title="Pin, settle, group, title, copy or archive"
           icon
           width="w-64"
           menuChildren={(close) => (
@@ -322,15 +285,6 @@ export function SessionMenu({
                   >
                     Resume
                   </MenuItem>
-                  {resetsLater && (
-                    <MenuItem
-                      disabled={snoozeWhy !== null}
-                      title={snoozeWhy ?? `Hide it until the limit resets, ${new Date(reset).toLocaleString()}`}
-                      onClick={() => perform(close, { action: 'snooze', until: reset })}
-                    >
-                      Snooze until reset
-                    </MenuItem>
-                  )}
                   {run?.resume?.at && (
                     <MenuItem
                       title="It stays ended when the account frees up"
@@ -344,33 +298,6 @@ export function SessionMenu({
                       Cancel auto-resume
                     </MenuItem>
                   )}
-                </>
-              )}
-              {snoozed ? (
-                <MenuItem onClick={() => perform(close, { action: 'wake' })}>Wake</MenuItem>
-              ) : (
-                <>
-                  <div className={HEADING}>Snooze</div>
-                  {resolveSnoozeChoices(setting.data?.snooze_presets ?? [], new Date()).map((choice) => (
-                    <MenuItem
-                      key={choice.id}
-                      disabled={snoozeWhy !== null}
-                      title={snoozeWhy ?? undefined}
-                      onClick={() => perform(close, { action: 'snooze', until: choice.until })}
-                    >
-                      {choice.label}
-                    </MenuItem>
-                  ))}
-                  <MenuItem
-                    disabled={snoozeWhy !== null}
-                    title={snoozeWhy ?? undefined}
-                    onClick={() => {
-                      close();
-                      setCustom(true);
-                    }}
-                  >
-                    Custom…
-                  </MenuItem>
                 </>
               )}
               <div className="my-1 border-t border-line" />
@@ -465,16 +392,6 @@ export function SessionMenu({
           </span>
         </MenuButton>
       </div>
-      {custom && (
-        <CustomSnoozeDialog
-          title={session.title}
-          onCancel={() => setCustom(false)}
-          onSnooze={(until) => {
-            setCustom(false);
-            void act(session, { action: 'snooze', until });
-          }}
-        />
-      )}
       {grouping && <GroupDialog sessions={[session]} onClose={() => setGrouping(false)} />}
     </>
   );
@@ -539,112 +456,6 @@ export function GroupDialog({ sessions, onClose }: { sessions: Session[]; onClos
             className="rounded-md border border-divider bg-card px-2 py-1 text-[13px] font-normal text-text outline-none focus:border-accent-400"
           />
         </label>
-      </div>
-    </ConfirmDialog>
-  );
-}
-
-const pad = (value: number) => String(value).padStart(2, '0');
-const dayOf = (date: Date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-
-/** The units a snooze counts in. */
-export const SNOOZE_UNITS: DropdownOption<'minutes' | 'hours' | 'days'>[] = [
-  { value: 'minutes', label: 'minutes' },
-  { value: 'hours', label: 'hours' },
-  { value: 'days', label: 'days' },
-];
-
-/** Custom…: a date and time, or an amount of minutes, hours or days; Snooze waits for a time in the future. */
-export function CustomSnoozeDialog({
-  title,
-  onCancel,
-  onSnooze,
-}: {
-  title: string;
-  onCancel: () => void;
-  onSnooze: (until: string) => void;
-}) {
-  const tomorrow = new Date(Date.now() + 86_400_000);
-  const [input, setInput] = useState<CustomSnooze>({
-    mode: 'date',
-    date: dayOf(tomorrow),
-    time: '09:00',
-  });
-  const first = useRef<HTMLButtonElement | null>(null);
-  const today = dayOf(new Date());
-  const until = resolveCustomSnooze(input, new Date());
-  const field =
-    'rounded-md border border-divider bg-card px-2 py-1 text-xs text-text outline-none focus:border-accent-400';
-  return (
-    <ConfirmDialog
-      title={`Snooze “${title}”`}
-      action="Snooze"
-      disabled={until === null}
-      initialFocus={first}
-      onCancel={onCancel}
-      onConfirm={() => until && onSnooze(until)}
-    >
-      <div className="flex flex-col gap-3">
-        <Segmented
-          label="Snooze for"
-          hideLabel
-          value={input.mode}
-          options={[
-            { value: 'date', label: 'Date and time' },
-            { value: 'duration', label: 'Duration' },
-          ]}
-          onChange={(mode) =>
-            setInput(
-              mode === 'date'
-                ? {
-                    mode,
-                    date: dayOf(tomorrow),
-                    time: '09:00',
-                  }
-                : { mode, amount: '1', unit: 'hours' },
-            )
-          }
-        />
-        {input.mode === 'date' ? (
-          <div className="flex gap-2">
-            <DatePicker
-              label="Wake date"
-              className="w-40"
-              buttonRef={first}
-              min={today}
-              value={input.date}
-              onChange={(date) => setInput({ ...input, date })}
-            />
-            <TimePicker
-              label="Wake time"
-              className="w-24"
-              value={input.time}
-              onChange={(time) => setInput({ ...input, time })}
-            />
-          </div>
-        ) : (
-          <div className="flex gap-2">
-            <input
-              type="number"
-              min="1"
-              aria-label="Amount"
-              value={input.amount}
-              onChange={(event) => setInput({ ...input, amount: event.target.value })}
-              className={`${field} w-20`}
-            />
-            <Dropdown
-              label="Unit"
-              compact
-              className="w-28"
-              value={input.unit}
-              onChange={(unit) => setInput({ ...input, unit })}
-              options={SNOOZE_UNITS}
-            />
-          </div>
-        )}
-        <p className="m-0 text-xs text-neutral-700">
-          {until === null ? 'Pick a time in the future.' : `Wakes ${new Date(until).toLocaleString()}.`}
-        </p>
       </div>
     </ConfirmDialog>
   );

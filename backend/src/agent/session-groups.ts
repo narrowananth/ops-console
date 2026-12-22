@@ -2,12 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import {
   ErrorCode,
-  isSnoozed,
   orderBetween,
   SESSION_GROUPS_DEFAULTS,
   type SessionGroup,
   type SessionGroupsSetting,
-  SessionState,
   sessionGroupsSettingSchema,
 } from '@ops-console/shared';
 import { asc, eq } from 'drizzle-orm';
@@ -93,9 +91,8 @@ export class SessionGroups {
 
   /**
    * Puts Sessions into a group, after `afterId` or last, in the order given. A name joins the listed group of that name
-   * (one with an open Session), else a new one: a settled group's name makes a separate group, as in t3code. A
-   * Session that joins a group whose open Sessions are all snoozed is snoozed with them until the latest wake, unless
-   * it waits on the operator. The groups it left lose it, and one left empty goes.
+   * (one with an open Session), else a new one: a settled group's name makes a separate group, as in t3code. The
+   * groups it left lose it, and one left empty goes.
    */
   join(sessionIds: string[], target: GroupTarget): SessionGroup {
     const rows = sessionIds.map((id) => this.sessions.get(id));
@@ -115,18 +112,11 @@ export class SessionGroups {
     if (afterId !== undefined && afterId !== null && at === -1) throw notFound('no such Session in the group');
     let before = members[at]?.groupOrder ?? null;
     const after = members[at + 1]?.groupOrder ?? null;
-    const wake = this.sharedSnooze(groupId, sessionIds);
     const left = new Set(rows.flatMap((row) => (row.groupId !== null && row.groupId !== groupId ? [row.groupId] : [])));
     for (const row of rows) {
       const order = orderBetween(before, after, 1);
       before = order;
-      const asleep =
-        wake !== null && row.state !== SessionState.WaitingInput && row.state !== SessionState.WaitingApproval;
-      this.sessions.write(row.id, {
-        groupId,
-        groupOrder: order,
-        ...(asleep && row.settledAt === null ? { snoozedAt: new Date().toISOString(), snoozedUntil: wake } : {}),
-      });
+      this.sessions.write(row.id, { groupId, groupOrder: order });
     }
     for (const id of left) this.dropIfEmpty(id);
     this.changed(groupId);
@@ -189,16 +179,6 @@ export class SessionGroups {
     }
     const id = this.insert(starter.title, null);
     this.join([starterId, ...startedIds], { groupId: id });
-  }
-
-  private sharedSnooze(groupId: string, joining: string[]): string | null {
-    const now = Date.now();
-    const open = this.members(groupId).filter(
-      (one) => !joining.includes(one.id) && one.settledAt === null && one.archivedAt === null,
-    );
-    if (open.length === 0) return null;
-    if (!open.every((one) => isSnoozed({ snoozed_until: one.snoozedUntil }, now))) return null;
-    return open.map((one) => one.snoozedUntil ?? '').reduce((latest, one) => (one > latest ? one : latest));
   }
 
   private listedByName(name: string): SessionGroup | undefined {

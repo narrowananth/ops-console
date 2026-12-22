@@ -1,4 +1,4 @@
-import { isSnoozed, type Session } from '@ops-console/shared';
+import type { Session } from '@ops-console/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { type NavigateFunction, useLocation, useNavigate } from 'react-router-dom';
@@ -160,7 +160,7 @@ export function useSessionNotifications(): void {
     const session = sessionOf(sessionId);
     return {
       archived: session?.archived_at != null,
-      silenced: quiet || (session !== undefined && isSnoozed(session, Date.now())),
+      silenced: quiet,
     };
   };
 
