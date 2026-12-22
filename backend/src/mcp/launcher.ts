@@ -1,11 +1,25 @@
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
+import { PassThrough, type Readable, type Writable } from 'node:stream';
 import { z } from 'zod';
 import { findOnPath, machinePaths, spawnProgram } from '../common/platform';
 import { HANDOVER_FLAG, waitForHandover } from '../keychain/handover';
 import { HANDOVER_LIMIT_MS, type Keychain } from '../keychain/keychain';
 import { discardBroken, isModuleMissing, NpmPackages, type Prepared, QUICK_FAIL_MS } from './npm-packages';
+import {
+  argvHash,
+  type OnDemandPlaces,
+  onDemandPlaces,
+  passThrough,
+  readKept,
+  readStartList,
+  START_NOW_ENV,
+  type Started,
+  serveOnDemand,
+  ToolsWatch,
+} from './on-demand';
 
 /** The Keychain key holding a server's env vars, as one JSON object. */
 export const secretsKey = (server: string) => `mcp:${server}`;
@@ -212,7 +226,8 @@ export function unwrapLauncher(
  * While a start moves the Keychain items it waits for that, since an item the old app still holds would ask for the
  * password and one in between would read as missing. An `npx -y <package>@latest` command runs the package from its
  * installed version (`npm-packages.ts`). A server that dies within seconds for a missing module has that install
- * removed and is started once more. Resolves with the exit code.
+ * removed and is started once more. A server not on the Start with every Session list whose tools are kept starts on
+ * demand (`on-demand.ts`). Resolves with the exit code.
  */
 export async function runMcpExec(
   argv: string[],
@@ -220,6 +235,9 @@ export async function runMcpExec(
   base: string = filesBase(),
   flag: string = handoverFlag(),
   packages: NpmPackages = new NpmPackages(packagesBase()),
+  onDemand: { places: OnDemandPlaces; io?: { stdin: Readable; stdout: Writable } } = {
+    places: onDemandPlaces(dataDir()),
+  },
 ): Promise<number> {
   const dash = argv.indexOf('--');
   const name = argv[0];
@@ -238,35 +256,86 @@ export async function runMcpExec(
   // server. Cached packages are used as they are, and a missing one is still fetched.
   const quiet = { npm_config_prefer_offline: 'true', npm_config_update_notifier: 'false', npm_config_fund: 'false' };
   const env = { ...quiet, ...withoutLoaderVars(process.env), ...ready.env };
-  let prepared = await packages.prepare(command, ready.args);
-  let result = await start(prepared, env);
-  if (result.code !== 0 && result.ms < QUICK_FAIL_MS && isModuleMissing(result.stderr)) {
-    await discardBroken(prepared, result.stderr);
-    prepared = await packages.prepare(command, ready.args);
-    result = await start(prepared, env);
-  }
+  const agent = onDemand.io ?? { stdin: process.stdin, stdout: process.stdout };
+  const serverArgv = argv.slice(dash + 1);
+  const argvId = argvHash(serverArgv);
+  const watch = new ToolsWatch(onDemand.places.toolsDir, name, argvId);
+  const startNow =
+    process.env[START_NOW_ENV] === '1' || (await readStartList(onDemand.places.startList)).includes(name);
+  const kept = startNow ? null : await readKept(onDemand.places.toolsDir, name, argvId);
+  const first = await packages.prepare(command, ready.args);
+  const server = () => startPiped(first, env, packages, command, ready.args);
+  const code = kept ? await serveOnDemand(agent, kept, server, watch, name) : await passThrough(agent, server(), watch);
   await ready.cleanup();
-  return result.code;
+  return code;
 }
 
-/** Runs one start with stdin and stdout shared, since the MCP protocol runs on them; stderr is passed on and kept. */
-async function start(
-  { command, args }: Prepared,
+/**
+ * Starts the server with stdin and stdout piped, since the launcher watches the MCP messages on them; stderr is passed
+ * on. One that dies within seconds for a missing module, before it answered anything, has that install removed and is
+ * started once more with what it was sent.
+ */
+function startPiped(
+  first: Prepared,
   env: NodeJS.ProcessEnv,
-): Promise<{ code: number; stderr: string; ms: number }> {
-  const began = Date.now();
-  const child = spawnProgram(command, args, { stdio: ['inherit', 'inherit', 'pipe'], env });
-  let stderr = '';
-  child.stderr.on('data', (chunk: Buffer) => {
-    process.stderr.write(chunk);
-    stderr = (stderr + chunk.toString()).slice(-20_000);
+  packages: NpmPackages,
+  command: string,
+  args: string[],
+): Started {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const sent: Buffer[] = [];
+  let answered = false;
+  let ended = false;
+  let stopped = false;
+  let child: ChildProcessWithoutNullStreams | null = null;
+  const run = (prepared: Prepared) => {
+    const began = Date.now();
+    const one = spawnProgram(prepared.command, prepared.args, { stdio: ['pipe', 'pipe', 'pipe'], env });
+    child = one;
+    let stderr = '';
+    one.stdin.on('error', () => {});
+    for (const chunk of sent) one.stdin.write(chunk);
+    if (ended) one.stdin.end();
+    one.stdout.on('data', (chunk: Buffer) => {
+      answered = true;
+      sent.length = 0;
+      stdout.write(chunk);
+    });
+    one.stderr.on('data', (chunk: Buffer) => {
+      process.stderr.write(chunk);
+      stderr = (stderr + chunk.toString()).slice(-20_000);
+    });
+    return new Promise<{ code: number; stderr: string; ms: number }>((resolve) => {
+      one.once('error', () => resolve({ code: 127, stderr, ms: Date.now() - began }));
+      one.once('close', (exit, signal) =>
+        resolve({ code: exit ?? (signal ? 128 : 1), stderr, ms: Date.now() - began }),
+      );
+    });
+  };
+  stdin.on('data', (chunk: Buffer) => {
+    if (!answered) sent.push(chunk);
+    child?.stdin.write(chunk);
   });
-  const forward = (signal: NodeJS.Signals) => child.kill(signal);
+  stdin.once('end', () => {
+    ended = true;
+    child?.stdin.end();
+  });
+  const forward = (signal: NodeJS.Signals) => child?.kill(signal);
   for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, forward);
-  const code = await new Promise<number>((resolve) => {
-    child.once('error', () => resolve(127));
-    child.once('close', (exit, signal) => resolve(exit ?? (signal ? 128 : 1)));
-  });
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.off(signal, forward);
-  return { code, stderr, ms: Date.now() - began };
+  const exited = (async () => {
+    let result = await run(first);
+    if (result.code !== 0 && !answered && !stopped && result.ms < QUICK_FAIL_MS && isModuleMissing(result.stderr)) {
+      await discardBroken(first, result.stderr);
+      result = await run(await packages.prepare(command, args));
+    }
+    for (const signal of ['SIGINT', 'SIGTERM'] as const) process.off(signal, forward);
+    stdout.end();
+    return result.code;
+  })();
+  const stop = () => {
+    stopped = true;
+    child?.kill();
+  };
+  return { stdin, stdout, exited, stop };
 }

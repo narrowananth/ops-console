@@ -1,5 +1,6 @@
 import { type Options, query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { claudeEnv } from '../claude-cli/claude-cli';
+import { START_NOW_ENV } from './on-demand';
 
 export const PROBE = Symbol('PROBE');
 
@@ -87,7 +88,8 @@ export class SdkProbe implements Probe {
       options: {
         abortController: abort,
         cwd,
-        env: claudeEnv(configDir),
+        // Every server really starts, so its status is its own and not its kept tools'.
+        env: { ...claudeEnv(configDir), [START_NOW_ENV]: '1' },
         persistSession: false,
         // A folder's own `.mcp.json` may only be listed, never started on its say-so: an agent run can write one.
         settings: { disableAllHooks: true, enableAllProjectMcpServers: false, enabledMcpjsonServers: [] },
