@@ -88,6 +88,7 @@ import {
   localServersSchema,
   localToolListSchema,
   logGroupListSchema,
+  MergeMethod,
   type Message,
   type ModelPreferences,
   mcpServerListSchema,
@@ -379,6 +380,7 @@ const agentSettingsSchema = z.object({
       handoff_tokens: z.number().optional(),
       agent_runtime: agentRuntimeSettingSchema.optional(),
       model_preferences: modelPreferencesSchema.optional(),
+      merge_method: z.enum(MergeMethod).optional(),
     })
     .loose(),
 });
@@ -409,6 +411,7 @@ export function usePatchSettings() {
       handoff_tokens?: number;
       agent_runtime?: AgentRuntimeSetting;
       model_preferences?: ModelPreferences;
+      merge_method?: MergeMethod;
     }) => apiSend('PATCH', '/settings', patch, agentSettingsSchema),
     onMutate: async (patch) => {
       await client.cancelQueries({ queryKey: queryKeys.settings });
@@ -2318,7 +2321,8 @@ export function useReviewPullRequest(repoId: string, number: number) {
 export function useMergePullRequest(repoId: string, number: number) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: () => apiSend('POST', `/repos/${repoId}/pull-requests/${number}/merge`, undefined, z.unknown()),
+    mutationFn: (method: MergeMethod) =>
+      apiSend('POST', `/repos/${repoId}/pull-requests/${number}/merge`, { method }, z.unknown()),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: queryKeys.pulls });
       void client.invalidateQueries({ queryKey: ['branches'] });

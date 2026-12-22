@@ -1,4 +1,13 @@
-import type { GitHost, PrChecks, PrCommit, PrFile, PrReviewEvent, PrReviewState, PrState } from '@ops-console/shared';
+import type {
+  GitHost,
+  MergeMethod,
+  PrChecks,
+  PrCommit,
+  PrFile,
+  PrReviewEvent,
+  PrReviewState,
+  PrState,
+} from '@ops-console/shared';
 
 export const GIT_HOSTS = Symbol('GIT_HOSTS');
 
@@ -82,7 +91,7 @@ export interface GitHostAdapter {
   /** Removes a comment from the host; the host refuses one the signed-in user did not write. */
   deleteComment(slug: string, number: number, commentId: string): Promise<void>;
   review(slug: string, number: number, event: PrReviewEvent, body: string): Promise<void>;
-  merge(slug: string, number: number): Promise<void>;
+  merge(slug: string, number: number, method: MergeMethod): Promise<void>;
   /** The text of `path` at commit `ref`, or null when the file is not there. */
   fileAt(slug: string, ref: string, path: string): Promise<string | null>;
   /** Opens a pull request from a branch the host already has. */

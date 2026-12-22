@@ -1,3 +1,4 @@
+import { MERGE_METHOD_DEFAULT } from '@ops-console/shared';
 import type { ReactNode } from 'react';
 import { z } from 'zod';
 import { Section } from '../app/page';
@@ -5,8 +6,10 @@ import { OPEN_PULL_REQUESTS_KEY } from '../app/web-links';
 import { Segmented } from '../components/ui/segmented';
 import { Toggle } from '../components/ui/toggle';
 import { desktopBridge } from '../lib/desktop';
+import { useAgentSettings, usePatchSettings } from '../lib/queries';
 import { useStored } from '../lib/remember';
 import { DIFF_SETTINGS, useDiffSetting } from '../workspace/diff-settings';
+import { MERGE_METHOD_OPTIONS } from '../workspace/merge-methods';
 
 function Row({ title, text, children }: { title: string; text: ReactNode; children: ReactNode }) {
   return (
@@ -33,6 +36,8 @@ export function DiffsPane() {
   const [proactive, setProactive] = useDiffSetting(DIFF_SETTINGS.proactive);
   const [openPullRequests, setOpenPullRequests] = useStored(OPEN_PULL_REQUESTS_KEY, z.boolean(), true);
   const webLinks = desktopBridge()?.onWebLink !== undefined;
+  const settings = useAgentSettings();
+  const patch = usePatchSettings();
   return (
     <div>
       <Section title="Diffs" sub="How the Diff panel beside a Session shows changes.">
@@ -100,20 +105,34 @@ export function DiffsPane() {
           </Row>
         </div>
       </Section>
-      {webLinks && (
-        <Section title="Pull requests" sub="Where a pull request link opens.">
+      <Section title="Pull requests" sub="How Merge starts, and where a pull request link opens.">
+        <div className="divide-y divide-line">
           <Row
-            title="Open pull requests in Ops Console"
-            text="With Ops Console as the default browser (macOS: System Settings › Desktop & Dock), a pull request link of an imported Repo opens on its page; other links open in the Session's Browser panel."
+            title="Default merge method"
+            text="The method Merge starts with on a pull request's page. You can pick another there before you merge."
           >
-            <Toggle
-              label="Open pull requests in Ops Console"
-              checked={openPullRequests}
-              onChange={setOpenPullRequests}
+            <Segmented
+              label="Default merge method"
+              hideLabel
+              value={settings.data?.data.merge_method ?? MERGE_METHOD_DEFAULT}
+              onChange={(merge_method) => patch.mutate({ merge_method })}
+              options={MERGE_METHOD_OPTIONS}
             />
           </Row>
-        </Section>
-      )}
+          {webLinks && (
+            <Row
+              title="Open pull requests in Ops Console"
+              text="With Ops Console as the default browser (macOS: System Settings › Desktop & Dock), a pull request link of an imported Repo opens on its page; other links open in the Session's Browser panel."
+            >
+              <Toggle
+                label="Open pull requests in Ops Console"
+                checked={openPullRequests}
+                onChange={setOpenPullRequests}
+              />
+            </Row>
+          )}
+        </div>
+      </Section>
     </div>
   );
 }

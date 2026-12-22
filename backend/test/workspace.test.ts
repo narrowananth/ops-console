@@ -1183,6 +1183,22 @@ describe('pull requests', () => {
     expect(rows[0].actor).toBe('operator');
   });
 
+  it('merges with the method asked for, else the Default merge method', async () => {
+    const ctx = await start();
+    ctx.host.prs = [
+      hostPr(1, { review_state: PrReviewState.Approved }),
+      hostPr(2, { review_state: PrReviewState.Approved }),
+      hostPr(3, { review_state: PrReviewState.Approved }),
+    ];
+    await ctx.http.post(`/repos/${ctx.repoId}/pull-requests/1/merge`);
+    expect((await ctx.http.patch('/settings', { merge_method: 'squash' })).status).toBe(200);
+    await ctx.http.post(`/repos/${ctx.repoId}/pull-requests/2/merge`);
+    await ctx.http.post(`/repos/${ctx.repoId}/pull-requests/3/merge`, { method: 'rebase' });
+    expect(ctx.host.mergeMethods).toEqual(['merge', 'squash', 'rebase']);
+    const bad = await ctx.http.patch('/settings', { merge_method: 'octopus' });
+    expect(bad.body.error.code).toBe('validation_failed');
+  });
+
   it("lists every repository's pull requests under the host's owners, linking the imported Repo", async () => {
     const ctx = await start();
     ctx.host.ownerNames = ['octo-operator', 'acme'];

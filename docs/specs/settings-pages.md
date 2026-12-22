@@ -72,6 +72,23 @@ and Usage. The operator wants each of those rows built the console's way.
     copies with one click.
 27. OTLP export has Discard beside Save.
 
+### Storage and Background work
+
+28. Background activity's Advanced holds how often the machine's lock, power and battery are read, in use and while
+    locked; an Off choice for the agent check interval, leaving checks to sign-in and runs; and a pause for tabs in a
+    browser that says it runs on battery at 20% or less.
+29. Storage cleanup can delete a Session's browser panel data unused past a number of days. A browser still open keeps
+    its data. Delete now runs it with the other rules.
+30. About › Agent CLIs can turn off the timed check for newer CLIs; Update automatically waits for it.
+31. Dismiss beside Reclaim hides the offer in this browser until another 1 GiB is free in the file.
+
+### Default merge method
+
+32. Settings › Diffs & pull requests › Default merge method picks Merge commit, Squash or Rebase. Merge on a pull
+    request's page starts with it, and the operator can pick another before confirming.
+33. GitHub gets the method as asked. Bitbucket gets its nearest strategy: merge commit, squash, or rebase and
+    fast-forward. A merge's Action log line names the method.
+
 ## Settled
 
 - **All kinds in the Archive**: PR Sessions archived from the inbox show there too.
@@ -96,5 +113,6 @@ No change. Every action here was already the operator's own.
 - `GET /welcome/past-work` → `{ projects: [{ path, name, exists, git, repo_id, conversations, last_active_at, recent }], agents: [{ agent, folder, found }] }`.
 - `POST /welcome/import` `{ paths, conversations }` → `{ repos, sessions, skipped: [{ path, reason }] }`.
 - Every Welcome route needs the Settings scope.
+- `POST /repos/:repo/pull-requests/:number/merge` takes `{ method? }`; the `merge_method` setting is the default.
 - `GET /diagnostics/system`, `GET /diagnostics/trace-file`, `POST /diagnostics/resources/samples`,
   `POST /diagnostics/logs-folder/open` (Settings scope); `POST /background-activity/power-readings`.

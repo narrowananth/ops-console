@@ -9,6 +9,7 @@ import {
   GitAction,
   type GitActionResult,
   gitActionRequestSchema,
+  mergePullRequestSchema,
   moveWorkspaceSchema,
   openFolderSchema,
   openPullRequestSchema,
@@ -292,9 +293,10 @@ export class PullRequestsController {
 
   @Post('repos/:repo/pull-requests/:number/merge')
   @HttpCode(200)
-  async merge(@Param() params: unknown): Promise<{ data: PullRequest }> {
+  async merge(@Param() params: unknown, @Body() body: unknown): Promise<{ data: PullRequest }> {
     const { repo, number } = parseInput(pullParams, params, 'params');
-    return { data: await this.pulls.merge(repo, number) };
+    const { method } = parseInput(mergePullRequestSchema, body ?? {}, 'body');
+    return { data: await this.pulls.merge(repo, number, method) };
   }
 
   /** Keeps the operator's approval of the Repo's `pre-push` hook as its text was when they read it. */

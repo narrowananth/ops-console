@@ -1,4 +1,5 @@
 import {
+  type MergeMethod,
   PrAction,
   PrMergeState,
   PrReviewEvent,
@@ -13,11 +14,13 @@ import { Button, Spinner } from '../components/ui/button';
 import { Empty } from '../components/ui/empty';
 import { item, menu } from '../components/ui/item';
 import { Markdown } from '../components/ui/markdown';
+import { Segmented } from '../components/ui/segmented';
 import { useMergePullRequest, usePullRequest, useReviewPullRequest, useStartPrAction } from '../lib/queries';
 import { useStored } from '../lib/remember';
 import { AddressCommentsDialog } from './address-comments';
 import { AgentReviewDialog } from './agent-review-dialog';
 import { pullRequestRefs, sessionPath } from './links';
+import { MERGE_METHOD_OPTIONS, useStartingMergeMethod } from './merge-methods';
 import { PrActivity } from './pr-activity';
 import { useViewed } from './pr-file';
 import { PrFiles } from './pr-files';
@@ -67,6 +70,9 @@ function Loaded(props: {
     null,
   );
   const [confirmMerge, setConfirmMerge] = useState(false);
+  const defaultMergeMethod = useStartingMergeMethod();
+  const [pickedMergeMethod, setMergeMethod] = useState<MergeMethod | null>(null);
+  const mergeMethod = pickedMergeMethod ?? defaultMergeMethod;
   const [picking, setPicking] = useState(false);
   const [noting, setNoting] = useState(false);
   const [more, setMore] = useState(false);
@@ -339,14 +345,21 @@ function Loaded(props: {
           {actions}
         </div>
         {confirmMerge && (
-          <div className="flex items-center gap-2 self-end rounded-md border border-line bg-card px-3 py-2 text-xs shadow-sm">
+          <div className="flex flex-wrap items-center gap-2 self-end rounded-md border border-line bg-card px-3 py-2 text-xs shadow-sm">
             Merge #{pr.number} on the host?
+            <Segmented
+              label="Merge method"
+              hideLabel
+              value={mergeMethod}
+              onChange={setMergeMethod}
+              options={MERGE_METHOD_OPTIONS}
+            />
             <Button
               variant="primary"
               className="px-2.5 py-1 text-xs"
               disabled={merge.isPending}
               title={`Merge ${pr.branch} into ${pr.base_branch} on the Git host now`}
-              onClick={() => merge.mutate(undefined, { onSettled: () => setConfirmMerge(false) })}
+              onClick={() => merge.mutate(mergeMethod, { onSettled: () => setConfirmMerge(false) })}
             >
               Merge
             </Button>

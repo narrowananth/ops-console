@@ -1,4 +1,5 @@
 import {
+  type MergeMethod,
   ErrorCode,
   GitHost,
   PrChecks,
@@ -74,6 +75,8 @@ export class FakeGitHost implements GitHostAdapter, GitHosts {
   /** Resolving fails while set. */
   failResolve = false;
   rejectMerge = false;
+  /** The method of each merge, in order. */
+  mergeMethods: MergeMethod[] = [];
   /** Runs just before a comment reaches the host. */
   beforePost: (comment: NewHostComment) => void = () => {};
   private nextId = 100;
@@ -226,10 +229,11 @@ export class FakeGitHost implements GitHostAdapter, GitHosts {
     return { number, url };
   }
 
-  async merge(_slug: string, number: number): Promise<void> {
+  async merge(_slug: string, number: number, method: MergeMethod): Promise<void> {
     this.check();
     if (this.rejectMerge) throw new ApiError(502, ErrorCode.UpstreamFailed, 'merge refused');
     this.pr(number).state = PrState.Merged;
     this.merged.push(number);
+    this.mergeMethods.push(method);
   }
 }

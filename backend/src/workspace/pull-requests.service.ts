@@ -9,6 +9,10 @@ import {
   FindingSeverity,
   GitHost,
   HealthStatus,
+  MERGE_METHOD_DEFAULT,
+  MERGE_METHOD_SETTING,
+  type MergeMethod,
+  mergeMethodSettingSchema,
   PR_HOSTS,
   type PrAction,
   type PrActionSession,
@@ -36,6 +40,8 @@ import { agentComments, connectors, prAgentReviews, repos, sessionPullRequests, 
 import { STORE, type Store } from '../db/store';
 import { GIT, Git } from '../repos/git';
 import type { OpenPrBranches } from '../repos/open-pr-branches';
+import { SettingsRegistry } from '../settings/settings.registry';
+import { SettingsService } from '../settings/settings.service';
 import {
   GIT_HOSTS,
   type GitHostAdapter,
@@ -233,7 +239,11 @@ export class PullRequestsService implements OpenPrBranches {
     @Inject(ConnectorsService) private readonly connectors: ConnectorsService,
     @Inject(ActionLogService) private readonly actionLog: ActionLogService,
     @Inject(GIT) private readonly git: Git,
-  ) {}
+    @Inject(SettingsService) private readonly settings: SettingsService,
+    @Inject(SettingsRegistry) registry: SettingsRegistry,
+  ) {
+    registry.register({ key: MERGE_METHOD_SETTING, schema: mergeMethodSettingSchema, default: MERGE_METHOD_DEFAULT });
+  }
 
   async list(query: {
     repo_id?: string;
@@ -609,7 +619,8 @@ export class PullRequestsService implements OpenPrBranches {
   }
 
   /** The operator's merge: the host's review state must read `approved`. The agent has no such path (ADR 0002). */
-  async merge(repoId: string, number: number): Promise<PullRequestDetail> {
+  async merge(repoId: string, number: number, method?: MergeMethod): Promise<PullRequestDetail> {
+    const how = method ?? this.settings.get(MERGE_METHOD_SETTING, mergeMethodSettingSchema);
     const repo = this.hosted(repoId);
     const adapter = this.adapter(repo);
     const slug = repo.remoteSlug as string;
@@ -621,11 +632,11 @@ export class PullRequestsService implements OpenPrBranches {
       sessionId: null,
       kind: ActionKind.Pr,
       target: `${slug}#${number}`,
-      command: `merge ${slug}#${number}`,
+      command: `merge ${slug}#${number} (${how})`,
       actor: ActionActor.Operator,
     });
     try {
-      await adapter.merge(slug, number);
+      await adapter.merge(slug, number, how);
     } catch (error) {
       this.actionLog.finish(row, ActionOutcome.Failed, error instanceof Error ? error.message : 'merge failed');
       throw error instanceof ApiError && error.code === ErrorCode.RateLimited

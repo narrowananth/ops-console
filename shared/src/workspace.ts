@@ -523,6 +523,21 @@ export const reviewPullRequestSchema = z.object({
   body: z.string().trim().optional(),
 });
 
+/** How a pull request merges on its host: GitHub's three, and Bitbucket's nearest strategy for each. */
+export enum MergeMethod {
+  Merge = 'merge',
+  Squash = 'squash',
+  Rebase = 'rebase',
+}
+
+/** Settings › Diffs & pull requests › Default merge method: the method Merge starts with. */
+export const MERGE_METHOD_SETTING = 'merge_method';
+export const mergeMethodSettingSchema = z.enum(MergeMethod);
+export const MERGE_METHOD_DEFAULT = MergeMethod.Merge;
+
+/** `POST /repos/:repo/pull-requests/:number/merge`; no method takes the default. */
+export const mergePullRequestSchema = z.object({ method: z.enum(MergeMethod).optional() });
+
 export const prRefreshStatus = z.enum(['ok', 'rate_limited', 'failed']);
 
 /** Hosts that serve pull requests; `local` has none. */

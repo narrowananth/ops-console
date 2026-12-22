@@ -1,5 +1,6 @@
 import {
   ErrorCode,
+  MergeMethod,
   PrChecks,
   type PrCommit,
   type PrFile,
@@ -22,6 +23,13 @@ import type {
 import { encodePath } from './github-host';
 
 const run = execProgram;
+
+/** Bitbucket's merge strategy nearest each method. */
+const MERGE_STRATEGIES: Record<MergeMethod, string> = {
+  [MergeMethod.Merge]: 'merge_commit',
+  [MergeMethod.Squash]: 'squash',
+  [MergeMethod.Rebase]: 'rebase_fast_forward',
+};
 
 const STATES: Record<PrState, string> = {
   [PrState.Open]: 'OPEN',
@@ -422,8 +430,10 @@ export class BitbucketHost implements GitHostAdapter {
     if (body.trim() !== '') await this.postComment(slug, number, { body, head_sha: '' });
   }
 
-  async merge(slug: string, number: number): Promise<void> {
-    await this.json(`/repositories/${slug}/pullrequests/${number}/merge`, {}, 'POST', {});
+  async merge(slug: string, number: number, method: MergeMethod): Promise<void> {
+    await this.json(`/repositories/${slug}/pullrequests/${number}/merge`, {}, 'POST', {
+      merge_strategy: MERGE_STRATEGIES[method],
+    });
   }
 
   async open(slug: string, pull: NewPullRequest): Promise<{ number: number; url: string }> {

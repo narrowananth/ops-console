@@ -1,5 +1,6 @@
 import {
   ErrorCode,
+  type MergeMethod,
   PrChecks,
   type PrCommit,
   type PrFile,
@@ -377,8 +378,8 @@ export class GithubHost implements GitHostAdapter {
     await this.rest(`repos/${slug}/pulls/${number}/reviews`, 'POST', { event: EVENTS[event], body });
   }
 
-  async merge(slug: string, number: number): Promise<void> {
-    await this.rest(`repos/${slug}/pulls/${number}/merge`, 'PUT', {});
+  async merge(slug: string, number: number, method: MergeMethod): Promise<void> {
+    await this.rest(`repos/${slug}/pulls/${number}/merge`, 'PUT', { merge_method: method });
   }
 
   async open(slug: string, pull: NewPullRequest): Promise<{ number: number; url: string }> {
