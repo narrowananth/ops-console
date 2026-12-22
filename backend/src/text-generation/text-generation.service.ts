@@ -39,6 +39,8 @@ import {
   commitMessagePrompt,
   commitSubject,
   extractJsonObject,
+  promptSuggestionPrompt,
+  promptSuggestionText,
   pullRequestPrompt,
   pullRequestTitle,
   REPO_CONVENTIONS,
@@ -91,6 +93,7 @@ const commitReply = z.object({ subject: z.string(), body: z.string().default('')
 const commitWithBranchReply = commitReply.extend({ branch: z.string() });
 const branchReply = z.object({ branch: z.string() });
 const pullRequestReply = z.object({ title: z.string(), body: z.string().default('') });
+const suggestionReply = z.object({ suggestion: z.string() });
 
 /**
  * Text generators: model APIs the daemon calls to write Session titles, branch names, commit messages and pull request
@@ -356,6 +359,22 @@ export class TextGenerationService {
       throw new ApiError(502, ErrorCode.UpstreamFailed, cutFailure(outcome.why));
     }
     return sessionTitleText(maskSecrets(outcome.value.title));
+  }
+
+  /**
+   * Prompt suggestions: the next message the operator is likely to send after a turn, from the conversation, written by
+   * the generator that writes the Repo's Session titles. Null with Default chosen, when it fails, or when it sees none.
+   */
+  async promptSuggestion(messages: readonly TitleMessage[], repoId: string | null): Promise<string | null> {
+    const chosen = this.chosen(repoId, 'title');
+    if (chosen === null) return null;
+    const outcome = await this.attempt(chosen, promptSuggestionPrompt(messages), suggestionReply);
+    // A missed suggestion is only logged: the generator's row in Settings keeps the failures of what it writes.
+    if (!outcome.ok) {
+      this.logger.warn(`prompt suggestion skipped: ${outcome.why}`);
+      return null;
+    }
+    return promptSuggestionText(maskSecrets(outcome.value.suggestion));
   }
 
   /** A commit message for the staged changes, and with `includeBranch` a branch fragment for them. */

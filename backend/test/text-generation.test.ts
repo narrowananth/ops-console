@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
-import { ConnectorId, HealthStatus, PrState } from '@ops-console/shared';
+import { AGENT_RUNTIME_DEFAULTS, ConnectorId, HealthStatus, PrState } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ConnectorsModule } from '../src/connectors/connectors.module';
@@ -113,11 +113,17 @@ function fastRetries(daemon: AgentDaemon): void {
   daemon.app.get(TextGenerationService).titleRetryWaitsMs = [10, 10];
 }
 
-async function start(modules: Parameters<typeof startAgentDaemon>[0] = {}) {
+/** A daemon whose generators write only what a test asks for: Prompt suggestions start off unless `suggestions`. */
+async function start(modules: Parameters<typeof startAgentDaemon>[0] = {}, suggestions = false) {
   const keychain = new FakeKeychain();
   const daemon = await startAgentDaemon({ keychain, ...modules });
   running.push(daemon);
-  return { daemon, http: api(daemon), keychain };
+  const http = api(daemon);
+  const runtime = await http.patch('/settings', {
+    agent_runtime: { ...AGENT_RUNTIME_DEFAULTS, prompt_suggestions: suggestions },
+  });
+  expect(runtime.status).toBe(200);
+  return { daemon, http, keychain };
 }
 
 /** Adds an OpenAI-compatible generator on the stand-in, with `KEY`, and chooses it. */
@@ -297,6 +303,62 @@ describe('Text generators', () => {
       ],
       tested_model: 'claude-haiku-5',
     });
+  });
+});
+
+describe('Prompt suggestions', () => {
+  it('predict the next message after a turn with the title generator, masked, until the setting is off', async () => {
+    const { daemon, http } = await start({}, true);
+    const api0 = await standIn();
+    await chooseGenerator(http, api0);
+    rememberSecret('hunter2-password');
+    api0.fallback = { text: '{"suggestion":"Now apply the fix to hunter2-password and open a pull request"}' };
+    daemon.sdk.script({ text: 'The coupon rounds down. Shall I fix it?' });
+    const id = daemon.createSession();
+    expect((await http.get(`/sessions/${id}/prompt-suggestion`)).body.data).toBeNull();
+    await converse(daemon, id, 'Why is the checkout total wrong after a coupon?');
+    const suggestion = await until(
+      async () => (await http.get(`/sessions/${id}/prompt-suggestion`)).body.data,
+      (one) => one !== null,
+      'the suggestion',
+    );
+    expect(suggestion).toEqual({
+      at: expect.any(String),
+      text: 'Now apply the fix to [redacted] and open a pull request',
+    });
+    const prompt = api0.prompts.find((one) => one.includes('Predict the next message')) ?? '';
+    expect(prompt).toContain('ASSISTANT:\nThe coupon rounds down. Shall I fix it?');
+
+    await http.patch('/settings', { agent_runtime: { ...AGENT_RUNTIME_DEFAULTS, prompt_suggestions: false } });
+    daemon.sdk.script({ text: 'Fixed.' });
+    await converse(daemon, id, 'Yes, fix it');
+    expect((await http.get(`/sessions/${id}/prompt-suggestion`)).body.data).toBeNull();
+    expect((await http.get('/sessions/nope/prompt-suggestion')).status).toBe(404);
+  });
+
+  it('need a text generator, and a failed one leaves its row in Settings clean', async () => {
+    const { daemon, http } = await start({}, true);
+    daemon.sdk.script({ text: 'Done.' });
+    const id = daemon.createSession();
+    await converse(daemon, id, 'Fix the coupon total');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect((await http.get(`/sessions/${id}/prompt-suggestion`)).body.data).toBeNull();
+
+    const api0 = await standIn();
+    const generator = await chooseGenerator(http, api0);
+    api0.fallback = { status: 500, message: 'down' };
+    daemon.sdk.script({ text: 'Done again.' });
+    await converse(daemon, id, 'Round the tax');
+    await until(
+      async () => api0.prompts.filter((one) => one.includes('Predict the next message')).length,
+      (count) => count > 0,
+      'the suggestion prompt',
+    );
+    expect((await http.get(`/sessions/${id}/prompt-suggestion`)).body.data).toBeNull();
+    const row = (await http.get('/text-generation')).body.data.generators.find(
+      (one: { id: string }) => one.id === generator,
+    );
+    expect(row.last_error).toBeNull();
   });
 });
 

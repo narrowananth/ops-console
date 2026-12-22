@@ -49,3 +49,10 @@ export const AGENT_RUNTIME_DEFAULTS: AgentRuntimeSetting = {
   auto_compact_window: null,
   prompt_suggestions: true,
 };
+
+/**
+ * `GET /sessions/:id/prompt-suggestion`: the next message predicted after the Session's last turn, written `at`. The
+ * composer offers it while the box is empty and no message of the operator's is newer.
+ */
+export const promptSuggestionSchema = z.object({ at: z.string(), text: z.string() });
+export type PromptSuggestion = z.infer<typeof promptSuggestionSchema>;

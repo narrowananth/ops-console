@@ -22,6 +22,7 @@ import {
   orderBodySchema,
   type Page,
   PLAN_IMPLEMENTATION_PROMPT_PREFIX,
+  type PromptSuggestion,
   pinBodySchema,
   planBodySchema,
   type QuestionRequest,
@@ -52,6 +53,7 @@ import { AccountUsage } from './account-usage';
 import { Attachments } from './attachments';
 import { CommandReceipts } from './command-receipts';
 import { OutputFiles } from './output-files';
+import { PromptSuggestions } from './prompt-suggestions';
 import { ResumeAtReset } from './resume-at-reset';
 import { RunAnalytics } from './run-analytics';
 import { RunFailures } from './run-failures';
@@ -179,6 +181,7 @@ export class SessionsController {
     @Inject(OutputFiles) private readonly outputs: OutputFiles,
     @Inject(SessionForks) private readonly forks: SessionForks,
     @Inject(SessionLifecycle) private readonly lifecycle: SessionLifecycle,
+    @Inject(PromptSuggestions) private readonly suggestions: PromptSuggestions,
     @Inject(TurnCheckpoints) private readonly checkpoints: TurnCheckpoints,
     @Inject(SessionGroups) private readonly groups: SessionGroups,
     @Inject(SideChats) private readonly sideChats: SideChats,
@@ -538,6 +541,14 @@ export class SessionsController {
   @HttpCode(200)
   async regenerateTitle(@Param() params: unknown): Promise<{ data: RegeneratedTitle }> {
     return { data: await this.runtime.regenerateTitle(parseInput(idParams, params, 'params').id) };
+  }
+
+  /** Prompt suggestions: the next message predicted after the Session's last turn, or null. */
+  @Get(':id/prompt-suggestion')
+  promptSuggestion(@Param() params: unknown): { data: PromptSuggestion | null } {
+    const { id } = parseInput(idParams, params, 'params');
+    this.sessions.get(id);
+    return { data: this.suggestions.get(id) };
   }
 
   private lifecycleView(row: Parameters<SessionsService['view']>[0]): { data: Session } {

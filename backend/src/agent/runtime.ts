@@ -52,11 +52,11 @@ import { STORE, type Store } from '../db/store';
 import { KeychainTimeout } from '../keychain/keychain';
 import { maskSecrets } from '../secrets/secret-values';
 import { RestartContinuation } from '../settings/restart-continuation';
-import type { TitleMessage } from '../text-generation/prompts';
 import { TextGenerationService, type TitleRepo } from '../text-generation/text-generation.service';
 import { TriggersService } from '../triggers/triggers.service';
 import { refuseAboveCeiling } from './access-ceiling';
 import { AGENT_CONFIG, type AgentConfig } from './agent-config';
+import { conversationText } from './conversation-text';
 import {
   AGENT_EFFORTS,
   type AgentDriver,
@@ -2024,14 +2024,7 @@ export class AgentRuntime implements OnModuleDestroy {
     if (session.archivedAt !== null) {
       throw new ApiError(409, ErrorCode.InvalidState, 'This Session is archived. Unarchive it first.');
     }
-    const messages = (await this.messages(sessionId)).flatMap((message): TitleMessage[] => {
-      if (message.status === 'streaming') return [];
-      const text = message.parts.flatMap((part) => (part.kind === 'text' ? [part.text] : [])).join('\n');
-      if (message.role !== 'user') return [{ role: 'assistant', text }];
-      const { text: typed, attachments } = splitAttachments(text);
-      const names = attachments.map((file) => file.name).join(', ');
-      return [{ role: 'user', text: [typed, ...(names ? [`[Attachments: ${names}]`] : [])].join('\n') }];
-    });
+    const messages = conversationText(await this.messages(sessionId));
     const written = await this.textGeneration.regenerateTitle({
       messages,
       previousTitle: session.title,

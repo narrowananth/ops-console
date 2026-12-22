@@ -45,6 +45,7 @@ import { McpApps } from './mcp-apps';
 import { MessageInterceptors } from './message-interceptors';
 import { MessageSearchController, MessageSearchService } from './message-search';
 import { OutputFiles } from './output-files';
+import { PromptSuggestions } from './prompt-suggestions';
 import { ReachableConnections } from './reachable-connections';
 import { RepoSessionDefaultsController } from './repo-session-defaults.controller';
 import { ResumeAtReset } from './resume-at-reset';
@@ -114,6 +115,7 @@ export class AgentModule {
         AgentRuntimeSettings,
         CompactedCopies,
         Compaction,
+        PromptSuggestions,
         ClaudeModels,
         SessionKinds,
         MessageInterceptors,

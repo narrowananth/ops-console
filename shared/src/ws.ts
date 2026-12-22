@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { promptSuggestionSchema } from './agent-runtime';
 import {
   ActionKind,
   ActionOutcome,
@@ -88,6 +89,8 @@ export const wsEventSchema = z.discriminatedUnion('event', [
       outcome: z.enum(RunOutcome).nullable().default(null),
     }),
   ),
+  /** Prompt suggestions: the next message predicted after the Session's last turn. */
+  event('session.prompt_suggested', z.object({ session_id: z.string() }).extend(promptSuggestionSchema.shape)),
   /** A Git action's step, hook or install line, end or failure (docs/specs/git-actions.md). */
   event('git_action.progressed', gitActionProgressSchema),
   /** A Session's checkout may have new commits, a new branch or new counts against origin: read its status again. */
