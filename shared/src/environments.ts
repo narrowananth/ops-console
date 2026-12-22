@@ -290,6 +290,26 @@ export const environmentToolCallSchema = z.object({
 });
 export type EnvironmentToolCall = z.infer<typeof environmentToolCallSchema>;
 
+/** A Session as the Environment tools show it to another console's agent. */
+export const environmentSessionSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  /** `working`, `waiting_input`, `waiting_approval`, `idle` or `failed`, as the Session's own state. */
+  state: z.string(),
+  repo: z.string().nullable(),
+  access_mode: z.enum(AccessMode),
+  /** Set when the Session's run ended done at least once since the call that started it. */
+  replied: z.boolean(),
+  /** Its newest agent replies, oldest first, cut to 4,000 characters each. */
+  replies: z.array(z.string()),
+  /** What it asks while it waits on the operator; null otherwise. */
+  question: z.string().nullable(),
+  last_active_at: z.string(),
+});
+export type EnvironmentSession = z.infer<typeof environmentSessionSchema>;
+
+export const environmentRepoSchema = z.object({ name: z.string(), path: z.string(), remote: z.string().nullable() });
+
 /** A Linked environment's forwarded calls running at once, per Link: the rest wait for a `rate_limited` retry. */
 export const ENVIRONMENT_TOOL_CONCURRENCY = 4;
 
