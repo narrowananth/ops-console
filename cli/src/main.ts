@@ -27,6 +27,7 @@ import { z } from 'zod';
 import { adminCall, hasTerminal, mechanismName, readPassword, readStdin, STATE_LINES, stateOf } from './admin';
 import { installedDesktop, openTarget, rememberBrowser, rememberedBrowser } from './browser';
 import { runningDaemon } from './daemon';
+import { daemonSpec } from './daemon-spec';
 import { runDoctor } from './doctor';
 import { followLog } from './follow-log';
 import { launchd } from './launchd';
@@ -45,6 +46,7 @@ import { powershellEnv } from './powershell';
 import { machineProtectHost, protect, protectedService, unprotect } from './protect';
 import { newestVersion, readUpdatePolicy } from './releases';
 import { call, devices, pair, printRemote, remote } from './remote';
+import { serve } from './serve';
 import type { ServiceManager } from './service';
 import { readServiceEnv, restoreServiceEnv, serviceEnvFile, setServiceEnv } from './service-env';
 import { serviceStatusLines } from './service-status';
@@ -82,6 +84,9 @@ const USAGE = `Usage: ops-console <command>
 
   start       Start the daemon and keep it running
   stop        Stop the daemon until the next start
+  serve [--port <n>]
+              Run the daemon in this terminal instead of as a service, for containers, CI or hosts with
+              no service manager. Its log goes to the terminal; Ctrl-C stops it
   status [--json]
               Show whether the daemon runs; --json prints it as one JSON object for scripts
   doctor [--dry-run] [--fix]
@@ -959,6 +964,13 @@ function version(): number {
 const commands: Record<string, () => Promise<number> | number> = {
   start,
   stop,
+  serve: () =>
+    serve(process.argv.slice(3), {
+      spec: daemonSpec(),
+      running: () => runningDaemon(),
+      out: (text) => console.log(text),
+      err: (text) => console.error(text),
+    }),
   status,
   doctor,
   open,
