@@ -87,6 +87,7 @@ import {
   localServersSchema,
   localToolListSchema,
   logGroupListSchema,
+  type MergePullRequest,
   type Message,
   type ModelPreferences,
   mcpServerListSchema,
@@ -99,6 +100,7 @@ import {
   PAGE_LIMIT_MAX,
   type Part,
   type PatchTabBody,
+  type PendingComment,
   type PrivacySetting,
   ProcessState,
   type PrReviewEvent,
@@ -1584,7 +1586,7 @@ export function useRunControls(sessionId: string) {
 }
 
 /** A Session the operator just made shows in the list at once; the read behind it confirms it. */
-function addSession(client: ReturnType<typeof useQueryClient>, session: Session): void {
+export function addSession(client: ReturnType<typeof useQueryClient>, session: Session): void {
   client.setQueryData<Session[]>(queryKeys.sessions, (list) =>
     list === undefined || list.some((kept) => kept.id === session.id) ? list : [session, ...list],
   );
@@ -2299,8 +2301,12 @@ export function useDeleteComment(repoId: string, number: number) {
 export function useReviewPullRequest(repoId: string, number: number) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (input: { event: PrReviewEvent; body?: string }) =>
-      apiSend('POST', `/repos/${repoId}/pull-requests/${number}/reviews`, input, z.unknown()),
+    mutationFn: (input: {
+      event: PrReviewEvent;
+      body?: string;
+      expected_head_sha?: string;
+      comments?: PendingComment[];
+    }) => apiSend('POST', `/repos/${repoId}/pull-requests/${number}/reviews`, input, z.unknown()),
     onSuccess: () => void client.invalidateQueries({ queryKey: queryKeys.pulls }),
   });
 }
@@ -2308,7 +2314,8 @@ export function useReviewPullRequest(repoId: string, number: number) {
 export function useMergePullRequest(repoId: string, number: number) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: () => apiSend('POST', `/repos/${repoId}/pull-requests/${number}/merge`, undefined, z.unknown()),
+    mutationFn: (input: MergePullRequest) =>
+      apiSend('POST', `/repos/${repoId}/pull-requests/${number}/merge`, input, z.unknown()),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: queryKeys.pulls });
       void client.invalidateQueries({ queryKey: ['branches'] });

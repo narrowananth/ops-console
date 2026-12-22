@@ -401,7 +401,7 @@ test('Request changes sits under More actions; Merge waits for an approval and a
   await expect(page.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('button', { name: 'Merge', exact: true })).toBeDisabled();
   await page.getByRole('button', { name: 'More actions' }).click();
-  await page.getByRole('button', { name: 'Request changes' }).click();
+  await page.getByRole('menuitem', { name: 'Request changes' }).click();
   await page.getByRole('textbox', { name: 'What needs to change' }).fill('Guard the null cart too');
   await page.getByRole('button', { name: 'Send' }).click();
   await expect
@@ -409,7 +409,11 @@ test('Request changes sits under More actions; Merge waits for an approval and a
     .toEqual([
       {
         path: '/api/repos/r1/pull-requests/7/reviews',
-        body: { event: 'request_changes', body: 'Guard the null cart too' },
+        body: {
+          event: 'request_changes',
+          body: 'Guard the null cart too',
+          expected_head_sha: '9c1e4b7d00000000000000000000000000000000',
+        },
       },
     ]);
 
@@ -417,9 +421,10 @@ test('Request changes sits under More actions; Merge waits for an approval and a
   await page.reload();
   await expect(page.getByRole('region', { name: 'People' })).toContainText('lead');
   await page.getByRole('button', { name: 'Merge', exact: true }).click();
-  await expect(page.getByText('Merge #7 on the host?')).toBeVisible();
-  await page.getByRole('button', { name: 'Keep open' }).click();
-  await expect(page.getByText('Merge #7 on the host?')).toHaveCount(0);
+  const dialog = page.getByRole('alertdialog', { name: 'Merge #7?' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
   expect(sent).toHaveLength(1);
 });
 

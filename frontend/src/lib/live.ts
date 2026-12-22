@@ -94,6 +94,10 @@ export function useLiveEvents(): void {
       }
       if (event.event === 'storage_cleanup.finished') refetch(queryKeys.storageCleanup);
       if (event.event === 'remote_access.changed') refetch(queryKeys.remoteAccess);
+      if (event.event === 'git_host_account.changed') {
+        refetch(['git-host-accounts']);
+        refetch(queryKeys.repos);
+      }
       if (event.event === 'paired_device.changed') {
         refetch(queryKeys.remoteAccess);
         refetch(queryKeys.pairedDevices);
