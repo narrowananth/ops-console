@@ -1,6 +1,6 @@
 # CLI commands, Session list actions and the keys with no command
 
-**Status:** draft
+**Status:** shipped
 **Design:** the Sessions list of `design/ops-console-sidebar.html` (rows, menus); Settings › Notifications; the Usage
 page. The CLI has no screen.
 
