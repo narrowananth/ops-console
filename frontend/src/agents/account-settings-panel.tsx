@@ -20,8 +20,9 @@ import { AgentBadge } from '../components/ui/agent-badge';
 import { Button, Spinner } from '../components/ui/button';
 import { Dropdown } from '../components/ui/dropdown';
 import { CloseIcon } from '../components/ui/icons';
+import { ManagedNote } from '../components/ui/managed-note';
 import { Toggle } from '../components/ui/toggle';
-import { useAccountSettings } from '../lib/queries';
+import { useAccountSettings, usePolicy } from '../lib/queries';
 import { EFFORTS, FALLBACK_EFFORTS } from './options';
 
 const SMALL = 'px-3 py-1.25 text-xs';
@@ -33,21 +34,37 @@ const MASKED = '••••••';
 
 type Settings = ReturnType<typeof useAccountSettings>;
 
+/**
+ * The organization whose Managed policy locks `field` (`program`, `launch_args`, `variables.<NAME>`) on the account's
+ * agent; null when the operator sets it.
+ */
+function useLockedBy(account: ClaudeAccount, field: string): string | null {
+  const policy = usePolicy().data;
+  const locked = policy?.limits.locked_account_fields[account.agent] ?? [];
+  return policy?.organization && locked.includes(field) ? policy.organization : null;
+}
+
 /** A section of the panel: its title, what it does, its body, and its own save error beside it. */
 function Part({
   title,
   sub,
   error,
+  managedBy = null,
   children,
 }: {
   title: string;
   sub: string;
   error: Error | null;
+  /** The organization whose Managed policy locks the section. */
+  managedBy?: string | null;
   children: ReactNode;
 }) {
   return (
     <section aria-label={title} className="flex flex-col gap-2 border-b border-line px-5 py-4">
-      <h3 className="m-0 text-[13px] font-semibold">{title}</h3>
+      <div className="flex items-center gap-2">
+        <h3 className="m-0 flex-1 text-[13px] font-semibold">{title}</h3>
+        {managedBy !== null && <ManagedNote organization={managedBy} />}
+      </div>
       <p className="m-0 text-xs text-neutral-700">{sub}</p>
       {children}
       {error && (
@@ -65,16 +82,19 @@ function ProgramPart({ account, settings }: { account: ClaudeAccount; settings: 
   const [program, setProgram] = useState(saved ?? '');
   const save = settings.program;
   const typed = program.trim();
+  const lockedBy = useLockedBy(account, 'program');
   return (
     <Part
       title="Program"
       sub={`The ${AGENT_NAME[account.agent]} CLI this account runs, by its absolute path. Empty runs ${PROGRAM_REPLACES[account.agent] ?? 'the Claude Code the console ships, which harness agents run on'}.`}
       error={save.error}
+      managedBy={lockedBy}
     >
       <div className="flex gap-2">
         <input
           aria-label="Program"
-          className={`${FIELD} flex-1 font-mono`}
+          disabled={lockedBy !== null}
+          className={`${FIELD} flex-1 font-mono disabled:opacity-60`}
           spellCheck={false}
           placeholder={`/usr/local/bin/${account.agent === Agent.Cursor ? 'cursor-agent' : account.agent === Agent.Codex ? 'codex' : 'claude'}`}
           value={program}
@@ -83,13 +103,13 @@ function ProgramPart({ account, settings }: { account: ClaudeAccount; settings: 
         <Button
           variant="primary"
           className={SMALL}
-          disabled={save.isPending || typed === (saved ?? '')}
+          disabled={lockedBy !== null || save.isPending || typed === (saved ?? '')}
           onClick={() => save.mutate(typed === '' ? null : typed)}
         >
           {save.isPending && <Spinner />}
           Save
         </Button>
-        {saved !== null && (
+        {saved !== null && lockedBy === null && (
           <Button
             className={SMALL}
             disabled={save.isPending}
@@ -207,16 +227,19 @@ function LaunchArgsPart({ account, settings }: { account: ClaudeAccount; setting
   const [args, setArgs] = useState(saved ?? '');
   const save = settings.identity;
   const typed = args.trim();
+  const lockedBy = useLockedBy(account, 'launch_args');
   return (
     <Part
       title="Launch arguments"
       sub={`Added to ${AGENT_NAME[account.agent]}'s CLI at every run, split as a shell splits them. Flags the console sets itself are refused.`}
       error={save.error}
+      managedBy={lockedBy}
     >
       <div className="flex gap-2">
         <input
           aria-label="Launch arguments"
-          className={`${FIELD} flex-1 font-mono`}
+          disabled={lockedBy !== null}
+          className={`${FIELD} flex-1 font-mono disabled:opacity-60`}
           spellCheck={false}
           placeholder={LAUNCH_ARGS_HINT[account.agent] ?? '--flag value'}
           value={args}
@@ -225,13 +248,13 @@ function LaunchArgsPart({ account, settings }: { account: ClaudeAccount; setting
         <Button
           variant="primary"
           className={SMALL}
-          disabled={save.isPending || typed === (saved ?? '')}
+          disabled={lockedBy !== null || save.isPending || typed === (saved ?? '')}
           onClick={() => save.mutate({ launch_args: typed === '' ? null : typed })}
         >
           {save.isPending && <Spinner />}
           Save
         </Button>
-        {saved !== null && (
+        {saved !== null && lockedBy === null && (
           <Button
             className={SMALL}
             disabled={save.isPending}
@@ -518,13 +541,22 @@ type Variable = ClaudeAccount['settings']['variables'][number];
  * One Environment variable. A plain value shows as typed and saves in place. A secret's never comes back: it shows
  * masked, with Replace. Turning a secret plain asks for a new value, since the old one stays in the Keychain.
  */
-function VariableRow({ variable, settings }: { variable: Variable; settings: Settings }) {
+function VariableRow({
+  account,
+  variable,
+  settings,
+}: {
+  account: ClaudeAccount;
+  variable: Variable;
+  settings: Settings;
+}) {
+  const lockedBy = useLockedBy(account, `variables.${variable.name}`);
   const [value, setValue] = useState(variable.value ?? '');
   // Replacing: the value is typed again, to keep secret (`true`) or to make plain (`false`).
   const [replacing, setReplacing] = useState<boolean | null>(null);
   const put = settings.variable;
   const remove = settings.deleteVariable;
-  const busy = put.isPending || remove.isPending;
+  const busy = lockedBy !== null || put.isPending || remove.isPending;
   const send = (secret: boolean) =>
     put.mutate({ name: variable.name, value, secret }, { onSuccess: () => setReplacing(null) });
   useEffect(() => {
@@ -586,9 +618,13 @@ function VariableRow({ variable, settings }: { variable: Variable; settings: Set
             Save
           </Button>
         )}
-        <Button className={SMALL} disabled={busy} onClick={() => remove.mutate(variable.name)}>
-          Delete
-        </Button>
+        {lockedBy === null ? (
+          <Button className={SMALL} disabled={busy} onClick={() => remove.mutate(variable.name)}>
+            Delete
+          </Button>
+        ) : (
+          <ManagedNote organization={lockedBy} />
+        )}
       </div>
     </li>
   );
@@ -615,7 +651,7 @@ function EnvironmentPart({ account, settings }: { account: ClaudeAccount; settin
       ) : (
         <ul className="m-0 flex list-none flex-col gap-2 p-0">
           {variables.map((variable) => (
-            <VariableRow key={variable.name} variable={variable} settings={settings} />
+            <VariableRow key={variable.name} account={account} variable={variable} settings={settings} />
           ))}
         </ul>
       )}

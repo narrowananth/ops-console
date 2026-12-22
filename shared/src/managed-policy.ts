@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AccessMode, Agent } from './agents';
+import { AccessMode, AGENT_NAME, Agent } from './agents';
 import type { ConsolePlatform } from './platform-paths';
 import { RemoteAccessMode, Scope } from './remote-access';
 
@@ -607,4 +607,11 @@ export function policySummaryOf(policy: LoadedPolicy | null, fingerprint: string
           : { mode: limits.updates.mode, allow_nightly: limits.updates.allowNightly ?? true },
     },
   };
+}
+
+/** Why the policy keeps `agent` from running, as a picker greys it out; null when it may run. */
+export function agentDeniedBy(summary: PolicySummary | undefined, agent: Agent): string | null {
+  const allowed = summary?.limits.allowed_agents;
+  if (!summary?.organization || allowed == null || allowed.includes(agent)) return null;
+  return policyDeniedMessage(summary.organization, AGENT_NAME[agent]);
 }

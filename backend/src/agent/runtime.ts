@@ -859,8 +859,7 @@ export class AgentRuntime implements OnModuleDestroy {
     if (this.runs.get(sessionId)) throw new ApiError(409, ErrorCode.SessionBusy, "the session's run is still going");
     if (this.held !== null) throw new ApiError(409, ErrorCode.InvalidState, this.held);
     refuseAboveCeiling(this.policy, session.accessMode, true);
-    const agentDenied = this.policy.agentDenial(this.agentOfSession(session));
-    if (agentDenied !== null) throw new ApiError(403, ErrorCode.PolicyDenied, agentDenied);
+    this.policy.refuseAgent(this.agentOfSession(session));
     // The Session's agent has no account that can take the run: it moves to the agent the switching rules hold first.
     const carrier = this.accounts.carrierFor(this.agentOfSession(session), this.relay.refusedNow(), session.model);
     if (carrier !== null) {

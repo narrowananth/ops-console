@@ -271,6 +271,7 @@ export class SessionsService {
   create(input: NewSession): SessionRow {
     checkKindFields(input);
     if (input.access_mode !== undefined) refuseAboveCeiling(this.policy, input.access_mode);
+    if (input.model !== undefined) this.policy.refuseAgent(agentOf(input.model));
     const repoId = input.repoId ?? null;
     const defaults = this.defaultsFor(repoId);
     // A Repo's own default model and effort come before the console's (t3code's project default model).
@@ -653,6 +654,8 @@ export class SessionsService {
     const row = this.get(id);
     // Every field is checked before any is written.
     if (patch.access_mode !== undefined) refuseAboveCeiling(this.policy, patch.access_mode);
+    // A move to an agent the Managed policy leaves out is refused; moving away from one is how a Session carries on.
+    if (patch.model !== undefined) this.policy.refuseAgent(agentOf(patch.model));
     const extraRepos =
       patch.extra_repo_ids === undefined ? {} : { extraRepoIds: this.checkedExtraRepos(row, patch.extra_repo_ids) };
     // A run keeps its agent to its end: another agent's model waits for the run to end.

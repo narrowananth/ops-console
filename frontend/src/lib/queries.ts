@@ -106,6 +106,7 @@ import {
   parseGoalCommand,
   pickableListSchema,
   pickFolderSchema,
+  policySummarySchema,
   prCommentSchema,
   prFileContentSchema,
   pullRequestDetailSchema,
@@ -193,6 +194,7 @@ export const queryKeys = {
   approvals: ['approvals'] as const,
   approvalGrants: ['approvals', 'grants'] as const,
   accessCeiling: ['access-ceiling'] as const,
+  policy: ['policy'] as const,
   repoSessionDefaults: (repoId: string) => ['repos', repoId, 'session-defaults'] as const,
   mcpServers: ['mcp-servers'] as const,
   connectors: ['connectors'] as const,
@@ -849,6 +851,18 @@ export function useAccessCeiling() {
     queryKey: queryKeys.accessCeiling,
     queryFn: () => apiGet('/access-ceiling', z.object({ data: accessCeilingViewSchema })).then((body) => body.data),
     staleTime: 60_000,
+  });
+}
+
+/**
+ * The Managed policy the daemon started with: what it locks and limits. It changes only with a restart, so it is read
+ * once per page load.
+ */
+export function usePolicy() {
+  return useQuery({
+    queryKey: queryKeys.policy,
+    queryFn: () => apiGet('/policy', z.object({ data: policySummarySchema })).then((body) => body.data),
+    staleTime: Number.POSITIVE_INFINITY,
   });
 }
 

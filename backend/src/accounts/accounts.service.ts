@@ -40,6 +40,7 @@ import { ApiError } from '../common/errors';
 import { StartupQueue } from '../common/startup-queue';
 import { claudeAccounts, nowIso, removedClaudeAccounts, sessions } from '../db/schema';
 import { type Emit, STORE, type Store, type Tx } from '../db/store';
+import { ManagedPolicy } from '../policy/managed-policy';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 import { AccountSettingsStore } from './account-settings';
@@ -210,6 +211,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     @Inject(AgentSignIns) private readonly signIns: AgentSignIns,
     @Inject(SessionsService) sessionsService: SessionsService,
     @Inject(AccountSettingsStore) private readonly accountSettings: AccountSettingsStore,
+    @Inject(ManagedPolicy) private readonly policy: ManagedPolicy,
   ) {
     registry.register({
       key: AGENT_ACCOUNTS,
@@ -1528,8 +1530,11 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
 
   /** The accounts of `agent`, else of every agent with a driver, in list order: the ones runs and switching work on. */
   private rows(agent?: Agent): AccountRow[] {
-    return this.allRows().filter((row) =>
-      agent === undefined ? RUNNABLE_AGENTS.includes(row.agent) : row.agent === agent,
+    // An agent the Managed policy leaves out takes no runs, and no Session moves to it.
+    return this.allRows().filter(
+      (row) =>
+        (agent === undefined ? RUNNABLE_AGENTS.includes(row.agent) : row.agent === agent) &&
+        this.policy.allowsAgent(row.agent),
     );
   }
 

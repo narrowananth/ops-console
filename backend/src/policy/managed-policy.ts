@@ -5,6 +5,7 @@ import {
   type Agent,
   type AgentPin,
   accessCeilingOf,
+  ErrorCode,
   type LoadedPolicy,
   type PolicySummary,
   policyDeniedMessage,
@@ -15,6 +16,7 @@ import {
   type UpdatePolicy,
   updatePolicyOf,
 } from '@ops-console/shared';
+import { ApiError } from '../common/errors';
 import { policyIo } from './policy-io';
 
 /** The capabilities a policy can switch off, and how a refusal names each. */
@@ -81,6 +83,23 @@ export class ManagedPolicy {
     const organization = this.organization;
     if (organization === null || allowed === undefined || allowed.includes(agent)) return null;
     return policyDeniedMessage(organization, AGENT_NAME[agent]);
+  }
+
+  /** Whether runs and moves may take `agent`. */
+  allowsAgent(agent: Agent): boolean {
+    return this.agentDenial(agent) === null;
+  }
+
+  /** Refuses `agent` with 403 `policy_denied` when the policy leaves it out. */
+  refuseAgent(agent: Agent): void {
+    const denied = this.agentDenial(agent);
+    if (denied !== null) throw new ApiError(403, ErrorCode.PolicyDenied, denied);
+  }
+
+  /** Refuses a capability the policy switched off with 403 `policy_denied`. */
+  refuse(capability: PolicyCapability): void {
+    const denied = this.denial(capability);
+    if (denied !== null) throw new ApiError(403, ErrorCode.PolicyDenied, denied);
   }
 
   agentPin(agent: Agent): AgentPin | null {
