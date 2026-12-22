@@ -446,6 +446,70 @@ kbd {
   font-size: 0.85rem;
 }
 
+.lang {
+  position: relative;
+  font-size: 0.9rem;
+}
+.lang summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 2.25rem;
+  padding: 0 0.75rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  color: var(--text-2);
+  cursor: pointer;
+  list-style: none;
+}
+.lang summary::-webkit-details-marker {
+  display: none;
+}
+.lang summary:hover,
+.lang[open] summary {
+  color: var(--text);
+  background: var(--surface);
+}
+.lang summary svg {
+  width: 1rem;
+  height: 1rem;
+}
+.lang ul {
+  position: absolute;
+  bottom: calc(100% + 0.4rem);
+  right: 0;
+  z-index: 20;
+  min-width: 12rem;
+  margin: 0;
+  padding: 0.35rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  background: var(--raised);
+  box-shadow: var(--shadow-lg);
+  list-style: none;
+}
+.lang li a {
+  display: block;
+  padding: 0.35rem 0.6rem;
+  border-radius: 6px;
+  color: var(--text-2);
+  text-decoration: none;
+}
+.lang li a:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+.lang li a[aria-current] {
+  color: var(--accent-text);
+  font-weight: 600;
+}
+@media (max-width: 600px) {
+  .lang ul {
+    right: auto;
+    left: 0;
+  }
+}
+
 /* Home */
 .section {
   padding-block: 4rem 0;
@@ -1575,4 +1639,59 @@ dialog.search::backdrop {
   to {
     transform: rotate(1turn);
   }
+}
+
+/* Download page: one card per OS in each step */
+.download-step {
+  padding-block: 1.5rem;
+}
+.download-step h2 {
+  margin: 0 0 0.5rem;
+  font: 700 1.4rem / 1.25 var(--display);
+  letter-spacing: -0.02em;
+}
+.download-step .downloads {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 1rem;
+  margin: 1.25rem 0;
+  padding: 0;
+  list-style: none;
+}
+.download-step .downloads li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.6rem;
+  min-width: 0;
+  padding: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--raised);
+  box-shadow: var(--shadow);
+}
+.download-step .downloads h3 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+.download-step .downloads p {
+  margin: 0;
+}
+.download-step .downloads pre {
+  width: 100%;
+  margin: 0;
+  padding: 0.75rem 0.9rem;
+  border-radius: var(--r);
+  background: var(--code);
+  color: var(--code-text);
+  font: 0.8rem / 1.5 var(--mono);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.download-step code {
+  font-family: var(--mono);
+}
+.note {
+  color: var(--muted);
+  font-size: 0.9rem;
 }

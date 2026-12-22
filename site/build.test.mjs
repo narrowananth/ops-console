@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { build, connectorGroups, DOCS, markdown, sections, siteHref } from './build.mjs';
+import { LOCALES, LOCALIZED, localeHref, rawMessages } from './i18n.mjs';
 
 const dist = path.join(path.dirname(fileURLToPath(import.meta.url)), 'dist');
 
@@ -146,7 +147,15 @@ test("the repo's own links point at the site or at GitHub", () => {
 
 test('the build writes every page, with the links Google asks of a home page', async () => {
   const pages = await build();
-  const expected = ['/', '/docs/', ...DOCS.map(({ slug }) => `/docs/${slug}/`), '/privacy/', '/terms/', '/releases/'];
+  const localized = LOCALES.flatMap(({ code }) => LOCALIZED.map((page) => localeHref(code, page)));
+  const expected = [
+    ...localized,
+    '/docs/',
+    ...DOCS.map(({ slug }) => `/docs/${slug}/`),
+    '/privacy/',
+    '/terms/',
+    '/releases/',
+  ];
   assert.deepEqual(pages.toSorted(), expected.toSorted());
   for (const page of pages) {
     const html = await readFile(path.join(dist, page, page.endsWith('/') ? 'index.html' : ''), 'utf8');
@@ -206,7 +215,10 @@ test('no page loads anything from a third party, and every internal link has a p
       page,
     );
     for (const [, href] of html.matchAll(/href="(\/[^"#]*)"/g)) {
-      assert.ok(known.has(href) || href.startsWith('/assets/'), `${page} links ${href}, which is no page`);
+      assert.ok(
+        known.has(href) || href.startsWith('/assets/') || href.startsWith('/schema/'),
+        `${page} links ${href}, which is no page`,
+      );
     }
   }
 });
@@ -561,4 +573,56 @@ test("the home page counts every Connector the app has, and its install tabs cop
     assert.deepEqual(lines.slice(-2), ['ops-console start', 'ops-console open'], `${id} starts and opens the console`);
     for (const line of lines) assert.ok(install.includes(line), `${id}: the install page has ${line}`);
   }
+});
+
+test('every language file holds exactly the English keys, keeps its markup and placeholders, and builds its pages', async () => {
+  const english = rawMessages('en');
+  const marks = (text) => [...text.matchAll(/<[^>]+>|\{\w+\}/g)].map(([mark]) => mark).sort();
+  for (const { code } of LOCALES) {
+    const own = rawMessages(code);
+    assert.deepEqual(Object.keys(own).sort(), Object.keys(english).sort(), code);
+    for (const [group, entries] of Object.entries(english)) {
+      assert.deepEqual(Object.keys(own[group]).sort(), Object.keys(entries).sort(), `${code} ${group}`);
+      for (const [key, text] of Object.entries(entries)) {
+        assert.deepEqual(
+          marks(own[group][key]),
+          marks(text),
+          `${code} ${group}.${key} keeps its tags and placeholders`,
+        );
+      }
+    }
+  }
+  await build();
+  for (const { code, lang } of LOCALES) {
+    for (const page of LOCALIZED) {
+      const url = localeHref(code, page);
+      const html = await readFile(path.join(dist, url, 'index.html'), 'utf8');
+      assert.match(html, new RegExp(`<html lang="${lang}">`), url);
+      assert.match(html, /hreflang="x-default"/, `${url} names the English page as the default`);
+    }
+  }
+});
+
+test('the docs cover Remote access: its page, the CLI commands, Safety and the home page', async () => {
+  await build();
+  const remote = await readFile(path.join(dist, 'docs', 'remote-access', 'index.html'), 'utf8');
+  for (const id of ['pick-a-route', 'pair-a-device', 'scopes', 'require-approval-for-new-devices', 'paired-devices']) {
+    assert.match(remote, new RegExp(`<h2 id="${id}">`), `Remote access has ${id}`);
+  }
+  for (const scope of ['read', 'sessions', 'connections', 'terminal', 'settings']) {
+    assert.match(remote, new RegExp(`<td><code>${scope}</code></td>`), `and the ${scope} Scope`);
+  }
+  const cli = await readFile(path.join(dist, 'docs', 'cli', 'index.html'), 'utf8');
+  for (const command of ['remote', 'pair', 'devices', 'up --lan', 'service status', 'trace summary']) {
+    assert.match(cli, new RegExp(`<code>ops-console ${command}`), `CLI lists ops-console ${command}`);
+  }
+  const safety = await readFile(path.join(dist, 'docs', 'safety', 'index.html'), 'utf8');
+  const [local] = safety.match(/<h2 id="the-console-is-local">[\s\S]*?(?=<h2 )/) ?? [];
+  assert.ok(local, 'Safety says what stays local');
+  assert.match(local, /href="\/docs\/remote-access\/"/, 'and links Remote access');
+  assert.doesNotMatch(local, /There is no tunnel/);
+  const home = await readFile(path.join(dist, 'index.html'), 'utf8');
+  assert.match(home, /Turn on Remote access/);
+  const privacy = await readFile(path.join(dist, 'privacy', 'index.html'), 'utf8');
+  assert.doesNotMatch(privacy, /cannot reach it/, 'the privacy policy no longer says other devices cannot reach it');
 });
