@@ -13,6 +13,7 @@ import { z } from 'zod';
 import { SubagentRow } from '../agents/subagent-row';
 import { Timeline, type TimelineHandle } from '../agents/timeline';
 import { FindActive, WorkFolder } from '../agents/timeline-context';
+import { TodoPanel } from '../agents/todo-panel';
 import { outputsByMessage } from '../agents/transcript';
 import { BROWSE_PARAM, setActiveBrowserPanel } from '../app/web-links';
 import { BrowserLinksProvider } from '../browser/browser-links';
@@ -935,6 +936,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                 <ScrollToEnd show={!latest.atEnd} onClick={latest.scrollToEnd} />
                 <SelectionActions container={latest.scroller} actions={selectionActions} />
               </div>
+              <TodoPanel messages={messages.data ?? NO_MESSAGES} />
               <SubagentApprovals session={session} />
               <SubagentWait subagents={session.subagents} stopping={stop.isPending} onStop={() => stop.mutate()} />
               {messages.isPending && <SyncingMessages />}
