@@ -325,6 +325,37 @@ describe('the Setup script', () => {
     expect(prepared).toBe(true);
   });
 
+  it('shows the Setup card with the script’s lines, and Cancel stops it (29)', async () => {
+    const { session, http } = await start({
+      'ops-console.json': file({
+        scripts: [
+          {
+            name: 'Install',
+            command: WINDOWS
+              ? 'Write-Output "fetching packages"; Start-Sleep -Seconds 30'
+              : 'echo "fetching packages"; sleep 30',
+            runOnWorktreeCreate: true,
+          },
+        ],
+      }),
+    });
+    const id = (await session()).body.data.id as string;
+    const running = await until(
+      async () => (await http.get(`/sessions/${id}/worktree-setup`)).body.data,
+      (card) => card?.state === 'setup' && card.lines.includes('fetching packages'),
+      'the Setup card with the script running',
+    );
+    expect(running.script).toMatchObject({ name: 'Install', exit_code: null });
+    const cancelled = await http.post(`/sessions/${id}/worktree-setup/cancel`);
+    expect(cancelled.status).toBe(200);
+    await until(
+      async () => (await http.get(`/sessions/${id}/worktree-setup`)).body.data,
+      (card) => card?.state === 'cancelled',
+      'the Setup card cancelled',
+    );
+    expect((await http.post(`/sessions/${id}/worktree-setup/cancel`)).status).toBe(409);
+  });
+
   it('does not run for a Session an agent started below Full access', async () => {
     const { daemon, repo, processes } = await start({
       'ops-console.json': file({ scripts: [{ name: 'Install', command: 'true', runOnWorktreeCreate: true }] }),

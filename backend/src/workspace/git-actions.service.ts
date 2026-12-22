@@ -15,8 +15,8 @@ import {
   GitActionProgressKind,
   type GitActionResult,
   gitActionSteps,
-  GitActionPhase as Phase,
   type OpenPullRequest,
+  GitActionPhase as Phase,
   type PushHooks,
   SessionState,
 } from '@ops-console/shared';

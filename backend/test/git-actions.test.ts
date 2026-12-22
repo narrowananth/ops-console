@@ -302,6 +302,17 @@ describe('Workspace mode', () => {
     expect(refused.status).toBe(409);
   });
 
+  it('starts in the Repo’s default workspace, else the one Settings sets (15, 23)', async () => {
+    const ctx = await start();
+    expect((await ctx.http.patch('/settings', { default_workspace_mode: 'folder' })).status).toBe(200);
+    const inFolder = await ctx.http.post('/sessions', { repo_id: ctx.repoId, branch: 'work' });
+    expect(inFolder.body.data.workspace_mode).toBe('folder');
+    await ctx.http.post(`/sessions/${inFolder.body.data.id}/workspace`, { mode: 'worktree' });
+    await ctx.http.patch(`/repos/${ctx.repoId}`, { default_workspace_mode: 'worktree' });
+    const inTree = await ctx.http.post('/sessions', { repo_id: ctx.repoId, branch: 'main' });
+    expect(inTree.body.data.workspace_mode).toBe('worktree');
+  });
+
   it('refuses the Repo folder when it has changes on another branch (16)', async () => {
     const ctx = await start();
     await writeFile(path.join(ctx.dir, 'wip.txt'), 'w\n');
