@@ -31,9 +31,6 @@ Joining and leaving
 5. A Session that joins goes last in the group. Dropping a dragged row on a group's heading adds it to the group;
    dropping it between a group's rows puts it there; dropping a grouped row among ungrouped rows of a section takes it
    out of its group.
-6. **Snoozed groups**: a Session that joins a group whose open Sessions are all snoozed is snoozed with them until the
-   latest of their wake times, unless it waits on the operator (a question or an Approval). Settled and archived
-   Sessions do not count.
 7. A Session another one starts joins the starter's group: each Session `spawn_sessions` starts, and a fork. A starter
    in no group makes a new group named after its title, and both join. A Session taken out of a group stays out; its
    next started Session makes a new group with it.
@@ -47,22 +44,21 @@ In the inbox
 10. A group's Sessions list in the group's order, the first one first. A grouped Session whose run is going stays with
     its group in Active or Pinned, even with the Working section on, and the group does not move while its Sessions
     run, ask or finish.
-11. The heading folds the group. Groups in Snoozed and Settled start folded. This browser remembers each group's fold
+11. The heading folds the group. Groups in Settled start folded. This browser remembers each group's fold
     in each section. A folded group shows its most urgent status in place of its count: "needs you" when one of its
     Sessions waits on the operator or failed, else "working" when one runs. The open Session stays visible in a folded
     group.
 12. Dragging a heading onto another group's heading moves the group to just after it, or first when that one is first.
 13. The heading's menu: New Session in group, **Edit group…** (name and icon), **Pin group** or, in Pinned, **Unpin
     group** (every pinned Session of the group, in other sections too), **Settle group** (those that can settle; a
-    running or waiting one stays) or, in Settled, **Reopen group**, **Snooze group** with the snooze presets or, in
-    Snoozed, **Wake group**, and **Ungroup** (its Sessions list on their own; the group goes). Group actions show one
+    running or waiting one stays) or, in Settled, **Reopen group**, and **Ungroup** (its Sessions list on their own; the group goes). Group actions show one
     toast with Undo for every Session they changed.
 14. In Settled, a group lists 10 Sessions at a time with Show more; its count reads `10+` while more are below.
 
 Agents
 
 15. An agent in the operator's chat has four console tools while groups are on: `list_session_groups` (every group with
-    its Sessions' id, title, Repo, state, settled and snoozed, then up to 50 open ungrouped Sessions, and this Session's
+    its Sessions' id, title, Repo, state and settled, then up to 50 open ungrouped Sessions, and this Session's
     id and group), `group_sessions` (Session ids and a `group_id`, or a `name` and optional `icon`; the same name rule as
     4), `ungroup_sessions` and `edit_session_group` (name, icon). The three that change groups write an Action Log row
     before they run.
@@ -74,8 +70,7 @@ Agents
 - **Sections from columns**: a Session's section is worked out as before (session-lifecycle); a grouped Session that
   would list under Working lists in Active.
 - **Guards from t3code**: a name joins only a listed group (one with an open Session); a settled group's name makes a
-  separate group; a Session waiting on the operator is not snoozed by joining a snoozed group; an archived Session takes
-  no group change. No others.
+  separate group; an archived Session takes no group change. No others.
 - **The setting** is one switch for the console, as t3code's per-machine Labs switch; the fold is per browser, as
   t3code's per-device fold.
 - **Defaults**: on. t3code ships the switch off in Labs; the operator asked for groups.

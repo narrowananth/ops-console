@@ -162,6 +162,18 @@ const usageOf = (row: AccountRow): AccountUsage => ({
   weeklyResetsAt: row.weeklyResetsAt,
 });
 
+/** A run of `agent` found no account: the message names the agent and says what to do in Settings › Accounts. */
+function noAccount(agent: Agent, disabled: boolean): ApiError {
+  const name = AGENT_NAME[agent];
+  return new ApiError(
+    409,
+    ErrorCode.NoAccount,
+    disabled
+      ? `Every ${name} account is turned off. Turn one on in Settings › Accounts to send messages in this Session.`
+      : `No ${name} account is signed in. Add one in Settings › Accounts to send messages in this Session.`,
+  );
+}
+
 @Injectable()
 export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger('accounts');
@@ -210,7 +222,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       },
     });
     registry.register({ key: HELD_ACCOUNT, schema: heldSchema, default: null });
-    sessionsService.useDefaultModel((model) => this.newSessionModel(model));
+    sessionsService.useDefaultModel((model, repoOwn) => this.newSessionModel(model, repoOwn));
   }
 
   onApplicationBootstrap(): void {
@@ -284,12 +296,9 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     const row = this.runAccount(Agent.Claude, this.accountSettings.notServing(model));
     if (!row) {
       const claude = this.rows(Agent.Claude);
-      throw new ApiError(
-        409,
-        ErrorCode.InvalidState,
-        claude.some((one) => one.signedIn && !one.enabled)
-          ? 'every Claude account is disabled; enable one in Settings › Accounts'
-          : 'no Claude account is signed in; add one in Settings › Accounts',
+      throw noAccount(
+        Agent.Claude,
+        claude.some((one) => one.signedIn && !one.enabled),
       );
     }
     return row;
@@ -324,13 +333,11 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     }
     if (agent === Agent.Claude) return this.active(model);
     const row = this.runAccount(agent, this.accountSettings.notServing(model));
-    if (!row) {
-      throw new ApiError(
-        409,
-        ErrorCode.InvalidState,
-        `no ${AGENT_NAME[agent]} account is signed in and enabled; add one in Settings › Accounts`,
+    if (!row)
+      throw noAccount(
+        agent,
+        this.rows(agent).some((one) => one.signedIn && !one.enabled),
       );
-    }
     return row;
   }
 
@@ -363,12 +370,28 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   /**
-   * The model a new Session that names none starts on: the active account's agent's. `model`, the Session defaults',
-   * when it is that agent's and the account's plan has it; else Sonnet for Claude Code, the plan's first for another.
+   * The model a new Session that names none starts on, on the agent `newSessionAgent` picks. `model`, the Session
+   * defaults' or a Repo's own, when it is that agent's and the account's plan has it; else Sonnet for Claude Code, the
+   * plan's first for another.
    */
-  newSessionModel(model: ModelId): ModelId {
+  newSessionModel(model: ModelId, repoOwn = false): ModelId {
+    // A Repo's own model is the operator's pick for that Repo: it stays while its agent has an account that can run.
+    const agent = this.newSessionAgent(agentOf(model), repoOwn);
+    return this.modelFor(agent, model, this.runAccount(agent)?.plan ?? null);
+  }
+
+  /**
+   * The agent a new Session runs on: the active account's while it can run, else `wanted` (the defaults' model's) when
+   * it has an account that can, else the first agent that has one. Claude Code only when no account can run at all.
+   */
+  private newSessionAgent(wanted: Agent, wantedFirst: boolean): Agent {
+    const ready = (row: AccountRow) => row.signedIn && row.enabled;
+    if (wantedFirst && this.rows(wanted).some(ready)) return wanted;
     const active = this.activeRow();
-    return this.modelFor(active?.agent ?? Agent.Claude, model, active?.plan ?? null);
+    if (active !== null && ready(active) && RUNNABLE_AGENTS.includes(active.agent)) return active.agent;
+    const all = this.rows().filter(ready);
+    if (all.some((row) => row.agent === wanted)) return wanted;
+    return all[0]?.agent ?? active?.agent ?? wanted;
   }
 
   /** `model` when it is `agent`'s and `plan` has it; else Sonnet for Claude Code, the plan's first for another agent. */

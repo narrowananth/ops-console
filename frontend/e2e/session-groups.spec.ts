@@ -167,7 +167,7 @@ test('dragging down from a row’s Settle button settles the run of rows it pass
   await expect.poll(() => state.calls.filter((call) => call.path.endsWith('/unsettle')).length).toBe(3);
 });
 
-test('the Session menu regenerates the title, copies its link, and after a usage limit offers Resume and Snooze until reset', async ({
+test('the Session menu regenerates the title, copies its link, and after a usage limit offers Resume', async ({
   page,
 }) => {
   const run = {
@@ -189,7 +189,7 @@ test('the Session menu regenerates the title, copies its link, and after a usage
     resume: null,
     split: [],
   };
-  const state = await routeInbox(page, [fakeSession({ id: 's1', title: 'Fix the cart' })], [], [run]);
+  await routeInbox(page, [fakeSession({ id: 's1', title: 'Fix the cart' })], [], [run]);
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   await open(page);
   const menu = async () => {
@@ -210,8 +210,4 @@ test('the Session menu regenerates the title, copies its link, and after a usage
   await rowOf(page, 'Coupon rounding').hover();
   await page.getByRole('button', { name: 'Actions for Coupon rounding' }).click();
   await expect(page.getByRole('menuitem', { name: 'Resume' })).toBeVisible();
-  await page.getByRole('menuitem', { name: 'Snooze until reset' }).click();
-  await expect
-    .poll(() => state.calls.find((call) => call.path === '/sessions/s1/snooze')?.body)
-    .toEqual({ until: IN_TWO_HOURS });
 });

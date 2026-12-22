@@ -1,14 +1,10 @@
 import {
   GitHost,
-  INDEFINITE_SNOOZE_UNTIL,
   PrState,
   planUndo,
-  resolveCustomSnooze,
-  resolveSnoozeChoices,
   SessionKind,
   SessionSection,
   sessionSection,
-  snoozeWakeLabel,
   sortSection,
 } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
@@ -39,11 +35,10 @@ async function start() {
 
 const DAY = 86_400_000;
 const ago = (days: number) => new Date(Date.now() - days * DAY).toISOString();
-const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
 const read = async (daemon: AgentDaemon, id: string) => (await api(daemon).get(`/sessions/${id}`)).body.data;
 const listed = async (daemon: AgentDaemon, query = '') =>
   ((await api(daemon).get(`/sessions?kind=repo${query}`)).body.data as { id: string }[]).map((one) => one.id);
-const sectionOf = (session: Parameters<typeof sessionSection>[0]) => sessionSection(session, Date.now(), true);
+const sectionOf = (session: Parameters<typeof sessionSection>[0]) => sessionSection(session, true);
 
 describe('pin and order', () => {
   it('pins to the top of Pinned, reorders within it, and unpins back to Active (6, 7, 8)', async () => {
@@ -99,13 +94,13 @@ describe('pin and order', () => {
 });
 
 describe('settle', () => {
-  it('moves an idle Session to Settled, clearing its pin and snooze; reopen and a message bring it back (9, 11)', async () => {
+  it('moves an idle Session to Settled, clearing its pin; reopen and a message bring it back (9, 11)', async () => {
     const daemon = await start();
     const id = daemon.createSession();
     await api(daemon).post(`/sessions/${id}/pin`);
     const settled = (await api(daemon).post(`/sessions/${id}/settle`)).body.data;
     expect(sectionOf(settled)).toBe(SessionSection.Settled);
-    expect(settled).toMatchObject({ pinned_at: null, settled_by: 'operator', snoozed_until: null });
+    expect(settled).toMatchObject({ pinned_at: null, settled_by: 'operator' });
     // Settling again changes nothing.
     expect((await api(daemon).post(`/sessions/${id}/settle`)).body.data.settled_at).toBe(settled.settled_at);
 
@@ -177,113 +172,6 @@ describe('settle', () => {
   });
 });
 
-describe('snooze', () => {
-  it('refuses a past wake time, hides until the wake, and wakes by hand (12, 13, 15)', async () => {
-    const daemon = await start();
-    const id = daemon.createSession();
-    const past = await api(daemon).post(`/sessions/${id}/snooze`, { until: ago(1) });
-    expect(past.status).toBe(400);
-    expect(past.body.error.message).toMatch(/is not in the future/);
-
-    const snoozed = (await api(daemon).post(`/sessions/${id}/snooze`, { until: inHours(3) })).body.data;
-    expect(sectionOf(snoozed)).toBe(SessionSection.Snoozed);
-    // Once the wake time passes it is back in its section, with nothing written.
-    expect(sessionSection(snoozed, Date.now() + 4 * 3_600_000, true)).toBe(SessionSection.Active);
-
-    const woke = (await api(daemon).post(`/sessions/${id}/wake`)).body.data;
-    expect(woke.snoozed_until).toBeNull();
-
-    const forever = (await api(daemon).post(`/sessions/${id}/snooze`, { until: INDEFINITE_SNOOZE_UNTIL })).body.data;
-    expect(sectionOf(forever)).toBe(SessionSection.Snoozed);
-  });
-
-  it('reopens a settled Session, keeps a pin, and a pin clears it (16)', async () => {
-    const daemon = await start();
-    const id = daemon.createSession();
-    await api(daemon).post(`/sessions/${id}/settle`);
-    const snoozed = (await api(daemon).post(`/sessions/${id}/snooze`, { until: inHours(1) })).body.data;
-    expect(snoozed.settled_at).toBeNull();
-    await api(daemon).post(`/sessions/${id}/wake`);
-    await api(daemon).post(`/sessions/${id}/pin`);
-    const pinnedSnoozed = (await api(daemon).post(`/sessions/${id}/snooze`, { until: inHours(1) })).body.data;
-    expect(pinnedSnoozed.pinned_at).not.toBeNull();
-    expect(sectionOf(pinnedSnoozed)).toBe(SessionSection.Snoozed);
-    const repinned = (await api(daemon).post(`/sessions/${id}/pin`)).body.data;
-    expect(repinned.snoozed_until).toBeNull();
-  });
-
-  it('wakes early on a new question and on a new message, not on one already waiting (14)', async () => {
-    const daemon = await start();
-    const id = daemon.createSession();
-    const held = gate();
-    const question = {
-      question: 'Which?',
-      header: 'Pick',
-      multiSelect: false,
-      options: [{ label: 'a', description: 'a' }],
-    };
-    daemon.sdk.script(
-      { wait: held.promise },
-      { tool: 'AskUserQuestion', input: { questions: [question] } },
-      { text: 'On it.' },
-    );
-    await api(daemon).post(`/sessions/${id}/messages`, { text: 'work' });
-    // The Session reads working before its turn checkpoint is saved and Claude Code is called.
-    await until(
-      () => daemon.sdk.calls.length,
-      (calls) => calls === 1,
-      'the run to reach Claude Code',
-    );
-    // A snoozed Session keeps working.
-    expect((await api(daemon).post(`/sessions/${id}/snooze`, { until: inHours(5) })).status).toBe(200);
-    held.open();
-    const asked = await until(
-      () => read(daemon, id),
-      (session) => session.state === 'waiting_input',
-      'the question',
-    );
-    expect(asked.snoozed_until).toBeNull();
-
-    // Snoozing the question already waiting means later: it stays snoozed.
-    const later = (await api(daemon).post(`/sessions/${id}/snooze`, { until: inHours(5) })).body.data;
-    expect(sectionOf(later)).toBe(SessionSection.Snoozed);
-    // Answering it in the question panel is the operator back on it: it wakes.
-    const [request] = (await api(daemon).get(`/sessions/${id}/questions`)).body.data;
-    const answer = await api(daemon).post(`/sessions/${id}/questions/${request.request_id}`, {
-      answers: { [request.questions[0].id]: ['a'] },
-    });
-    expect(answer.status).toBe(204);
-    const answered = await until(
-      () => read(daemon, id),
-      (session) => session.state === 'idle',
-      'the run to end',
-    );
-    expect(answered.snoozed_until).toBeNull();
-  });
-
-  it('wakes early when the run fails', async () => {
-    const daemon = await start();
-    const id = daemon.createSession();
-    const held = gate();
-    daemon.sdk.script({ wait: held.promise }, { executionError: 'boom' });
-    await api(daemon).post(`/sessions/${id}/messages`, { text: 'work' });
-    // The Session reads working before its turn checkpoint is saved and Claude Code is called.
-    await until(
-      () => daemon.sdk.calls.length,
-      (calls) => calls === 1,
-      'the run to reach Claude Code',
-    );
-    await api(daemon).post(`/sessions/${id}/snooze`, { until: inHours(5) });
-    held.open();
-    const failed = await until(
-      () => read(daemon, id),
-      (session) => session.state === 'failed',
-      'the failure',
-    );
-    expect(failed.snoozed_until).toBeNull();
-  });
-});
-
 describe('archive', () => {
   it('leaves the inbox and search, refuses messages and changes, and comes back on unarchive (17, 18, 19, 29)', async () => {
     const daemon = await start();
@@ -295,7 +183,7 @@ describe('archive', () => {
     expect(await listed(daemon, '&q=cart')).toEqual([id]);
 
     const archived = (await api(daemon).post(`/sessions/${id}/archive`)).body.data;
-    expect(sessionSection(archived, Date.now(), true)).toBeNull();
+    expect(sessionSection(archived, true)).toBeNull();
     expect(await listed(daemon)).toEqual([other]);
     expect(await listed(daemon, '&q=cart')).toEqual([]);
     expect(await listed(daemon, '&archived=true&q=cart')).toEqual([id]);
@@ -303,7 +191,7 @@ describe('archive', () => {
     const message = await api(daemon).post(`/sessions/${id}/messages`, { text: 'hello' });
     expect(message.status).toBe(409);
     expect(message.body.error.message).toMatch(/archived and cannot receive messages/);
-    for (const route of ['pin', 'unpin', 'settle', 'unsettle', 'wake']) {
+    for (const route of ['pin', 'unpin', 'settle', 'unsettle']) {
       expect((await api(daemon).post(`/sessions/${id}/${route}`)).status).toBe(409);
     }
     expect((await api(daemon).patch(`/sessions/${id}`, { auto_settle: false })).status).toBe(409);
@@ -418,7 +306,6 @@ describe('auto-settle', () => {
         auto_settle_after_days: 2,
         auto_settle_on_merge: true,
         auto_settle_keep_pull_requests: false,
-        snooze_presets: [],
       },
     });
     expect(await settle()).toBe(1);
@@ -457,24 +344,11 @@ describe('auto-settle', () => {
         auto_settle_after_days: 7,
         auto_settle_on_merge: false,
         auto_settle_keep_pull_requests: true,
-        snooze_presets: [],
       },
     });
     expect(await settle()).toBe(0);
     expect((await read(daemon, merged)).settled_at).toBeNull();
     expect((await read(daemon, oldWithPull)).settled_at).toBeNull();
-  });
-
-  it('skips inactivity for a snoozed Session but not its pull request, and counts a passed wake as activity (23)', async () => {
-    const { daemon, host, session, settle } = await startWorkspace();
-    const snoozedOld = session(9, [], { snoozedAt: ago(9), snoozedUntil: inHours(5) });
-    const snoozedMerged = session(1, [41], { snoozedAt: ago(1), snoozedUntil: inHours(5) });
-    const wokeRecently = session(9, [], { snoozedAt: ago(9), snoozedUntil: ago(1) });
-    host.closed = [hostPr(41, { state: PrState.Merged, merged_at: ago(0.5), closed_at: ago(0.5) })];
-    expect(await settle()).toBe(1);
-    expect((await read(daemon, snoozedMerged)).settled_by).toBe('pull_request');
-    expect((await read(daemon, snoozedOld)).settled_at).toBeNull();
-    expect((await read(daemon, wokeRecently)).settled_at).toBeNull();
   });
 
   it("follows a Repo's own auto-settle rules for its Sessions, and the daemon's again once reset", async () => {
@@ -509,84 +383,40 @@ describe('auto-settle', () => {
   });
 });
 
-describe('sections, snooze menu and undo', () => {
+describe('sections and undo', () => {
   const base = {
     state: 'idle',
     pinned_at: null,
     pin_order: null,
     active_order: null,
     settled_at: null,
-    snoozed_until: null,
     archived_at: null,
     last_active_at: '2026-12-01T10:00:00.000Z',
   };
-  const now = Date.parse('2026-12-02T10:00:00.000Z');
 
-  it('puts each Session in one section, snooze first, Working only while it is on (1, 3)', () => {
+  it('puts each Session in one section, Working only while it is on (1, 3)', () => {
     const later = '2026-12-03T10:00:00.000Z';
-    expect(sessionSection({ ...base, pinned_at: later, snoozed_until: later }, now, true)).toBe(SessionSection.Snoozed);
-    expect(sessionSection({ ...base, settled_at: later }, now, true)).toBe(SessionSection.Settled);
-    expect(sessionSection({ ...base, pinned_at: later, state: 'working' }, now, true)).toBe(SessionSection.Pinned);
-    expect(sessionSection({ ...base, state: 'working' }, now, true)).toBe(SessionSection.Working);
-    expect(sessionSection({ ...base, state: 'working' }, now, false)).toBe(SessionSection.Active);
-    expect(sessionSection({ ...base, state: 'waiting_input' }, now, true)).toBe(SessionSection.Active);
+    expect(sessionSection({ ...base, pinned_at: later, settled_at: later }, true)).toBe(SessionSection.Settled);
+    expect(sessionSection({ ...base, pinned_at: later, state: 'working' }, true)).toBe(SessionSection.Pinned);
+    expect(sessionSection({ ...base, state: 'working' }, true)).toBe(SessionSection.Working);
+    expect(sessionSection({ ...base, state: 'working' }, false)).toBe(SessionSection.Active);
+    expect(sessionSection({ ...base, state: 'waiting_input' }, true)).toBe(SessionSection.Active);
   });
 
-  it('sorts Snoozed soonest first and Settled newest first (2)', () => {
-    const one = {
-      ...base,
-      id: 'one',
-      snoozed_until: '2026-12-05T00:00:00.000Z',
-      settled_at: '2026-12-01T00:00:00.000Z',
-    };
-    const two = {
-      ...base,
-      id: 'two',
-      snoozed_until: '2026-12-04T00:00:00.000Z',
-      settled_at: '2026-12-02T00:00:00.000Z',
-    };
-    expect(sortSection(SessionSection.Snoozed, [one, two]).map((s) => s.id)).toEqual(['two', 'one']);
+  it('sorts Settled newest first (2)', () => {
+    const one = { ...base, id: 'one', settled_at: '2026-12-01T00:00:00.000Z' };
+    const two = { ...base, id: 'two', settled_at: '2026-12-02T00:00:00.000Z' };
     expect(sortSection(SessionSection.Settled, [one, two]).map((s) => s.id)).toEqual(['two', 'one']);
   });
 
-  it('lists presets soonest first, leaves out a passed time today, and ends with Indefinitely (12)', () => {
-    const evening = new Date(2026, 11, 2, 19, 0);
-    const choices = resolveSnoozeChoices(
-      [
-        { kind: 'at', day: 'today', time: '18:00' },
-        { kind: 'after', minutes: 60 },
-        { kind: 'at', day: 'today', time: '20:00' },
-        { kind: 'at', day: 'tomorrow', time: '09:00' },
-      ],
-      evening,
-    );
-    expect(choices.map((choice) => choice.label)).toEqual(['In 1 hour', 'Tomorrow at 09:00', 'Indefinitely']);
-    expect(choices[0]?.until).toBe(new Date(2026, 11, 2, 20, 0).toISOString());
-    expect(resolveCustomSnooze({ mode: 'duration', amount: '0', unit: 'hours' }, evening)).toBeNull();
-    expect(resolveCustomSnooze({ mode: 'date', date: '2026-12-02', time: '18:00' }, evening)).toBeNull();
-    expect(resolveCustomSnooze({ mode: 'duration', amount: '1.5', unit: 'hours' }, evening)).toBe(
-      new Date(evening.getTime() + 90 * 60_000).toISOString(),
-    );
-    expect(snoozeWakeLabel(INDEFINITE_SNOOZE_UNTIL, now)).toBe('∞');
-    expect(snoozeWakeLabel('2026-12-02T13:00:00.000Z', now)).toBe('3h');
-  });
-
-  it('plans an Undo that restores place, pin and snooze, skipping a passed snooze (28)', () => {
-    const snoozed = { pinned_at: 'x', pin_order: 5, active_order: 9, snoozed_until: '2026-12-03T00:00:00.000Z' };
-    expect(planUndo('settle', snoozed, now)).toEqual([
+  it('plans an Undo that restores place and pin (28)', () => {
+    const pinned = { pinned_at: 'x', pin_order: 5, active_order: 9 };
+    expect(planUndo('settle', pinned)).toEqual([
       { action: 'unsettle' },
       { action: 'order', order: 9 },
       { action: 'pin', order: 5 },
-      { action: 'snooze', until: '2026-12-03T00:00:00.000Z' },
     ]);
-    expect(planUndo('unpin', snoozed, now)).toEqual([
-      { action: 'pin', order: 5 },
-      { action: 'snooze', until: '2026-12-03T00:00:00.000Z' },
-    ]);
-    expect(planUndo('snooze', { ...snoozed, snoozed_until: null }, now)).toEqual([{ action: 'unsnooze' }]);
-    expect(planUndo('snooze', { ...snoozed, snoozed_until: '2026-12-01T00:00:00.000Z' }, now)).toEqual([
-      { action: 'unsnooze' },
-    ]);
-    expect(planUndo('archive', snoozed, now)).toEqual([{ action: 'unarchive' }]);
+    expect(planUndo('unpin', pinned)).toEqual([{ action: 'pin', order: 5 }]);
+    expect(planUndo('archive', pinned)).toEqual([{ action: 'unarchive' }]);
   });
 });

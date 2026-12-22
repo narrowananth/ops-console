@@ -28,7 +28,7 @@ const AT = '2026-01-01T00:00:00.000Z';
 
 /**
  * A Session as `GET /sessions` answers it: an idle `repo` Session in Repo `r1` on `main`, run by Claude, with nothing
- * pinned, settled, snoozed or archived. Typed against the shared Session, so a field the API gains fails here at
+ * pinned, settled or archived. Typed against the shared Session, so a field the API gains fails here at
  * typecheck rather than in a page that reads it.
  */
 export function fakeSession(change: SessionChange = {}): FakeSession {
@@ -71,8 +71,6 @@ export function fakeSession(change: SessionChange = {}): FakeSession {
     settled_at: null,
     settled_by: null,
     reopened_at: null,
-    snoozed_at: null,
-    snoozed_until: null,
     archived_at: null,
     auto_settle: true,
     group_id: null,

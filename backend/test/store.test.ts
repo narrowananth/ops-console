@@ -39,8 +39,8 @@ async function migrationsWith(extra: { tag: string; sql: string }): Promise<stri
 const agentAfterMigration = (row: Row) => (row.sdk_session_id != null || row.run_started_at != null ? 'claude' : null);
 
 /**
- * The Session lifecycle migration's new columns, as a Session row has them after it: not pinned, ordered, settled,
- * snoozed or archived, and settled on its own when it goes quiet.
+ * The Session lifecycle migration's new columns, as a Session row has them after it: not pinned, ordered, settled or
+ * archived, and settled on its own when it goes quiet.
  */
 const LIFECYCLE_AFTER_MIGRATION = {
   pinned_at: null,
@@ -49,8 +49,6 @@ const LIFECYCLE_AFTER_MIGRATION = {
   settled_at: null,
   settled_by: null,
   reopened_at: null,
-  snoozed_at: null,
-  snoozed_until: null,
   archived_at: null,
   auto_settle: 1,
 };

@@ -10,7 +10,7 @@ import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 import { AgentRuntimeSettings } from './agent-runtime-settings';
 import { RunRegistry } from './runs';
-import { emitSessionUpdated, type SessionRow } from './sessions.service';
+import type { SessionRow } from './sessions.service';
 
 /** The agent the Session runs on: its run waits for an account of that agent. */
 const agentOfRow = (row: SessionRow): Agent => row.agent ?? agentOf(row.model);
@@ -86,23 +86,11 @@ export class ResumeAtReset implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   /**
-   * The run of `row` ended with every account used up, its limit resetting at `row.runLimitResetsAt`. With Snooze until
-   * the reset on, the Session is snoozed until a minute past it; with Auto-resume on, the run is armed to start then.
+   * The run of `row` ended with every account used up, its limit resetting at `row.runLimitResetsAt`. With Auto-resume
+   * on, the run is armed to start a minute past it.
    */
   arm(row: SessionRow): void {
     if (this.cliProxy.enabled() || row.runLimitResetsAt === null) return;
-    if (this.runtimeSettings.read().snooze_limited && Date.parse(row.runLimitResetsAt) > Date.now()) {
-      const until = new Date(Date.parse(row.runLimitResetsAt) + RESUME_AFTER_MS).toISOString();
-      this.store.write((tx, emit) => {
-        const snoozed = tx
-          .update(sessions)
-          .set({ snoozedAt: new Date().toISOString(), snoozedUntil: until })
-          .where(eq(sessions.id, row.id))
-          .returning()
-          .get();
-        if (snoozed) emitSessionUpdated(emit, snoozed);
-      });
-    }
     if (!this.enabled()) return;
     const first = this.accounts.firstFree(new Date(), agentOfRow(row));
     const account_id = first !== null && first.at <= row.runLimitResetsAt ? first.accountId : null;

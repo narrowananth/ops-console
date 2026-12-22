@@ -9,12 +9,6 @@ const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FI
 const NOW = new Date().toISOString();
 const OPEN = fakeSession({ id: 's1', title: 'Fix the cart', branch: 'fix/cart', created_at: NOW, last_active_at: NOW });
 const OTHER = fakeSession({ id: 's2', title: 'Tidy the logs', branch: 'tidy', created_at: NOW, last_active_at: NOW });
-const SNOOZED = fakeSession({
-  id: 's3',
-  title: 'Later',
-  snoozed_at: NOW,
-  snoozed_until: new Date(Date.now() + 3_600_000).toISOString(),
-});
 const ARCHIVED = fakeSession({ id: 's4', title: 'Old work', archived_at: NOW });
 
 type Recorded = {
@@ -117,7 +111,7 @@ async function prepare(page: Page, options: { focused: boolean; storage: Record<
       },
     }),
   );
-  const sessions = { list: [OPEN, OTHER, SNOOZED, ARCHIVED] };
+  const sessions = { list: [OPEN, OTHER, ARCHIVED] };
   let listed = 0;
   await page.route(/\/api\/sessions\?/, async (route) => {
     const kind = new URL(route.request().url()).searchParams.get('kind');
@@ -176,10 +170,9 @@ test('with the page behind, each Session event shows one system notification, an
   send(ws, 'session.finished', finished('s1', 'm1', 'rate_limited'));
   send(ws, 'session.finished', finished('s2', 'm2', 'failed'));
   send(ws, 'session.finished', finished('s1', 'm3', 'done'));
-  // A stopped run, a job's run, a snoozed Session's turn and anything of an archived Session stay quiet.
+  // A stopped run, a job's run and anything of an archived Session stay quiet.
   send(ws, 'session.finished', finished('s2', 'm4', 'stopped'));
   send(ws, 'session.finished', finished('s2', 'm5', 'done', 'console'));
-  send(ws, 'session.finished', finished('s3', 'm6', 'done'));
   send(ws, 'approval.requested', { approval_id: 'a2', session_id: 's4', kind: 'command', summary: 'ls' });
   await expect
     .poll(() => shown(page))
@@ -197,10 +190,6 @@ test('with the page behind, each Session event shows one system notification, an
   // Two Sessions have unread notifications: the tab's icon carries the count.
   await expect(badge(page)).toHaveCount(1);
   await expect(page.locator('link[data-notification-badge="own"]')).toHaveAttribute('rel', 'x-unbadged-icon');
-
-  // A failure needs the operator even while the Session is snoozed.
-  send(ws, 'session.finished', finished('s3', 'm7', 'failed'));
-  await expect.poll(async () => (await shown(page)).length).toBe(6);
 
   const clicked = await page.evaluate(() => {
     const stubbed = window as unknown as Recorded;
@@ -316,8 +305,7 @@ test('screen readers hear other Sessions in the background, and the open Session
   await expect(background).toHaveText('Failed: Tidy the logs');
   send(ws, 'session.finished', finished('s2', 'm2', 'stopped'));
   await expect(background).toHaveText('Stopped: Tidy the logs');
-  // The open Session and a snoozed one say nothing in the background.
-  send(ws, 'session.finished', finished('s3', 'm3', 'done'));
+  // The open Session says nothing in the background.
   send(ws, 'session.finished', finished('s1', 'm4', 'done'));
   await page.waitForTimeout(200);
   await expect(background).toHaveText('Stopped: Tidy the logs');

@@ -8,8 +8,7 @@ tick or fill.
 ## Problem
 
 Some settings opened the operating system's own menu: on a Mac, a grey macOS list with its own font and highlight
-(Worktrees › Submodules, General › Time format). Snooze opened the browser's own calendar and clock. Tick boxes and the
-volume slider were the OS's too. None of them matched the console around them.
+(Worktrees › Submodules, General › Time format). Tick boxes and the volume slider were the OS's too. None of them matched the console around them.
 
 ## Behavior
 
@@ -17,16 +16,16 @@ volume slider were the OS's too. None of them matched the console around them.
    console's floating box. The current option is tinted and ticked, and the arrow keys, Home, End, Enter and Escape
    work as in a native select. This covers Language, Time format, Submodules, Automatic worktree cleanup, Keep worktrees
    with local changes, the Background activity intervals, the Session notifications mode, Screen reader announcements,
-   the snooze units and preset kind and day, a Repo action's Icon, and how a custom endpoint takes its key.
+   a Repo action's Icon, and how a custom endpoint takes its key.
 2. A text generator's Model is a searchable Dropdown. It lists the models Show models read, and a typed name that no
    model matches shows as a `Use “<name>”` row, so a model the list lacks can still be set.
 3. A date is a DatePicker: a button showing the date that opens a month calendar in the same floating box. Arrow keys
    move a day or a week, Page Up and Page Down a month (Shift for a year), Home and End the week's ends, and Today jumps
-   back. A custom snooze cannot pick a day before today.
+   back. A DatePicker given a first day cannot pick one before it.
 4. A time is a TimePicker: typed as `HH:MM` (also `9:30` or `0930`), or picked from an hour list and a five-minute list
    that open from its clock button. A typed time that is no time of day turns the border red and goes back on blur.
-5. Both pickers hand back the same values as the native fields did, `YYYY-MM-DD` and `HH:MM`, so snoozes and presets
-   save as before.
+5. Both pickers hand back the same values as the native fields did, `YYYY-MM-DD` and `HH:MM`, so a value saves as
+   before.
 6. A tick box is a Checkbox: a rounded square that fills with the accent and shows a tick, or a dash when only part of
    what it stands for is ticked, as an HTTP status class with some of its codes picked. A file's Viewed box fills green.
    A pick-one choice, as an agent's question with one answer, is a Radio: a ring that fills with an accent dot.
@@ -62,7 +61,7 @@ No change.
 ## UI
 
 Settings › General (Language and time, Background work), Notifications, Worktrees, Text generation, Agents (custom
-endpoint), Remote access (Scopes), a Repo's actions, the snooze menu's Custom… dialog, Monitor (status codes, Closed),
+endpoint), Remote access (Scopes), a Repo's actions, Monitor (status codes, Closed),
 pull request files (Viewed), an agent's question, Address comments, Rewind (Revert files too), Markdown task lists,
 and Settings › About in the Desktop app.
 

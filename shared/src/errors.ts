@@ -81,6 +81,8 @@ export enum ErrorCode {
   HookFailed = 'hook_failed',
   /** The Session's Access mode allows more than the Managed policy's Access ceiling. */
   AccessModeAboveCeiling = 'access_mode_above_ceiling',
+  /** The Session's agent has no signed-in, enabled account to run on; the message names the agent. */
+  NoAccount = 'no_account',
 }
 
 export const errorBodySchema = z.object({

@@ -1,42 +1,17 @@
-import {
-  DEFAULT_SNOOZE_PRESETS,
-  MAX_AUTO_SETTLE_DAYS,
-  MAX_SNOOZE_PRESETS,
-  MIN_AUTO_SETTLE_DAYS,
-  resolveSnoozePreset,
-  type SessionLifecycleSetting,
-  type SnoozePreset,
-  snoozePresetId,
-} from '@ops-console/shared';
+import { MAX_AUTO_SETTLE_DAYS, MIN_AUTO_SETTLE_DAYS, type SessionLifecycleSetting } from '@ops-console/shared';
 import { type ReactNode, useState } from 'react';
 import { z } from 'zod';
 import { Section } from '../app/page';
-import { Button } from '../components/ui/button';
-import { Dropdown } from '../components/ui/dropdown';
 import { Empty } from '../components/ui/empty';
-import { TimePicker } from '../components/ui/time-picker';
 import { Toggle } from '../components/ui/toggle';
 import { useStored } from '../lib/remember';
 import { useSessionGroups, useSetSessionGroupsEnabled } from '../lib/session-groups-queries';
 import { usePatchSessionLifecycle, useSessionLifecycleSetting } from '../lib/session-lifecycle-queries';
-import { SNOOZE_UNITS } from '../workspace/session-lifecycle';
 import { WORKING_SECTION_KEY } from '../workspace/sessions-pane';
 import { ApprovalGrantsSection, CompactionSection, UsageLimitsSection } from './agent-runtime-sections';
 
 const FIELD =
   'rounded-md border border-divider bg-card px-2 py-1 text-xs text-text outline-none focus:border-accent-400 disabled:opacity-50';
-
-const DAYS = [
-  'today',
-  'tomorrow',
-  'monday',
-  'tuesday',
-  'wednesday',
-  'thursday',
-  'friday',
-  'saturday',
-  'sunday',
-] as const;
 
 function Row({ title, text, children }: { title: string; text: ReactNode; children?: ReactNode }) {
   return (
@@ -72,7 +47,7 @@ function GroupsRow() {
   );
 }
 
-/** Settings › Sessions: the auto-settle rules, the snooze presets and the Working section. */
+/** Settings › Sessions: the auto-settle rules and the Working section. */
 export function SessionsSettingsPane() {
   const setting = useSessionLifecycleSetting();
   const patch = usePatchSessionLifecycle();
@@ -89,7 +64,6 @@ export function SessionsSettingsPane() {
         </p>
       )}
       <AutoSettleSection rules={rules} save={save} />
-      <SnoozeSection presets={rules.snooze_presets} save={(snooze_presets) => save({ snooze_presets })} />
       <Section title="Inbox" sub="How this browser groups the Sessions inbox.">
         <Row
           title="Working section"
@@ -125,7 +99,7 @@ function AutoSettleSection({
       <div className="divide-y divide-line">
         <Row
           title="Settle after inactivity"
-          text={`Days without a message before a Session settles, ${MIN_AUTO_SETTLE_DAYS} to ${MAX_AUTO_SETTLE_DAYS}. A snoozed Session waits for its wake.`}
+          text={`Days without a message before a Session settles, ${MIN_AUTO_SETTLE_DAYS} to ${MAX_AUTO_SETTLE_DAYS}.`}
         >
           <div className="flex items-center gap-2">
             <input
@@ -172,112 +146,6 @@ function AutoSettleSection({
             onChange={(on) => save({ auto_settle_keep_pull_requests: on })}
           />
         </Row>
-      </div>
-    </Section>
-  );
-}
-
-/** A preset as the menu words it now. */
-const presetLabel = (preset: SnoozePreset) =>
-  resolveSnoozePreset(preset, new Date())?.label ??
-  (preset.kind === 'at' ? `${preset.day} at ${preset.time}` : `${preset.minutes} minutes`);
-
-function SnoozeSection({ presets, save }: { presets: SnoozePreset[]; save: (presets: SnoozePreset[]) => void }) {
-  const [kind, setKind] = useState<'after' | 'at'>('after');
-  const [amount, setAmount] = useState('2');
-  const [unit, setUnit] = useState<'minutes' | 'hours' | 'days'>('hours');
-  const [day, setDay] = useState<(typeof DAYS)[number]>('tomorrow');
-  const [time, setTime] = useState('09:00');
-  const minutes = Math.round(Number(amount) * { minutes: 1, hours: 60, days: 1440 }[unit]);
-  const next: SnoozePreset | null =
-    kind === 'after'
-      ? Number.isFinite(minutes) && minutes >= 1
-        ? { kind: 'after', minutes }
-        : null
-      : /^([01]\d|2[0-3]):[0-5]\d$/.test(time)
-        ? { kind: 'at', day, time }
-        : null;
-  const known = new Set(presets.map(snoozePresetId));
-  const full = presets.length >= MAX_SNOOZE_PRESETS;
-  const duplicate = next !== null && known.has(snoozePresetId(next));
-  return (
-    <Section
-      title="Snooze presets"
-      sub={`The choices a row's Snooze menu offers, up to ${MAX_SNOOZE_PRESETS}. Custom… and Indefinitely are always there.`}
-      aside={
-        <Button className="px-3 py-1.25 text-xs" onClick={() => save(DEFAULT_SNOOZE_PRESETS)}>
-          Reset to defaults
-        </Button>
-      }
-    >
-      <ul aria-label="Snooze presets" className="m-0 list-none divide-y divide-line p-0">
-        {presets.map((preset) => (
-          <li key={snoozePresetId(preset)} className="flex items-center gap-3 px-5 py-2.5">
-            <span className="min-w-0 flex-1 text-[13px]">{presetLabel(preset)}</span>
-            <Button
-              variant="plain"
-              className="px-2 py-1 text-xs"
-              aria-label={`Remove ${presetLabel(preset)}`}
-              onClick={() => save(presets.filter((one) => snoozePresetId(one) !== snoozePresetId(preset)))}
-            >
-              Remove
-            </Button>
-          </li>
-        ))}
-        {presets.length === 0 && <li className="px-5 py-3 text-xs text-neutral-700">No presets.</li>}
-      </ul>
-      <div className="flex flex-wrap items-center gap-2 border-t border-line px-5 py-3">
-        <Dropdown
-          label="Preset kind"
-          compact
-          className="w-32"
-          value={kind}
-          onChange={setKind}
-          options={[
-            { value: 'after', label: 'In' },
-            { value: 'at', label: 'On a day at' },
-          ]}
-        />
-        {kind === 'after' ? (
-          <>
-            <input
-              type="number"
-              min="1"
-              aria-label="Preset amount"
-              value={amount}
-              onChange={(event) => setAmount(event.target.value)}
-              className={`${FIELD} w-16`}
-            />
-            <Dropdown
-              label="Preset unit"
-              compact
-              className="w-28"
-              value={unit}
-              onChange={setUnit}
-              options={SNOOZE_UNITS}
-            />
-          </>
-        ) : (
-          <>
-            <Dropdown
-              label="Preset day"
-              compact
-              className="w-32"
-              value={day}
-              onChange={setDay}
-              options={DAYS.map((one) => ({ value: one, label: one.charAt(0).toUpperCase() + one.slice(1) }))}
-            />
-            <TimePicker label="Preset time" className="w-24" value={time} onChange={setTime} />
-          </>
-        )}
-        <Button
-          className="px-3 py-1.25 text-xs"
-          disabled={next === null || full || duplicate}
-          title={full ? `Up to ${MAX_SNOOZE_PRESETS} presets` : duplicate ? 'Already a preset' : undefined}
-          onClick={() => next && save([...presets, next])}
-        >
-          Add preset
-        </Button>
       </div>
     </Section>
   );

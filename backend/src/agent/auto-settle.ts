@@ -1,4 +1,4 @@
-import { isSnoozed, PrState, type SessionLifecycleSetting, SessionState, SettledBy } from '@ops-console/shared';
+import { PrState, type SessionLifecycleSetting, SessionState, SettledBy } from '@ops-console/shared';
 import type { SessionRow } from './sessions.service';
 
 const DAY_MS = 86_400_000;
@@ -54,13 +54,9 @@ export function autoSettleDue(input: {
     const finishedAt = Date.parse(last.finished_at ?? '');
     if (settles && !Number.isNaN(finishedAt) && finishedAt >= anchor) return { at, by: SettledBy.PullRequest };
   }
-  // Snooze defers inactivity only; a finished pull request still settles above.
-  if (isSnoozed({ snoozed_until: row.snoozedUntil }, now)) return null;
   if (rules.auto_settle_keep_pull_requests && pulls.length > 0) return null;
   if (rules.auto_settle_after_days === null) return null;
-  // A snooze that ran out counts its wake as activity.
-  const woke = row.snoozedUntil !== null && Date.parse(row.snoozedUntil) <= now ? row.snoozedUntil : null;
-  const inactiveSince = latest(row.createdAt, row.lastActiveAt, row.runFinishedAt, woke);
+  const inactiveSince = latest(row.createdAt, row.lastActiveAt, row.runFinishedAt);
   return inactiveSince < now - rules.auto_settle_after_days * DAY_MS
     ? { at: new Date(inactiveSince).toISOString(), by: SettledBy.Inactive }
     : null;

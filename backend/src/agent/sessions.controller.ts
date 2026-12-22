@@ -42,7 +42,6 @@ import {
   sendMessageSchema,
   sessionListQuerySchema,
   sessionPatchSchema,
-  snoozeBodySchema,
 } from '@ops-console/shared';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
@@ -520,19 +519,6 @@ export class SessionsController {
   @HttpCode(200)
   unsettle(@Param() params: unknown): { data: Session } {
     return this.lifecycleView(this.lifecycle.unsettle(parseInput(idParams, params, 'params').id));
-  }
-
-  @Post(':id/snooze')
-  @HttpCode(200)
-  snooze(@Param() params: unknown, @Body() body: unknown): { data: Session } {
-    const { id } = parseInput(idParams, params, 'params');
-    return this.lifecycleView(this.lifecycle.snooze(id, parseInput(snoozeBodySchema, body, 'body').until));
-  }
-
-  @Post(':id/wake')
-  @HttpCode(200)
-  wake(@Param() params: unknown): { data: Session } {
-    return this.lifecycleView(this.lifecycle.wake(parseInput(idParams, params, 'params').id));
   }
 
   @Post(':id/archive')

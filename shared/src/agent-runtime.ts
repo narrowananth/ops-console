@@ -21,8 +21,6 @@ export const AUTO_COMPACT_MAX = 1_000_000;
 export const agentRuntimeSettingSchema = z.object({
   /** A run every account's usage limit stopped starts again a minute after the reset (Resume at reset). */
   auto_resume_limited: z.boolean(),
-  /** A Session whose run a usage limit stopped is snoozed until the reset, and wakes with it. */
-  snooze_limited: z.boolean(),
   idle_compaction: z.enum(IdleCompaction),
   /**
    * Background compaction: once a Claude Code conversation reaches 65% of the point where it compacts, a compacted copy
@@ -46,7 +44,6 @@ export const AGENT_RUNTIME_SETTING = 'agent_runtime';
 
 export const AGENT_RUNTIME_DEFAULTS: AgentRuntimeSetting = {
   auto_resume_limited: true,
-  snooze_limited: false,
   idle_compaction: IdleCompaction.Off,
   background_compaction: false,
   auto_compact_window: null,

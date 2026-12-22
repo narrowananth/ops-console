@@ -19,11 +19,11 @@ import { BrowserLinksProvider } from '../browser/browser-links';
 import { BROWSER_PANEL, BrowserPanel, type OpenRequest } from '../browser/browser-panel';
 import { MenuButton, MenuItem } from '../browser/menu-button';
 import { freshServers, serverAddress, sessionPort } from '../browser/servers';
-import { Button } from '../components/ui/button';
+import { Button, buttonClasses } from '../components/ui/button';
 import { Checkbox } from '../components/ui/checkbox';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { Empty } from '../components/ui/empty';
-import { BellIcon, BookIcon, DockWindowIcon, PanelIcon } from '../components/ui/icons';
+import { BellIcon, BookIcon, CopyIcon, DockWindowIcon, PanelIcon } from '../components/ui/icons';
 import { type PathwayState, StatusPill } from '../components/ui/pathway';
 import { ResizeHandle, usePanelWidth } from '../components/ui/resize-handle';
 import { useCommand, useKeybindingContext, useShortcutLabel } from '../keybindings/commands';
@@ -104,6 +104,13 @@ type Closed = { kind: 'surface'; surface: 'browser' | 'diff' | 'session' } | { k
 /** The closed surfaces and tabs a Session keeps to reopen, as t3code keeps its closed panel tabs. */
 const MAX_CLOSED = 20;
 const NO_MESSAGES: Message[] = [];
+
+/** The header's buttons, drawn as its side-panel toggle is. */
+const HEADER_BUTTON = 'px-2.5 py-1 text-xs';
+const HEADER_MENU_BUTTON = buttonClasses({
+  variant: 'plain',
+  className: `${HEADER_BUTTON} aria-expanded:bg-neutral-200`,
+});
 
 /**
  * One Session: its conversation, composer and panels. `onPopOut`, where given, moves it into a window of its own; a
@@ -650,8 +657,8 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
           <span className="ml-auto flex flex-none items-center gap-1">
             <SessionMenu
               session={session}
-              snoozed={session.snoozed_until !== null && Date.parse(session.snoozed_until) > Date.now()}
               placement="header"
+              face={HEADER_MENU_BUTTON}
               first={
                 hasBrowser
                   ? (close) => (
@@ -671,10 +678,11 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
               }
             />
             <MenuButton
-              label="Copy"
+              label={copyLabel(copied, 'Copy')}
               title={
                 copied === 'idle' ? 'Copy the Session link, its ID, or its pull request' : copyLabel(copied, 'Copy')
               }
+              face={HEADER_MENU_BUTTON}
               width="w-64"
               menuChildren={(close) => (
                 <>
@@ -720,14 +728,20 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                 </>
               )}
             >
-              {copyLabel(copied, 'Copy')}
+              {copied === 'copied' ? (
+                <span aria-hidden className="text-ok">
+                  ✓
+                </span>
+              ) : (
+                <CopyIcon />
+              )}
             </MenuButton>
             {onPopOut && (
               <Button
                 variant="plain"
                 aria-label="Open in a window"
                 title={`Open this Session in a window of its own${popOutKey ? ` (${popOutKey})` : ''}. Closing the window brings it back here.`}
-                className="px-2.5 py-1 text-xs"
+                className={HEADER_BUTTON}
                 onClick={onPopOut}
               >
                 <DockWindowIcon />

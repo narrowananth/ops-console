@@ -1,18 +1,10 @@
-import {
-  resolveSnoozeChoices,
-  type Session,
-  type SessionGroup,
-  SessionSection,
-  SessionState,
-} from '@ops-console/shared';
+import { type Session, type SessionGroup, SessionSection, SessionState } from '@ops-console/shared';
 import { type ReactNode, useRef, useState } from 'react';
 import { MenuButton, MenuItem } from '../browser/menu-button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { useSessionGroupActions } from '../lib/session-groups-queries';
-import { type LifecycleCall, useSessionLifecycleSetting } from '../lib/session-lifecycle-queries';
+import type { LifecycleCall } from '../lib/session-lifecycle-queries';
 import { settleBlocker, showNotice } from './session-lifecycle';
-
-const HEADING = 'px-2.5 pt-2 pb-1 text-[11px] font-semibold tracking-[0.06em] text-neutral-600 uppercase';
 
 /** A folded group's most urgent status in place of its count: waiting on the operator, then working (t3code). */
 function urgentOf(members: Session[]): { text: string; tone: string } | null {
@@ -30,7 +22,7 @@ function urgentOf(members: Session[]): { text: string; tone: string } | null {
 /**
  * One Session group under its heading in a section of the inbox (t3code's thread groups). The heading folds the group,
  * drags to move it among groups, takes a dropped row into the group, and has the group's menu: New Session in group,
- * Edit group, Pin, Settle, Snooze or Wake its Sessions in this section, and Ungroup.
+ * Edit group, Pin or Settle its Sessions in this section, and Ungroup.
  */
 export function GroupBlock({
   group,
@@ -63,7 +55,6 @@ export function GroupBlock({
   children: ReactNode;
 }) {
   const actions = useSessionGroupActions();
-  const setting = useSessionLifecycleSetting();
   const [editing, setEditing] = useState(false);
   const urgent = folded ? urgentOf(members) : null;
   const act = (close: () => void, sessions: Session[], call: LifecycleCall) => {
@@ -121,7 +112,7 @@ export function GroupBlock({
         <div className="flex-none opacity-0 group-hover/heading:opacity-100 group-focus-within/heading:opacity-100 has-[[aria-expanded=true]]:opacity-100">
           <MenuButton
             label={`Actions for group ${group.name}`}
-            title="New Session in group, edit, pin, settle, snooze or ungroup"
+            title="New Session in group, edit, pin, settle or ungroup"
             icon
             width="w-60"
             menuChildren={(close) => (
@@ -167,21 +158,6 @@ export function GroupBlock({
                   >
                     Settle group
                   </MenuItem>
-                )}
-                {section === SessionSection.Snoozed ? (
-                  <MenuItem onClick={() => act(close, members, { action: 'wake' })}>Wake group</MenuItem>
-                ) : (
-                  <>
-                    <div className={HEADING}>Snooze group</div>
-                    {resolveSnoozeChoices(setting.data?.snooze_presets ?? [], new Date()).map((choice) => (
-                      <MenuItem
-                        key={choice.id}
-                        onClick={() => act(close, members, { action: 'snooze', until: choice.until })}
-                      >
-                        {choice.label}
-                      </MenuItem>
-                    ))}
-                  </>
                 )}
                 <div className="my-1 border-t border-line" />
                 <MenuItem

@@ -1,4 +1,4 @@
-import { isSnoozed, RunOutcome, type Session } from '@ops-console/shared';
+import { RunOutcome, type Session } from '@ops-console/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRef } from 'react';
 import { useLiveEvent } from '../lib/live';
@@ -15,8 +15,8 @@ function outcomeText(outcome: RunOutcome | null, status: 'done' | 'failed', quie
 
 /**
  * Speaks what happens in Sessions other than the open one, for the life of the page: a Session that comes to need the
- * operator, and each run's end, as "Needs approval: Fix the cart". Snoozed and archived Sessions stay quiet. The region
- * lives outside the sidebar, which goes inert when folded.
+ * operator, and each run's end, as "Needs approval: Fix the cart". Archived Sessions stay quiet. The region lives
+ * outside the sidebar, which goes inert when folded.
  */
 export function BackgroundSessionAnnouncer() {
   const client = useQueryClient();
@@ -28,7 +28,7 @@ export function BackgroundSessionAnnouncer() {
     if (sessionId === openSessionId() || said.has(key)) return;
     said.add(key);
     const session = client.getQueryData<Session[]>(queryKeys.sessions)?.find((one) => one.id === sessionId);
-    if (session && (session.archived_at !== null || isSnoozed(session, Date.now()))) return;
+    if (session && session.archived_at !== null) return;
     queued.current.push(`${status}: ${session?.title || 'Session'}`);
     // Events of one moment are read as one line: a second write would replace the first unheard.
     if (queued.current.length === 1) {

@@ -1,6 +1,5 @@
 import {
   ErrorCode,
-  isIndefiniteSnooze,
   PrState,
   type Repo,
   SESSION_JUMP_COMMANDS,
@@ -12,7 +11,6 @@ import {
   SettledBy,
   SubagentStatus,
   sessionSection,
-  snoozeWakeLabel,
   sortSection,
 } from '@ops-console/shared';
 import { useEffect, useState } from 'react';
@@ -60,6 +58,7 @@ import {
 } from './session-hover-card';
 import {
   LifecycleNotice,
+  ROW_BUTTON,
   SessionMenu,
   settleBlocker,
   showNotice,
@@ -418,13 +417,13 @@ function settledTip(session: Session, pulls: SessionPull[], days: number | null)
  */
 type DropTarget = { section: SessionSection; beforeId: string | null; groupId?: string | null };
 
-/** What the hover button of a row does in its section: Wake a snoozed row, Reopen a settled one, else Settle. */
-type QuickAction = 'settle' | 'unsettle' | 'wake';
+/** What the hover button of a row does in its section: Reopen a settled row, else Settle. */
+type QuickAction = 'settle' | 'unsettle';
 
 const quickActionOf = (section: SessionSection): QuickAction =>
-  section === SessionSection.Snoozed ? 'wake' : section === SessionSection.Settled ? 'unsettle' : 'settle';
+  section === SessionSection.Settled ? 'unsettle' : 'settle';
 
-const QUICK_LABEL: Record<QuickAction, string> = { settle: 'Settle', unsettle: 'Reopen', wake: 'Wake' };
+const QUICK_LABEL: Record<QuickAction, string> = { settle: 'Settle', unsettle: 'Reopen' };
 
 type QuickHandlers = {
   /** A press with the pointer: a click acts on the row, a drag acts on every row it passes over. */
@@ -434,7 +433,7 @@ type QuickHandlers = {
 };
 
 /**
- * Settle, Reopen or Wake on hover (t3code's row controls). Press and drag down or up from it to act on a run of rows in
+ * Settle or Reopen on hover (t3code's row controls). Press and drag down or up from it to act on a run of rows in
  * the same section; Escape cancels.
  */
 function QuickAction({
@@ -465,7 +464,7 @@ function QuickAction({
         // A pointer press already acted on pointer up; a key press arrives as a click with no pointer.
         if (event.detail === 0) handlers.keyboard(session, action);
       }}
-      className="absolute top-1/2 right-9 -translate-y-1/2 cursor-pointer touch-none rounded-md border border-line bg-card px-1.5 py-0.5 text-[11px] text-neutral-800 opacity-0 shadow-sm group-hover:opacity-100 group-focus-within:opacity-100 hover:border-accent-400 focus-visible:opacity-100 disabled:cursor-not-allowed disabled:opacity-0 group-hover:disabled:opacity-50"
+      className={`absolute top-1/2 right-10 -translate-y-1/2 touch-none px-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 disabled:cursor-not-allowed disabled:opacity-0 group-hover:disabled:opacity-50 ${ROW_BUTTON}`}
     >
       {QUICK_LABEL[action]}
     </button>
@@ -474,7 +473,7 @@ function QuickAction({
 
 /**
  * Three lines: the Repo's badge and name, with the state word and time; the title; then the branch, the pull requests
- * and the model. A snoozed row shows its wake time where the time since active was.
+ * and the model.
  */
 function SessionRow({
   session,
@@ -482,7 +481,6 @@ function SessionRow({
   repo,
   runStart,
   selected,
-  now,
   autoSettleDays,
   onSelect,
   onDragStart,
@@ -495,19 +493,17 @@ function SessionRow({
   repo: Repo | null;
   runStart: string | null;
   selected: boolean;
-  now: number;
   autoSettleDays: number | null;
   onSelect: () => void;
   onDragStart: () => void;
   onDrop: (target: DropTarget) => void;
-  /** A drag down or up from a Settle, Reopen or Wake button covers this row. */
+  /** A drag down or up from a Settle or Reopen button covers this row. */
   inRange: boolean;
-  /** Settle, Reopen or Wake on this row: a press, or the start of a drag over a range of rows. */
+  /** Settle or Reopen on this row: a press, or the start of a drag over a range of rows. */
   onQuick: QuickHandlers;
 }) {
   const pulls = useSessionPulls(session, session.settled_by === SettledBy.PullRequest);
   const tip = settledTip(session, pulls, autoSettleDays);
-  const wake = section === SessionSection.Snoozed ? session.snoozed_until : null;
   // Files dragged from the computer are over the row: dropped, they open the Session in its composer (t3code).
   const [filesOver, setFilesOver] = useState(false);
   return (
@@ -586,24 +582,13 @@ function SessionRow({
                   {STATE_WORD[session.state]}
                 </span>
               )}
-              {wake !== null ? (
+              {session.state !== SessionState.Working && (
                 <span
                   className="flex-none text-[11px] text-neutral-600 tabular-nums"
-                  title={
-                    isIndefiniteSnooze(wake) ? 'Snoozed until you wake it' : `Wakes ${new Date(wake).toLocaleString()}`
-                  }
+                  title={`Started ${new Date(session.created_at).toLocaleString()}, last active ${new Date(session.last_active_at).toLocaleString()}`}
                 >
-                  {snoozeWakeLabel(wake, now)}
+                  {ago(session.last_active_at).replace(/ ago$/, '')}
                 </span>
-              ) : (
-                session.state !== SessionState.Working && (
-                  <span
-                    className="flex-none text-[11px] text-neutral-600 tabular-nums"
-                    title={`Started ${new Date(session.created_at).toLocaleString()}, last active ${new Date(session.last_active_at).toLocaleString()}`}
-                  >
-                    {ago(session.last_active_at).replace(/ ago$/, '')}
-                  </span>
-                )
               )}
             </span>
           </span>
@@ -631,7 +616,7 @@ function SessionRow({
         </button>
       </HoverCard>
       <QuickAction session={session} section={section} handlers={onQuick} />
-      <SessionMenu session={session} snoozed={wake !== null} />
+      <SessionMenu session={session} />
       {isBusy(session) && <RowStop session={session} />}
     </li>
   );
@@ -679,7 +664,6 @@ const SECTIONS: { section: SessionSection; label: string; dot: string }[] = [
   { section: SessionSection.Pinned, label: 'Pinned', dot: 'bg-accent' },
   { section: SessionSection.Active, label: 'Active', dot: 'bg-neutral-400' },
   { section: SessionSection.Working, label: 'Working', dot: 'bg-ok' },
-  { section: SessionSection.Snoozed, label: 'Snoozed', dot: 'bg-info' },
   { section: SessionSection.Settled, label: 'Settled', dot: 'bg-neutral-300' },
 ];
 
@@ -690,7 +674,6 @@ function crossCall(from: SessionSection, to: SessionSection): LifecycleCall | nu
   if (to !== SessionSection.Active && to !== SessionSection.Working) return null;
   if (from === SessionSection.Pinned) return { action: 'unpin' };
   if (from === SessionSection.Settled) return { action: 'unsettle' };
-  if (from === SessionSection.Snoozed) return { action: 'wake' };
   return null;
 }
 
@@ -710,7 +693,7 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
   const [dragged, setDragged] = useState<
     { kind: 'session'; session: Session; from: SessionSection } | { kind: 'group'; groupId: string } | null
   >(null);
-  // A drag down or up from a row's Settle, Reopen or Wake button: the rows it covers.
+  // A drag down or up from a row's Settle or Reopen button: the rows it covers.
   const [range, setRange] = useState<{ section: SessionSection; ids: Set<string> } | null>(null);
   // Settled pages: how many rows each Settled list shows, by section or section and group.
   const [settledShown, setSettledShown] = useState<Record<string, number>>({});
@@ -739,9 +722,6 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
     document.querySelector<HTMLInputElement>('input[aria-label="Search Sessions"]')?.focus();
     takeSearchRequest();
   }, [searchRequested, takeSearchRequest]);
-  const anySnoozed = (sessions.data ?? []).some((session) => session.snoozed_until !== null);
-  // A wake time that passes moves its row back without a reload.
-  const now = useNow(anySnoozed, 30_000);
   // The inbox in its order, as it shows: the sections top to bottom, a folded one left out (t3code thread order).
   const order: string[] = [];
   const step = (by: 1 | -1) => {
@@ -804,7 +784,7 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
   );
   // A grouped Session stays with its group while it runs: it does not move to Working (t3code's group order).
   const sectionOf = (session: Session) => {
-    const section = sessionSection(session, now, workingOn);
+    const section = sessionSection(session, workingOn);
     return groupsOn && session.group_id !== null && section === SessionSection.Working
       ? SessionSection.Active
       : section;
@@ -927,7 +907,6 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
       repo={repoOf(session)}
       runStart={runStartOf(session)}
       selected={selected === session.id}
-      now={now}
       autoSettleDays={lifecycle.data?.auto_settle_after_days ?? null}
       onSelect={() => onSelect(session.id)}
       onDragStart={() => setDragged({ kind: 'session', session, from: section })}
@@ -964,7 +943,7 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
   const group = ({ section, label, dot }: (typeof SECTIONS)[number]) => {
     const rows = rowsOf(section);
     // While a row is dragged, an empty Pinned, Active or Settled shows, to be dropped onto.
-    const target = dragged !== null && section !== SessionSection.Working && section !== SessionSection.Snoozed;
+    const target = dragged !== null && section !== SessionSection.Working;
     if (rows.length === 0 && !target) return null;
     // Settled starts folded: its stored key records an unfold.
     const settled = section === SessionSection.Settled;
@@ -976,8 +955,8 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
     const blocks = groupsHere.map((one) => {
       const members = inGroup(rows, one.id);
       const key = `${section}:${one.id}`;
-      // Snoozed and Settled groups start folded; the browser remembers each opened or closed group.
-      const closed = groupFolds[key] ?? (section === SessionSection.Snoozed || settled);
+      // Settled groups start folded; the browser remembers each opened or closed group.
+      const closed = groupFolds[key] ?? settled;
       const page = paged(key, settled, members);
       const showing = closed ? page.shown.filter((session) => session.id === selected) : page.shown;
       visible.push(...showing.map((session) => session.id));

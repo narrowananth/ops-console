@@ -175,18 +175,6 @@ describe('Resume at reset', () => {
     expect(daemon.sdk.calls).toHaveLength(1);
   });
 
-  it('snoozes the Session until a minute past the reset with Snooze until the reset on', async () => {
-    const daemon = await start();
-    await api(daemon).patch('/settings', { agent_runtime: { ...AGENT_RUNTIME_DEFAULTS, snooze_limited: true } });
-    const personal = await addSignedIn(daemon, 'personal');
-    const resetsAt = hoursFromNow(1);
-    await usedUntil(daemon, personal.configDir, resetsAt);
-    const id = await limitedRun(daemon);
-    const session = (await api(daemon).get(`/sessions/${id}`)).body.data;
-    expect(session.snoozed_until).toBe(new Date(Date.parse(resetsAt) + 60_000).toISOString());
-    expect((await runOf(daemon, id)).resume).not.toBeNull();
-  });
-
   it("does not resume once the operator chose Don't resume", async () => {
     const daemon = await start();
     const personal = await addSignedIn(daemon, 'personal');

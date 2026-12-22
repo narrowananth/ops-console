@@ -1,6 +1,7 @@
 import type { Repo } from '@ops-console/shared';
 import {
   type EditedMessage,
+  ErrorCode,
   FollowUpBehavior,
   type Message,
   type QueuedMessage,
@@ -11,6 +12,7 @@ import {
   sideChatCommand,
 } from '@ops-console/shared';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { z } from 'zod';
 import { ApprovalPrompts } from '../agents/approval-prompts';
 import { ConnectionTrouble } from '../agents/connection-trouble';
@@ -20,8 +22,10 @@ import { SecretRequestCards } from '../agents/secret-request-card';
 import { StopRun } from '../agents/stop-run';
 import { responseAction } from '../agents/transcript';
 import { PaperClip } from '../components/ui/attachment-viewer';
+import { buttonClasses } from '../components/ui/button';
 import { ClockIcon, PauseCircleIcon, PencilIcon, SendIcon } from '../components/ui/icons';
 import { runCommand, useCommand, useShortcutLabel } from '../keybindings/commands';
+import { ApiError } from '../lib/api';
 import { useFollowUpBehavior } from '../lib/follow-up';
 import { modelShortName } from '../lib/model-names';
 import { useFanOut, useQuestions, useRunQueue, useSendMessage, useStartSideChat, warmSession } from '../lib/queries';
@@ -443,6 +447,10 @@ export function SessionComposer({
             ? 'Waiting for the attached files to upload'
             : 'Enter sends. Shift+Enter adds a new line.';
 
+  // The Session's agent has no account to run on: an alert with the way to Settings › Accounts, not a status line.
+  const noAccount =
+    send.error instanceof ApiError && send.error.code === ErrorCode.NoAccount ? send.error.message : null;
+
   return (
     <div
       ref={frame}
@@ -461,6 +469,20 @@ export function SessionComposer({
           className="rounded-lg border border-accent-300 bg-accent-100 px-3 py-2 text-accent-900 text-xs"
         >
           {session.last_error}
+        </div>
+      )}
+      {noAccount && (
+        <div
+          role="alert"
+          className="flex items-center gap-3 rounded-lg border border-accent-300 bg-accent-100 px-3 py-2 text-accent-900 text-xs"
+        >
+          <span className="min-w-0 flex-1">{noAccount}</span>
+          <Link
+            to="/settings?tab=accounts"
+            className={buttonClasses({ className: 'flex-none px-3 py-1.25 text-xs no-underline text-text' })}
+          >
+            Open Accounts
+          </Link>
         </div>
       )}
       {reverted && <RevertNote reverted={reverted} onClose={onRevertedClose} />}
@@ -550,7 +572,8 @@ export function SessionComposer({
           onSubmit={() => void submit()}
           onKey={onKey}
           status={
-            send.isError && (
+            send.isError &&
+            noAccount === null && (
               <span role="alert" className="text-xs text-accent-700">
                 {send.error.message}
               </span>

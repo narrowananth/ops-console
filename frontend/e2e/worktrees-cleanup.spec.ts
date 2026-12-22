@@ -361,8 +361,6 @@ const ARCHIVED = {
   settled_at: null,
   settled_by: null,
   reopened_at: null,
-  snoozed_at: null,
-  snoozed_until: null,
   auto_settle: true,
   archived_at: NOW,
 };

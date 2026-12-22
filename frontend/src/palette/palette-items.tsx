@@ -7,7 +7,6 @@ import {
   MODEL_PICKER_JUMP_COMMANDS,
   RELEASE_REPO,
   type Repo,
-  resolveSnoozeChoices,
   SESSION_JUMP_COMMANDS,
   type Session,
   SessionKind,
@@ -18,7 +17,6 @@ import { z } from 'zod';
 import { serverAddress } from '../browser/servers';
 import {
   BranchIcon,
-  ClockIcon,
   CopyIcon,
   ExternalIcon,
   FolderIcon,
@@ -45,13 +43,12 @@ import {
 } from '../lib/queries';
 import { readStored, setStored } from '../lib/remember';
 import { useSessionGroupActions, useSessionGroups } from '../lib/session-groups-queries';
-import { useSessionLifecycleSetting } from '../lib/session-lifecycle-queries';
 import { ascending } from '../lib/sort';
 import { useRegenerateTitle } from '../lib/text-generation-queries';
 import { GENERAL_SECTION_LABELS } from '../settings/general-pane';
 import { TABS } from '../settings/tabs';
 import { pullRequestPath, sessionDraftKey, sessionPath } from '../workspace/links';
-import { limitResetOf, settleBlocker, snoozeBlocker, useLifecycleAct } from '../workspace/session-lifecycle';
+import { limitResetOf, settleBlocker, useLifecycleAct } from '../workspace/session-lifecycle';
 import { useSessionNavigation } from '../workspace/session-navigation';
 import {
   numberItems,
@@ -161,7 +158,6 @@ export function usePaletteSources(query: string, open: boolean): PaletteSources 
   const visited = useSessionNavigation((state) => state.recent);
   const anonymous = useCreateAnonymousSession();
   const act = useLifecycleAct();
-  const lifecycle = useSessionLifecycleSetting();
   const appearance = useAppearanceMode();
   const runs = useAgentRuns();
   const regenerate = useRegenerateTitle();
@@ -366,7 +362,6 @@ export function usePaletteSources(query: string, open: boolean): PaletteSources 
       },
       ...sessionActions(activeSession, {
         act,
-        presets: lifecycle.data?.snooze_presets ?? [],
         run: runs.data?.find((one) => one.session.id === activeSession.id),
         controls,
         regenerate,
@@ -698,7 +693,6 @@ export function usePaletteSources(query: string, open: boolean): PaletteSources 
 /** What the open Session's menu rows need, gathered by `usePaletteSources`. */
 type SessionMenuContext = {
   act: ReturnType<typeof useLifecycleAct>;
-  presets: Parameters<typeof resolveSnoozeChoices>[0];
   run: AgentRun | undefined;
   controls: ReturnType<typeof useRunControls>;
   regenerate: ReturnType<typeof useRegenerateTitle>;
@@ -708,15 +702,12 @@ type SessionMenuContext = {
 };
 
 /**
- * The open Session's menu (t3code lists the thread's menu): pin, settle or reopen, the usage limit's Resume, Snooze
- * until reset and Cancel auto-resume, snooze or wake, groups, Regenerate title, Copy branch, linked pull requests,
- * auto-settle and archive. Rename has no row, as in t3code; Copy link and Copy Session ID are rows of their own.
+ * The open Session's menu (t3code lists the thread's menu): pin, settle or reopen, the usage limit's Resume and Cancel
+ * auto-resume, groups, Regenerate title, Copy branch, linked pull requests, auto-settle and archive. Rename has no row, as in t3code; Copy link and Copy Session ID are rows of their own.
  */
 function sessionActions(session: Session, ctx: SessionMenuContext): PaletteEntry[] {
   const { act } = ctx;
   const settleWhy = settleBlocker(session);
-  const snoozeWhy = snoozeBlocker(session);
-  const snoozed = session.snoozed_until !== null && Date.parse(session.snoozed_until) > Date.now();
   const reset = limitResetOf(ctx.run);
   const failed = (error: Error) => showPaletteNotice(error.message, true);
   const rows: PaletteEntry[] = [
@@ -757,18 +748,6 @@ function sessionActions(session: Session, ctx: SessionMenuContext): PaletteEntry
       searchTerms: ['resume', 'usage limit', 'limit', 'account'],
       run: () => ctx.controls.resume.mutate(undefined, { onError: failed }),
     });
-    if (Date.parse(reset) > Date.now()) {
-      rows.push({
-        kind: 'action',
-        value: 'session-action:snooze-until-reset',
-        title: 'Snooze until the limit resets',
-        description: snoozeWhy ?? new Date(reset).toLocaleString(),
-        disabled: snoozeWhy !== null,
-        searchTerms: ['snooze', 'usage limit', 'reset'],
-        icon: <ClockIcon />,
-        run: () => void act(session, { action: 'snooze', until: reset }),
-      });
-    }
     if (ctx.run?.resume?.at) {
       rows.push({
         kind: 'action',
@@ -778,50 +757,6 @@ function sessionActions(session: Session, ctx: SessionMenuContext): PaletteEntry
         run: () => ctx.controls.cancelResume.mutate(undefined, { onError: failed }),
       });
     }
-  }
-  if (snoozed) {
-    rows.push({
-      kind: 'action',
-      value: 'session-action:wake',
-      title: 'Wake Session',
-      searchTerms: ['wake', 'unsnooze', 'snoozed'],
-      icon: <ClockIcon />,
-      run: () => void act(session, { action: 'wake' }),
-    });
-  } else {
-    rows.push({
-      kind: 'submenu',
-      value: 'session-action:snooze',
-      title: 'Snooze Session',
-      description: snoozeWhy ?? undefined,
-      disabled: snoozeWhy !== null,
-      searchTerms: ['snooze', 'later', 'remind', 'hide'],
-      icon: <ClockIcon />,
-      groups: [
-        {
-          value: 'snooze',
-          label: 'Snooze until',
-          items: [
-            ...resolveSnoozeChoices(ctx.presets, new Date()).map(
-              (choice): PaletteAction => ({
-                kind: 'action',
-                value: `snooze:${choice.id}`,
-                title: choice.label,
-                searchTerms: [choice.label, 'snooze'],
-                run: () => void act(session, { action: 'snooze', until: choice.until }),
-              }),
-            ),
-            {
-              kind: 'action',
-              value: 'snooze:custom',
-              title: 'Custom…',
-              searchTerms: ['custom', 'date', 'time', 'snooze'],
-              run: () => openPaletteDialog({ kind: 'snooze', session }),
-            },
-          ],
-        },
-      ],
-    });
   }
   if (ctx.groupsOn) {
     rows.push({
