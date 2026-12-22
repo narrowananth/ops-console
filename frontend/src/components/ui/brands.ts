@@ -1,6 +1,7 @@
 // Brand marks from Simple Icons (CC0-1.0, simpleicons.org), and from the SVG Logos set (CC0-1.0) where Simple Icons has none
 // (AWS, Azure, CloudWatch). Generated; edit by re-running the import, not by hand. Drawn here: slashdocs, and the marks
-// of the agents Simple Icons lacks or has no plain shape for (Codex, Grok, DeepSeek, Antigravity) beside Gemini's.
+// of the agents Simple Icons lacks or has no plain shape for (Codex, Grok, DeepSeek, Antigravity) beside Gemini's, and
+// Tailscale's dots, the faded ones as rings.
 
 /** `evenodd`: the path's inner shapes are holes, as an eye or a letter's counter. */
 export type Brand = { title: string; hex: string; path: string; viewBox?: string; evenodd?: boolean };
@@ -378,6 +379,12 @@ export const BRANDS = {
     title: 'uv',
     hex: '#DE5FE9',
     path: 'm0 .1058.0504 11.9496.0403 9.5597c.0055 1.3199 1.08 2.3854 2.4 2.3798l9.5596-.0403 5.9749-.0252.6075-.0026c1.316-.0056 2.3799-1.0963 2.3799-2.4123h1.0946v2.3894L24 23.9042 23.8992.005 12.9056.0513l.0463 9.5245v5.9637h-1.9583L11.04 9.584 10.9936.0594Z',
+  },
+  tailscale: {
+    title: 'Tailscale',
+    hex: '#242424',
+    evenodd: true,
+    path: 'M1 3.5a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0ZM2.1 3.5a1.4 1.4 0 1 0 2.8 0a1.4 1.4 0 1 0 -2.8 0ZM9.5 3.5a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0ZM10.6 3.5a1.4 1.4 0 1 0 2.8 0a1.4 1.4 0 1 0 -2.8 0ZM18 3.5a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0ZM19.1 3.5a1.4 1.4 0 1 0 2.8 0a1.4 1.4 0 1 0 -2.8 0ZM1 12a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0ZM9.5 12a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0ZM18 12a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0ZM1 20.5a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0ZM2.1 20.5a1.4 1.4 0 1 0 2.8 0a1.4 1.4 0 1 0 -2.8 0ZM9.5 20.5a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0ZM18 20.5a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0ZM19.1 20.5a1.4 1.4 0 1 0 2.8 0a1.4 1.4 0 1 0 -2.8 0Z',
   },
 } satisfies Record<string, Brand>;
 
