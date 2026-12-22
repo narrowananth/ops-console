@@ -128,6 +128,33 @@ export function antigravityRoute(endpoints: SignInEndpoints | undefined): CloudC
         requestType: 'agent',
       };
     },
+    /**
+     * Antigravity's quota, from `fetchAvailableModels`: each model's `quotaInfo` names the share of its 5-hour window
+     * left and when it resets. The model with least left stands for the account (t3code reads the CLI's 5h bucket).
+     */
+    async limits(tokens, signal) {
+      const projectId = await project(tokens, signal);
+      const listed = await cloudCodeCall(
+        base,
+        'fetchAvailableModels',
+        headers(tokens),
+        { project: projectId },
+        signal,
+        'Antigravity quota',
+      );
+      let tightest: { left: number; resetsAt: string | null } | null = null;
+      for (const raw of Object.values(rec(listed.models))) {
+        const quota = rec(rec(raw).quotaInfo);
+        const left = typeof quota.remainingFraction === 'number' ? quota.remainingFraction : null;
+        if (left === null) continue;
+        const reset = Date.parse(str(quota.resetTime));
+        const resetsAt = Number.isFinite(reset) && reset > 0 ? new Date(reset).toISOString() : null;
+        if (tightest === null || left < tightest.left) tightest = { left, resetsAt };
+      }
+      if (tightest === null) return null;
+      const pct = Math.round(Math.min(Math.max(1 - tightest.left, 0), 1) * 1000) / 10;
+      return { fiveHour: { pct, resetsAt: tightest.resetsAt }, weekly: null };
+    },
     async models(tokens, signal): Promise<AgentModel[]> {
       const projectId = await project(tokens, signal);
       const listed = await cloudCodeCall(

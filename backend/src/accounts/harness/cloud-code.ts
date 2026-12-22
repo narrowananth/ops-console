@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { UsageReading } from '../usage-source';
 import { AGENT_MODELS, type Agent, type AgentModel, Effort } from '@ops-console/shared';
 import type { ProviderTokens } from '../sign-in/provider-sign-in';
 import { type AnthropicEvent, arr, estimateTokens, isRecord, type Json, parseJson, rec, str } from './anthropic';
@@ -164,6 +165,8 @@ export type CloudCodeProvider = {
   envelope(content: Json, model: string, project: string, request: Json): Json;
   /** The account's models, from Cloud Code. */
   models(tokens: ProviderTokens, signal: AbortSignal): Promise<AgentModel[]>;
+  /** The account's usage windows, where the provider names them. */
+  limits?(tokens: ProviderTokens, signal: AbortSignal): Promise<Omit<UsageReading, 'email'> | null>;
 };
 
 /**
@@ -235,6 +238,10 @@ export class CloudCodeRoute implements HarnessRoute {
 
   countTokens(request: Json): number {
     return estimateTokens(request);
+  }
+
+  async limits(tokens: ProviderTokens, signal: AbortSignal): Promise<Omit<UsageReading, 'email'> | null> {
+    return this.provider.limits ? this.provider.limits(tokens, signal) : null;
   }
 
   models(tokens: ProviderTokens, signal: AbortSignal): Promise<AgentModel[]> {

@@ -495,6 +495,12 @@ async function handle(message) {
       return reply({ type: 'chatgptAuthTokens' });
     case 'skills/extraRoots/set':
       return reply({});
+    // The script's `rateLimits` (the two windows), or none read yet.
+    case 'account/rateLimits/read': {
+      const script = readJson('script.json', {});
+      if (!script.rateLimits) return fail(-32600, 'no rate limits for this account');
+      return reply({ rateLimits: script.rateLimits, rateLimitResetCredits: script.resetCredits ?? null });
+    }
     case 'model/list': {
       const script = readJson('script.json', {});
       if (script.modelListHangs) return;
