@@ -221,7 +221,13 @@ describe('spawn parallel Sessions', () => {
       (state) => state === 'idle',
       'the billing Session to finish',
     );
-    expect(ctx.daemon.sdk.calls).toHaveLength(1);
+    // Only billing ran; its result then reached the parent as a message, which started the parent's turn.
+    await until(
+      () => ctx.daemon.sdk.calls.length,
+      (count) => count === 2,
+      'the report to reach the parent',
+    );
+    expect(ctx.daemon.sdk.calls[1]?.prompt).toContain(`<session_message from="${billing?.id}"`);
   });
 
   it('shows each child to its parent by call, and the parent to each child, until the parent is deleted (9, 10, 11)', async () => {

@@ -92,10 +92,10 @@ export interface SessionDelegation {
 /** What a wait or status read tells the agent to do next. */
 export function waitNote(result: WaitResult): string {
   if (result.sessions.some((one) => one.state === DelegatedState.Asks)) {
-    return 'A Session asks a question: answer it with answer_session_question when the answer follows from its task or the operator\'s instructions; otherwise ask the operator. Never guess an answer.';
+    return "A Session asks a question: answer it with answer_session_question when the answer follows from its task or the operator's instructions; otherwise ask the operator. Never guess an answer.";
   }
   if (result.timed_out) {
-    return 'The wait timed out; the Sessions still work. Each one\'s result reaches you as a message when it finishes, so end your turn when no other work is left instead of waiting again.';
+    return "The wait timed out; the Sessions still work. Each one's result reaches you as a message when it finishes, so end your turn when no other work is left instead of waiting again.";
   }
   return 'Every Session named has stopped working.';
 }
@@ -120,7 +120,8 @@ export function delegationTools(delegation: SessionDelegation, sessionId: string
       'session_status',
       "Reads the Sessions this Session started with spawn_sessions: each one's state (working, asks_question, needs_operator, finished, idle), its branch, pull request, open question and, once finished, its final reply as result. Leave out session_ids to read all of them. Do not poll a working Session: its result reaches you as a message when it finishes.",
       sessionStatusInputSchema.shape,
-      (args) => answer(() => ({ sessions: delegation.status(sessionId, args.session_ids) }), 'the Sessions could not be read'),
+      (args) =>
+        answer(() => ({ sessions: delegation.status(sessionId, args.session_ids) }), 'the Sessions could not be read'),
     ),
     tool(
       'wait_for_sessions',

@@ -37,6 +37,7 @@ import {
   type Subagent,
   SubagentStatus,
   splitAttachments,
+  splitSessionMessage,
 } from '@ops-console/shared';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
@@ -57,6 +58,7 @@ import { TextGenerationService, type TitleRepo } from '../text-generation/text-g
 import { TriggersService } from '../triggers/triggers.service';
 import { refuseAboveCeiling } from './access-ceiling';
 import { AGENT_CONFIG, type AgentConfig } from './agent-config';
+import type { SessionDelegation } from './delegation-tools';
 import {
   AGENT_EFFORTS,
   type AgentDriver,
@@ -85,7 +87,6 @@ import { HandoffSettings } from './handoff-settings';
 import { McpApps, withMcpApps } from './mcp-apps';
 import { type Intercepted, MessageInterceptors } from './message-interceptors';
 import type { NewRelicQuery } from './new-relic-tool';
-import type { SessionDelegation } from './delegation-tools';
 import { toMessages } from './parts';
 import {
   PR_ACTION_TOOLS,
@@ -311,6 +312,14 @@ const othersOf = (turns: Record<Conversation, Message[]>, own: Conversation): Me
   (['claude', 'codex', 'cursor'] as const)
     .filter((store) => store !== own)
     .reduce<Message[]>((all, store) => inTimeOrder(turns[store], all), []);
+
+/** A user message another Session's agent sent, unwrapped and marked with that Session. */
+function withSender(message: Message): Message {
+  const [only] = message.parts;
+  if (message.role !== 'user' || message.parts.length !== 1 || only?.kind !== 'text') return message;
+  const { from, text } = splitSessionMessage(only.text);
+  return from === null ? message : { ...message, parts: [{ kind: 'text', text }], from_session: from };
+}
 
 @Injectable()
 export class AgentRuntime implements OnModuleDestroy {
@@ -1336,7 +1345,7 @@ export class AgentRuntime implements OnModuleDestroy {
 
   /** The transcript, oldest first, with the in-flight message last while a run streams. */
   async messages(sessionId: string): Promise<Message[]> {
-    return [...this.clearedMessages(sessionId), ...(await this.currentMessages(sessionId))];
+    return [...this.clearedMessages(sessionId), ...(await this.currentMessages(sessionId))].map(withSender);
   }
 
   /** The conversations `/clear` closed, oldest first, each followed by its New session line. */

@@ -16,6 +16,7 @@ import { PullRequestOpeningService } from './pull-request-opening.service';
 import { PullRequestsService } from './pull-requests.service';
 import { RepoJoinService } from './repo-join.service';
 import { SessionAutoSettle } from './session-auto-settle';
+import { SessionDelegationService } from './session-delegation.service';
 import { SessionDiffs } from './session-diffs.service';
 import { SessionSpawnService } from './session-spawn.service';
 import { StorageCleanupController } from './storage-cleanup.controller';
@@ -55,6 +56,7 @@ export class WorkspaceModule {
         AnonymousSessionsService,
         RepoJoinService,
         SessionSpawnService,
+        SessionDelegationService,
         SessionAutoSettle,
         SessionDiffs,
         StorageCleanupService,
