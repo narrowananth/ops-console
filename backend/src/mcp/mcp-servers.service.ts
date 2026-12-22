@@ -71,6 +71,7 @@ import {
   unwrapLauncher,
   withoutCmd,
 } from './launcher';
+import { onDemandPlaces, readStartList, writeStartList } from './on-demand';
 import { PROBE, type Probe, type ProbedServer, RETRY_WAIT_MS } from './probe';
 import type { SignInChecks } from './sign-in-checks';
 
@@ -284,6 +285,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
   async update(name: string, body: UpdateMcpServer): Promise<McpServer> {
     const current = this.require(await this.servers(), name);
     this.assertNotConsole(body.transport ?? current.transport, body.target, body.env);
+    if (body.start_with_session !== undefined) await this.setStartWithSession(current, body.start_with_session);
     if (body.enabled !== undefined) this.setEnabled(name, body.enabled);
     const changesConfig = [body.transport, body.target, body.scope, body.env, body.headers].some(
       (v) => v !== undefined,
@@ -1240,6 +1242,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
       if (failure !== null) throw new ApiError(502, ErrorCode.UpstreamFailed, `${name} was not deleted: ${failure}`);
     }
     await this.dropEnv(name);
+    await this.dropStartWithSession(name);
     await this.hosted.forget(name);
     this.hosted.unrefuse(name);
     this.checks.delete(name);
@@ -1482,8 +1485,6 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     this.envs.set(name, env);
   }
 
-  private async dropEnv(name: string): Promise<void> {
-    await this.keychain.delete(secretsKey(name));
   /** A launcher server with no values: only its command is kept, so `canonical` copies it into every folder. */
   private async bindArgv(name: string, argv: string[]): Promise<void> {
     await this.keychain.delete(secretsKey(name));
@@ -1491,6 +1492,8 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     this.envs.set(name, {});
   }
 
+  private async dropEnv(name: string): Promise<void> {
+    await this.keychain.delete(secretsKey(name));
     await this.keychain.delete(argvKey(name));
     this.envs.set(name, {});
   }
@@ -1513,6 +1516,32 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     const stored = await this.keychain.get(secretsKey(name));
     if (stored === null) return {};
     return parseEnv(stored);
+  }
+
+  /** The list `mcp-exec` reads to start a server at once rather than at a Session's first call to it. */
+  private get startListFile(): string {
+    return onDemandPlaces(this.dataDir).startList;
+  }
+
+  private async setStartWithSession(server: McpServer, on: boolean): Promise<void> {
+    if (!server.on_demand) {
+      throw new ApiError(
+        400,
+        ErrorCode.ValidationFailed,
+        `${server.name} always starts with every Session: only a stdio server the console starts can wait for its first call`,
+      );
+    }
+    const others = (await readStartList(this.startListFile)).filter((name) => name !== server.name);
+    await writeStartList(this.startListFile, on ? [...others, server.name] : others);
+  }
+
+  private async dropStartWithSession(name: string): Promise<void> {
+    const list = await readStartList(this.startListFile);
+    if (list.includes(name))
+      await writeStartList(
+        this.startListFile,
+        list.filter((other) => other !== name),
+      );
   }
 
   private setEnabled(name: string, enabled: boolean): void {
@@ -1816,6 +1845,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         .all()
         .map((row) => row.name),
     );
+    const startList = new Set(await readStartList(this.startListFile));
     // A removed server only the Claude Code home still holds is left from a Remove made before the home kept every
     // server, not one added again: it stays removed, and the next copy between folders takes it out of the home.
     const leftover = (name: string) =>
@@ -1864,6 +1894,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         states.find((s) => s.status !== HealthStatus.Auth) ??
         states[0] ?? { status: HealthStatus.Fail, detail: 'no signed-in Claude account', tools: [] as string[] };
       const enabled = !disabled.has(name);
+      const onDemand = unwrapped !== null && !bridged && entry.transport === McpTransport.Stdio;
       const secrets = [...Object.values(entry.headers), ...envSecrets(unwrapped ? await this.storedEnv(name) : {})];
       const hasHeaders = Object.keys(entry.headers).length > 0;
       const signIn: McpSignIn | null = bridged
@@ -1903,6 +1934,8 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         env_keys: envKeys,
         has_headers: hasHeaders,
         enabled,
+        on_demand: onDemand,
+        start_with_session: !onDemand || startList.has(name),
         registered: true,
         used_by: usedBy(name),
         sign_in: signIn,
@@ -1931,6 +1964,8 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         env_keys: [],
         has_headers: false,
         enabled: true,
+        on_demand: false,
+        start_with_session: true,
         registered: false,
         used_by: usedBy(row.name),
         sign_in: null,

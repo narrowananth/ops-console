@@ -953,6 +953,11 @@ Environment or PROD label: what it reaches is up to its Access Level alone.
 A server registered in Claude Code that gives the agent tools (Slack, Atlassian, a database). The
 console registers it in the Claude Code home and in every Claude account. It exposes tools; it does not sign anyone in. Integrations lists them beside the Connectors; a Connector or a Connection adds them.
 
+**Start with every Session**:
+A switch on a stdio MCP Server the launcher starts. Off, the default, the server waits for a Session's first call to it:
+until then the launcher answers the agent with the tools the server listed at its last start, kept 4 hours. On, it starts
+with every Session, as an http server or one of the console's own helpers always does. The Probe starts every server.
+
 **Probe**:
 A short Agent SDK session that reads which MCP Servers connect and which tools they give, then
 stops before the model runs.
