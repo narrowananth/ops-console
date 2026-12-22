@@ -384,9 +384,18 @@ export function PrFiles({ pr, viewed }: { pr: PullRequestDetail; viewed: ReturnT
         {pr.files.length > 0 && <WhitespaceToggle />}
         {pr.files.length > 0 && (
           <span
-            title="Files you ticked Viewed, kept in this browser. A file whose change changes reads unviewed again."
+            title={
+              viewed.onHost
+                ? `Files you ticked Viewed, kept on ${pr.host}: its own page shows the same ticks`
+                : 'Files you ticked Viewed, kept by the console for every browser'
+            }
             className="ml-auto flex items-center gap-2 whitespace-nowrap"
           >
+            {viewed.error && (
+              <span role="alert" className="text-warn">
+                Could not keep the tick: {viewed.error.message}
+              </span>
+            )}
             <span className={viewed.count === pr.files.length ? 'font-semibold text-ok' : ''}>
               {viewed.count} / {pr.files.length} viewed
             </span>
