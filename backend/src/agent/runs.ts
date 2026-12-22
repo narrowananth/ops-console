@@ -54,6 +54,11 @@ export type Run = {
   parts: Part[];
   /** The text part growing from stream deltas, until its block arrives whole. */
   growing: number | null;
+  /**
+   * Tool calls whose input still streams, by the content block they stream in: the step part each shows as, and the
+   * input's JSON so far. A call whose whole block arrives leaves; one left when the run ends was abandoned.
+   */
+  streamingCalls: { block: number; id: string; name: string; json: string; part: number }[];
   /** Part indexes changed since their last `session.output`; sent together once per `OUTPUT_EVERY_MS`. */
   outputDirty: Set<number>;
   /** Fires the next send of `outputDirty`; null when nothing waits. */

@@ -222,6 +222,61 @@ describe('runs', () => {
     close();
   });
 
+  it("shows a tool call's command while its input streams, and the call's whole block takes its place", async () => {
+    const daemon = await start();
+    const id = daemon.createSession({ access_mode: AccessMode.Full });
+    const halfway = gate();
+    daemon.sdk.script({
+      tool: 'Bash',
+      input: { command: 'pnpm exec vitest run backend/test/agent-sessions.test.ts' },
+      streams: { hold: halfway.promise },
+    });
+    const { events, close } = await listen(daemon);
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'Test' });
+    const tools = () =>
+      events.flatMap((event) =>
+        event.event === 'session.output' && event.data.part.kind === 'step' && event.data.part.tool
+          ? [{ index: event.data.part_index, tool: event.data.part.tool }]
+          : [],
+      );
+    const streaming = await until(
+      () => tools().at(-1),
+      (found) => found?.tool.kind === 'command' && found.tool.command !== '',
+    );
+    expect(streaming?.tool).toMatchObject({ name: 'Bash', status: 'running' });
+    expect('pnpm exec vitest run backend/test/agent-sessions.test.ts'.startsWith(String(streaming?.tool.command))).toBe(
+      true,
+    );
+    halfway.open();
+    await until(() => events.some((event) => event.event === 'session.finished'), Boolean);
+    const last = tools().at(-1);
+    expect(last?.index).toBe(streaming?.index);
+    expect(last?.tool).toMatchObject({
+      command: 'pnpm exec vitest run backend/test/agent-sessions.test.ts',
+      status: 'completed',
+    });
+    close();
+  });
+
+  it('marks a call whose input stopped streaming before it ran as failed', async () => {
+    const daemon = await start();
+    const id = daemon.createSession({ access_mode: AccessMode.Full });
+    daemon.sdk.script({ tool: 'Read', input: { file_path: '/repo/src/app.ts' }, streams: { abandon: true } });
+    const { events, close } = await listen(daemon);
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'Read' });
+    await until(() => events.some((event) => event.event === 'session.finished'), Boolean);
+    const last = events
+      .flatMap((event) =>
+        event.event === 'session.output' && event.data.part.kind === 'step' && event.data.part.tool
+          ? [event.data.part.tool]
+          : [],
+      )
+      .at(-1);
+    expect(last).toMatchObject({ name: 'Read', status: 'failed', output: 'The call stopped before it ran.' });
+    expect(daemon.sdk.ran).toEqual([]);
+    close();
+  });
+
   it('streams parts, resending a growing part whole, and serves the in-flight message after a reload', async () => {
     const daemon = await start();
     const id = daemon.createSession();

@@ -310,6 +310,25 @@ function toolParts(name: string, input: Record<string, unknown>, label?: ServerL
   ];
 }
 
+/**
+ * The step of a tool call whose input still streams: its path, command or URL as far as the input holds them. The
+ * call's whole block replaces it.
+ */
+export function streamingStep(
+  name: string,
+  input: Record<string, unknown>,
+  id: string,
+  label?: ServerLabel | null,
+): Part {
+  return { kind: 'step', text: stepText(name, input, label), tool: toolCallOf(name, input, id) };
+}
+
+/** The step of a call whose input stopped streaming and never arrived whole: it did not run. */
+export function abandonedStep(part: Part): Part {
+  if (part.kind !== 'step' || !part.tool) return part;
+  return { ...part, tool: { ...part.tool, status: ToolCallStatus.Failed, output: 'The call stopped before it ran.' } };
+}
+
 /** Parts for one assistant content block: text, tool calls, file edits, code blocks and questions. */
 export function blockParts(block: ContentBlock, label?: ServerLabel | null): Part[] {
   if (block.type === 'text' && 'text' in block) return textParts(block.text);

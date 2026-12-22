@@ -951,6 +951,7 @@ export class AgentRuntime implements OnModuleDestroy {
       skills: options.skills ?? [],
       parts: options.notice ? [{ kind: 'step', text: options.notice }] : [],
       growing: null,
+      streamingCalls: [],
       outputDirty: new Set(),
       outputTimer: null,
       sdkUuids: new Set(),
