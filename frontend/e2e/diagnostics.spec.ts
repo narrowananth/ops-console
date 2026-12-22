@@ -35,8 +35,52 @@ test('Diagnostics shows the daemon log, its spans and processes, and saves an OT
   await otlp.getByRole('button', { name: 'Test' }).first().click();
   await expect(otlp.getByText('Unreachable')).toBeVisible();
 
+  await traces.fill('http://127.0.0.1:2/v1/traces');
+  await otlp.getByRole('button', { name: 'Discard' }).click();
+  await expect(traces).toHaveValue('http://127.0.0.1:1/v1/traces');
+
   // The daemon is shared with the other specs: turn the export off again.
   await traces.fill('');
   await otlp.getByRole('button', { name: 'Save' }).click();
   await expect(otlp.getByText('saved here')).toHaveCount(0);
+});
+
+test('Diagnostics reads the machine, retries a reading, opens the logs folder and copies a trace id', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  // Opening the folder would start this machine's file manager: the spec answers the route and checks it was asked.
+  let opened = 0;
+  await page.route('**/api/diagnostics/logs-folder/open', (route) => {
+    opened += 1;
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto(`${daemon.url}/settings?tab=diagnostics#token=${daemon.token}`);
+
+  const machine = page.getByRole('region', { name: 'This machine' });
+  await expect(machine.getByText('cores', { exact: false }).first()).toBeVisible();
+  await expect(machine.getByText(/daemon memory, pid \d+/)).toBeVisible();
+  await expect(machine.getByText(/every \d+s, \d+ kept/)).toBeVisible();
+  await machine.getByRole('button', { name: 'Retry' }).click();
+  await expect(machine.getByText(/last (just now|\d+s ago)/)).toBeVisible();
+  await machine.getByRole('button', { name: 'Open logs folder' }).click();
+  await expect.poll(() => opened).toBe(1);
+
+  await expect(page.getByText(/^Checked /)).toBeVisible();
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await expect(page.getByText(/^Checked /)).toBeVisible();
+
+  const resources = page.getByRole('region', { name: 'Resources' });
+  for (const label of ['5 min', '15 min', '30 min', '1 h'])
+    await expect(resources.getByText(label, { exact: true })).toBeVisible();
+  await resources.getByText('30 min', { exact: true }).click();
+  await expect(resources.getByText('average CPU', { exact: true })).toBeVisible();
+  await expect(resources.getByRole('columnheader', { name: 'Kind' }).first()).toBeVisible();
+
+  const spans = page.getByRole('region', { name: 'Trace spans' });
+  await expect(spans.getByText(/lines? not read/)).toBeVisible();
+  await spans.getByRole('button', { name: 'Copy trace id' }).first().click();
+  await expect(spans.getByRole('button', { name: 'Copied' })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/^[0-9a-f]{32}$/);
 });

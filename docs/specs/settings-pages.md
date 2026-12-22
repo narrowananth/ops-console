@@ -55,6 +55,23 @@ and Usage. The operator wants each of those rows built the console's way.
     (not a git repository, no account of that agent).
 19. Open Sessions or Skip for now marks Welcome done. Settings › About reopens it.
 
+### Diagnostics
+
+20. This machine shows the system, cores (with a cgroup cap), load, free memory (with a cap), free space on the data
+    disk, and the daemon's pid, memory, heap and uptime.
+21. A Readings line says how often the process table is read, how many readings are kept, when the last one was and
+    its error, with the machine's lock and power state. Retry reads the process table and the power state now.
+22. Open logs folder opens the folder of `daemon.log` (an installed console) or the trace files (a daemon run from the
+    repository) in the file manager.
+23. Checked X ago sits above the page, and Refresh reads every figure again.
+24. Resources offers 5, 15, 30 and 60 minute windows, figures for the whole window, a disk I/O chart and read and
+    written bytes per kind of process and per busy process. Where the OS gives no I/O per process (macOS), it says so.
+25. Child processes show each command line's shape with every value hidden as `…`, the tree, and a count with the
+    daemon's pid.
+26. Trace spans show the trace file: its path, file count, size, spans and lines not read. A slow span's trace id
+    copies with one click.
+27. OTLP export has Discard beside Save.
+
 ## Settled
 
 - **All kinds in the Archive**: PR Sessions archived from the inbox show there too.
@@ -79,3 +96,5 @@ No change. Every action here was already the operator's own.
 - `GET /welcome/past-work` → `{ projects: [{ path, name, exists, git, repo_id, conversations, last_active_at, recent }], agents: [{ agent, folder, found }] }`.
 - `POST /welcome/import` `{ paths, conversations }` → `{ repos, sessions, skipped: [{ path, reason }] }`.
 - Every Welcome route needs the Settings scope.
+- `GET /diagnostics/system`, `GET /diagnostics/trace-file`, `POST /diagnostics/resources/samples`,
+  `POST /diagnostics/logs-folder/open` (Settings scope); `POST /background-activity/power-readings`.
