@@ -766,7 +766,14 @@ test('the composer picker has a rail of the agents that can run, each with its o
   await expect(rail.getByRole('tab')).toHaveText(['Claude Code', 'Codex', 'Google Gemini']);
   await expect(rail.getByRole('tab', { name: 'Claude Code' })).toHaveAttribute('aria-selected', 'true');
   const models = dialog.getByRole('listbox', { name: 'Model' });
-  await expect(models.getByRole('option')).toHaveText([/Opus 5\.5/, /Sonnet 5\.5/, /Haiku/, /Fable/]);
+  await expect(models.getByRole('option')).toHaveText([
+    /Opus 5\.5/,
+    /Sonnet 5\.5/,
+    /Opus 5\.6/,
+    /Sonnet 5\.6/,
+    /Haiku/,
+    /Fable/,
+  ]);
 
   await rail.getByRole('tab', { name: 'Google Gemini' }).click();
   await expect(models.getByRole('option')).toHaveText([/Gemini 3 Pro Preview/]);
@@ -865,6 +872,8 @@ test('the composer model picker lists Claude Code models from the models endpoin
   await expect(dialog.getByRole('listbox', { name: 'Model' }).getByRole('option')).toHaveText([
     /Opus 5\.5/,
     /Sonnet 5\.5/,
+    /Opus 5\.6/,
+    /Sonnet 5\.6/,
     /Haiku/,
     /Fable/,
   ]);
@@ -895,7 +904,7 @@ test("a Session that has run offers every signed-in agent's models, and edit and
   // Any agent carries the Session on: another agent's model moves it there from its next run.
   const rail = dialog.getByRole('tablist', { name: 'Agent' });
   await expect(rail.getByRole('tab')).toHaveText(['Claude Code', 'Codex']);
-  await expect(listbox.getByRole('option')).toHaveText([/Opus/, /Sonnet/, /Haiku/, /Fable/]);
+  await expect(listbox.getByRole('option')).toHaveText([/Opus/, /Sonnet/, /Opus/, /Sonnet/, /Haiku/, /Fable/]);
   await page.keyboard.press('Escape');
 
   await expect(page.getByText('add a health check')).toBeVisible();

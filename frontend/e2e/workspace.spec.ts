@@ -1240,7 +1240,7 @@ test('the Model popover works from the keyboard and gives the focus back', async
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
-  await expect.poll(() => patches.at(-1)).toEqual({ model: 'claude-haiku-5-5' });
+  await expect.poll(() => patches.at(-1)).toEqual({ model: 'claude-opus-5-5' });
   await page.keyboard.press('Escape');
   await expect(popover).toHaveCount(0);
   await expect(pill).toBeFocused();
