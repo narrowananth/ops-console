@@ -68,6 +68,7 @@ import { SessionsService } from './sessions.service';
 import { SideChats } from './side-chats';
 import { SkillMenuController } from './skill-menu.controller';
 import { SkillMenuService } from './skill-menu.service';
+import { ToolImages } from './tool-images';
 import { Transcripts } from './transcripts';
 import { TurnCheckpoints } from './turn-checkpoints';
 
@@ -128,6 +129,7 @@ export class AgentModule {
         SideChats,
         SessionCommands,
         Attachments,
+        ToolImages,
         OutputFiles,
         ActionLogService,
         ApprovalsService,

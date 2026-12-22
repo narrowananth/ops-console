@@ -1,9 +1,10 @@
 import { cp, open, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { getSessionMessages, type SessionStore, type SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk';
-import { Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import type { Message } from '@ops-console/shared';
 import { type ServerLabel, toMessages } from './parts';
+import { ToolImages } from './tool-images';
 
 /** The folder name Claude Code files a working directory's transcripts under. */
 const projectKey = (dir: string) => dir.replace(/[^A-Za-z0-9]/g, '-');
@@ -93,8 +94,11 @@ async function writeCopy(folder: string, lines: string[]): Promise<string> {
  * Claude Code keeps a Session's transcript at `<config dir>/projects/<project key>/<sdk session id>.jsonl`.
  * The console stores no messages; it reads and moves these files.
  */
+@Injectable()
 export class Transcripts {
   private readonly logger = new Logger('transcripts');
+
+  constructor(@Optional() @Inject(ToolImages) private readonly images?: ToolImages) {}
   /** By account folder and SDK session id, least recently read first. */
   private readonly parsed = new Map<string, Parsed>();
   /** Where each conversation was last found, so a read looks there first. */
@@ -159,7 +163,7 @@ export class Transcripts {
     const kept = parsed?.messages;
     if (kept && kept.entries === entries && kept.skipped === skipped && kept.label === (label ?? null))
       return kept.value;
-    const value = toMessages(entries, skip, label);
+    const value = toMessages(entries, skip, label, this.images?.keep);
     if (parsed) parsed.messages = { entries, skipped, label: label ?? null, value };
     return value;
   }

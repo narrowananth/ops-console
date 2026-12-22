@@ -342,4 +342,28 @@ describe('Diff panel sources', () => {
     await symlink(ctx.dir, path.join(worktree(ctx, id), 'out'));
     expect((await read('path=out/a.txt')).status).toBe(400);
   });
+
+  it('serves an image of the folder for a reply by its bytes, and refuses anything else', async () => {
+    const ctx = await start();
+    const id = (await ctx.http.post('/sessions', { repo_id: ctx.repoId, branch: 'main' })).body.data.id as string;
+    await turn(ctx, id, 'first', { 'notes.txt': 'not an image\n' });
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    await mkdir(path.join(worktree(ctx, id), 'shots'), { recursive: true });
+    await writeFile(path.join(worktree(ctx, id), 'shots', 'home.png'), png);
+    await writeFile(path.join(worktree(ctx, id), 'page.png'), '<svg onload="alert(1)"></svg>');
+    const media = (file: string) => ctx.http.get(`/sessions/${id}/media?path=${encodeURIComponent(file)}`);
+
+    const shown = await media('shots/home.png');
+    expect(shown.status).toBe(200);
+    expect(shown.headers['content-type']).toBe('image/png');
+    expect(shown.headers['content-security-policy']).toContain('sandbox');
+    expect((await media(path.join(worktree(ctx, id), 'shots', 'home.png'))).status).toBe(200);
+    expect((await media('page.png')).status).toBe(400);
+    expect((await media('notes.txt')).status).toBe(400);
+    expect((await media('gone.png')).status).toBe(404);
+    expect((await media('../x.png')).status).toBe(400);
+  });
 });

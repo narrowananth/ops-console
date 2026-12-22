@@ -2,11 +2,20 @@ import DOMPurify from 'dompurify';
 import { createElement, Fragment, memo, type ReactNode, useMemo } from 'react';
 import { TextLink } from '../../agents/inline-text';
 import { FileLink, SessionLinkChip, sessionIdOfHref, useIsFileRef } from '../../agents/reply-links';
+import { ReplyImage } from '../../agents/session-image';
 import { Checkbox } from './checkbox';
 import { FencedBlock, StillStreaming } from './fenced-block';
 import { MarkdownDetails, MarkdownTable } from './markdown-blocks';
 import { copyAsMarkdown } from './markdown-copy';
-import { type Block, type HostRefs, type Inline, parseMarkdown, safeHref, safeImageSrc } from './markdown-parse';
+import {
+  type Block,
+  type HostRefs,
+  type Inline,
+  localImagePath,
+  parseMarkdown,
+  safeHref,
+  safeImageSrc,
+} from './markdown-parse';
 import { MathFormula } from './math';
 
 /**
@@ -266,6 +275,9 @@ function draw(node: Node, key: number): ReactNode {
   }
   if (tag === 'img') {
     const src = safeImageSrc(attr('src') ?? '');
+    // A path in the Session's folder (`shots/home.png`), read with the console's credential.
+    const local = src === null ? localImagePath(attr('src') ?? '') : null;
+    if (local !== null) return <ReplyImage key={key} src={local} alt={attr('alt') ?? ''} />;
     if (src === null) return null;
     return (
       <img

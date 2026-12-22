@@ -65,6 +65,7 @@ import { SessionKinds } from './session-kinds';
 import { SessionLifecycle } from './session-lifecycle';
 import { SessionsService } from './sessions.service';
 import { SideChats } from './side-chats';
+import { ToolImages } from './tool-images';
 import { TurnCheckpoints } from './turn-checkpoints';
 
 const idParams = z.object({ id: z.string().min(1) });
@@ -176,6 +177,7 @@ export class SessionsController {
     @Inject(AgentRuntime) private readonly runtime: AgentRuntime,
     @Inject(SessionKinds) private readonly kinds: SessionKinds,
     @Inject(Attachments) private readonly attachments: Attachments,
+    @Inject(ToolImages) private readonly toolImages: ToolImages,
     @Inject(OutputFiles) private readonly outputs: OutputFiles,
     @Inject(SessionForks) private readonly forks: SessionForks,
     @Inject(SessionLifecycle) private readonly lifecycle: SessionLifecycle,
@@ -467,6 +469,14 @@ export class SessionsController {
     const { id, file } = parseInput(fileParams, params, 'params');
     this.sessions.get(id);
     serveFile(request, response, this.attachments.read(id, file));
+  }
+
+  /** An image a tool returned in one of the Session's turns, for its work log row. */
+  @Get(':id/tool-images/:file')
+  toolImage(@Param() params: unknown, @Req() request: Request, @Res() response: Response): void {
+    const { id, file } = parseInput(fileParams, params, 'params');
+    this.sessions.get(id);
+    serveFile(request, response, this.toolImages.read(file));
   }
 
   /** Files the agent wrote for the operator in the Session's output folder. */

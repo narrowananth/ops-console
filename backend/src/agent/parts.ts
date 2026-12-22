@@ -16,6 +16,7 @@ import { isGoalAcknowledgement } from './goals';
 import { HTML_RENDER_TOOL_NAME } from './html-render-tool';
 import { SPAWN_SESSIONS_TOOL, spawnSessionsInputSchema } from './pull-request-tool';
 import { skillNameOf } from './skill-plugin';
+import type { KeepImage } from './tool-images';
 
 const blockSchema = z.union([
   z.object({ type: z.literal('text'), text: z.string() }),
@@ -203,8 +204,15 @@ export function toolCallOf(name: string, input: Record<string, unknown>, id: str
 
 const REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
 
-/** A tool result's text: its text blocks joined, an image named, Claude Code's reminders to the model left out. */
-function resultText(content: unknown): string {
+/** Most images one tool result keeps for the work log. */
+const RESULT_IMAGES = 8;
+
+/**
+ * A tool result's text and images: its text blocks joined, an image named in the text and, with `keep`, saved for the
+ * work log to show; Claude Code's reminders to the model left out.
+ */
+function resultOf(content: unknown, keep?: KeepImage): { text: string; images: string[] } {
+  const images: string[] = [];
   const text =
     typeof content === 'string'
       ? content
@@ -212,13 +220,17 @@ function resultText(content: unknown): string {
         ? content
             .map((block: unknown) => {
               if (typeof block !== 'object' || block === null) return '';
-              const { type, text: said } = block as { type?: unknown; text?: unknown };
+              const { type, text: said, source } = block as { type?: unknown; text?: unknown; source?: unknown };
               if (type === 'text' && typeof said === 'string') return said;
-              return type === 'image' ? '[image]' : '';
+              if (type !== 'image') return '';
+              const data = (source as { type?: unknown; data?: unknown } | undefined)?.data;
+              const kept = keep && images.length < RESULT_IMAGES && typeof data === 'string' ? keep(data) : null;
+              if (kept !== null) images.push(kept);
+              return '[image]';
             })
             .join('\n')
         : '';
-  return text.replace(REMINDER, '').replace(/\s+$/, '');
+  return { text: text.replace(REMINDER, '').replace(/\s+$/, ''), images };
 }
 
 /** `output` cut to `TOOL_OUTPUT_LIMIT`: a command keeps its end, where the result and the error are. */
@@ -233,11 +245,11 @@ export function keptOutput(kind: ToolCallKind, output: string): { output: string
  * Puts a tool's result on the step of its call, in `parts`: its output, whether it failed and, for a command, its exit
  * code. The index of the step, or -1 when no step has the call.
  */
-export function attachResult(parts: Part[], id: string, content: unknown, failed: boolean): number {
+export function attachResult(parts: Part[], id: string, content: unknown, failed: boolean, keep?: KeepImage): number {
   const index = parts.findIndex((part) => part.kind === 'step' && part.tool?.id === id);
   const part = parts[index];
   if (part?.kind !== 'step' || !part.tool) return -1;
-  const text = resultText(content);
+  const { text, images } = resultOf(content, keep);
   const exit = /^Exit code (\d+)/.exec(text);
   const kept = keptOutput(part.tool.kind, exit ? text.slice(exit[0].length).replace(/^\n/, '') : text);
   parts[index] = {
@@ -245,6 +257,7 @@ export function attachResult(parts: Part[], id: string, content: unknown, failed
     tool: {
       ...part.tool,
       ...kept,
+      ...(images.length > 0 ? { images } : {}),
       status: failed ? ToolCallStatus.Failed : ToolCallStatus.Completed,
       ...(part.tool.kind === ToolCallKind.Command ? { exit_code: exit ? Number(exit[1]) : failed ? null : 0 } : {}),
     },
@@ -357,6 +370,7 @@ export function toMessages(
   raw: unknown[],
   skip: ReadonlySet<string> = new Set(),
   label?: ServerLabel | null,
+  keep?: KeepImage,
 ): Message[] {
   const messages: Message[] = [];
   // Notifications and Steers that arrived before the agent's next entry; they open that message.
@@ -374,7 +388,7 @@ export function toMessages(
       const results = toolResults(entry.message.content);
       if (results.length > 0) {
         if (last?.role === 'agent') {
-          for (const result of results) attachResult(last.parts, result.id, result.content, result.failed);
+          for (const result of results) attachResult(last.parts, result.id, result.content, result.failed, keep);
           last.ended_at = createdAt;
         }
         continue;

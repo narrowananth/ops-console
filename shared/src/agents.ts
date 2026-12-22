@@ -433,6 +433,8 @@ export const toolCallSchema = z.object({
   truncated: z.boolean().optional(),
   /** A command's exit code, where the agent reports one. */
   exit_code: z.number().int().nullable().optional(),
+  /** Images the result held (a screenshot, a read PNG), by the name `GET /sessions/:id/tool-images/:file` serves. */
+  images: z.array(z.string()).optional(),
 });
 
 export type ToolCall = z.infer<typeof toolCallSchema>;
