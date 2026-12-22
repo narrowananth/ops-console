@@ -849,6 +849,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
             sessionId={id}
             baseBranch={openable.data.base_branch}
             uncommittedFiles={openable.data.uncommitted_files}
+            host={repo?.host}
             onClose={() => setFormOpen(false)}
           />
         )}

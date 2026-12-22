@@ -63,16 +63,24 @@ const listed = (number: number, extra: Record<string, unknown> = {}) => ({
 });
 
 type Served = unknown[] | 'down';
-type Setup = { session?: Record<string, unknown>; list?: Served; merged?: Served; closed?: Served };
+type Setup = {
+  session?: Record<string, unknown>;
+  repo?: Record<string, unknown>;
+  list?: Served;
+  merged?: Served;
+  closed?: Served;
+};
 
 /**
  * One Session of the Repo; the Git host list answers per state, or fails. Returns the states the page asked for, in
  * order.
  */
-async function open(page: Page, { session = {}, list = [], merged = [], closed = [] }: Setup) {
+async function open(page: Page, { session = {}, repo = {}, list = [], merged = [], closed = [] }: Setup) {
   const asked: string[] = [];
   const served: Record<string, Served> = { open: list, merged, closed };
-  await page.route('**/api/repos', (route) => route.fulfill({ json: { data: [REPO], meta: { next_cursor: null } } }));
+  await page.route('**/api/repos', (route) =>
+    route.fulfill({ json: { data: [{ ...REPO, ...repo }], meta: { next_cursor: null } } }),
+  );
   await page.route(/\/api\/sessions(\?.*)?$/, (route) => {
     const kind = new URL(route.request().url()).searchParams.get('kind');
     return route.fulfill({
@@ -281,4 +289,25 @@ test('Escape closes the Link pull request box without sending', async ({ page })
   await card.getByRole('textbox', { name: 'Pull request address' }).press('Escape');
   await expect(card.getByRole('textbox', { name: 'Pull request address' })).toHaveCount(0);
   await expect(card.getByRole('button', { name: 'Link pull request' })).toBeVisible();
+});
+
+test('a GitLab Session says merge request: its rows, Link merge request and the publish button', async ({ page }) => {
+  const mr = (number: number) => `https://gitlab.com/acme/orders-api/-/merge_requests/${number}`;
+  await open(page, {
+    repo: { host: 'gitlab' },
+    session: { pull_request: null, pull_requests: [{ number: 4, url: mr(4), branch: 'fix/retry-4' }] },
+    list: 'down',
+  });
+  const card = panel(page);
+  await expect(card.getByText('Merge request #4')).toBeVisible();
+  await expect(card.getByRole('link', { name: /#4 on host/ })).toHaveAttribute(
+    'title',
+    'Open merge request #4 on the Git host',
+  );
+  await card.getByRole('button', { name: 'Link merge request' }).click();
+  await expect(card.getByRole('textbox', { name: 'Merge request address' })).toHaveAttribute(
+    'placeholder',
+    'https://gitlab.com/owner/name/-/merge_requests/12',
+  );
+  await expect(card.getByText(/pull request/i)).toHaveCount(0);
 });

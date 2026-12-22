@@ -1,4 +1,4 @@
-import { ErrorCode } from '@ops-console/shared';
+import { changeRequestNoun, ErrorCode, GitHost } from '@ops-console/shared';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button, Spinner } from '../components/ui/button';
@@ -17,13 +17,17 @@ export function OpenPullRequestForm({
   sessionId,
   baseBranch,
   uncommittedFiles,
+  host = GitHost.Github,
   onClose,
 }: {
   sessionId: string;
   baseBranch: string;
   uncommittedFiles: number;
+  /** The Repo's Git host: GitLab's form says merge request. */
+  host?: GitHost;
   onClose: () => void;
 }) {
+  const noun = changeRequestNoun(host);
   const draft = useDraftPullRequest(sessionId);
   const open = useOpenPullRequest(sessionId);
   const [title, setTitle] = useState('');
@@ -84,7 +88,7 @@ export function OpenPullRequestForm({
       className="m-auto w-[min(640px,calc(100vw-32px))] rounded-2xl border border-line bg-card p-0 text-text shadow-2xl backdrop:bg-scrim/35"
     >
       <form
-        aria-label="Open pull request"
+        aria-label={`Open ${noun.long}`}
         className="flex flex-col gap-3 px-6 pt-5 pb-4"
         onSubmit={(event) => {
           event.preventDefault();
@@ -92,11 +96,11 @@ export function OpenPullRequestForm({
         }}
       >
         <h2 id="open-pr-title" className="m-0 font-heading text-lg">
-          Open pull request
+          Open {noun.long}
         </h2>
         <p className="m-0 text-sm text-neutral-700">
-          The console pushes the branch to origin and opens the pull request on the Git host. The agent drafted the
-          text; edit it first.
+          The console pushes the branch to origin and opens the {noun.long} on the Git host. The agent drafted the text;
+          edit it first.
         </p>
         <label className="flex flex-col gap-1 text-xs text-neutral-700">
           Title
@@ -141,13 +145,13 @@ export function OpenPullRequestForm({
         </label>
         {uncommittedFiles > 0 && (
           <p className="m-0 text-xs text-neutral-700">
-            {uncommittedFiles} {uncommittedFiles === 1 ? 'file has' : 'files have'} changes that are not committed. The
-            pull request leaves them out.
+            {uncommittedFiles} {uncommittedFiles === 1 ? 'file has' : 'files have'} changes that are not committed. The{' '}
+            {noun.long} leaves them out.
           </p>
         )}
         {error && (
           <p role="alert" className="m-0 text-xs text-accent-700">
-            {error instanceof Error ? error.message : 'The pull request did not open.'}{' '}
+            {error instanceof Error ? error.message : `The ${noun.long} did not open.`}{' '}
             {error instanceof ApiError && error.code === ErrorCode.ConnectorNotConnected && (
               <Link to="/integrations" className="text-accent-700 underline">
                 Connect it in Integrations
@@ -169,14 +173,14 @@ export function OpenPullRequestForm({
             variant="primary"
             className="px-3 py-1.5 text-xs"
             disabled={drafting || open.isPending || title.trim() === '' || base.trim() === ''}
-            title="Push the branch to origin and open the pull request on the Git host"
+            title={`Push the branch to origin and open the ${noun.long} on the Git host`}
           >
             {open.isPending ? (
               <>
                 <Spinner /> Opening…
               </>
             ) : (
-              'Open pull request'
+              `Open ${noun.long}`
             )}
           </Button>
         </div>

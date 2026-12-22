@@ -96,9 +96,11 @@ export function pullRequestInUrl(
   return { slug: match[1] as string, number: Number(match[2]) };
 }
 
-/** What a host calls a pull request: GitLab says merge request. */
-export function changeRequestNoun(host: GitHost): { long: string; short: string } {
-  return host === GitHost.Gitlab ? { long: 'merge request', short: 'MR' } : { long: 'pull request', short: 'PR' };
+/** What a host calls a pull request: GitLab says merge request. `title` starts a sentence or a heading. */
+export function changeRequestNoun(host: GitHost): { long: string; short: string; title: string } {
+  return host === GitHost.Gitlab
+    ? { long: 'merge request', short: 'MR', title: 'Merge request' }
+    : { long: 'pull request', short: 'PR', title: 'Pull request' };
 }
 
 export const repoSchema = z.object({

@@ -1,4 +1,5 @@
 import {
+  changeRequestNoun,
   PrAction,
   PrMergeState,
   PrReviewEvent,
@@ -113,6 +114,7 @@ function Loaded(props: {
   };
 
   const BTN = 'px-3 py-1.5 text-xs';
+  const noun = changeRequestNoun(pr.host);
   const approved = pr.review_state === PrReviewState.Approved;
   const conflicted = pr.conflicts?.state === PrMergeState.Conflict;
   // Files changed renders on the next paint; then the file scrolls into view.
@@ -145,13 +147,13 @@ function Loaded(props: {
                 ? 'Starting…'
                 : reviewed
                   ? 'Reviewed at this commit'
-                  : 'Review PR'}
+                  : `Review ${noun.short}`}
           </Button>
           {!pr.is_mine && (
             <Button
               className={BTN}
               disabled={review.isPending}
-              title={`Approve this pull request on the Git host as you. ${viewed.count} of ${pr.files.length} files viewed.`}
+              title={`Approve this ${noun.long} on the Git host as you. ${viewed.count} of ${pr.files.length} files viewed.`}
               onClick={() => review.mutate({ event: PrReviewEvent.Approve, expected_head_sha: pr.head_sha })}
             >
               <span aria-hidden className="text-ok">
@@ -171,7 +173,7 @@ function Loaded(props: {
                   : conflicted
                     ? `Merge waits until the conflicts with ${pr.base_branch} are resolved on ${pr.branch}`
                     : approved
-                      ? 'Merge this pull request on the Git host. You confirm first.'
+                      ? `Merge this ${noun.long} on the Git host. You confirm first.`
                       : 'Merge needs an approved review. Approve it here or on the Git host first.'
               }
               onClick={() => setConfirmMerge(true)}

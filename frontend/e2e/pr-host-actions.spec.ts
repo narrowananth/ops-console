@@ -130,12 +130,18 @@ test('A merged pull request offers Revert, which opens the new one, and Delete b
   expect(sent.map((one) => `${one.method} ${one.path}`)).toEqual([`DELETE ${PULL}/branch`, `POST ${PULL}/revert`]);
 });
 
-test('GitLab says merge request: the menu reads Close MR', async ({ page }) => {
+test('GitLab says merge request: Review MR, the button titles and Close MR in the menu', async ({ page }) => {
   const detail = {
     current: pullRequest({ host: 'gitlab', url: 'https://gitlab.com/example/checkout-api/-/merge_requests/7' }),
   };
   await routeHost(page, detail);
   await openPullRequest(page);
+  await expect(page.getByRole('button', { name: 'Review MR' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Approve', exact: true })).toHaveAttribute('title', /^Approve this merge request/);
+  await expect(page.getByRole('button', { name: 'Merge', exact: true })).toHaveAttribute(
+    'title',
+    'Merge this merge request on the Git host. You confirm first.',
+  );
   await page.getByRole('button', { name: 'More actions' }).click();
   await expect(page.getByRole('menuitem', { name: 'Close MR…' })).toBeVisible();
 });

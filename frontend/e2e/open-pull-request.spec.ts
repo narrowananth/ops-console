@@ -31,8 +31,10 @@ const SESSION = fakeSession({
 type Status = { can_open: boolean; uncommitted_files?: number };
 
 /** One Session on a branch with no pull request. The daemon's answers for opening one are scripted per test. */
-async function route(page: Page, status: Status) {
-  await page.route('**/api/repos', (route) => route.fulfill({ json: { data: [REPO], meta: { next_cursor: null } } }));
+async function route(page: Page, status: Status, repo: Record<string, unknown> = {}) {
+  await page.route('**/api/repos', (route) =>
+    route.fulfill({ json: { data: [{ ...REPO, ...repo }], meta: { next_cursor: null } } }),
+  );
   await page.route(/\/api\/sessions(\?.*)?$/, (route) => route.fulfill({ json: { data: [SESSION] } }));
   await page.route('**/api/sessions/s1/messages', (route) => route.fulfill({ json: { data: [] } }));
   await page.route(/\/api\/pull-requests\?/, (route) =>
@@ -192,4 +194,20 @@ test('a long description keeps every character, with no error', async ({ page })
   await description.fill('x'.repeat(5000));
   await expect(description).toHaveValue('x'.repeat(5000));
   await expect(form.getByRole('alert')).toHaveCount(0);
+});
+
+test('on a GitLab Repo the button and form say merge request', async ({ page }) => {
+  await route(page, { can_open: true }, { host: 'gitlab' });
+  await page.route('**/api/sessions/s1/pull-request-draft', (route) =>
+    route.fulfill({ json: { data: { title: 'Guard empty carts', description: 'Body' } } }),
+  );
+  await open(page);
+
+  await expect(page.getByRole('button', { name: 'Commit, push & MR' })).toBeVisible();
+  await page.getByRole('button', { name: 'Commit, push and MR options' }).click();
+  await page.getByRole('menuitem', { name: 'Create MR' }).click();
+  const form = page.getByRole('form', { name: 'Open merge request' });
+  await expect(form.getByRole('heading', { name: 'Open merge request' })).toBeVisible();
+  await expect(form.getByRole('button', { name: 'Open merge request' })).toBeEnabled();
+  await expect(form.getByText(/pull request/)).toHaveCount(0);
 });
