@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
-import { fakeSession, type SessionChange } from './fixtures';
+import { commandBody, fakeSession, type SessionChange } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -38,12 +38,12 @@ const PLAN = '# Guard the empty cart\n\n1. Read the handler.\n2. Return 400 on a
 async function open(page: Page, fields: SessionChange = {}) {
   const sent: { url: string; method: string; body: unknown }[] = [];
   const keep = (route: Parameters<Parameters<Page['route']>[1]>[0]) =>
-    sent.push({ url: route.request().url(), method: route.request().method(), body: route.request().postDataJSON() });
+    sent.push({ url: route.request().url(), method: route.request().method(), body: commandBody(route.request()) });
   await page.route('**/api/repos', (route) => route.fulfill({ json: { data: [REPO], meta: { next_cursor: null } } }));
   await page.route(/\/api\/sessions(\?.*)?$/, (route) => route.fulfill({ json: { data: [session(fields)] } }));
   await page.route(/\/api\/sessions\/s1$/, (route) => {
     keep(route);
-    return route.fulfill({ json: { data: session({ ...fields, ...(route.request().postDataJSON() ?? {}) }) } });
+    return route.fulfill({ json: { data: session({ ...fields, ...(commandBody(route.request()) ?? {}) }) } });
   });
   await page.route(/\/api\/sessions\/s1\/plan\/approve$/, (route) => {
     keep(route);

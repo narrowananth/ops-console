@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test, type WebSocketRoute } from '@playwright/test';
-import { type FakeSession, fakeSession } from './fixtures';
+import { commandBody, type FakeSession, fakeSession } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -160,7 +160,7 @@ test('+ New picks a Repo and a branch, or no Repo, and starts a Session there', 
   const started: unknown[] = [];
   await page.route('**/api/sessions', (route) => {
     if (route.request().method() !== 'POST') return route.fallback();
-    started.push(route.request().postDataJSON());
+    started.push(commandBody(route.request()));
     return route.fulfill({ json: { data: session('s9', 'r1', 'new one', 'idle', 'release') } });
   });
   await page.goto(`${daemon.url}/sessions#token=${daemon.token}`);
@@ -202,7 +202,7 @@ test('+ New starts on a branch only origin has, or on a new branch typed into th
   const started: unknown[] = [];
   await page.route('**/api/sessions', (route) => {
     if (route.request().method() !== 'POST') return route.fallback();
-    started.push(route.request().postDataJSON());
+    started.push(commandBody(route.request()));
     return route.fulfill({ json: { data: session('s9', 'r1', 'new one', 'idle', 'main') } });
   });
   await page.goto(`${daemon.url}/sessions#token=${daemon.token}`);
@@ -416,7 +416,7 @@ test('every message the operator sent copies; the last one edits, reverts the fi
     }),
   );
   await page.route('**/api/sessions/s1/messages/*/edit', async (route) => {
-    edits.push({ url: route.request().url(), body: route.request().postDataJSON() });
+    edits.push({ url: route.request().url(), body: commandBody(route.request()) });
     await answered;
     return route.fulfill({
       status: 202,
@@ -496,7 +496,7 @@ test('the edit box is the message box: the prompt’s files as chips, the $ menu
     }),
   );
   await page.route('**/api/sessions/s1/messages/u1/edit', (route) => {
-    edits.push(route.request().postDataJSON());
+    edits.push(commandBody(route.request()));
     return route.fulfill({
       status: 202,
       json: { data: { message_id: 'u2', reverted: { files: [], insertions: 0, deletions: 0 }, unrestored: [] } },
@@ -653,7 +653,7 @@ test('files picked, pasted or dropped on the message box upload, sit in the text
   });
   await page.route('**/api/sessions/s1/messages', (route) => {
     if (route.request().method() === 'POST') {
-      sent = route.request().postDataJSON();
+      sent = commandBody(route.request());
       return route.fulfill({ status: 202, json: { data: { message_id: 'm1' } } });
     }
     return route.fulfill({ json: { data: [] } });
@@ -732,7 +732,7 @@ test('a file still uploading when the operator leaves the page is in the message
   });
   await page.route('**/api/sessions/s1/messages', (route) => {
     if (route.request().method() === 'POST') {
-      sent = route.request().postDataJSON();
+      sent = commandBody(route.request());
       return route.fulfill({ status: 202, json: { data: { message_id: 'm1' } } });
     }
     return route.fulfill({ json: { data: [] } });
@@ -805,7 +805,7 @@ test('every kind of file attaches as its own chip in the text; a file that fails
   });
   await page.route('**/api/sessions/s1/messages', (route) => {
     if (route.request().method() === 'POST') {
-      sent = route.request().postDataJSON();
+      sent = commandBody(route.request());
       return route.fulfill({ status: 202, json: { data: { message_id: 'm1' } } });
     }
     return route.fulfill({ json: { data: [] } });
@@ -988,7 +988,8 @@ test('a pasted text card edits in a dialog, saves under the same name, and clear
   await box.evaluate((element) => {
     element.focus();
     const data = new DataTransfer();
-    data.setData('text/plain', 'old text '.repeat(500));
+    // Past 32 KB a paste attaches as a file.
+    data.setData('text/plain', 'old text '.repeat(4000));
     element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
   });
   const card = page.locator('[data-file="pasted-text.txt"]');
@@ -1007,7 +1008,7 @@ test('a pasted text card edits in a dialog, saves under the same name, and clear
   // The corner × clears it too.
   await box.evaluate((element) => {
     const data = new DataTransfer();
-    data.setData('text/plain', 'again '.repeat(700));
+    data.setData('text/plain', 'again '.repeat(6000));
     element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
   });
   await card.getByRole('button', { name: 'Remove pasted-text.txt' }).click();
@@ -1079,7 +1080,7 @@ test('the composer has no Repos icon; & lists the other Repos A to Z without its
   const sent: unknown[] = [];
   await page.route('**/api/sessions/s1/messages', (route) => {
     if (route.request().method() === 'POST') {
-      sent.push(route.request().postDataJSON());
+      sent.push(commandBody(route.request()));
       return route.fulfill({ status: 202, json: { data: { message_id: 'm9' } } });
     }
     return route.fulfill({ json: { data: [] } });
@@ -1114,7 +1115,7 @@ test('a Repo opened with &name shows in the Session panel and closes from its ch
   const patches: unknown[] = [];
   await page.route('**/api/sessions/s1', (route) => {
     if (route.request().method() !== 'PATCH') return route.fallback();
-    const body = route.request().postDataJSON();
+    const body = commandBody(route.request());
     patches.push(body);
     return route.fulfill({ json: { data: { ...session('s1', 'r1', 'engage platform'), ...body } } });
   });
@@ -1135,7 +1136,7 @@ async function routePatches(page: Page): Promise<unknown[]> {
   let current = session('s1', 'r1', 'engage platform');
   await page.route('**/api/sessions/s1', (route) => {
     if (route.request().method() !== 'PATCH') return route.fallback();
-    const body = route.request().postDataJSON();
+    const body = commandBody(route.request());
     patches.push(body);
     current = { ...current, ...body };
     return route.fulfill({ json: { data: current } });
@@ -1815,7 +1816,7 @@ async function copyFixture(page: Page, fileStatus = 200) {
   });
   await page.route('**/api/sessions/s2/messages', (route) => {
     if (route.request().method() === 'POST') {
-      seen.sent = route.request().postDataJSON();
+      seen.sent = commandBody(route.request());
       return route.fulfill({ status: 202, json: { data: { message_id: 'm9' } } });
     }
     return route.fulfill({ json: { data: [] } });

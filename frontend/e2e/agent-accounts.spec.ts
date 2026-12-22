@@ -308,6 +308,7 @@ test('Settings › Accounts reads CLIProxy, Agent accounts with a group per agen
     'Agent accounts',
     'Account switching',
     'Defaults for new sessions',
+    'Models',
     'Agent CLIs',
   ]);
   const view = pane.getByRole('region', { name: 'Agent accounts' });

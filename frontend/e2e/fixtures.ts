@@ -1,4 +1,5 @@
 import type { Session } from '@ops-console/shared';
+import { expect, type Request } from '@playwright/test';
 
 /**
  * A type as it crosses the wire: each string enum as its values, so a spec writes `state: 'idle'` where the type says
@@ -81,4 +82,19 @@ export function fakeSession(change: SessionChange = {}): FakeSession {
     goal: null,
     ...change,
   };
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * A request's JSON body without its `command_id`: a fresh id each command carries so the daemon runs a retried send
+ * once. The id must be there and well formed; the rest is what a spec compares.
+ */
+// biome-ignore lint/suspicious/noExplicitAny: typed like postDataJSON, which it stands in for.
+export function commandBody(request: Request): any {
+  const body = request.postDataJSON() as unknown;
+  if (body === null || typeof body !== 'object' || !('command_id' in body)) return body;
+  const { command_id, ...rest } = body as Record<string, unknown>;
+  expect(command_id).toMatch(UUID);
+  return rest;
 }

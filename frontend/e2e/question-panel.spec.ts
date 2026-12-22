@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
-import { fakeSession } from './fixtures';
+import { commandBody, fakeSession } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -69,7 +69,7 @@ async function open(page: import('@playwright/test').Page, calls: Call[]) {
   await page.route(/\/api\/sessions\/s1\/questions(\/.*)?$/, (route) => {
     const request = route.request();
     if (request.method() === 'GET') return route.fulfill({ json: { data: pending ? [REQUEST] : [] } });
-    calls.push({ method: request.method(), url: request.url(), body: request.postDataJSON() });
+    calls.push({ method: request.method(), url: request.url(), body: commandBody(request) });
     pending = false;
     return route.fulfill({ status: 204 });
   });
@@ -141,7 +141,7 @@ test('a question can be dismissed without an answer, and a message typed meanwhi
   const queued: unknown[] = [];
   // Enter steers by default; a turn waiting on a question cannot take it, so the daemon queues it with a note.
   await page.route(/\/api\/sessions\/s1\/steer$/, (route) => {
-    queued.push(route.request().postDataJSON());
+    queued.push(commandBody(route.request()));
     return route.fulfill({
       json: { data: { steered: false, queued: true, id: 'q1', note: 'The agent waits on your answer.' } },
     });
