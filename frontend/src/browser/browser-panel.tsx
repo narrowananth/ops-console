@@ -21,6 +21,7 @@ import { deliverPick, usePickEnds } from './element-picks';
 import { InspectorLayout, useDockedTabs } from './inspector-dock';
 import { openInspector } from './inspector-window';
 import { LocalServers } from './local-servers';
+import { PageFindBar } from './page-find-bar';
 import { PageStage } from './page-stage';
 import { openThroughTunnel, tunnelPort } from './preview-tunnel';
 import { useTabShortcuts } from './tab-shortcuts';
@@ -75,6 +76,9 @@ export function BrowserPanel({
   const [picked, setPicked] = useState<string | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
   const [clearing, setClearing] = useState(false);
+  // Find in the page, and a count that moves the focus back to its field on each `mod+f`.
+  const [finding, setFinding] = useState(false);
+  const [findRequest, setFindRequest] = useState(0);
   // The tab in pick mode: leaving it for another tab ends the mode.
   const [pickTab, setPickTab] = useState<string | null>(null);
   const windows = usePopOuts('ops-console-tab-');
@@ -138,7 +142,11 @@ export function BrowserPanel({
     patch.mutate({ tabId: active.id, body }, { onError: (error) => setRefused(error.message) });
   };
   // The page's own keys while the panel has the focus.
-  useTabShortcuts({ root: aside, tab: active, change: act });
+  const openFind = () => {
+    setFinding(true);
+    setFindRequest((now) => now + 1);
+  };
+  useTabShortcuts({ root: aside, tab: active, change: act, onFind: openFind });
 
   /** A tab in a window shows there; the same button brings that window forward. */
   const openWindow = () => {
@@ -201,6 +209,19 @@ export function BrowserPanel({
               error={servers.error?.message ?? null}
               onOpen={(address) => open(address, true)}
               onStop={(port) => stopServer.mutate(port)}
+            />
+          ) : undefined
+        }
+        findBar={
+          finding && !isBlank(active) ? (
+            <PageFindBar
+              key={active.id}
+              tab={active}
+              focusRequest={findRequest}
+              onClose={() => {
+                setFinding(false);
+                aside.current?.querySelector<HTMLElement>('textarea[aria-label$="(keyboard input)"]')?.focus();
+              }}
             />
           ) : undefined
         }

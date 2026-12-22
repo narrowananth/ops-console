@@ -74,9 +74,14 @@ export async function apiCommand<T extends z.ZodType>(
   }
 }
 
-/** POSTs a file as the raw request body. */
-export function apiUpload<T extends z.ZodType>(path: string, file: Blob, schema: T): Promise<z.infer<T>> {
-  return request('POST', path, undefined, schema, file);
+/** POSTs a file as the raw request body, as `type` (bytes, unless the route reads a picture's type). */
+export function apiUpload<T extends z.ZodType>(
+  path: string,
+  file: Blob,
+  schema: T,
+  type = 'application/octet-stream',
+): Promise<z.infer<T>> {
+  return request('POST', path, undefined, schema, file, undefined, type);
 }
 
 /** GETs a file the daemon serves, such as an attached screenshot, as bytes. */
@@ -106,6 +111,7 @@ async function request<T extends z.ZodType>(
   schema: T,
   file?: Blob,
   signal?: AbortSignal,
+  fileType = 'application/octet-stream',
 ): Promise<z.infer<T>> {
   let response: Response;
   try {
@@ -115,7 +121,7 @@ async function request<T extends z.ZodType>(
       headers: {
         ...authorization(),
         ...(file !== undefined
-          ? { 'Content-Type': 'application/octet-stream' }
+          ? { 'Content-Type': fileType }
           : json === undefined
             ? {}
             : { 'Content-Type': 'application/json' }),

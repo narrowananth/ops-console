@@ -7,6 +7,7 @@ import { useBrowserState, useOpenExternal, usePatchTab, useStoreTab } from '../l
 import { deliverPick, usePickEnds } from './element-picks';
 import { InspectorLayout } from './inspector-dock';
 import { openInspector } from './inspector-window';
+import { PageFindBar } from './page-find-bar';
 import { PageStage } from './page-stage';
 import { openThroughTunnel, tunnelPort } from './preview-tunnel';
 import { useTabShortcuts } from './tab-shortcuts';
@@ -26,6 +27,8 @@ export function BrowserWindow({ sessionId, tabId }: { sessionId: string; tabId: 
   const [refused, setRefused] = useState<string | null>(null);
   const [docked, setDocked] = useState(false);
   const [picking, setPicking] = useState(false);
+  const [finding, setFinding] = useState(false);
+  const [findRequest, setFindRequest] = useState(0);
   // The window has no message box: a pick goes to the Session's page in the console.
   const [sent, setSent] = useState(false);
   usePickEnds(sessionId, () => setPicking(false));
@@ -36,7 +39,15 @@ export function BrowserWindow({ sessionId, tabId }: { sessionId: string; tabId: 
     setRefused(null);
     patch.mutate({ tabId, body }, { onError: (error) => setRefused(error.message) });
   };
-  useTabShortcuts({ root, tab, change });
+  useTabShortcuts({
+    root,
+    tab,
+    change,
+    onFind: () => {
+      setFinding(true);
+      setFindRequest((now) => now + 1);
+    },
+  });
 
   useEffect(() => {
     document.title = tab?.title || 'Ops Console browser';
@@ -101,6 +112,9 @@ export function BrowserWindow({ sessionId, tabId }: { sessionId: string; tabId: 
       >
         <PageStage
           tab={tab}
+          findBar={
+            finding ? <PageFindBar tab={tab} focusRequest={findRequest} onClose={() => setFinding(false)} /> : undefined
+          }
           picking={picking}
           onPicked={(capture) => {
             deliverPick(sessionId, capture);

@@ -34,6 +34,7 @@ type Pointer = {
 export function PageStage({
   tab,
   overlay,
+  findBar,
   picking = false,
   onPicked,
   onPickEnd,
@@ -42,6 +43,8 @@ export function PageStage({
 }: {
   tab: Tab;
   overlay?: ReactNode;
+  /** The Find bar, over the page's top right. */
+  findBar?: ReactNode;
   picking?: boolean;
   onPicked?: (capture: ElementCapture) => void;
   onPickEnd?: () => void;
@@ -430,7 +433,8 @@ export function PageStage({
         }}
       />
       {overlay && <div className="absolute inset-0 overflow-auto bg-card">{overlay}</div>}
-      <ZoomIndicator zoom={tab.zoom} />
+      {findBar}
+      <ZoomIndicator zoom={tab.zoom} below={Boolean(findBar)} />
       <div className="pointer-events-none absolute right-3 bottom-3 left-3 flex items-end justify-between gap-3">
         {tab.agent_active ? (
           <span
@@ -520,8 +524,8 @@ export function PageStage({
 
 const ZOOM_SHOWN_MS = 1500;
 
-/** The page's zoom for a moment after it changes, at the stage's top right (t3code's ZoomIndicator). */
-function ZoomIndicator({ zoom }: { zoom: number }) {
+/** The page's zoom for a moment after it changes, at the stage's top right, under the Find bar (t3code's ZoomIndicator). */
+function ZoomIndicator({ zoom, below }: { zoom: number; below: boolean }) {
   const [shown, setShown] = useState(false);
   const last = useRef(zoom);
   useEffect(() => {
@@ -536,7 +540,7 @@ function ZoomIndicator({ zoom }: { zoom: number }) {
       role="status"
       aria-label="Zoom"
       aria-hidden={!shown}
-      className={`pointer-events-none absolute top-3 right-3 z-20 rounded-full border border-line bg-card px-2.5 py-1 font-mono text-xs shadow-md transition-all duration-200 ${shown ? 'translate-y-0 opacity-100' : '-translate-y-1 opacity-0'}`}
+      className={`pointer-events-none absolute right-3 z-20 ${below ? 'top-14' : 'top-3'} rounded-full border border-line bg-card px-2.5 py-1 font-mono text-xs shadow-md transition-all duration-200 ${shown ? 'translate-y-0 opacity-100' : '-translate-y-1 opacity-0'}`}
     >
       {zoomLabel(zoom)}
     </div>

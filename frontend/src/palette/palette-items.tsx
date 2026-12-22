@@ -98,6 +98,7 @@ const OWN_ROWS = new Set<KeybindingCommand>([
   'session.new',
   'session.newWithoutRepo',
   'session.find',
+  'browser.find',
   'usage.open',
   'appearance.cycle',
   'workspace.focusNext',
@@ -316,6 +317,17 @@ export function usePaletteSources(query: string, open: boolean): PaletteSources 
       searchTerms: ['find', 'search', 'messages', 'plans'],
       shortcutCommand: 'session.find',
       run: () => void runCommand('session.find'),
+    });
+  }
+  // The Browser panel's page, while the panel or a tab's window shows one.
+  if (hasHandler('browser.find')) {
+    actions.push({
+      kind: 'action',
+      value: 'action:find-in-page',
+      title: 'Find in the browser page',
+      searchTerms: ['find', 'search', 'page', 'browser', 'preview', 'text'],
+      shortcutCommand: 'browser.find',
+      run: () => void runCommand('browser.find'),
     });
   }
   if (activeSession) {
