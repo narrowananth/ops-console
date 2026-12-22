@@ -29,6 +29,7 @@ import { ResizeHandle, usePanelWidth } from '../components/ui/resize-handle';
 import { useCommand, useKeybindingContext, useShortcutLabel } from '../keybindings/commands';
 import { useShowsRepo } from '../lib/background-lease';
 import { copyLabel, useCopy } from '../lib/clipboard';
+import { useOpenAtLastMessage } from '../lib/composer-settings';
 import {
   useAlert,
   useBrowserTabCount,
@@ -155,6 +156,16 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   const [timeline, setTimeline] = useState<TimelineHandle | null>(null);
   const lastAsked = messages.data?.findLast((message) => message.role === 'user')?.id;
   const editOpen = useEditOpen(id, lastAsked);
+  // Settings › Chat › Open Sessions at your last message: the view opens with the operator's last prompt at the top
+  // and the reply under it, once, instead of at the end.
+  const openAtLast = useOpenAtLastMessage();
+  const openedAtLast = useRef(false);
+  useEffect(() => {
+    if (!openAtLast || timeline === null || lastAsked === undefined || openedAtLast.current) return;
+    openedAtLast.current = true;
+    latest.release();
+    requestAnimationFrame(() => timeline.scrollTo(lastAsked));
+  }, [openAtLast, timeline, lastAsked, latest.release]);
   const session = sessions.data?.find((candidate) => candidate.id === id);
   // Fork from a response opens the new Session; only Sessions that work in a folder can be forked.
   const forkable = session?.kind === SessionKind.Repo || session?.kind === SessionKind.Anonymous;

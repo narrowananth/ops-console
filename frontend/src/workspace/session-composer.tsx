@@ -26,6 +26,7 @@ import { buttonClasses } from '../components/ui/button';
 import { ClockIcon, PauseCircleIcon, PencilIcon, SendIcon } from '../components/ui/icons';
 import { runCommand, useCommand, useShortcutLabel } from '../keybindings/commands';
 import { ApiError } from '../lib/api';
+import { SendShortcut, useSendShortcut } from '../lib/composer-settings';
 import { useFollowUpBehavior } from '../lib/follow-up';
 import { modelShortName } from '../lib/model-names';
 import { useFanOut, useQuestions, useRunQueue, useSendMessage, useStartSideChat, warmSession } from '../lib/queries';
@@ -45,6 +46,7 @@ import { overBy } from './message-length';
 import { takesSeveralModels, useModelSelection } from './model-selection';
 import { draftPicksKey, useElementPicks } from './picked-elements';
 import { type RecallPosition, recallEntries, stepRecall } from './prompt-recall';
+import { SuggestionChip, useOfferedSuggestion } from './prompt-suggestion';
 import { closeQueuedEdit, openQueuedEdit, readQueuedEdit, useQueuedEdit } from './queued-edit';
 import { type UnpackedMessage, unpackMessage } from './queued-message';
 import { RemoveQueued } from './remove-queued';
@@ -73,6 +75,13 @@ const QUEUE_VISIBLE_ROWS = 3;
 
 /** A message the agent takes as a command: it waits for the turn to end rather than steering in. */
 const isCommand = (text: string) => /^\s*[/$][A-Za-z0-9:-]+/.test(text);
+
+/** The Send button's tip under each Send shortcut (Settings › Chat). */
+const SEND_HINTS: Record<SendShortcut, string> = {
+  [SendShortcut.Enter]: 'Enter sends. Shift+Enter adds a new line.',
+  [SendShortcut.ModEnterMultiline]: 'Enter sends one line; once there are two, Enter adds a line and mod+Enter sends.',
+  [SendShortcut.ModEnter]: 'mod+Enter sends. Enter adds a new line.',
+};
 
 /**
  * Everything below the conversation: the Approval prompts, the masked fields, the Connections that stopped answering,
@@ -161,6 +170,7 @@ export function SessionComposer({
   const queued = session.queued_messages;
   const held = queued.length > 0 && !running;
   const [followUp] = useFollowUpBehavior();
+  const sendShortcut = useSendShortcut();
   const message = outgoing(active);
   const { uploading } = message;
   // Review comments from the Diff panel go with the message, after the operator's words (T3 Code's comment chips).
@@ -170,6 +180,15 @@ export function SessionComposer({
   const sendLength = (edit ? message.text : withReviewComments(withCites(message.text, cites), comments)).trim().length;
   const tooLong = overBy(sendLength) > 0;
   const [question] = useQuestions(id).data ?? [];
+  const offered = useOfferedSuggestion(
+    id,
+    messages,
+    !running && !edit && !question && text.trim() === '' && attachments.items.length === 0,
+  );
+  const takeSuggestion = (suggested: string) => {
+    setText(suggested);
+    requestAnimationFrame(() => editor.current?.focusEnd());
+  };
   // Why a steer went to the queue, what the stash did: under the box until the next send.
   const [note, setNote] = useState<ComposerNote | null>(null);
   const steerKey = useShortcutLabel('session.steerQueuedMessage');
@@ -334,6 +353,17 @@ export function SessionComposer({
   // ArrowUp with the cursor on the first line of an empty box brings back the Session's earlier prompts, and ArrowDown
   // goes forward (t3code recall). A box holding files or elements keeps its arrows.
   const onKey = (event: KeyboardEvent): boolean => {
+    // Tab takes the suggested next message into the empty box; Escape dismisses it.
+    if (offered && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey) {
+      if (event.key === 'Tab') {
+        takeSuggestion(offered.text);
+        return true;
+      }
+      if (event.key === 'Escape') {
+        offered.dismiss();
+        return true;
+      }
+    }
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return false;
     if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || event.isComposing) return false;
     if (edit || question || attachments.items.length > 0 || elements.picks.length > 0 || carried.length > 0)
@@ -445,7 +475,7 @@ export function SessionComposer({
           ? 'Resume: the oldest queued message starts. Enter in the empty box does the same.'
           : uploading
             ? 'Waiting for the attached files to upload'
-            : 'Enter sends. Shift+Enter adds a new line.';
+            : SEND_HINTS[sendShortcut];
 
   // The Session's agent has no account to run on: an alert with the way to Settings › Accounts, not a status line.
   const noAccount =
@@ -528,6 +558,15 @@ export function SessionComposer({
         )}
         {cites.length > 0 && !edit && <CiteChips sessionId={id} cites={cites} />}
         {comments.length > 0 && <ReviewCommentChips sessionId={id} comments={comments} />}
+        {offered && (
+          <div className="pb-1.5">
+            <SuggestionChip
+              text={offered.text}
+              onAccept={() => takeSuggestion(offered.text)}
+              onDismiss={offered.dismiss}
+            />
+          </div>
+        )}
         <MessageBox
           session={session}
           repos={repos}

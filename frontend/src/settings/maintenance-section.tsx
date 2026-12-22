@@ -1,5 +1,4 @@
 import { formatBytes, type Maintenance } from '@ops-console/shared';
-import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { Section } from '../app/page';
 import { Button, Spinner } from '../components/ui/button';
@@ -7,20 +6,11 @@ import { Toggle } from '../components/ui/toggle';
 import { useMaintenance, useReclaim, useSetKeepAwake } from '../lib/maintenance-queries';
 import { useContinueAfterRestart, useUpdates } from '../lib/queries';
 import { BackgroundActivityRows } from './background-activity';
+import { SettingRow } from './setting-row';
 import { StorageCleanupRows } from './storage-cleanup';
 import { settingsTabPath } from './tabs';
 
-function Row({ title, text, children }: { title: string; text: ReactNode; children?: ReactNode }) {
-  return (
-    <div className="flex items-center gap-4 px-5 py-4">
-      <div className="min-w-0 flex-1">
-        <div className="font-semibold">{title}</div>
-        <div className="text-xs text-neutral-700">{text}</div>
-      </div>
-      {children}
-    </div>
-  );
-}
+const Row = SettingRow;
 
 function keepAwakeText(keepAwake: Maintenance['keep_awake'] | undefined): string {
   const what = 'Holds off sleep while an agent works, and for a minute after, so a long run is not cut short.';
@@ -57,7 +47,7 @@ export function BackgroundSection() {
         )}
         <div className="divide-y divide-line">
           <BackgroundActivityRows />
-          <Row title="Keep awake while agents work" text={keepAwakeText(data?.keep_awake)}>
+          <Row setting="keep-awake" title="Keep awake while agents work" text={keepAwakeText(data?.keep_awake)}>
             <Toggle
               label="Keep awake while agents work"
               checked={data?.keep_awake.on ?? true}
@@ -66,6 +56,7 @@ export function BackgroundSection() {
             />
           </Row>
           <Row
+            setting="continue-after-restart"
             title="Carry on runs after a restart"
             text="After an update, a crash or a reboot, runs the restart cut off carry on by themselves once the console is up. Runs waiting on you do not; after three crashes in a row a run waits for your next message."
           >
@@ -114,6 +105,7 @@ export function MaintenanceSection() {
           </p>
         )}
         <Row
+          setting="database"
           title="Database file"
           text={
             <>

@@ -1,6 +1,6 @@
 # Remote access and pairing
 
-**Status:** ready
+**Status:** shipped
 **Design:** none. A new Remote access tab on Settings, laid out like the other tabs, and a Pair page served to other machines. The design has neither.
 
 ## Problem

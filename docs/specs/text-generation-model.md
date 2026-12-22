@@ -1,6 +1,6 @@
 # Text generators for titles, branches, commits and pull requests
 
-**Status:** ready
+**Status:** shipped
 **Design:** none. Settings gets a Text generation tab in the Agents group, laid out like General's sections.
 
 ## Problem

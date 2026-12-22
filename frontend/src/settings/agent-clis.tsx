@@ -3,7 +3,7 @@ import { Section } from '../app/page';
 import { Button, Spinner } from '../components/ui/button';
 import { Toggle } from '../components/ui/toggle';
 import { useAgentCliAutoUpdate, useAgentClis, useCheckAgentClis, useUpdateAgentCli } from '../lib/queries';
-import { Row } from './about-updates';
+import { SettingRow as Row } from './setting-row';
 
 const INSTALL_NAMES: Record<AgentCliInstall, string> = {
   [AgentCliInstall.Homebrew]: 'Homebrew',
@@ -63,6 +63,7 @@ export function AgentClisSection() {
           </Row>
         ))}
         <Row
+          setting="agent-cli-updates"
           title="Update agent CLIs automatically"
           text="Installs a newer CLI once it has been out a day and no agent is working. Pinned or manually installed CLIs are left alone."
         >

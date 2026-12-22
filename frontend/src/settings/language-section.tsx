@@ -18,6 +18,7 @@ import {
 } from '../i18n/settings';
 import { formatShortTimestamp } from '../i18n/time';
 import { useT } from '../i18n/use-t';
+import { settingAnchor } from './setting-row';
 
 /** Settings › General › Language and time: the interface language and the clock, kept by this browser. */
 export function LanguageSection() {
@@ -44,6 +45,7 @@ export function LanguageSection() {
       >
         <div className="divide-y divide-line">
           <Row
+            anchor="language"
             title={t('language.language')}
             text={t('language.languageHint')}
             reset={language === DEFAULT_LANGUAGE ? null : () => setLanguage(DEFAULT_LANGUAGE)}
@@ -62,6 +64,7 @@ export function LanguageSection() {
             />
           </Row>
           <Row
+            anchor="time-format"
             title={t('language.timeFormat')}
             text={t('language.timeFormatHint')}
             reset={format === DEFAULT_TIMESTAMP_FORMAT ? null : () => setFormat(DEFAULT_TIMESTAMP_FORMAT)}
@@ -94,6 +97,7 @@ function useMinute(): string {
 }
 
 function Row({
+  anchor,
   title,
   text,
   note,
@@ -102,6 +106,8 @@ function Row({
   resetText,
   children,
 }: {
+  /** The setting's id in `registry.ts`, for search. */
+  anchor: string;
   title: string;
   text: string;
   note?: string;
@@ -111,7 +117,7 @@ function Row({
   children: ReactNode;
 }) {
   return (
-    <div className="flex items-center gap-4 px-5 py-4">
+    <div id={settingAnchor(anchor)} className="flex scroll-mt-6 items-center gap-4 px-5 py-4">
       <div className="min-w-0 flex-1">
         <div className="font-semibold">{title}</div>
         <div className="text-xs text-neutral-700">{text}</div>

@@ -41,6 +41,8 @@ import {
 } from '../lib/queries';
 import { useScopes } from '../lib/remote-queries';
 import { ascending } from '../lib/sort';
+import { settingAnchor } from '../settings/setting-row';
+import { SettingTools } from '../settings/settings-scope';
 import { ICON_BUTTON, Icon, RefreshAll, RefreshIcon, UseIcon } from './account-actions';
 import { AccountSettingsPanel } from './account-settings-panel';
 import { AccountSwitch, AllDisabledBanner, allDisabled, successorOf } from './account-switch';
@@ -472,9 +474,12 @@ function Switches({
   };
   return (
     <>
-      <div className="flex items-center gap-4 px-5 py-4">
+      <div id={settingAnchor('auto-switch')} className="flex scroll-mt-6 items-center gap-4 px-5 py-4">
         <div className="flex-1">
-          <div className="font-semibold">Auto-switch accounts</div>
+          <div className="flex flex-wrap items-center gap-x-2 font-semibold">
+            Auto-switch accounts
+            <SettingTools setting="auto-switch" />
+          </div>
           <div className="text-xs text-neutral-700">
             When the active account reaches {setting.threshold}% of its 5-hour window, the session moves to the next
             account with room. Once every account is past {setting.threshold}%, each is used to 100%, most room first.
@@ -530,9 +535,15 @@ function Switches({
           onChange={(auto_switch) => save({ auto_switch })}
         />
       </div>
-      <div className="flex items-center gap-4 border-t border-line px-5 py-4">
+      <div
+        id={settingAnchor('smart-usage')}
+        className="flex scroll-mt-6 items-center gap-4 border-t border-line px-5 py-4"
+      >
         <div className="flex-1">
-          <div className="font-semibold">Smart usage</div>
+          <div className="flex flex-wrap items-center gap-x-2 font-semibold">
+            Smart usage
+            <SettingTools setting="smart-usage" />
+          </div>
           <div className="text-xs text-neutral-700">
             Uses the account whose weekly quota would otherwise go unused first: weekly % left ÷ days until weekly
             reset. Accounts past the threshold are skipped until every one is; a run stopped by limits carries on when
@@ -719,18 +730,21 @@ function SwitchingSection({
 
 /** One row of the defaults: its icon, what it sets, and the control. */
 function DefaultRow({
+  setting,
   icon,
   label,
   description,
   children,
 }: {
+  /** The row's id in Settings' registry: its search anchor, Reset and Repo marks. */
+  setting: string;
   icon: ReactNode;
   label: string;
   description: string;
   children: ReactNode;
 }) {
   return (
-    <div className="flex items-center gap-4 px-5 py-4">
+    <div id={settingAnchor(setting)} className="flex scroll-mt-6 items-center gap-4 px-5 py-4">
       <span className="flex size-9 flex-none items-center justify-center rounded-lg bg-accent-100 text-accent-700">
         <svg
           width="17"
@@ -746,7 +760,10 @@ function DefaultRow({
         </svg>
       </span>
       <div className="min-w-0 flex-1">
-        <div className="font-semibold">{label}</div>
+        <div className="flex flex-wrap items-center gap-x-2 font-semibold">
+          {label}
+          <SettingTools setting={setting} />
+        </div>
         <div className="text-xs text-neutral-700">{description}</div>
       </div>
       {children}
@@ -823,7 +840,12 @@ function DefaultsSection({
       sub="Every agent the console starts begins with these: Sessions, Monitor Verify and Fix, and Agent Review. Change them for one session from its Model, Effort and Access chips."
     >
       <div className="divide-y divide-line">
-        <DefaultRow icon={DEFAULT_ICONS.agent} label="Default agent" description="The agent new sessions run on.">
+        <DefaultRow
+          setting="default-agent"
+          icon={DEFAULT_ICONS.agent}
+          label="Default agent"
+          description="The agent new sessions run on."
+        >
           <Dropdown
             label="Default agent"
             value={agent}
@@ -841,6 +863,7 @@ function DefaultsSection({
           />
         </DefaultRow>
         <DefaultRow
+          setting="default-model"
           icon={DEFAULT_ICONS.model}
           label="Default model"
           description={
@@ -858,6 +881,7 @@ function DefaultsSection({
           />
         </DefaultRow>
         <DefaultRow
+          setting="default-effort"
           icon={DEFAULT_ICONS.effort}
           label="Default effort"
           description="How much the agent thinks before acting."
@@ -871,6 +895,7 @@ function DefaultsSection({
           />
         </DefaultRow>
         <DefaultRow
+          setting="default-access"
           icon={DEFAULT_ICONS.access_mode}
           label="Default access"
           description="What the agent may do without asking. Full access asks about nothing."

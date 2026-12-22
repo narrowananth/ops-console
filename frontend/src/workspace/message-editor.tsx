@@ -2,6 +2,7 @@ import { fileToken } from '@ops-console/shared';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef } from 'react';
 import { consolePx } from '../app/ui-store';
 import { isMacPlatform } from '../keybindings/match';
+import { enterAction, useSendShortcut } from '../lib/composer-settings';
 import { filesIn } from './attachments';
 import {
   attachedName,
@@ -95,6 +96,7 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
   handle,
 ) {
   const root = useRef<HTMLDivElement>(null);
+  const sendShortcut = useSendShortcut();
   // Until when a paste goes in as text whatever its size: mod+Shift+V arms it for a second (t3code).
   const inlineUntil = useRef(0);
   const emitted = useRef<string | null>(null);
@@ -310,11 +312,15 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
             }
           }
           if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
-          // Enter with Cmd, Ctrl or Alt is a keybinding (send the other way, send and go on, send the queue's
-          // oldest): the page's dispatcher runs it.
-          if (event.metaKey || event.ctrlKey || event.altKey) return;
+          // Settings › Chat › Send shortcut. Any other Enter with Cmd, Ctrl or Alt is a keybinding (send the other
+          // way, send and go on, send the queue's oldest): the page's dispatcher runs it.
+          const mac = isMacPlatform();
+          const mod = mac ? event.metaKey : event.ctrlKey;
+          const other = event.altKey || (mac ? event.ctrlKey : event.metaKey);
+          const action = enterAction(sendShortcut, value, { mod, shift: event.shiftKey, other });
+          if (action === 'pass') return;
           event.preventDefault();
-          if (event.shiftKey) document.execCommand('insertLineBreak');
+          if (action === 'line') document.execCommand('insertLineBreak');
           else onSubmit();
         }}
         className="block max-h-[50vh] min-h-28 w-full overflow-y-auto px-4 pt-3.5 pb-1.5 text-sm leading-relaxed break-words whitespace-pre-wrap text-text outline-none"

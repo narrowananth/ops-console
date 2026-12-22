@@ -388,3 +388,43 @@ export function branchFragment(raw: string): string {
     .replace(/[./_-]+$/g, '');
   return fragment || 'update';
 }
+
+const SUGGESTION_CONTEXT = 6_000;
+/** The longest suggested next message kept. */
+export const PROMPT_SUGGESTION_LIMIT = 300;
+
+/**
+ * Prompt suggestions: the next message the operator is likely to send, read from the end of the conversation, where the
+ * agent just finished its turn.
+ */
+export function promptSuggestionPrompt(messages: readonly TitleMessage[]): string {
+  const transcript = messages
+    .filter((message) => message.text.trim() !== '')
+    .map((message) => `${message.role.toUpperCase()}:\n${message.text.trim()}`)
+    .join('\n\n');
+  const tail =
+    transcript.length <= SUGGESTION_CONTEXT
+      ? transcript
+      : `${EARLIER_TRUNCATED}${transcript.slice(-SUGGESTION_CONTEXT)}`;
+  return `Predict the next message the USER will send in this Ops Console Session, now that the ASSISTANT finished its turn.
+Return JSON with one key, suggestion.
+
+Rules:
+- Write it as the user would type it: short, imperative, one sentence, no quotes, no greeting.
+- Follow on from the assistant's last message: approve a plan it proposed, ask for the obvious next step, or ask it to fix what it reported.
+- Never invent facts, file names or numbers the conversation does not hold.
+- If no next message is likely, such as when the work is done and nothing is open, return an empty string.
+
+Session contents:
+${tail}`;
+}
+
+/** A suggestion as the composer shows it: one line, trimmed, never longer than the limit; null when empty. */
+export function promptSuggestionText(raw: string): string | null {
+  const line = raw
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^["“']+|["”']+$/g, '');
+  if (line === '') return null;
+  return line.length <= PROMPT_SUGGESTION_LIMIT ? line : `${line.slice(0, PROMPT_SUGGESTION_LIMIT - 1).trimEnd()}…`;
+}

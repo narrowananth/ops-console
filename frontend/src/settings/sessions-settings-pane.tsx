@@ -1,5 +1,5 @@
 import { MAX_AUTO_SETTLE_DAYS, MIN_AUTO_SETTLE_DAYS, type SessionLifecycleSetting } from '@ops-console/shared';
-import { type ReactNode, useState } from 'react';
+import { useState } from 'react';
 import { z } from 'zod';
 import { Section } from '../app/page';
 import { Empty } from '../components/ui/empty';
@@ -7,23 +7,14 @@ import { Toggle } from '../components/ui/toggle';
 import { useStored } from '../lib/remember';
 import { useSessionGroups, useSetSessionGroupsEnabled } from '../lib/session-groups-queries';
 import { usePatchSessionLifecycle, useSessionLifecycleSetting } from '../lib/session-lifecycle-queries';
-import { WORKING_SECTION_KEY } from '../workspace/sessions-pane';
+import { WORKING_SECTION_KEY } from '../workspace/inbox-settings';
 import { ApprovalGrantsSection, CompactionSection, UsageLimitsSection } from './agent-runtime-sections';
+import { SettingRow, type SettingRowProps } from './setting-row';
 
 const FIELD =
   'rounded-md border border-divider bg-card px-2 py-1 text-xs text-text outline-none focus:border-accent-400 disabled:opacity-50';
 
-function Row({ title, text, children }: { title: string; text: ReactNode; children?: ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-center gap-4 px-5 py-4">
-      <div className="min-w-0 flex-1">
-        <div className="font-semibold">{title}</div>
-        <div className="text-xs text-neutral-700">{text}</div>
-      </div>
-      {children}
-    </div>
-  );
-}
+const Row = (props: SettingRowProps) => <SettingRow wrap {...props} />;
 
 /**
  * Session groups on or off for this console (t3code's per-machine switch). Off, Sessions list on their own and agents
@@ -35,6 +26,7 @@ function GroupsRow() {
   const enabled = set.isPending ? set.variables : (groups.data?.enabled ?? false);
   return (
     <Row
+      setting="session-groups"
       title="Session groups"
       text={
         set.isError
@@ -66,6 +58,7 @@ export function SessionsSettingsPane() {
       <AutoSettleSection rules={rules} save={save} />
       <Section title="Inbox" sub="How this browser groups the Sessions inbox.">
         <Row
+          setting="working-section"
           title="Working section"
           text="Active Sessions whose run is going list under Working. Off, they stay in Active."
         >
@@ -98,6 +91,7 @@ function AutoSettleSection({
     >
       <div className="divide-y divide-line">
         <Row
+          setting="settle-after-days"
           title="Settle after inactivity"
           text={`Days without a message before a Session settles, ${MIN_AUTO_SETTLE_DAYS} to ${MAX_AUTO_SETTLE_DAYS}.`}
         >
@@ -127,6 +121,7 @@ function AutoSettleSection({
           )}
         </Row>
         <Row
+          setting="settle-on-merge"
           title="Settle when the pull request merges"
           text="A closed pull request always settles its Session. Off, a merged one leaves it to inactivity."
         >
@@ -137,6 +132,7 @@ function AutoSettleSection({
           />
         </Row>
         <Row
+          setting="settle-keep-pull-requests"
           title="Keep Sessions with a pull request"
           text="On, a Session with any pull request is never settled for inactivity."
         >

@@ -1,21 +1,11 @@
 import { KeepWhen, type WorktreeCleanupRules } from '@ops-console/shared';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Dropdown } from '../components/ui/dropdown';
-import { FoldTitle } from '../components/ui/fold';
 import { Toggle } from '../components/ui/toggle';
+import { SettingRow, SettingsFold } from './setting-row';
 
 /** A setting row: what it does on the left, its control on the right. */
-export function RuleRow({ title, text, children }: { title: string; text: ReactNode; children?: ReactNode }) {
-  return (
-    <div className="flex items-center gap-4 px-5 py-4">
-      <div className="min-w-0 flex-1">
-        <div className="font-semibold">{title}</div>
-        <div className="text-xs text-neutral-700">{text}</div>
-      </div>
-      {children}
-    </div>
-  );
-}
+export const RuleRow = SettingRow;
 
 /** A day count turned on and off. Turning it on opens a draft at 8 days, saved on Enter or when the field loses focus. */
 export function DaysRule({
@@ -25,7 +15,9 @@ export function DaysRule({
   min,
   onChange,
   disabled = false,
+  setting,
 }: {
+  setting?: string | undefined;
   title: string;
   text: string;
   value: number | null;
@@ -52,7 +44,7 @@ export function DaysRule({
   };
   const on = value !== null || draft !== null;
   return (
-    <RuleRow title={title} text={text}>
+    <RuleRow setting={setting} title={title} text={text}>
       {on ? (
         <label className="flex items-center gap-1.5 text-xs text-neutral-700">
           <input
@@ -125,12 +117,14 @@ export function CleanupRules({
   advancedKey: string;
   disabled?: boolean;
 }) {
-  const [advanced, setAdvanced] = useState(false);
   const set = (patch: Partial<WorktreeCleanupRules>) => onChange({ ...rules, ...patch });
   const keep = KEEP_WHEN_OPTIONS.find((option) => option.value === rules.keep_when);
+  // The console's rules are the search targets; a Repo's own copy of them is not.
+  const id = (name: string) => (advancedKey === 'console' ? name : undefined);
   return (
     <div className="divide-y divide-line" data-rules={advancedKey}>
       <RuleRow
+        setting={id('worktree-cleanup')}
         title="Delete worktrees with deleted Sessions"
         text="Remove unused worktrees when Sessions are deleted. Worktrees with local changes are kept."
       >
@@ -160,14 +154,10 @@ export function CleanupRules({
         disabled={disabled}
         onChange={(inactive_after_days) => set({ inactive_after_days })}
       />
-      <div className="px-5 py-3">
-        <FoldTitle label="Advanced" folded={!advanced} onToggle={() => setAdvanced((now) => !now)}>
-          <span className="text-xs font-semibold">Advanced</span>
-        </FoldTitle>
-      </div>
-      {advanced && (
-        <>
+      <SettingsFold label="Advanced">
+        <div className="divide-y divide-line border-t border-line">
           <DaysRule
+            setting={id('cleanup-settled')}
             title="Delete settled worktrees"
             text="Remove worktrees this many days after their Session settles. Set 0 days to remove them at the next cleanup. Branches and Session history are kept."
             value={rules.settled_after_days}
@@ -176,6 +166,7 @@ export function CleanupRules({
             onChange={(settled_after_days) => set({ settled_after_days })}
           />
           <RuleRow
+            setting={id('cleanup-unchanged')}
             title="Delete unchanged worktrees"
             text="Remove worktrees of settled or archived Sessions with no commits beyond the default branch."
           >
@@ -186,7 +177,11 @@ export function CleanupRules({
               onChange={(unchanged) => set({ unchanged })}
             />
           </RuleRow>
-          <RuleRow title="Keep worktrees with local changes" text={keep?.help ?? ''}>
+          <RuleRow
+            setting={id('cleanup-keep-changes')}
+            title="Keep worktrees with local changes"
+            text={keep?.help ?? ''}
+          >
             <Dropdown
               label="Keep worktrees with local changes"
               className="min-w-40"
@@ -200,8 +195,8 @@ export function CleanupRules({
               }))}
             />
           </RuleRow>
-        </>
-      )}
+        </div>
+      </SettingsFold>
     </div>
   );
 }

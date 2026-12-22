@@ -1,5 +1,5 @@
 import type { StartAtLogin } from '@ops-console/shared';
-import { type ReactNode, useState } from 'react';
+import { useState } from 'react';
 import {
   type AlertPermission,
   PERMISSION_ASKED,
@@ -16,6 +16,7 @@ import { Toggle } from '../components/ui/toggle';
 import { DEFAULT_VOLUME, playChime, unlockChime, VOLUME_KEY, volumeSchema } from '../lib/chime';
 import { useStartAtLogin } from '../lib/queries';
 import { useStored } from '../lib/remember';
+import { SettingRow } from '../settings/setting-row';
 import {
   hasDesktopNotifications,
   hasNotificationSound,
@@ -74,17 +75,7 @@ function testedText(result: TestAlertResult, os: DaemonOs): string {
 }
 
 /** One row: what it does, and the control that sets it. */
-function Row({ title, text, children }: { title: string; text: ReactNode; children: ReactNode }) {
-  return (
-    <div className="flex items-center gap-4 px-5 py-4">
-      <div className="min-w-0 flex-1">
-        <div className="font-semibold">{title}</div>
-        <div className="text-xs text-neutral-700">{text}</div>
-      </div>
-      {children}
-    </div>
-  );
-}
+const Row = SettingRow;
 
 /** Why the browser cannot show notifications for the mode picked; null when it can. Asks it once when not asked. */
 async function notificationsRefusal(): Promise<string | null> {
@@ -140,6 +131,7 @@ export function NotificationsSection() {
       <Section title="Notifications" sub="What this browser does when a Session finishes, fails, or needs you.">
         <div className="divide-y divide-line">
           <Row
+            setting="notify-mode"
             title="Session notifications"
             text={
               refusal ??
@@ -156,12 +148,14 @@ export function NotificationsSection() {
             />
           </Row>
           <Row
+            setting="notify-in-app"
             title="In-app notifications"
             text="Show a toast when another Session finishes, fails, or needs input or approval while this console has focus."
           >
             <Toggle label="In-app notifications" checked={inApp} onChange={setInApp} />
           </Row>
           <Row
+            setting="notify-volume"
             title="Volume"
             text="How loud the sounds are: a rising chime when a turn completes, a repeated note when a Session needs you. Release the slider to hear it."
           >
@@ -181,6 +175,7 @@ export function NotificationsSection() {
             <span className={`w-10 text-right font-mono text-xs ${sound ? '' : 'opacity-40'}`}>{volume}%</span>
           </Row>
           <Row
+            setting="notify-health"
             title="Alert when a connection or integration breaks"
             text="A desktop alert when a Connection, Connector or MCP server stops working, and when it recovers."
           >
@@ -232,6 +227,7 @@ export function ScreenReaderSection() {
       <Section title="Screen reader" sub="What a screen reader hears from this browser.">
         <div className="divide-y divide-line">
           <Row
+            setting="screen-reader"
             title="Screen reader announcements"
             text="What a screen reader hears from the open Session: a turn starting, needing you, and ending. Status and messages adds what the agent writes before its last message. Everything adds each step."
           >
@@ -244,6 +240,7 @@ export function ScreenReaderSection() {
             />
           </Row>
           <Row
+            setting="window-title"
             title="Screen reader window title"
             text="Start the window title with the Session's status, like Needs approval, and its name, so screen readers read them first when you switch apps. Taskbars, shared screens and time trackers see it too."
           >

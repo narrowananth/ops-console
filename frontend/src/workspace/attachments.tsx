@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { attachmentAddress, PaperClip } from '../components/ui/attachment-viewer';
 import { apiBlob, apiUpload } from '../lib/api';
 import { readStored, setStored, useStored, writeStored } from '../lib/remember';
+import { resizedForUpload } from '../lib/resize-image';
 import { onSessionsForgotten, sessionOfKey } from '../lib/session-storage';
 import { sessionDraftKey } from './links';
 
@@ -98,17 +99,19 @@ function upload(sessionId: string, list: string, name: string, file: File, previ
     update(list, name, ticket, { error: `${name} is empty: nothing to attach` });
     return ticket;
   }
-  apiUpload(`/sessions/${sessionId}/attachments?name=${encodeURIComponent(name)}`, file, savedBody).then(
-    (body) => {
-      // Removed, sent or replaced while it uploaded: the file is not the message's any more.
-      if (!(liveLists.get(list) ?? NONE).some((item) => item.name === name && item.ticket === ticket)) return;
-      const saved = { ...body.data, name };
-      update(list, name, ticket, { saved });
-      setStored(list, keptSchema, [], (now) => [...now.filter((item) => item.name !== name), saved]);
-    },
-    (failure: unknown) =>
-      update(list, name, ticket, { error: failure instanceof Error ? failure.message : String(failure) }),
-  );
+  resizedForUpload(file)
+    .then((sent) => apiUpload(`/sessions/${sessionId}/attachments?name=${encodeURIComponent(name)}`, sent, savedBody))
+    .then(
+      (body) => {
+        // Removed, sent or replaced while it uploaded: the file is not the message's any more.
+        if (!(liveLists.get(list) ?? NONE).some((item) => item.name === name && item.ticket === ticket)) return;
+        const saved = { ...body.data, name };
+        update(list, name, ticket, { saved });
+        setStored(list, keptSchema, [], (now) => [...now.filter((item) => item.name !== name), saved]);
+      },
+      (failure: unknown) =>
+        update(list, name, ticket, { error: failure instanceof Error ? failure.message : String(failure) }),
+    );
   return ticket;
 }
 

@@ -6,24 +6,15 @@ import {
   AUTO_COMPACT_MIN,
   IdleCompaction,
 } from '@ops-console/shared';
-import { type ReactNode, useState } from 'react';
+import { useState } from 'react';
 import { Section } from '../app/page';
 import { Button } from '../components/ui/button';
 import { Empty } from '../components/ui/empty';
 import { Toggle } from '../components/ui/toggle';
 import { useAgentSettings, useApprovalGrants, usePatchSettings, useRemoveApprovalGrant } from '../lib/queries';
+import { SettingRow, type SettingRowProps } from './setting-row';
 
-function Row({ title, text, children }: { title: string; text: ReactNode; children?: ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-center gap-4 px-5 py-4">
-      <div className="min-w-0 flex-1">
-        <div className="font-semibold">{title}</div>
-        <div className="text-xs text-neutral-700">{text}</div>
-      </div>
-      {children}
-    </div>
-  );
-}
+const Row = (props: SettingRowProps) => <SettingRow wrap {...props} />;
 
 /** The `agent_runtime` setting and a way to change one field of it; the rest stay. */
 function useRuntimeSetting(): {
@@ -53,6 +44,7 @@ export function UsageLimitsSection() {
           </p>
         )}
         <Row
+          setting="auto-resume"
           title="Auto-resume"
           text="The run starts again a minute after the limit resets. You can cancel it on each run in the Running tray."
         >
@@ -86,6 +78,7 @@ export function CompactionSection() {
           </p>
         )}
         <Row
+          setting="idle-compaction"
           title="Compact idle Sessions"
           text="An idle Claude Code conversation over 200,000 tokens is compacted 2 minutes before its prompt cache expires, so the next message does not pay to cache it all again."
         >
@@ -96,6 +89,7 @@ export function CompactionSection() {
           />
         </Row>
         <Row
+          setting="background-compaction"
           title="Background compaction"
           text="Once a conversation reaches 65% of the point where it compacts, a compacted copy is prepared beside it, so the run that would compact starts on the copy without waiting."
         >
@@ -106,6 +100,7 @@ export function CompactionSection() {
           />
         </Row>
         <Row
+          setting="auto-compact-window"
           title="Auto-compact after"
           text={
             valid
@@ -194,8 +189,9 @@ export function PromptSuggestionsRow() {
   const { setting, save } = useRuntimeSetting();
   return (
     <Row
+      setting="prompt-suggestions"
       title="Prompt suggestions"
-      text="The empty composer shows the next message the agent predicts after a turn ends. Tab takes it; Escape or typing drops it."
+      text="After a turn ends, the text generator for titles predicts your next message and the empty composer offers it. Tab or a click puts it in the box; Escape dismisses it. Needs a text generator; Default suggests nothing."
     >
       <Toggle
         label="Prompt suggestions"

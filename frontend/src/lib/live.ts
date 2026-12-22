@@ -87,6 +87,16 @@ export function useLiveEvents(): void {
         refetch(queryKeys.settings);
         refetch(queryKeys.cliProxy);
       }
+      // A Repo's own value shows in Settings and on its card; `repos` holds each Repo's session defaults too.
+      if (event.event === 'repo_settings.updated') {
+        refetch(['repo-overrides']);
+        refetch(queryKeys.repos);
+        refetch(['text-generation']);
+      }
+      if (event.event === 'session.prompt_suggested') {
+        const { session_id, ...suggestion } = event.data;
+        client.setQueryData(['prompt-suggestion', session_id], suggestion);
+      }
       if (event.event === 'keybindings.changed') refetch(queryKeys.keybindings);
       if (event.event === 'maintenance.changed') client.setQueryData(queryKeys.maintenance, event.data);
       if (event.event === 'background_activity.changed') {

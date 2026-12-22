@@ -11,6 +11,7 @@ import {
 import { type ReactNode, useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { FolderIcon } from '../components/ui/icons';
+import { useSkillsInSlash } from '../lib/composer-settings';
 import { useFileMenu, useRepoPullRequests, useRepoSessions, useSkillMenu } from '../lib/queries';
 import { ascending } from '../lib/sort';
 import { KindBadge } from '../skills/kind-badge';
@@ -165,7 +166,23 @@ export function useComposerMenus({
   const mode = wanted === 'repos' && !reposEnabled ? null : wanted;
   const q = token?.query ?? '';
   const asked = useSettled(q, 120);
-  const skills = useSkillMenu(sessionId, asked, mode === 'skills');
+  // Settings › Chat › Skills in the / menu: `/` lists skills after the commands.
+  const skillsInSlash = useSkillsInSlash();
+  const skills = useSkillMenu(sessionId, asked, mode === 'skills' || (mode === 'commands' && skillsInSlash));
+  const skillEntry = (item: SkillMenuItem): Entry => ({
+    key: keyOf(item),
+    pick: () => {
+      onSkill(item);
+      replaceToken(`$${item.name}`);
+    },
+    row: (
+      <>
+        <span className="flex-none font-mono font-semibold">${item.name}</span>
+        <span className="min-w-0 flex-1 truncate text-xs text-neutral-700">{item.description}</span>
+        <KindBadge kind={item.kind} name={item.name} pack={item.pack} />
+      </>
+    ),
+  });
   const files = useFileMenu(sessionId, asked, mode === 'files');
   const allSessions = useRepoSessions();
   const self = allSessions.data?.find((one) => one.id === sessionId) ?? null;
@@ -175,34 +192,24 @@ export function useComposerMenus({
 
   const entries: Entry[] =
     mode === 'skills'
-      ? (skills.data?.items ?? []).map((item) => ({
-          key: keyOf(item),
-          pick: () => {
-            onSkill(item);
-            replaceToken(`$${item.name}`);
-          },
-          row: (
-            <>
-              <span className="flex-none font-mono font-semibold">${item.name}</span>
-              <span className="min-w-0 flex-1 truncate text-xs text-neutral-700">{item.description}</span>
-              <KindBadge kind={item.kind} name={item.name} pack={item.pack} />
-            </>
-          ),
-        }))
+      ? (skills.data?.items ?? []).map(skillEntry)
       : mode === 'commands'
-        ? matching(commands, q).map((command) => ({
-            key: command.name,
-            pick: () => {
-              replaceToken(null);
-              command.run();
-            },
-            row: (
-              <>
-                <span className="flex-none font-mono font-semibold">/{command.name}</span>
-                <span className="min-w-0 flex-1 truncate text-xs text-neutral-700">{command.description}</span>
-              </>
-            ),
-          }))
+        ? [
+            ...matching(commands, q).map((command) => ({
+              key: command.name,
+              pick: () => {
+                replaceToken(null);
+                command.run();
+              },
+              row: (
+                <>
+                  <span className="flex-none font-mono font-semibold">/{command.name}</span>
+                  <span className="min-w-0 flex-1 truncate text-xs text-neutral-700">{command.description}</span>
+                </>
+              ),
+            })),
+            ...(skillsInSlash ? (skills.data?.items ?? []).map(skillEntry) : []),
+          ]
         : mode === 'files'
           ? [
               ...mentionableSessions(allSessions.data ?? [], self, q)
