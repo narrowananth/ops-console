@@ -1,7 +1,7 @@
 import {
-  type MergeMethod,
   ErrorCode,
   GitHost,
+  type MergeMethod,
   PrChecks,
   type PrCommit,
   type PrFile,

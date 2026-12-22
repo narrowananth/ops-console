@@ -599,6 +599,35 @@ describe('remote access over tailscale', () => {
     expect(tailscale.served).toBeNull();
   });
 
+  it('serves on the HTTPS port picked, keeps it for next time, and moves off the old one', async () => {
+    const tailscale = new FakeTailscale();
+    const daemon = await start(tailscale);
+    const port = await freePort();
+    const put = await request(daemon.url)
+      .put('/api/remote-access')
+      .set(local(daemon))
+      .send({ mode: 'tailscale', port, tailscale_port: 8443 });
+    expect(put.body.data).toMatchObject({
+      tailscale_port: 8443,
+      addresses: ['https://devbox.example-tailnet.ts.net:8443'],
+    });
+    expect(tailscale.calls).toContain(`serve ${port} on 8443`);
+
+    const back = await request(daemon.url)
+      .put('/api/remote-access')
+      .set(local(daemon))
+      .send({ mode: 'tailscale', tailscale_port: 443 });
+    expect(back.body.data.addresses).toEqual(['https://devbox.example-tailnet.ts.net']);
+    expect(tailscale.calls).toContain('off 8443');
+    expect([...tailscale.routes]).toEqual([[443, port]]);
+
+    await request(daemon.url).put('/api/remote-access').set(local(daemon)).send({ mode: 'off' });
+    const view = await request(daemon.url).get('/api/remote-access').set(local(daemon));
+    expect(view.body.data.tailscale_port).toBe(443);
+    const check = await request(daemon.url).get('/api/remote-access/tailscale').set(local(daemon));
+    expect(check.body.data.dns_name).toBe('devbox.example-tailnet.ts.net');
+  });
+
   it('leaves a Serve route that points elsewhere alone and refuses to take 443', async () => {
     const tailscale = new FakeTailscale();
     tailscale.served = 'other';

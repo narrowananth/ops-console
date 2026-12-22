@@ -89,6 +89,18 @@ and Usage. The operator wants each of those rows built the console's way.
 33. GitHub gets the method as asked. Bitbucket gets its nearest strategy: merge commit, squash, or rebase and
     fast-forward. A merge's Action log line names the method.
 
+### Remote access
+
+34. Picking Tailscale opens Set up Tailscale HTTPS first: the HTTPS port Tailscale Serve answers on (443 by default)
+    and the address it will give, `https://<MagicDNS name>` with `:<port>` when not 443. A machine where Tailscale is
+    not running shows no address; turning on then shows the setup card. A port outside 1 to 65535 won't confirm.
+35. With Tailscale on, Tailscale HTTPS port shows the port, and Change opens the same dialog. Leaving Tailscale asks
+    first and says the route on that port goes. The port is kept for the next time Tailscale is turned on.
+36. Another server already on the picked HTTPS port stops the change, naming the port; a route the console made is
+    removed from its old port when the port changes.
+37. Paired devices says how many are active and ended. Expired and revoked devices fold under Show N ended devices.
+38. Revoke asks first, and offers to require approval for new devices too when that is off.
+
 ## Settled
 
 - **All kinds in the Archive**: PR Sessions archived from the inbox show there too.
@@ -114,5 +126,7 @@ No change. Every action here was already the operator's own.
 - `POST /welcome/import` `{ paths, conversations }` → `{ repos, sessions, skipped: [{ path, reason }] }`.
 - Every Welcome route needs the Settings scope.
 - `POST /repos/:repo/pull-requests/:number/merge` takes `{ method? }`; the `merge_method` setting is the default.
+- `PUT /remote-access` takes `tailscale_port?`; `GET /remote-access` gives `tailscale_port`;
+  `GET /remote-access/tailscale` gives `dns_name` while Tailscale runs.
 - `GET /diagnostics/system`, `GET /diagnostics/trace-file`, `POST /diagnostics/resources/samples`,
   `POST /diagnostics/logs-folder/open` (Settings scope); `POST /background-activity/power-readings`.

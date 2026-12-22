@@ -20,8 +20,18 @@ export class FakeTailscale implements Tailscale {
   ssh = false;
   /** Whether the CLI is on this machine at all. */
   installed = true;
-  /** The local port Serve's root route on 443 proxies to; `other` for a route another program set. */
-  served: number | 'other' | null = null;
+  /** Serve's root routes: the local port each HTTPS port proxies to, or `other` for a route another program set. */
+  readonly routes = new Map<number, number | 'other'>();
+
+  /** The route on HTTPS port 443. */
+  get served(): number | 'other' | null {
+    return this.routes.get(443) ?? null;
+  }
+
+  set served(value: number | 'other' | null) {
+    if (value === null) this.routes.delete(443);
+    else this.routes.set(443, value);
+  }
   readonly calls: string[] = [];
 
   async status(): Promise<TailscaleStatus> {
@@ -30,23 +40,24 @@ export class FakeTailscale implements Tailscale {
     return this.state;
   }
 
-  async holder(localPort: number): Promise<ServeHolder> {
+  async holder(localPort: number, httpsPort: number): Promise<ServeHolder> {
     this.calls.push('holder');
     this.need();
-    if (this.served === null) return 'none';
-    return this.served === localPort ? 'ours' : 'other';
+    const route = this.routes.get(httpsPort);
+    if (route === undefined) return 'none';
+    return route === localPort ? 'ours' : 'other';
   }
 
-  async serve(localPort: number): Promise<void> {
-    this.calls.push(`serve ${localPort}`);
+  async serve(localPort: number, httpsPort: number): Promise<void> {
+    this.calls.push(httpsPort === 443 ? `serve ${localPort}` : `serve ${localPort} on ${httpsPort}`);
     this.need();
-    this.served = localPort;
+    this.routes.set(httpsPort, localPort);
   }
 
-  async off(): Promise<void> {
-    this.calls.push('off');
+  async off(httpsPort: number): Promise<void> {
+    this.calls.push(httpsPort === 443 ? 'off' : `off ${httpsPort}`);
     this.need();
-    this.served = null;
+    this.routes.delete(httpsPort);
   }
 
   async sshEnabled(): Promise<boolean> {

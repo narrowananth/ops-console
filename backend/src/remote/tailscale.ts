@@ -1,8 +1,9 @@
 import { type ExecFileOptionsWithStringEncoding, execFile } from 'node:child_process';
+import { TAILSCALE_HTTPS_PORT_DEFAULT } from '@ops-console/shared';
 import { z } from 'zod';
 
-/** The HTTPS port Tailscale Serve publishes the Remote port on. */
-export const TAILSCALE_SERVE_PORT = 443;
+/** The HTTPS port Tailscale Serve publishes the Remote port on, unless the operator picks another. */
+export const TAILSCALE_SERVE_PORT = TAILSCALE_HTTPS_PORT_DEFAULT;
 
 const STATUS_TIMEOUT_MS = 3_500;
 const SERVE_TIMEOUT_MS = 10_000;
@@ -42,10 +43,11 @@ export type ServeHolder = 'none' | 'ours' | 'other';
 /** What the console needs from the `tailscale` CLI; tests pass a fake CLI. */
 export interface Tailscale {
   status(): Promise<TailscaleStatus>;
-  holder(localPort: number): Promise<ServeHolder>;
-  serve(localPort: number): Promise<void>;
-  /** Removes the root route on the Serve port. Call only when `holder` says it is ours. */
-  off(): Promise<void>;
+  /** Who answers at the root of HTTPS port `httpsPort`. */
+  holder(localPort: number, httpsPort: number): Promise<ServeHolder>;
+  serve(localPort: number, httpsPort: number): Promise<void>;
+  /** Removes the root route on HTTPS port `httpsPort`. Call only when `holder` says it is ours. */
+  off(httpsPort: number): Promise<void>;
   /** Whether Tailscale SSH is on for this machine: anyone the tailnet policy lets in gets a shell. */
   sshEnabled(): Promise<boolean>;
   /** Opens Tailscale's app, where the operator signs in and connects; macOS only. */
@@ -122,12 +124,12 @@ export function parseSshEnabled(stdout: string): boolean {
 }
 
 /** Which proxy a root handler on the Serve port dials, read from `tailscale serve status --json`. */
-export function parseHolder(stdout: string, localPort: number): ServeHolder {
+export function parseHolder(stdout: string, localPort: number, httpsPort = TAILSCALE_SERVE_PORT): ServeHolder {
   const parsed = serveJson.parse(JSON.parse(stdout === '' ? 'null' : stdout));
   if (parsed === null) return 'none';
-  if (parsed.TCP?.[String(TAILSCALE_SERVE_PORT)]?.TCPForward !== undefined) return 'other';
+  if (parsed.TCP?.[String(httpsPort)]?.TCPForward !== undefined) return 'other';
   const roots = Object.entries(parsed.Web ?? {})
-    .filter(([hostPort]) => Number(hostPort.slice(hostPort.lastIndexOf(':') + 1)) === TAILSCALE_SERVE_PORT)
+    .filter(([hostPort]) => Number(hostPort.slice(hostPort.lastIndexOf(':') + 1)) === httpsPort)
     .map(([, site]) => site.Handlers?.['/']?.Proxy)
     .filter((proxy) => proxy !== undefined);
   if (roots.length === 0) return 'none';
@@ -171,24 +173,21 @@ export class TailscaleCli implements Tailscale {
     }
   }
 
-  async holder(localPort: number): Promise<ServeHolder> {
+  async holder(localPort: number, httpsPort: number): Promise<ServeHolder> {
     const out = await this.run(['serve', 'status', '--json'], SERVE_TIMEOUT_MS);
     try {
-      return parseHolder(out.trim(), localPort);
+      return parseHolder(out.trim(), localPort, httpsPort);
     } catch {
       throw new TailscaleUnavailable('Could not read `tailscale serve status`.');
     }
   }
 
-  async serve(localPort: number): Promise<void> {
-    await this.run(
-      ['serve', '--bg', `--https=${TAILSCALE_SERVE_PORT}`, `http://127.0.0.1:${localPort}`],
-      SERVE_TIMEOUT_MS,
-    );
+  async serve(localPort: number, httpsPort: number): Promise<void> {
+    await this.run(['serve', '--bg', `--https=${httpsPort}`, `http://127.0.0.1:${localPort}`], SERVE_TIMEOUT_MS);
   }
 
-  async off(): Promise<void> {
-    await this.run(['serve', `--https=${TAILSCALE_SERVE_PORT}`, '--set-path=/', 'off'], SERVE_TIMEOUT_MS);
+  async off(httpsPort: number): Promise<void> {
+    await this.run(['serve', `--https=${httpsPort}`, '--set-path=/', 'off'], SERVE_TIMEOUT_MS);
   }
 
   async sshEnabled(): Promise<boolean> {
