@@ -195,7 +195,10 @@ function GitUrlTile() {
             className="h-11 min-w-0 flex-1 border-0 bg-transparent font-mono text-[13px] text-text outline-none placeholder:text-neutral-500 disabled:text-neutral-700"
           />
           {cloning ? (
+            // Keys keep React from reusing this element as the submit button: the click would otherwise submit the form
+            // once Cancel re-renders, and start the clone again.
             <button
+              key="cancel"
               type="button"
               onClick={cancel}
               className="min-w-32 flex-none cursor-pointer border-0 border-l border-divider bg-card px-5 font-heading text-sm font-semibold text-text hover:bg-neutral-200"
@@ -204,6 +207,7 @@ function GitUrlTile() {
             </button>
           ) : (
             <button
+              key="clone"
               type="submit"
               disabled={!address.ok || !nameOk || folder === null}
               title={folder === null ? 'Choose a clone folder first' : undefined}
