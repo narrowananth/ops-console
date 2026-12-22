@@ -29,6 +29,7 @@ import {
   PrState,
   type PullRequestDetail,
   type PullRequestSummary,
+  pullRequestInUrl,
   SessionKind,
   withoutAgentCredit,
 } from '@ops-console/shared';
@@ -460,6 +461,25 @@ export class PullRequestsService implements OpenPrBranches {
     const have = new Set(listed.map((pr) => `${pr.host}:${pr.slug.toLowerCase()}#${pr.number}`));
     const fresh = out.filter((pr) => !have.has(`${pr.host}:${pr.slug.toLowerCase()}#${pr.number}`));
     return { found: fresh, failed };
+  }
+
+  /** The imported Repo and number a pull request's web address names; null for an address of no imported Repo. */
+  repoOfUrl(url: string): { repo: RepoRow; number: number } | null {
+    for (const repo of this.hostedRepos()) {
+      const found = pullRequestInUrl(repo.host, repo.hostServer, url);
+      if (found && sameSlug(repo.remoteSlug ?? '', found.slug)) return { repo, number: found.number };
+    }
+    return null;
+  }
+
+  /** One pull request of a Repo read alone, kept a minute as a looked-up number is; null when there is none. */
+  async one(repo: RepoRow, number: number): Promise<HostPullRequest | null> {
+    const key = `${repo.host}:${(repo.remoteSlug ?? '').toLowerCase()}#${number}`;
+    const hit = this.found.get(key);
+    if (hit && Date.now() - hit.at < LOOKUP_TTL_MS) return hit.pr;
+    const pr = await this.asking(repo.host, () => this.adapter(repo).find(repo.remoteSlug as string, number));
+    this.found.set(key, { at: Date.now(), pr });
+    return pr;
   }
 
   /** Drops the memory and reads again in the background; `pull_request.refreshed` reports it. */

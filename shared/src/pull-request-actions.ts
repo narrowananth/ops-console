@@ -222,10 +222,10 @@ export const startPrFixSchema = z.strictObject({
 
 export type StartPrFix = z.infer<typeof startPrFixSchema>;
 
-/** `POST /sessions/:id/linked-pull-requests`: a pull request of any imported Repo, by its address. */
+/** `POST /sessions/:id/linked-pull-requests`: a pull request of the Session's Repo, by its address. */
 export const linkPullRequestSchema = z.strictObject({ url: z.string().trim().url().max(2000) });
 
-/** A pull request a chat link names, for its hover card. */
+/** `GET /pull-request-preview?url=`: a pull request a chat link names, for its hover card. */
 export const pullRequestPreviewSchema = z.object({
   repo_id: z.string(),
   host: z.enum(GitHost),

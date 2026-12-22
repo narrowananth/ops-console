@@ -400,3 +400,55 @@ describe('fix sessions', () => {
     expect((await ctx.http.post(`${ctx.pr}/fix-sessions`, { kind: 'finding' })).status).toBe(400);
   });
 });
+
+describe('pull requests by address', () => {
+  it('previews a pull request a chat link names, and 404s an address of no imported Repo', async () => {
+    const ctx = await start();
+    const url = 'https://github.com/acme/orders-api/pull/1';
+    const preview = await ctx.http.get(`/pull-request-preview?url=${encodeURIComponent(url)}`);
+    expect(preview.status).toBe(200);
+    expect(preview.body.data).toMatchObject({
+      repo_id: ctx.repoId,
+      host: 'github',
+      slug: 'acme/orders-api',
+      number: 1,
+      title: 'Change 1',
+      branch: 'feature-1',
+      draft: false,
+    });
+    // Read once, then kept a minute.
+    await ctx.http.get(`/pull-request-preview?url=${encodeURIComponent(url)}`);
+    expect(ctx.host.found.filter((one) => one === 1)).toHaveLength(1);
+    const other = await ctx.http.get(
+      `/pull-request-preview?url=${encodeURIComponent('https://github.com/acme/billing/pull/1')}`,
+    );
+    expect(other.status).toBe(404);
+    const missing = await ctx.http.get(
+      `/pull-request-preview?url=${encodeURIComponent('https://github.com/acme/orders-api/pull/99')}`,
+    );
+    expect(missing.status).toBe(404);
+  });
+
+  it("links a pull request of the Session's Repo to the Session by hand, once, and refuses others", async () => {
+    const ctx = await start();
+    const id = (await ctx.http.post('/sessions', { repo_id: ctx.repoId, branch: 'main' })).body.data.id as string;
+    const url = 'https://github.com/acme/orders-api/pull/1';
+    const linked = await ctx.http.post(`/sessions/${id}/linked-pull-requests`, { url });
+    expect(linked.status).toBe(201);
+    expect(linked.body.data.pull_requests).toEqual([{ number: 1, url, branch: 'feature-1' }]);
+    await ctx.http.post(`/sessions/${id}/linked-pull-requests`, { url });
+    expect((await ctx.http.get(`/sessions/${id}`)).body.data.pull_requests).toHaveLength(1);
+
+    const elsewhere = await ctx.http.post(`/sessions/${id}/linked-pull-requests`, {
+      url: 'https://github.com/acme/billing/pull/3',
+    });
+    expect([elsewhere.status, elsewhere.body.error.code]).toEqual([400, 'validation_failed']);
+    const missing = await ctx.http.post(`/sessions/${id}/linked-pull-requests`, {
+      url: 'https://github.com/acme/orders-api/pull/99',
+    });
+    expect(missing.status).toBe(404);
+    const anonymous = (await ctx.http.post('/sessions', { kind: 'anonymous' })).body.data.id as string;
+    const refused = await ctx.http.post(`/sessions/${anonymous}/linked-pull-requests`, { url });
+    expect(refused.status).toBe(409);
+  });
+});

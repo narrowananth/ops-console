@@ -233,3 +233,52 @@ test('the merged and closed lists are not read while every pull request is open'
   expect(asked).not.toContain('merged');
   expect(asked).not.toContain('closed');
 });
+
+test('Link pull request adds one of the Repo by its address, and shows why the backend refused another', async ({
+  page,
+}) => {
+  await open(page, { list: [listed(7)] });
+  const posted: unknown[] = [];
+  let linked = false;
+  await page.route(/\/api\/sessions(\?.*)?$/, (route) => {
+    const kind = new URL(route.request().url()).searchParams.get('kind');
+    const session = { ...SESSION, ...(linked ? { pull_requests: [entry(7)] } : {}) };
+    return route.fulfill({ json: { data: kind === 'anonymous' || kind === 'devtools' ? [] : [session] } });
+  });
+  await page.route('**/api/sessions/s1/linked-pull-requests', (route) => {
+    const body = route.request().postDataJSON() as { url: string };
+    posted.push(body);
+    if (body.url !== url(7)) {
+      return route.fulfill({
+        status: 400,
+        json: {
+          error: { code: 'validation_failed', message: "That pull request is in billing, not this Session's Repo" },
+        },
+      });
+    }
+    linked = true;
+    return route.fulfill({ status: 201, json: { data: { ...SESSION, pull_requests: [entry(7)] } } });
+  });
+  const card = panel(page);
+  await card.getByRole('button', { name: 'Link pull request' }).click();
+  const field = card.getByRole('textbox', { name: 'Pull request address' });
+  await field.fill('https://github.com/acme/billing/pull/3');
+  await card.getByRole('button', { name: 'Link', exact: true }).click();
+  await expect(card.getByRole('alert')).toContainText("not this Session's Repo");
+
+  await field.fill(url(7));
+  await field.press('Enter');
+  await expect(card.getByText('Retry the order sync, part 7')).toBeVisible();
+  await expect(card.getByRole('link', { name: /#7 on host/ })).toHaveAttribute('href', url(7));
+  await expect(field).toHaveCount(0);
+  expect(posted).toEqual([{ url: 'https://github.com/acme/billing/pull/3' }, { url: url(7) }]);
+});
+
+test('Escape closes the Link pull request box without sending', async ({ page }) => {
+  await open(page, {});
+  const card = panel(page);
+  await card.getByRole('button', { name: 'Link pull request' }).click();
+  await card.getByRole('textbox', { name: 'Pull request address' }).press('Escape');
+  await expect(card.getByRole('textbox', { name: 'Pull request address' })).toHaveCount(0);
+  await expect(card.getByRole('button', { name: 'Link pull request' })).toBeVisible();
+});

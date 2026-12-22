@@ -5,6 +5,7 @@ import {
   createPullRequestViewSchema,
   editCommentSchema,
   editPullRequestSchema,
+  linkPullRequestSchema,
   type OpenedRevert,
   type PrArtifact,
   type PrCheck,
@@ -12,7 +13,9 @@ import {
   type PrCommitDiff,
   type PrOptions,
   type PullRequestDetail,
+  type PullRequestPreview,
   type PullRequestView,
+  pullRequestPreviewQuerySchema,
   reactSchema,
   Scope,
   type Session,
@@ -28,6 +31,7 @@ import { parseInput } from '../common/errors';
 import { RequiresScope } from '../remote/route-scope';
 import { PrFixSessionsService } from './pr-fix-sessions.service';
 import { PrHostActionsService } from './pr-host-actions.service';
+import { PrLinksService } from './pr-links.service';
 import { PrSavedViewsService } from './pr-saved-views.service';
 
 const repoParams = z.object({ repo: z.string().min(1) });
@@ -52,6 +56,7 @@ export class PrHostActionsController {
     @Inject(PrHostActionsService) private readonly actions: PrHostActionsService,
     @Inject(PrSavedViewsService) private readonly views: PrSavedViewsService,
     @Inject(PrFixSessionsService) private readonly fixes: PrFixSessionsService,
+    @Inject(PrLinksService) private readonly links: PrLinksService,
   ) {}
 
   /** Title, description, draft or ready, closed or open. */
@@ -208,5 +213,21 @@ export class PrHostActionsController {
   @HttpCode(204)
   removeView(@Param() params: unknown): void {
     this.views.remove(parseInput(viewParams, params, 'params').id);
+  }
+
+  /** A pull request a chat link names, for its hover card. */
+  @Get('pull-request-preview')
+  async preview(@Query() query: unknown): Promise<{ data: PullRequestPreview }> {
+    const { url } = parseInput(pullRequestPreviewQuerySchema, query ?? {}, 'query');
+    return { data: await this.links.preview(url) };
+  }
+
+  /** Adds a pull request of the Session's Repo, by its address, to the Session's pull requests. */
+  @Post('sessions/:id/linked-pull-requests')
+  @HttpCode(201)
+  async link(@Param() params: unknown, @Body() body: unknown): Promise<{ data: Session }> {
+    const { id } = parseInput(viewParams, params, 'params');
+    const { url } = parseInput(linkPullRequestSchema, body, 'body');
+    return { data: await this.links.link(id, url) };
   }
 }

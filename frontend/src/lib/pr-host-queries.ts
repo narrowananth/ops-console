@@ -15,9 +15,11 @@ import {
   prCommitDiffSchema,
   prOptionsSchema,
   pullRequestDetailSchema,
+  pullRequestPreviewSchema,
   pullRequestViewSchema,
   type Repo,
   repoSchema,
+  type Session,
   type StartPrFix,
   sessionSchema,
 } from '@ops-console/shared';
@@ -38,6 +40,7 @@ export const prHostKeys = {
   views: ['pull-request-views'] as const,
   accounts: ['git-host-accounts'] as const,
   star: (repoId: string) => ['repos', repoId, 'star'] as const,
+  preview: (url: string) => ['pull-requests', 'preview', url] as const,
 };
 
 /**
@@ -378,5 +381,36 @@ export function useCommitDiff(repoId: string, number: number, sha: string, enabl
         (body) => body.data,
       ),
     staleTime: Number.POSITIVE_INFINITY,
+  });
+}
+
+/** Links a pull request of the Session's Repo, by its address, to the Session's pull requests. */
+export function useLinkPullRequest(sessionId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (url: string) =>
+      apiSend('POST', `/sessions/${sessionId}/linked-pull-requests`, { url }, z.object({ data: sessionSchema })).then(
+        (body) => body.data,
+      ),
+    onSuccess: (session: Session) => {
+      client.setQueryData<Session[]>(queryKeys.sessions, (list) =>
+        list?.map((kept) => (kept.id === session.id ? session : kept)),
+      );
+      void client.invalidateQueries({ queryKey: queryKeys.sessions });
+    },
+  });
+}
+
+/** What a chat link's hover card shows of the pull request it names; read when the card opens. */
+export function usePullRequestPreview(url: string, enabled: boolean) {
+  return useQuery({
+    queryKey: prHostKeys.preview(url),
+    queryFn: () =>
+      apiGet(`/pull-request-preview?url=${encodeURIComponent(url)}`, z.object({ data: pullRequestPreviewSchema })).then(
+        (body) => body.data,
+      ),
+    enabled,
+    staleTime: 60_000,
+    retry: false,
   });
 }

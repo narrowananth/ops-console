@@ -5,6 +5,7 @@ import {
   type PrState,
   type Session,
   type SessionDiff,
+  SessionKind,
   type Subagent,
   SubagentStatus,
 } from '@ops-console/shared';
@@ -13,7 +14,7 @@ import { Link } from 'react-router-dom';
 import { isRunning, SUBAGENT_WORD, SubagentAvatar, WithSubagentCard } from '../agents/subagent-look';
 import { ActionIcon } from '../components/ui/action-icon';
 import { AttachmentViewer, outputAddress, size, type Viewed } from '../components/ui/attachment-viewer';
-import { Spinner } from '../components/ui/button';
+import { Button, Spinner } from '../components/ui/button';
 import { Elapsed } from '../components/ui/elapsed';
 import { FileKindIcon, kindOf } from '../components/ui/file-kind';
 import {
@@ -35,6 +36,7 @@ import {
   VsCodeIcon,
 } from '../components/ui/icons';
 import { ApiError } from '../lib/api';
+import { useLinkPullRequest } from '../lib/pr-host-queries';
 import { useRunAction, useSessionActions } from '../lib/project-file-queries';
 import { useOutputFiles, useRepos, useUpdateSession } from '../lib/queries';
 import { sessionPath } from './links';
@@ -372,6 +374,71 @@ function PullRequestList({ rows }: { rows: PullRequestRow[] }) {
   );
 }
 
+/** Link pull request: adds a pull request of the Session's Repo to its list by the address the operator pastes. */
+function LinkPullRequest({ sessionId }: { sessionId: string }) {
+  const [open, setOpen] = useState(false);
+  const [url, setUrl] = useState('');
+  const link = useLinkPullRequest(sessionId);
+  const close = () => {
+    setOpen(false);
+    setUrl('');
+    link.reset();
+  };
+  if (!open) {
+    return (
+      <Row
+        icon={<PullRequestIcon />}
+        onClick={() => setOpen(true)}
+        title="Add a pull request of this Repo to the Session by its address"
+      >
+        Link pull request
+      </Row>
+    );
+  }
+  return (
+    <form
+      aria-label="Link pull request"
+      className="flex flex-col gap-1.5 px-3 py-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (url.trim() !== '') link.mutate(url.trim(), { onSuccess: close });
+      }}
+    >
+      <input
+        aria-label="Pull request address"
+        // biome-ignore lint/a11y/noAutofocus: the field opens because the operator asked to paste here
+        autoFocus
+        value={url}
+        placeholder="https://github.com/owner/name/pull/12"
+        onChange={(event) => setUrl(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') close();
+        }}
+        className="w-full rounded-md border border-line bg-card px-2 py-1 font-mono text-xs text-text focus-visible:outline-2 focus-visible:outline-accent"
+      />
+      {link.error && (
+        <span role="alert" className="text-xs text-accent-700">
+          {link.error.message}
+        </span>
+      )}
+      <span className="flex justify-end gap-1.5">
+        <Button className="px-2.5 py-1 text-xs" onClick={close}>
+          Cancel
+        </Button>
+        <Button
+          type="submit"
+          variant="primary"
+          className="px-2.5 py-1 text-xs"
+          disabled={link.isPending || url.trim() === ''}
+        >
+          {link.isPending && <Spinner />}
+          Link
+        </Button>
+      </span>
+    </form>
+  );
+}
+
 /** What the Commit, push & PR split button does. */
 export type Publish = {
   /** Files with changes not committed yet. */
@@ -660,6 +727,7 @@ export function SessionPanel({
               </div>
             )}
             <PullRequestList rows={pullRequests} />
+            {session.kind === SessionKind.Repo && <LinkPullRequest sessionId={session.id} />}
             {publish && <PublishRow publish={publish} />}
           </Section>
         )}
