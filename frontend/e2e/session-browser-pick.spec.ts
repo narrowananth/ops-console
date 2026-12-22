@@ -542,6 +542,8 @@ test.describe('the streamed page after picks, on a Retina screen', () => {
     await watchCanvasSizes(page);
     const { panel } = await openPanel(page, request);
     await panel.getByRole('button', { name: 'New tab' }).click();
+    // The address goes to the new tab once it is the one shown: typed sooner, a slow machine sends it to the old one.
+    await expect(panel.getByRole('tab', { name: /New tab/ })).toHaveAttribute('aria-selected', 'true');
     await panel.getByRole('textbox', { name: 'Address' }).fill(`${origin}/dash`);
     await panel.getByRole('textbox', { name: 'Address' }).press('Enter');
     await expect(panel.getByRole('tab', { name: /Dashboard/ })).toBeVisible({ timeout: 30_000 });
