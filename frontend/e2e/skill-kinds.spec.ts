@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
-import { fakeSession } from './fixtures';
+import { commandBody, fakeSession } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -183,7 +183,7 @@ async function mockSession(page: Page, sent: unknown[], userText = '/caveman-com
   });
   await page.route(/\/api\/sessions\/s1\/messages$/, (route) => {
     if (route.request().method() === 'POST') {
-      sent.push(route.request().postDataJSON());
+      sent.push(commandBody(route.request()));
       return route.fulfill({ status: 202, json: { data: { message_id: 'm9' } } });
     }
     return route.fulfill({
