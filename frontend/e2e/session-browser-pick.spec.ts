@@ -93,8 +93,8 @@ async function openPanel(page: Page, request: APIRequestContext) {
   await page.goto(`${daemon.url}/sessions?session=${id}#token=${daemon.token}`);
   await browserButton(page).click();
   const panel = page.getByRole('complementary', { name: 'Browser' });
-  await panel.getByRole('textbox', { name: 'Address' }).fill(origin);
-  await panel.getByRole('textbox', { name: 'Address' }).press('Enter');
+  await panel.getByRole('combobox', { name: 'Address' }).fill(origin);
+  await panel.getByRole('combobox', { name: 'Address' }).press('Enter');
   await expect(panel.getByRole('tab', { name: /Pick page/ })).toBeVisible({ timeout: 30_000 });
   await expect(panel.locator('canvas')).toBeVisible();
   await expect.poll(() => drawnAtStageSize(panel.locator('canvas')), { timeout: 30_000 }).toBe(true);
@@ -164,7 +164,7 @@ test.describe('the toolbar', () => {
 
     // With the room, the address field and every button sit on one row.
     const row = async (name: string) => (await panel.getByRole('button', { name, exact: true }).boundingBox())?.y ?? -1;
-    const address = (await panel.getByRole('textbox', { name: 'Address' }).boundingBox())?.y ?? -2;
+    const address = (await panel.getByRole('combobox', { name: 'Address' }).boundingBox())?.y ?? -2;
     expect(Math.abs((await row('Open in your browser')) - address)).toBeLessThan(10);
     await shoot(panel.locator('div.border-b').first(), 'toolbar-panel');
 
@@ -202,7 +202,7 @@ test.describe('the toolbar', () => {
     // The narrowest the panel goes.
     await page.addInitScript(() => localStorage.setItem('ops-console:workspace.session-browser-width', '360'));
     const { panel } = await openPanel(page, request);
-    const bar = panel.getByRole('textbox', { name: 'Address' });
+    const bar = panel.getByRole('combobox', { name: 'Address' });
     const area = await panel.boundingBox();
     if (!area) throw new Error('no panel');
     expect(area.width).toBeLessThan(400);
@@ -545,8 +545,8 @@ test.describe('the streamed page after picks, on a Retina screen', () => {
     await panel.getByRole('button', { name: 'New tab' }).click();
     // The address goes to the new tab once it is the one shown: typed sooner, a slow machine sends it to the old one.
     await expect(panel.getByRole('tab', { name: /New tab/ })).toHaveAttribute('aria-selected', 'true');
-    await panel.getByRole('textbox', { name: 'Address' }).fill(`${origin}/dash`);
-    await panel.getByRole('textbox', { name: 'Address' }).press('Enter');
+    await panel.getByRole('combobox', { name: 'Address' }).fill(`${origin}/dash`);
+    await panel.getByRole('combobox', { name: 'Address' }).press('Enter');
     await expect(panel.getByRole('tab', { name: /Dashboard/ })).toBeVisible({ timeout: 30_000 });
     const canvas = panel.locator('canvas');
     await expect.poll(() => drawnAtStageSize(canvas)).toBe(true);
