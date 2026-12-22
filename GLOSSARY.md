@@ -113,6 +113,16 @@ model, subagent type and outcome as each run ends, with the cost priced then. It
 for as long as Ops Console runs here: deleting Sessions, the daily clean-up and retention never touch it.
 _Avoid_: analytics, rollups
 
+**Usage price**:
+What the Usage page costs a model's tokens at, per million: the console's list price for its family, a price the
+operator set in Prices, or, for a model no family matches, an estimate at the dearest family's price. A model a plan or
+the operator's own key pays for is not priced; its tokens are counted only. A price the operator sets costs past usage
+again; any other row keeps the cost it was written with.
+
+**Model alias**:
+A name the operator gives in Prices so that model ids starting with it are priced as another model, such as a
+gateway's name for a known model. Aliases do not chain.
+
 **Run outcome**:
 How one run ended, kept 90 days after it ended, also when its Session is deleted: the Session's
 title and kind as they were, the account, and for a failed run its failure class and exact error,

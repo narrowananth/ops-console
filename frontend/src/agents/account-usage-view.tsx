@@ -8,7 +8,7 @@ import {
   RUNNABLE_AGENTS,
   UsageRange,
 } from '@ops-console/shared';
-import { type CSSProperties, Fragment } from 'react';
+import { type CSSProperties, Fragment, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { activityTabPath } from '../activity/activity-tabs';
 import { RemovedChip } from '../agent-runs/failure-look';
@@ -21,6 +21,7 @@ import { Button } from '../components/ui/button';
 import { DayBars } from '../components/ui/day-bars';
 import { useAccountUsage, useAgentAccounts, useCliProxy } from '../lib/queries';
 import { ascending } from '../lib/sort';
+import { HourChart, ModelDialog, ModelTable, PricesDialog, TypeBreakdown } from '../usage/usage-breakdown';
 import { AllDisabledBanner, allDisabled } from './account-switch';
 import { AGENTS } from './options';
 import { UsageBar } from './usage-bar';
@@ -94,6 +95,23 @@ function sinceLabel(date: string): string {
 
 /** Ranges longer than this name the month under a bar, not the weekday. */
 const LONG_RANGE_DAYS = 120;
+
+/** The range's days, `31 Oct – 6 Nov`, or the one day. */
+export function windowLabel(from: string, to: string): string {
+  const at = (date: string) => {
+    const [year, month, day] = date.split('-').map(Number);
+    return new Date(year ?? 1970, (month ?? 1) - 1, day ?? 1);
+  };
+  const text = (date: string) => {
+    const day = at(date);
+    return day.toLocaleDateString('en-GB', {
+      day: 'numeric',
+      month: 'short',
+      ...(day.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }),
+    });
+  };
+  return from === to ? text(to) : `${text(from)} – ${text(to)}`;
+}
 
 function dayLabel(date: string, long = false): string {
   const [year, month, day] = date.split('-').map(Number);
@@ -475,6 +493,8 @@ export function AccountUsageView({
   const phrase = RANGES.find((one) => one.id === current)?.phrase ?? '';
   const allTime = current === UsageRange.All;
   const one = list.find((candidate) => candidate.id === picked);
+  const [openModel, setOpenModel] = useState<string | null>(null);
+  const [prices, setPrices] = useState<{ start?: string } | null>(null);
 
   return (
     <div>
@@ -527,6 +547,24 @@ export function AccountUsageView({
           )}
         </fieldset>
         <span className="flex-1" />
+        {report && (
+          <span title="The days this covers" className="text-xs text-neutral-700">
+            {windowLabel(report.from, report.to)}
+          </span>
+        )}
+        <Button
+          className="px-3 py-1 text-xs"
+          disabled={usage.isFetching}
+          onClick={() => {
+            void usage.refetch();
+            if (picked !== null) void everyone.refetch();
+          }}
+        >
+          {usage.isFetching ? 'Reading…' : 'Refresh'}
+        </Button>
+        <Button className="px-3 py-1 text-xs" onClick={() => setPrices({})}>
+          Prices
+        </Button>
         <fieldset aria-label="Range" className="m-0 border-0 flex gap-0.5 rounded-lg bg-neutral-200 p-0.75">
           {RANGES.map((option) => (
             <button
@@ -620,15 +658,33 @@ export function AccountUsageView({
       {report && report.totals.runs > 0 && (
         <>
           <Figures report={report} split={pickedAgent === null} />
-          <Block title="Cost per day" sub={picked === null ? 'stacked by account' : 'stacked by work'}>
-            <DayChart
-              report={report}
-              oneAccount={picked !== null}
-              order={order}
-              accountLabel={labelOf}
-              partial={pickedAgent !== null}
-            />
-          </Block>
+          {report.hours ? (
+            <Block title="Cost per hour" sub="stacked by account">
+              <HourChart report={report} paintOf={(id) => accountPaint(id, order)} labelOf={labelOf} />
+            </Block>
+          ) : (
+            <Block title="Cost per day" sub={picked === null ? 'stacked by account' : 'stacked by work'}>
+              <DayChart
+                report={report}
+                oneAccount={picked !== null}
+                order={order}
+                accountLabel={labelOf}
+                partial={pickedAgent !== null}
+              />
+            </Block>
+          )}
+          {pickedAgent === null && (
+            <>
+              <Block title="By kind of token" sub="what each kind cost">
+                <TypeBreakdown report={report} />
+              </Block>
+              {report.models.length > 0 && (
+                <Block title="By model" sub="dearest first; open one for its detail">
+                  <ModelTable report={report} onOpen={setOpenModel} />
+                </Block>
+              )}
+            </>
+          )}
           {picked === null && (
             <Block title="By account" sub="who spent the credit">
               <AccountTable
@@ -647,6 +703,18 @@ export function AccountUsageView({
           </p>
         </>
       )}
+      {openModel !== null && report && (
+        <ModelDialog
+          report={report}
+          model={openModel}
+          onClose={() => setOpenModel(null)}
+          onEditPrice={() => {
+            setOpenModel(null);
+            setPrices({ start: openModel });
+          }}
+        />
+      )}
+      {prices && <PricesDialog start={prices.start} onClose={() => setPrices(null)} />}
       {proxied && (
         <div
           role="status"

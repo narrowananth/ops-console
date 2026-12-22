@@ -287,7 +287,20 @@ describe('account usage from real runs', () => {
     const second = report.accounts.find((one: { label: string }) => one.label === 'personal@example.com');
     expect(first).toMatchObject({ runs: 1, subagents: 1 });
     expect(second).toMatchObject({ runs: 1, subagents: 0 });
-    expect(Object.keys(report).sort()).toEqual(['account_id', 'accounts', 'days', 'from', 'range', 'to', 'totals']);
+    expect(Object.keys(report).sort()).toEqual([
+      'account_id',
+      'accounts',
+      'cache_savings_usd',
+      'cost_by_type',
+      'days',
+      'from',
+      'hours',
+      'models',
+      'range',
+      'to',
+      'totals',
+      'unpriced_tokens',
+    ]);
     const today = (await api(daemon).get('/agent-runs/usage')).body.data;
     expect(report.totals.cost_usd).toBeCloseTo(today.cost_usd, 8);
     expect(report.totals.total_tokens).toBe(today.tokens);

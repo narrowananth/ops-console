@@ -117,7 +117,20 @@ and Usage. The operator wants each of those rows built the console's way.
     command; it waits while runs use the CLI.
 46. On a Paired device without the settings Scope, Accounts says what that device can't do there.
 
-## Settled
+### Usage
+
+47. Today charts cost per hour, each local hour so far stacked by account, from the runs kept 90 days. Longer ranges
+    keep the chart per day.
+48. By kind of token splits the range's cost into input, output, cache read and cache write, with tokens a run kept only
+    as a total apart. It says what the cache saved against paying the input price, and how many tokens no price
+    covers, because a plan or the operator's own key pays them.
+49. By model lists each model's share, tokens, cache savings and cost, dearest first, with where its price comes from:
+    the list, the operator's price, an estimate at the dearest family's price, or not priced. A model opens its detail:
+    tokens and cost per kind, its cache savings, its cost per day, and Set a price for this model.
+50. Prices sets the operator's price per million tokens for a model id or the start of one, and Model aliases that
+    price an id as another model. The operator's price wins over the list, and past usage is costed again at it.
+51. The header names the range's days and has Refresh.
+
 
 - **All kinds in the Archive**: PR Sessions archived from the inbox show there too.
 - **Welcome imports from Claude Code and Codex only**: the two agents whose CLIs keep conversations as files here.
@@ -148,4 +161,6 @@ No change. Every action here was already the operator's own.
   `POST /diagnostics/logs-folder/open` (Settings scope); `POST /background-activity/power-readings`.
 - `POST /agent-accounts` takes `display_name?`. `DELETE /agent-accounts/:id/logins?keep=true` is Skip for now.
 - `POST /agent-accounts/checks` checks every signed-in account. `DELETE /agent-accounts/:id/settings` resets one.
+- `GET /agent-accounts/usage` adds `hours` (Today), `models`, `days[].by_model`, `cost_by_type`, `cache_savings_usd`
+  and `unpriced_tokens`. Prices are the `usage_prices` and `usage_model_aliases` settings, through `PATCH /settings`.
 - `PATCH /agent-accounts/:id` takes `read_usage`. `DELETE /updates/agent-clis/:id` removes a CLI.
