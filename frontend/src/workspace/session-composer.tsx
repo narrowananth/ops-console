@@ -33,6 +33,7 @@ import { useStored } from '../lib/remember';
 import { useAttachments } from './attachments';
 import { CiteChips } from './cite-chips';
 import { addCites, clearCites, useCites, withCites } from './cites';
+import { ComposerContextStrip } from './composer-context';
 import type { ComposerCommand } from './composer-menus';
 import { ComposerSettings } from './composer-settings';
 import { type ComposerNote, StashBadge, StashMenu, useComposerStash } from './composer-stash';
@@ -625,6 +626,7 @@ export function SessionComposer({
           }
         />
       </div>
+      {!secondary && <ComposerContextStrip session={session} repos={repos} started={messages.length > 0} />}
       {note && (
         <p
           role="status"

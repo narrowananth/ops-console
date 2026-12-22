@@ -1,6 +1,8 @@
 import { CONNECTOR_SERVERS, HealthArea, HealthStatus, isFailing, RemoteAccessMode } from '@ops-console/shared';
 import { type ReactNode, useRef, useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { useEnvironmentStage } from '../appearance/environment';
+import { useAppearance } from '../appearance/settings';
 import { item } from '../components/ui/item';
 import { useCommand, useShortcutLabel } from '../keybindings/commands';
 import {
@@ -26,6 +28,40 @@ import { SidebarUsage } from './sidebar-usage';
 import { useNarrow, useUi } from './ui-store';
 import { UpdateEverythingButton } from './update-everything-button';
 import { UpdateCard, VersionLine } from './updates';
+
+/**
+ * The sidebar's logo and name, marked when the console is a dev build or a nightly: a striped band behind them, or a
+ * pill beside the name, as Settings › Appearance › Environment marker picks.
+ */
+function Brand({ collapsed }: { collapsed: boolean }) {
+  const stage = useEnvironmentStage();
+  const marker = useAppearance((state) => state.settings.environmentMarker);
+  const band = stage !== null && marker === 'band';
+  return (
+    <div
+      data-environment-marker={stage !== null && marker !== 'none' ? marker : undefined}
+      title={stage !== null ? `${stage === 'Dev' ? 'Dev build' : 'Nightly'} of Ops Console` : undefined}
+      className={`relative flex h-14 flex-none items-center gap-2.5 ${collapsed ? 'justify-center' : 'px-5'} ${
+        band
+          ? 'bg-[repeating-linear-gradient(135deg,var(--color-accent-100)_0_10px,transparent_10px_20px)] border-b border-accent-200'
+          : ''
+      }`}
+    >
+      <Logo />
+      {!collapsed && <div className="font-brand text-[17px] font-extrabold tracking-[-0.02em]">Ops Console</div>}
+      {stage !== null && marker === 'pill' && (
+        <span
+          className={`flex-none rounded-full bg-accent-100 px-1.5 text-[11px] font-semibold text-accent-700 ${
+            collapsed ? 'absolute right-1 bottom-1' : ''
+          }`}
+        >
+          {stage}
+        </span>
+      )}
+      {band && <span className="sr-only">{stage}</span>}
+    </div>
+  );
+}
 
 function Logo({ size = 28 }: { size?: number }) {
   return (
@@ -407,10 +443,7 @@ export function Sidebar() {
         collapsed ? 'w-17' : 'w-62'
       }`}
     >
-      <div className={`flex h-14 flex-none items-center gap-2.5 ${collapsed ? 'justify-center' : 'px-5'}`}>
-        <Logo />
-        {!collapsed && <div className="font-brand text-[17px] font-extrabold tracking-[-0.02em]">Ops Console</div>}
-      </div>
+      <Brand collapsed={collapsed} />
       <TopActions collapsed={collapsed} />
       <nav aria-label="Ops Console" className="min-h-0 flex-1 overflow-auto px-3 pb-3" onScroll={() => setTip(null)}>
         {groups.map((group) => (

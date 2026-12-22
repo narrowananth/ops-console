@@ -1,13 +1,13 @@
 import { Section } from '../app/page';
 import { type DisplaySize, useUi } from '../app/ui-store';
 import { Segmented } from '../components/ui/segmented';
-import { FontsSection, LookSection } from './appearance-controls';
+import { FontsSection, LookSection, SessionViewSection } from './appearance-controls';
 import { NotifyRow } from './general-pane';
 import { SessionRowLayoutSection } from './session-row-layout-editor';
 import { ThemesSection } from './themes-section';
 
 /**
- * Settings › Appearance: the mode and themes, the look, fonts, Session rows and how large this browser draws the
+ * Settings › Appearance: the mode and themes, the look, the Session view, fonts, Session rows and how large this browser draws the
  * console. This browser keeps every one of them.
  */
 export function AppearancePane() {
@@ -15,6 +15,7 @@ export function AppearancePane() {
     <div>
       <ThemesSection />
       <LookSection />
+      <SessionViewSection />
       <FontsSection />
       <SessionRowLayoutSection />
       <DisplaySection />

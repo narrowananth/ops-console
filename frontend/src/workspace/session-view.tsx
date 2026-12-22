@@ -15,6 +15,7 @@ import { Timeline, type TimelineHandle } from '../agents/timeline';
 import { FindActive, WorkFolder } from '../agents/timeline-context';
 import { outputsByMessage } from '../agents/transcript';
 import { BROWSE_PARAM, setActiveBrowserPanel } from '../app/web-links';
+import { useAppearance } from '../appearance/settings';
 import { BrowserLinksProvider } from '../browser/browser-links';
 import { BROWSER_PANEL, BrowserPanel, type OpenRequest } from '../browser/browser-panel';
 import { MenuButton, MenuItem } from '../browser/menu-button';
@@ -165,7 +166,9 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   const [diffOpen, setDiffOpen] = useStored('workspace.session-diff-open', z.boolean(), false);
   // The row beside the header; held in state so the panel measures it once it renders.
   const [body, setBody] = useState<HTMLDivElement | null>(null);
-  const panel = usePanelWidth(DIFF_PANEL, body);
+  // Settings › Appearance › Shared right-panel width: off, each Session keeps its own widths.
+  const panelScope = useAppearance((state) => (state.settings.sharedPanelWidth ? null : id));
+  const panel = usePanelWidth(DIFF_PANEL, body, panelScope);
   const hasDiff = session?.kind === SessionKind.Repo;
   // The Browser panel, the Terminals dock and the Diff panel: for a Session that works in a folder, not a pull request
   // review.
@@ -183,9 +186,9 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   // A Paired device sees only what its Scopes allow; the daemon refuses the rest anyway.
   const scopes = useScopes();
   const [sessionOpen, setSessionOpen] = useStored('workspace.session-panel-open', z.boolean(), true);
-  const browserPanel = usePanelWidth(BROWSER_PANEL, body);
-  const sessionPanelWidth = usePanelWidth(SESSION_PANEL, body);
-  const sidePanelWidth = usePanelWidth(SIDE_CHAT_PANEL, body);
+  const browserPanel = usePanelWidth(BROWSER_PANEL, body, panelScope);
+  const sessionPanelWidth = usePanelWidth(SESSION_PANEL, body, panelScope);
+  const sidePanelWidth = usePanelWidth(SIDE_CHAT_PANEL, body, panelScope);
   // The side chat the right panel shows beside this Session (docs/specs/side-chats.md).
   const [sideChatId, setSideChatId] = useStored(openSideChatKey(id), openSideChatSchema, null);
   const [sideChatOpenIn] = useSideChatOpenIn();

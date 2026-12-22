@@ -4,15 +4,19 @@ import {
   cssFontFamily,
   DEFAULT_APPEARANCE,
   DEFAULT_FONT_STACKS,
+  type EffortDisplay,
+  type EnvironmentMarker,
   FONT_SIZES,
   type FontSlot,
   GLASS_OPACITY,
+  type HtmlPreviewWidth,
   PANEL_ANIMATION_MS,
   slotFont,
   type Typography,
 } from '@ops-console/shared';
 import { type ReactNode, useState } from 'react';
 import { Section } from '../app/page';
+import { useEnvironmentStage } from '../appearance/environment';
 import { resetTypography, setAppearance, setTypography, useAppearance } from '../appearance/settings';
 import { Button } from '../components/ui/button';
 import { Dropdown, type DropdownOption } from '../components/ui/dropdown';
@@ -69,13 +73,114 @@ const CHAT_WIDTH_OPTIONS: { value: ChatWidth; label: string; title: string }[] =
   { value: 'full', label: 'Full', title: 'Messages fill the column' },
 ];
 
+const HTML_PREVIEW_OPTIONS: { value: HtmlPreviewWidth; label: string; title: string }[] = [
+  { value: 'chat', label: 'Match chat', title: 'Pages stay in the message column' },
+  { value: 'wide', label: 'Wide', title: 'Pages grow up to 80rem, centred on the messages' },
+  { value: 'full', label: 'Full', title: "Pages fill the conversation's width" },
+];
+
+const EFFORT_DISPLAY_OPTIONS: { value: EffortDisplay; label: string; title: string }[] = [
+  { value: 'word', label: 'Word', title: 'Opus High' },
+  { value: 'bars', label: 'Bars', title: 'Opus and a bar for each step of effort' },
+];
+
+const MARKER_OPTIONS: { value: EnvironmentMarker; label: string; title: string }[] = [
+  { value: 'band', label: 'Band', title: "A striped band behind the sidebar's name" },
+  { value: 'pill', label: 'Pill', title: "A pill beside the sidebar's name" },
+  { value: 'none', label: 'None', title: 'No marker' },
+];
+
+/**
+ * Settings › Appearance › Session view: how wide published pages draw, how the composer shows effort, whether the
+ * branch strip stays under the composer, and whether every Session shares one right-panel width.
+ */
+export function SessionViewSection() {
+  const settings = useAppearance((state) => state.settings);
+  return (
+    <div id="session-view" className="mb-8 scroll-mt-6">
+      <Section
+        title="Session view"
+        sub="How a Session's conversation, composer and right panel draw. This browser keeps them."
+      >
+        <NotifyRow
+          title="HTML preview width"
+          text="How wide a page the agent publishes may grow. Wide and Full let it pass the chat width; the messages stay centred."
+        >
+          <Segmented
+            label="HTML preview width"
+            hideLabel
+            value={settings.htmlPreviewWidth}
+            onChange={(htmlPreviewWidth) => setAppearance({ htmlPreviewWidth })}
+            options={HTML_PREVIEW_OPTIONS}
+          />
+        </NotifyRow>
+        <NotifyRow title="Effort display" text="How the composer's model button shows the Session's effort.">
+          <Segmented
+            label="Effort display"
+            hideLabel
+            value={settings.effortDisplay}
+            onChange={(effortDisplay) => setAppearance({ effortDisplay })}
+            options={EFFORT_DISPLAY_OPTIONS}
+          />
+        </NotifyRow>
+        <NotifyRow
+          title="Keep the branch strip"
+          text="The strip under the composer with the Session's branch and folder shows until the first message. On: it stays after."
+        >
+          <Toggle
+            label="Keep the branch strip"
+            checked={settings.keepComposerContext}
+            onChange={(keepComposerContext) => setAppearance({ keepComposerContext })}
+          />
+        </NotifyRow>
+        <NotifyRow
+          title="Shared right-panel width"
+          text="On: the right panel has one width in every Session. Off: each Session keeps the width it was dragged to."
+        >
+          <Toggle
+            label="Shared right-panel width"
+            checked={settings.sharedPanelWidth}
+            onChange={(sharedPanelWidth) => setAppearance({ sharedPanelWidth })}
+          />
+        </NotifyRow>
+      </Section>
+    </div>
+  );
+}
+
+/** The marker row: what it would mark here, since a stable release draws none. */
+function EnvironmentMarkerRow({ marker }: { marker: EnvironmentMarker }) {
+  const stage = useEnvironmentStage();
+  return (
+    <NotifyRow
+      title="Environment marker"
+      text={
+        stage
+          ? `This console is a ${stage === 'Dev' ? 'dev build' : 'nightly'}: the sidebar marks it so you can tell it from a stable install.`
+          : 'Marks a dev build or a nightly in the sidebar. This console is a stable release, so nothing shows.'
+      }
+    >
+      <Segmented
+        label="Environment marker"
+        hideLabel
+        value={marker}
+        onChange={(environmentMarker) => setAppearance({ environmentMarker })}
+        options={MARKER_OPTIONS}
+      />
+    </NotifyRow>
+  );
+}
+
 /** Settings › Appearance › Display: contrast, glass, chat width and panel animations. */
 export function LookSection() {
   const settings = useAppearance((state) => state.settings);
   const [replay, setReplay] = useState(0);
   return (
     <div id="look" className="mb-8 scroll-mt-6">
-      <Section title="Look" sub="Contrast, glass, chat width and how fast panels open. This browser keeps them.">
+      <Section
+        title="Look"
+        sub="Contrast, glass, chat width, how fast panels open and the environment marker. This browser keeps them."
+      >
         <NotifyRow
           title="Contrast"
           text="Below 100% softens text and lines; above sharpens them toward black or white."
@@ -130,6 +235,7 @@ export function LookSection() {
             />
           </div>
         </NotifyRow>
+        <EnvironmentMarkerRow marker={settings.environmentMarker} />
       </Section>
     </div>
   );

@@ -276,6 +276,25 @@ html[data-theme-id]:not([data-theme-id=""]) {
 }
 
 /*
+ * Settings › Appearance › HTML preview width: a page the agent published grows past the message column, up to Wide's
+ * 80rem or the conversation's width less its gutters, centred on the column it sits in.
+ */
+[data-html-preview-width] [data-workspace-area="conversation"] {
+  container-type: inline-size;
+}
+[data-html-preview-width] [data-workspace-area="conversation"] [data-html-render] {
+  --html-preview-target: max(100%, min(var(--html-preview-max), 100cqw - 3rem));
+  width: var(--html-preview-target);
+  margin-inline-start: calc((100% - var(--html-preview-target)) / 2);
+}
+[data-html-preview-width="wide"] {
+  --html-preview-max: 80rem;
+}
+[data-html-preview-width="full"] {
+  --html-preview-max: 100cqw;
+}
+
+/*
  * Settings › Diffs › Blue & orange: added lines blue, removed lines orange, for operators who cannot tell red from
  * green (T3 Code's colorblind palette). Same lightness and chroma as the default rows.
  */
@@ -319,6 +338,10 @@ html[data-theme-id]:not([data-theme-id=""]) {
   /* Settings › Appearance › Font smoothing off: the system's own text smoothing. */
   [data-font-smoothing="system"] body {
     -webkit-font-smoothing: auto;
+  }
+
+  code {
+    font-family: var(--font-mono);
   }
 
   [data-slot="code-block"] pre,
@@ -403,10 +426,6 @@ html[data-theme-id]:not([data-theme-id=""]) {
 
   ::highlight(session-find-current) {
     background-color: color-mix(in srgb, var(--color-accent) 55%, transparent);
-  }
-
-  code {
-    font-family: var(--font-mono);
   }
 }
 

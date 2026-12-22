@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isNightlyVersion } from './release-channels';
 
 /**
  * Settings › Appearance's per-browser settings beside the theme: contrast, glass, panel animations and typography. The
@@ -17,6 +18,38 @@ export const PANEL_ANIMATION_MS = { min: 0, max: 400, step: 25, default: 200 } a
 export const CHAT_WIDTHS = { comfortable: 48, wide: 64, full: null } as const;
 export type ChatWidth = keyof typeof CHAT_WIDTHS;
 export const DEFAULT_CHAT_WIDTH: ChatWidth = 'full';
+
+/**
+ * How wide a page the agent publishes with `html_render` may draw in a Session: Chat keeps it in the message column,
+ * Wide lets it grow to 80rem and Full to the conversation's width, centred on the messages either way.
+ */
+export const HTML_PREVIEW_WIDTHS = { chat: null, wide: 80, full: 'full' } as const;
+export type HtmlPreviewWidth = keyof typeof HTML_PREVIEW_WIDTHS;
+export const DEFAULT_HTML_PREVIEW_WIDTH: HtmlPreviewWidth = 'chat';
+
+/** How the composer's model button names the Session's effort: as its word (High) or as bars. */
+export type EffortDisplay = 'word' | 'bars';
+export const DEFAULT_EFFORT_DISPLAY: EffortDisplay = 'word';
+
+/**
+ * How the sidebar marks a console that is not a stable release (a dev build or a nightly): a striped band behind its
+ * name, a pill beside it, or nothing.
+ */
+export type EnvironmentMarker = 'band' | 'pill' | 'none';
+export const DEFAULT_ENVIRONMENT_MARKER: EnvironmentMarker = 'band';
+
+/** What the environment marker names: a dev build or a nightly; null for a stable release, which gets no marker. */
+export type EnvironmentStage = 'Dev' | 'Nightly';
+
+/**
+ * The stage of the console the page talks to, from the daemon's version: `dev` when it runs from source (no VERSION
+ * file), a nightly by its version's form. `devBuild` is the page's own dev build, which counts as Dev too.
+ */
+export function environmentStage(version: string | undefined, devBuild: boolean): EnvironmentStage | null {
+  if (devBuild || version === 'dev') return 'Dev';
+  if (version && isNightlyVersion(version)) return 'Nightly';
+  return null;
+}
 
 export const FONT_SIZES = {
   interface: { min: 12, max: 20, default: 14 },
@@ -99,6 +132,19 @@ export const appearanceSettingsSchema = z.object({
   glass: slider(GLASS_OPACITY),
   panelAnimationMs: slider(PANEL_ANIMATION_MS),
   chatWidth: z.enum(['comfortable', 'wide', 'full']).catch(DEFAULT_CHAT_WIDTH).default(DEFAULT_CHAT_WIDTH),
+  htmlPreviewWidth: z
+    .enum(['chat', 'wide', 'full'])
+    .catch(DEFAULT_HTML_PREVIEW_WIDTH)
+    .default(DEFAULT_HTML_PREVIEW_WIDTH),
+  /** On: every Session's right panel takes one width. Off: each Session keeps its own, starting from the shared one. */
+  sharedPanelWidth: z.boolean().catch(true).default(true),
+  effortDisplay: z.enum(['word', 'bars']).catch(DEFAULT_EFFORT_DISPLAY).default(DEFAULT_EFFORT_DISPLAY),
+  environmentMarker: z
+    .enum(['band', 'pill', 'none'])
+    .catch(DEFAULT_ENVIRONMENT_MARKER)
+    .default(DEFAULT_ENVIRONMENT_MARKER),
+  /** On: the branch and folder strip stays under the composer after the first message; off, it shows until then. */
+  keepComposerContext: z.boolean().catch(false).default(false),
   typography: typographySchema.catch(DEFAULT_TYPOGRAPHY).default(DEFAULT_TYPOGRAPHY),
 });
 export type AppearanceSettings = z.infer<typeof appearanceSettingsSchema>;
@@ -108,6 +154,11 @@ export const DEFAULT_APPEARANCE: AppearanceSettings = {
   glass: GLASS_OPACITY.default,
   panelAnimationMs: PANEL_ANIMATION_MS.default,
   chatWidth: DEFAULT_CHAT_WIDTH,
+  htmlPreviewWidth: DEFAULT_HTML_PREVIEW_WIDTH,
+  sharedPanelWidth: true,
+  effortDisplay: DEFAULT_EFFORT_DISPLAY,
+  environmentMarker: DEFAULT_ENVIRONMENT_MARKER,
+  keepComposerContext: false,
   typography: DEFAULT_TYPOGRAPHY,
 };
 

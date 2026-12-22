@@ -21,7 +21,7 @@ import { drawnTheme, useThemes } from './themes';
 /**
  * Draws the picked theme and the appearance settings on the page: `--app-theme-*` variables, which `theme.css` maps
  * onto the console's colours, the theme's CSS, its background image, and the variables for contrast, glass, panel
- * animations, chat width and fonts. A snapshot of the variables goes to storage, where the script in `index.html` reads
+ * animations, chat width, HTML preview width and fonts. A snapshot of the variables goes to storage, where the script in `index.html` reads
  * it before the first paint.
  */
 
@@ -38,7 +38,7 @@ export type BootLook = {
 };
 
 /** Attributes the look may set on `<html>`; one the look leaves out is removed. */
-const LOOK_ATTRIBUTES = ['data-glass', 'data-font-smoothing'] as const;
+const LOOK_ATTRIBUTES = ['data-glass', 'data-font-smoothing', 'data-html-preview-width'] as const;
 
 function modeLook(mode: ThemeAppearance, contrast: number): ModeLook {
   const { theme, colors } = drawnTheme(mode);
@@ -85,6 +85,7 @@ export function currentLook(): BootLook {
   const attrs: Record<string, string> = {};
   if (settings.glass !== GLASS_OPACITY.default) attrs['data-glass'] = '';
   if (!settings.typography.fontSmoothing) attrs['data-font-smoothing'] = 'system';
+  if (settings.htmlPreviewWidth !== 'chat') attrs['data-html-preview-width'] = settings.htmlPreviewWidth;
   return {
     attrs,
     vars: appearanceVars(settings),
