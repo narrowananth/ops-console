@@ -26,6 +26,7 @@ import { buttonClasses } from '../components/ui/button';
 import { ClockIcon, PauseCircleIcon, PencilIcon, SendIcon } from '../components/ui/icons';
 import { runCommand, useCommand, useShortcutLabel } from '../keybindings/commands';
 import { ApiError } from '../lib/api';
+import { SendShortcut, useSendShortcut } from '../lib/composer-settings';
 import { useFollowUpBehavior } from '../lib/follow-up';
 import { modelShortName } from '../lib/model-names';
 import { useFanOut, useQuestions, useRunQueue, useSendMessage, useStartSideChat, warmSession } from '../lib/queries';
@@ -73,6 +74,13 @@ const QUEUE_VISIBLE_ROWS = 3;
 
 /** A message the agent takes as a command: it waits for the turn to end rather than steering in. */
 const isCommand = (text: string) => /^\s*[/$][A-Za-z0-9:-]+/.test(text);
+
+/** The Send button's tip under each Send shortcut (Settings › Chat). */
+const SEND_HINTS: Record<SendShortcut, string> = {
+  [SendShortcut.Enter]: 'Enter sends. Shift+Enter adds a new line.',
+  [SendShortcut.ModEnterMultiline]: 'Enter sends one line; once there are two, Enter adds a line and mod+Enter sends.',
+  [SendShortcut.ModEnter]: 'mod+Enter sends. Enter adds a new line.',
+};
 
 /**
  * Everything below the conversation: the Approval prompts, the masked fields, the Connections that stopped answering,
@@ -161,6 +169,7 @@ export function SessionComposer({
   const queued = session.queued_messages;
   const held = queued.length > 0 && !running;
   const [followUp] = useFollowUpBehavior();
+  const sendShortcut = useSendShortcut();
   const message = outgoing(active);
   const { uploading } = message;
   // Review comments from the Diff panel go with the message, after the operator's words (T3 Code's comment chips).
@@ -445,7 +454,7 @@ export function SessionComposer({
           ? 'Resume: the oldest queued message starts. Enter in the empty box does the same.'
           : uploading
             ? 'Waiting for the attached files to upload'
-            : 'Enter sends. Shift+Enter adds a new line.';
+            : SEND_HINTS[sendShortcut];
 
   // The Session's agent has no account to run on: an alert with the way to Settings › Accounts, not a status line.
   const noAccount =

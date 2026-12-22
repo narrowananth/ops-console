@@ -37,6 +37,7 @@ import { SpawnCard } from './spawn-card';
 import { FindActive, MessagePagesContext, type Placement, placedProps, TimelinePagesContext } from './timeline-context';
 import { messageSegments, type Segment } from './timeline-model';
 import { WorkGroup } from './work-log';
+import { ResponseStreaming, streamedText, useResponseStreaming, useToolCalls } from '../lib/composer-settings';
 
 /** One part of a Session's transcript: text, a tool step, a file change, a code block, a question, a plan or a Dev tools table. */
 const PartView = memo(function PartView({
@@ -562,7 +563,9 @@ function FileChip({ name, size: sizeLabel, onOpen }: { name: string; size?: stri
  * under "Continued". The reply after the last work stays open.
  */
 function MessageParts({ message, sessionId }: { message: Message; sessionId: string | null }) {
-  const segments = messageSegments(message);
+  const visibility = useToolCalls();
+  const streamingMode = useResponseStreaming();
+  const segments = messageSegments(streamedMessage(message, streamingMode), undefined, visibility);
   return <Segments segments={segments} message={message} sessionId={sessionId} />;
 }
 
@@ -662,3 +665,16 @@ export const responseAction =
 /** An action that appears while the message is hovered or has focus inside it. */
 const revealed =
   'opacity-0 transition-opacity focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100';
+
+/**
+ * A streaming message as Settings › Chat › Response streaming draws it: its last text part cut to its finished
+ * paragraphs, or its words left out until the turn ends. A finished message draws whole.
+ */
+function streamedMessage(message: Message, mode: ResponseStreaming): Message {
+  if (message.status !== 'streaming' || mode === ResponseStreaming.Live) return message;
+  if (mode === ResponseStreaming.Turn) return { ...message, parts: message.parts.filter((part) => part.kind !== 'text') };
+  const last = message.parts.at(-1);
+  if (last?.kind !== 'text') return message;
+  const shown = streamedText(last.text, mode);
+  return { ...message, parts: shown === '' ? message.parts.slice(0, -1) : [...message.parts.slice(0, -1), { ...last, text: shown }] };
+}

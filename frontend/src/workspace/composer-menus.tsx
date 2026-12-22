@@ -26,6 +26,7 @@ import {
   type Token,
   taggable,
 } from './mentions';
+import { useSkillsInSlash } from '../lib/composer-settings';
 
 /** A Session action the `/` menu runs; the message is cleared when it runs. */
 export type ComposerCommand = { name: string; description: string; run: () => void };
@@ -165,7 +166,23 @@ export function useComposerMenus({
   const mode = wanted === 'repos' && !reposEnabled ? null : wanted;
   const q = token?.query ?? '';
   const asked = useSettled(q, 120);
-  const skills = useSkillMenu(sessionId, asked, mode === 'skills');
+  // Settings › Chat › Skills in the / menu: `/` lists skills after the commands.
+  const skillsInSlash = useSkillsInSlash();
+  const skills = useSkillMenu(sessionId, asked, mode === 'skills' || (mode === 'commands' && skillsInSlash));
+  const skillEntry = (item: SkillMenuItem): Entry => ({
+    key: keyOf(item),
+    pick: () => {
+      onSkill(item);
+      replaceToken(`$${item.name}`);
+    },
+    row: (
+      <>
+        <span className="flex-none font-mono font-semibold">${item.name}</span>
+        <span className="min-w-0 flex-1 truncate text-xs text-neutral-700">{item.description}</span>
+        <KindBadge kind={item.kind} name={item.name} pack={item.pack} />
+      </>
+    ),
+  });
   const files = useFileMenu(sessionId, asked, mode === 'files');
   const allSessions = useRepoSessions();
   const self = allSessions.data?.find((one) => one.id === sessionId) ?? null;
@@ -175,22 +192,10 @@ export function useComposerMenus({
 
   const entries: Entry[] =
     mode === 'skills'
-      ? (skills.data?.items ?? []).map((item) => ({
-          key: keyOf(item),
-          pick: () => {
-            onSkill(item);
-            replaceToken(`$${item.name}`);
-          },
-          row: (
-            <>
-              <span className="flex-none font-mono font-semibold">${item.name}</span>
-              <span className="min-w-0 flex-1 truncate text-xs text-neutral-700">{item.description}</span>
-              <KindBadge kind={item.kind} name={item.name} pack={item.pack} />
-            </>
-          ),
-        }))
+      ? (skills.data?.items ?? []).map(skillEntry)
       : mode === 'commands'
-        ? matching(commands, q).map((command) => ({
+        ? [
+            ...matching(commands, q).map((command) => ({
             key: command.name,
             pick: () => {
               replaceToken(null);
@@ -202,7 +207,9 @@ export function useComposerMenus({
                 <span className="min-w-0 flex-1 truncate text-xs text-neutral-700">{command.description}</span>
               </>
             ),
-          }))
+          })),
+            ...(skillsInSlash ? (skills.data?.items ?? []).map(skillEntry) : []),
+          ]
         : mode === 'files'
           ? [
               ...mentionableSessions(allSessions.data ?? [], self, q)
