@@ -21,6 +21,7 @@ import { readGoogleClient } from './connectors/google-client';
 import { startDaemon } from './daemon';
 import { DevtoolsModule } from './devtools/devtools.module';
 import { HealthWatchModule } from './health-watch/health-watch.module';
+import { IssuesModule } from './issues/issues.module';
 import { KeybindingsModule } from './keybindings/keybindings.module';
 import { adoptKeychainItems, HandoverRefused, otherVersionApps } from './keychain/handover';
 import { HandoverGate } from './keychain/handover-gate';
@@ -193,6 +194,7 @@ const daemon = await startDaemon({
       relay: { upstream: 'https://api.anthropic.com', credentials: systemClaudeCredentials() },
     }),
     ReposModule.forRoot(),
+    IssuesModule.forRoot(),
     WorkspaceModule.forRoot(),
     MonitorModule.forRoot(),
     DevtoolsModule.forRoot(),

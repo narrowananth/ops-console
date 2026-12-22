@@ -82,20 +82,18 @@ export class ShortcutIssues implements IssueTrackerClient {
   constructor(private readonly calls: ShortcutCalls) {}
 
   private members() {
-    this.people ??= this.calls
-      .members()
-      .then(
-        (all) =>
-          new Map(
-            all.map((one) => [
-              one.id,
-              {
-                name: one.profile?.name ?? one.profile?.mention_name ?? one.id,
-                mention: one.profile?.mention_name ?? '',
-              },
-            ]),
-          ),
-      );
+    this.people ??= this.calls.members().then(
+      (all) =>
+        new Map(
+          all.map((one) => [
+            one.id,
+            {
+              name: one.profile?.name ?? one.profile?.mention_name ?? one.id,
+              mention: one.profile?.mention_name ?? '',
+            },
+          ]),
+        ),
+    );
     return this.people;
   }
 

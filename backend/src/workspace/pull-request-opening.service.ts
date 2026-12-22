@@ -4,22 +4,24 @@ import {
   ActionKind,
   ActionOutcome,
   ConnectorId,
+  closingLine,
   ErrorCode,
   GitHost,
+  type IssueTrackerKind,
   type OpenPullRequest,
   PrState,
   type PullRequestDraft,
   SessionKind,
   type SessionPullRequest,
 } from '@ops-console/shared';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, asc, eq, isNull } from 'drizzle-orm';
 import { ActionLogService } from '../action-log/action-log.service';
 import { type OpenPullRequestInput, type PullRequestOpener } from '../agent/pull-request-tool';
 import { AgentRuntime } from '../agent/runtime';
 import { SessionsService } from '../agent/sessions.service';
 import { ApiError, validationFailed } from '../common/errors';
 import { ConnectorsService } from '../connectors/connectors.service';
-import { repos } from '../db/schema';
+import { repos, sessionIssues } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { BranchMoved, GIT, Git, GitFailed, HookFailed, type PushHooks, RebaseConflict } from '../repos/git';
 import { maskSecrets } from '../secrets/secret-values';
@@ -137,7 +139,19 @@ export class PullRequestOpeningService implements PullRequestOpener {
    */
   async draft(sessionId: string, requestedBase?: string): Promise<PullRequestDraft> {
     const found = await this.openable(sessionId, requestedBase);
-    return this.draftFor(found.repo, found.branch, requestedBase ?? found.repo.defaultBranch);
+    const draft = await this.draftFor(found.repo, found.branch, requestedBase ?? found.repo.defaultBranch);
+    return withIssueLines(draft, this.linkedIssueLines(sessionId, found.repo.id));
+  }
+
+  /** The line each issue linked to the Session gets in its pull request, so the tracker links the two. */
+  private linkedIssueLines(sessionId: string, repoId: string): string[] {
+    return this.store.db
+      .select()
+      .from(sessionIssues)
+      .where(and(eq(sessionIssues.sessionId, sessionId), eq(sessionIssues.repoId, repoId)))
+      .orderBy(asc(sessionIssues.createdAt))
+      .all()
+      .map((row) => closingLine(row.tracker as IssueTrackerKind, row.key, row.url));
   }
 
   /** `draft` for any Repo and branch, such as an Opened Repo's. */
@@ -452,4 +466,12 @@ export class PullRequestOpeningService implements PullRequestOpener {
     }
     return found;
   }
+}
+
+/** The draft with each line in `lines` at the foot of its description, those it already holds left out. */
+export function withIssueLines(draft: PullRequestDraft, lines: string[]): PullRequestDraft {
+  const description = draft.description ?? '';
+  const missing = lines.filter((line) => !description.includes(line));
+  if (missing.length === 0) return draft;
+  return { ...draft, description: [description.trimEnd(), missing.join('\n')].filter(Boolean).join('\n\n') };
 }
