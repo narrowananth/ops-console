@@ -8,6 +8,7 @@ import { readUpdatePolicy } from '@ops-console/cli/releases';
 import {
   DEFAULT_QUIT_SHORTCUT_MODE,
   DESKTOP_SCHEME,
+  DesktopAppAction,
   type DesktopUpdateState,
   quitShortcutModeSchema,
   ReleaseChannel,
@@ -75,6 +76,7 @@ import { makeQuitShortcutHandler } from './quit-hold';
 import { DesktopSettings } from './settings';
 import { statusPage, statusText } from './status-page';
 import { DaemonSupervisor, type RecoveryOffer, recoveryDetails, recoveryPage } from './supervisor';
+import { type ReportTarget, UpdateReporter } from './update-report';
 import { DesktopUpdates, RELEASES_URL, updateBlocker } from './updates';
 import { isWebLink, isWebPageFile, WebLinks, webPageFileUrl } from './web-links';
 import {
@@ -112,6 +114,10 @@ const pairedThisRun = new Set<string>();
 let paired: PairedConsoles | null = null;
 let settings: DesktopSettings | null = null;
 let updates: DesktopUpdates | null = null;
+/** Reports the update state to the daemon, for other devices to see and act on. */
+let reporter: UpdateReporter | null = null;
+/** The daemon's own port and session token, which the reports go to. */
+let daemonAt: ReportTarget | null = null;
 let frontend: FrontendHost | null = null;
 let cli: CliCommand | null = null;
 let supervisor: DaemonSupervisor | null = null;
@@ -284,6 +290,7 @@ function wireIpc(): void {
   });
   app.on('browser-window-focus', clearNotificationBadge);
   app.on('before-quit', clearNotificationBadge);
+  app.on('before-quit', () => reporter?.stop());
   ipcMain.handle(UPDATES_CHANNEL, async (event, action: unknown, value: unknown) => {
     if (!fromMain(event) || !updates) return null;
     if (action === 'check') return updates.check(true);
@@ -613,6 +620,7 @@ function attach(page: string): Promise<void> {
 /** The daemon answers: sign the main window in, close the recovery window, and watch it from now on. */
 function daemonUp(runtime: Runtime, page?: string): void {
   const next = { origin: DEV_UI ?? `http://127.0.0.1:${runtime.port}`, token: runtime.token };
+  daemonAt = { url: `http://127.0.0.1:${runtime.port}`, token: runtime.token };
   const moved = consoleAt?.origin !== next.origin;
   consoleAt = next;
   if (moved) syncInterception();
@@ -979,10 +987,26 @@ function startUpdates(): void {
     onState: (state) => {
       main?.webContents.send(UPDATES_STATE_CHANNEL, state);
       if (lastFailure) showRecovery(lastFailure.reason, lastFailure.output);
+      reporter?.changed();
     },
     log: (line) => console.error(line),
   });
   updates.start();
+  reporter = new UpdateReporter({
+    target: () => daemonAt,
+    state: () => updates?.current() ?? null,
+    fetch: (url, init) => net.fetch(url, init),
+    act: (action) => {
+      if (!updates) return;
+      if (action === DesktopAppAction.Check) void updates.check(true);
+      else if (action === DesktopAppAction.Download) void updates.download(true);
+      else updates.install();
+    },
+    setTimer: (run, ms) => setTimeout(run, ms),
+    clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+    log: (line) => console.error(line),
+  });
+  reporter.start();
   powerMonitor.on('resume', () => updates?.wake());
 }
 
