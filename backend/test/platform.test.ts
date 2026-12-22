@@ -576,3 +576,45 @@ describe('the process list', () => {
     expect(mine?.command).toContain('node');
   });
 });
+
+describe.runIf(POSIX_HOST)('a program stopped by a timeout or an abort', () => {
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  async function until(check: () => boolean, ms: number): Promise<boolean> {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (check()) return true;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    return check();
+  }
+
+  it('ends what the program started too, not just the program', async () => {
+    const dir = await tempDir('tree-kill-');
+    const pidFile = path.join(dir, 'grandchild');
+    const run = execProgram('sh', ['-c', `sleep 30 & echo $! > "${pidFile}"; wait`], { timeout: 300 });
+    await expect(run).rejects.toMatchObject({ killed: true });
+    const grandchild = Number((await readFile(pidFile, 'utf8')).trim());
+    expect(await until(() => !alive(grandchild), 1_000)).toBe(true);
+  });
+
+  it('kills a program that ignores SIGTERM once the grace runs out', async () => {
+    const dir = await tempDir('tree-kill-');
+    const pidFile = path.join(dir, 'stubborn');
+    const controller = new AbortController();
+    const run = execProgram('sh', ['-c', `trap '' TERM; echo $$ > "${pidFile}"; while :; do sleep 0.1; done`], {
+      signal: controller.signal,
+    });
+    expect(await until(() => existsSync(pidFile), 2_000)).toBe(true);
+    controller.abort();
+    await expect(run).rejects.toMatchObject({ name: 'AbortError' });
+    const pid = Number((await readFile(pidFile, 'utf8')).trim());
+    expect(alive(pid)).toBe(false);
+  }, 10_000);
+});
