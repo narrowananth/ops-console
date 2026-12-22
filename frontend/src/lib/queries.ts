@@ -1312,10 +1312,25 @@ export function usePickFolder() {
 export function useCloneRepo() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ url, name, signal }: { url: string; name?: string; signal?: AbortSignal }) =>
-      apiSend('POST', '/repos/clone', { url, ...(name ? { name } : {}) }, z.object({ data: repoSchema }), signal).then(
-        (body) => body.data,
-      ),
+    mutationFn: ({
+      url,
+      name,
+      clone_id,
+      signal,
+    }: {
+      url: string;
+      name?: string;
+      /** `repo.clone_progressed` carries it, and Cancel names it. */
+      clone_id?: string;
+      signal?: AbortSignal;
+    }) =>
+      apiSend(
+        'POST',
+        '/repos/clone',
+        { url, ...(name ? { name } : {}), ...(clone_id ? { clone_id } : {}) },
+        z.object({ data: repoSchema }),
+        signal,
+      ).then((body) => body.data),
     onSuccess: () => {
       client.invalidateQueries({ queryKey: queryKeys.repos });
       client.invalidateQueries({ queryKey: queryKeys.sessions });
