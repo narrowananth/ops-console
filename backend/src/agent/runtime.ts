@@ -3,6 +3,7 @@ import {
   AGENT_MODELS,
   AGENT_NAME,
   Agent,
+  type AnswerAttachments,
   agentOf,
   type DeletedPrompt,
   type EditedMessage,
@@ -93,7 +94,7 @@ import {
   type RepoJoiner,
   type SessionSpawner,
 } from './pull-request-tool';
-import { checkAnswers } from './questions';
+import { checkAnswers, withAnswerFiles } from './questions';
 import { ReachableConnections } from './reachable-connections';
 import { ResumeAtReset } from './resume-at-reset';
 import { classOf } from './run-failure';
@@ -1038,9 +1039,15 @@ export class AgentRuntime implements OnModuleDestroy {
    * The operator's answers to one Agent question, one per question. A secret answer is kept in the daemon and the agent
    * gets its Secret placeholder.
    */
-  answerQuestion(sessionId: string, requestId: string, answers: QuestionAnswers): void {
+  answerQuestion(
+    sessionId: string,
+    requestId: string,
+    answers: QuestionAnswers,
+    files?: { attachments: AnswerAttachments; folder: string },
+  ): void {
     const open = this.openQuestion(sessionId, requestId);
-    const checked = checkAnswers(open.request.questions, answers);
+    let checked = checkAnswers(open.request.questions, answers);
+    if (files) checked = withAnswerFiles(open.request.questions, checked, files.attachments, files.folder);
     const setup = this.tools.setupTools;
     for (const question of open.request.questions) {
       if (!question.secret) continue;

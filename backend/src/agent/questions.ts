@@ -1,4 +1,5 @@
-import type { AgentQuestion, QuestionAnswers } from '@ops-console/shared';
+import path from 'node:path';
+import { type AgentQuestion, type AnswerAttachments, type QuestionAnswers, withAttachments } from '@ops-console/shared';
 import type { z } from 'zod';
 import { validationFailed } from '../common/errors';
 import type { questionInputSchema } from './parts';
@@ -39,4 +40,32 @@ export function checkAnswers(questions: AgentQuestion[], answers: QuestionAnswer
       return [question.id, values];
     }),
   );
+}
+
+/**
+ * Answers with the files the operator attached to them: each answered question's files are listed under its last value,
+ * as a message lists its own, so the agent reads them by path. A file must be one saved in the Session's attachments
+ * `folder`, and a secret question takes none.
+ */
+export function withAnswerFiles(
+  questions: AgentQuestion[],
+  answers: QuestionAnswers,
+  attachments: AnswerAttachments,
+  folder: string,
+): QuestionAnswers {
+  const byId = new Map(questions.map((question) => [question.id, question]));
+  const out = { ...answers };
+  for (const [id, files] of Object.entries(attachments)) {
+    const question = byId.get(id);
+    if (!question) throw validationFailed(`this request has no question ${JSON.stringify(id)}`);
+    if (files.length === 0) continue;
+    const name = JSON.stringify(question.header || question.text);
+    if (question.secret) throw validationFailed(`question ${name} is a secret: it takes no files`);
+    const stray = files.find((file) => path.dirname(path.resolve(file.path)) !== path.resolve(folder));
+    if (stray) throw validationFailed(`${stray.name} was not attached to this Session`);
+    const values = [...(out[id] ?? [])];
+    const last = values.pop() ?? '';
+    out[id] = [...values, withAttachments(last, files)];
+  }
+  return out;
 }

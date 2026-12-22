@@ -1,28 +1,36 @@
-import type { AgentQuestion, QuestionAnswers, QuestionRequest } from '@ops-console/shared';
+import type { AgentQuestion, AnswerAttachments, QuestionAnswers, QuestionRequest } from '@ops-console/shared';
 import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
+import { AttachmentViewer, type Viewed } from '../components/ui/attachment-viewer';
 import { Button, Spinner } from '../components/ui/button';
 import { Checkbox } from '../components/ui/checkbox';
 import { Markdown } from '../components/ui/markdown';
 import { Radio } from '../components/ui/radio';
 import { useAnswerQuestion } from '../lib/queries';
 import { dropStored, useStored } from '../lib/remember';
+import { AttachmentChips } from '../workspace/attachment-chips';
+import { AttachButton, clearAttachments, filesIn, useAttachments } from '../workspace/attachments';
 import { carryDisplacedAnswer, withdrawDisplacedAnswer } from './displaced-answer';
 
 const draftSchema = z.object({
   at: z.number().int().nonnegative(),
   answers: z.record(z.string(), z.object({ picked: z.array(z.string()), custom: z.string() })),
+  /** The names of the files attached to each question's answer. */
+  files: z.record(z.string(), z.array(z.string())).default({}),
 });
 
 type Draft = z.infer<typeof draftSchema>;
 type Answer = Draft['answers'][string];
 
 const NONE: Answer = { picked: [], custom: '' };
-const EMPTY: Draft = { at: 0, answers: {} };
+const EMPTY: Draft = { at: 0, answers: {}, files: {} };
 
 /** Where a question's picks and typed answers wait in the browser, so a reload keeps them. A secret is never kept. */
 export const questionDraftKey = (sessionId: string, requestId: string) =>
   `workspace.question.${sessionId}.${requestId}`;
+
+/** Where the files attached to a question's answers wait, uploaded to the Session's attachments. */
+const questionFilesKey = (sessionId: string, requestId: string) => `workspace.question-files.${sessionId}.${requestId}`;
 
 /**
  * One question's answer, or null while it has none: typed text wins over the options picked; a multi-select question
@@ -56,6 +64,9 @@ export function QuestionPanel({
   // A secret stays in this page's memory only.
   const [secrets, setSecrets] = useState<Record<string, string>>({});
   const reply = useAnswerQuestion(sessionId);
+  const filesKey = questionFilesKey(sessionId, request.request_id);
+  const attachments = useAttachments(sessionId, filesKey);
+  const [viewed, setViewed] = useState<Viewed | null>(null);
   const advance = useRef<number | null>(null);
   // Typed answers an option replaced, oldest first, while they sit in the message box.
   const [setAside, setSetAside] = useState<{ questionId: string; text: string }[]>([]);
@@ -69,6 +80,9 @@ export function QuestionPanel({
   const pending = reply.isPending;
   const answered = question !== undefined && answerOf(question, answer) !== null;
   const everyAnswered = questions.every((one) => answerOf(one, answerFor(one)) !== null);
+  const filesOf = (one: AgentQuestion) => (one.secret ? [] : (draft.files[one.id] ?? []));
+  const shownFiles = question ? filesOf(question) : [];
+  const uploading = attachments.uploading(questions.flatMap(filesOf));
 
   useEffect(() => () => window.clearTimeout(advance.current ?? undefined), []);
 
@@ -108,13 +122,43 @@ export function QuestionPanel({
     change({ picked: [], custom: entry.text });
   };
   const shownAside = setAside.findLastIndex((entry) => entry.questionId === question?.id);
-  const settle = (answers: QuestionAnswers | null) =>
-    reply.mutate({ requestId: request.request_id, answers }, { onSuccess: () => dropStored(key) });
+  const settle = (answers: QuestionAnswers | null, files?: AnswerAttachments) =>
+    reply.mutate(
+      { requestId: request.request_id, answers, attachments: files },
+      {
+        onSuccess: () => {
+          dropStored(key);
+          clearAttachments(filesKey);
+        },
+      },
+    );
   const send = () => {
-    if (!everyAnswered || pending) return;
+    if (!everyAnswered || pending || uploading) return;
     const answers: QuestionAnswers = {};
-    for (const one of questions) answers[one.id] = answerOf(one, answerFor(one)) ?? [];
-    settle(answers);
+    const files: AnswerAttachments = {};
+    for (const one of questions) {
+      answers[one.id] = answerOf(one, answerFor(one)) ?? [];
+      const saved = attachments.saved(filesOf(one));
+      if (saved.length > 0) files[one.id] = saved;
+    }
+    settle(answers, Object.keys(files).length > 0 ? files : undefined);
+  };
+  /** Attaches files to the shown question's answer; each uploads at once. */
+  const attach = (picked: File[]) => {
+    if (!question || question.secret || picked.length === 0) return;
+    const names = attachments.add(picked);
+    setDraft((now) => ({
+      ...now,
+      files: { ...now.files, [question.id]: [...(now.files[question.id] ?? []), ...names] },
+    }));
+  };
+  const detach = (name: string) => {
+    if (!question) return;
+    attachments.remove([name]);
+    setDraft((now) => ({
+      ...now,
+      files: { ...now.files, [question.id]: (now.files[question.id] ?? []).filter((one) => one !== name) },
+    }));
   };
 
   // 1-9 picks the option of that number, unless the operator is typing. The Session browser's page takes keys in a
@@ -137,6 +181,16 @@ export function QuestionPanel({
   return (
     <section
       aria-label="The agent asks"
+      onDragOver={(event) => {
+        if (!question.secret && event.dataTransfer.types.includes('Files')) event.preventDefault();
+      }}
+      onDrop={(event) => {
+        if (question.secret) return;
+        const dropped = filesIn(event.dataTransfer);
+        if (dropped.length === 0) return;
+        event.preventDefault();
+        attach(dropped);
+      }}
       className="flex flex-col gap-2.5 rounded-xl border border-accent-300 bg-accent-100/60 px-4 py-3 shadow-sm"
     >
       <div className="flex items-center gap-2">
@@ -198,23 +252,41 @@ export function QuestionPanel({
             </label>
           );
         })}
-        <input
-          key={question.id}
-          type={question.secret ? 'password' : 'text'}
-          autoComplete="off"
-          spellCheck={!question.secret}
-          aria-label={question.secret ? 'Secret answer' : 'Or type your own answer'}
-          placeholder={question.secret ? 'Type the secret' : 'Or type your own answer'}
-          value={answer.custom}
-          disabled={pending}
-          onChange={(event) => change({ picked: [], custom: event.target.value })}
-          onKeyDown={(event) => {
-            if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
-            event.preventDefault();
-            if (last) send();
-            else if (answered) goTo(at + 1);
+        <div className="mt-1 flex items-center gap-2">
+          <input
+            key={question.id}
+            type={question.secret ? 'password' : 'text'}
+            autoComplete="off"
+            spellCheck={!question.secret}
+            aria-label={question.secret ? 'Secret answer' : 'Or type your own answer'}
+            placeholder={question.secret ? 'Type the secret' : 'Or type your own answer'}
+            value={answer.custom}
+            disabled={pending}
+            onChange={(event) => change({ picked: [], custom: event.target.value })}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              if (last) send();
+              else if (answered) goTo(at + 1);
+            }}
+            onPaste={(event) => {
+              const pasted = question.secret ? [] : filesIn(event.clipboardData);
+              if (pasted.length === 0) return;
+              event.preventDefault();
+              attach(pasted);
+            }}
+            className="min-w-0 flex-1 rounded-md border border-divider bg-card px-2.5 py-1.5 text-sm outline-none focus:border-accent-400"
+          />
+          {!question.secret && <AttachButton onFiles={attach} disabled={pending} />}
+        </div>
+        <AttachmentChips
+          items={attachments.items.filter((item) => shownFiles.includes(item.name))}
+          onOpen={(name) => {
+            const item = attachments.find(name);
+            if (item?.file) setViewed({ name, file: item.file });
+            else if (item?.saved) setViewed({ name, path: item.saved.path });
           }}
-          className="mt-1 rounded-md border border-divider bg-card px-2.5 py-1.5 text-sm outline-none focus:border-accent-400"
+          onRemove={detach}
         />
         {question.secret && (
           <span className="text-xs text-neutral-700">
@@ -246,8 +318,14 @@ export function QuestionPanel({
           <Button
             variant="primary"
             className="px-3 py-1 text-xs"
-            disabled={!everyAnswered || pending}
-            title={everyAnswered ? 'Send your answers to the agent' : 'Answer every question first'}
+            disabled={!everyAnswered || pending || uploading}
+            title={
+              !everyAnswered
+                ? 'Answer every question first'
+                : uploading
+                  ? 'Wait for the files to upload'
+                  : 'Send your answers to the agent'
+            }
             onClick={send}
           >
             {pending && <Spinner />}
@@ -259,6 +337,7 @@ export function QuestionPanel({
           </Button>
         )}
       </div>
+      {viewed && <AttachmentViewer viewed={viewed} onClose={() => setViewed(null)} />}
     </section>
   );
 }

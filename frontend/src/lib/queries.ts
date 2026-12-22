@@ -6,6 +6,7 @@ import {
   type AgentAccountsSetting,
   type AgentCliId,
   type AgentRuntimeSetting,
+  type AnswerAttachments,
   type ApprovalRemember,
   ApprovalStatus,
   type AwsSsoProfile,
@@ -1228,10 +1229,23 @@ export function useQuestions(sessionId: string) {
 export function useAnswerQuestion(sessionId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ requestId, answers }: { requestId: string; answers: QuestionAnswers | null }) =>
+    mutationFn: ({
+      requestId,
+      answers,
+      attachments,
+    }: {
+      requestId: string;
+      answers: QuestionAnswers | null;
+      /** Files attached to answers, by question id. */
+      attachments?: AnswerAttachments;
+    }) =>
       answers === null
         ? apiSend('DELETE', `/sessions/${sessionId}/questions/${requestId}`, undefined, z.undefined())
-        : apiCommand(`/sessions/${sessionId}/questions/${requestId}`, { answers }, z.undefined()),
+        : apiCommand(
+            `/sessions/${sessionId}/questions/${requestId}`,
+            attachments ? { answers, attachments } : { answers },
+            z.undefined(),
+          ),
     onSettled: () => void client.invalidateQueries({ queryKey: queryKeys.questions(sessionId) }),
   });
 }

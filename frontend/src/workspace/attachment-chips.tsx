@@ -22,8 +22,8 @@ export function AttachmentChips({
 }: {
   items: FileItem[];
   onOpen: (name: string) => void;
-  /** The pencil on a pasted text card. */
-  onEdit: (name: string) => void;
+  /** The pencil on a pasted text card; no pencil without it. */
+  onEdit?: (name: string) => void;
   onRemove: (name: string) => void;
 }) {
   if (items.length === 0) return null;
@@ -68,23 +68,25 @@ export function AttachmentChips({
                 </span>
                 <span className="flex items-center gap-1">
                   <span className="text-[11px] text-neutral-700">{error ? 'failed' : sizeOf(item)}</span>
-                  <button
-                    type="button"
-                    aria-label={`Edit ${name}`}
-                    title={`Edit ${name}`}
-                    onClick={() => onEdit(name)}
-                    className="flex size-7 cursor-pointer items-center justify-center rounded-md border border-line bg-card p-0 text-neutral-700 hover:border-accent-300 hover:text-text"
-                  >
-                    <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden>
-                      <path
-                        d="M11 2.5 13.5 5 5.5 13 2.5 13.5 3 10.5 11 2.5Z"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.4"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                  </button>
+                  {onEdit && (
+                    <button
+                      type="button"
+                      aria-label={`Edit ${name}`}
+                      title={`Edit ${name}`}
+                      onClick={() => onEdit(name)}
+                      className="flex size-7 cursor-pointer items-center justify-center rounded-md border border-line bg-card p-0 text-neutral-700 hover:border-accent-300 hover:text-text"
+                    >
+                      <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden>
+                        <path
+                          d="M11 2.5 13.5 5 5.5 13 2.5 13.5 3 10.5 11 2.5Z"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.4"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    </button>
+                  )}
                   {remove}
                 </span>
               </span>

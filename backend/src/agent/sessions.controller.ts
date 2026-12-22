@@ -427,9 +427,10 @@ export class SessionsController {
   @HttpCode(204)
   async answerQuestion(@Param() params: unknown, @Body() body: unknown): Promise<void> {
     const { id, request_id } = parseInput(questionParams, params, 'params');
-    const { answers, command_id } = parseInput(answerQuestionsSchema, body, 'body');
+    const { answers, attachments, command_id } = parseInput(answerQuestionsSchema, body, 'body');
+    const files = attachments ? { attachments, folder: this.attachments.folder(id) } : undefined;
     await this.receipts.once(command_id, `answer ${id} ${request_id}`, () =>
-      this.runtime.answerQuestion(id, request_id, answers),
+      this.runtime.answerQuestion(id, request_id, answers, files),
     );
   }
 

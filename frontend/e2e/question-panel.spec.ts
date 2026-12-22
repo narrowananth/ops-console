@@ -181,3 +181,42 @@ test('an option that replaces a typed answer moves the text to the message box, 
   );
   await expect.poll(() => box.innerText()).toMatch(/^check staging first\s*$/);
 });
+
+test('a file attached to an answer uploads and goes with that question’s answer', async ({ page }) => {
+  const calls: Call[] = [];
+  const saved = { name: 'trace.log', path: '/data/attachments/s1/1.log', size: 4, type: 'text/plain' };
+  await page.route(/\/api\/sessions\/s1\/attachments\?name=/, (route) => route.fulfill({ json: { data: saved } }));
+  const panel = await open(page, calls);
+  await panel.getByRole('textbox', { name: 'Or type your own answer' }).fill('See the trace');
+  await panel.locator('input[type=file]').setInputFiles({
+    name: 'trace.log',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('boom'),
+  });
+  await expect(panel.getByRole('list', { name: 'Files to send' })).toContainText('trace.log');
+  await panel.getByRole('button', { name: 'Next' }).click();
+  // The next question has files of its own: none yet.
+  await expect(panel.getByRole('list', { name: 'Files to send' })).toBeHidden();
+  await panel.getByRole('checkbox', { name: 'store-a' }).check();
+  await panel.getByRole('button', { name: 'Next' }).click();
+  // A secret takes no files.
+  await expect(panel.getByRole('button', { name: 'Attach files' })).toBeHidden();
+  await panel.getByLabel('Secret answer').fill('sk-live-0123456789');
+  await panel.getByRole('button', { name: 'Send answers' }).click();
+  await expect
+    .poll(() => calls)
+    .toEqual([
+      {
+        method: 'POST',
+        url: expect.stringContaining('/api/sessions/s1/questions/toolu_1'),
+        body: {
+          answers: {
+            'How should I fix the missing data?': ['See the trace'],
+            'Which stores?': ['store-a'],
+            key: ['sk-live-0123456789'],
+          },
+          attachments: { 'How should I fix the missing data?': [saved] },
+        },
+      },
+    ]);
+});

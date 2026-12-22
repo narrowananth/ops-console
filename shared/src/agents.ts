@@ -1157,17 +1157,6 @@ export const questionRequestSchema = z.object({
 
 export type QuestionRequest = z.infer<typeof questionRequestSchema>;
 
-/**
- * `POST /sessions/:id/questions/:request_id`: one answer per question id. A single choice, a typed answer and a secret
- * hold one value; a multi-select question holds the labels picked, or none.
- */
-export const answerQuestionsSchema = z.object({
-  answers: z.record(z.string(), z.array(z.string())),
-  ...commandIdField,
-});
-
-export type QuestionAnswers = z.infer<typeof answerQuestionsSchema>['answers'];
-
 /** A file the operator attached to a message: saved in the daemon's data folder, read by the agent from `path`. */
 export const attachmentSchema = z.object({
   name: z.string(),
@@ -1179,6 +1168,21 @@ export const attachmentSchema = z.object({
   text_path: z.string().optional(),
 });
 export type Attachment = z.infer<typeof attachmentSchema>;
+
+/**
+ * `POST /sessions/:id/questions/:request_id`: one answer per question id. A single choice, a typed answer and a secret
+ * hold one value; a multi-select question holds the labels picked, or none.
+ */
+export const answerQuestionsSchema = z.object({
+  answers: z.record(z.string(), z.array(z.string())),
+  /** Files the operator attached to an answer, by question id; a secret question takes none. */
+  attachments: z.record(z.string(), z.array(attachmentSchema)).optional(),
+  ...commandIdField,
+});
+
+export type AnswerAttachments = NonNullable<z.infer<typeof answerQuestionsSchema>['attachments']>;
+
+export type QuestionAnswers = z.infer<typeof answerQuestionsSchema>['answers'];
 
 /** A file the agent wrote in its Session's output folder for the operator. `modified_at` is an ISO time. */
 export const outputFileSchema = z.object({ name: z.string(), size: z.number().int(), modified_at: z.string() });
