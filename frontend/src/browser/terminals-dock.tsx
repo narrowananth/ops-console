@@ -190,6 +190,7 @@ export function TerminalsDock({
   return (
     <section
       data-focus-area="terminals"
+      data-slot="terminal"
       aria-label="Terminals"
       style={{ height }}
       className="@container flex flex-none flex-col bg-bg"

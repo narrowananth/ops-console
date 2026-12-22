@@ -869,12 +869,13 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                 )}
                 <section
                   data-focus-area="conversation"
+                  data-workspace-area="conversation"
                   ref={latest.setScroller}
                   onScroll={latest.onScroll}
                   aria-label="Conversation"
                   className="relative min-h-0 flex-1 overflow-y-auto"
                 >
-                  <div ref={latest.setContent}>
+                  <div ref={latest.setContent} className="mx-auto w-full max-w-(--chat-max-width)">
                     {messages.isPending ? (
                       <Empty>Reading the conversation…</Empty>
                     ) : messages.isError ? (

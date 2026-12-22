@@ -104,6 +104,7 @@ export function MarkdownTable({ children }: { children: ReactNode }) {
           <div
             id={list}
             role="menu"
+            data-slot="popover"
             aria-label="Copy table"
             className={`absolute top-7 right-0 z-30 flex w-48 flex-col ${menu}`}
           >

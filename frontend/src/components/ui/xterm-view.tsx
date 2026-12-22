@@ -3,6 +3,7 @@ import '@xterm/xterm/css/xterm.css';
 import type { ILink, Terminal } from '@xterm/xterm';
 import { type MutableRefObject, useEffect, useRef } from 'react';
 import { DISPLAY_ZOOM, useUi } from '../../app/ui-store';
+import { type TerminalLook, useTerminalLook } from '../../appearance/terminal-look';
 import { isMacPlatform } from '../../keybindings/match';
 import { sessionToken, socketCredential } from '../../lib/session';
 import { findLinks, type TerminalLink } from './terminal-links';
@@ -13,9 +14,6 @@ const FIND_MATCH = '#5c4a1e';
 const FIND_ACTIVE = '#b5651d';
 
 const SCROLLBACK_LINES = 5000;
-
-/** The terminal's font at Large; Medium and Small draw it smaller, as the rest of the console. */
-const FONT_SIZE = 13;
 
 /** A parsed message: its output, a clear, or null for anything else, which goes to `onMessage`. */
 function readMessage(message: unknown): { output: string } | 'clear' | null {
@@ -131,7 +129,7 @@ export function XtermView({
   const host = useRef<HTMLDivElement>(null);
   const latest = useRef({ onMessage, onLink, onTitle, onFindResults });
   latest.current = { onMessage, onLink, onTitle, onFindResults };
-  const screen = useRef<{ focus(): void; fit(): void; scale(zoom: number): void } | null>(null);
+  const screen = useRef<{ focus(): void; fit(): void; restyle(zoom: number, look: TerminalLook): void } | null>(null);
   const hiddenNow = useRef(hidden);
   hiddenNow.current = hidden;
   // xterm reads the pointer in window pixels and its cells in its own: it is drawn unzoomed, with the display size in
@@ -139,6 +137,10 @@ export function XtermView({
   const zoom = DISPLAY_ZOOM[useUi((state) => state.displaySize)];
   const zoomNow = useRef(zoom);
   zoomNow.current = zoom;
+  // The terminal font and colours from Settings › Appearance; the size is at Large, and the display size scales it.
+  const look = useTerminalLook();
+  const lookNow = useRef(look);
+  lookNow.current = look;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the socket belongs to the path; the refs are refs
   useEffect(() => {
@@ -174,13 +176,14 @@ export function XtermView({
       });
       const terminal = new Terminal({
         convertEol: true,
-        fontSize: FONT_SIZE * zoomNow.current,
+        fontSize: lookNow.current.fontSize * zoomNow.current,
+        fontFamily: lookNow.current.fontFamily,
         disableStdin: !interactive,
         cursorBlink: interactive,
         scrollback: SCROLLBACK_LINES,
         // Find's marks are decorations.
         allowProposedApi: true,
-        theme: { background: TERMINAL_BG },
+        theme: lookNow.current.colors ?? { background: TERMINAL_BG },
       });
       const fit = new FitAddon();
       const search = new SearchAddon();
@@ -195,9 +198,11 @@ export function XtermView({
       screen.current = {
         focus: () => terminal.focus(),
         fit: () => fit.fit(),
-        scale: (next) => {
+        restyle: (next, style) => {
           const before = `${terminal.cols}x${terminal.rows}`;
-          terminal.options.fontSize = FONT_SIZE * next;
+          terminal.options.fontSize = style.fontSize * next;
+          terminal.options.fontFamily = style.fontFamily;
+          terminal.options.theme = style.colors ?? { background: TERMINAL_BG };
           fit.fit();
           if (`${terminal.cols}x${terminal.rows}` !== before) sendSize();
         },
@@ -304,10 +309,10 @@ export function XtermView({
     };
   }, [path, interactive]);
 
-  // A new display size redraws the text at its font.
+  // A new display size, font or theme redraws the text.
   useEffect(() => {
-    screen.current?.scale(zoom);
-  }, [zoom]);
+    screen.current?.restyle(zoom, look);
+  }, [zoom, look]);
 
   // A view shown again takes the keyboard and the size its box has now.
   useEffect(() => {

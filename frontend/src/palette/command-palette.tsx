@@ -112,6 +112,7 @@ function PaletteWindow({ mode }: { mode: 'command' | 'files' | 'content' }) {
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: Escape is handled on the dialog's keydown; the click is the backdrop
     <dialog
+      data-slot="dialog"
       ref={box}
       aria-label={LABELS[mode]}
       {...{ [COMMAND_PALETTE_ATTR]: 'true' }}

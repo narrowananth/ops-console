@@ -175,6 +175,7 @@ function NavItem({
   return (
     <NavLink
       to={to}
+      data-slot="sidebar-row"
       aria-label={badge ? `${label}, ${badge.tip}` : label}
       onMouseEnter={show}
       onFocus={show}
@@ -401,7 +402,8 @@ export function Sidebar() {
   return (
     <aside
       data-focus-area="sidebar"
-      className={`flex min-h-0 flex-none font-brand flex-col border-r border-line bg-surface transition-[width] duration-200 ${
+      data-slot="sidebar"
+      className={`flex min-h-0 flex-none font-brand flex-col border-r border-line bg-surface transition-[width] duration-(--panel-animation-ms) ${
         collapsed ? 'w-17' : 'w-62'
       }`}
     >

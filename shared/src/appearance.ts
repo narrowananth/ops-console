@@ -28,7 +28,7 @@ export type FontSlot = keyof typeof FONT_SIZES;
 
 /** An empty family is the slot's default stack. */
 export type Typography = {
-  /** Off: one monospace family and size for the prompt, code and the terminal. */
+  /** Off: the prompt draws in the interface font, and the terminal in the code font. */
   separateFonts: boolean;
   interfaceFamily: string;
   interfaceSize: number;
@@ -117,9 +117,13 @@ export function parseAppearanceSettings(value: unknown): AppearanceSettings {
   return parsed.success ? parsed.data : DEFAULT_APPEARANCE;
 }
 
-/** The family and size a slot draws in: with separate fonts off, the prompt and the terminal take the code font. */
+/**
+ * The family and size a slot draws in: with separate fonts off, the prompt takes the interface font and the terminal
+ * the code font.
+ */
 export function slotFont(typography: Typography, slot: FontSlot): { family: string; size: number } {
-  const from: FontSlot = !typography.separateFonts && (slot === 'prompt' || slot === 'terminal') ? 'code' : slot;
+  const shared: Partial<Record<FontSlot, FontSlot>> = { prompt: 'interface', terminal: 'code' };
+  const from: FontSlot = typography.separateFonts ? slot : (shared[slot] ?? slot);
   return { family: typography[`${from}Family`], size: typography[`${from}Size`] };
 }
 

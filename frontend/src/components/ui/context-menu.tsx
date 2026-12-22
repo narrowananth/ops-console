@@ -154,6 +154,7 @@ export function ContextMenuLayer() {
       <div
         ref={sheet}
         role="menu"
+        data-slot="popover"
         aria-label={open.label}
         onKeyDown={onMenuKey}
         style={place ?? { left: open.x, top: open.y, visibility: 'hidden' }}

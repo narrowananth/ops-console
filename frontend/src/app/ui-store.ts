@@ -40,6 +40,8 @@ type UiState = {
   /** The sidebar's light/dark button: the other theme than the one drawn, kept as the choice. */
   toggleTheme: () => void;
   setThemeChoice: (choice: ThemeChoice) => void;
+  /** The appearance shortcut: System, then Light, then Dark, then System again. */
+  cycleThemeChoice: () => void;
   /** The OS changed its theme: under System, draw it. */
   followSystem: () => void;
   toggleCollapsed: () => void;
@@ -56,6 +58,10 @@ export const useUi = create<UiState>((set, get) => ({
     if (themeChoice === 'system') localStorage.removeItem(THEME_KEY);
     else localStorage.setItem(THEME_KEY, themeChoice);
     set({ themeChoice, theme: resolve(themeChoice) });
+  },
+  cycleThemeChoice: () => {
+    const order: ThemeChoice[] = ['system', 'light', 'dark'];
+    get().setThemeChoice(order[(order.indexOf(get().themeChoice) + 1) % order.length] ?? 'system');
   },
   followSystem: () => {
     if (get().themeChoice === 'system') set({ theme: systemTheme() });

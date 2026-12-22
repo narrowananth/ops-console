@@ -50,6 +50,7 @@ export function ConfirmDialog({
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: Escape closes a modal dialog natively; the click is the backdrop
     <dialog
+      data-slot="dialog"
       ref={dialog}
       role="alertdialog"
       aria-labelledby="confirm-title"

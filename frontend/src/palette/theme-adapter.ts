@@ -1,8 +1,10 @@
+import { getThemeModes } from '@ops-console/shared';
 import { useUi } from '../app/ui-store';
+import { allThemes, putThemeOn, useThemes } from '../appearance/themes';
 
 /**
- * The palette's Change theme and Change appearance read and set the look through this seam. Ops Console has one
- * theme in a light and a dark mode; named themes plug in here (`listThemes`, `applyTheme`).
+ * The palette's Change theme and Change appearance read and set the look through this seam: the standard theme, the
+ * built-ins, the machine's Published themes and this browser's Custom themes.
  */
 
 export type AppearanceMode = 'system' | 'light' | 'dark';
@@ -16,17 +18,20 @@ export type PaletteTheme = {
 
 /** The themes the palette offers. */
 export function listThemes(): PaletteTheme[] {
-  return [{ id: 'standard', label: 'Ops Console', mode: null }];
+  return allThemes().map((theme) => {
+    const modes = getThemeModes(theme);
+    return { id: theme.id, label: theme.label, mode: modes.length === 1 ? (modes[0] ?? null) : null };
+  });
 }
 
-/** The theme in use. */
+/** The theme drawn now. */
 export function currentThemeId(): string {
-  return 'standard';
+  return useThemes.getState().picks[useUi.getState().theme];
 }
 
 /** Puts a theme on; false when it could not be saved. */
 export function applyTheme(id: string): boolean {
-  return listThemes().some((theme) => theme.id === id);
+  return putThemeOn(id);
 }
 
 /** System, Light or Dark, as Settings › Appearance shows it; System follows the operating system. */

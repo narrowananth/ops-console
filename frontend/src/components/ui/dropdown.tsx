@@ -230,6 +230,7 @@ export function Dropdown<T extends string>({
       {open && (
         <div
           role="listbox"
+          data-slot="popover"
           aria-label={label}
           ref={list}
           onKeyDown={onListKey}

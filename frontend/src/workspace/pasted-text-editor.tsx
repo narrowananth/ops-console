@@ -42,6 +42,7 @@ export function PastedTextEditor({
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: Escape closes a modal dialog natively; the click is the backdrop
     <dialog
+      data-slot="dialog"
       ref={dialog}
       aria-label={`Edit ${pasted.name}`}
       onCancel={(event) => {

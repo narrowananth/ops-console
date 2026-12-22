@@ -24,6 +24,7 @@ export function LayoutApprovalDialog({ repo, onClose }: { repo: Repo; onClose: (
   }, []);
   return (
     <dialog
+      data-slot="dialog"
       ref={dialog}
       aria-label={`Worktree layout of ${repo.name}`}
       onCancel={(event) => {

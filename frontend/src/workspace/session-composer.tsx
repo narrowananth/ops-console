@@ -455,9 +455,10 @@ export function SessionComposer({
     <div
       ref={frame}
       data-focus-area="composer"
+      data-slot="composer"
       data-composer
       data-empty={empty}
-      className="flex flex-col gap-2 px-6 pb-4"
+      className="mx-auto flex w-full max-w-(--chat-max-width) flex-col gap-2 px-6 pb-4"
     >
       <ApprovalPrompts sessionId={id} />
       <SecretRequestCards sessionId={id} />

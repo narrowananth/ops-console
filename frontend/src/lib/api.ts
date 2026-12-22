@@ -74,9 +74,14 @@ export async function apiCommand<T extends z.ZodType>(
   }
 }
 
-/** POSTs a file as the raw request body. */
-export function apiUpload<T extends z.ZodType>(path: string, file: Blob, schema: T): Promise<z.infer<T>> {
-  return request('POST', path, undefined, schema, file);
+/** Sends a file as the raw request body: POST adds it, PUT puts it in place of the one there. */
+export function apiUpload<T extends z.ZodType>(
+  path: string,
+  file: Blob,
+  schema: T,
+  method: 'POST' | 'PUT' = 'POST',
+): Promise<z.infer<T>> {
+  return request(method, path, undefined, schema, file);
 }
 
 /** GETs a file the daemon serves, such as an attached screenshot, as bytes. */

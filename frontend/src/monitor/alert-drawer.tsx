@@ -67,7 +67,7 @@ export function AlertDrawer({
         aria-label="Alert"
         aria-hidden={!open}
         style={{ width }}
-        className={`absolute inset-y-0 right-0 z-31 flex max-w-full bg-bg shadow-lg outline-none transition-[translate,visibility] duration-200 ${open ? 'visible [translate:none]' : 'invisible translate-x-[102%]'}`}
+        className={`absolute inset-y-0 right-0 z-31 flex max-w-full bg-bg shadow-lg outline-none transition-[translate,visibility] duration-(--panel-animation-ms) ${open ? 'visible [translate:none]' : 'invisible translate-x-[102%]'}`}
       >
         <ResizeHandle
           label="Resize the Alert"

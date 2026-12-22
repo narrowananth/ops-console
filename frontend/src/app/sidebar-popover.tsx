@@ -77,6 +77,7 @@ export function SidebarPopover({
   return (
     <div
       role="dialog"
+      data-slot="popover"
       aria-label={label}
       style={room === null ? undefined : { maxHeight: room }}
       className={`absolute bottom-0 left-full z-50 ml-5.5 flex max-h-[70vh] flex-col overflow-hidden rounded-2xl border border-line bg-popover shadow-lg ${width}`}

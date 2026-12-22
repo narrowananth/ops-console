@@ -1,6 +1,7 @@
 import { type ComponentType, lazy, type ReactNode, Suspense } from 'react';
 import { Navigate, Route, Routes, useNavigate, useSearchParams } from 'react-router-dom';
 import { useHealthAlerts } from '../agent-runs/alerts';
+import { useThemeSync } from '../appearance/theme-sync';
 import { Empty } from '../components/ui/empty';
 import { useCommand, useKeybindingDispatch } from '../keybindings/commands';
 import { cycleFocusArea, useRememberAreaFocus } from '../keybindings/focus-areas';
@@ -73,13 +74,14 @@ export function Shell() {
   useRememberAreaFocus();
   useOpenRequests();
   useWebLinks();
+  useThemeSync();
   const navigate = useNavigate();
-  const toggleTheme = useUi((state) => state.toggleTheme);
+  const cycleThemeChoice = useUi((state) => state.cycleThemeChoice);
   useCommand('workspace.focusNext', () => cycleFocusArea(1));
   useCommand('workspace.focusPrevious', () => cycleFocusArea(-1));
   useCommand('navigation.back', () => navigate(-1));
   useCommand('navigation.forward', () => navigate(1));
-  useCommand('appearance.cycle', toggleTheme);
+  useCommand('appearance.cycle', cycleThemeChoice);
   useCommand('usage.open', () => navigate('/usage'));
   // A new Session from any page: the Sessions inbox opens its New Session form.
   const requestNew = useSessionNavigation((state) => state.requestNew);
