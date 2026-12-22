@@ -3,7 +3,6 @@ import { type KeyboardEvent, useEffect, useRef } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { AccountsPane } from '../agents/agents-tab';
 import { item } from '../components/ui/item';
-import { useAgentAccounts } from '../lib/queries';
 import { useAddress } from '../lib/remember';
 import { useScopes } from '../lib/remote-queries';
 import { NotificationsSection, ScreenReaderSection } from '../notifications/notifications-section';
@@ -64,7 +63,6 @@ function SettingsTabs() {
   // A Paired device without `settings` reads these tabs but changes nothing on them.
   const readOnly = !useScopes().holds(Scope.Settings) && SETTINGS_SCOPED.includes(tab);
   const buttons = useRef<Partial<Record<SettingsTab, HTMLButtonElement | null>>>({});
-  const accounts = useAgentAccounts(true).data?.data.length;
   const pick = (id: SettingsTab) => setAddress({ tab: id === FIRST_TAB ? null : id });
   // Arrow keys move between the tabs, Home and End go to the first and last, and focus follows.
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
@@ -102,9 +100,6 @@ function SettingsTabs() {
         >
           <span className={`flex-none ${on ? 'text-accent-700' : 'text-neutral-700'}`}>{one.icon}</span>
           <span className={`min-w-0 flex-1 truncate ${on ? 'font-semibold' : ''}`}>{one.label}</span>
-          {one.id === 'accounts' && accounts !== undefined && (
-            <span className="flex-none font-mono text-[11px] text-neutral-600">{accounts}</span>
-          )}
         </button>
       </li>
     );
@@ -132,7 +127,6 @@ function SettingsTabs() {
               <ListGroup
                 key={group.name}
                 label={group.name}
-                count={tabs.length}
                 dot="bg-neutral-400"
                 folded={isFolded(group.name)}
                 onToggle={() => toggleFold(group.name)}
