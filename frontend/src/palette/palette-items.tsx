@@ -49,7 +49,13 @@ import { useRegenerateTitle } from '../lib/text-generation-queries';
 import { GENERAL_SECTION_LABELS } from '../settings/general-pane';
 import { TABS } from '../settings/tabs';
 import { pullRequestPath, sessionDraftKey, sessionPath } from '../workspace/links';
-import { limitResetOf, settleBlocker, useLifecycleAct } from '../workspace/session-lifecycle';
+import {
+  heldUnread,
+  limitResetOf,
+  settleBlocker,
+  unreadBlocker,
+  useLifecycleAct,
+} from '../workspace/session-lifecycle';
 import { useSessionNavigation } from '../workspace/session-navigation';
 import {
   numberItems,
@@ -100,6 +106,7 @@ const OWN_ROWS = new Set<KeybindingCommand>([
   'workspace.focusPrevious',
   'session.pin',
   'session.settle',
+  'session.toggleRead',
   'session.recent.next',
   'session.recent.previous',
   'session.regenerateTitle',
@@ -698,7 +705,7 @@ type SessionMenuContext = {
 };
 
 /**
- * The open Session's menu (t3code lists the thread's menu): pin, settle or reopen, the usage limit's Resume and Cancel
+ * The open Session's menu (t3code lists the thread's menu): pin, settle or reopen, mark read or unread, the usage limit's Resume and Cancel
  * auto-resume, groups, Regenerate title, Copy branch, linked pull requests, auto-settle and archive. Rename has no row, as in t3code; Copy link and Copy Session ID are rows of their own.
  */
 function sessionActions(session: Session, ctx: SessionMenuContext): PaletteEntry[] {
@@ -733,6 +740,29 @@ function sessionActions(session: Session, ctx: SessionMenuContext): PaletteEntry
           searchTerms: ['settle', 'done', 'finish', 'close'],
           shortcutCommand: 'session.settle',
           run: () => void act(session, { action: 'settle' }),
+        },
+    session.unread
+      ? {
+          kind: 'action',
+          value: 'session-action:read',
+          title: 'Mark read',
+          searchTerms: ['read', 'seen', 'unread', 'bold'],
+          shortcutCommand: 'session.toggleRead',
+          run: () => void act(session, { action: 'read' }),
+        }
+      : {
+          kind: 'action',
+          value: 'session-action:unread',
+          title: 'Mark unread',
+          description: unreadBlocker(session) ?? 'Bold in the list again until you next open it',
+          disabled: unreadBlocker(session) !== null,
+          searchTerms: ['unread', 'read', 'new', 'bold', 'later'],
+          shortcutCommand: 'session.toggleRead',
+          run: () => {
+            // The palette acts on the open Session: it stays unread until it is opened again.
+            heldUnread.add(session.id);
+            void act(session, { action: 'unread' });
+          },
         },
   ];
   if (reset !== null) {
