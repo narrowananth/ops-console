@@ -2,6 +2,7 @@ import { type Part, TodoStatus } from '@ops-console/shared';
 
 type TodosPart = Extract<Part, { kind: 'todos' }>;
 type BackgroundPart = Extract<Part, { kind: 'background' }>;
+type WorkflowPart = Extract<Part, { kind: 'workflow' }>;
 
 const MARK: Record<TodoStatus, string> = {
   [TodoStatus.Pending]: '○',
@@ -80,6 +81,74 @@ export function BackgroundTask({ part }: { part: BackgroundPart }) {
         </pre>
       ) : (
         <span className="text-xs text-neutral-700">{running ? 'No output yet.' : 'It printed nothing.'}</span>
+      )}
+    </section>
+  );
+}
+
+const AGENT_WORD: Record<WorkflowPart['agents'][number]['state'], string> = {
+  queued: 'queued',
+  running: 'running',
+  completed: 'done',
+  failed: 'failed',
+};
+
+/** A Claude Code workflow the agent runs: each phase with its agents and their state, as the last report left them. */
+export function WorkflowProgress({ part }: { part: WorkflowPart }) {
+  const done = part.agents.filter((agent) => agent.state === 'completed').length;
+  const groups = [
+    ...part.phases.map((phase) => ({
+      key: `p${phase.index}`,
+      title: phase.title,
+      agents: part.agents.filter((agent) => agent.phase === phase.index),
+    })),
+    {
+      key: 'none',
+      title: part.phases.length === 0 ? '' : 'Other',
+      agents: part.agents.filter((agent) => !part.phases.some((phase) => phase.index === agent.phase)),
+    },
+  ].filter((group) => group.agents.length > 0);
+  return (
+    <section
+      aria-label={`Workflow ${part.name}`}
+      className="flex flex-col gap-1.5 rounded-lg border border-line bg-surface px-3.5 py-2.5"
+    >
+      <div className="flex min-w-0 items-center gap-2 text-xs">
+        <span className="font-semibold tracking-wide text-neutral-700 uppercase">Workflow</span>
+        <span className="min-w-0 truncate text-text">{part.name}</span>
+        <span className="ml-auto flex-none font-mono text-neutral-700">
+          {done} of {part.agents.length} agents done
+        </span>
+        <span
+          className={`flex-none rounded-full px-1.75 font-mono ${part.status === 'running' ? 'bg-accent-100 text-accent-700' : part.status === 'failed' ? 'bg-warn/15 text-warn' : 'bg-neutral-200 text-neutral-700'}`}
+        >
+          {BACKGROUND_WORD[part.status]}
+        </span>
+      </div>
+      {groups.length === 0 ? (
+        <span className="text-xs text-neutral-700">No progress reported yet.</span>
+      ) : (
+        groups.map((group) => (
+          <div key={group.key} className="flex flex-col gap-0.5">
+            {group.title && <span className="text-xs font-semibold text-neutral-700">{group.title}</span>}
+            <ul className="m-0 flex list-none flex-col gap-0.5 p-0 text-[13px]">
+              {group.agents.map((agent) => (
+                <li
+                  key={agent.index}
+                  aria-label={`${agent.label}: ${AGENT_WORD[agent.state]}`}
+                  className="flex min-w-0 items-center gap-2"
+                >
+                  <span className="min-w-0 truncate text-text">{agent.label}</span>
+                  <span
+                    className={`ml-auto flex-none font-mono text-xs ${agent.state === 'failed' ? 'text-warn' : agent.state === 'running' ? 'text-accent-700' : 'text-neutral-700'}`}
+                  >
+                    {AGENT_WORD[agent.state]}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))
       )}
     </section>
   );

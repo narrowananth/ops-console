@@ -3,6 +3,7 @@ import path from 'node:path';
 import { getSessionMessages, type SessionStore, type SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk';
 import { Logger } from '@nestjs/common';
 import type { Message } from '@ops-console/shared';
+import { withBackgroundOutput } from './claude-tasks';
 import { type ServerLabel, toMessages } from './parts';
 
 /** The folder name Claude Code files a working directory's transcripts under. */
@@ -158,10 +159,11 @@ export class Transcripts {
     const skipped = skip?.size ?? 0;
     const kept = parsed?.messages;
     if (kept && kept.entries === entries && kept.skipped === skipped && kept.label === (label ?? null))
-      return kept.value;
+      return withBackgroundOutput(kept.value, sdkSessionId);
     const value = toMessages(entries, skip, label);
     if (parsed) parsed.messages = { entries, skipped, label: label ?? null, value };
-    return value;
+    // A background shell's output lives in its own file, which may grow after the transcript last changed.
+    return withBackgroundOutput(value, sdkSessionId);
   }
 
   /**

@@ -519,6 +519,25 @@ export const partSchema = z.discriminatedUnion('kind', [
     output: z.string(),
     status: z.enum(['running', 'done', 'failed', 'stopped']),
   }),
+  /**
+   * A Claude Code workflow the agent runs in the background: its phases and each agent's state, as its last progress
+   * report left them.
+   */
+  z.object({
+    kind: z.literal('workflow'),
+    task_id: z.string(),
+    name: z.string(),
+    status: z.enum(['running', 'done', 'failed', 'stopped']),
+    phases: z.array(z.object({ index: z.number().int(), title: z.string() })),
+    agents: z.array(
+      z.object({
+        index: z.number().int(),
+        label: z.string(),
+        state: z.enum(['queued', 'running', 'completed', 'failed']),
+        phase: z.number().int().nullable(),
+      }),
+    ),
+  }),
   /** The rows one Connection gave for one question (`10-dev-tools-compare`). */
   z.object({
     kind: z.literal('result'),

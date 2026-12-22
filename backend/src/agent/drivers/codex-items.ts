@@ -2,6 +2,7 @@ import {
   HTML_RENDER_TOOL,
   type Message,
   type Part,
+  TodoStatus,
   type ToolCall,
   ToolCallKind,
   ToolCallStatus,
@@ -65,6 +66,25 @@ export const itemSchema = z.discriminatedUnion('type', [
 ]);
 
 export type CodexItem = z.infer<typeof itemSchema>;
+
+const PLAN_STATUS: Record<string, TodoStatus> = {
+  pending: TodoStatus.Pending,
+  inProgress: TodoStatus.InProgress,
+  completed: TodoStatus.Completed,
+};
+const planUpdateSchema = z.object({
+  plan: z.array(z.object({ step: z.string(), status: z.string() })),
+});
+
+/** Codex's `turn/plan/updated` as the todo list it is; null for a note of another shape. */
+export function todosOfPlan(params: unknown): Extract<Part, { kind: 'todos' }> | null {
+  const update = planUpdateSchema.safeParse(params).data;
+  if (!update) return null;
+  return {
+    kind: 'todos',
+    items: update.plan.map((step) => ({ text: step.step, status: PLAN_STATUS[step.status] ?? TodoStatus.Pending })),
+  };
+}
 export type FileChangeItem = z.infer<typeof fileChangeSchema>;
 
 /** An item the console shows, or null for one it skips (another type, or a shape it does not know). */
