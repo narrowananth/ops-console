@@ -67,6 +67,7 @@ export class WorkspaceModule {
         WorkspaceSessionsService,
         AnonymousSessionsService,
         OPEN_PR_BRANCHES,
+        FOLDER_OPENER,
       ],
     };
   }

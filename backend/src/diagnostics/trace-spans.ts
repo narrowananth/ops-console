@@ -92,6 +92,7 @@ export function summarize(spans: Span[], now = Date.now()): TraceSummary {
   const ref = (span: Span) => ({ trace_id: span.traceId, span_id: span.spanId });
   return {
     read_at: iso(now),
+    file: null,
     span_count: spans.length,
     failure_count: failureCount,
     slow_count: slowCount,

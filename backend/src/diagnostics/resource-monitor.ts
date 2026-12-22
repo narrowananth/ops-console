@@ -1,6 +1,13 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { type ChildProcesses, ErrorCode, ProcessKind, ProcessSignal, type ResourceHistory } from '@ops-console/shared';
+import {
+  type ChildProcesses,
+  type CollectorHealth,
+  ErrorCode,
+  ProcessKind,
+  ProcessSignal,
+  type ResourceHistory,
+} from '@ops-console/shared';
 import { ApiError, validationFailed } from '../common/errors';
 import { commandLines } from '../processes/process-tree';
 import type { SessionProcessPids } from '../processes/session-process-pids';
@@ -57,6 +64,12 @@ export type SampledProcess = {
   rssBytes: number;
   cpuTimeMs: number;
   depth: number;
+  command: string | null;
+  /** Bytes read and written since the reading before; null on the first reading of it, or where the OS has no counts. */
+  readDelta: number | null;
+  writeDelta: number | null;
+  readBytes: number | null;
+  writeBytes: number | null;
 };
 
 export type Sample = { atMs: number; processes: SampledProcess[] };
@@ -75,6 +88,29 @@ const key = (pid: number, startTimeMs: number) => `${pid}:${startTimeMs}`;
 /** Both start times are known and the parent's is later than the child's, beyond what a read's rounding explains. */
 const startedAfter = (parent: ProcessReading, child: ProcessReading) =>
   parent.startTimeMs > 0 && child.startTimeMs > 0 && parent.startTimeMs - child.startTimeMs > SAME_START_MS;
+
+/** A word of a command line that names a script or program file: a path ending in a file name with an extension. */
+const SCRIPT = /^(?:[A-Za-z]:)?[\\/]?(?:[^\s\\/]+[\\/])*[\w.@-]+\.(?:m?[jt]s|cjs|py|rb|sh|ps1|exe|cmd|bat)$/i;
+
+/**
+ * The command line's shape, safe to show: the program's file name, each flag's name, and the file name of a script it
+ * runs. Every value is `…`, since arguments can hold tokens (docs/specs/diagnostics-page.md). Quoting is not parsed: a
+ * quoted value with spaces reads as several values, each hidden.
+ */
+export function commandShape(command: string): string {
+  const words = command.trim().split(/\s+/).filter(Boolean);
+  const [program, ...rest] = words;
+  if (program === undefined) return '';
+  const base = (word: string) => word.split(/[\\/]/).at(-1) ?? word;
+  const shown = [base(program)];
+  for (const word of rest) {
+    if (/^--?[A-Za-z][\w-]*(=.*)?$/.test(word))
+      shown.push(word.includes('=') ? `${word.slice(0, word.indexOf('='))}=…` : word);
+    else if (SCRIPT.test(word)) shown.push(base(word));
+    else if (shown.at(-1) !== '…') shown.push('…');
+  }
+  return shown.join(' ');
+}
 
 /** `12:04` or `1:02:03`, as t3code shows how long a process has run. */
 export function formatElapsed(ms: number): string {
@@ -113,6 +149,8 @@ export class ResourceMonitor {
   private lastError: string | null = null;
   /** Kinds by process identity: a command line is read once per process. */
   private readonly kinds = new Map<string, ProcessKind>();
+  /** Command shapes by process identity, read with the kind; the command line itself is dropped. */
+  private readonly commands = new Map<string, string>();
   private reading = false;
 
   constructor(
@@ -227,6 +265,10 @@ export class ResourceMonitor {
         );
       this.kinds.set(identity, kind);
       kindByPid.set(reading.pid, kind);
+      const command = reading.command ?? lines.get(reading.pid) ?? null;
+      if (command !== null && !this.commands.has(identity)) this.commands.set(identity, commandShape(command));
+      const delta = (now: number | null, then: number | null | undefined) =>
+        now === null || then === null || then === undefined ? null : Math.max(0, now - then);
       const cpuPercent =
         before && elapsed > 0
           ? Math.max(0, ((reading.cpuTimeMs - before.cpuTimeMs) / elapsed) * 100)
@@ -243,6 +285,11 @@ export class ResourceMonitor {
         rssBytes: reading.rssBytes,
         cpuTimeMs: reading.cpuTimeMs,
         depth,
+        command: this.commands.get(identity) ?? null,
+        readBytes: reading.readBytes,
+        writeBytes: reading.writeBytes,
+        readDelta: delta(reading.readBytes, before?.readBytes),
+        writeDelta: delta(reading.writeBytes, before?.writeBytes),
       });
     }
     this.forgetGone(result);
@@ -252,6 +299,18 @@ export class ResourceMonitor {
   private forgetGone(current: SampledProcess[]): void {
     const alive = new Set(current.map((p) => key(p.pid, p.startTimeMs)));
     for (const identity of this.kinds.keys()) if (!alive.has(identity)) this.kinds.delete(identity);
+    for (const identity of this.commands.keys()) if (!alive.has(identity)) this.commands.delete(identity);
+  }
+
+  /** How the readings stand, for the Diagnostics tab's collector line. */
+  health(): CollectorHealth {
+    const last = this.samples.at(-1);
+    return {
+      interval_ms: this.intervalMs,
+      last_sample_at: last === undefined ? null : new Date(last.atMs).toISOString(),
+      samples: this.samples.length,
+      error: this.lastError,
+    };
   }
 
   /** The tree as the latest reading saw it. Before the first reading, it reads once. */
@@ -288,6 +347,7 @@ export class ResourceMonitor {
         rss_bytes: p.rssBytes,
         elapsed: formatElapsed(at - p.startTimeMs),
         depth: p.depth,
+        command: p.command,
       })),
     };
   }
@@ -329,10 +389,14 @@ export class ResourceMonitor {
     }
   }
 
-  /** CPU and memory over the last `windowMs`, in buckets of `bucketMs`, and the busiest processes in it. */
+  /**
+   * CPU, memory and I/O over the last `windowMs`, in buckets of `bucketMs`; figures for the whole window; the same per
+   * kind of process; and the busiest processes in it.
+   */
   history(windowMs: number, bucketMs: number, now = Date.now()): ResourceHistory {
     const from = now - windowMs;
     const inWindow = this.samples.filter((s) => s.atMs > from && s.atMs <= now);
+    const ioSupported = inWindow.some((s) => s.processes.some((p) => p.readBytes !== null));
     const buckets = new Map<number, Sample[]>();
     for (const sample of inWindow) {
       const start = Math.floor(sample.atMs / bucketMs) * bucketMs;
@@ -341,27 +405,47 @@ export class ResourceMonitor {
       buckets.set(start, list);
     }
     const total = (s: Sample, pick: (p: SampledProcess) => number) => s.processes.reduce((sum, p) => sum + pick(p), 0);
-    const byProcess = new Map<string, { last: SampledProcess; cpu: number[]; maxRss: number }>();
+    const io = (s: Sample, pick: (p: SampledProcess) => number | null) => total(s, (p) => pick(p) ?? 0);
+    const byProcess = new Map<
+      string,
+      { last: SampledProcess; cpu: number[]; maxRss: number; read: number | null; write: number | null }
+    >();
+    const byKind = new Map<ProcessKind, { cpu: number; read: number | null; write: number | null }>();
+    const add = (a: number | null, b: number | null) => (b === null ? a : (a ?? 0) + b);
     for (const sample of inWindow) {
       for (const p of sample.processes) {
         const id = key(p.pid, p.startTimeMs);
-        const entry = byProcess.get(id) ?? { last: p, cpu: [], maxRss: 0 };
+        const entry = byProcess.get(id) ?? { last: p, cpu: [], maxRss: 0, read: null, write: null };
         entry.last = p;
         entry.cpu.push(p.cpuPercent);
         entry.maxRss = Math.max(entry.maxRss, p.rssBytes);
+        entry.read = add(entry.read, p.readDelta);
+        entry.write = add(entry.write, p.writeDelta);
         byProcess.set(id, entry);
+        const kind = byKind.get(p.kind) ?? { cpu: 0, read: null, write: null };
+        kind.cpu += p.cpuPercent;
+        kind.read = add(kind.read, p.readDelta);
+        kind.write = add(kind.write, p.writeDelta);
+        byKind.set(p.kind, kind);
       }
     }
     const average = (values: number[]) => (values.length === 0 ? 0 : values.reduce((a, b) => a + b, 0) / values.length);
+    const seconds = (samples: number) => (samples * this.intervalMs) / 1000;
+    const cpuAll = inWindow.map((s) => total(s, (p) => p.cpuPercent));
+    const rssAll = inWindow.map((s) => total(s, (p) => p.rssBytes));
+    const latest = inWindow.at(-1);
     return {
       read_at: new Date(now).toISOString(),
       window_ms: windowMs,
       bucket_ms: bucketMs,
       sample_interval_ms: this.intervalMs,
+      io_supported: ioSupported,
       buckets: [...buckets.entries()]
         .sort(([a], [b]) => a - b)
         .map(([start, samples]) => {
           const cpu = samples.map((s) => total(s, (p) => p.cpuPercent));
+          const read = samples.reduce((sum, s) => sum + io(s, (p) => p.readDelta), 0);
+          const write = samples.reduce((sum, s) => sum + io(s, (p) => p.writeDelta), 0);
           return {
             started_at: new Date(start).toISOString(),
             ended_at: new Date(start + bucketMs).toISOString(),
@@ -369,8 +453,34 @@ export class ResourceMonitor {
             max_cpu_percent: Math.max(...cpu),
             max_rss_bytes: Math.max(...samples.map((s) => total(s, (p) => p.rssBytes))),
             max_process_count: Math.max(...samples.map((s) => s.processes.length)),
+            read_bytes_per_s: ioSupported ? read / seconds(samples.length) : null,
+            write_bytes_per_s: ioSupported ? write / seconds(samples.length) : null,
           };
         }),
+      stats:
+        inWindow.length === 0
+          ? null
+          : {
+              samples: inWindow.length,
+              avg_cpu_percent: average(cpuAll),
+              max_cpu_percent: Math.max(...cpuAll),
+              avg_rss_bytes: average(rssAll),
+              max_rss_bytes: Math.max(...rssAll),
+              max_process_count: Math.max(...inWindow.map((s) => s.processes.length)),
+              read_bytes: ioSupported ? inWindow.reduce((sum, s) => sum + io(s, (p) => p.readDelta), 0) : null,
+              write_bytes: ioSupported ? inWindow.reduce((sum, s) => sum + io(s, (p) => p.writeDelta), 0) : null,
+            },
+      by_kind: [...byKind.entries()]
+        .map(([kind, entry]) => ({
+          kind,
+          avg_cpu_percent: entry.cpu / inWindow.length,
+          current_rss_bytes: (latest?.processes ?? [])
+            .filter((p) => p.kind === kind)
+            .reduce((sum, p) => sum + p.rssBytes, 0),
+          read_bytes: ioSupported ? (entry.read ?? 0) : null,
+          write_bytes: ioSupported ? (entry.write ?? 0) : null,
+        }))
+        .sort((a, b) => b.avg_cpu_percent - a.avg_cpu_percent || b.current_rss_bytes - a.current_rss_bytes),
       top_processes: [...byProcess.entries()]
         .map(([id, entry]) => ({
           process_key: id,
@@ -382,6 +492,8 @@ export class ResourceMonitor {
           current_rss_bytes: entry.last.rssBytes,
           max_rss_bytes: entry.maxRss,
           sample_count: entry.cpu.length,
+          read_bytes: ioSupported ? (entry.read ?? 0) : null,
+          write_bytes: ioSupported ? (entry.write ?? 0) : null,
         }))
         .sort((a, b) => b.avg_cpu_percent - a.avg_cpu_percent || b.max_rss_bytes - a.max_rss_bytes)
         .slice(0, TOP_PROCESSES),

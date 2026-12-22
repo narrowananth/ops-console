@@ -17,6 +17,9 @@ export type ProcessReading = {
   /** What the OS reports as its CPU share, for a first reading with nothing to compare against. */
   cpuPercent: number;
   command: string | null;
+  /** Bytes read and written since it started; null where the OS does not say (macOS). */
+  readBytes: number | null;
+  writeBytes: number | null;
 };
 
 /** `[[dd-]hh:]mm:ss[.cc]`, as `ps` prints `time` and `etime`, in ms; null when it is not one. */
@@ -49,6 +52,8 @@ export function parsePsResources(text: string, now: number): ProcessReading[] {
         rssBytes: Number(rss) * 1024,
         cpuPercent: Number(pcpu),
         command: null,
+        readBytes: null,
+        writeBytes: null,
       },
     ];
   });
@@ -64,12 +69,14 @@ const cimResourcesSchema = z.array(
     UserModeTime: z.number().nullable(),
     KernelModeTime: z.number().nullable(),
     Created: z.number().nullable(),
+    ReadTransferCount: z.number().nullable().optional(),
+    WriteTransferCount: z.number().nullable().optional(),
   }),
 );
 
 /** Windows has no `ps`: CIM lists each process with its memory, CPU time (100 ns units) and start. Fixed text. */
 const CIM_RESOURCES =
-  "ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine,WorkingSetSize,UserModeTime,KernelModeTime,@{ n = 'Created'; e = { if ($_.CreationDate) { ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } else { $null } } })";
+  "ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine,WorkingSetSize,UserModeTime,KernelModeTime,ReadTransferCount,WriteTransferCount,@{ n = 'Created'; e = { if ($_.CreationDate) { ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } else { $null } } })";
 
 /** CIM's JSON as readings, names without `.exe`. */
 export function parseCimResources(json: string): ProcessReading[] {
@@ -83,6 +90,8 @@ export function parseCimResources(json: string): ProcessReading[] {
     rssBytes: entry.WorkingSetSize ?? 0,
     cpuPercent: 0,
     command: entry.CommandLine,
+    readBytes: entry.ReadTransferCount ?? null,
+    writeBytes: entry.WriteTransferCount ?? null,
   }));
 }
 
@@ -99,14 +108,53 @@ export function procStatCpuMs(text: string, ticksPerSecond = 100): number | null
   return ((user + system) * 1000) / ticksPerSecond;
 }
 
-function withProcCpu(readings: ProcessReading[]): Promise<ProcessReading[]> {
+/** Linux's `/proc/<pid>/io`: the bytes the process made storage read and write. Another user's process has none. */
+export function procIoBytes(text: string): { readBytes: number; writeBytes: number } | null {
+  const field = (name: string) => {
+    const match = new RegExp(`^${name}:\\s*(\\d+)`, 'm').exec(text);
+    return match ? Number(match[1]) : null;
+  };
+  const readBytes = field('read_bytes');
+  const writeBytes = field('write_bytes');
+  return readBytes === null || writeBytes === null ? null : { readBytes, writeBytes };
+}
+
+/** Readings of the daemon's own tree get `/proc` CPU time and I/O; `wanted` names them, so other users' are skipped. */
+function withProc(readings: ProcessReading[], wanted: (reading: ProcessReading) => boolean): Promise<ProcessReading[]> {
   return Promise.all(
     readings.map(async (reading) => {
-      const text = await readFile(`/proc/${reading.pid}/stat`, 'utf8').catch(() => null);
-      const cpuTimeMs = text === null ? null : procStatCpuMs(text);
-      return cpuTimeMs === null ? reading : { ...reading, cpuTimeMs };
+      if (!wanted(reading)) return reading;
+      const [stat, io] = await Promise.all([
+        readFile(`/proc/${reading.pid}/stat`, 'utf8').catch(() => null),
+        readFile(`/proc/${reading.pid}/io`, 'utf8').catch(() => null),
+      ]);
+      const cpuTimeMs = stat === null ? null : procStatCpuMs(stat);
+      const bytes = io === null ? null : procIoBytes(io);
+      return {
+        ...reading,
+        ...(cpuTimeMs === null ? {} : { cpuTimeMs }),
+        ...(bytes === null ? {} : bytes),
+      };
     }),
   );
+}
+
+/** The daemon's own processes: its pid and every pid under it, by parent ids in one table. */
+export function treeOf(readings: ProcessReading[], root: number): Set<number> {
+  const children = new Map<number, number[]>();
+  for (const one of readings) {
+    if (one.pid === one.ppid) continue;
+    children.set(one.ppid, [...(children.get(one.ppid) ?? []), one.pid]);
+  }
+  const found = new Set<number>();
+  const stack = [root];
+  while (stack.length > 0) {
+    const pid = stack.pop() as number;
+    if (found.has(pid)) continue;
+    found.add(pid);
+    stack.push(...(children.get(pid) ?? []));
+  }
+  return found;
 }
 
 /**
@@ -131,5 +179,7 @@ export async function readProcessResources(spawned: (pid: number) => void): Prom
   });
   if (pending.child.pid !== undefined) spawned(pending.child.pid);
   const readings = parsePsResources((await pending).stdout, now);
-  return process.platform === 'linux' ? withProcCpu(readings) : readings;
+  if (process.platform !== 'linux') return readings;
+  const mine = treeOf(readings, process.pid);
+  return withProc(readings, (reading) => mine.has(reading.pid));
 }

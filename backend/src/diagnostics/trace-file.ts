@@ -1,6 +1,15 @@
-import { appendFile, mkdir, rename, rm, stat } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { TRACE_DIR, TRACE_FILE, TRACE_MAX_BYTES, TRACE_MAX_FILES, type TraceLine } from '@ops-console/shared';
+import {
+  summarizeTraceLines,
+  TRACE_DIR,
+  TRACE_FILE,
+  TRACE_MAX_BYTES,
+  TRACE_MAX_FILES,
+  type TraceFileState,
+  type TraceLine,
+  traceFilesOldestFirst,
+} from '@ops-console/shared';
 import { z } from 'zod';
 import type { Span } from './trace-spans';
 
@@ -56,6 +65,33 @@ export class TraceFile {
     private readonly config: TraceFileConfig,
     private readonly warn: (message: string) => void = () => {},
   ) {}
+
+  /** Where the active file is. */
+  get path(): string {
+    return this.config.file;
+  }
+
+  /**
+   * The files on disk as `ops-console trace summary` reads them: how many, their bytes, the spans in them and the lines
+   * that are no span. Null while no file is written yet.
+   */
+  async state(): Promise<TraceFileState | null> {
+    await this.flush();
+    const files = traceFilesOldestFirst(this.config.file, this.config.maxFiles);
+    let found = 0;
+    let bytes = 0;
+    const lines: string[] = [];
+    for (const one of files) {
+      const text = await readFile(one, 'utf8').catch(() => null);
+      if (text === null) continue;
+      found += 1;
+      bytes += Buffer.byteLength(text);
+      lines.push(...text.split('\n'));
+    }
+    if (found === 0) return null;
+    const summary = summarizeTraceLines(lines, { now: Date.now(), sinceMs: null, limit: 0 });
+    return { path: this.config.file, files: found, bytes, spans: summary.spans, parse_errors: summary.skipped };
+  }
 
   add(span: Span): void {
     this.pending.push(`${JSON.stringify(traceLine(span))}\n`);
