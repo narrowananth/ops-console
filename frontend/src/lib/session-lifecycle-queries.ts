@@ -6,7 +6,7 @@ import {
   sessionLifecycleSettingSchema,
   sessionSchema,
 } from '@ops-console/shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { apiGet, apiSend } from './api';
 import { queryKeys } from './queries';
@@ -61,18 +61,28 @@ export function useLifecycle() {
   });
 }
 
-/** Settings › Archive: the archived Sessions, newest archived first. */
-export function useArchivedSessions() {
-  return useQuery({
-    queryKey: ARCHIVED,
-    queryFn: async () => {
-      const read = (kind: string) =>
-        apiGet(`/sessions?kind=${kind}&archived=true&limit=100`, z.object({ data: z.array(sessionSchema) })).then(
-          (body) => body.data,
-        );
-      const kinds = await Promise.all([read('repo'), read('anonymous'), read('devtools')]);
-      return kinds.flat().sort((a, b) => (b.archived_at ?? '').localeCompare(a.archived_at ?? ''));
+/** How many archived Sessions one read of the Archive brings. */
+export const ARCHIVE_PAGE = 100;
+
+/**
+ * Settings › Archive: every archived Session of every kind, newest archived first, a page at a time. `q` searches the
+ * title, the branch and the Repo's name on the daemon, so a match past the first page is found too.
+ */
+export function useArchivedSessions(q: string) {
+  return useInfiniteQuery({
+    queryKey: [...ARCHIVED, q],
+    queryFn: ({ pageParam }) => {
+      const query = new URLSearchParams({ archived: 'true', limit: String(ARCHIVE_PAGE) });
+      if (q) query.set('q', q);
+      if (pageParam !== null) query.set('cursor', pageParam);
+      return apiGet(
+        `/sessions?${query}`,
+        z.object({ data: z.array(sessionSchema), meta: z.object({ next_cursor: z.string().nullable() }) }),
+      );
     },
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.meta.next_cursor,
+    placeholderData: keepPreviousData,
   });
 }
 

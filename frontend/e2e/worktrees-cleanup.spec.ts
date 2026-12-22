@@ -369,7 +369,9 @@ const ARCHIVED = {
 async function archived(page: Page) {
   const deletes: string[] = [];
   await page.route(/\/api\/sessions\?/, (route) =>
-    route.fulfill({ json: { data: route.request().url().includes('kind=repo') ? [ARCHIVED] : [] } }),
+    route.fulfill({
+      json: { data: route.request().url().includes('archived=true') ? [ARCHIVED] : [], meta: { next_cursor: null } },
+    }),
   );
   await page.route(/\/api\/sessions\/s1(\?.*)?$/, (route) => {
     if (route.request().method() !== 'DELETE') return route.fallback();

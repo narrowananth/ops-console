@@ -171,6 +171,7 @@ export function Shell() {
                 </Page>
               }
             />
+            <Route path="/settings/archived" element={<Navigate to="/settings?tab=archive" replace />} />
             <Route path="/devtools" element={<Navigate to="/sessions" replace />} />
             <Route
               path="/integrations"

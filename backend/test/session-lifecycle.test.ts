@@ -187,6 +187,10 @@ describe('archive', () => {
     expect(await listed(daemon)).toEqual([other]);
     expect(await listed(daemon, '&q=cart')).toEqual([]);
     expect(await listed(daemon, '&archived=true&q=cart')).toEqual([id]);
+    // The Archive's search also finds a Session by its branch and its Repo's name; the inbox's, by title alone.
+    expect(await listed(daemon, '&archived=true&q=MAIN')).toEqual([id]);
+    expect(await listed(daemon, '&archived=true&q=fixt')).toEqual([id]);
+    expect(await listed(daemon, '&q=fixt')).toEqual([]);
 
     const message = await api(daemon).post(`/sessions/${id}/messages`, { text: 'hello' });
     expect(message.status).toBe(409);
