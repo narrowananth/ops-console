@@ -12,7 +12,10 @@ export class FakeTailscale implements Tailscale {
     dnsName: 'devbox.example-tailnet.ts.net',
     ipv4: ['100.64.0.1'],
     https: true,
+    exitNode: null,
   };
+  /** Whether Tailscale SSH is on. */
+  ssh = false;
   /** Whether the CLI is on the login PATH at all. */
   installed = true;
   /** The local port Serve's root route on 443 proxies to; `other` for a route another program set. */
@@ -42,6 +45,12 @@ export class FakeTailscale implements Tailscale {
     this.calls.push('off');
     this.need();
     this.served = null;
+  }
+
+  async sshEnabled(): Promise<boolean> {
+    this.calls.push('ssh');
+    this.need();
+    return this.ssh;
   }
 
   private need(): void {

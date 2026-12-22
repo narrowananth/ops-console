@@ -18,6 +18,8 @@ export type TailscaleStatus = {
   ipv4: string[];
   /** Whether the tailnet grants HTTPS certificates; null when the CLI does not say. */
   https: boolean | null;
+  /** The exit node this machine sends its traffic through, which can cut it off from the LAN; null for none. */
+  exitNode: { name: string | null; online: boolean } | null;
 };
 
 /** Who answers at the root of the Serve port: nobody, this console's Remote port, or something else to leave alone. */
@@ -30,10 +32,20 @@ export interface Tailscale {
   serve(localPort: number): Promise<void>;
   /** Removes the root route on the Serve port. Call only when `holder` says it is ours. */
   off(): Promise<void>;
+  /** Whether Tailscale SSH is on for this machine: anyone the tailnet policy lets in gets a shell. */
+  sshEnabled(): Promise<boolean>;
 }
 
 const statusJson = z.object({
   BackendState: z.string().optional(),
+  ExitNodeStatus: z.object({ Online: z.boolean().optional() }).nullable().optional(),
+  Peer: z
+    .record(
+      z.string(),
+      z.object({ ExitNode: z.boolean().optional(), DNSName: z.string().optional(), HostName: z.string().optional() }),
+    )
+    .nullable()
+    .optional(),
   Self: z
     .object({
       DNSName: z.string().optional(),
@@ -71,7 +83,25 @@ export function parseStatus(stdout: string): TailscaleStatus {
     dnsName: dns.length > 0 ? dns : null,
     ipv4: (parsed.Self?.TailscaleIPs ?? []).filter(isTailnetIpv4),
     https: caps === undefined || caps === null ? null : Object.hasOwn(caps, 'https'),
+    exitNode: exitNodeOf(parsed),
   };
+}
+
+/** `ExitNodeStatus` is there only while an exit node is in use; its name comes from the peer marked `ExitNode`. */
+function exitNodeOf(parsed: z.infer<typeof statusJson>): TailscaleStatus['exitNode'] {
+  if (parsed.ExitNodeStatus === undefined || parsed.ExitNodeStatus === null) return null;
+  const peer = Object.values(parsed.Peer ?? {}).find((candidate) => candidate.ExitNode === true);
+  // The DNS label is the tailnet's name for the machine; HostName is the OS's and ignores renames.
+  const name = peer?.DNSName?.split('.')[0] || peer?.HostName?.trim() || null;
+  return { name, online: parsed.ExitNodeStatus.Online === true };
+}
+
+const prefsJson = z.object({ RunSSH: z.unknown().optional(), WantRunning: z.unknown().optional() });
+
+/** `tailscale down` clears WantRunning and keeps RunSSH, so both count. */
+export function parseSshEnabled(stdout: string): boolean {
+  const prefs = prefsJson.parse(JSON.parse(stdout));
+  return prefs.RunSSH === true && prefs.WantRunning !== false;
 }
 
 /** Which proxy a root handler on the Serve port dials, read from `tailscale serve status --json`. */
@@ -141,17 +171,66 @@ export class TailscaleCli implements Tailscale {
     await this.run(['serve', `--https=${TAILSCALE_SERVE_PORT}`, '--set-path=/', 'off'], SERVE_TIMEOUT_MS);
   }
 
+  async sshEnabled(): Promise<boolean> {
+    const out = await this.run(['debug', 'prefs'], STATUS_TIMEOUT_MS);
+    try {
+      return parseSshEnabled(out);
+    } catch {
+      throw new TailscaleUnavailable('Could not read `tailscale debug prefs`.');
+    }
+  }
+
   private async run(args: string[], timeout: number): Promise<string> {
     const bin = await this.bin();
     if (bin === null) {
       throw new TailscaleUnavailable('No `tailscale` command on the login PATH. Install Tailscale, then try again.');
     }
-    return new Promise((resolve, reject) => {
-      execFile(bin, args, { timeout, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
-        if (error)
-          reject(new TailscaleUnavailable(error.killed ? 'The tailscale command did not answer.' : reason(stderr)));
-        else resolve(stdout);
-      });
-    });
+    return runBounded(bin, args, timeout);
   }
+}
+
+/** How long a `tailscale` killed on timeout has to exit after SIGTERM before it gets SIGKILL. */
+const KILL_GRACE_MS = 500;
+
+/**
+ * Runs the CLI for at most `timeout`: then SIGTERM, and SIGKILL if it is still there half a second later, so a CLI
+ * stuck on a wedged daemon never outlives the call.
+ */
+export function runBounded(bin: string, args: string[], timeout: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const settle = (run: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      run();
+    };
+    // Its own process group where the OS allows, so the kill reaches anything it started too.
+    const group = process.platform !== 'win32';
+    const child = execFile(
+      bin,
+      args,
+      { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, detached: group },
+      (error, stdout, stderr) =>
+        settle(() => (error ? reject(new TailscaleUnavailable(reason(stderr))) : resolve(stdout))),
+    );
+    const signal = (name: NodeJS.Signals) => {
+      try {
+        if (group && child.pid !== undefined) process.kill(-child.pid, name);
+        else child.kill(name);
+      } catch {
+        child.kill(name);
+      }
+    };
+    const timer = setTimeout(() => {
+      signal('SIGTERM');
+      setTimeout(() => {
+        signal('SIGKILL');
+        // A grandchild that kept the pipes open would hold the call until it exits; let go of them.
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        settle(() => reject(new TailscaleUnavailable('The tailscale command did not answer.')));
+      }, KILL_GRACE_MS).unref();
+    }, timeout);
+  });
 }
