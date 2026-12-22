@@ -216,4 +216,6 @@ const anthropic: TextGeneratorDriver = {
 export const TEXT_GENERATOR_DRIVERS: Readonly<Record<TextGeneratorKind, TextGeneratorDriver>> = {
   [TextGeneratorKind.OpenAiCompatible]: openAiCompatible,
   [TextGeneratorKind.Anthropic]: anthropic,
+  // The Console relay takes Messages requests for every agent it carries.
+  [TextGeneratorKind.AgentAccount]: anthropic,
 };

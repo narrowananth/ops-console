@@ -3,10 +3,12 @@ import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
+  AGENT_NAME,
   applyRepoOverrides,
   type CreateTextGenerator,
   DEFAULT_GENERATOR,
   ErrorCode,
+  TextGeneratorKind as GeneratorKind,
   type ListTextGeneratorModels,
   type PutRepoTextGeneration,
   type RepoSettingId,
@@ -14,7 +16,6 @@ import {
   type TextGeneration,
   type TextGenerationSetting,
   type TextGenerator,
-  type TextGeneratorKind,
   type TextGeneratorModel,
   type TextGeneratorModels,
   textGenerationSettingSchema,
@@ -24,6 +25,8 @@ import {
 } from '@ops-console/shared';
 import { asc, eq } from 'drizzle-orm';
 import { z } from 'zod';
+import { AccountsService } from '../accounts/accounts.service';
+import { ConsoleRelay } from '../accounts/console-relay';
 import { ApiError } from '../common/errors';
 import { repos, textGenerators } from '../db/schema';
 import { STORE, type Store } from '../db/store';
@@ -71,6 +74,9 @@ export const textGeneratorKey = (id: string) => `text-generator:${id}`;
 
 type Row = typeof textGenerators.$inferSelect;
 
+/** What a generator reaches: an API at a base URL with its key, or an Agent account through the Console relay. */
+type Target = { kind: GeneratorKind; baseUrl: string; accountId: string | null; apiKey: string };
+
 /** What writes for a task: Session titles, or commit messages, branch names and pull request text. */
 type Task = 'title' | 'source_control';
 
@@ -114,6 +120,8 @@ export class TextGenerationService {
     @Inject(SettingsService) private readonly settings: SettingsService,
     @Inject(SettingsRegistry) registry: SettingsRegistry,
     @Inject(RepoSettingsService) private readonly repoSettings: RepoSettingsService,
+    @Inject(AccountsService) private readonly accounts: AccountsService,
+    @Inject(ConsoleRelay) private readonly relay: ConsoleRelay,
   ) {
     registry.register({ key: SETTING, schema: textGenerationSettingSchema, default: DEFAULT_SETTING });
     for (const id of ['text_generation.generator_id', 'text_generation.source_control_generator_id'] as const)
@@ -186,6 +194,7 @@ export class TextGenerationService {
 
   async create(input: CreateTextGenerator): Promise<TextGenerator> {
     const id = randomUUID();
+    const account = input.account_id === undefined ? null : this.accountOrThrow(input.account_id);
     const key = input.api_key?.trim() ?? '';
     if (key) await this.keychain.set(textGeneratorKey(id), key);
     this.store.write((tx) => {
@@ -193,8 +202,9 @@ export class TextGenerationService {
         .values({
           id,
           kind: input.kind,
-          label: input.label ?? null,
-          baseUrl: input.base_url,
+          label: input.label ?? (account ? `${AGENT_NAME[account.agent]}: ${account.label}` : null),
+          baseUrl: input.base_url ?? '',
+          accountId: account?.id ?? null,
           model: input.model ?? null,
           enabled: input.enabled,
           hasKey: key !== '',
@@ -207,6 +217,8 @@ export class TextGenerationService {
   /** A changed base URL with no new key drops the saved one: a key only goes to the endpoint it was saved for. */
   async update(id: string, input: UpdateTextGenerator): Promise<TextGenerator> {
     const row = this.row(id);
+    if (row.kind === GeneratorKind.AgentAccount && (input.base_url !== undefined || input.api_key !== undefined))
+      throw new ApiError(400, ErrorCode.ValidationFailed, 'an Agent account generator takes no base URL or API key');
     const movedUrl = input.base_url !== undefined && input.base_url !== row.baseUrl;
     let hasKey = row.hasKey;
     if (input.api_key !== undefined && input.api_key.trim() !== '') {
@@ -260,47 +272,88 @@ export class TextGenerationService {
   /** The models a generator's API serves; with `test`, one tiny request too. Failures are `upstream_failed`. */
   async listModels(input: ListTextGeneratorModels): Promise<TextGeneratorModels> {
     const saved = input.id === undefined ? null : this.row(input.id);
-    let kind: TextGeneratorKind;
-    let baseUrl: string;
-    let apiKey: string;
-    if (input.kind !== undefined && input.base_url !== undefined) {
-      kind = input.kind;
-      baseUrl = input.base_url;
+    let target: Target;
+    if (input.account_id !== undefined) {
+      this.accountOrThrow(input.account_id);
+      target = { kind: GeneratorKind.AgentAccount, baseUrl: '', accountId: input.account_id, apiKey: '' };
+    } else if (input.kind !== undefined && input.base_url !== undefined) {
       // The saved key goes only to the endpoint it was saved for.
-      apiKey = input.api_key?.trim() || (saved?.baseUrl === baseUrl ? await this.savedKey(saved) : '');
+      const apiKey = input.api_key?.trim() || (saved?.baseUrl === input.base_url ? await this.savedKey(saved) : '');
+      target = { kind: input.kind, baseUrl: input.base_url, accountId: null, apiKey };
     } else if (saved) {
-      kind = saved.kind;
-      baseUrl = saved.baseUrl;
-      apiKey = await this.savedKey(saved);
+      target = {
+        kind: saved.kind,
+        baseUrl: saved.baseUrl,
+        accountId: saved.accountId,
+        apiKey: await this.savedKey(saved),
+      };
     } else {
-      throw new ApiError(400, ErrorCode.ValidationFailed, 'an id, or a kind and a base_url');
+      throw new ApiError(400, ErrorCode.ValidationFailed, 'an id, an account_id, or a kind and a base_url');
     }
-    const label = textGeneratorName({ label: saved?.label ?? null, kind, base_url: baseUrl });
-    const connection: TextGeneratorConnection = { baseUrl, apiKey, label };
-    const driver = TEXT_GENERATOR_DRIVERS[kind];
+    const unsaved = input.kind !== undefined || input.account_id !== undefined;
+    const label = textGeneratorName({
+      label: unsaved ? null : (saved?.label ?? null),
+      kind: target.kind,
+      base_url: target.baseUrl,
+    });
+    const driver = TEXT_GENERATOR_DRIVERS[target.kind];
     const config = createHash('sha256')
-      .update(JSON.stringify([kind, baseUrl, apiKey, label]))
+      .update(JSON.stringify([target.kind, target.baseUrl, target.accountId, target.apiKey, label]))
       .digest('hex');
     // Unsaved settings, or a test, reach the API rather than trust the kept list.
-    const fresh = input.kind !== undefined || input.test === true || input.refresh === true;
+    const fresh = unsaved || input.test === true || input.refresh === true;
     const kept = saved ? this.models.get(saved.id) : undefined;
     try {
-      const models = !fresh && kept?.config === config ? kept.models : await driver.listModels(connection);
-      if (saved && input.kind === undefined) this.models.set(saved.id, { config, models });
-      if (input.test !== true) return { models };
-      // Some APIs list models without checking the key: only an answer proves the key, endpoint and model.
-      const model =
-        input.model ??
-        (input.kind === undefined ? saved?.model : null) ??
-        (models.find((one) => /haiku|mini|flash|nano/i.test(one.id)) ?? models[0])?.id;
-      if (model === undefined) throw new TextGeneratorFailed(`${label} lists no models to test with.`);
-      await driver.generate(connection, model, 'Reply with OK.');
-      if (saved) this.failures.delete(saved.id);
-      return { models, tested_model: model };
+      return await this.connected(target, label, async (connection) => {
+        const models = !fresh && kept?.config === config ? kept.models : await driver.listModels(connection);
+        if (saved && !unsaved) this.models.set(saved.id, { config, models });
+        if (input.test !== true) return { models };
+        // Some APIs list models without checking the key: only an answer proves the key, endpoint and model.
+        const model =
+          input.model ??
+          (unsaved ? null : saved?.model) ??
+          (models.find((one) => /haiku|mini|flash|nano/i.test(one.id)) ?? models[0])?.id;
+        if (model === undefined) throw new TextGeneratorFailed(`${label} lists no models to test with.`);
+        await driver.generate(connection, model, 'Reply with OK.');
+        if (saved) this.failures.delete(saved.id);
+        return { models, tested_model: model };
+      });
     } catch (error) {
       if (error instanceof TextGeneratorFailed) throw new ApiError(502, ErrorCode.UpstreamFailed, error.message);
       throw error;
     }
+  }
+
+  /**
+   * Runs `use` with where the generator is reached. An Agent account's is the Console relay, with a key of its own
+   * that is refused again once `use` ends.
+   */
+  private async connected<T>(
+    target: Target,
+    label: string,
+    use: (connection: TextGeneratorConnection) => Promise<T>,
+  ): Promise<T> {
+    if (target.kind !== GeneratorKind.AgentAccount)
+      return use({ baseUrl: target.baseUrl, apiKey: target.apiKey, label });
+    const account = target.accountId === null ? null : this.accounts.find(target.accountId);
+    if (account === null) throw new TextGeneratorFailed(`${label}: its Agent account was removed.`);
+    const holder = `text-generator:${randomUUID()}`;
+    const access = this.relay.generatorAccess(holder, account);
+    if (access === null)
+      throw new TextGeneratorFailed(
+        `The Console relay can't carry ${account.label} now. Check it on the Accounts page.`,
+      );
+    try {
+      return await use({ baseUrl: access.baseUrl, apiKey: access.key, label });
+    } finally {
+      this.relay.end(holder);
+    }
+  }
+
+  private accountOrThrow(id: string) {
+    const account = this.accounts.find(id);
+    if (account === null) throw new ApiError(400, ErrorCode.ValidationFailed, `no Agent account ${id}`);
+    return account;
   }
 
   /**
@@ -427,8 +480,16 @@ export class TextGenerationService {
       if (chosen.model === null) throw new TextGeneratorFailed(`${label} has no model chosen.`);
       if (timeoutMs !== undefined && timeoutMs <= 0)
         throw new TextGeneratorFailed(`${label} took too long to respond.`);
-      const connection = { baseUrl: chosen.baseUrl, apiKey: await this.savedKey(chosen), label };
-      const text = await TEXT_GENERATOR_DRIVERS[chosen.kind].generate(connection, chosen.model, prompt, timeoutMs);
+      const model = chosen.model;
+      const target = {
+        kind: chosen.kind,
+        baseUrl: chosen.baseUrl,
+        accountId: chosen.accountId,
+        apiKey: await this.savedKey(chosen),
+      };
+      const text = await this.connected(target, label, (connection) =>
+        TEXT_GENERATOR_DRIVERS[chosen.kind].generate(connection, model, prompt, timeoutMs),
+      );
       let value: unknown;
       try {
         value = JSON.parse(extractJsonObject(text));
@@ -528,6 +589,7 @@ export class TextGenerationService {
       kind: row.kind,
       label: row.label,
       base_url: row.baseUrl,
+      account_id: row.accountId,
       model: row.model,
       enabled: row.enabled,
       has_key: row.hasKey,

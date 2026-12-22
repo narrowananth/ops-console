@@ -15,6 +15,7 @@ import { forgetSecrets, rememberSecret } from '../src/secrets/secret-values';
 import { TextGenerationService, textGeneratorKey } from '../src/text-generation/text-generation.service';
 import { WorkspaceModule } from '../src/workspace/workspace.module';
 import { type AgentDaemon, api, converse, startAgentDaemon, until } from './agent-fixtures';
+import { FakeClaudeCredentials } from './fakes/claude-credentials';
 import { FakeConnectorTools } from './fakes/connector-tools';
 import { FakeGitHost, hostPr } from './fakes/git-host';
 import { FakeKeychain } from './fakes/keychain';
@@ -165,6 +166,7 @@ describe('Text generators', () => {
       kind: 'openai_compatible',
       label: null,
       base_url: 'https://api.openai.com/v1',
+      account_id: null,
       model: null,
       enabled: true,
       has_key: true,
@@ -297,6 +299,77 @@ describe('Text generators', () => {
       ],
       tested_model: 'claude-haiku-5',
     });
+  });
+});
+
+/** Anthropic as the Console relay reaches it: it answers the account token `tok-generator` only. */
+async function fakeAnthropic(): Promise<{ url: string; seen: { path: string; token: string }[] }> {
+  const seen: { path: string; token: string }[] = [];
+  const server = createServer((req, res) => {
+    void (async () => {
+      for await (const _ of req);
+      const token = String(req.headers.authorization ?? '').replace('Bearer ', '');
+      seen.push({ path: req.url ?? '', token });
+      res.writeHead(token === 'tok-generator' ? 200 : 401, { 'content-type': 'application/json' });
+      if (token !== 'tok-generator') return res.end(JSON.stringify({ error: { message: 'no' } }));
+      if (req.url?.startsWith('/v1/models'))
+        return res.end(JSON.stringify({ data: [{ id: 'claude-haiku-5', display_name: 'Claude Haiku 5' }] }));
+      res.end(
+        JSON.stringify({ stop_reason: 'end_turn', content: [{ type: 'text', text: '{"title":"Relay title"}' }] }),
+      );
+    })();
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  standIns.push({ stop: () => new Promise<void>((resolve) => server.close(() => resolve())) } as StandIn);
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, seen };
+}
+
+describe('Agent account generators', () => {
+  it("write with a signed-in account's own sign-in through the Console relay, with no key of their own", async () => {
+    const upstream = await fakeAnthropic();
+    const credentials = new FakeClaudeCredentials();
+    const keychain = new FakeKeychain();
+    const daemon = await startAgentDaemon({ keychain, relay: { upstream: upstream.url, credentials } });
+    running.push(daemon);
+    credentials.claude.set(daemon.home, { accessToken: 'tok-generator', expiresAt: Date.now() + 3_600_000 });
+    const http = api(daemon);
+    const account = (await http.get('/agent-accounts')).body.data[0] as { id: string; label: string };
+
+    const refused = await http.post('/text-generation/generators', {
+      kind: 'agent_account',
+      account_id: account.id,
+      base_url: 'https://api.example.com/v1',
+    });
+    expect(refused.status).toBe(400);
+    expect((await http.post('/text-generation/models', { account_id: 'nobody' })).status).toBe(400);
+
+    const listed = await http.post('/text-generation/models', { account_id: account.id });
+    expect(listed.body.data.models).toEqual([{ id: 'claude-haiku-5', name: 'Claude Haiku 5' }]);
+
+    const made = await http.post('/text-generation/generators', {
+      kind: 'agent_account',
+      account_id: account.id,
+      model: 'claude-haiku-5',
+    });
+    expect(made.status).toBe(201);
+    expect(made.body.data).toMatchObject({
+      kind: 'agent_account',
+      account_id: account.id,
+      base_url: '',
+      has_key: false,
+    });
+    expect(made.body.data.label).toContain(account.label);
+    const id = made.body.data.id as string;
+    expect((await http.patch(`/text-generation/generators/${id}`, { api_key: KEY })).status).toBe(400);
+    await http.patch('/settings', {
+      text_generation: { generator_id: id, style: 'repo_conventions', custom_instructions: '' },
+    });
+
+    const title = await daemon.app.get(TextGenerationService).sessionTitle('Fix the checkout totals');
+    expect(title).toBe('Relay title');
+    expect(upstream.seen.at(-1)).toEqual({ path: '/v1/messages', token: 'tok-generator' });
+    // The relay key it used is refused once the call ended.
+    expect(JSON.stringify((await http.get('/text-generation')).body)).not.toContain('ocr-');
   });
 });
 

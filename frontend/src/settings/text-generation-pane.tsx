@@ -1,9 +1,11 @@
 import {
+  AGENT_NAME,
   type PutRepoTextGeneration,
   type RepoTextGeneration,
   TEXT_GENERATOR_PRESETS,
   type TextGeneration,
   type TextGenerator,
+  TextGeneratorKind,
   type TextGeneratorModel,
   type TextGeneratorPreset,
   textGeneratorBaseUrlSchema,
@@ -17,7 +19,7 @@ import { Dropdown } from '../components/ui/dropdown';
 import { Empty } from '../components/ui/empty';
 import { Segmented } from '../components/ui/segmented';
 import { Toggle } from '../components/ui/toggle';
-import { useRepos } from '../lib/queries';
+import { useAgentAccounts, useRepos } from '../lib/queries';
 import { ascending } from '../lib/sort';
 import {
   usePatchTextGeneration,
@@ -91,7 +93,7 @@ function ChoiceSection({ state }: { state: TextGeneration }) {
   return (
     <Section
       title="Text generation"
-      sub="What writes Session titles, branch names, commit messages and pull request text. A generator is a model API: faster and cheaper than an agent run."
+      sub="What writes Session titles, branch names, commit messages and pull request text. A generator is a model API, or a signed-in Agent account through the Console relay: faster and cheaper than an agent run."
       aside={
         <Dropdown
           className="min-w-40"
@@ -509,12 +511,21 @@ function GeneratorRow({ generator }: { generator: TextGenerator }) {
   const name = textGeneratorName(generator);
   const listed = models.data?.models ?? [];
   const update = (input: Parameters<typeof action.mutate>[0]) => action.mutate(input);
+  const onAccount = generator.kind === TextGeneratorKind.AgentAccount;
+  const accounts = useAgentAccounts().data?.data ?? [];
+  const account = onAccount ? accounts.find((one) => one.id === generator.account_id) : undefined;
   return (
     <div className="flex flex-col gap-3 px-5 py-4">
       <div className="flex items-center gap-4">
         <div className="min-w-0 flex-1">
           <div className="font-semibold">{name}</div>
-          <div className="truncate font-mono text-xs text-neutral-700">{generator.base_url}</div>
+          <div className="truncate font-mono text-xs text-neutral-700">
+            {onAccount
+              ? account
+                ? `${AGENT_NAME[account.agent]} account ${account.label}, through the Console relay`
+                : 'Its Agent account was removed'
+              : generator.base_url}
+          </div>
         </div>
         <Toggle
           label={`Use ${name}`}
@@ -559,38 +570,40 @@ function GeneratorRow({ generator }: { generator: TextGenerator }) {
           Test
         </Button>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <input
-          aria-label={`${name} API key`}
-          type="password"
-          autoComplete="off"
-          value={key}
-          placeholder={generator.has_key ? 'Saved in the Keychain' : 'API key'}
-          onChange={(event) => setKey(event.target.value)}
-          className={INPUT}
-        />
-        <Button
-          className={SMALL}
-          disabled={key.trim() === '' || action.isPending}
-          onClick={() =>
-            action.mutate(
-              { kind: 'update', id: generator.id, input: { api_key: key.trim() } },
-              { onSuccess: () => setKey('') },
-            )
-          }
-        >
-          Save key
-        </Button>
-        {generator.has_key && (
+      {!onAccount && (
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            aria-label={`${name} API key`}
+            type="password"
+            autoComplete="off"
+            value={key}
+            placeholder={generator.has_key ? 'Saved in the Keychain' : 'API key'}
+            onChange={(event) => setKey(event.target.value)}
+            className={INPUT}
+          />
           <Button
             className={SMALL}
-            disabled={action.isPending}
-            onClick={() => update({ kind: 'update', id: generator.id, input: { api_key: '' } })}
+            disabled={key.trim() === '' || action.isPending}
+            onClick={() =>
+              action.mutate(
+                { kind: 'update', id: generator.id, input: { api_key: key.trim() } },
+                { onSuccess: () => setKey('') },
+              )
+            }
           >
-            Delete key
+            Save key
           </Button>
-        )}
-      </div>
+          {generator.has_key && (
+            <Button
+              className={SMALL}
+              disabled={action.isPending}
+              onClick={() => update({ kind: 'update', id: generator.id, input: { api_key: '' } })}
+            >
+              Delete key
+            </Button>
+          )}
+        </div>
+      )}
       <Outcome models={models} />
       {generator.last_error && (
         <p role="alert" className="m-0 text-xs text-accent-700">
@@ -614,13 +627,14 @@ function AddGenerator({ onDone }: { onDone: () => void }) {
   const [baseUrl, setBaseUrl] = useState('');
   const [key, setKey] = useState('');
   const [model, setModel] = useState('');
+  const accounts = (useAgentAccounts().data?.data ?? []).filter((one) => one.signed_in);
+  const [accountId, setAccountId] = useState('');
+  const onAccount = preset.kind === TextGeneratorKind.AgentAccount;
   const url = preset.base_url || baseUrl.trim();
-  const urlOk = textGeneratorBaseUrlSchema.safeParse(url).success;
-  const unsaved = {
-    kind: preset.kind,
-    base_url: url,
-    ...(key.trim() ? { api_key: key.trim() } : {}),
-  };
+  const urlOk = onAccount ? accountId !== '' : textGeneratorBaseUrlSchema.safeParse(url).success;
+  const unsaved = onAccount
+    ? { account_id: accountId }
+    : { kind: preset.kind, base_url: url, ...(key.trim() ? { api_key: key.trim() } : {}) };
   return (
     <div className="flex flex-col gap-3 bg-surface/50 px-5 py-4">
       <Segmented
@@ -637,7 +651,20 @@ function AddGenerator({ onDone }: { onDone: () => void }) {
           onChange={(event) => setLabel(event.target.value)}
           className={INPUT}
         />
-        {preset.id === 'custom' ? (
+        {onAccount ? (
+          <Dropdown
+            className="min-w-40"
+            label="Agent account"
+            placeholder={accounts.length === 0 ? 'No signed-in Agent account' : 'Pick an Agent account'}
+            value={accountId}
+            options={accounts.map((one) => ({
+              value: one.id,
+              label: one.label,
+              description: AGENT_NAME[one.agent],
+            }))}
+            onChange={setAccountId}
+          />
+        ) : preset.id === 'custom' ? (
           <input
             aria-label="Base URL"
             value={baseUrl}
@@ -651,15 +678,17 @@ function AddGenerator({ onDone }: { onDone: () => void }) {
         )}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <input
-          aria-label="API key"
-          type="password"
-          autoComplete="off"
-          value={key}
-          placeholder={preset.id === 'custom' ? 'API key (optional)' : 'API key'}
-          onChange={(event) => setKey(event.target.value)}
-          className={INPUT}
-        />
+        {!onAccount && (
+          <input
+            aria-label="API key"
+            type="password"
+            autoComplete="off"
+            value={key}
+            placeholder={preset.id === 'custom' ? 'API key (optional)' : 'API key'}
+            onChange={(event) => setKey(event.target.value)}
+            className={INPUT}
+          />
+        )}
         <ModelField label="Model" value={model} onChange={setModel} models={models.data?.models ?? []} />
         <Button className={SMALL} disabled={!urlOk || models.isPending} onClick={() => models.mutate(unsaved)}>
           Show models
@@ -678,13 +707,19 @@ function AddGenerator({ onDone }: { onDone: () => void }) {
           variant="primary"
           className={SMALL}
           disabled={!urlOk || action.isPending}
-          title={urlOk ? undefined : 'An http or https URL with no user name, password, query or fragment'}
+          title={
+            urlOk
+              ? undefined
+              : onAccount
+                ? 'Pick an Agent account'
+                : 'An http or https URL with no user name, password, query or fragment'
+          }
           onClick={() =>
             action.mutate(
               {
                 kind: 'create',
                 input: {
-                  ...unsaved,
+                  ...('account_id' in unsaved ? { kind: TextGeneratorKind.AgentAccount, ...unsaved } : unsaved),
                   enabled: true,
                   ...(label.trim() ? { label: label.trim() } : {}),
                   ...(model.trim() ? { model: model.trim() } : {}),

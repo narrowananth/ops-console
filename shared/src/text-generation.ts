@@ -5,10 +5,14 @@ declare const URL: new (
   input: string,
 ) => { protocol: string; username: string; password: string; search: string; hash: string; host: string };
 
-/** The protocol a text generator speaks. OpenAI, OpenRouter and Custom are presets of `openai_compatible`. */
+/**
+ * The protocol a text generator speaks. OpenAI, OpenRouter and Custom are presets of `openai_compatible`;
+ * `agent_account` writes with a signed-in Agent account's own sign-in, through the Console relay.
+ */
 export enum TextGeneratorKind {
   OpenAiCompatible = 'openai_compatible',
   Anthropic = 'anthropic',
+  AgentAccount = 'agent_account',
 }
 
 /** How a text generator words commit messages and pull requests. */
@@ -18,9 +22,12 @@ export enum WritingStyle {
   Custom = 'custom',
 }
 
-/** A preset in the Add generator form; `base_url` is empty for Custom, whose URL the operator types. */
+/**
+ * A preset in the Add generator form; `base_url` is empty for Custom, whose URL the operator types, and for Agent
+ * account, which takes an account instead.
+ */
 export type TextGeneratorPreset = {
-  id: 'openai' | 'openrouter' | 'anthropic' | 'custom';
+  id: 'openai' | 'openrouter' | 'anthropic' | 'custom' | 'agent_account';
   label: string;
   kind: TextGeneratorKind;
   base_url: string;
@@ -36,6 +43,7 @@ export const TEXT_GENERATOR_PRESETS: readonly TextGeneratorPreset[] = [
   },
   { id: 'anthropic', label: 'Anthropic', kind: TextGeneratorKind.Anthropic, base_url: 'https://api.anthropic.com/v1' },
   { id: 'custom', label: 'Custom (OpenAI-compatible)', kind: TextGeneratorKind.OpenAiCompatible, base_url: '' },
+  { id: 'agent_account', label: 'Agent account', kind: TextGeneratorKind.AgentAccount, base_url: '' },
 ];
 
 /** An `http` or `https` URL with no user name, password, query or fragment, at most 2048 characters. */
@@ -120,7 +128,10 @@ export const textGeneratorSchema = z.object({
   kind: z.enum(TextGeneratorKind),
   /** Null when none; the UI names it by preset or host. */
   label: z.string().nullable(),
+  /** Empty for an Agent account generator. */
   base_url: z.string(),
+  /** The Agent account an `agent_account` generator writes with; null for the others. */
+  account_id: z.string().nullable().default(null),
   /** The model it writes with; null until picked. */
   model: z.string().nullable(),
   enabled: z.boolean(),
@@ -144,14 +155,24 @@ const labelSchema = z.string().trim().min(1).max(200);
 const modelSchema = z.string().trim().min(1).max(500);
 const apiKeySchema = z.string().trim().max(10_000);
 
-export const createTextGeneratorSchema = z.strictObject({
-  kind: z.enum(TextGeneratorKind),
-  label: labelSchema.optional(),
-  base_url: textGeneratorBaseUrlSchema,
-  api_key: apiKeySchema.optional(),
-  model: modelSchema.optional(),
-  enabled: z.boolean().default(true),
-});
+/** An API generator takes a base URL; an Agent account generator takes the account instead, and no key. */
+export const createTextGeneratorSchema = z
+  .strictObject({
+    kind: z.enum(TextGeneratorKind),
+    label: labelSchema.optional(),
+    base_url: textGeneratorBaseUrlSchema.optional(),
+    account_id: z.string().min(1).optional(),
+    api_key: apiKeySchema.optional(),
+    model: modelSchema.optional(),
+    enabled: z.boolean().default(true),
+  })
+  .refine(
+    (body) =>
+      body.kind === TextGeneratorKind.AgentAccount
+        ? body.account_id !== undefined && body.base_url === undefined && body.api_key === undefined
+        : body.base_url !== undefined && body.account_id === undefined,
+    { message: 'a base_url for an API generator, or an account_id alone for an Agent account' },
+  );
 
 export type CreateTextGenerator = z.infer<typeof createTextGeneratorSchema>;
 
@@ -168,13 +189,15 @@ export type UpdateTextGenerator = z.infer<typeof updateTextGeneratorSchema>;
 
 /**
  * `POST /text-generation/models`. With `id` alone, the saved generator; with `kind` and `base_url`, those unsaved
- * values, using the saved key of `id` only when `base_url` is the one saved.
+ * values, using the saved key of `id` only when `base_url` is the one saved; with `account_id`, an Agent account not
+ * saved as a generator yet.
  */
 export const listTextGeneratorModelsSchema = z
   .strictObject({
     id: z.string().min(1).optional(),
     kind: z.enum(TextGeneratorKind).optional(),
     base_url: textGeneratorBaseUrlSchema.optional(),
+    account_id: z.string().min(1).optional(),
     api_key: apiKeySchema.optional(),
     /** Skip the kept list and ask the API again. */
     refresh: z.boolean().optional(),
@@ -183,8 +206,15 @@ export const listTextGeneratorModelsSchema = z
     /** With `test`, the model to try; the generator's own, or a cheap listed one, when omitted. */
     model: modelSchema.optional(),
   })
-  .refine((body) => body.id !== undefined || (body.kind !== undefined && body.base_url !== undefined), {
-    message: 'an id, or a kind and a base_url',
+  .refine(
+    (body) =>
+      body.id !== undefined ||
+      body.account_id !== undefined ||
+      (body.kind !== undefined && body.base_url !== undefined),
+    { message: 'an id, an account_id, or a kind and a base_url' },
+  )
+  .refine((body) => body.account_id === undefined || (body.kind === undefined && body.api_key === undefined), {
+    message: 'an account_id takes no kind, base_url or api_key',
   })
   .refine((body) => (body.kind === undefined) === (body.base_url === undefined), {
     message: 'kind and base_url go together',
@@ -207,6 +237,7 @@ export type TextGeneratorModels = z.infer<typeof textGeneratorModelsSchema>;
 /** The generator's name for the operator: its label, the preset its URL matches, else the host it reaches. */
 export function textGeneratorName(generator: Pick<TextGenerator, 'label' | 'kind' | 'base_url'>): string {
   if (generator.label) return generator.label;
+  if (generator.kind === TextGeneratorKind.AgentAccount) return 'Agent account';
   const preset = TEXT_GENERATOR_PRESETS.find(
     (one) => one.base_url !== '' && one.base_url === generator.base_url && one.kind === generator.kind,
   );

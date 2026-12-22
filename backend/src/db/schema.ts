@@ -1276,7 +1276,10 @@ export const textGenerators = sqliteTable(
     id: text().primaryKey().notNull(),
     kind: text().$type<TextGeneratorKind>().notNull(),
     label: text(),
+    /** Empty for an Agent account generator. */
     baseUrl: text('base_url').notNull(),
+    /** The Agent account an `agent_account` generator writes with; null for the API kinds. */
+    accountId: text('account_id'),
     /** The model it writes with; null until picked. */
     model: text(),
     enabled: bool('enabled').notNull().default(true),
@@ -1284,7 +1287,7 @@ export const textGenerators = sqliteTable(
     hasKey: bool('has_key').notNull().default(false),
     createdAt: text('created_at').notNull().default(nowIso),
   },
-  (table) => [check('text_generators_kind', sql`${table.kind} IN ('openai_compatible', 'anthropic')`)],
+  (table) => [check('text_generators_kind', sql`${table.kind} IN ('openai_compatible', 'anthropic', 'agent_account')`)],
 );
 
 /**

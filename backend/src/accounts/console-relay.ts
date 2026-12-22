@@ -380,6 +380,23 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     return { baseUrl: `http://127.0.0.1:${this.port}/v1`, key };
   }
 
+  /**
+   * Where a text generator writing with an Agent account sends its Messages requests: the relay's address under `/v1`
+   * and a key bound to the account's agent, which lives until `end(holder)`. A Claude account's requests go on the
+   * account the switching rules pick, as a run's do; another agent's start on the account; an account on a Custom
+   * endpoint goes there. Null while the relay cannot carry the account's agent.
+   */
+  generatorAccess(holder: string, account: AccountRow): { baseUrl: string; key: string } | null {
+    const onEndpoint = account.endpointBaseUrl !== null;
+    if (!this.listening() || (account.agent === Agent.Claude && !onEndpoint && !this.serving())) return null;
+    const key = this.keyFor(holder, {
+      agent: account.agent,
+      accountId: account.agent === Agent.Claude && !onEndpoint ? null : account.id,
+      program: Agent.Claude,
+    });
+    return { baseUrl: `http://127.0.0.1:${this.port}/v1`, key };
+  }
+
   /** The Session's live key, made on its run's first attempt, bound anew on each; what it served stays with it. */
   private keyFor(sessionId: string, bind: Omit<RelayKey, 'sessionId' | 'served'>): string {
     let key = this.bySession.get(sessionId);
