@@ -19,7 +19,7 @@ import {
   VIEWPORT_PRESETS,
   type Viewport,
 } from '@ops-console/shared';
-import type { BrowserContext, CDPSession, FileChooser, Page, Request } from 'playwright-core';
+import type { BrowserContext, CDPSession, Dialog, FileChooser, Page, Request } from 'playwright-core';
 import { WebSocket } from 'ws';
 import { ApiError, validationFailed } from '../common/errors';
 import { isLoopbackHost } from './addresses';
@@ -60,6 +60,8 @@ function within<T>(ms: number, work: Promise<T>): Promise<T> {
     );
   });
 }
+/** A page that crashes again this soon after reloading by itself stays crashed. */
+const CRASH_WINDOW_MS = 60_000;
 /** Navigation events that arrive together are read once. */
 const READ_WAIT_MS = 150;
 type Fill = { width: number; height: number; dpr: number };
@@ -168,6 +170,7 @@ export class BrowserTab {
   closing = false;
   dead = false;
   private agentCalls = 0;
+  private lastCrash = 0;
   private buttons = 0;
   /** The page's CSS size and the device scale its frames are drawn at. */
   private size = { width: FILL_SIZE.width, height: FILL_SIZE.height, scale: FILL_SIZE.dpr };
@@ -287,10 +290,14 @@ export class BrowserTab {
     page.on('console', (message) => push(this.consoleEntries, { type: message.type(), text: message.text() }));
     page.on('pageerror', (error) => push(this.consoleEntries, { type: 'error', text: error.message }));
     page.on('dialog', (dialog) => {
-      this.send({ type: 'dialog', kind: dialog.type(), message: dialog.message() });
-      // A confirm or prompt the operator cannot answer is declined; the page's script goes on.
-      const decline = dialog.type() === 'confirm' || dialog.type() === 'prompt';
-      void (decline ? dialog.dismiss() : dialog.accept()).catch(() => {});
+      // The page's script waits on it, as in a browser, until the operator or the agent answers.
+      const kind = dialog.type();
+      if (kind !== 'alert' && kind !== 'confirm' && kind !== 'prompt' && kind !== 'beforeunload') {
+        void dialog.dismiss().catch(() => {});
+        return;
+      }
+      this.pendingDialog = dialog;
+      this.set({ dialog: { kind, message: dialog.message(), default_value: dialog.defaultValue() } });
     });
     page.on('filechooser', (chooser) => {
       this.chooser = chooser;
@@ -299,9 +306,7 @@ export class BrowserTab {
     page.on('download', (download) =>
       this.send({ type: 'dialog', kind: 'download', message: `Download refused: ${download.suggestedFilename()}` }),
     );
-    page.on('crash', () => {
-      if (!this.dead) this.set({ loading: false, error: 'The page crashed. Reload to try again.' });
-    });
+    page.on('crash', () => this.onCrash());
     page.on('popup', (popup) => this.hooks.popup(this, popup));
     page.on('close', () => {
       clearTimeout(this.reading);
@@ -386,8 +391,50 @@ export class BrowserTab {
     this.set({ ...(title === null ? {} : { title }), ...(favicon === undefined ? {} : { favicon }) });
   }
 
+  /**
+   * A crashed page reloads once by itself; a second crash within a minute stays on the error, for the operator's
+   * Reload. A dialog it showed went with it.
+   */
+  private onCrash(): void {
+    if (this.dead) return;
+    this.dropDialog();
+    const now = Date.now();
+    const again = now - this.lastCrash < CRASH_WINDOW_MS;
+    this.lastCrash = now;
+    if (again || !this.state.url) {
+      this.set({ loading: false, error: 'The page crashed. Reload to try again.' });
+      return;
+    }
+    void this.load(this.state.url);
+  }
+
+  // The page's dialogs
+
+  private pendingDialog: Dialog | null = null;
+
+  /** Answers the dialog the page shows: OK, with a prompt's text, or Cancel. */
+  async answerDialog(accept: boolean, promptText?: string): Promise<void> {
+    const dialog = this.pendingDialog;
+    if (!dialog) throw conflict('The page shows no dialog');
+    this.pendingDialog = null;
+    this.set({ dialog: null });
+    await (accept ? dialog.accept(dialog.type() === 'prompt' ? promptText : undefined) : dialog.dismiss()).catch(
+      () => {},
+    );
+  }
+
+  /** A dialog the page no longer shows, after a crash or a navigation the operator started. */
+  private dropDialog(): void {
+    const dialog = this.pendingDialog;
+    this.pendingDialog = null;
+    if (dialog) void dialog.dismiss().catch(() => {});
+    if (this.state.dialog) this.set({ dialog: null });
+  }
+
   /** Navigates and answers the failure the operator reads, or null. Never throws. */
   async load(url: string, timeout = 30_000): Promise<string | null> {
+    // A dialog holds the page's script, and a navigation under it would wait for its answer.
+    this.dropDialog();
     this.set({ url, error: null, loading: true });
     try {
       // The page is usable once its document is parsed; `loading` ends at the `load` event, which a slow image can hold.
@@ -441,6 +488,7 @@ export class BrowserTab {
   }
 
   async act(action: TabAction): Promise<void> {
+    if (action !== TabAction.Stop) this.dropDialog();
     if (action === TabAction.Reload) {
       if (this.state.url) void this.load(this.state.url);
     } else if (action === TabAction.Stop) {
