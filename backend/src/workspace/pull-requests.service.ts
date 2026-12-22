@@ -9,7 +9,10 @@ import {
   FindingSeverity,
   GitHost,
   HealthStatus,
+  MERGE_METHOD_DEFAULT,
+  MERGE_METHOD_SETTING,
   type MergePullRequest,
+  mergeMethodSettingSchema,
   type PendingComment,
   PR_HOSTS,
   type PrAction,
@@ -51,6 +54,8 @@ import {
 import { STORE, type Store } from '../db/store';
 import { GIT, Git } from '../repos/git';
 import type { OpenPrBranches } from '../repos/open-pr-branches';
+import { SettingsRegistry } from '../settings/settings.registry';
+import { SettingsService } from '../settings/settings.service';
 import {
   GIT_HOSTS,
   type GitHostAdapter,
@@ -296,8 +301,11 @@ export class PullRequestsService implements OpenPrBranches {
     @Inject(ConnectorsService) private readonly connectors: ConnectorsService,
     @Inject(ActionLogService) private readonly actionLog: ActionLogService,
     @Inject(GIT) private readonly git: Git,
+    @Inject(SettingsRegistry) registry: SettingsRegistry,
     @Optional() @Inject(GitHostAccountsService) private readonly accounts?: GitHostAccountsService,
-  ) {}
+  ) {
+    registry.register({ key: MERGE_METHOD_SETTING, schema: mergeMethodSettingSchema, default: MERGE_METHOD_DEFAULT });
+  }
 
   async list(query: {
     repo_id?: string;

@@ -56,6 +56,11 @@ export enum PairedDeviceRoute {
   Tailscale = 'tailscale',
 }
 
+/** Where Tailscale Serve answers: `https://<MagicDNS name>`, with the port when it is not 443. */
+export function tailscaleUrl(dnsName: string, httpsPort: number): string {
+  return httpsPort === TAILSCALE_HTTPS_PORT_DEFAULT ? `https://${dnsName}` : `https://${dnsName}:${httpsPort}`;
+}
+
 /** A Pairing code lives this long. */
 export const PAIRING_CODE_TTL_MS = 10 * 60_000;
 /** A Device token unused this long expires. */
@@ -101,9 +106,14 @@ export const pairedDeviceSchema = z.object({
 });
 export type PairedDevice = z.infer<typeof pairedDeviceSchema>;
 
+/** The HTTPS port Tailscale Serve answers on unless the operator picks another. */
+export const TAILSCALE_HTTPS_PORT_DEFAULT = 443;
+
 export const remoteAccessSchema = z.object({
   mode: z.enum(RemoteAccessMode),
   port: z.number().int(),
+  /** The HTTPS port Tailscale Serve publishes the Remote port on, in `tailscale` mode. */
+  tailscale_port: z.number().int(),
   addresses: z.array(z.string()),
   /** Why the last change or start check failed, else null. */
   error: z.string().nullable(),
@@ -150,12 +160,16 @@ export const tailscaleCheckSchema = z.object({
   detail: z.string().nullable(),
   /** The console machine's OS, which decides how to start Tailscale and sign in. */
   platform: z.enum(['darwin', 'linux', 'win32']),
+  /** This machine's MagicDNS name while Tailscale runs, for the address Tailscale HTTPS will have; null otherwise. */
+  dns_name: z.string().nullable(),
 });
 export type TailscaleCheck = z.infer<typeof tailscaleCheckSchema>;
 
 export const putRemoteAccessSchema = z.object({
   mode: z.enum(RemoteAccessMode),
   port: z.number().int().min(1).max(65535).optional(),
+  /** The HTTPS port for Tailscale Serve; kept for the next time when another mode is set. */
+  tailscale_port: z.number().int().min(1).max(65535).optional(),
 });
 export type PutRemoteAccess = z.infer<typeof putRemoteAccessSchema>;
 

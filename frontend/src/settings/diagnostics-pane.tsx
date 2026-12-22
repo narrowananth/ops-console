@@ -8,8 +8,10 @@ import {
   OtlpSource,
   ProcessKind,
   ProcessSignal,
+  RESOURCE_WINDOWS_MS,
   type ResourceHistory,
   Scope,
+  type SystemFootprint,
 } from '@ops-console/shared';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -17,23 +19,31 @@ import { activityTabPath } from '../activity/activity-tabs';
 import { Section } from '../app/page';
 import { Button, Spinner } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
+import { duration, useNow } from '../components/ui/elapsed';
 import { Empty } from '../components/ui/empty';
 import { ManagedNote } from '../components/ui/managed-note';
 import { Segmented } from '../components/ui/segmented';
 import { formatBytes } from '../lib/bytes';
+import { copyLabel, useCopy } from '../lib/clipboard';
 import {
   useCheckOtlp,
   useChildProcesses,
   useDaemonLog,
+  useOpenLogsFolder,
   useOtlpExport,
+  useRefreshDiagnostics,
   useResourceHistory,
+  useRetryReadings,
   useSaveOtlp,
   useSignalProcess,
+  useSystemFootprint,
+  useTraceFile,
   useTraceSummary,
 } from '../lib/diagnostics-queries';
 import { usePolicy } from '../lib/queries';
 import { useScopes } from '../lib/remote-queries';
 import { ascending } from '../lib/sort';
+import { useBackgroundActivity } from '../lib/storage-cleanup-queries';
 
 const SMALL = 'px-3 py-1.25 text-xs';
 const INPUT =
@@ -71,6 +81,8 @@ export function DiagnosticsPane() {
         {!canChange &&
           ' This device needs the diagnostics scope to read this tab, stop processes or change the export.'}
       </p>
+      <RefreshBar />
+      <SystemSection canChange={canChange} />
       <LogSection />
       <FailuresSection />
       <SpansSection />
@@ -78,6 +90,130 @@ export function DiagnosticsPane() {
       <ProcessesSection canChange={canChange} />
       <OtlpSection canChange={canChange} />
     </div>
+  );
+}
+
+/** `4s ago`, `3m 05s ago`: how long since `at`, counting while shown. */
+function Ago({ at }: { at: number }) {
+  const now = useNow(true);
+  return <>{now - at < 1000 ? 'just now' : `${duration(now - at)} ago`}</>;
+}
+
+/** When the tab last read the machine, and a Refresh that reads every figure again now. */
+function RefreshBar() {
+  const system = useSystemFootprint();
+  const refresh = useRefreshDiagnostics();
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="mb-4 flex items-center justify-end gap-3 px-1 text-xs text-neutral-700">
+      {system.dataUpdatedAt > 0 && (
+        <span>
+          Checked <Ago at={system.dataUpdatedAt} />
+        </span>
+      )}
+      <Button
+        className={SMALL}
+        disabled={busy}
+        onClick={() => {
+          setBusy(true);
+          void refresh().finally(() => setBusy(false));
+        }}
+      >
+        {busy ? <Spinner /> : 'Refresh'}
+      </Button>
+    </div>
+  );
+}
+
+const yesNo = (value: boolean | null) => (value === null ? "can't tell" : value ? 'yes' : 'no');
+
+/** `2 of 8 GB free` with the cap, when a cgroup sets one. */
+function memoryLine(data: SystemFootprint): string {
+  const line = `${formatBytes(data.free_memory_bytes)} free of ${formatBytes(data.total_memory_bytes)}`;
+  return data.memory_limit_bytes === null ? line : `${line}, capped at ${formatBytes(data.memory_limit_bytes)}`;
+}
+
+/** The machine the daemon runs on, the daemon's share of it, how the readings stand, and the logs folder. */
+function SystemSection({ canChange }: { canChange: boolean }) {
+  const system = useSystemFootprint();
+  const background = useBackgroundActivity();
+  const retry = useRetryReadings();
+  const open = useOpenLogsFolder();
+  const data = system.data;
+  const power = background.data;
+  return (
+    <Section title="This machine" sub="What the daemon runs on and what it takes of it">
+      {system.isPending ? (
+        <Empty>Reading the machine…</Empty>
+      ) : system.isError || !data ? (
+        <Empty>Could not read the machine: {system.error?.message}</Empty>
+      ) : (
+        <div className="divide-y divide-line">
+          <div className="grid grid-cols-2 gap-x-8 gap-y-4 px-5 py-4 md:grid-cols-4">
+            <Figure value={`${data.platform} ${data.arch}`} label="system" />
+            <Figure
+              value={data.cpu_limit === null ? data.cpus : `${data.cpu_limit} of ${data.cpus}`}
+              label={data.cpu_limit === null ? 'cores' : 'cores, capped'}
+            />
+            <Figure
+              value={data.load_average === null ? '—' : data.load_average.map((n) => n.toFixed(2)).join(' ')}
+              label="load, 1 5 15 min"
+            />
+            <Figure value={formatBytes(data.free_memory_bytes)} label={memoryLine(data)} />
+            <Figure
+              value={data.disk_free_bytes === null ? '—' : formatBytes(data.disk_free_bytes)}
+              label={
+                data.disk_total_bytes === null
+                  ? 'disk free'
+                  : `free of ${formatBytes(data.disk_total_bytes)} on the data disk`
+              }
+            />
+            <Figure value={formatBytes(data.daemon.rss_bytes)} label={`daemon memory, pid ${data.daemon.pid}`} />
+            <Figure
+              value={`${formatBytes(data.daemon.heap_used_bytes)} / ${formatBytes(data.daemon.heap_total_bytes)}`}
+              label="daemon heap used"
+            />
+            <Figure value={duration(data.daemon.uptime_seconds * 1000)} label="daemon up" />
+          </div>
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 px-5 py-3 text-xs">
+            <span className="font-semibold">Readings</span>
+            <span className="text-neutral-700">
+              every {duration(data.collector.interval_ms)}, {data.collector.samples} kept
+              {data.collector.last_sample_at && (
+                <>
+                  , last <Ago at={Date.parse(data.collector.last_sample_at)} />
+                </>
+              )}
+            </span>
+            {power && (
+              <span className="text-neutral-700">
+                locked {yesNo(power.power.locked)}, low power {yesNo(power.power.low_power)}, on battery{' '}
+                {yesNo(power.power.on_battery)}
+              </span>
+            )}
+            {data.collector.error && <span className="text-accent-700">{data.collector.error}</span>}
+            {retry.isError && <span className="text-accent-700">{retry.error.message}</span>}
+            <Button
+              className={`${SMALL} ml-auto`}
+              disabled={!canChange || retry.isPending}
+              onClick={() => retry.mutate()}
+            >
+              {retry.isPending ? <Spinner /> : 'Retry'}
+            </Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3 text-xs">
+            <span className="font-semibold">Logs</span>
+            <code className="min-w-0 flex-1 truncate text-neutral-700" title={data.logs_folder}>
+              {data.logs_folder}
+            </code>
+            {open.isError && <span className="text-accent-700">{open.error.message}</span>}
+            <Button className={SMALL} disabled={!canChange || open.isPending} onClick={() => open.mutate()}>
+              Open logs folder
+            </Button>
+          </div>
+        </div>
+      )}
+    </Section>
   );
 }
 
@@ -213,6 +349,37 @@ function Figure({ value, label }: { value: ReactNode; label: string }) {
   );
 }
 
+/** The trace file as `ops-console trace summary` reads it, with lines that are no span counted as parse errors. */
+function TraceFileLine() {
+  const file = useTraceFile();
+  if (file.isPending) return null;
+  if (file.isError) return <p className="m-0 px-5 py-3 text-xs text-accent-700">{file.error.message}</p>;
+  if (!file.data) return <p className="m-0 px-5 py-3 text-xs text-neutral-700">No trace file written yet.</p>;
+  const data = file.data;
+  return (
+    <p className="m-0 flex flex-wrap gap-x-4 gap-y-1 border-t border-line px-5 py-3 text-xs text-neutral-700">
+      <code className="min-w-0 truncate" title={data.path}>
+        {data.path}
+      </code>
+      <span>
+        {data.files} {data.files === 1 ? 'file' : 'files'}, {formatBytes(data.bytes)}, {data.spans} spans
+      </span>
+      <span className={data.parse_errors > 0 ? 'text-accent-700' : ''}>
+        {data.parse_errors} {data.parse_errors === 1 ? 'line' : 'lines'} not read
+      </span>
+    </p>
+  );
+}
+
+function CopyTraceId({ id }: { id: string }) {
+  const [state, copy] = useCopy();
+  return (
+    <Button className={SMALL} title={`Copy trace id ${id}`} onClick={() => copy(id)}>
+      {copyLabel(state, 'Copy trace id')}
+    </Button>
+  );
+}
+
 function SpansSection() {
   const traces = useTraceSummary();
   const data = traces.data;
@@ -221,6 +388,7 @@ function SpansSection() {
       title="Trace spans"
       sub="Each API request, agent run and Scan since the daemon started, the latest 5,000. The tab's own reads are left out."
     >
+      <TraceFileLine />
       {traces.isPending ? (
         <Empty>Loading spans…</Empty>
       ) : traces.isError ? (
@@ -265,6 +433,9 @@ function SpansSection() {
                 <th>Slowest</th>
                 <th>Took</th>
                 <th>Ended</th>
+                <th>
+                  <span className="sr-only">Actions</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -273,6 +444,9 @@ function SpansSection() {
                   <td className="font-mono">{span.name}</td>
                   <td>{ms(span.duration_ms)}</td>
                   <td>{when(span.ended_at)}</td>
+                  <td className="text-right">
+                    <CopyTraceId id={span.trace_id} />
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -283,11 +457,12 @@ function SpansSection() {
   );
 }
 
-const WINDOWS: { value: string; label: string }[] = [
-  { value: String(5 * 60_000), label: '5 min' },
-  { value: String(15 * 60_000), label: '15 min' },
-  { value: String(60 * 60_000), label: '1 h' },
-];
+const WINDOWS: { value: string; label: string }[] = RESOURCE_WINDOWS_MS.map((window) => ({
+  value: String(window),
+  label: window >= 60 * 60_000 ? `${window / (60 * 60_000)} h` : `${window / 60_000} min`,
+}));
+
+const io = (bytes: number | null) => (bytes === null ? '—' : formatBytes(bytes));
 
 function ResourcesSection() {
   const [windowMs, setWindowMs] = useState(String(15 * 60_000));
@@ -296,7 +471,7 @@ function ResourcesSection() {
   return (
     <Section
       title="Resources"
-      sub="CPU and memory of the daemon and every process it started, with the 20 busiest processes in the window"
+      sub="CPU, memory and disk I/O of the daemon and every process it started, by kind and for the 20 busiest processes in the window"
       aside={<Segmented label="Window" hideLabel options={WINDOWS} value={windowMs} onChange={setWindowMs} />}
     >
       {history.isPending ? (
@@ -308,7 +483,47 @@ function ResourcesSection() {
       ) : (
         <>
           {data.error && <p className="m-0 px-5 pt-3 text-xs text-accent-700">{data.error}</p>}
+          {data.stats && (
+            <div className="flex flex-wrap gap-8 px-5 pt-4">
+              <Figure value={percent(data.stats.avg_cpu_percent)} label="average CPU" />
+              <Figure value={percent(data.stats.max_cpu_percent)} label="peak CPU" />
+              <Figure value={formatBytes(data.stats.avg_rss_bytes)} label="average memory" />
+              <Figure value={formatBytes(data.stats.max_rss_bytes)} label="peak memory" />
+              <Figure value={data.stats.max_process_count} label="most processes" />
+              {data.io_supported && (
+                <Figure value={`${io(data.stats.read_bytes)} / ${io(data.stats.write_bytes)}`} label="read / written" />
+              )}
+              <Figure value={data.stats.samples} label="readings" />
+            </div>
+          )}
           <ResourceCharts history={data} />
+          {!data.io_supported && (
+            <p className="m-0 px-5 pb-3 text-[11px] text-neutral-700">
+              This system gives no disk I/O per process, so reads and writes aren't shown.
+            </p>
+          )}
+          <table className={`${TABLE} border-t border-line`}>
+            <thead>
+              <tr className={HEAD}>
+                <th>Kind</th>
+                <th>Average CPU</th>
+                <th>Memory now</th>
+                {data.io_supported && <th>Read</th>}
+                {data.io_supported && <th>Written</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {data.by_kind.map((k) => (
+                <tr key={k.kind} className="border-b border-line last:border-0">
+                  <td>{KIND_LABEL[k.kind]}</td>
+                  <td>{percent(k.avg_cpu_percent)}</td>
+                  <td>{formatBytes(k.current_rss_bytes)}</td>
+                  {data.io_supported && <td>{io(k.read_bytes)}</td>}
+                  {data.io_supported && <td>{io(k.write_bytes)}</td>}
+                </tr>
+              ))}
+            </tbody>
+          </table>
           <table className={`${TABLE} border-t border-line`}>
             <thead>
               <tr className={HEAD}>
@@ -318,6 +533,8 @@ function ResourcesSection() {
                 <th>Peak CPU</th>
                 <th>Memory</th>
                 <th>Peak memory</th>
+                {data.io_supported && <th>Read</th>}
+                {data.io_supported && <th>Written</th>}
               </tr>
             </thead>
             <tbody>
@@ -331,6 +548,8 @@ function ResourcesSection() {
                   <td>{percent(p.max_cpu_percent)}</td>
                   <td>{formatBytes(p.current_rss_bytes)}</td>
                   <td>{formatBytes(p.max_rss_bytes)}</td>
+                  {data.io_supported && <td>{io(p.read_bytes)}</td>}
+                  {data.io_supported && <td>{io(p.write_bytes)}</td>}
                 </tr>
               ))}
             </tbody>
@@ -355,11 +574,16 @@ function ResourceCharts({ history }: { history: ResourceHistory }) {
   const peakRss = Math.max(...history.buckets.map((b) => b.max_rss_bytes));
   const peakCpu = Math.max(...history.buckets.map((b) => b.max_cpu_percent));
   const y = (value: number, top: number) => CHART_H - (value / top) * CHART_H;
-  const line = history.buckets
-    .map((b, index) => `${index === 0 ? 'M' : 'L'}${x(b.started_at) + width / 2},${y(b.max_rss_bytes, topRss)}`)
-    .join(' ');
+  const path = (pick: (b: ResourceHistory['buckets'][number]) => number, top: number) =>
+    history.buckets
+      .map((b, index) => `${index === 0 ? 'M' : 'L'}${x(b.started_at) + width / 2},${y(pick(b), top)}`)
+      .join(' ');
+  const line = path((b) => b.max_rss_bytes, topRss);
+  const reads = (b: ResourceHistory['buckets'][number]) => b.read_bytes_per_s ?? 0;
+  const writes = (b: ResourceHistory['buckets'][number]) => b.write_bytes_per_s ?? 0;
+  const topIo = Math.max(1, ...history.buckets.map((b) => Math.max(reads(b), writes(b))));
   return (
-    <div className="grid gap-4 px-5 py-4 md:grid-cols-2">
+    <div className={`grid gap-4 px-5 py-4 ${history.io_supported ? 'md:grid-cols-3' : 'md:grid-cols-2'}`}>
       <figure className="m-0">
         <figcaption className="mb-1 text-[11px] text-neutral-700">
           CPU, peak {percent(peakCpu)} (100% is one core)
@@ -395,6 +619,31 @@ function ResourceCharts({ history }: { history: ResourceHistory }) {
           <path d={line} fill="none" strokeWidth={2} vectorEffect="non-scaling-stroke" className="stroke-accent" />
         </svg>
       </figure>
+      {history.io_supported && (
+        <figure className="m-0">
+          <figcaption className="mb-1 text-[11px] text-neutral-700">
+            Disk I/O a second, peak {formatBytes(topIo)}: <span className="text-accent-700">read</span>,{' '}
+            <span className="text-warn">written</span>
+          </figcaption>
+          <svg viewBox={`0 0 ${CHART_W} ${CHART_H}`} className="h-20 w-full" preserveAspectRatio="none" role="img">
+            <title>Disk I/O over the window</title>
+            <path
+              d={path(reads, topIo)}
+              fill="none"
+              strokeWidth={2}
+              vectorEffect="non-scaling-stroke"
+              className="stroke-accent"
+            />
+            <path
+              d={path(writes, topIo)}
+              fill="none"
+              strokeWidth={2}
+              vectorEffect="non-scaling-stroke"
+              className="stroke-warn"
+            />
+          </svg>
+        </figure>
+      )}
     </div>
   );
 }
@@ -405,6 +654,7 @@ function ProcessesSection({ canChange }: { canChange: boolean }) {
   const [stopping, setStopping] = useState<ChildProcess | null>(null);
   const [refused, setRefused] = useState<{ pid: number; message: string } | null>(null);
   const data = processes.data;
+  const daemonPid = data?.processes.find((p) => p.kind === ProcessKind.Daemon)?.pid;
   const send = (process: ChildProcess, kind: ProcessSignal) =>
     signal.mutate(
       { pid: process.pid, start_time_ms: process.start_time_ms, signal: kind },
@@ -421,7 +671,9 @@ function ProcessesSection({ canChange }: { canChange: boolean }) {
       aside={
         data && !data.error ? (
           <span className="text-xs text-neutral-700">
-            {percent(data.total_cpu_percent)} CPU, {formatBytes(data.total_rss_bytes)}
+            {data.processes.length} processes, {percent(data.total_cpu_percent)} CPU,{' '}
+            {formatBytes(data.total_rss_bytes)}
+            {daemonPid !== undefined && `, daemon pid ${daemonPid}`}
           </span>
         ) : undefined
       }
@@ -453,8 +705,18 @@ function ProcessesSection({ canChange }: { canChange: boolean }) {
             {data.processes.map((p) => (
               <tr key={`${p.pid}:${p.start_time_ms}`} className="border-b border-line last:border-0">
                 <td className="font-mono" style={{ paddingLeft: `${0.75 + p.depth}rem` }}>
+                  {p.depth > 0 && (
+                    <span aria-hidden className="mr-1 text-neutral-500">
+                      └
+                    </span>
+                  )}
                   {p.name}
                   {p.label && <span className="ml-2 font-sans text-neutral-700">{p.label}</span>}
+                  {p.command && p.command !== p.name && (
+                    <div className="max-w-md truncate text-[11px] text-neutral-600" title={p.command}>
+                      {p.command}
+                    </div>
+                  )}
                   {refused?.pid === p.pid && <div className="font-sans text-accent-700">{refused.message}</div>}
                 </td>
                 <td>{KIND_LABEL[p.kind]}</td>
@@ -571,6 +833,17 @@ function OtlpSection({ canChange }: { canChange: boolean }) {
         <div className="flex items-center justify-end gap-3 px-5 py-3">
           {save.isError && <span className="text-xs text-accent-700">{save.error.message}</span>}
           {save.isPending && <Spinner />}
+          <Button
+            className={SMALL}
+            disabled={(traces === null && logs === null) || save.isPending}
+            onClick={() => {
+              setTraces(null);
+              setLogs(null);
+              save.reset();
+            }}
+          >
+            Discard
+          </Button>
           <Button
             variant="primary"
             className={SMALL}

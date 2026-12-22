@@ -556,6 +556,11 @@ export const reviewPullRequestSchema = z.object({
   expected_head_sha: z.string().trim().min(7).max(64).optional(),
 });
 
+/** Settings › Diffs & pull requests › Default merge method: the method Merge starts with. */
+export const MERGE_METHOD_SETTING = 'merge_method';
+export const mergeMethodSettingSchema = z.enum(PrMergeMethod);
+export const MERGE_METHOD_DEFAULT = PrMergeMethod.Merge;
+
 export const prRefreshStatus = z.enum(['ok', 'rate_limited', 'failed']);
 
 /** Hosts that serve pull requests; `local` has none. */

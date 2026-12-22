@@ -12,6 +12,8 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { MenuButton, MenuItem } from '../browser/menu-button';
 import { AGENT_BRAND, BrandIcon } from '../components/ui/brand-icon';
 import { Button, Spinner } from '../components/ui/button';
+import { ConfirmDialog } from '../components/ui/confirm-dialog';
+import { Segmented } from '../components/ui/segmented';
 import { ApiError } from '../lib/api';
 import {
   queryKeys,
@@ -80,6 +82,8 @@ export type SignInDialogState = {
   needsSecret?: boolean;
   /** The agent's CLI is not installed on this machine yet (Cursor's `cursor-agent`). */
   needsTool?: boolean;
+  /** The Display name picked in Name it first, for an account the dialog adds itself (an API key). */
+  displayName?: string;
 };
 
 /** The CLI an agent's sign-in and runs need on this machine, which the console installs with Homebrew. */
@@ -102,8 +106,10 @@ export function useBeginSignIn({
 }) {
   const add = useAddAccount();
   const login = useStartLogin();
-  const begin = (agent: Agent, via: SignInVia, accountId?: string) => {
-    if (via === SignInVia.ApiKey) return onDialog({ agent, accountId: accountId ?? null, via });
+  const begin = (agent: Agent, via: SignInVia, accountId?: string, displayName?: string) => {
+    if (via === SignInVia.ApiKey) {
+      return onDialog({ agent, accountId: accountId ?? null, via, ...(displayName ? { displayName } : {}) });
+    }
     const tab = agent !== Agent.Claude && via === SignInVia.Browser ? window.open('about:blank', '_blank') : null;
     // Promises, not the mutate callbacks: the row that started a sign-in is redrawn as it waits, and a callback of a
     // component gone by then never runs.
@@ -139,7 +145,7 @@ export function useBeginSignIn({
         },
       );
     if (accountId) return void go(accountId);
-    add.mutateAsync(agent).then(
+    add.mutateAsync(displayName ? { agent, display_name: displayName } : agent).then(
       ({ data }) => go(data.account.id),
       () => tab?.close(),
     );
@@ -203,8 +209,19 @@ function AddAccountCard({
 }) {
   const { begin, pending, error } = useBeginSignIn({ onClaudeLink, onDialog });
   const name = AGENT_NAME[agent];
+  const [naming, setNaming] = useState(false);
   return (
     <li className="flex min-w-0 flex-col gap-1">
+      {naming && (
+        <NameFirstDialog
+          agent={agent}
+          onCancel={() => setNaming(false)}
+          onStart={(via, displayName) => {
+            setNaming(false);
+            begin(agent, via, undefined, displayName);
+          }}
+        />
+      )}
       <MenuButton
         label={`Add a ${name} account`}
         title={
@@ -214,7 +231,21 @@ function AddAccountCard({
         className="w-full"
         width="w-60"
         face="group flex w-full cursor-pointer items-center gap-3 rounded-xl border border-line bg-card px-4 py-3.5 text-left text-text shadow-sm transition-colors hover:border-divider hover:bg-neutral-100 aria-expanded:border-accent-400 disabled:cursor-not-allowed disabled:opacity-50"
-        menuChildren={(close) => <SignInOptions agent={agent} close={close} onPick={(via) => begin(agent, via)} />}
+        menuChildren={(close) => (
+          <>
+            <SignInOptions agent={agent} close={close} onPick={(via) => begin(agent, via)} />
+            <hr className="my-1 border-0 border-t border-line" />
+            <MenuItem
+              title="Give the account its name before it signs in, then pick how it signs in"
+              onClick={() => {
+                close();
+                setNaming(true);
+              }}
+            >
+              Name it first…
+            </MenuItem>
+          </>
+        )}
       >
         <BrandIcon brand={AGENT_BRAND[agent]} />
         <span className="flex min-w-0 flex-1 flex-col">
@@ -236,6 +267,61 @@ function AddAccountCard({
         </span>
       )}
     </li>
+  );
+}
+
+/**
+ * Name it first: the Display name a new account shows by from the start, and how it signs in. Empty keeps the email
+ * it signs in with.
+ */
+function NameFirstDialog({
+  agent,
+  onCancel,
+  onStart,
+}: {
+  agent: Agent;
+  onCancel: () => void;
+  onStart: (via: SignInVia, displayName: string | undefined) => void;
+}) {
+  const ways = AGENT_SIGN_INS[agent];
+  const [via, setVia] = useState<SignInVia>(ways[0] ?? SignInVia.Browser);
+  const [typed, setTyped] = useState('');
+  const field = useRef<HTMLInputElement>(null);
+  const name = typed.trim();
+  return (
+    <ConfirmDialog
+      title={`Add ${/^[aeiou]/i.test(AGENT_NAME[agent]) ? 'an' : 'a'} ${AGENT_NAME[agent]} account`}
+      action="Sign in"
+      initialFocus={field}
+      disabled={name.length > 60}
+      onCancel={onCancel}
+      onConfirm={() => onStart(via, name || undefined)}
+    >
+      <div className="flex flex-col gap-3">
+        <label className="flex flex-col gap-1 text-xs font-semibold text-text">
+          Account name
+          <input
+            ref={field}
+            value={typed}
+            maxLength={60}
+            placeholder="Work, Personal…"
+            onChange={(event) => setTyped(event.target.value)}
+            className="min-w-0 rounded-md border border-divider bg-card px-2.5 py-1.5 text-[13px] font-normal text-text outline-none focus:border-accent-400"
+          />
+        </label>
+        <span className="text-xs">
+          Empty keeps the email it signs in with. You can rename it later in its settings.
+        </span>
+        {ways.length > 1 && (
+          <Segmented
+            label="Sign in by"
+            value={via}
+            options={ways.map((one) => ({ value: one, label: MODE_NAME[one], title: optionTitle(agent, one) }))}
+            onChange={setVia}
+          />
+        )}
+      </div>
+    </ConfirmDialog>
   );
 }
 
@@ -629,7 +715,7 @@ export function ProviderSignInDialog({
         },
       );
     if (state.accountId) return send(state.accountId);
-    add.mutate(agent, {
+    add.mutate(state.displayName ? { agent, display_name: state.displayName } : agent, {
       onSuccess: ({ data }) => {
         seen.current = false;
         setReadAfterKey(false);
@@ -650,7 +736,7 @@ export function ProviderSignInDialog({
         },
       );
     if (state.accountId) return send(state.accountId);
-    add.mutate(agent, {
+    add.mutate(state.displayName ? { agent, display_name: state.displayName } : agent, {
       onSuccess: ({ data }) => {
         seen.current = false;
         send(data.account.id);
@@ -660,6 +746,11 @@ export function ProviderSignInDialog({
   const stop = () => {
     if (!state.accountId) return onClose();
     cancel.mutate(state.accountId, { onSettled: onClose });
+  };
+  /** Skip for now: the sign-in stops and the account stays, not signed in, to sign in later from its row. */
+  const skip = () => {
+    if (!state.accountId) return onClose();
+    cancel.mutate({ id: state.accountId, keep: true }, { onSettled: onClose });
   };
   const link = account?.sign_in_link ?? null;
 
@@ -802,6 +893,16 @@ export function ProviderSignInDialog({
               : 'Not signed in'}
           </span>
           <span className="flex-1" />
+          {!account.signed_in && (
+            <Button
+              className="px-2.5 py-1 text-xs"
+              title="Stop this sign-in and keep the account, not signed in, to sign in later"
+              disabled={cancel.isPending}
+              onClick={skip}
+            >
+              Skip for now
+            </Button>
+          )}
           <Button
             className="px-2.5 py-1 text-xs"
             title="Stop this sign-in. A new account that never signed in is removed."

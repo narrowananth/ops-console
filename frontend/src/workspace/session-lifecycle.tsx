@@ -9,6 +9,7 @@ import {
 } from '@ops-console/shared';
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { MenuButton, MenuItem } from '../browser/menu-button';
+import { askFirst } from '../components/ui/ask-first';
 import { Button } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import type { ContextMenuEntry } from '../components/ui/context-menu';
@@ -19,6 +20,7 @@ import { useSessionGroupActions, useSessionGroups } from '../lib/session-groups-
 import { type LifecycleCall, sendLifecycle, useApplySession, useLifecycle } from '../lib/session-lifecycle-queries';
 import { useRegenerateTitle } from '../lib/text-generation-queries';
 import { openSessionId } from '../notifications/coordinator';
+import { readConfirmations } from '../settings/general-preferences';
 import { sessionPath } from './links';
 
 /** How long the undo toast shows. */
@@ -72,6 +74,20 @@ const stepCall = (step: UndoStep): LifecycleCall => {
 const undoable = (call: LifecycleCall): UndoableAction | null =>
   call.action === 'settle' || call.action === 'unpin' || call.action === 'archive' ? call.action : null;
 
+/** Unpin and archive ask first when Settings › General says to; everything else goes at once. */
+async function confirmed(call: LifecycleCall, sessions: Session[]): Promise<boolean> {
+  if (call.action !== 'unpin' && call.action !== 'archive') return true;
+  if (!readConfirmations()[call.action]) return true;
+  const one = sessions.length === 1 ? `“${sessions[0]?.title}”` : `${sessions.length} Sessions`;
+  return call.action === 'unpin'
+    ? askFirst({ title: `Unpin ${one}?`, body: 'It leaves Pinned and lists with the others.', action: 'Unpin' })
+    : askFirst({
+        title: `Archive ${one}?`,
+        body: 'It leaves the inbox. Settings › Archive lists it, to unarchive or delete.',
+        action: 'Archive',
+      });
+}
+
 /**
  * Runs one lifecycle call on a Session. Unpin, settle and archive offer Undo, planned from the Session as it was
  * before; a refusal shows its reason in the toast.
@@ -79,6 +95,7 @@ const undoable = (call: LifecycleCall): UndoableAction | null =>
 export function useLifecycleAct(): (session: Session, call: LifecycleCall) => Promise<Session | null> {
   const lifecycle = useLifecycle();
   return async (session, call) => {
+    if (!(await confirmed(call, [session]))) return null;
     try {
       const after = await lifecycle.mutateAsync({ id: session.id, call });
       const action = undoable(call);
@@ -100,6 +117,7 @@ export function useLifecycleAct(): (session: Session, call: LifecycleCall) => Pr
 export function useLifecycleBatch(): (sessions: Session[], call: LifecycleCall) => Promise<number> {
   const lifecycle = useLifecycle();
   return async (sessions, call) => {
+    if (!(await confirmed(call, sessions))) return 0;
     const action = undoable(call);
     const undo: { id: string; steps: UndoStep[] }[] = [];
     let refused: string | null = null;

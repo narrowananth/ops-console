@@ -1,5 +1,7 @@
 import {
+  backgroundActivitySchema,
   childProcessesSchema,
+  collectorHealthSchema,
   KEPT_LOG_LINES,
   type LogLevel,
   type LogLine,
@@ -10,11 +12,14 @@ import {
   otlpExportSchema,
   resourceHistorySchema,
   type SignalProcess,
+  systemFootprintSchema,
+  traceFileStateSchema,
   traceSummarySchema,
 } from '@ops-console/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { apiGet, apiSend } from './api';
+import { queryKeys } from './queries';
 
 const keys = {
   logs: (level: LogLevel) => ['diagnostics', 'logs', level] as const,
@@ -22,6 +27,8 @@ const keys = {
   resources: (windowMs: number) => ['diagnostics', 'resources', windowMs] as const,
   processes: ['diagnostics', 'processes'] as const,
   otlp: ['diagnostics', 'otlp'] as const,
+  system: ['diagnostics', 'system'] as const,
+  traceFile: ['diagnostics', 'trace-file'] as const,
 };
 
 type Tail = { lines: LogLine[]; cursor: string | null; startedAt: string | null };
@@ -117,5 +124,56 @@ export function useCheckOtlp() {
       apiSend('POST', '/diagnostics/otlp/checks', body, z.object({ data: otlpCheckResultSchema })).then(
         (result) => result.data,
       ),
+  });
+}
+
+/** The machine, the daemon's share of it and how the readings stand. */
+export function useSystemFootprint() {
+  return useQuery({
+    queryKey: keys.system,
+    queryFn: () => apiGet('/diagnostics/system', z.object({ data: systemFootprintSchema })).then((body) => body.data),
+    refetchInterval: 10_000,
+  });
+}
+
+/** The trace file on disk; it is read on Refresh, not on a timer. */
+export function useTraceFile() {
+  return useQuery({
+    queryKey: keys.traceFile,
+    queryFn: () =>
+      apiGet('/diagnostics/trace-file', z.object({ data: traceFileStateSchema.nullable() })).then((body) => body.data),
+  });
+}
+
+/** Reads every Diagnostics figure again now. */
+export function useRefreshDiagnostics() {
+  const client = useQueryClient();
+  return () =>
+    Promise.all([
+      client.invalidateQueries({ queryKey: ['diagnostics'] }),
+      client.invalidateQueries({ queryKey: queryKeys.backgroundActivity }),
+    ]);
+}
+
+/** Retry after a failed reading: the process table and the machine's lock and power, read now. */
+export function useRetryReadings() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      Promise.all([
+        apiSend('POST', '/diagnostics/resources/samples', {}, z.object({ data: collectorHealthSchema })),
+        apiSend('POST', '/background-activity/power-readings', {}, z.object({ data: backgroundActivitySchema })),
+      ]),
+    onSuccess: ([, power]) => {
+      client.setQueryData(queryKeys.backgroundActivity, power.data);
+      void client.invalidateQueries({ queryKey: ['diagnostics'] });
+    },
+  });
+}
+
+/** Opens the folder of the daemon log and trace files in this machine's file manager. */
+export function useOpenLogsFolder() {
+  return useMutation({
+    mutationFn: () => apiSend('POST', '/diagnostics/logs-folder/open', {}, z.unknown()),
   });
 }

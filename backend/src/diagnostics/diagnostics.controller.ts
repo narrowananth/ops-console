@@ -1,6 +1,13 @@
-import { Body, Controller, Get, HttpCode, Inject, Param, Post, Put, Query } from '@nestjs/common';
+import { mkdir, stat } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { Body, Controller, Get, HttpCode, Inject, Optional, Param, Post, Put, Query } from '@nestjs/common';
 import {
   type ChildProcesses,
+  type CollectorHealth,
+  consolePaths,
+  consolePlatform,
+  FolderTarget,
   type LogLine,
   logsQuerySchema,
   type OtlpCheckResult,
@@ -10,18 +17,24 @@ import {
   type ResourceHistory,
   resourcesQuerySchema,
   Scope,
+  type SystemFootprint,
   signalProcessSchema,
+  type TraceFileState,
   type TraceSummary,
 } from '@ops-console/shared';
 import { z } from 'zod';
+import { DATA_DIR } from '../common/data-dir';
 import { parseInput, validationFailed } from '../common/errors';
 import { SESSION, type Session } from '../common/session';
 import { ManagedPolicy } from '../policy/managed-policy';
 import { RequiresScope } from '../remote/route-scope';
 import { SettingsService } from '../settings/settings.service';
+import { FOLDER_OPENER, type FolderOpener, openFolder } from '../workspace/folder-opener';
 import { DaemonLogs } from './daemon-logs';
 import { OtlpExporter } from './otlp-exporter';
 import { ResourceMonitor } from './resource-monitor';
+import { readFootprint } from './system-footprint';
+import { TraceFile } from './trace-file';
 import { summarize, TraceSpans } from './trace-spans';
 
 /** Buckets in a window when the client names no size: about 60, never under a second. */
@@ -40,7 +53,21 @@ export class DiagnosticsController {
     @Inject(SettingsService) private readonly settings: SettingsService,
     @Inject(SESSION) private readonly session: Session,
     @Inject(ManagedPolicy) private readonly policy: ManagedPolicy,
+    @Inject(TraceFile) private readonly traceFile: TraceFile,
+    @Inject(DATA_DIR) private readonly dataDir: string,
+    @Optional() @Inject(FOLDER_OPENER) private readonly opener: FolderOpener = openFolder,
   ) {}
+
+  /**
+   * The folder an installed daemon writes `daemon.log` to; a daemon run from the repository logs to its terminal, so
+   * there it is the trace files' folder.
+   */
+  private async logsFolder(): Promise<string> {
+    const platform = consolePlatform(process.platform);
+    const installed = platform === null ? null : consolePaths(platform, os.homedir(), process.env).logs;
+    if (installed !== null && (await stat(installed).catch(() => null))?.isDirectory()) return installed;
+    return path.dirname(this.traceFile.path);
+  }
 
   @Get('logs')
   tail(@Query() query: unknown): {
@@ -65,6 +92,61 @@ export class DiagnosticsController {
     const { window_ms, bucket_ms } = parseInput(resourcesQuerySchema, query, 'query');
     const bucket = Math.min(window_ms, bucket_ms ?? Math.max(1000, Math.round(window_ms / BUCKETS)));
     return { data: this.monitor.history(window_ms, bucket) };
+  }
+
+  /** The trace file on disk with its parse errors; read when asked, not on the tab's timer. */
+  @Get('trace-file')
+  async traceFileState(): Promise<{ data: TraceFileState | null }> {
+    return { data: await this.traceFile.state() };
+  }
+
+  /** The machine, the daemon's own share of it, how the readings stand, and where the logs are. */
+  @Get('system')
+  async system(): Promise<{ data: SystemFootprint }> {
+    const machine = await readFootprint(this.dataDir);
+    const memory = process.memoryUsage();
+    return {
+      data: {
+        read_at: new Date().toISOString(),
+        platform: machine.platform,
+        arch: machine.arch,
+        cpus: machine.cpus,
+        cpu_limit: machine.cpuLimit,
+        load_average: machine.loadAverage,
+        total_memory_bytes: machine.totalMemory,
+        free_memory_bytes: machine.freeMemory,
+        memory_limit_bytes: machine.memoryLimit,
+        data_folder: this.dataDir,
+        disk_free_bytes: machine.diskFree,
+        disk_total_bytes: machine.diskTotal,
+        daemon: {
+          pid: process.pid,
+          uptime_seconds: process.uptime(),
+          rss_bytes: memory.rss,
+          heap_used_bytes: memory.heapUsed,
+          heap_total_bytes: memory.heapTotal,
+        },
+        collector: this.monitor.health(),
+        logs_folder: await this.logsFolder(),
+      },
+    };
+  }
+
+  /** Reads the process table now: the Retry after a failed reading. */
+  @Post('resources/samples')
+  @HttpCode(200)
+  async sample(): Promise<{ data: CollectorHealth }> {
+    await this.monitor.sample().catch(() => {});
+    return { data: this.monitor.health() };
+  }
+
+  /** Opens the logs folder in this machine's file manager. */
+  @Post('logs-folder/open')
+  @HttpCode(204)
+  async openLogs(): Promise<void> {
+    const folder = await this.logsFolder();
+    await mkdir(folder, { recursive: true });
+    await this.opener(folder, FolderTarget.Folder);
   }
 
   @Get('processes')

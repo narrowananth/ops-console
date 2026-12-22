@@ -54,6 +54,7 @@ import { USAGE_SOURCE, USAGE_TIMEOUT_MS, type UsageReading, type UsageSource, us
 /** `PATCH /agent-accounts/:id`: what the operator may change on an account. */
 export type AccountPatch = {
   enabled?: boolean;
+  read_usage?: boolean;
   display_name?: string | null;
   accent_color?: string | null;
   launch_args?: string | null;
@@ -254,17 +255,23 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   /** How often the scheduled usage and sign-in reads run, and whether one is skipped: Background activity's to set. */
-  private usagePolling: { everyMs: number; paused: () => boolean } = { everyMs: USAGE_POLL_MS, paused: () => false };
+  private usagePolling: { everyMs: number | null; paused: () => boolean } = {
+    everyMs: USAGE_POLL_MS,
+    paused: () => false,
+  };
+  private usagePollsArmed = false;
 
-  /** Sets the provider check interval and the pause; the next scheduled read waits the new interval. */
-  setUsagePolling(everyMs: number, paused: () => boolean): void {
+  /** Sets the provider check interval, null for none, and the pause; the next scheduled read waits the new interval. */
+  setUsagePolling(everyMs: number | null, paused: () => boolean): void {
     const changed = everyMs !== this.usagePolling.everyMs;
     this.usagePolling = { everyMs, paused };
-    if (changed && this.usageTimer !== undefined) this.armUsagePolls();
+    if (changed && this.usagePollsArmed) this.armUsagePolls();
   }
 
   private armUsagePolls(): void {
+    this.usagePollsArmed = true;
     clearInterval(this.usageTimer);
+    if (this.usagePolling.everyMs === null) return;
     this.usageTimer = setInterval(() => {
       if (!this.usagePolling.paused()) void this.pollUsage(true);
     }, this.usagePolling.everyMs);
@@ -544,7 +551,10 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    * A new account with its own folder under the data directory. A Claude Code account signs in with Anthropic's own
    * flow; any other agent's through the console's sign-in.
    */
-  async add(agent: Agent = Agent.Claude): Promise<{ account: ClaudeAccount; sign_in_command: string | null }> {
+  async add(
+    agent: Agent = Agent.Claude,
+    displayName?: string,
+  ): Promise<{ account: ClaudeAccount; sign_in_command: string | null }> {
     const id = crypto.randomUUID();
     const configDir = path.join(this.dataDir, 'accounts', id);
     await mkdir(configDir, { recursive: true, mode: 0o700 });
@@ -554,7 +564,14 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
         .from(claudeAccounts)
         .get();
       tx.insert(claudeAccounts)
-        .values({ id, agent, label: NEW_ACCOUNT_LABEL, configDir, position: (last?.position ?? 0) + 1 })
+        .values({
+          id,
+          agent,
+          label: NEW_ACCOUNT_LABEL,
+          configDir,
+          position: (last?.position ?? 0) + 1,
+          displayName: displayName ?? null,
+        })
         .run();
     });
     if (agent !== Agent.Claude) return { account: this.one(id), sign_in_command: null };
@@ -640,12 +657,36 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     return this.one(account.id);
   }
 
-  /** Stops the sign-in. An account that never signed in is deleted with it. */
-  async cancelLogin(id: string): Promise<void> {
+  /**
+   * Stops the sign-in. An account that never signed in is deleted with it, unless `keep` (Skip for now): it then stays,
+   * not signed in, for Sign in later.
+   */
+  async cancelLogin(id: string, keep = false): Promise<void> {
     this.get(id);
     this.logins.get(id)?.abort.abort();
     this.signIns.cancel(id);
-    await this.discardIfNew(id);
+    if (!keep) await this.discardIfNew(id);
+    this.emitCurrent(id);
+  }
+
+  /**
+   * The operator's Check all: every signed-in account's sign-in, one after another; a Claude Code account's usage is
+   * read after it, unless reading is off. One that fails keeps its last state.
+   */
+  async checkAll(): Promise<ClaudeAccount[]> {
+    for (const row of this.allRows().filter((one) => one.signedIn)) {
+      await this.check(row.id).catch((error: unknown) => {
+        this.logger.warn(`checking "${row.label}" failed: ${error instanceof Error ? error.message : String(error)}`);
+      });
+    }
+    return this.list().data;
+  }
+
+  /** Reset to defaults: every Account setting back to none; the sign-in and usage stay. */
+  async resetSettings(id: string): Promise<ClaudeAccount> {
+    await this.accountSettings.reset(this.get(id));
+    this.emitCurrent(id);
+    return this.one(id);
   }
 
   /**
@@ -931,9 +972,21 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       this.accountSettings.setIdentity(account, { displayName: body.display_name, accentColor: body.accent_color });
     }
     if (body.check_timeout_s !== undefined) this.accountSettings.setCheckTimeout(account, body.check_timeout_s);
+    if (body.read_usage !== undefined) this.setReadUsage(account, body.read_usage);
     if (body.enabled !== undefined) return this.setEnabled(id, body.enabled);
     this.emitCurrent(id);
     return this.one(id);
+  }
+
+  /** Turning reading off forgets the last read's failure, as none will follow; the last numbers stay until a run's. */
+  private setReadUsage(account: AccountRow, on: boolean): void {
+    this.store.write((tx) => {
+      tx.update(claudeAccounts).set({ readUsage: on }).where(eq(claudeAccounts.id, account.id)).run();
+    });
+    if (!on) {
+      this.usageErrors.delete(account.id);
+      this.usageFailures.delete(account.id);
+    }
   }
 
   /** A change to the account's Environment or Custom models: the pages read the account again. */
@@ -1108,11 +1161,12 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     let asked = 0;
     let held = 0;
     const picked = (id: string) => only === null || (typeof only === 'string' ? id === only : only.has(id));
-    // An account on a Custom endpoint has no Anthropic usage to read.
+    // An account on a Custom endpoint has no Anthropic usage to read; one with reading off is never asked.
     const rows = this.allRows().filter(
       (row) =>
         (row.agent === Agent.Claude ? row.configDir !== null : this.usageReaders.has(row.agent)) &&
         row.signedIn &&
+        row.readUsage &&
         row.endpointBaseUrl === null &&
         picked(row.id),
     );
@@ -1627,6 +1681,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
       usage_error: this.usageErrors.get(row.id) ?? null,
       reset_credits: this.resetCredits.get(row.id) ?? [],
       last_checked_at: row.lastCheckedAt,
+      read_usage: row.readUsage,
       created_at: row.createdAt,
     };
   }

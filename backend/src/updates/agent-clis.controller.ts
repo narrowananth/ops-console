@@ -1,4 +1,4 @@
-import { Controller, Get, HttpCode, Inject, Param, Post } from '@nestjs/common';
+import { Controller, Delete, Get, HttpCode, Inject, Param, Post } from '@nestjs/common';
 import { AgentCliId, type AgentClis, Scope } from '@ops-console/shared';
 import { z } from 'zod';
 import { parseInput } from '../common/errors';
@@ -23,7 +23,7 @@ export class AgentClisController {
   @Post('checks')
   @HttpCode(200)
   async check(): Promise<{ data: AgentClis }> {
-    return { data: await this.clis.check() };
+    return { data: await this.clis.check(true) };
   }
 
   /** Starts the update; `agent_clis.changed` follows as it ends. */
@@ -31,5 +31,12 @@ export class AgentClisController {
   @HttpCode(202)
   async update(@Param() raw: unknown): Promise<{ data: AgentClis }> {
     return { data: await this.clis.update(parseInput(params, raw, 'params').id) };
+  }
+
+  /** Starts removing the CLI with the package manager that installed it; `agent_clis.changed` follows as it ends. */
+  @Delete(':id')
+  @HttpCode(202)
+  async remove(@Param() raw: unknown): Promise<{ data: AgentClis }> {
+    return { data: await this.clis.remove(parseInput(params, raw, 'params').id) };
   }
 }

@@ -428,6 +428,44 @@ test('Request changes sits under More actions; Merge waits for an approval and a
   expect(sent).toHaveLength(1);
 });
 
+test('Merge starts with the Default merge method, and the method picked goes to the host', async ({ page }) => {
+  const detail = {
+    current: pullRequest({ is_mine: false, author: 'someone', review_state: 'approved', approved_by: ['lead'] }),
+  };
+  await routePullRequest(page, detail);
+  const patches: unknown[] = [];
+  const stored = { merge_method: 'squash' };
+  await page.route('**/api/settings', async (route) => {
+    if (route.request().method() === 'PATCH') {
+      const body = route.request().postDataJSON() as { merge_method: string };
+      patches.push(body);
+      stored.merge_method = body.merge_method;
+    }
+    const real = await route.fetch({ method: 'GET', postData: undefined });
+    const body = (await real.json()) as { data: Record<string, unknown> };
+    return route.fulfill({ json: { data: { ...body.data, ...stored } } });
+  });
+  const merges: unknown[] = [];
+  await page.route(/\/api\/repos\/r1\/pull-requests\/7\/merge$/, (route) => {
+    merges.push(route.request().postDataJSON());
+    return route.fulfill({ json: { data: {} } });
+  });
+  await openPullRequest(page);
+  await page.getByRole('button', { name: 'Merge', exact: true }).click();
+  const method = page.getByRole('group', { name: 'Merge method' });
+  await expect(method.getByRole('radio', { name: 'Squash' })).toBeChecked();
+  await method.getByText('Rebase', { exact: true }).click();
+  await page.getByRole('button', { name: 'Merge', exact: true }).last().click();
+  await expect.poll(() => merges).toEqual([{ method: 'rebase' }]);
+
+  await page.goto(`${daemon.url}/settings?tab=diffs#token=${daemon.token}`);
+  const defaults = page.getByRole('group', { name: 'Default merge method' });
+  await expect(defaults.getByRole('radio', { name: 'Squash' })).toBeChecked();
+  await defaults.getByText('Merge commit', { exact: true }).click();
+  await expect.poll(() => patches).toEqual([{ merge_method: 'merge' }]);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
 test('Commits lists the branch’s commits newest first; conflicts show which files and hold Merge back', async ({
   page,
 }) => {

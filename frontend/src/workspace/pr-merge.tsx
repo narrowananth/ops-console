@@ -7,6 +7,7 @@ import { Segmented } from '../components/ui/segmented';
 import { ApiError } from '../lib/api';
 import { useAutoMerge } from '../lib/pr-host-queries';
 import { queryKeys, useMergePullRequest } from '../lib/queries';
+import { useStartingMergeMethod } from './merge-methods';
 
 export const METHOD_LABEL: Record<PrMergeMethod, string> = {
   [PrMergeMethod.Merge]: 'Merge commit',
@@ -47,7 +48,11 @@ export function MergeDialog({
   const merge = useMergePullRequest(pr.repo_id, pr.number);
   const auto = useAutoMerge(pr.repo_id, pr.number);
   const methods = pr.merge_methods.length > 0 ? pr.merge_methods : [PrMergeMethod.Merge];
-  const [method, setMethod] = useState<PrMergeMethod>(methods[0] ?? PrMergeMethod.Merge);
+  // Settings › Diffs › Default merge method, when the repository allows it.
+  const starting = useStartingMergeMethod(pr.merge_methods);
+  const [method, setMethod] = useState<PrMergeMethod>(
+    methods.includes(starting) ? starting : (methods[0] ?? PrMergeMethod.Merge),
+  );
   const canDelete = pr.capabilities.includes(PrCapability.DeleteBranch);
   const canAuto = pr.capabilities.includes(PrCapability.AutoMerge);
   const [deleteBranch, setDeleteBranch] = useState(canDelete);

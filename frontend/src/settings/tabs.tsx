@@ -14,12 +14,14 @@ export type SettingsTab =
   | 'git-hosts'
   | 'trackers'
   | 'browser'
+  | 'devices'
   | 'remote'
   | 'mcp'
   | 'storage'
   | 'diagnostics'
   | 'archive'
-  | 'about';
+  | 'about'
+  | 'licenses';
 
 const icon = (path: ReactNode) => (
   <svg
@@ -54,7 +56,7 @@ export const TABS: { id: SettingsTab; group: SettingsGroup; label: string; sub: 
     id: 'general',
     group: PREFERENCES,
     label: 'General',
-    sub: 'language, time format, quit shortcut, background work, this machine',
+    sub: 'language, time format, confirmations, sidebar, background work, this machine',
     icon: icon(
       <>
         <rect x="3" y="4" width="18" height="12" rx="2" />
@@ -197,6 +199,18 @@ export const TABS: { id: SettingsTab; group: SettingsGroup; label: string; sub: 
     ),
   },
   {
+    id: 'devices',
+    group: CODE,
+    label: 'Devices',
+    sub: 'simulators, emulators, Device sources, agent access',
+    icon: icon(
+      <>
+        <rect x="7" y="2" width="10" height="20" rx="2" />
+        <path d="M11 18h2" />
+      </>,
+    ),
+  },
+  {
     id: 'remote',
     group: ACCESS,
     label: 'Remote access',
@@ -266,6 +280,18 @@ export const TABS: { id: SettingsTab; group: SettingsGroup; label: string; sub: 
       <>
         <circle cx="12" cy="12" r="9" />
         <path d="M12 11v5M12 8h.01" />
+      </>,
+    ),
+  },
+  {
+    id: 'licenses',
+    group: MORE,
+    label: 'Open-source licenses',
+    sub: 'the packages the console ships and their notices',
+    icon: icon(
+      <>
+        <path d="M4 4h12l4 4v12H4z" />
+        <path d="M8 10h8M8 14h8M8 18h5" />
       </>,
     ),
   },

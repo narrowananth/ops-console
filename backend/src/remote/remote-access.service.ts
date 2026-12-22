@@ -18,8 +18,10 @@ import {
   RemoteAccessMode,
   type RemoteAccess as RemoteAccessView,
   SERVICE_ENV_FILE,
+  TAILSCALE_HTTPS_PORT_DEFAULT,
   type TailscaleCheck,
   TailscaleState,
+  tailscaleUrl,
   upsertServiceEnv,
 } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
@@ -58,6 +60,7 @@ const storedSchema = z.object({
   pairing_address: z.string().nullable().default(null),
   /** The Machine name every device shows; null is the host name. */
   machine_name: z.string().nullable().default(null),
+  tailscale_port: z.number().int().min(1).max(65535).default(TAILSCALE_HTTPS_PORT_DEFAULT),
 });
 type Stored = z.infer<typeof storedSchema>;
 
@@ -82,6 +85,7 @@ export class RemoteAccess {
     require_approval: false,
     pairing_address: null,
     machine_name: null,
+    tailscale_port: TAILSCALE_HTTPS_PORT_DEFAULT,
   };
   private error: string | null = null;
   private tailscaleAddress: string | null = null;
@@ -146,7 +150,8 @@ export class RemoteAccess {
     // A mode the Managed policy leaves out stays closed, and a Tailscale route this console added comes down.
     const denied = this.policy.remoteModeDenial(this.stored.mode);
     if (denied !== null) {
-      if (this.stored.mode === RemoteAccessMode.Tailscale) await this.unpublish(this.port());
+      if (this.stored.mode === RemoteAccessMode.Tailscale)
+        await this.unpublish(this.port(), this.stored.tailscale_port);
       this.save({ ...this.stored, mode: RemoteAccessMode.Off });
       this.error = denied;
       this.log.warn(`Remote access is off: ${denied}`);
@@ -155,7 +160,9 @@ export class RemoteAccess {
     if (this.stored.mode === RemoteAccessMode.Off) return;
     try {
       await this.open(this.stored.mode, this.port());
-      if (this.stored.mode === RemoteAccessMode.Tailscale) await this.publishOnTailscale(this.port());
+      if (this.stored.mode === RemoteAccessMode.Tailscale) {
+        await this.publishOnTailscale(this.port(), this.stored.tailscale_port);
+      }
     } catch (error) {
       this.error = error instanceof Error ? error.message : String(error);
       this.log.warn(`could not open Remote access (${this.stored.mode}): ${this.error}`);
@@ -172,6 +179,7 @@ export class RemoteAccess {
     return {
       mode: this.stored.mode,
       port: this.port(),
+      tailscale_port: this.stored.tailscale_port,
       addresses: this.addresses(),
       error: this.error,
       tailnet: this.tailnetView(),
@@ -213,9 +221,9 @@ export class RemoteAccess {
   }
 
   /** Applies a mode; on a failure the mode stays as it was and the error says why. */
-  set(mode: RemoteAccessMode, port: number | undefined): Promise<RemoteAccessView> {
+  set(mode: RemoteAccessMode, port: number | undefined, tailscalePort?: number): Promise<RemoteAccessView> {
     const run = this.queue.then(() =>
-      this.apply(mode, port).catch((error: unknown) => {
+      this.apply(mode, port, tailscalePort).catch((error: unknown) => {
         this.error = error instanceof Error ? error.message : String(error);
         this.announce();
         throw error;
@@ -281,29 +289,39 @@ export class RemoteAccess {
     );
   }
 
-  private async apply(mode: RemoteAccessMode, port: number | undefined): Promise<RemoteAccessView> {
+  private async apply(
+    mode: RemoteAccessMode,
+    port: number | undefined,
+    tailscalePort: number | undefined,
+  ): Promise<RemoteAccessView> {
     const denied = this.policy.remoteModeDenial(mode);
     if (denied !== null) throw new ApiError(403, ErrorCode.PolicyDenied, denied);
-    const before = { mode: this.stored.mode, port: this.port() };
-    const next: Stored = { ...this.stored, mode, port: port ?? this.stored.port };
+    const before = { mode: this.stored.mode, port: this.port(), tailscalePort: this.stored.tailscale_port };
+    const next: Stored = {
+      ...this.stored,
+      mode,
+      port: port ?? this.stored.port,
+      tailscale_port: tailscalePort ?? this.stored.tailscale_port,
+    };
     const nextPort = next.port ?? this.address.port + 1;
     if (nextPort === this.address.port) {
       throw new ApiError(400, ErrorCode.ValidationFailed, 'The Remote port must differ from the daemon’s own port.');
     }
-    if (mode === RemoteAccessMode.Tailscale) await this.checkTailscale(nextPort);
+    if (mode === RemoteAccessMode.Tailscale) await this.checkTailscale(nextPort, next.tailscale_port);
 
     const wasTailscale = before.mode === RemoteAccessMode.Tailscale;
     await this.close();
     try {
       if (mode !== RemoteAccessMode.Off) await this.open(mode, nextPort);
-      if (mode === RemoteAccessMode.Tailscale) await this.publishOnTailscale(nextPort, true);
+      if (mode === RemoteAccessMode.Tailscale) await this.publishOnTailscale(nextPort, next.tailscale_port, true);
     } catch (error) {
       await this.close();
       if (before.mode !== RemoteAccessMode.Off) await this.open(before.mode, before.port).catch(() => {});
       throw error;
     }
-    if (wasTailscale && (mode !== RemoteAccessMode.Tailscale || nextPort !== before.port)) {
-      await this.unpublish(before.port);
+    const moved = nextPort !== before.port || next.tailscale_port !== before.tailscalePort;
+    if (wasTailscale && (mode !== RemoteAccessMode.Tailscale || moved)) {
+      await this.unpublish(before.port, before.tailscalePort);
     }
     if (mode !== RemoteAccessMode.Tailscale) this.tailscaleAddress = null;
 
@@ -314,7 +332,9 @@ export class RemoteAccess {
       sessionId: null,
       kind: ActionKind.Access,
       target: 'remote access',
-      command: `remote access ${mode}${mode === RemoteAccessMode.Off ? '' : ` on port ${nextPort}`}`,
+      command: `remote access ${mode}${mode === RemoteAccessMode.Off ? '' : ` on port ${nextPort}`}${
+        mode === RemoteAccessMode.Tailscale ? `, HTTPS port ${next.tailscale_port}` : ''
+      }`,
       actor: ActionActor.Operator,
     });
     this.actions.finish(id, ActionOutcome.Ok);
@@ -346,7 +366,7 @@ export class RemoteAccess {
         : status.signedOut
           ? TailscaleState.SignedOut
           : TailscaleState.Stopped;
-      return { state, detail: null, platform };
+      return { state, detail: null, platform, dns_name: status.running ? status.dnsName : null };
     } catch (error) {
       if (!(error instanceof TailscaleUnavailable)) throw error;
       const state = {
@@ -356,7 +376,7 @@ export class RemoteAccess {
         // A CLI that is there but cannot answer has nothing running behind it, as the macOS app before its first start.
         failed: TailscaleState.Stopped,
       }[error.problem];
-      return { state, detail: error.problem === 'failed' ? error.message : null, platform };
+      return { state, detail: error.problem === 'failed' ? error.message : null, platform, dns_name: null };
     }
   }
 
@@ -371,7 +391,7 @@ export class RemoteAccess {
   }
 
   /** Fails at once, before anything changes, when Tailscale cannot serve. */
-  private async checkTailscale(localPort: number): Promise<void> {
+  private async checkTailscale(localPort: number, httpsPort: number): Promise<void> {
     try {
       const status = await this.tailscale.status();
       if (status.signedOut) {
@@ -384,9 +404,9 @@ export class RemoteAccess {
           'Tailscale Serve needs MagicDNS. Turn on MagicDNS for the tailnet, then try again.',
         );
       }
-      if ((await this.tailscale.holder(localPort)) === 'other') {
+      if ((await this.tailscale.holder(localPort, httpsPort)) === 'other') {
         throw new TailscaleUnavailable(
-          'Another server already answers on Tailscale Serve’s HTTPS port 443. Remove it with `tailscale serve`, then try again.',
+          `Another server already answers on Tailscale Serve’s HTTPS port ${httpsPort}. Remove it with \`tailscale serve\`, or pick another HTTPS port, then try again.`,
         );
       }
     } catch (error) {
@@ -399,7 +419,7 @@ export class RemoteAccess {
    * Points Tailscale Serve's root route at the Remote port, unless it already does. Another server's route is left
    * alone. `checked` skips the status read `checkTailscale` just made.
    */
-  private async publishOnTailscale(localPort: number, checked = false): Promise<void> {
+  private async publishOnTailscale(localPort: number, httpsPort: number, checked = false): Promise<void> {
     try {
       const status = await this.tailscale.status();
       if (!checked) {
@@ -409,22 +429,22 @@ export class RemoteAccess {
           throw new TailscaleUnavailable('Tailscale is not running. Start Tailscale, then Try again.');
         if (status.https === false) throw new TailscaleUnavailable(HTTPS_OFF);
       }
-      const holder = await this.tailscale.holder(localPort);
+      const holder = await this.tailscale.holder(localPort, httpsPort);
       if (holder === 'other') {
-        throw new TailscaleUnavailable('Another server already answers on Tailscale Serve’s HTTPS port 443.');
+        throw new TailscaleUnavailable(`Another server already answers on Tailscale Serve’s HTTPS port ${httpsPort}.`);
       }
-      if (holder === 'none') await this.tailscale.serve(localPort);
-      this.tailscaleAddress = status.dnsName === null ? null : `https://${status.dnsName}`;
+      if (holder === 'none') await this.tailscale.serve(localPort, httpsPort);
+      this.tailscaleAddress = status.dnsName === null ? null : tailscaleUrl(status.dnsName, httpsPort);
     } catch (error) {
       if (error instanceof TailscaleUnavailable) throw new ApiError(424, ErrorCode.TailscaleUnavailable, error.message);
       throw error;
     }
   }
 
-  /** Removes the Serve route this console added; a route on 443 pointing elsewhere stays. */
-  private async unpublish(localPort: number): Promise<void> {
+  /** Removes the Serve route this console added; a route on that HTTPS port pointing elsewhere stays. */
+  private async unpublish(localPort: number, httpsPort: number): Promise<void> {
     try {
-      if ((await this.tailscale.holder(localPort)) === 'ours') await this.tailscale.off();
+      if ((await this.tailscale.holder(localPort, httpsPort)) === 'ours') await this.tailscale.off(httpsPort);
     } catch (error) {
       this.log.warn(`could not remove the Tailscale Serve route: ${error instanceof Error ? error.message : error}`);
     }

@@ -4,6 +4,7 @@ import {
   BACKGROUND_ACTIVITY_SETTING,
   HANDOFF_TOKENS_SETTING,
   KEEP_AWAKE_SETTING,
+  MERGE_METHOD_SETTING,
   PRIVACY_SETTING,
   type RepoSettingId,
   STORAGE_CLEANUP_SETTING,
@@ -296,6 +297,14 @@ export const SETTINGS: SettingEntry[] = [
     section: 'Diffs',
     label: 'Open Changes proactively',
     store: browser(DIFF_SETTINGS.proactive.key),
+  },
+  {
+    id: 'merge-method',
+    tab: 'diffs',
+    section: 'Pull requests',
+    label: 'Default merge method',
+    keywords: 'squash rebase merge commit',
+    store: daemon(MERGE_METHOD_SETTING),
   },
   {
     id: 'open-pull-requests',

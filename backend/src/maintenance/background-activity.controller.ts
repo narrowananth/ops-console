@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Inject, Param, Put } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Param, Post, Put } from '@nestjs/common';
 import { type BackgroundActivity, backgroundLeaseSchema, Scope } from '@ops-console/shared';
 import { z } from 'zod';
 import { parseInput } from '../common/errors';
@@ -15,6 +15,14 @@ export class BackgroundActivityController {
 
   @Get()
   get(): { data: BackgroundActivity } {
+    return { data: this.background.snapshot() };
+  }
+
+  /** Reads the machine's lock and power now, as Diagnostics' Retry asks, instead of at the next interval. */
+  @Post('power-readings')
+  @HttpCode(200)
+  async readPower(): Promise<{ data: BackgroundActivity }> {
+    await this.background.readPower();
     return { data: this.background.snapshot() };
   }
 

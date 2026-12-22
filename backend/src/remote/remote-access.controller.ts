@@ -59,7 +59,7 @@ export class RemoteAccessController {
   @RequiresScope(LOOPBACK_ONLY)
   async set(@Body() body: unknown): Promise<{ data: RemoteAccessView }> {
     const input = parseInput(putRemoteAccessSchema, body, 'body');
-    return { data: await this.remote.set(input.mode, input.port) };
+    return { data: await this.remote.set(input.mode, input.port, input.tailscale_port) };
   }
 
   /** Whether Tailscale is installed, running and signed in, for the setup card. */

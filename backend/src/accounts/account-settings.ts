@@ -445,6 +445,31 @@ export class AccountSettingsStore {
     return account.checkTimeoutS === null ? fallbackMs : account.checkTimeoutS * 1000;
   }
 
+  /**
+   * Reset to defaults: Display name, Accent colour, Program, Launch arguments, Custom endpoint, Check timeout,
+   * Environment and Custom models all go back to none. Secret values and the endpoint key leave the Keychain.
+   */
+  async reset(account: AccountRow): Promise<void> {
+    await this.drop(account.id);
+    this.store.write((tx) => {
+      tx.update(claudeAccounts)
+        .set({
+          displayName: null,
+          accentColor: null,
+          program: null,
+          launchArgs: null,
+          endpointBaseUrl: null,
+          endpointAuth: null,
+          endpointHasKey: false,
+          checkTimeoutS: null,
+        })
+        .where(eq(claudeAccounts.id, account.id))
+        .run();
+      tx.delete(accountVariables).where(eq(accountVariables.accountId, account.id)).run();
+      tx.delete(accountModels).where(eq(accountModels.accountId, account.id)).run();
+    });
+  }
+
   /** The account's secret values and endpoint key leave the Keychain; its rows go with the account's own. */
   async drop(accountId: string): Promise<void> {
     await this.keychain.delete(endpointKey(accountId)).catch(() => {});

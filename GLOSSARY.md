@@ -113,6 +113,16 @@ model, subagent type and outcome as each run ends, with the cost priced then. It
 for as long as Ops Console runs here: deleting Sessions, the daily clean-up and retention never touch it.
 _Avoid_: analytics, rollups
 
+**Usage price**:
+What the Usage page costs a model's tokens at, per million: the console's list price for its family, a price the
+operator set in Prices, or, for a model no family matches, an estimate at the dearest family's price. A model a plan or
+the operator's own key pays for is not priced; its tokens are counted only. A price the operator sets costs past usage
+again; any other row keeps the cost it was written with.
+
+**Model alias**:
+A name the operator gives in Prices so that model ids starting with it are priced as another model, such as a
+gateway's name for a known model. Aliases do not chain.
+
 **Run outcome**:
 How one run ended, kept 90 days after it ended, also when its Session is deleted: the Session's
 title and kind as they were, the account, and for a failed run its failure class and exact error,
@@ -1501,3 +1511,17 @@ _Avoid_: strings file, dictionary
 **Time format**:
 The clock times show on: System default follows the host's own, or 12-hour or 24-hour whatever the host says. Kept per
 browser. Times use the host's regional settings even when the Interface language is another.
+
+**Device hub**:
+The Settings › Devices switch, off by default, under which the console lists the iOS simulators and Android emulators
+on its machine and starts and stops them. In this sense a device is a simulator or emulator, never a Paired device.
+_Avoid_: simulator panel
+
+**Agent device access**:
+The Settings › Devices switch, off by default and only on while the Device hub is, that gives the agent in the
+operator's chat the device tools: list, start and stop devices, open a link on one, picture its screen.
+
+**Device source**:
+A place devices come from other than the console's machine: a Mac over SSH, Expo Simulators, or a Simlock pool. Saved
+with a name; its token is in the Keychain. Save and Check ask it what devices it has.
+_Avoid_: device host

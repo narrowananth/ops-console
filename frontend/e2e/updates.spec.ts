@@ -23,7 +23,15 @@ const base = {
   tracks: { stable: null, nightly: null },
   continue_after_restart: true,
   rolled_back: null,
-  policy: { managed: false, mode: 'auto', allow_nightly: true, feed_url: null, message: null },
+  policy: {
+    managed: false,
+    mode: 'auto',
+    allow_nightly: true,
+    feed_url: null,
+    message: null,
+    organization: null,
+    support_url: null,
+  },
 };
 
 /** Answers `/api/updates` with `state`, and records what the page sends. */
@@ -150,4 +158,44 @@ test('the collapsed sidebar keeps the version with a dot for a newer one', async
   await expect(line).toHaveAttribute('title', 'v0.1.3 is out. Opens the version panel.');
   await expect(page.getByRole('region', { name: 'Update' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Expand sidebar' }).click();
+});
+
+test('About names the organization with Get help, copies the version and offers downloads when a check failed', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await updates(page, {
+    error: 'GitHub answered 502.',
+    policy: {
+      ...base.policy,
+      managed: true,
+      organization: 'Example Corp',
+      support_url: 'https://help.example.com/ops-console',
+    },
+  });
+  await page.goto(`${daemon.url}/settings?tab=about#token=${daemon.token}`);
+  const about = page.getByRole('region', { name: 'Ops Console', exact: true });
+  await expect(about).toContainText('Example Corp manages Ops Console on this machine.');
+  await expect(about.getByRole('link', { name: 'Get help' })).toHaveAttribute(
+    'href',
+    'https://help.example.com/ops-console',
+  );
+  await expect(about).toContainText('GitHub answered 502.');
+  await expect(about.getByRole('link', { name: 'Open downloads' })).toHaveAttribute('href', latest.url);
+
+  await about.getByRole('button', { name: 'Version 0.1.2, copy' }).click();
+  await expect(about.getByRole('button', { name: 'Version copied' })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('0.1.2');
+});
+
+test('switching track with no build on it says so and will not confirm', async ({ page }) => {
+  await updates(page, { channel: 'nightly', current: '0.1.3-nightly.20261221.1' });
+  await page.goto(`${daemon.url}/settings?tab=about#token=${daemon.token}`);
+  // The daemon runs a nightly, so picking Stable moves it; the plan reads Stable's newest build first.
+  await page.getByText('Stable', { exact: true }).click();
+  const dialog = page.getByRole('alertdialog', { name: 'Switch to Stable?' });
+  await expect(dialog).toContainText('No Stable build was found. Try again in a few minutes.');
+  await expect(dialog).not.toContainText('The newest Stable build is');
+  await expect(dialog.getByRole('button', { name: 'Switch to Stable' })).toBeDisabled();
 });

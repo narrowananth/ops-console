@@ -110,7 +110,7 @@ export const policyDocumentSchema = z.strictObject({
   schemaVersion: z.literal(1),
   /** Shown as "Managed by <organization>". */
   organization: z.string().trim().min(1),
-  supportUrl: z.url({ protocol: /^https?$/ }).optional(),
+  supportUrl: z.url({ protocol: /^(https?|mailto)$/ }).optional(),
   settings: z.record(z.string().min(1), managedSettingSchema).optional(),
   limits: limitsSchema.optional(),
 });
@@ -390,6 +390,8 @@ export type UpdatePolicy = {
   allowNightly: boolean;
   /** Who manages this machine; null when unmanaged or the policy cannot be read. */
   organization: string | null;
+  /** The policy's `supportUrl`, for Get help. */
+  supportUrl: string | null;
   /** Why updates are restricted, shown in place of update actions; null when unmanaged. */
   message: string | null;
 };
@@ -399,6 +401,7 @@ export const UNMANAGED_UPDATE_POLICY: UpdatePolicy = {
   feedUrl: null,
   allowNightly: true,
   organization: null,
+  supportUrl: null,
   message: null,
 };
 
@@ -412,13 +415,15 @@ export function managedNightlyDeniedMessage(organization: string): string {
 
 /** The Update policy a loaded policy sets; null (no policy) is unmanaged. */
 export function updatePolicyOf(policy: LoadedPolicy | null): UpdatePolicy {
-  const updates = policy?.document.limits?.updates;
-  if (policy === null || updates === undefined) return UNMANAGED_UPDATE_POLICY;
+  if (policy === null) return UNMANAGED_UPDATE_POLICY;
+  const updates = policy.document.limits?.updates;
+  const who = { organization: policy.document.organization, supportUrl: policy.document.supportUrl ?? null };
+  if (updates === undefined) return { ...UNMANAGED_UPDATE_POLICY, ...who };
   return {
     mode: updates.mode,
     feedUrl: updates.feedUrl ?? null,
     allowNightly: updates.allowNightly ?? true,
-    organization: policy.document.organization,
+    ...who,
     message: managedUpdatesMessage(policy.document.organization),
   };
 }
@@ -443,6 +448,7 @@ export function unusablePolicy(path: string, reason: string): UpdatePolicy {
     feedUrl: null,
     allowNightly: false,
     organization: null,
+    supportUrl: null,
     message: `Updates are off because Ops Console cannot use the managed policy at ${path} (${reason}). Contact your administrator.`,
   };
 }

@@ -181,6 +181,13 @@ describe('background activity', () => {
     background.lease('tab-3', { repo_ids: ['repo-a'], foreground: true });
     expect(background.fetchingRepoIds()).toEqual([]);
 
+    // A browser low on battery holds nothing while Pause for a browser low on battery is on.
+    await setProfile(BackgroundProfile.Balanced);
+    background.lease('tab-5', { repo_ids: ['repo-b'], foreground: true, low_power: true });
+    expect(background.fetchingRepoIds()).toEqual(['repo-a']);
+    await setProfile(BackgroundProfile.Balanced, { pause_on_client_low_power: false });
+    expect(background.fetchingRepoIds()).toEqual(['repo-a', 'repo-b']);
+
     const tooMany = await api(daemon).put('/background-activity/leases/tab-4', {
       repo_ids: Array.from({ length: 17 }, (_, at) => `r${at}`),
       foreground: true,
@@ -231,6 +238,35 @@ describe('background activity', () => {
     await background.readPower();
     vi.advanceTimersByTime(15 * 60_000);
     expect(polls).toHaveBeenCalledTimes(1);
+
+    // Off: no timed read at all, paused or not.
+    power.reading = { locked: false, low_power: false, on_battery: false };
+    await background.readPower();
+    settings.update({
+      background_activity: { profile: BackgroundProfile.Performance, overrides: { provider_check_minutes: 0 } },
+    });
+    vi.advanceTimersByTime(60 * 60_000);
+    expect(polls).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads the machine again at the power reading interval set, and the locked one while locked', async () => {
+    const { daemon, power, background } = await start();
+    const settings = daemon.app.get(SettingsService);
+    settings.update({
+      background_activity: {
+        profile: BackgroundProfile.Balanced,
+        overrides: { power_active_seconds: 15, power_idle_seconds: 120 },
+      },
+    });
+    expect((await read(daemon)).knobs).toMatchObject({ power_active_seconds: 15, power_idle_seconds: 120 });
+    expect(background.nextPowerReadSeconds()).toBe(15);
+    power.reading = { locked: true, low_power: false, on_battery: false };
+    await background.readPower();
+    expect(background.nextPowerReadSeconds()).toBe(120);
+    const refused = await api(daemon).patch('/settings', {
+      background_activity: { profile: 'balanced', overrides: { power_active_seconds: 1 } },
+    });
+    expect(refused.status).toBe(400);
   });
 });
 

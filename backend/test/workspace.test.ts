@@ -1193,6 +1193,15 @@ describe('pull requests', () => {
     expect(rows[0].actor).toBe('operator');
   });
 
+  it('keeps the Default merge method the Merge dialog starts with, and refuses one no host has', async () => {
+    const ctx = await start();
+    expect((await ctx.http.get('/settings')).body.data.merge_method).toBe('merge');
+    expect((await ctx.http.patch('/settings', { merge_method: 'squash' })).status).toBe(200);
+    expect((await ctx.http.get('/settings')).body.data.merge_method).toBe('squash');
+    const bad = await ctx.http.patch('/settings', { merge_method: 'octopus' });
+    expect(bad.body.error.code).toBe('validation_failed');
+  });
+
   it("lists every repository's pull requests under the host's owners, linking the imported Repo", async () => {
     const ctx = await start();
     ctx.host.ownerNames = ['octo-operator', 'acme'];

@@ -379,14 +379,18 @@ test('an agent with no account shows its empty state, and its card in Add an acc
   await expect(page.getByText('Could not load the agent accounts.')).toHaveCount(0);
 });
 
-test('General holds Language and time, Background work and On this machine, and no account', async ({ page }) => {
+test('General holds Language and time, Confirmations, Sidebar and lists, Background work and On this machine, and no account', async ({
+  page,
+}) => {
   await routeAccounts(page, TWO);
   await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
 
   const pane = page.getByRole('region', { name: 'General', exact: true });
   await expect(pane.getByRole('heading', { level: 2 })).toHaveText([
-    // Confirmations shows in the Desktop app only.
+    // Confirmations holds this browser's asks; only its Quit shortcut row is the Desktop app's.
     'Language and time',
+    'Confirmations',
+    'Sidebar and lists',
     'Background work',
     'On this machine',
   ]);
@@ -415,7 +419,11 @@ test('Add an account has a card per agent, whose menu starts the sign-in it name
   await card.focus();
   await page.keyboard.press('Enter');
   const menu = page.getByRole('menu', { name: 'Add a Claude Code account' });
-  await expect(menu.getByRole('menuitem')).toHaveText(['Sign in in this browser', 'Get a sign-in link']);
+  await expect(menu.getByRole('menuitem')).toHaveText([
+    'Sign in in this browser',
+    'Get a sign-in link',
+    'Name it first…',
+  ]);
   await expect(menu.getByRole('menuitem', { name: 'Sign in in this browser' })).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(menu.getByRole('menuitem', { name: 'Get a sign-in link' })).toBeFocused();
@@ -556,7 +564,7 @@ test('Google Gemini and Antigravity sign in in this browser only: no sign-in lin
   for (const agent of ['Google Gemini', 'Antigravity']) {
     await openMenu(page, page.getByRole('button', { name: `Add a ${agent} account` }));
     const menu = page.getByRole('menu', { name: `Add a ${agent} account` });
-    await expect(menu.getByRole('menuitem')).toHaveText(['Sign in in this browser']);
+    await expect(menu.getByRole('menuitem')).toHaveText(['Sign in in this browser', 'Name it first…']);
     await page.keyboard.press('Escape');
   }
 });

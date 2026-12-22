@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process';
-import { readdir, readFile } from 'node:fs/promises';
+import { appendFile, readdir, readFile } from 'node:fs/promises';
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
@@ -14,6 +14,8 @@ import {
   Scope,
   SessionState,
   summarizeTraceLines,
+  systemFootprintSchema,
+  traceFileStateSchema,
   traceFilesOldestFirst,
   traceSummarySchema,
 } from '@ops-console/shared';
@@ -45,6 +47,12 @@ const servers: Server[] = [];
 
 async function start(otlpEnv: NodeJS.ProcessEnv = {}): Promise<TestDaemon> {
   const daemon = await startTestDaemon({ modules: [{ module: BrokenModule }], otlpEnv });
+  running.push(daemon);
+  return daemon;
+}
+
+async function startIn(dataDir: string): Promise<TestDaemon> {
+  const daemon = await startTestDaemon({ dataDir });
   running.push(daemon);
   return daemon;
 }
@@ -188,6 +196,21 @@ describe('trace files', () => {
     );
   });
 
+  it('reports the file on disk with the lines that are no span as parse errors', async () => {
+    const dataDir = await tempDir();
+    const daemon = await startIn(dataDir);
+    expect((await get(daemon, '/diagnostics/trace-file')).body.data).toBeNull();
+    await get(daemon, '/settings').expect(200);
+    const first = traceFileStateSchema.parse((await get(daemon, '/diagnostics/trace-file')).body.data);
+    expect(first).toMatchObject({ files: 1, parse_errors: 0 });
+    expect(first.spans).toBeGreaterThanOrEqual(1);
+    expect(first.path).toBe(path.join(dataDir, 'traces', 'daemon.trace.ndjson'));
+    await appendFile(first.path, 'not json\n{"name":"half"}\n');
+    const after = traceFileStateSchema.parse((await get(daemon, '/diagnostics/trace-file')).body.data);
+    expect(after.parse_errors).toBe(2);
+    expect(after.bytes).toBeGreaterThan(first.bytes);
+  });
+
   it('rotates at its size: the file moves to .1, older ones up, and the oldest drops off', async () => {
     const dir = await tempDir();
     const file = path.join(dir, 'daemon.trace.ndjson');
@@ -264,6 +287,24 @@ describe('child processes', () => {
       .set(auth(daemon))
       .send({ signal: 'SIGINT', start_time_ms: 0 });
     expect([response.status, response.body.error.code]).toEqual([403, 'not_console_process']);
+  });
+});
+
+describe('system', () => {
+  it('reports the machine, the daemon, the readings and the logs folder', async () => {
+    const dataDir = await tempDir();
+    const daemon = await startIn(dataDir);
+    const system = systemFootprintSchema.parse((await get(daemon, '/diagnostics/system')).body.data);
+    expect(system.cpus).toBeGreaterThan(0);
+    expect(system.total_memory_bytes).toBeGreaterThan(0);
+    expect(system.data_folder).toBe(dataDir);
+    expect(system.daemon.pid).toBe(process.pid);
+    expect(system.collector.interval_ms).toBeGreaterThan(0);
+    expect(system.logs_folder.length).toBeGreaterThan(0);
+
+    const retried = await request(daemon.url).post('/api/diagnostics/resources/samples').set(auth(daemon));
+    expect(retried.status).toBe(200);
+    expect(retried.body.data.samples).toBeGreaterThanOrEqual(1);
   });
 });
 

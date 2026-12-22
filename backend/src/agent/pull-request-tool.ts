@@ -10,6 +10,7 @@ import {
 import { z } from 'zod';
 import { ApiError } from '../common/errors';
 import type { Store } from '../db/store';
+import { type DeviceTools, deviceTools } from './device-tools';
 import { type HtmlRenderTools, htmlRenderTools } from './html-render-tool';
 import { type IntegrationRunner, integrationInputSchema } from './integration-cli';
 import { type NewRelicQuery, newRelicQueryInputSchema, runNewRelicQuery } from './new-relic-tool';
@@ -264,6 +265,8 @@ export function consoleToolsServer(
     html?: { tools: HtmlRenderTools; localImages: boolean; callId: () => string } | null;
     /** `read_theme` and `set_theme`: the operator's chat restyles the console. */
     theme?: ThemeTools | null;
+    /** Simulators and emulators, while Agent device access is on. */
+    devices?: DeviceTools | null;
     /** Aborts when the operator stops the run. */
     signal?: AbortSignal;
   },
@@ -286,6 +289,7 @@ export function consoleToolsServer(
     groups = null,
     html = null,
     theme = null,
+    devices = null,
     signal,
   } = tools;
   return createSdkMcpServer({
@@ -362,6 +366,7 @@ export function consoleToolsServer(
       ...(sessionList ? [listSessionsTool(sessionList)] : []),
       ...(html ? htmlRenderTools(html.tools, sessionId, html.localImages, html.callId) : []),
       ...(theme ? themeTools(theme) : []),
+      ...(devices ? deviceTools(devices, signal) : []),
     ],
   });
 }

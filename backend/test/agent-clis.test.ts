@@ -22,6 +22,7 @@ import {
   installHow,
   parseVersion,
   RELEASE_AGE_MS,
+  removeCommand,
 } from '../src/updates/agent-clis.service';
 import { UpdatesModule } from '../src/updates/updates.module';
 import { removeDir, startTestDaemon, type TestDaemon, tempDir } from './helpers';
@@ -86,6 +87,7 @@ async function start(host = new FakeHost()) {
       request(daemon.url).post(`/api${url}`).set('Authorization', `Bearer ${daemon.token}`).send(body),
     patch: (url: string, body: object) =>
       request(daemon.url).patch(`/api${url}`).set('Authorization', `Bearer ${daemon.token}`).send(body),
+    delete: (url: string) => request(daemon.url).delete(`/api${url}`).set('Authorization', `Bearer ${daemon.token}`),
   };
   return { daemon, host, api, service: daemon.app.get(AgentClisService) };
 }
@@ -275,5 +277,78 @@ describe('agent CLI updates', () => {
     await service.sweep(now + 4 * RELEASE_AGE_MS);
     await service.settled();
     expect(host.runs).toHaveLength(2);
+  });
+
+  it('with Check for newer agent CLIs off, the timed sweep reads nothing and updates nothing; a manual check still reads', async () => {
+    const { api, host, service } = await start();
+    await api.patch('/settings', { agent_cli_auto_update: true, agent_cli_update_checks: false });
+    const now = Date.now();
+    await service.sweep(now);
+    await service.sweep(now + 2 * RELEASE_AGE_MS);
+    await service.settled();
+    expect(host.runs).toEqual([]);
+    const first = (await api.get('/updates/agent-clis')).body.data;
+    expect(first.update_checks).toBe(false);
+    expect(first.clis.every((cli: { latest: string | null }) => cli.latest === null)).toBe(true);
+    const checked = await api.post('/updates/agent-clis/checks');
+    expect(checked.body.data.clis.some((cli: { latest: string | null }) => cli.latest !== null)).toBe(true);
+  });
+});
+
+describe('removing an agent CLI', () => {
+  it('names the removal by the package manager that installed it, and none for its own installer or a manual one', () => {
+    const remove = (id: AgentCliId, at: string) => removeCommand(CLI_SPECS[id], how(id, at));
+    expect(remove(AgentCliId.Cursor, '/opt/homebrew/Caskroom/cursor-cli/2026.01.10-aaa/cursor-agent')).toEqual([
+      'brew',
+      'uninstall',
+      '--cask',
+      'cursor-cli',
+    ]);
+    expect(remove(AgentCliId.Claude, '/usr/local/lib/node_modules/@anthropic-ai/claude-code/cli.js')).toEqual([
+      'npm',
+      'uninstall',
+      '-g',
+      '--prefix',
+      '/usr/local',
+      '@anthropic-ai/claude-code',
+    ]);
+    expect(
+      remove(AgentCliId.Claude, '/Users/me/Library/pnpm/global/5/node_modules/@anthropic-ai/claude-code/cli.js'),
+    ).toEqual(['pnpm', 'remove', '-g', '@anthropic-ai/claude-code']);
+    expect(remove(AgentCliId.Claude, '/Users/me/.local/share/claude/versions/2.1.0')).toBeNull();
+    expect(remove(AgentCliId.Claude, '/nix/store/abc/bin/claude')).toBeNull();
+  });
+
+  it('removes a Homebrew CLI, then lists it missing; refuses its own installer, and while a run of its agent goes', async () => {
+    class RemovingHost extends FakeHost {
+      override async run(command: string, args: string[]) {
+        this.runs.push([command, ...args]);
+        if (args[0] === 'uninstall') this.found['cursor-agent'] = null;
+        return { code: 0, output: 'Uninstalling Cask cursor-cli' };
+      }
+    }
+    const { api, host, service, daemon } = await start(new RemovingHost());
+    const listed = (await api.get('/updates/agent-clis')).body.data.clis;
+    expect(listed.map((cli: { remove_command: string | null }) => cli.remove_command)).toEqual([
+      null,
+      'brew uninstall --cask cursor-cli',
+    ]);
+
+    const own = await api.delete('/updates/agent-clis/claude');
+    expect(own.status).toBe(409);
+    expect(own.body.error.message).toBe("The console can't remove this CLI: remove it with its own installer.");
+
+    const run = runGoing(daemon, Model.CursorAuto);
+    const busy = await api.delete('/updates/agent-clis/cursor-agent');
+    expect(busy.body.error.message).toBe('Runs are using Cursor. Finish or stop them, then remove it.');
+    daemon.app.get<Store>(STORE).write((tx) => {
+      tx.update(sessions).set({ state: SessionState.Idle }).where(eq(sessions.id, run)).run();
+    });
+
+    expect((await api.delete('/updates/agent-clis/cursor-agent')).status).toBe(202);
+    await service.settled();
+    expect(host.runs).toEqual([['brew', 'uninstall', '--cask', 'cursor-cli']]);
+    const cursor = (await api.get('/updates/agent-clis')).body.data.clis[1];
+    expect(cursor).toMatchObject({ status: AgentCliStatus.Missing, last: { ok: true, message: 'Removed.' } });
   });
 });

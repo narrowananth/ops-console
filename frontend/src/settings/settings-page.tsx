@@ -14,12 +14,14 @@ import { AppearancePane } from './appearance-pane';
 import { ArchivePane } from './archive-pane';
 import { BrowserPane } from './browser-pane';
 import { ChatPane } from './chat-pane';
+import { DevicesPane } from './devices-pane';
 import { DiagnosticsPane } from './diagnostics-pane';
 import { DiffsPane } from './diffs-pane';
 import { GeneralPane } from './general-pane';
 import { GitHostsPane } from './git-hosts-pane';
 import { IssueTrackersPane } from './issue-trackers-pane';
 import { KeybindingsPane } from './keybindings-pane';
+import { LicensesPane } from './licenses-pane';
 import { ManagedBanner } from './managed-setting';
 import { McpClientsPane } from './mcp-clients-pane';
 import { REPO_SCOPED_TABS, type SettingEntry, settingEntry } from './registry';
@@ -47,7 +49,14 @@ const SETTINGS_SCOPED: SettingsTab[] = [
   'worktrees',
   'git-hosts',
   'trackers',
+  'devices',
 ];
+
+/** What a Paired device without the `settings` Scope can't do on a tab, said in the tab's own terms. */
+const READ_ONLY_NOTE: Partial<Record<SettingsTab, string>> = {
+  accounts:
+    "This device can see the agent accounts and their usage, but can't add, sign in, sign out, switch, enable or set up an account, or update the agent CLIs.",
+};
 
 /** How long a section or row a link names may take to draw, its tab's data still loading, before the page stops looking. */
 const REVEAL_WAIT_MS = 3000;
@@ -231,8 +240,9 @@ function SettingsTabs() {
           <ManagedBanner />
           {shownRepo && <RepoScopeNote repo={shownRepo} />}
           {readOnly && (
-            <p className="m-0 mb-4 text-xs text-neutral-700">
-              This device can read this tab but not change it. Pair it with the settings scope to change it.
+            <p role="note" className="m-0 mb-4 text-xs text-neutral-700">
+              {READ_ONLY_NOTE[tab] ?? 'This device can read this tab but not change it.'} Pair it with the settings
+              scope to change it.
             </p>
           )}
           <div ref={(node) => node?.toggleAttribute('inert', readOnly)} className="contents">
@@ -262,6 +272,7 @@ function SettingsTabs() {
             {tab === 'git-hosts' && <GitHostsPane />}
             {tab === 'trackers' && <IssueTrackersPane />}
             {tab === 'browser' && <BrowserPane />}
+            {tab === 'devices' && <DevicesPane />}
             {tab === 'storage' && <StoragePane />}
             {tab === 'archive' && <ArchivePane />}
           </div>
@@ -269,6 +280,7 @@ function SettingsTabs() {
           {tab === 'mcp' && <McpClientsPane />}
           {tab === 'diagnostics' && <DiagnosticsPane />}
           {tab === 'about' && <AboutPane />}
+          {tab === 'licenses' && <LicensesPane />}
         </section>
       </div>
     </ListPage>

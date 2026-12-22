@@ -217,6 +217,8 @@ export const claudeAccounts = sqliteTable(
     endpointAuth: text('endpoint_auth').$type<EndpointAuth>(),
     /** Whether `account-endpoint:<id>` holds the endpoint's key; the key itself is never here. */
     endpointHasKey: integer('endpoint_has_key', { mode: 'boolean' }).notNull().default(false),
+    /** Off, the console never reads the account's usage from its provider; its runs still report theirs. */
+    readUsage: bool('read_usage').notNull().default(true),
   },
   (table) => [
     uniqueIndex('claude_accounts_config_dir_idx').on(sql`ifnull(${table.configDir}, '')`),

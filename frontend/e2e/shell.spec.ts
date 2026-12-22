@@ -53,9 +53,9 @@ test('the sidebar holds every page, and Setup and Connections are no page of it'
   // No Connections page: the agent saves them in a Session, and the old address opens Sessions.
   await page.goto(`${daemon.url}/connections`);
   await expect(page).toHaveURL(/\/sessions$/);
-  // An address no page has goes back to the last page.
+  // The old Setup address opens Welcome.
   await page.goto(`${daemon.url}/setup`);
-  await expect(page).toHaveURL(/\/sessions$/);
+  await expect(page).toHaveURL(/\/welcome$/);
 
   await page.getByRole('button', { name: 'Collapse sidebar' }).click();
   await nav.getByRole('link', { name: 'Monitor' }).hover();
@@ -287,14 +287,15 @@ test('two neighbouring sidebar items never touch, so the selected one’s shadow
   }
 });
 
-test('a visit to /setup or /permissions opens the Sessions page, and no screen names the Setup agent', async ({
+test('a visit to /setup opens Welcome, /permissions the Sessions page, and no screen names the Setup agent', async ({
   page,
 }) => {
-  for (const old of ['/setup', '/permissions']) {
-    await page.goto(`${daemon.url}${old}#token=${daemon.token}`);
-    await expect(page.getByRole('heading', { name: 'Sessions', level: 1 })).toBeVisible();
-    expect(new URL(page.url()).pathname).toBe('/sessions');
-  }
+  await page.goto(`${daemon.url}/setup#token=${daemon.token}`);
+  await expect(page.getByRole('heading', { name: 'Welcome to Ops Console' })).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe('/welcome');
+  await page.goto(`${daemon.url}/permissions#token=${daemon.token}`);
+  await expect(page.getByRole('heading', { name: 'Sessions', level: 1 })).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe('/sessions');
   await expect(page.getByRole('navigation').getByRole('link', { name: /Setup|Permissions/ })).toHaveCount(0);
 });
 

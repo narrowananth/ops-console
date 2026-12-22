@@ -333,7 +333,7 @@ export class SessionsService {
   list(query: z.infer<typeof sessionListQuerySchema>): Page<Session> {
     const filters: (SQL | undefined)[] = [
       query.kind === undefined ? undefined : eq(sessions.kind, query.kind),
-      query.q ? sql`instr(lower(${sessions.title}), lower(${query.q})) > 0` : undefined,
+      query.q ? matching(query.q, query.archived === 'true') : undefined,
       query.archived === 'true' ? isNotNull(sessions.archivedAt) : isNull(sessions.archivedAt),
       // Kept with a removed Repo: they come back when the operator imports it again.
       sql`(${sessions.repoId} is null or ${sessions.repoId} not in (select ${repos.id} from ${repos} where ${repos.removedAt} is not null))`,
@@ -822,4 +822,14 @@ function checkKindFields(input: NewSession): void {
           ? !hasRepo && !hasPr
           : !hasRepo && !hasBranch && !hasPr;
   if (!ok) throw validationFailed(`invalid fields for a ${input.kind} session`);
+}
+
+/**
+ * A search of the Session list: the title; in the Archive also the branch and the Repo's name and folder, as Settings › Archive
+ * lists them.
+ */
+function matching(q: string, archived: boolean): SQL {
+  const title = sql`instr(lower(${sessions.title}), lower(${q})) > 0`;
+  if (!archived) return title;
+  return sql`(${title} or instr(lower(coalesce(${sessions.branch}, '')), lower(${q})) > 0 or ${sessions.repoId} in (select ${repos.id} from ${repos} where instr(lower(${repos.name}), lower(${q})) > 0 or instr(lower(${repos.path}), lower(${q})) > 0))`;
 }

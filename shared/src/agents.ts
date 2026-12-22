@@ -1651,6 +1651,8 @@ export const claudeAccountSchema = z.object({
   /** Claude usage resets the account may claim, by kind, from its last usage read; empty when it has none. In memory. */
   reset_credits: z.array(resetCreditOptionSchema).default([]),
   last_checked_at: z.string().nullable(),
+  /** Off, the console never reads this account's usage from its provider; runs still report theirs. */
+  read_usage: z.boolean().default(true),
   created_at: z.string(),
   is_active: z.boolean(),
   smart_note: z.string().optional(),
@@ -1680,6 +1682,7 @@ export const startLoginSchema = z.object({
 export const accountPatchSchema = z
   .object({
     enabled: z.boolean().optional(),
+    read_usage: z.boolean().optional(),
     display_name: z.string().trim().min(1).max(60).nullable().optional(),
     accent_color: z.string().regex(ACCENT_COLOR, 'a colour as #RRGGBB').nullable().optional(),
     launch_args: z.string().trim().min(1).max(LAUNCH_ARGS_MAX).nullable().optional(),
@@ -1759,7 +1762,20 @@ export const usageReadSchema = z.object({
 export type UsageRead = z.infer<typeof usageReadSchema>;
 
 /** `POST /agent-accounts`. */
-export const addAccountSchema = z.object({ agent: z.enum(Agent).default(Agent.Claude) });
+export const addAccountSchema = z.object({
+  agent: z.enum(Agent).default(Agent.Claude),
+  /** The Display name it shows by from the start; none keeps its email once signed in. */
+  display_name: z.string().trim().min(1).max(60).optional(),
+});
+
+/** `DELETE /agent-accounts/:id/logins?keep=true`: Skip for now keeps a new account that has not signed in. */
+export const cancelLoginQuerySchema = z.object({ keep: z.enum(['true', 'false']).optional() });
+
+/** Where an agent's provider shows the plan's usage, for an account's Manage usage link. */
+export const MANAGE_USAGE_URL: Partial<Record<Agent, string>> = {
+  [Agent.Codex]: 'https://chatgpt.com/codex/settings/usage',
+  [Agent.Claude]: 'https://claude.ai/settings/usage',
+};
 
 /** An account of an agent other than Claude Code has no command: it signs in through the console. */
 export const addedAccountSchema = z.object({ account: claudeAccountSchema, sign_in_command: z.string().nullable() });
@@ -1928,6 +1944,41 @@ export function accountNameOf(
   return { name: gone ? (gone.email ?? gone.label) : UNKNOWN_ACCOUNT, removed: true };
 }
 
+/** Where a model's price on the Usage page comes from. */
+export enum UsagePriceSource {
+  /** The console's list price for the model's family. */
+  List = 'list',
+  /** A price the operator set in Usage › Prices. */
+  Custom = 'custom',
+  /** No family matched: priced like the dearest, so the estimate is never too low. */
+  Estimate = 'estimate',
+  /** No price per token: the plan or the operator's own API key pays, so tokens are counted only. */
+  Unpriced = 'unpriced',
+}
+
+/** A price the operator set for a model, per million tokens. `model` matches an id exactly or as its start. */
+export const usagePriceSchema = z.object({
+  model: z.string().trim().min(1).max(120),
+  input: z.number().min(0).max(10_000),
+  output: z.number().min(0).max(10_000),
+  cache_read: z.number().min(0).max(10_000),
+  cache_write: z.number().min(0).max(10_000),
+});
+export type UsagePrice = z.infer<typeof usagePriceSchema>;
+
+/** A Model alias: ids that start with `alias` are priced as `model`, such as a gateway's name for a known model. */
+export const usageModelAliasSchema = z.object({
+  alias: z.string().trim().min(1).max(120),
+  model: z.string().trim().min(1).max(120),
+});
+export type UsageModelAlias = z.infer<typeof usageModelAliasSchema>;
+
+/** Settings keys of Usage › Prices. */
+export const USAGE_PRICES = 'usage_prices';
+export const USAGE_MODEL_ALIASES = 'usage_model_aliases';
+export const usagePricesSchema = z.array(usagePriceSchema).max(100);
+export const usageModelAliasesSchema = z.array(usageModelAliasSchema).max(100);
+
 /** `GET /agent-accounts/usage`: `account` is an account id, `cliproxy`, or `none` for runs that have no account. */
 export const accountUsageQuerySchema = z.object({
   range: z.enum(UsageRange).default(UsageRange.Week),
@@ -1964,8 +2015,60 @@ export const accountUsageSchema = z.object({
         z.object({ account_id: accountIdOrNull, cost_usd: z.number(), tokens: z.number().default(0) }),
       ),
       by_work: z.array(z.object({ work: z.string(), cost_usd: z.number() })),
+      /** The day's cost and tokens per model, `''` for tokens a run did not split by model. */
+      by_model: z.array(z.object({ model: z.string(), cost_usd: z.number(), tokens: z.number() })).default([]),
     }),
   ),
+  /** Today only: each local hour so far, its cost per account, read from the runs kept 90 days. Null for longer ranges. */
+  hours: z
+    .array(
+      z.object({
+        /** The hour's start, ISO. */
+        at: z.string(),
+        cost_usd: z.number(),
+        tokens: z.number(),
+        runs: z.number().int(),
+        by_account: z.array(z.object({ account_id: accountIdOrNull, cost_usd: z.number() })),
+      }),
+    )
+    .nullable()
+    .default(null),
+  /** Each model's tokens and cost in the range, dearest first. */
+  models: z
+    .array(
+      z.object({
+        /** `''` for tokens a run did not split by model. */
+        model: z.string(),
+        tokens: tokenCountsSchema,
+        total_tokens: z.number(),
+        cost_usd: z.number(),
+        cost_by_type: z.object({
+          input: z.number(),
+          output: z.number(),
+          cache_read: z.number(),
+          cache_write: z.number(),
+        }),
+        /** What the cache reads saved against paying the input price for them. */
+        cache_savings_usd: z.number(),
+        price: z.enum(UsagePriceSource),
+        /** The model a Model alias prices it as; null when none does. */
+        priced_as: z.string().nullable(),
+      }),
+    )
+    .default([]),
+  /** The cost of each kind of token across the range; a run's tokens not split by model are in `other`. */
+  cost_by_type: z
+    .object({
+      input: z.number(),
+      output: z.number(),
+      cache_read: z.number(),
+      cache_write: z.number(),
+      other: z.number(),
+    })
+    .default({ input: 0, output: 0, cache_read: 0, cache_write: 0, other: 0 }),
+  cache_savings_usd: z.number().default(0),
+  /** Tokens on models with no price per token (a plan or the operator's own key pays them), counted but not costed. */
+  unpriced_tokens: z.number().default(0),
   accounts: z.array(
     z.object({
       account_id: accountIdOrNull,

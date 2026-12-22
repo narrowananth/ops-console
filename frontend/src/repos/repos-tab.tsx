@@ -6,6 +6,7 @@ import { Empty } from '../components/ui/empty';
 import { Segmented } from '../components/ui/segmented';
 import { cardColumns } from '../lib/card-columns';
 import { useRepos } from '../lib/queries';
+import { useRepoOrder } from '../settings/general-preferences';
 import { AddRepo } from './add-repo';
 import { RepoCard } from './repo-card';
 import { groupHeading, inRepoOrder } from './repo-order';
@@ -30,11 +31,12 @@ export function ReposTab() {
   // Held here, not in the card: a new Repo group remounts the card under another heading.
   const [settingsOf, setSettingsOf] = useState<string | null>(null);
   const all = repos.data?.data ?? [];
+  const [order] = useRepoOrder();
   const settingsRepo = all.find((repo) => repo.id === settingsOf) ?? null;
   const attention = all.filter(needsAttention).length;
   const needle = query.trim().toLowerCase();
   // Repo groups as headings, pinned Repos first in each.
-  const listed = inRepoOrder(all).filter(
+  const listed = inRepoOrder(all, order).filter(
     (repo) => (show === 'all' || needsAttention(repo)) && (needle === '' || matches(repo, needle)),
   );
 

@@ -8,12 +8,16 @@ import {
   type RemoteAccess,
   RemoteAccessMode,
   Scope,
+  TAILSCALE_HTTPS_PORT_DEFAULT,
   TailscaleState,
+  tailscaleUrl,
 } from '@ops-console/shared';
 import qrcode from 'qrcode-generator';
-import { type ReactNode, useCallback, useEffect, useId, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Section } from '../app/page';
 import { Button, Spinner } from '../components/ui/button';
+import { Checkbox } from '../components/ui/checkbox';
+import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { Dropdown } from '../components/ui/dropdown';
 import { Empty } from '../components/ui/empty';
 import { ManagedNote } from '../components/ui/managed-note';
@@ -78,7 +82,7 @@ export function RemoteAccessPane() {
     <div>
       <ModeSection access={access} />
       {access.mode !== RemoteAccessMode.Off && <PairSection access={access} />}
-      <DevicesSection />
+      <DevicesSection requireApproval={access.require_approval} />
       <SignInsSection />
       <ScriptTokensSection />
     </div>
@@ -190,11 +194,19 @@ function ModeSection({ access }: { access: RemoteAccess }) {
   // starting it and signing in.
   const [wantsTailscale, setWantsTailscale] = useState(false);
   const { mutate } = set;
+  // Tailscale HTTPS asks first, for its port with the address it gives; leaving it asks too.
+  const [settingUp, setSettingUp] = useState(false);
+  const [leavingTo, setLeavingTo] = useState<RemoteAccessMode | null>(null);
   const apply = useCallback(
-    (mode: RemoteAccessMode) => {
+    (mode: RemoteAccessMode, tailscalePort?: number) => {
       setPicked(mode);
       if (mode !== RemoteAccessMode.Tailscale) setWantsTailscale(false);
-      mutate(portValid && portNumber !== access.port ? { mode, port: portNumber } : { mode }, {
+      const input = {
+        mode,
+        ...(portValid && portNumber !== access.port ? { port: portNumber } : {}),
+        ...(tailscalePort === undefined ? {} : { tailscale_port: tailscalePort }),
+      };
+      mutate(input, {
         onError: (failure) => {
           if (failure instanceof ApiError && failure.code === ErrorCode.TailscaleUnavailable) {
             setWantsTailscale(mode === RemoteAccessMode.Tailscale);
@@ -215,6 +227,12 @@ function ModeSection({ access }: { access: RemoteAccess }) {
     });
   }, [refetch, apply]);
   const setupShown = tailscaleTrouble && check.data?.state !== TailscaleState.Running;
+  const pick = (next: RemoteAccessMode) => {
+    if (next === access.mode && next !== RemoteAccessMode.Tailscale) return;
+    if (next === RemoteAccessMode.Tailscale) setSettingUp(true);
+    else if (access.mode === RemoteAccessMode.Tailscale) setLeavingTo(next);
+    else apply(next);
+  };
   const error = set.error?.message ?? approval.error?.message ?? access.error;
   const retryMode = wantsTailscale ? RemoteAccessMode.Tailscale : access.mode;
   const mode = picked ?? access.mode;
@@ -247,7 +265,7 @@ function ModeSection({ access }: { access: RemoteAccess }) {
           <div className="flex items-center gap-2">
             {set.isPending && <Spinner />}
             {modesLimited && organization !== null && <ManagedNote organization={organization} />}
-            <Segmented label="Remote access" hideLabel value={mode} options={modeOptions} onChange={apply} />
+            <Segmented label="Remote access" hideLabel value={mode} options={modeOptions} onChange={pick} />
           </div>
         </Row>
         <Row
@@ -296,7 +314,41 @@ function ModeSection({ access }: { access: RemoteAccess }) {
             </Button>
           )}
         </Row>
+        {access.mode === RemoteAccessMode.Tailscale && (
+          <Row
+            title="Tailscale HTTPS port"
+            text={`Tailscale Serve answers on port ${access.tailscale_port} of this machine's tailnet name.`}
+          >
+            <Button className={SMALL} disabled={set.isPending} onClick={() => setSettingUp(true)}>
+              Change
+            </Button>
+          </Row>
+        )}
         <Addresses addresses={access.addresses} />
+        {settingUp && (
+          <TailscaleHttpsDialog
+            port={access.tailscale_port}
+            onCancel={() => setSettingUp(false)}
+            onConfirm={(tailscalePort) => {
+              setSettingUp(false);
+              apply(RemoteAccessMode.Tailscale, tailscalePort);
+            }}
+          />
+        )}
+        {leavingTo !== null && (
+          <ConfirmDialog
+            title="Turn off Tailscale HTTPS?"
+            action="Turn off"
+            onCancel={() => setLeavingTo(null)}
+            onConfirm={() => {
+              apply(leavingTo);
+              setLeavingTo(null);
+            }}
+          >
+            The console removes its Tailscale Serve route on port {access.tailscale_port}. Devices paired over Tailscale
+            can't reach it until you turn Tailscale back on.
+          </ConfirmDialog>
+        )}
         {setupShown && (
           <TailscaleSetup
             check={check.data}
@@ -319,6 +371,67 @@ function ModeSection({ access }: { access: RemoteAccess }) {
         )}
       </div>
     </Section>
+  );
+}
+
+/**
+ * Set up Tailscale HTTPS: the HTTPS port Tailscale Serve answers on, and the address it gives. A machine where
+ * Tailscale is not running shows no address yet; turning on then says why and shows the setup card.
+ */
+function TailscaleHttpsDialog({
+  port,
+  onCancel,
+  onConfirm,
+}: {
+  port: number;
+  onCancel: () => void;
+  onConfirm: (port: number) => void;
+}) {
+  const check = useTailscaleCheck(true);
+  const [typed, setTyped] = useState(String(port || TAILSCALE_HTTPS_PORT_DEFAULT));
+  const field = useRef<HTMLInputElement>(null);
+  const portId = useId();
+  const value = Number(typed);
+  const valid = /^\d+$/.test(typed.trim()) && Number.isInteger(value) && value >= 1 && value <= 65535;
+  const dnsName = check.data?.dns_name ?? null;
+  return (
+    <ConfirmDialog
+      title="Set up Tailscale HTTPS?"
+      action="Turn on"
+      disabled={!valid}
+      initialFocus={field}
+      onCancel={onCancel}
+      onConfirm={() => onConfirm(value)}
+    >
+      <div className="flex flex-col gap-3">
+        <span>
+          Tailscale Serve sends HTTPS on your tailnet to this console's Remote port, with Tailscale's certificate.
+        </span>
+        <label htmlFor={portId} className="flex flex-col gap-1 text-xs font-semibold text-text">
+          HTTPS port
+          <input
+            id={portId}
+            ref={field}
+            inputMode="numeric"
+            value={typed}
+            onChange={(event) => setTyped(event.target.value)}
+            aria-invalid={!valid}
+            className={`${INPUT} w-24`}
+          />
+        </label>
+        {!valid && <span className="text-xs text-accent-700">Enter a port from 1 to 65535.</span>}
+        <div className="rounded-md border border-line px-3 py-2">
+          <div className="text-xs font-semibold text-neutral-700">HTTPS address</div>
+          <code data-testid="tailscale-preview" className="block truncate text-xs text-text">
+            {check.isPending
+              ? 'Reading Tailscale…'
+              : dnsName && valid
+                ? tailscaleUrl(dnsName, value)
+                : 'No MagicDNS name yet: Tailscale is not running here.'}
+          </code>
+        </div>
+      </div>
+    </ConfirmDialog>
   );
 }
 
@@ -506,10 +619,15 @@ function PairSection({ access }: { access: RemoteAccess }) {
 }
 
 /** Devices waiting for approval, then every Paired device with Rename, Revoke and Remove. */
-function DevicesSection() {
+function DevicesSection({ requireApproval }: { requireApproval: boolean }) {
   const query = usePairedDevices();
   const waiting = query.data?.filter((device) => device.state === PairedDeviceState.Pending) ?? [];
-  const paired = query.data?.filter((device) => device.state !== PairedDeviceState.Pending) ?? [];
+  const active = query.data?.filter((device) => device.state === PairedDeviceState.Active) ?? [];
+  const ended =
+    query.data?.filter(
+      (device) => device.state === PairedDeviceState.Expired || device.state === PairedDeviceState.Revoked,
+    ) ?? [];
+  const [showEnded, setShowEnded] = useState(false);
   return (
     <>
       {waiting.length > 0 && (
@@ -524,19 +642,51 @@ function DevicesSection() {
           </ul>
         </Section>
       )}
-      <Section title="Paired devices" sub="A device unused for 30 days expires. Revoke ends a device at once.">
+      <Section
+        title="Paired devices"
+        sub={
+          <>
+            A device unused for 30 days expires. Revoke ends a device at once.{' '}
+            {query.data && (
+              <span data-testid="devices-summary">
+                {active.length} active{ended.length > 0 && `, ${ended.length} ended`}.
+              </span>
+            )}
+          </>
+        }
+      >
         {query.isPending ? (
           <Empty>Loading devices…</Empty>
         ) : query.isError ? (
           <Empty>Could not read the devices: {query.error.message}</Empty>
-        ) : paired.length === 0 ? (
+        ) : active.length + ended.length === 0 ? (
           <Empty>No devices paired.</Empty>
         ) : (
-          <ul className="m-0 list-none divide-y divide-line p-0">
-            {paired.map((device) => (
-              <DeviceRow key={device.id} device={device} />
-            ))}
-          </ul>
+          <>
+            {active.length > 0 && (
+              <ul className="m-0 list-none divide-y divide-line p-0">
+                {active.map((device) => (
+                  <DeviceRow key={device.id} device={device} requireApproval={requireApproval} />
+                ))}
+              </ul>
+            )}
+            {ended.length > 0 && (
+              <div className="border-t border-line px-5 py-3">
+                <Button className={SMALL} aria-expanded={showEnded} onClick={() => setShowEnded((now) => !now)}>
+                  {showEnded
+                    ? 'Hide ended devices'
+                    : `Show ${ended.length} ended ${ended.length === 1 ? 'device' : 'devices'}`}
+                </Button>
+              </div>
+            )}
+            {showEnded && (
+              <ul aria-label="Ended devices" className="m-0 list-none divide-y divide-line border-t border-line p-0">
+                {ended.map((device) => (
+                  <DeviceRow key={device.id} device={device} requireApproval={requireApproval} />
+                ))}
+              </ul>
+            )}
+          </>
         )}
         <SignOutOthers />
       </Section>
@@ -544,9 +694,12 @@ function DevicesSection() {
   );
 }
 
-function DeviceRow({ device }: { device: PairedDevice }) {
+function DeviceRow({ device, requireApproval }: { device: PairedDevice; requireApproval: boolean }) {
   const action = usePairedDeviceAction();
+  const approval = useSetRequireApproval();
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [revoking, setRevoking] = useState(false);
+  const [alsoRequire, setAlsoRequire] = useState(false);
   const active = device.state === PairedDeviceState.Active;
   return (
     <li className="flex flex-wrap items-center gap-4 px-5 py-3">
@@ -599,11 +752,42 @@ function DeviceRow({ device }: { device: PairedDevice }) {
           <Button
             className={SMALL}
             disabled={action.isPending}
-            onClick={() => action.mutate({ kind: 'end', id: device.id })}
+            onClick={() => (active ? setRevoking(true) : action.mutate({ kind: 'end', id: device.id }))}
           >
             {active ? 'Revoke' : 'Remove'}
           </Button>
         </div>
+      )}
+      {revoking && (
+        <ConfirmDialog
+          title={`Revoke ${device.name}?`}
+          action="Revoke"
+          pending={action.isPending}
+          onCancel={() => setRevoking(false)}
+          onConfirm={() =>
+            action.mutate(
+              { kind: 'end', id: device.id },
+              {
+                onSuccess: () => {
+                  if (alsoRequire) approval.mutate({ require_approval: true });
+                  setRevoking(false);
+                },
+              },
+            )
+          }
+        >
+          <div className="flex flex-col gap-3">
+            <span>It is signed out at once. To use the console again it has to pair with a new code.</span>
+            {!requireApproval && (
+              <label className="flex items-start gap-2 text-text">
+                <Checkbox checked={alsoRequire} onChange={setAlsoRequire} className="mt-0.5" />
+                <span>
+                  Also require approval for new devices, so a code that got out can't let a device in without you.
+                </span>
+              </label>
+            )}
+          </div>
+        </ConfirmDialog>
       )}
     </li>
   );

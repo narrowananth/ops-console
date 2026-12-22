@@ -1,10 +1,13 @@
-import { formatBytes, type Maintenance } from '@ops-console/shared';
+import { formatBytes, type Maintenance, RECLAIM_OFFER_BYTES } from '@ops-console/shared';
+import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
+import { z } from 'zod';
 import { Section } from '../app/page';
 import { Button, Spinner } from '../components/ui/button';
 import { Toggle } from '../components/ui/toggle';
 import { useMaintenance, useReclaim, useSetKeepAwake } from '../lib/maintenance-queries';
 import { useContinueAfterRestart, useUpdates } from '../lib/queries';
+import { useStored } from '../lib/remember';
 import { BackgroundActivityRows } from './background-activity';
 import { ManagedSetting } from './managed-setting';
 import { SettingRow } from './setting-row';
@@ -88,6 +91,11 @@ export function MaintenanceSection() {
   const database = maintenance.data?.database;
   const reclaiming = database?.reclaiming === true || reclaim.isPending;
   const last = database ? lastReclaim(database.last) : null;
+  // Dismiss hides the offer in this browser until another 1 GiB is free inside the file.
+  const [dismissedAt, setDismissedAt] = useStored('reclaim-dismissed-bytes', z.number().nullable(), null);
+  const dismissed =
+    database !== undefined && dismissedAt !== null && database.reclaimable_bytes < dismissedAt + RECLAIM_OFFER_BYTES;
+  const offered = database?.offered === true && !dismissed;
   return (
     <div id="maintenance" className="mb-8 scroll-mt-6">
       <Section
@@ -116,9 +124,11 @@ export function MaintenanceSection() {
             <>
               {database
                 ? `${formatBytes(database.bytes)}, ${formatBytes(database.reclaimable_bytes)} reclaimable. ${
-                    database.offered
+                    offered
                       ? 'Reclaim gives it back to the disk. Runs pause while it works and play again after.'
-                      : 'Nothing needs reclaiming.'
+                      : database.offered
+                        ? 'Reclaim dismissed; it is offered again once another 1 GiB is free.'
+                        : 'Nothing needs reclaiming.'
                   }`
                 : '–'}
               {last && <span className="mt-1 block">{last}</span>}
@@ -130,16 +140,27 @@ export function MaintenanceSection() {
             </>
           }
         >
-          {(database?.offered || reclaiming) && (
-            <Button
-              className="px-3 py-1.25 text-xs"
-              disabled={reclaiming}
-              title="Rebuild the database file without its free pages"
-              onClick={() => reclaim.mutate()}
-            >
-              {reclaiming && <Spinner />}
-              {reclaiming ? 'Reclaiming…' : 'Reclaim'}
-            </Button>
+          {(offered || reclaiming) && (
+            <div className="flex gap-2">
+              {!reclaiming && database && (
+                <Button
+                  className="px-3 py-1.25 text-xs"
+                  title="Hide the offer until more space is free"
+                  onClick={() => setDismissedAt(database.reclaimable_bytes)}
+                >
+                  Dismiss
+                </Button>
+              )}
+              <Button
+                className="px-3 py-1.25 text-xs"
+                disabled={reclaiming}
+                title="Rebuild the database file without its free pages"
+                onClick={() => reclaim.mutate()}
+              >
+                {reclaiming && <Spinner />}
+                {reclaiming ? 'Reclaiming…' : 'Reclaim'}
+              </Button>
+            </div>
           )}
         </Row>
       </Section>

@@ -2,6 +2,7 @@ import {
   type AccountEndpointPut,
   type AdminAccessChange,
   AGENT_CLI_AUTO_UPDATE,
+  AGENT_CLI_UPDATE_CHECKS,
   type Agent,
   type AgentAccountsSetting,
   type AgentCliId,
@@ -105,6 +106,7 @@ import {
   type PatchTabBody,
   type PendingComment,
   type PrivacySetting,
+  PrMergeMethod,
   ProcessState,
   type PrReviewEvent,
   PrState,
@@ -351,11 +353,30 @@ export function useUpdateAgentCli() {
   });
 }
 
+/** Remove: takes the CLI off the machine with the package manager that installed it. */
+export function useRemoveAgentCli() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: AgentCliId) =>
+      apiSend('DELETE', `/updates/agent-clis/${id}`, undefined, agentClisBody).then((b) => b.data),
+    onSuccess: (state) => client.setQueryData(queryKeys.agentClis, state),
+  });
+}
+
 /** Settings › Accounts › Update agent CLIs automatically. */
 export function useAgentCliAutoUpdate() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (on: boolean) => apiSend('PATCH', '/settings', { [AGENT_CLI_AUTO_UPDATE]: on }, z.unknown()),
+    onSettled: () => void client.invalidateQueries({ queryKey: queryKeys.agentClis }),
+  });
+}
+
+/** The Check for newer agent CLIs switch. */
+export function useAgentCliUpdateChecks() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (on: boolean) => apiSend('PATCH', '/settings', { [AGENT_CLI_UPDATE_CHECKS]: on }, z.unknown()),
     onSettled: () => void client.invalidateQueries({ queryKey: queryKeys.agentClis }),
   });
 }
@@ -389,6 +410,7 @@ const agentSettingsSchema = z.object({
       handoff_tokens: z.number().optional(),
       agent_runtime: agentRuntimeSettingSchema.optional(),
       model_preferences: modelPreferencesSchema.optional(),
+      merge_method: z.enum(PrMergeMethod).optional(),
     })
     .loose(),
 });
@@ -419,6 +441,7 @@ export function usePatchSettings() {
       handoff_tokens?: number;
       agent_runtime?: AgentRuntimeSetting;
       model_preferences?: ModelPreferences;
+      merge_method?: PrMergeMethod;
     }) => apiSend('PATCH', '/settings', patch, agentSettingsSchema),
     onMutate: async (patch) => {
       await client.cancelQueries({ queryKey: queryKeys.settings });
@@ -569,7 +592,14 @@ export function useAgentModels() {
 export function useAddAccount() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (agent: Agent) => apiSend('POST', '/agent-accounts', { agent }, z.object({ data: addedAccountSchema })),
+    /** An agent, or one with the Display name the new account shows by from the start. */
+    mutationFn: (input: Agent | { agent: Agent; display_name: string }) =>
+      apiSend(
+        'POST',
+        '/agent-accounts',
+        typeof input === 'string' ? { agent: input } : input,
+        z.object({ data: addedAccountSchema }),
+      ),
     onSuccess: () => void client.invalidateQueries({ queryKey: queryKeys.accounts }),
   });
 }
@@ -652,7 +682,21 @@ export function useSubmitSignInCode() {
 export function useCancelLogin() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => apiSend('DELETE', `/agent-accounts/${id}/logins`, undefined, z.undefined()),
+    /** `keep` is Skip for now: the new account stays, not signed in. */
+    mutationFn: (input: string | { id: string; keep: boolean }) =>
+      typeof input === 'string'
+        ? apiSend('DELETE', `/agent-accounts/${input}/logins`, undefined, z.undefined())
+        : apiSend('DELETE', `/agent-accounts/${input.id}/logins?keep=${input.keep}`, undefined, z.undefined()),
+    onSuccess: () => void client.invalidateQueries({ queryKey: queryKeys.accounts }),
+  });
+}
+
+/** Check all: every signed-in account's sign-in, one after another; Claude Code's usage is read after it. */
+export function useCheckAllAccounts() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      apiSend('POST', '/agent-accounts/checks', undefined, z.object({ data: z.array(claudeAccountSchema) })),
     onSuccess: () => void client.invalidateQueries({ queryKey: queryKeys.accounts }),
   });
 }
@@ -755,6 +799,21 @@ export function useAccountSettings(id: string) {
         accent_color?: string | null;
         launch_args?: string | null;
       }) => apiSend('PATCH', path, change, accountResponse),
+      onSettled: settled,
+    }),
+    /** Off, the console never reads the account's usage from its provider. */
+    readUsage: useMutation({
+      mutationFn: (on: boolean) => apiSend('PATCH', path, { read_usage: on }, accountResponse),
+      onSettled: settled,
+    }),
+    /** Reset to defaults: every Account setting back to none. */
+    reset: useMutation({
+      mutationFn: () => apiSend('DELETE', `${path}/settings`, undefined, accountResponse),
+      // The cleared account goes in the list at once, so the panel's fields redraw empty, not with the old values.
+      onSuccess: ({ data }) =>
+        client.setQueryData<z.infer<typeof accountListSchema>>(queryKeys.accounts, (list) =>
+          list ? { ...list, data: list.data.map((one) => (one.id === id ? data : one)) } : list,
+        ),
       onSettled: settled,
     }),
     endpoint: useMutation({
@@ -1754,8 +1813,9 @@ export function useDeleteSession() {
         () => forgetSessions((one) => one === id),
       ),
     onSuccess: (_none, { id }) => {
-      client.setQueriesData<Session[]>({ queryKey: queryKeys.sessions }, (list) =>
-        list?.filter((session) => session.id !== id),
+      // The Archive's pages share the key but are not a list; the read after this redraws them.
+      client.setQueriesData<unknown>({ queryKey: queryKeys.sessions }, (list: unknown) =>
+        Array.isArray(list) ? list.filter((session: Session) => session.id !== id) : list,
       );
       void client.invalidateQueries({ queryKey: queryKeys.sessions });
     },

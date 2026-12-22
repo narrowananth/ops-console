@@ -338,6 +338,32 @@ describe('Worktree cleanup', () => {
     expect([existsSync(active), existsSync(rotated), existsSync(recent)]).toEqual([true, false, true]);
   });
 
+  it('deletes browser panel data unused past its retention, and keeps one Chromium holds open', async () => {
+    const ctx = await start();
+    const root = path.join(ctx.daemon.dataDir, 'browser');
+    const folder = async (name: string, files: string[], daysAgo: number) => {
+      const dir = path.join(root, name);
+      await mkdir(dir, { recursive: true });
+      const when = new Date(Date.now() - daysAgo * DAY);
+      for (const file of files) {
+        await writeFile(path.join(dir, file), 'x');
+        await utimes(path.join(dir, file), when, when);
+      }
+      await utimes(dir, when, when);
+      return dir;
+    };
+    const stale = await folder('stale-session', ['Cookies'], 40);
+    const fresh = await folder('fresh-session', ['Cookies'], 2);
+    const open = await folder('open-session', ['Cookies', 'SingletonLock'], 40);
+    await ctx.http.patch('/settings', { storage_cleanup: { logs_after_days: null, browser_after_days: 30 } });
+    await ctx.sweep();
+    const report = (await ctx.http.get('/storage-cleanup')).body.data.automatic as CleanupReport;
+    expect(report.entries.filter((entry) => entry.kind === 'browser')).toMatchObject([
+      { outcome: 'removed', path: stale, reason: 'browser data unused for over 30 days' },
+    ]);
+    expect([existsSync(stale), existsSync(fresh), existsSync(open)]).toEqual([false, true, true]);
+  });
+
   it('runs one sweep at a time', async () => {
     const ctx = await start();
     ctx.rules({ inactive_after_days: 1 });

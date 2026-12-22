@@ -7,10 +7,18 @@ import {
   type ProcessReading,
   parseCimResources,
   parsePsResources,
+  procIoBytes,
   procStatCpuMs,
   psDuration,
+  treeOf,
 } from '../src/diagnostics/process-readings';
-import { formatElapsed, kindOf, procOomRaise, ResourceMonitor } from '../src/diagnostics/resource-monitor';
+import {
+  commandShape,
+  formatElapsed,
+  kindOf,
+  procOomRaise,
+  ResourceMonitor,
+} from '../src/diagnostics/resource-monitor';
 import { type Span, SpanKind, summarize } from '../src/diagnostics/trace-spans';
 import { SessionProcessPids } from '../src/processes/session-process-pids';
 import { tempDir } from './helpers';
@@ -55,6 +63,8 @@ describe('process readings', () => {
         UserModeTime: 20_000_000,
         KernelModeTime: 10_000_000,
         Created: 1234,
+        ReadTransferCount: 900,
+        WriteTransferCount: 100,
       },
     ]);
     expect(parseCimResources(json)).toEqual([
@@ -65,6 +75,8 @@ describe('process readings', () => {
         rssBytes: 4096,
         startTimeMs: 1234,
         command: 'node mcp-server.js',
+        readBytes: 900,
+        writeBytes: 100,
       }),
     ]);
   });
@@ -75,6 +87,26 @@ describe('Linux CPU time', () => {
     const stat = '4242 (node (worker) x) S 1 4242 4242 0 -1 4194560 100 0 0 0 150 25 0 0 20 0 11 0 12345 0 0';
     expect(procStatCpuMs(stat)).toBe(1750);
     expect(procStatCpuMs('4242 (x) S 1')).toBeNull();
+  });
+
+  it('reads storage bytes from /proc/<pid>/io, and picks out the daemon tree', () => {
+    const io = 'rchar: 500\nwchar: 20\nsyscr: 3\nread_bytes: 4096\nwrite_bytes: 8192\ncancelled_write_bytes: 0\n';
+    expect(procIoBytes(io)).toEqual({ readBytes: 4096, writeBytes: 8192 });
+    expect(procIoBytes('rchar: 1')).toBeNull();
+    const row = (pid: number, ppid: number) => ({
+      pid,
+      ppid,
+      startTimeMs: 0,
+      name: 'x',
+      status: 'S',
+      cpuTimeMs: 0,
+      rssBytes: 0,
+      cpuPercent: 0,
+      command: null,
+      readBytes: null,
+      writeBytes: null,
+    });
+    expect([...treeOf([row(1, 0), row(10, 1), row(11, 10), row(12, 11), row(20, 1)], 10)].sort()).toEqual([10, 11, 12]);
   });
 });
 
@@ -134,6 +166,8 @@ describe('OOM score of agents', () => {
         rssBytes: 1,
         cpuPercent: 0,
         command: 'node',
+        readBytes: null,
+        writeBytes: null,
       },
       {
         pid: 20,
@@ -145,6 +179,8 @@ describe('OOM score of agents', () => {
         rssBytes: 1,
         cpuPercent: 0,
         command: 'claude',
+        readBytes: null,
+        writeBytes: null,
       },
       {
         pid: 30,
@@ -156,6 +192,8 @@ describe('OOM score of agents', () => {
         rssBytes: 1,
         cpuPercent: 0,
         command: 'zsh',
+        readBytes: null,
+        writeBytes: null,
       },
     ];
     const raise = procOomRaise(proc);
@@ -192,6 +230,8 @@ describe('resource monitor', () => {
     rssBytes: 100,
     cpuPercent: 7,
     command: null,
+    readBytes: null,
+    writeBytes: null,
     ...over,
   });
 
@@ -252,6 +292,73 @@ describe('resource monitor', () => {
       sample_count: 2,
       max_cpu_percent: 50,
     });
+  });
+
+  it('counts I/O between readings, sums the window and each kind, and keeps command lines', async () => {
+    let table: ProcessReading[] = [];
+    const monitor = new ResourceMonitor(
+      new SessionProcessPids(),
+      { read: async () => table, commandLines: async () => [{ pid: 20, command: 'claude -p --model opus' }] },
+      10,
+      5000,
+      null,
+    );
+    table = [
+      reading({ pid: 10, ppid: 1, readBytes: 1000, writeBytes: 0, startTimeMs: 0 }),
+      reading({ pid: 20, ppid: 10, name: 'claude', readBytes: 0, writeBytes: 0, rssBytes: 50, startTimeMs: 0 }),
+    ];
+    await monitor.sample(5000);
+    table = [
+      reading({ pid: 10, ppid: 1, readBytes: 6000, writeBytes: 500, startTimeMs: 0 }),
+      reading({
+        pid: 20,
+        ppid: 10,
+        name: 'claude',
+        readBytes: 20_000,
+        writeBytes: 10_000,
+        rssBytes: 70,
+        startTimeMs: 0,
+      }),
+    ];
+    await monitor.sample(10_000);
+
+    const history = monitor.history(60_000, 60_000, 10_000);
+    expect(history.io_supported).toBe(true);
+    expect(history.stats).toMatchObject({ samples: 2, read_bytes: 25_000, write_bytes: 10_500, max_rss_bytes: 170 });
+    // 25,000 bytes over two readings 5 s apart.
+    expect(history.buckets[0]?.read_bytes_per_s).toBe(2500);
+    expect(history.by_kind.find((one) => one.kind === ProcessKind.Agent)).toMatchObject({
+      current_rss_bytes: 70,
+      read_bytes: 20_000,
+      write_bytes: 10_000,
+    });
+    expect(history.top_processes.find((one) => one.pid === 20)).toMatchObject({ read_bytes: 20_000 });
+    const listed = await monitor.processes(10_000);
+    expect(listed.processes.find((one) => one.pid === 20)?.command).toBe('claude -p --model …');
+    expect(monitor.health()).toMatchObject({ interval_ms: 5000, samples: 2, error: null });
+  });
+
+  it('shows a command line only by its shape: program, flag names and script file, never a value', () => {
+    expect(commandShape('/usr/bin/node /opt/app/server.mjs --token=abc123 -e secret --port 9 x y')).toBe(
+      'node server.mjs --token=… -e … --port …',
+    );
+    expect(commandShape('C:\\Tools\\claude.exe -p "fix the bug"')).toBe('claude.exe -p …');
+    expect(commandShape('')).toBe('');
+  });
+
+  it('says I/O is not known where the OS gives no counts', async () => {
+    const monitor = new ResourceMonitor(
+      new SessionProcessPids(),
+      { read: async () => [reading({ pid: 10, ppid: 1 })], commandLines: async () => [] },
+      10,
+      5000,
+      null,
+    );
+    await monitor.sample(1000);
+    const history = monitor.history(60_000, 60_000, 1000);
+    expect(history.io_supported).toBe(false);
+    expect(history.stats?.read_bytes).toBeNull();
+    expect(history.buckets[0]?.read_bytes_per_s).toBeNull();
   });
 
   it('keeps the history and the error when a read fails', async () => {

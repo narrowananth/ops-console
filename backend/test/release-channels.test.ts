@@ -7,6 +7,7 @@ import {
   parsePolicyDocument,
   type Release,
   ReleaseChannel,
+  trackSwitchPlan,
   UNMANAGED_UPDATE_POLICY,
   UpdateMode,
   type UpdatePolicy,
@@ -286,6 +287,17 @@ describe('the Managed update policy', () => {
     await removeDir(dir);
   });
 
+  it('names the organization and its Get help address even when it leaves updates alone', async () => {
+    const ctx = await start({ policy: managed({ supportUrl: 'https://help.example.com/ops' }) });
+    const state = (await call(ctx).get('/updates')).body.data;
+    expect(state.policy).toMatchObject({
+      managed: false,
+      organization: 'Example Corp',
+      support_url: 'https://help.example.com/ops',
+    });
+    expect(managed({ supportUrl: 'javascript:alert(1)' }).mode).toBe(UpdateMode.Off);
+  });
+
   it('turns updates off: nothing checks, Update refuses with the organization', async () => {
     const ctx = await start({ policy: managed({ limits: { updates: { mode: 'off' } } }) });
     const state = (await call(ctx).post('/updates/checks', {})).body.data;
@@ -419,3 +431,80 @@ describe('FileUpdateSafety', () => {
 });
 
 void STORE;
+
+describe('the Update track switch plan', () => {
+  const base = {
+    current: '2.2.0',
+    channel: ReleaseChannel.Stable,
+    daemonUpdates: true,
+    desktopChannel: null,
+  } as const;
+
+  it('moves the daemon to a newer nightly once it is found', () => {
+    const target = ReleaseChannel.Nightly;
+    expect(trackSwitchPlan({ ...base, target, found: undefined })).toMatchObject({ daemon: true, looking: true });
+    expect(trackSwitchPlan({ ...base, target, found: release('2.2.1-nightly.20261221.4') })).toEqual({
+      daemon: true,
+      desktop: false,
+      looking: false,
+      blocked: null,
+      note: null,
+    });
+  });
+
+  it('refuses a build that is missing, on the wrong track, or not newer than the one running', () => {
+    const target = ReleaseChannel.Nightly;
+    expect(trackSwitchPlan({ ...base, target, found: null }).blocked).toBe(
+      'No Nightly build was found. Try again in a few minutes.',
+    );
+    expect(trackSwitchPlan({ ...base, target, found: release('2.2.1') }).blocked).toBe(
+      '2.2.1 is not a Nightly build. Try again in a few minutes.',
+    );
+    expect(
+      trackSwitchPlan({ ...base, current: '2.2.1', target, found: release('2.2.1-nightly.20261221.4') }).blocked,
+    ).toMatch(/is not newer than 2\.2\.1/);
+  });
+
+  it('lets Stable be older than the nightly running', () => {
+    const plan = trackSwitchPlan({
+      ...base,
+      current: '2.2.1-nightly.20261221.4',
+      channel: ReleaseChannel.Nightly,
+      target: ReleaseChannel.Stable,
+      found: release('2.2.0'),
+    });
+    expect(plan).toMatchObject({ daemon: true, blocked: null });
+  });
+
+  it('has nothing to move when the daemon and the app are on the track already', () => {
+    expect(trackSwitchPlan({ ...base, target: ReleaseChannel.Stable, found: undefined }).blocked).toBe(
+      'Ops Console is already on Stable.',
+    );
+    expect(
+      trackSwitchPlan({
+        ...base,
+        target: ReleaseChannel.Stable,
+        desktopChannel: ReleaseChannel.Stable,
+        found: undefined,
+      }).blocked,
+    ).toBe('Ops Console is already on Stable.');
+  });
+
+  it('moves the Desktop app alone when the daemon does not update itself', () => {
+    expect(
+      trackSwitchPlan({
+        ...base,
+        daemonUpdates: false,
+        desktopChannel: ReleaseChannel.Stable,
+        target: ReleaseChannel.Nightly,
+        found: undefined,
+      }),
+    ).toEqual({
+      daemon: false,
+      desktop: true,
+      looking: false,
+      blocked: null,
+      note: 'Only this app moves. The daemon does not update itself here and stays on 2.2.0.',
+    });
+  });
+});

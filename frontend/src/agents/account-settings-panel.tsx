@@ -18,6 +18,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { AccountBadge, accountName } from '../components/ui/account-badge';
 import { AgentBadge } from '../components/ui/agent-badge';
 import { Button, Spinner } from '../components/ui/button';
+import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { Dropdown } from '../components/ui/dropdown';
 import { CloseIcon } from '../components/ui/icons';
 import { ManagedNote } from '../components/ui/managed-note';
@@ -704,6 +705,76 @@ function EnvironmentPart({ account, settings }: { account: ClaudeAccount; settin
   );
 }
 
+/** Read usage: off, the console never asks Anthropic for this account's usage; its runs still report theirs. */
+function UsagePart({ account, settings }: { account: ClaudeAccount; settings: Settings }) {
+  const save = settings.readUsage;
+  const on = save.isPending ? save.variables : account.read_usage;
+  return (
+    <Part
+      title="Usage"
+      sub="The console reads this account's 5-hour and weekly usage from Anthropic every few minutes, for the bars, Auto-switch and Smart usage. Off, it never asks; the numbers then come only from the account's own runs."
+      error={save.error}
+    >
+      <div className="flex items-center gap-2 text-[13px]">
+        <Toggle label="Read usage from Anthropic" checked={on} onChange={(next) => save.mutate(next)} />
+        <span>Read usage from Anthropic</span>
+      </div>
+    </Part>
+  );
+}
+
+/** Reset to defaults: every setting in the panel back to none, after asking. The sign-in stays. */
+function ResetPart({
+  account,
+  settings,
+  onReset,
+}: {
+  account: ClaudeAccount;
+  settings: Settings;
+  /** The parts above drop what was typed in them, to show the cleared settings. */
+  onReset: () => void;
+}) {
+  const reset = settings.reset;
+  const [asking, setAsking] = useState(false);
+  const saved = account.settings;
+  const anything =
+    saved.display_name !== null ||
+    saved.accent_color !== null ||
+    saved.program !== null ||
+    saved.launch_args !== null ||
+    saved.endpoint !== null ||
+    saved.check_timeout_s !== null ||
+    saved.variables.length > 0 ||
+    saved.models.length > 0;
+  return (
+    <Part
+      title="Reset to defaults"
+      sub="Clears every setting above: name and colour, Custom endpoint, Program, Launch arguments, Check timeout, Custom models and Environment. The sign-in stays."
+      error={reset.error}
+    >
+      <Button className={`${SMALL} self-start`} disabled={!anything || reset.isPending} onClick={() => setAsking(true)}>
+        Reset to defaults
+      </Button>
+      {asking && (
+        <ConfirmDialog
+          title={`Reset ${accountName(account)} to defaults?`}
+          action="Reset"
+          pending={reset.isPending}
+          onCancel={() => setAsking(false)}
+          onConfirm={() =>
+            reset.mutate(undefined, {
+              onSuccess: onReset,
+              onSettled: () => setAsking(false),
+            })
+          }
+        >
+          Every setting of this account goes back to none. Secret values and the endpoint key leave the Keychain.
+        </ConfirmDialog>
+      )}
+    </Part>
+  );
+}
+
 /**
  * An Agent account's Account settings, in a sheet over Settings › Accounts: Name and colour, Custom endpoint (for
  * agents whose API it can stand in for), Program, Launch arguments, Check timeout, Custom models and Environment. Each section saves on its own. Escape, Close and the dimmed page close it.
@@ -711,6 +782,7 @@ function EnvironmentPart({ account, settings }: { account: ClaudeAccount; settin
 export function AccountSettingsPanel({ account, onClose }: { account: ClaudeAccount; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const settings = useAccountSettings(account.id);
+  const [generation, setGeneration] = useState(0);
   useEffect(() => {
     const box = dialog.current;
     if (!box || box.open) return;
@@ -747,13 +819,17 @@ export function AccountSettingsPanel({ account, onClose }: { account: ClaudeAcco
           <CloseIcon />
         </Button>
       </header>
-      <IdentityPart account={account} settings={settings} />
-      {ENDPOINT_AGENTS.includes(account.agent) && <EndpointPart account={account} settings={settings} />}
-      {PROGRAM_AGENTS.includes(account.agent) && <ProgramPart account={account} settings={settings} />}
-      <LaunchArgsPart account={account} settings={settings} />
-      <TimeoutPart account={account} settings={settings} />
-      <ModelsPart account={account} settings={settings} />
-      <EnvironmentPart account={account} settings={settings} />
+      <div key={generation} className="contents">
+        <IdentityPart account={account} settings={settings} />
+        {ENDPOINT_AGENTS.includes(account.agent) && <EndpointPart account={account} settings={settings} />}
+        {PROGRAM_AGENTS.includes(account.agent) && <ProgramPart account={account} settings={settings} />}
+        <LaunchArgsPart account={account} settings={settings} />
+        <TimeoutPart account={account} settings={settings} />
+        <ModelsPart account={account} settings={settings} />
+        <EnvironmentPart account={account} settings={settings} />
+        {account.agent === Agent.Claude && <UsagePart account={account} settings={settings} />}
+      </div>
+      <ResetPart account={account} settings={settings} onReset={() => setGeneration((now) => now + 1)} />
       <p className="m-0 px-5 py-4 text-xs text-neutral-700">
         A change applies from the account's next run, sign-in or check: one going now keeps what it started with.
       </p>

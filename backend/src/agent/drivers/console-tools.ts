@@ -3,6 +3,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { AccessMode, ActionKind, type LogSource, RunPurpose } from '@ops-console/shared';
 import { redact } from '../../action-log/redact';
 import { STORE, type Store } from '../../db/store';
+import { DEVICE_TOOL_NAMES, type DeviceTools } from '../device-tools';
 import { HTML_RENDER_TOOL_NAME } from '../html-render-tool';
 import { HtmlRenders } from '../html-renders';
 import { type IntegrationInput, integrationInputSchema, runCli } from '../integration-cli';
@@ -82,6 +83,8 @@ export class ConsoleTools {
   sessionReader: SessionReader | null = null;
   /** Who reads and sets the Environment theme. Set once by the Themes module. */
   themeTools: ThemeTools | null = null;
+  /** Who runs the device tools. Set once by the Devices module. */
+  deviceTools: DeviceTools | null = null;
 
   constructor(
     @Inject(OutputFiles) private readonly outputs: OutputFiles,
@@ -147,7 +150,10 @@ export class ConsoleTools {
       : null;
     // The theme tools: the operator's chat, which restyles the console when asked.
     const theme = operatorChat ? this.themeTools : null;
+    // Simulators and emulators: the operator's chat, while Agent device access is on.
+    const devices = operatorChat && this.deviceTools?.offers() ? this.deviceTools : null;
     const offered = {
+      devices,
       opener,
       prAction,
       joiner,
@@ -276,6 +282,9 @@ export class ConsoleTools {
     }
     if (toolName === NEW_RELIC_QUERY_TOOL) {
       return { kind: ActionKind.Query, target: 'New Relic', command: `NRQL ${redact(String(toolInput.nrql ?? ''))}` };
+    }
+    if (DEVICE_TOOL_NAMES.has(toolName)) {
+      return { kind: ActionKind.Shell, target: 'device', command: stepText(toolName, toolInput) };
     }
     if (BROWSER_QUIET_TOOLS.has(toolName) || toolName === PROCESS_OUTPUT_TOOL || toolName === STOP_PROCESS_TOOL) {
       return { kind: ActionKind.Query, target: 'session browser', command: stepText(toolName, toolInput) };

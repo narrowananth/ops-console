@@ -26,6 +26,7 @@ import { ConnectorsModule } from './connectors/connectors.module';
 import { LoopbackGoogleAuth } from './connectors/google-auth';
 import { readGoogleClient } from './connectors/google-client';
 import { startDaemon } from './daemon';
+import { DevicesModule } from './devices/devices.module';
 import { DevtoolsModule } from './devtools/devtools.module';
 import { HealthWatchModule } from './health-watch/health-watch.module';
 import { IssuesModule } from './issues/issues.module';
@@ -53,6 +54,7 @@ import { ScriptInstaller } from './updates/installer';
 import { GithubReleases } from './updates/releases';
 import { FileUpdateSafety } from './updates/update-safety';
 import { UpdatesModule } from './updates/updates.module';
+import { WelcomeModule } from './welcome/welcome.module';
 import { WorkspaceModule } from './workspace/workspace.module';
 
 quietShadowedPrompt();
@@ -210,6 +212,8 @@ const daemon = await startDaemon({
     DevtoolsModule.forRoot(),
     MachineModule.forRoot(),
     PrivacyModule.forRoot(),
+    WelcomeModule.forRoot(),
+    DevicesModule.forRoot(),
     KeybindingsModule.forRoot(),
     ThemesModule.forRoot(),
     SetupToolsModule.forRoot(),

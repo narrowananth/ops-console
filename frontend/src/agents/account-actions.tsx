@@ -1,6 +1,7 @@
+import type { ClaudeAccount } from '@ops-console/shared';
 import type { ReactNode } from 'react';
 import { Button, Spinner } from '../components/ui/button';
-import { useReadUsage } from '../lib/queries';
+import { useCheckAllAccounts, useReadUsage } from '../lib/queries';
 import { ago } from './usage-bar';
 
 /** The icon buttons of an account: Use, Refresh, Remove. */
@@ -57,6 +58,42 @@ export function RefreshAll() {
       >
         {read.isPending ? <Spinner /> : <RefreshIcon />}
         Refresh all
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * Check all: checks every signed-in account's sign-in with its provider, then says when the last check was, from the
+ * newest `last_checked_at` among them.
+ */
+export function CheckAll({ list }: { list: ClaudeAccount[] }) {
+  const check = useCheckAllAccounts();
+  const last = list
+    .flatMap((account) => (account.signed_in && account.last_checked_at ? [account.last_checked_at] : []))
+    .sort()
+    .at(-1);
+  return (
+    <div className="flex items-center gap-2">
+      {check.isError ? (
+        <span role="alert" className="text-xs text-accent-700">
+          {check.error.message}
+        </span>
+      ) : (
+        last &&
+        !check.isPending && (
+          <span role="status" className="text-xs text-neutral-700">
+            Last checked {ago(last)}
+          </span>
+        )
+      )}
+      <Button
+        disabled={check.isPending}
+        title="Check every signed-in account's sign-in with its provider now"
+        onClick={() => check.mutate()}
+      >
+        {check.isPending ? <Spinner /> : <RefreshIcon />}
+        Check all
       </Button>
     </div>
   );

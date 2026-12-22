@@ -56,8 +56,11 @@ const activityOf = (
     pause_when_locked: true,
     pause_on_low_power: true,
     pause_on_battery: false,
+    pause_on_client_low_power: true,
     git_fetch_interval_seconds: 30,
     provider_check_minutes: 5,
+    power_active_seconds: 30,
+    power_idle_seconds: 300,
     ...setting.overrides,
   },
   custom: Object.keys(setting.overrides).length > 0,
@@ -243,6 +246,11 @@ test('Delete now waits for a rule, then shows failed, removed, orphaned and kept
   await expect.poll(() => state.settings.storage_cleanup.logs_after_days).toBe(8);
   await expect(deleteNow).toBeEnabled();
 
+  // Browser data retention saves beside it and keeps the log rule.
+  await section.getByRole('switch', { name: 'Delete old browser data' }).click();
+  await section.getByRole('spinbutton', { name: 'Delete old browser data, days' }).press('Enter');
+  await expect.poll(() => state.settings.storage_cleanup).toEqual({ logs_after_days: 8, browser_after_days: 8 });
+
   // A sweep that found nothing.
   state.report = {
     trigger: CleanupTrigger.Manual,
@@ -314,6 +322,23 @@ test('Background activity picks a profile, overrides it under Advanced, and says
     .poll(() => state.settings.background_activity)
     .toEqual({ profile: BackgroundProfile.BatterySaver, overrides: {} });
 
+  // Agent checks off, the power readings slower, and a low browser battery no longer pausing its tabs.
+  await pick(dropdown(section, 'Agent check interval'), 'Off');
+  await expect.poll(() => state.settings.background_activity.overrides).toEqual({ provider_check_minutes: 0 });
+  await pick(dropdown(section, 'Power reading interval'), '5 min');
+  await pick(dropdown(section, 'Power reading interval while locked'), '30 min');
+  await section.getByRole('switch', { name: 'Pause for a browser low on battery' }).click();
+  await expect
+    .poll(() => state.settings.background_activity.overrides)
+    .toEqual({
+      provider_check_minutes: 0,
+      power_active_seconds: 300,
+      power_idle_seconds: 1800,
+      pause_on_client_low_power: false,
+    });
+  await section.getByRole('button', { name: 'Reset to Battery saver' }).click();
+  await expect.poll(() => state.settings.background_activity.overrides).toEqual({});
+
   // A paused machine, on an OS that cannot tell Low Power Mode.
   state.activity = activityOf(BACKGROUND_ACTIVITY_DEFAULT, {
     paused: [PauseReason.Locked, PauseReason.OnBattery],
@@ -369,7 +394,9 @@ const ARCHIVED = {
 async function archived(page: Page) {
   const deletes: string[] = [];
   await page.route(/\/api\/sessions\?/, (route) =>
-    route.fulfill({ json: { data: route.request().url().includes('kind=repo') ? [ARCHIVED] : [] } }),
+    route.fulfill({
+      json: { data: route.request().url().includes('archived=true') ? [ARCHIVED] : [], meta: { next_cursor: null } },
+    }),
   );
   await page.route(/\/api\/sessions\/s1(\?.*)?$/, (route) => {
     if (route.request().method() !== 'DELETE') return route.fallback();
@@ -425,4 +452,5 @@ test('a visible Session view leases its Repo for the background fetch, and a hid
     document.dispatchEvent(new Event('visibilitychange'));
   });
   await expect.poll(() => leases.at(-1)).toMatchObject({ repo_ids: [], foreground: false });
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });

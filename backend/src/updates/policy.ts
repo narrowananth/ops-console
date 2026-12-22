@@ -12,5 +12,7 @@ export function policyView(policy: UpdatePolicy): UpdatePolicyView {
     allow_nightly: policy.allowNightly,
     feed_url: policy.feedUrl,
     message: policy.message,
+    organization: policy.organization,
+    support_url: policy.supportUrl,
   };
 }
