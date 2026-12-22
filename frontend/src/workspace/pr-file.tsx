@@ -16,6 +16,7 @@ import { useSetViewed } from '../lib/pr-host-queries';
 import { usePostComment, usePrFile } from '../lib/queries';
 import { useStored } from '../lib/remember';
 import { DIFF_SETTINGS, useDiffSetting, useIgnoreWhitespace } from './diff-settings';
+import { PendingCommentCard, usePendingReview } from './pr-pending';
 import { CommentComposer, Thread } from './pr-thread';
 import { newSideLines } from './pr-threads';
 
@@ -206,6 +207,7 @@ function ChangedFile({
   /** The new-side line with an open comment box, if any. */
   const [drafting, setDrafting] = useStored(`workspace.pr-drafting.${at}`, z.number().int().nullable(), null);
   const roots = pr.comments.filter((comment) => comment.parent_id === null && comment.file_path === file.name);
+  const pending = usePendingReview(pr);
   const onLines = newSideLines(file);
   // A thread on a line the diff no longer holds, or on the whole file, sits under the diff.
   const loose = roots.filter((root) => root.line === null || !onLines.has(root.line));
@@ -216,11 +218,17 @@ function ChangedFile({
     },
     below: (line) => {
       const here = roots.filter((root) => root.line === line);
-      if (here.length === 0 && drafting !== line) return null;
+      const waiting = pending.comments
+        .map((comment, index) => ({ comment, index }))
+        .filter(({ comment }) => comment.file_path === file.name && comment.line === line);
+      if (here.length === 0 && waiting.length === 0 && drafting !== line) return null;
       return (
         <>
           {here.map((root) => (
             <Thread key={root.id} pr={pr} root={root} showCode={false} />
+          ))}
+          {waiting.map(({ comment, index }) => (
+            <PendingCommentCard key={index} comment={comment} onRemove={() => pending.remove(index)} />
           ))}
           {drafting === line && (
             <CommentComposer
@@ -232,6 +240,15 @@ function ChangedFile({
               error={post.error}
               autoFocus
               onCancel={() => setDrafting(null)}
+              secondary={{
+                label: pending.comments.length > 0 ? 'Add to review' : 'Start a review',
+                title: 'Keep this comment with your review, and send them all together',
+                onSubmit: (body, done) => {
+                  pending.add({ body: body.trim(), file_path: file.name, line });
+                  done();
+                  setDrafting(null);
+                },
+              }}
               onSubmit={(body, done) =>
                 post.mutate(
                   { body, file_path: file.name, line },

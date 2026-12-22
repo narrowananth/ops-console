@@ -35,6 +35,8 @@ export function CommentComposer(props: {
   onSubmit: (body: string, done: () => void) => void;
   onCancel?: () => void;
   autoFocus?: boolean;
+  /** A second way to send, such as Add to review: given the text, and `done` to clear the box. */
+  secondary?: { label: string; title: string; onSubmit: (body: string, done: () => void) => void };
 }) {
   const [body, setBody] = useStored(`workspace.draft.${props.draft}`, z.string(), '');
   const cancel = () => {
@@ -76,11 +78,24 @@ export function CommentComposer(props: {
               Cancel
             </Button>
           )}
+          {props.secondary && (
+            <Button
+              className="px-2.5 py-1 text-xs"
+              title={props.secondary.title}
+              disabled={props.pending || body.trim() === ''}
+              // The box keeps focus, so it does not shrink under the pointer between press and release.
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => props.secondary?.onSubmit(body, () => setBody(''))}
+            >
+              {props.secondary.label}
+            </Button>
+          )}
           <Button
             variant="primary"
             className="px-2.5 py-1 text-xs"
             title="Posts on the Git host under your name"
             disabled={props.pending || body.trim() === ''}
+            onMouseDown={(event) => event.preventDefault()}
             onClick={submit}
           >
             {props.pending && <Spinner />}

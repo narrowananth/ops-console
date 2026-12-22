@@ -57,6 +57,7 @@ import { storedEnvVar } from '../../mcp/launcher';
 import { SIGN_IN_CHECKS, type SignInChecks } from '../../mcp/sign-in-checks';
 import { lokiLogsConfig } from '../../monitor/log-source-config';
 import { TriggersService } from '../../triggers/triggers.service';
+import { RUN_HOST_ENV, type RunHostEnv } from '../../workspace/host-access';
 import { AGENT_CONFIG, type AgentConfig } from '../agent-config';
 import { AgentRuntimeSettings } from '../agent-runtime-settings';
 import { Attachments } from '../attachments';
@@ -115,7 +116,6 @@ import { ConsoleTools } from './console-tools';
 import { OperatorWaits } from './operator-waits';
 import { RunHost } from './run-host';
 import { SteerInput } from './steer-input';
-import { RUN_HOST_ENV, type RunHostEnv } from '../../workspace/host-access';
 
 /**
  * Claude Code starts a run's MCP servers in the background and lets the model in before they connect; a server

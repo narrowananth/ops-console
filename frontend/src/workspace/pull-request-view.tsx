@@ -34,6 +34,7 @@ import {
 } from './pr-jobs';
 import { METHOD_LABEL, MergeDialog, writeError } from './pr-merge';
 import { Avatar, PrMeta, ToneMark } from './pr-meta';
+import { PendingReviewBar } from './pr-pending';
 import { ReadinessStrip, type ReadinessTarget } from './pr-readiness';
 import { PrSessions } from './pr-sessions';
 import { ChecksCard, LabelsCard, PeopleCard, SideCard, StackCard } from './pr-sidebar';
@@ -343,6 +344,7 @@ function Loaded(props: {
             </div>
           </div>
         )}
+        {open && <PendingReviewBar pr={pr} />}
         {error && (
           <div role="alert" className="self-end text-xs text-accent-700">
             {error}
