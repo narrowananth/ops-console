@@ -25,6 +25,7 @@ import { Page } from './page';
 import { Sidebar } from './sidebar';
 import { useUi } from './ui-store';
 import { UpdateNotice } from './updates';
+import { VersionSkewNotice } from './version-skew';
 import { useWebLinks } from './web-links';
 
 /**
@@ -101,6 +102,7 @@ export function Shell() {
       <NotificationToasts />
       <BackgroundSessionAnnouncer />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <VersionSkewNotice />
         <KeychainWaitBanner />
         <AdminAccessBanner />
         <main className="flex min-h-0 min-w-0 flex-1">
