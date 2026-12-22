@@ -36,7 +36,7 @@ function deps(platform: NodeJS.Platform, patch: Partial<SnapShotDeps> = {}) {
       return bytes;
     },
     permissions: () => ({ screen: true, accessibility: true }),
-    clipboardImage: () => null,
+    clipboardImage: async () => null,
     openClip: () => ran.push('ms-screenclip:'),
     wait: async () => undefined,
     ...patch,
@@ -70,7 +70,7 @@ describe('SnapShot', () => {
     let polls = 0;
     const old = Buffer.from('old');
     const { deps: d, ran } = deps('win32', {
-      clipboardImage: () => (polls++ < 3 ? old : PNG),
+      clipboardImage: async () => (polls++ < 3 ? old : PNG),
     });
     expect(await takeSnapShot(d)).toEqual({ kind: 'captured', image: PNG, text: 'Inbox\nHello' });
     expect(ran).toEqual(['powershell.exe -NoProfile -NonInteractive -Command', 'ms-screenclip:']);
@@ -79,7 +79,7 @@ describe('SnapShot', () => {
   it('on Windows gives up once the clip never comes, as after Escape', async () => {
     let waited = 0;
     const { deps: d } = deps('win32', {
-      clipboardImage: () => null,
+      clipboardImage: async () => null,
       wait: async (ms) => {
         waited += ms;
       },

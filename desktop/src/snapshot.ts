@@ -98,7 +98,7 @@ export type SnapShotDeps = {
   /** macOS: whether the app may record the screen and read other apps' windows. */
   permissions: () => { screen: boolean; accessibility: boolean };
   /** Windows: the clipboard's image as PNG, or null; and opens Snipping Tool's clip. */
-  clipboardImage: () => Buffer | null;
+  clipboardImage: () => Promise<Buffer | null>;
   openClip: () => void;
   wait: (ms: number) => Promise<void>;
 };
@@ -176,11 +176,11 @@ async function capture(deps: SnapShotDeps): Promise<Buffer | null | 'no-tool'> {
 
 /** Snipping Tool's clip: a new image on the clipboard; Escape leaves none, and the wait runs out. */
 async function clip(deps: SnapShotDeps): Promise<Buffer | null> {
-  const before = deps.clipboardImage();
+  const before = await deps.clipboardImage();
   deps.openClip();
   for (let waited = 0; waited < CLIP_WAIT_MS; waited += CLIP_POLL_MS) {
     await deps.wait(CLIP_POLL_MS);
-    const now = deps.clipboardImage();
+    const now = await deps.clipboardImage();
     if (now !== null && (before === null || !now.equals(before))) return now;
   }
   return null;
