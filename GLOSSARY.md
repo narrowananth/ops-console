@@ -495,7 +495,20 @@ A local git repository imported into the console, identified by its top folder, 
 repository under a new owner and the folder's `origin` has not changed. The console never edits `origin`.
 
 **Git host**:
-The service holding a Repo's remote: GitHub, GitLab or Bitbucket.
+The service holding a Repo's remote: GitHub, GitLab, Bitbucket, Azure DevOps, or Forgejo (Gitea and Codeberg too). A
+Repo on a self-hosted server, such as GitHub Enterprise or a company GitLab, reads as that host once the operator adds a
+Git host account for the server.
+
+**Git host account**:
+One sign-in on one Git host server that pull requests are read and written with: a token the operator pasted, checked
+with the server and kept in the Keychain, or the host CLI's own browser sign-in (`gh`, `glab`, `az`). Added in
+Settings › Git hosts; a host may have several. Each Repo picks one, or none for the host CLI's default sign-in. Removing
+one puts its Repos back on that default.
+_Avoid_: forge account, host token
+
+**Saved view**:
+A named set of the Pull requests list's filters, Whose and grouping included, kept by the console. Picking it puts the
+whole set back.
 
 **Pull request opening**:
 The console's push of a Session's branch from its Session worktree to `origin` and its call to the Git host to open the pull request, run in the daemon as the operator. The Session keeps it in its Session pull requests. The agent writes the title and description and asks for the rest. The operator's click starts it in a Session, as does the agent's `open_pull_request` call, which runs at once, and a confirmed Fix starts it by itself. A branch that moved on `origin` is rebased onto it first, never forced.
