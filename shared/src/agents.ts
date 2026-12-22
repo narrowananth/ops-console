@@ -1907,7 +1907,10 @@ export const accountUsageSchema = z.object({
       cost_usd: z.number(),
       tokens: z.number(),
       runs: z.number().int(),
-      by_account: z.array(z.object({ account_id: accountIdOrNull, cost_usd: z.number() })),
+      /** `tokens` is the Usage page's Tokens view; older daemons leave it out. */
+      by_account: z.array(
+        z.object({ account_id: accountIdOrNull, cost_usd: z.number(), tokens: z.number().default(0) }),
+      ),
       by_work: z.array(z.object({ work: z.string(), cost_usd: z.number() })),
     }),
   ),

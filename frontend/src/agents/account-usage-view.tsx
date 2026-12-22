@@ -79,6 +79,17 @@ function insightsPath(range: UsageRange, account: string | null): string {
 
 const rangeOf = (value: string | null): UsageRange => RANGES.find((one) => one.id === value)?.id ?? UsageRange.Week;
 
+/** The Usage page's views: cost per day, tokens per day, and each account's limits. Cost when the address has none. */
+export const USAGE_VIEWS = [
+  { id: 'cost', label: 'Cost' },
+  { id: 'tokens', label: 'Tokens' },
+  { id: 'limits', label: 'Limits' },
+] as const;
+export type UsageView = (typeof USAGE_VIEWS)[number]['id'];
+const viewOf = (value: string | null): UsageView => USAGE_VIEWS.find((one) => one.id === value)?.id ?? 'cost';
+/** The ranges the period keys pick, in key order: Today, 7, 30 and 90 days. */
+export const USAGE_KEY_RANGES = [UsageRange.Today, UsageRange.Week, UsageRange.Month, UsageRange.Quarter] as const;
+
 /** `Thu 6`, from a local `YYYY-MM-DD`. */
 /** The first day of the Usage history, `Tue 1 Dec`, with the year when it is not this one. */
 function sinceLabel(date: string): string {
@@ -167,9 +178,15 @@ function DayChart({
   order,
   accountLabel,
   partial = false,
+  measure = 'cost',
+  account = null,
 }: {
   report: AccountUsageReport;
   oneAccount: boolean;
+  /** Cost stacks by account or work; tokens stack by account, and one account's day is one column. */
+  measure?: 'cost' | 'tokens';
+  /** The one account shown, for the Tokens view's paint. */
+  account?: string | null;
   /** An agent's slice: a day's run count covers every account, so it is left out. */
   partial?: boolean;
   order: AccountOrder;
@@ -184,6 +201,17 @@ function DayChart({
   const workPaint = (work: string): Paint => ({
     className: PALETTE[Math.max(works.indexOf(work), 0) % PALETTE.length],
   });
+  if (measure === 'tokens')
+    return (
+      <TokenChart
+        report={report}
+        oneAccount={oneAccount}
+        order={order}
+        account={account}
+        accountLabel={accountLabel}
+        partial={partial}
+      />
+    );
   const series: Series[] = oneAccount
     ? works.map((work) => ({ key: work, label: workLabel(work), paint: workPaint(work) }))
     : report.accounts
@@ -241,6 +269,148 @@ function DayChart({
             })),
       }))}
     />
+  );
+}
+
+/** The Tokens view's chart: every token of each day, stacked by account, or one column per day for one account. */
+function TokenChart({
+  report,
+  oneAccount,
+  order,
+  account,
+  accountLabel,
+  partial,
+}: {
+  report: AccountUsageReport;
+  oneAccount: boolean;
+  order: AccountOrder;
+  account: string | null;
+  accountLabel: (id: string | null) => string;
+  partial: boolean;
+}) {
+  const single: Paint = accountPaint(account, order);
+  const series: Series[] = oneAccount
+    ? [{ key: 'tokens', label: accountLabel(account), paint: single }]
+    : report.accounts
+        .filter((one) => one.tokens > 0)
+        .map((one) => ({
+          key: String(one.account_id),
+          label: one.label,
+          paint: accountPaint(one.account_id, order),
+          removed: one.removed,
+        }));
+  const peak = report.days.reduce<(typeof report.days)[number] | undefined>(
+    (best, day) => (best === undefined || day.tokens > best.tokens ? day : best),
+    undefined,
+  );
+  const total = report.totals.total_tokens;
+  const long = report.days.length > LONG_RANGE_DAYS;
+  return (
+    <DayBars
+      label="Tokens per day"
+      today={report.to}
+      format={tokens}
+      summary={[
+        { value: tokens(total), label: 'in this range' },
+        { value: tokens(Math.round(total / Math.max(report.days.length, 1))), label: 'a day on average' },
+        ...(peak && peak.tokens > 0 ? [{ value: tokens(peak.tokens), label: `peak, ${dayLabel(peak.date)}` }] : []),
+      ]}
+      series={series.map((one) => ({
+        key: one.key,
+        paint: one.paint,
+        label: (
+          <>
+            {one.label}
+            {one.removed && <RemovedChip />}
+          </>
+        ),
+      }))}
+      days={report.days.map((day) => ({
+        date: day.date,
+        label: dayLabel(day.date),
+        short: dayLabel(day.date, long),
+        total: day.tokens,
+        extra: partial ? [] : [`${day.runs} runs`],
+        parts: oneAccount
+          ? [{ key: 'tokens', label: accountLabel(account), value: day.tokens, paint: single }]
+          : day.by_account.map((one) => ({
+              key: String(one.account_id),
+              label: accountLabel(one.account_id),
+              value: one.tokens,
+              paint: accountPaint(one.account_id, order),
+            })),
+      }))}
+    />
+  );
+}
+
+/** Whether an account has a limit to show: a window read, or a read that failed. */
+const reportsLimits = (account: ClaudeAccount) =>
+  account.five_hour_pct !== null || account.weekly_pct !== null || account.usage_error !== null;
+
+/** The Limits view: each Agent account's 5-hour and weekly window with its reset, or why it could not be read. */
+function LimitsView({ accounts, onOpenAccounts }: { accounts: ClaudeAccount[]; onOpenAccounts: () => void }) {
+  const shown = ascending(accounts.filter(reportsLimits), (one) => one.label);
+  if (shown.length === 0)
+    return (
+      <div className={`${card} mt-4 px-4 py-8 text-center`}>
+        <div className="font-semibold">No Agent account reports limits</div>
+        <div className="mt-1 text-xs text-neutral-700">
+          An account's 5-hour and weekly windows show once the console reads them.{' '}
+          <button
+            type="button"
+            onClick={onOpenAccounts}
+            className="cursor-pointer border-0 bg-transparent p-0 text-xs text-accent-700 underline"
+          >
+            Accounts
+          </button>
+        </div>
+      </div>
+    );
+  return (
+    <Block title="Limits" sub="each account's 5-hour and weekly window">
+      <ul aria-label="Account limits" className="m-0 flex list-none flex-col gap-2.5 p-0">
+        {shown.map((account) => (
+          <li
+            key={account.id}
+            aria-label={accountName(account)}
+            className={`${card} grid grid-cols-1 items-center gap-4 px-4 py-3 md:grid-cols-2`}
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <AccountBadge account={account} />
+              <strong className="font-mono text-[13px]">{accountName(account)}</strong>
+              <AgentBadge agent={account.agent} />
+              {account.plan && <span className="text-xs text-neutral-700">{account.plan}</span>}
+              {!account.enabled && <Pill tone="off">DISABLED</Pill>}
+            </div>
+            <div className="flex flex-col gap-1.25">
+              {account.usage_error ? (
+                <p role="alert" className="m-0 text-xs text-accent-700">
+                  Could not read its limits: {account.usage_error.message}
+                </p>
+              ) : (
+                <>
+                  <UsageBar
+                    label="5-hour"
+                    tip="How much of this account's 5-hour usage window is used."
+                    pct={account.five_hour_pct}
+                    resetsAt={account.five_hour_resets_at}
+                    accentAt={90}
+                  />
+                  <UsageBar
+                    label="Weekly"
+                    tip="How much of this account's weekly usage is used."
+                    pct={account.weekly_pct}
+                    resetsAt={account.weekly_resets_at}
+                    accentAt={80}
+                  />
+                </>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Block>
   );
 }
 
@@ -414,7 +584,13 @@ function narrow(report: AccountUsageReport, ids: Set<string>): AccountUsageRepor
     accounts,
     days: report.days.map((day) => {
       const by_account = day.by_account.filter((one) => mine(one.account_id));
-      return { ...day, by_account, by_work: [], cost_usd: by_account.reduce((sum, one) => sum + one.cost_usd, 0) };
+      return {
+        ...day,
+        by_account,
+        by_work: [],
+        cost_usd: by_account.reduce((sum, one) => sum + one.cost_usd, 0),
+        tokens: by_account.reduce((sum, one) => sum + one.tokens, 0),
+      };
     }),
     totals: {
       ...report.totals,
@@ -431,14 +607,22 @@ export function AccountUsageView({
   account,
   agent,
   range,
+  view: viewParam = null,
   onChange,
   onOpenAccounts,
 }: {
   account: string | null;
+  /** Cost, Tokens or Limits; Cost when null. */
+  view?: string | null;
   /** An agent whose accounts the page is narrowed to. */
   agent: string | null;
   range: string | null;
-  onChange: (next: { account?: string | null; agent?: string | null; range?: string | null }) => void;
+  onChange: (next: {
+    account?: string | null;
+    agent?: string | null;
+    range?: string | null;
+    view?: string | null;
+  }) => void;
   onOpenAccounts: () => void;
 }) {
   const accounts = useAgentAccounts(true);
@@ -475,6 +659,11 @@ export function AccountUsageView({
   const phrase = RANGES.find((one) => one.id === current)?.phrase ?? '';
   const allTime = current === UsageRange.All;
   const one = list.find((candidate) => candidate.id === picked);
+  const view = viewOf(viewParam);
+  // Limits are every signed-in Agent account's, narrowed like the rest by the agent or account picked.
+  const limited = all.filter(
+    (it) => it.signed_in && (pickedAgent !== null ? it.agent === pickedAgent : picked === null || it.id === picked),
+  );
 
   return (
     <div>
@@ -527,6 +716,21 @@ export function AccountUsageView({
           )}
         </fieldset>
         <span className="flex-1" />
+        <fieldset aria-label="View" className="m-0 border-0 flex gap-0.5 rounded-lg bg-neutral-200 p-0.75">
+          {USAGE_VIEWS.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              aria-pressed={view === option.id}
+              onClick={() => onChange({ view: option.id === 'cost' ? null : option.id })}
+              className={`cursor-pointer rounded-md border-0 px-3 py-1 text-xs ${
+                view === option.id ? 'bg-card font-bold text-text shadow-sm' : 'bg-transparent text-neutral-700'
+              }`}
+            >
+              {option.label}
+            </button>
+          ))}
+        </fieldset>
         <fieldset aria-label="Range" className="m-0 border-0 flex gap-0.5 rounded-lg bg-neutral-200 p-0.75">
           {RANGES.map((option) => (
             <button
@@ -567,8 +771,9 @@ export function AccountUsageView({
         </div>
       )}
 
-      {usage.isPending && <Skeleton />}
-      {usage.isError && (
+      {view === 'limits' && <LimitsView accounts={limited} onOpenAccounts={onOpenAccounts} />}
+      {view !== 'limits' && usage.isPending && <Skeleton />}
+      {view !== 'limits' && usage.isError && (
         <div
           role="alert"
           className="mt-4 flex items-center gap-3 rounded-lg border border-accent-300 bg-accent-100 px-4 py-2.5 text-xs text-accent-700"
@@ -581,7 +786,7 @@ export function AccountUsageView({
           </Button>
         </div>
       )}
-      {report && report.totals.runs === 0 && one && (
+      {view !== 'limits' && report && report.totals.runs === 0 && one && (
         <div className={`${card} mt-4 px-4 py-8 text-center`}>
           <div className="font-semibold">No runs counted for {one.label} in this range yet.</div>
           <div className="mt-1 text-xs text-neutral-700">
@@ -597,7 +802,7 @@ export function AccountUsageView({
           </div>
         </div>
       )}
-      {report && report.totals.runs === 0 && !one && (
+      {view !== 'limits' && report && report.totals.runs === 0 && !one && (
         <div className={`${card} mt-4 px-4 py-8 text-center`}>
           <div className="font-semibold">No agent runs {phrase}</div>
           <div className="mt-1 text-xs text-neutral-700">
@@ -617,16 +822,21 @@ export function AccountUsageView({
           </div>
         </div>
       )}
-      {report && report.totals.runs > 0 && (
+      {view !== 'limits' && report && report.totals.runs > 0 && (
         <>
           <Figures report={report} split={pickedAgent === null} />
-          <Block title="Cost per day" sub={picked === null ? 'stacked by account' : 'stacked by work'}>
+          <Block
+            title={view === 'tokens' ? 'Tokens per day' : 'Cost per day'}
+            sub={picked !== null ? (view === 'tokens' ? 'this account' : 'stacked by work') : 'stacked by account'}
+          >
             <DayChart
               report={report}
               oneAccount={picked !== null}
               order={order}
               accountLabel={labelOf}
               partial={pickedAgent !== null}
+              measure={view}
+              account={picked}
             />
           </Block>
           {picked === null && (
