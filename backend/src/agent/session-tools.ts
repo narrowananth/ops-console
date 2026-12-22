@@ -17,6 +17,17 @@ const BROWSER_SCROLL_TOOL = named('browser_scroll');
 export const BROWSER_EVALUATE_TOOL = named('browser_evaluate');
 const BROWSER_CONSOLE_TOOL = named('browser_console');
 const BROWSER_NETWORK_TOOL = named('browser_network');
+const BROWSER_WAIT_FOR_TOOL = named('browser_wait_for');
+const BROWSER_STATUS_TOOL = named('browser_status');
+const BROWSER_TABS_TOOL = named('browser_tabs');
+const BROWSER_CLOSE_TAB_TOOL = named('browser_close_tab');
+const BROWSER_DIALOG_TOOL = named('browser_dialog');
+const BROWSER_RESIZE_TOOL = named('browser_resize');
+const BROWSER_APPEARANCE_TOOL = named('browser_set_appearance');
+const BROWSER_SELECT_TOOL = named('browser_select');
+const BROWSER_SAVE_SCREENSHOT_TOOL = named('browser_save_screenshot');
+const BROWSER_START_RECORDING_TOOL = named('browser_start_recording');
+const BROWSER_STOP_RECORDING_TOOL = named('browser_stop_recording');
 export const START_PROCESS_TOOL = named('start_process');
 export const PROCESS_OUTPUT_TOOL = named('process_output');
 export const STOP_PROCESS_TOOL = named('stop_process');
@@ -32,6 +43,17 @@ export const BROWSER_QUIET_TOOLS: ReadonlySet<string> = new Set([
   BROWSER_SCROLL_TOOL,
   BROWSER_CONSOLE_TOOL,
   BROWSER_NETWORK_TOOL,
+  BROWSER_WAIT_FOR_TOOL,
+  BROWSER_STATUS_TOOL,
+  BROWSER_TABS_TOOL,
+  BROWSER_CLOSE_TAB_TOOL,
+  BROWSER_DIALOG_TOOL,
+  BROWSER_RESIZE_TOOL,
+  BROWSER_APPEARANCE_TOOL,
+  BROWSER_SELECT_TOOL,
+  BROWSER_SAVE_SCREENSHOT_TOOL,
+  BROWSER_START_RECORDING_TOOL,
+  BROWSER_STOP_RECORDING_TOOL,
 ]);
 
 const tabId = z.string().min(1).optional();
@@ -50,6 +72,33 @@ const browserScrollInputSchema = z.object({ dx: z.number().default(0), dy: z.num
 export const browserEvaluateInputSchema = z.object({ script: z.string().min(1).max(20_000), tab_id: tabId });
 const browserEntriesInputSchema = z.object({
   count: z.number().int().min(1).max(200).default(50),
+  tab_id: tabId,
+});
+const browserWaitForInputSchema = z.object({
+  text: z.string().min(1).max(500).optional(),
+  selector: z.string().min(1).max(500).optional(),
+  url: z.string().min(1).max(2048).optional(),
+  gone: z.boolean().optional(),
+  timeout_ms: z.number().int().min(100).max(30_000).optional(),
+  tab_id: tabId,
+});
+const browserCloseTabInputSchema = z.object({ tab_id: z.string().min(1) });
+const browserDialogInputSchema = z.object({
+  accept: z.boolean(),
+  prompt_text: z.string().max(10_000).optional(),
+  tab_id: tabId,
+});
+const browserResizeInputSchema = z.object({
+  preset: z.string().min(1).max(60).optional(),
+  width: z.number().int().min(240).max(3840).optional(),
+  height: z.number().int().min(240).max(3840).optional(),
+  fill: z.boolean().optional(),
+  tab_id: tabId,
+});
+const browserAppearanceInputSchema = z.object({ appearance: z.enum(['system', 'light', 'dark']), tab_id: tabId });
+const browserSelectInputSchema = z.object({
+  ref: z.string().min(1),
+  values: z.array(z.string()).min(1).max(50),
   tab_id: tabId,
 });
 
@@ -80,6 +129,17 @@ export interface BrowserTools {
   evaluate(sessionId: string, script: string, tabId?: string): Promise<string>;
   consoleEntries(sessionId: string, count: number, tabId?: string): Promise<object[]>;
   networkEntries(sessionId: string, count: number, tabId?: string): Promise<object[]>;
+  waitFor(sessionId: string, target: z.infer<typeof browserWaitForInputSchema>, tabId?: string): Promise<object>;
+  tabStatus(sessionId: string, tabId?: string): object;
+  tabs(sessionId: string): object[];
+  closeTab(sessionId: string, tabId: string): Promise<object>;
+  dialog(sessionId: string, accept: boolean, promptText?: string, tabId?: string): Promise<object>;
+  resize(sessionId: string, target: z.infer<typeof browserResizeInputSchema>, tabId?: string): Promise<object>;
+  setAppearance(sessionId: string, appearance: 'system' | 'light' | 'dark', tabId?: string): Promise<object>;
+  select(sessionId: string, ref: string, values: string[], tabId?: string): Promise<object>;
+  saveScreenshot(sessionId: string, tabId?: string): Promise<{ name: string; size: number }>;
+  startRecording(sessionId: string, tabId?: string): Promise<object>;
+  stopRecording(sessionId: string, tabId?: string): Promise<{ name: string; size: number }>;
 }
 
 /** What the process tools call. The Processes module provides it. */
@@ -157,7 +217,7 @@ export function sessionTools(
           ),
           tool(
             'browser_screenshot',
-            'Takes a picture of the page. It is shown in the conversation and saved nowhere else.',
+            'Takes a picture of the page. It is shown in the conversation and saved nowhere else; browser_save_screenshot keeps one.',
             browserTabInputSchema.shape,
             (args, extra) =>
               guard(
@@ -243,6 +303,126 @@ export function sessionTools(
               guard(
                 async () => text(await browser.networkEntries(sessionId, args.count, args.tab_id)),
                 'No requests.',
+                extra,
+              ),
+          ),
+          tool(
+            'browser_wait_for',
+            'Waits until the page shows the text, or an element matching the CSS selector, or its address contains url; with gone: true, until it no longer does. With none of them, waits for the page to finish loading. Default 10 s, at most 30 s.',
+            browserWaitForInputSchema.shape,
+            (args, extra) =>
+              guard(
+                async () => {
+                  const { tab_id, ...target } = args;
+                  return text(await browser.waitFor(sessionId, target, tab_id));
+                },
+                'The wait failed.',
+                extra,
+              ),
+          ),
+          tool(
+            'browser_status',
+            "Returns a tab's address, title, load state, size, zoom, color scheme, whether it is recorded, and the dialog the page waits on, if any.",
+            browserTabInputSchema.shape,
+            (args, extra) =>
+              guard(async () => text(await browser.tabStatus(sessionId, args.tab_id)), 'No such tab.', extra),
+          ),
+          tool(
+            'browser_tabs',
+            "Lists the Session's browser tabs with their ids, addresses and who opened them. Pass a tab_id to the other browser tools to act on one.",
+            {},
+            (_args, extra) => guard(async () => text(await browser.tabs(sessionId)), 'No tabs.', extra),
+          ),
+          tool(
+            'browser_close_tab',
+            'Closes a browser tab by its id.',
+            browserCloseTabInputSchema.shape,
+            (args, extra) =>
+              guard(async () => text(await browser.closeTab(sessionId, args.tab_id)), 'The tab did not close.', extra),
+          ),
+          tool(
+            'browser_dialog',
+            'Answers the alert, confirm or prompt the page waits on: accept true for OK (with prompt_text for a prompt), false for Cancel. The page does nothing else until it is answered.',
+            browserDialogInputSchema.shape,
+            (args, extra) =>
+              guard(
+                async () => text(await browser.dialog(sessionId, args.accept, args.prompt_text, args.tab_id)),
+                'The dialog was not answered.',
+                extra,
+              ),
+          ),
+          tool(
+            'browser_resize',
+            "Sizes the page: a preset (iphone-se, iphone-14-pro-max, pixel-7, ipad-mini, laptop-1440x900, desktop-1920x1080), a width and height in CSS pixels, or fill: true for the panel's own size.",
+            browserResizeInputSchema.shape,
+            (args, extra) =>
+              guard(
+                async () => {
+                  const { tab_id, ...target } = args;
+                  return text(await browser.resize(sessionId, target, tab_id));
+                },
+                'The page was not resized.',
+                extra,
+              ),
+          ),
+          tool(
+            'browser_set_appearance',
+            'Sets the color scheme the page sees (prefers-color-scheme): light, dark, or system.',
+            browserAppearanceInputSchema.shape,
+            (args, extra) =>
+              guard(
+                async () => text(await browser.setAppearance(sessionId, args.appearance, args.tab_id)),
+                'The color scheme did not change.',
+                extra,
+              ),
+          ),
+          tool(
+            'browser_select',
+            'Picks options of the <select> with this ref from browser_snapshot, by value or by label.',
+            browserSelectInputSchema.shape,
+            (args, extra) =>
+              guard(
+                async () => text(await browser.select(sessionId, args.ref, args.values, args.tab_id)),
+                'Nothing was selected.',
+                extra,
+              ),
+          ),
+          tool(
+            'browser_save_screenshot',
+            "Saves a picture of the page in the Session's Output files, where the operator can open it. Answers the file name.",
+            browserTabInputSchema.shape,
+            (args, extra) =>
+              guard(
+                async () => {
+                  const file = await browser.saveScreenshot(sessionId, args.tab_id);
+                  return text(`Saved ${file.name} (${file.size} bytes) in the Session's Output files.`);
+                },
+                'No screenshot was saved.',
+                extra,
+              ),
+          ),
+          tool(
+            'browser_start_recording',
+            'Starts recording the tab to video. Stop it with browser_stop_recording; the video is saved in the Output files.',
+            browserTabInputSchema.shape,
+            (args, extra) =>
+              guard(
+                async () => text(await browser.startRecording(sessionId, args.tab_id)),
+                'The recording did not start.',
+                extra,
+              ),
+          ),
+          tool(
+            'browser_stop_recording',
+            "Stops the tab's recording and saves the video in the Session's Output files. Answers the file name.",
+            browserTabInputSchema.shape,
+            (args, extra) =>
+              guard(
+                async () => {
+                  const file = await browser.stopRecording(sessionId, args.tab_id);
+                  return text(`Saved ${file.name} (${file.size} bytes) in the Session's Output files.`);
+                },
+                'The recording did not stop.',
                 extra,
               ),
           ),

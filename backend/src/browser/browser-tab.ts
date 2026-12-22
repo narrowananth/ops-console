@@ -470,7 +470,7 @@ export class BrowserTab {
    */
   private onCrash(): void {
     if (this.dead) return;
-    this.dropDialog();
+    void this.dropDialog();
     const now = Date.now();
     const again = now - this.lastCrash < CRASH_WINDOW_MS;
     this.lastCrash = now;
@@ -514,19 +514,20 @@ export class BrowserTab {
     return { shown, cancel: () => (this.dialogWaiters = this.dialogWaiters.filter((one) => one !== waiter)) };
   }
 
-  /** A dialog the page no longer shows, after a crash or a navigation the operator started. */
-  private dropDialog(): void {
+  /** A dialog the page no longer shows, after a crash or a navigation the operator started. Resolves once dismissed. */
+  private async dropDialog(): Promise<void> {
     const dialog = this.pendingDialog;
     this.pendingDialog = null;
-    if (dialog) void dialog.dismiss().catch(() => {});
     if (this.state.dialog) this.set({ dialog: null });
+    if (dialog) await dialog.dismiss().catch(() => {});
   }
 
   /** Navigates and answers the failure the operator reads, or null. Never throws. */
   async load(url: string, timeout = 30_000): Promise<string | null> {
     // A dialog holds the page's script, and a navigation under it would wait for its answer.
     this.leaving = this.pendingDialog !== null;
-    this.dropDialog();
+    // Navigating before the dismissal lands races it: Chrome may hold the navigation behind the dialog.
+    await this.dropDialog();
     this.set({ url, error: null, loading: true });
     let shown = false;
     let waiter = () => {};
@@ -605,7 +606,7 @@ export class BrowserTab {
   }
 
   async act(action: TabAction): Promise<void> {
-    if (action !== TabAction.Stop) this.dropDialog();
+    if (action !== TabAction.Stop) await this.dropDialog();
     if (action === TabAction.Reload) {
       if (this.state.url) void this.load(this.state.url);
     } else if (action === TabAction.Stop) {

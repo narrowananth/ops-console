@@ -132,6 +132,11 @@ class DevServer {
         );
       case '/download':
         return send('text/html', '<title>Download</title><script>location = "/file.bin";</script>');
+      case '/later':
+        return send(
+          'text/html',
+          '<title>Later</title><select id="s" aria-label="Size"><option value="s">Small</option><option value="l">Large</option></select><script>setTimeout(() => { const p = document.createElement("p"); p.id = "late"; p.textContent = "arrived"; document.body.append(p); }, 600);</script>',
+        );
       case '/file.bin':
         return send('application/octet-stream', 'bytes', { 'content-disposition': 'attachment; filename="file.bin"' });
       default:
@@ -1204,6 +1209,58 @@ describe.skipIf(!chromePath)('Session browser in a real Chrome', () => {
       expect(network).toContainEqual({ method: 'GET', url: `${dev.url}/app.js`, status: 200 });
       expect(network).toContainEqual({ method: 'GET', url: 'http://example.invalid/data', status: null });
       expect(await h.tools.consoleEntries(session, 1, tabId)).toHaveLength(1);
+    });
+
+    it('wait for text, list and size tabs, answer a dialog, pick a select option, and close a tab', async () => {
+      const { tab_id: tabId } = await h.tools.open(session, `${dev.url}/later`);
+      const waited = await h.tools.waitFor(session, { text: 'arrived' }, tabId);
+      expect(waited.url).toBe(`${dev.url}/later`);
+      await h.tools.waitFor(session, { selector: '#late' }, tabId);
+      const late = await rejection(h.tools.waitFor(session, { text: 'never here', timeout_ms: 300 }, tabId));
+      expect(late.status).toBe(408);
+
+      const { snapshot } = await h.tools.snapshot(session, tabId);
+      const ref = /combobox "Size"[^\n]*\[ref=(\w+)\]/.exec(snapshot)?.[1] as string;
+      expect((await h.tools.select(session, ref, ['Large'], tabId)).selected).toEqual(['l']);
+
+      expect(h.tools.tabs(session)).toMatchObject([{ tab_id: tabId, opened_by: 'agent', operator_control: false }]);
+      const sized = await h.tools.resize(session, { preset: 'iphone-se' }, tabId);
+      expect(sized.viewport).toMatchObject({ preset: 'iphone-se' });
+      const dark = await h.tools.setAppearance(session, 'dark', tabId);
+      expect(dark.appearance).toBe('dark');
+      expect(await read(h, session, tabId, `matchMedia('(prefers-color-scheme: dark)').matches`)).toBe(true);
+      expect((await rejection(h.tools.resize(session, { preset: 'nope' }, tabId))).status).toBe(400);
+
+      const shown = await h.tools.open(session, `${dev.url}/dialogs`, tabId);
+      expect(shown.dialog).toMatchObject({ kind: 'alert', message: 'hi' });
+      const blocked = await rejection(h.tools.snapshot(session, tabId));
+      expect(blocked.code).toBe(ErrorCode.DialogOpen);
+      await h.tools.dialog(session, true, undefined, tabId);
+      await until(
+        async () => h.tools.tabStatus(session, tabId).dialog,
+        (dialog) => dialog?.kind === 'confirm',
+        'the confirm',
+      );
+      await h.tools.dialog(session, false, undefined, tabId);
+      await settled(h, session, tabId, (t) => t.title === 'no');
+      expect((await rejection(h.tools.dialog(session, true, undefined, tabId))).status).toBe(409);
+
+      expect(await h.tools.closeTab(session, tabId)).toEqual({ closed: tabId });
+      expect(h.tools.tabs(session)).toEqual([]);
+    });
+
+    it('keep a screenshot and a recording in the Output files', async () => {
+      const { tab_id: tabId } = await h.tools.open(session, `${dev.url}/`);
+      const shot = await h.tools.saveScreenshot(session, tabId);
+      expect(shot.name).toMatch(/\.(png|jpe?g)$/);
+      expect(shot.size).toBeGreaterThan(0);
+      await h.tools.startRecording(session, tabId);
+      expect(h.tools.tabStatus(session, tabId).recording).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      const video = await h.tools.stopRecording(session);
+      expect(video.size).toBeGreaterThan(0);
+      expect(h.tools.tabStatus(session, tabId).recording).toBe(false);
+      expect((await rejection(h.tools.stopRecording(session))).status).toBe(409);
     });
 
     it('show the operator the tab is in use while a call runs', async () => {
