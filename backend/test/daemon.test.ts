@@ -142,6 +142,18 @@ describe('daemon', () => {
     expect(health.status).toBe(200);
   });
 
+  it('refuses a damaged database with what to do about it, and lets go of the lock', async () => {
+    const dataDir = await tempDir();
+    await writeFile(path.join(dataDir, 'state.db'), 'not a database, just text that fills a page'.repeat(200));
+    const log: string[] = [];
+
+    await expect(startTestDaemon({ dataDir, log })).rejects.toThrow(/damaged \(SQLITE_NOTADB\)/);
+    const text = log.join('\n');
+    expect(text).toContain('move state.db');
+    expect(text).toContain('ops-console doctor');
+    await expect(stat(path.join(dataDir, 'daemon.lock'))).rejects.toThrow(/ENOENT/);
+  });
+
   it('allows a fresh start on the same folder after a clean stop', async () => {
     const dataDir = await tempDir();
     const first = await startTestDaemon({ dataDir });
