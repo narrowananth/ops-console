@@ -132,6 +132,16 @@ describe('daemon', () => {
     expect(health.status).toBe(200);
   });
 
+  it('takes over a lock whose pid a different process took after a crash', async () => {
+    const dataDir = await tempDir();
+    // This test process runs, but it started long after the time the lock names.
+    await writeFile(path.join(dataDir, 'daemon.lock'), `${process.pid}\n${Date.parse('2020-01-01T00:00:00Z')}\n`);
+
+    const daemon = await start({ dataDir });
+    const health = await request(daemon.url).get('/api/health').set('Authorization', `Bearer ${daemon.token}`);
+    expect(health.status).toBe(200);
+  });
+
   it('allows a fresh start on the same folder after a clean stop', async () => {
     const dataDir = await tempDir();
     const first = await startTestDaemon({ dataDir });
