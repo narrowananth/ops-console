@@ -3,8 +3,8 @@ import { createHash } from 'node:crypto';
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DOCS, MOVED } from './pages.mjs';
 import { fill, LOCALES, localeHref, messages } from './i18n.mjs';
+import { DOCS, MOVED } from './pages.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, '..');
@@ -401,8 +401,11 @@ ${body}
 `;
 }
 
+/** The folder the build in progress writes to. */
+let out = path.join(here, 'dist');
+
 async function write(file, content) {
-  const target = path.join(here, 'dist', file);
+  const target = path.join(out, file);
   await mkdir(path.dirname(target), { recursive: true });
   await writeFile(target, content);
 }
@@ -519,11 +522,16 @@ ${groups}
 `;
 }
 
-export async function build() {
-  await rm(path.join(here, 'dist'), { recursive: true, force: true });
-  await cp(path.join(here, 'assets'), path.join(here, 'dist', 'assets'), { recursive: true });
+/**
+ * Builds the site into `dir`, `site/dist` unless named. A test file that builds names a folder of its own, since
+ * `node --test` runs the files at once and two builds into one folder delete each other's files.
+ */
+export async function build(dir = path.join(here, 'dist')) {
+  out = dir;
+  await rm(out, { recursive: true, force: true });
+  await cp(path.join(here, 'assets'), path.join(out, 'assets'), { recursive: true });
   // The Project file's JSON Schema, at the address its `$schema` names (opsconsole.org/schema/ops-console.json).
-  await cp(path.join(here, 'schema'), path.join(here, 'dist', 'schema'), { recursive: true });
+  await cp(path.join(here, 'schema'), path.join(out, 'schema'), { recursive: true });
   for (const name of ['styles.css', 'theme.js', 'site.js']) {
     const content = await readFile(path.join(here, 'assets', name));
     versions.set(name, createHash('sha256').update(content).digest('hex').slice(0, 10));
@@ -543,7 +551,11 @@ export async function build() {
     for (const { code } of LOCALES) {
       const url = localeHref(code, page);
       const words = messages(code)[group];
-      const values = { version: escapeHtml(version), count: String(connectorCount), download: localeHref(code, '/download/') };
+      const values = {
+        version: escapeHtml(version),
+        count: String(connectorCount),
+        download: localeHref(code, '/download/'),
+      };
       await write(
         `${url.slice(1)}index.html`,
         layout({

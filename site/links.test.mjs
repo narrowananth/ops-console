@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { existsSync, statSync } from 'node:fs';
-import { readdir, readFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { build } from './build.mjs';
 
-const dist = path.join(path.dirname(fileURLToPath(import.meta.url)), 'dist');
+// A folder of its own: build.test.mjs builds into site/dist at the same time.
+const dist = await mkdtemp(path.join(tmpdir(), 'ops-console-site-'));
 
 /** Every file under `dir`, as paths relative to it. */
 async function files(dir) {
@@ -53,7 +54,7 @@ function check(link, page, ids) {
 }
 
 test('every internal link, asset and anchor on the built site resolves, and every external link is https', async () => {
-  await build();
+  await build(dist);
   const all = await files(dist);
   const pages = all.filter((file) => file.endsWith('.html'));
   const ids = new Map();
