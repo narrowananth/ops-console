@@ -88,7 +88,8 @@ export default async function setup(): Promise<() => Promise<void>> {
     printLog();
   });
   const runtimeFile = path.join(dataDir, 'runtime.json');
-  const deadline = Date.now() + 15_000;
+  // A loaded machine (several checkouts building at once) takes well over 15 seconds to load the bundle and migrate.
+  const deadline = Date.now() + 90_000;
   let runtime: { port: number; token: string } | null = null;
   while (runtime === null) {
     if (Date.now() > deadline) {
