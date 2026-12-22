@@ -19,6 +19,7 @@ import { Markdown } from '../components/ui/markdown';
 import { ComparisonView, ResultView } from '../devtools/result-tables';
 import { useRenderMath } from '../lib/chat-display';
 import { COPY_FAILED, copyLabel, useCopy } from '../lib/clipboard';
+import { ResponseStreaming, streamedText, useResponseStreaming, useToolCalls } from '../lib/composer-settings';
 import { useConnections, useRepos } from '../lib/queries';
 import { when } from '../monitor/scan-scope';
 import { KindBadge } from '../skills/kind-badge';
@@ -37,7 +38,6 @@ import { SpawnCard } from './spawn-card';
 import { FindActive, MessagePagesContext, type Placement, placedProps, TimelinePagesContext } from './timeline-context';
 import { messageSegments, type Segment } from './timeline-model';
 import { WorkGroup } from './work-log';
-import { ResponseStreaming, streamedText, useResponseStreaming, useToolCalls } from '../lib/composer-settings';
 
 /** One part of a Session's transcript: text, a tool step, a file change, a code block, a question, a plan or a Dev tools table. */
 const PartView = memo(function PartView({
@@ -672,9 +672,13 @@ const revealed =
  */
 function streamedMessage(message: Message, mode: ResponseStreaming): Message {
   if (message.status !== 'streaming' || mode === ResponseStreaming.Live) return message;
-  if (mode === ResponseStreaming.Turn) return { ...message, parts: message.parts.filter((part) => part.kind !== 'text') };
+  if (mode === ResponseStreaming.Turn)
+    return { ...message, parts: message.parts.filter((part) => part.kind !== 'text') };
   const last = message.parts.at(-1);
   if (last?.kind !== 'text') return message;
   const shown = streamedText(last.text, mode);
-  return { ...message, parts: shown === '' ? message.parts.slice(0, -1) : [...message.parts.slice(0, -1), { ...last, text: shown }] };
+  return {
+    ...message,
+    parts: shown === '' ? message.parts.slice(0, -1) : [...message.parts.slice(0, -1), { ...last, text: shown }],
+  };
 }

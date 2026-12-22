@@ -29,6 +29,7 @@ import { ResizeHandle, usePanelWidth } from '../components/ui/resize-handle';
 import { useCommand, useKeybindingContext, useShortcutLabel } from '../keybindings/commands';
 import { useShowsRepo } from '../lib/background-lease';
 import { copyLabel, useCopy } from '../lib/clipboard';
+import { useOpenAtLastMessage } from '../lib/composer-settings';
 import {
   useAlert,
   useBrowserTabCount,
@@ -89,7 +90,6 @@ import {
   useSideChatOpenIn,
 } from './side-chats';
 import { SubagentApprovals, SyncingMessages } from './subagent-approval';
-import { useOpenAtLastMessage } from '../lib/composer-settings';
 
 // xterm is a third of the page's code, and only an open dock needs it.
 const TerminalsDock = lazy(async () => ({ default: (await import('../browser/terminals-dock')).TerminalsDock }));

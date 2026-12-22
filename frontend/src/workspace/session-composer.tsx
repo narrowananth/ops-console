@@ -46,6 +46,7 @@ import { overBy } from './message-length';
 import { takesSeveralModels, useModelSelection } from './model-selection';
 import { draftPicksKey, useElementPicks } from './picked-elements';
 import { type RecallPosition, recallEntries, stepRecall } from './prompt-recall';
+import { SuggestionChip, useOfferedSuggestion } from './prompt-suggestion';
 import { closeQueuedEdit, openQueuedEdit, readQueuedEdit, useQueuedEdit } from './queued-edit';
 import { type UnpackedMessage, unpackMessage } from './queued-message';
 import { RemoveQueued } from './remove-queued';
@@ -179,6 +180,15 @@ export function SessionComposer({
   const sendLength = (edit ? message.text : withReviewComments(withCites(message.text, cites), comments)).trim().length;
   const tooLong = overBy(sendLength) > 0;
   const [question] = useQuestions(id).data ?? [];
+  const offered = useOfferedSuggestion(
+    id,
+    messages,
+    !running && !edit && !question && text.trim() === '' && attachments.items.length === 0,
+  );
+  const takeSuggestion = (suggested: string) => {
+    setText(suggested);
+    requestAnimationFrame(() => editor.current?.focusEnd());
+  };
   // Why a steer went to the queue, what the stash did: under the box until the next send.
   const [note, setNote] = useState<ComposerNote | null>(null);
   const steerKey = useShortcutLabel('session.steerQueuedMessage');
@@ -343,6 +353,17 @@ export function SessionComposer({
   // ArrowUp with the cursor on the first line of an empty box brings back the Session's earlier prompts, and ArrowDown
   // goes forward (t3code recall). A box holding files or elements keeps its arrows.
   const onKey = (event: KeyboardEvent): boolean => {
+    // Tab takes the suggested next message into the empty box; Escape dismisses it.
+    if (offered && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey) {
+      if (event.key === 'Tab') {
+        takeSuggestion(offered.text);
+        return true;
+      }
+      if (event.key === 'Escape') {
+        offered.dismiss();
+        return true;
+      }
+    }
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return false;
     if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || event.isComposing) return false;
     if (edit || question || attachments.items.length > 0 || elements.picks.length > 0 || carried.length > 0)
@@ -537,6 +558,15 @@ export function SessionComposer({
         )}
         {cites.length > 0 && !edit && <CiteChips sessionId={id} cites={cites} />}
         {comments.length > 0 && <ReviewCommentChips sessionId={id} comments={comments} />}
+        {offered && (
+          <div className="pb-1.5">
+            <SuggestionChip
+              text={offered.text}
+              onAccept={() => takeSuggestion(offered.text)}
+              onDismiss={offered.dismiss}
+            />
+          </div>
+        )}
         <MessageBox
           session={session}
           repos={repos}

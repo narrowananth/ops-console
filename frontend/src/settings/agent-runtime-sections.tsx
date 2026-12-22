@@ -191,7 +191,7 @@ export function PromptSuggestionsRow() {
     <Row
       setting="prompt-suggestions"
       title="Prompt suggestions"
-      text="The empty composer shows the next message the agent predicts after a turn ends. Tab takes it; Escape or typing drops it."
+      text="After a turn ends, the text generator for titles predicts your next message and the empty composer offers it. Tab or a click puts it in the box; Escape dismisses it. Needs a text generator; Default suggests nothing."
     >
       <Toggle
         label="Prompt suggestions"

@@ -38,7 +38,8 @@ export function shownParts(message: Message, visibility: ToolCallVisibility): Pl
   if (visibility === ToolCallVisibility.HideSuccessful)
     return all.filter(
       ({ part }) =>
-        !isWork(part) || (part.kind === 'step' && part.tool !== undefined && part.tool.status !== ToolCallStatus.Completed),
+        !isWork(part) ||
+        (part.kind === 'step' && part.tool !== undefined && part.tool.status !== ToolCallStatus.Completed),
     );
   if (visibility === ToolCallVisibility.HideAll) return all.filter(({ part }) => !isWork(part));
   const lastWork = all.findLast(({ part }) => isWork(part))?.at ?? -1;

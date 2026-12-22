@@ -102,16 +102,16 @@ function upload(sessionId: string, list: string, name: string, file: File, previ
   resizedForUpload(file)
     .then((sent) => apiUpload(`/sessions/${sessionId}/attachments?name=${encodeURIComponent(name)}`, sent, savedBody))
     .then(
-    (body) => {
-      // Removed, sent or replaced while it uploaded: the file is not the message's any more.
-      if (!(liveLists.get(list) ?? NONE).some((item) => item.name === name && item.ticket === ticket)) return;
-      const saved = { ...body.data, name };
-      update(list, name, ticket, { saved });
-      setStored(list, keptSchema, [], (now) => [...now.filter((item) => item.name !== name), saved]);
-    },
-    (failure: unknown) =>
-      update(list, name, ticket, { error: failure instanceof Error ? failure.message : String(failure) }),
-  );
+      (body) => {
+        // Removed, sent or replaced while it uploaded: the file is not the message's any more.
+        if (!(liveLists.get(list) ?? NONE).some((item) => item.name === name && item.ticket === ticket)) return;
+        const saved = { ...body.data, name };
+        update(list, name, ticket, { saved });
+        setStored(list, keptSchema, [], (now) => [...now.filter((item) => item.name !== name), saved]);
+      },
+      (failure: unknown) =>
+        update(list, name, ticket, { error: failure instanceof Error ? failure.message : String(failure) }),
+    );
   return ticket;
 }
 

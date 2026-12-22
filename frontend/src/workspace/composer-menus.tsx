@@ -11,6 +11,7 @@ import {
 import { type ReactNode, useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { FolderIcon } from '../components/ui/icons';
+import { useSkillsInSlash } from '../lib/composer-settings';
 import { useFileMenu, useRepoPullRequests, useRepoSessions, useSkillMenu } from '../lib/queries';
 import { ascending } from '../lib/sort';
 import { KindBadge } from '../skills/kind-badge';
@@ -26,7 +27,6 @@ import {
   type Token,
   taggable,
 } from './mentions';
-import { useSkillsInSlash } from '../lib/composer-settings';
 
 /** A Session action the `/` menu runs; the message is cleared when it runs. */
 export type ComposerCommand = { name: string; description: string; run: () => void };
@@ -196,18 +196,18 @@ export function useComposerMenus({
       : mode === 'commands'
         ? [
             ...matching(commands, q).map((command) => ({
-            key: command.name,
-            pick: () => {
-              replaceToken(null);
-              command.run();
-            },
-            row: (
-              <>
-                <span className="flex-none font-mono font-semibold">/{command.name}</span>
-                <span className="min-w-0 flex-1 truncate text-xs text-neutral-700">{command.description}</span>
-              </>
-            ),
-          })),
+              key: command.name,
+              pick: () => {
+                replaceToken(null);
+                command.run();
+              },
+              row: (
+                <>
+                  <span className="flex-none font-mono font-semibold">/{command.name}</span>
+                  <span className="min-w-0 flex-1 truncate text-xs text-neutral-700">{command.description}</span>
+                </>
+              ),
+            })),
             ...(skillsInSlash ? (skills.data?.items ?? []).map(skillEntry) : []),
           ]
         : mode === 'files'

@@ -108,6 +108,7 @@ import {
   pickFolderSchema,
   prCommentSchema,
   prFileContentSchema,
+  promptSuggestionSchema,
   pullRequestDetailSchema,
   pullRequestDraftSchema,
   pullRequestListSchema,
@@ -2893,5 +2894,17 @@ export function useRemoveKeybinding() {
   return useMutation({
     mutationFn: (rule: KeybindingRule) => apiSend('POST', '/keybindings/removals', rule, keybindingsBody),
     onSuccess: (state) => client.setQueryData(queryKeys.keybindings, state),
+  });
+}
+
+/** Prompt suggestions: the next message predicted after a Session's last turn; `session.prompt_suggested` sets it. */
+export function usePromptSuggestion(sessionId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ['prompt-suggestion', sessionId] as const,
+    queryFn: () =>
+      apiGet(`/sessions/${sessionId}/prompt-suggestion`, z.object({ data: promptSuggestionSchema.nullable() })).then(
+        (body) => body.data,
+      ),
+    enabled,
   });
 }
