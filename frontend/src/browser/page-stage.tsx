@@ -1,5 +1,6 @@
 import type { BrowserServerMessage, ElementCapture, Tab } from '@ops-console/shared';
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { dispatchPress } from '../keybindings/commands';
 import { useChooseFiles } from '../lib/queries';
 import { createPainter, frameCache } from './frame-painter';
 import { clampRatio, fillSize, fitScale, isFill, type Size, toPagePoint } from './geometry';
@@ -57,6 +58,8 @@ export function PageStage({
   // The element that takes the keys: a hidden text field, so the system's input method has something to type into.
   const keys = useRef<HTMLTextAreaElement>(null);
   const composing = useRef(false);
+  // Keys a console shortcut took on the way down: their release is not the page's either.
+  const shortcutKeys = useRef(new Set<string>());
 
   const fillRef = useRef(fill);
   fillRef.current = fill;
@@ -329,6 +332,13 @@ export function PageStage({
           }
           // The input method owns these keys: the page gets the text it composes.
           if (isComposingKey(event.nativeEvent)) return;
+          // The console's own shortcuts (reload, zoom, find, the palette…) run here, not in the page.
+          if (dispatchPress(event.nativeEvent)) {
+            shortcutKeys.current.add(event.code);
+            return;
+          }
+          // A Mac sends no release for a key let go while Command was held.
+          shortcutKeys.current.delete(event.code);
           const paste = pasteShortcut(event, onMac());
           // A Command+V paste arrives as its own event, with the clipboard.
           if (paste === 'native') return;
@@ -347,6 +357,7 @@ export function PageStage({
           send(keyMessage('down', event.nativeEvent, onMac()));
         }}
         onKeyUp={(event) => {
+          if (shortcutKeys.current.delete(event.code)) return;
           if (picking || isComposingKey(event.nativeEvent) || pasteShortcut(event, onMac()) === 'native') return;
           event.preventDefault();
           send(keyMessage('up', event.nativeEvent, onMac()));
