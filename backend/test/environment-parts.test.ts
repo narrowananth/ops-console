@@ -2,12 +2,23 @@ import { execFile } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { AccessMode, lowerAccess, MachineKind, remoteOpenTargets } from '@ops-console/shared';
+import {
+  AccessMode,
+  DelegatedTaskState,
+  lowerAccess,
+  MachineKind,
+  type Message,
+  remoteOpenTargets,
+  SessionState,
+} from '@ops-console/shared';
 import { describe, expect, it } from 'vitest';
 import { StaleWhileRevalidate } from '../src/common/stale-while-revalidate';
+import { taskStateOf } from '../src/environments/delegated-tasks';
+import { accessLimitOf, messageText } from '../src/environments/environment-host';
 import { parseWslList } from '../src/environments/link-transports';
 import { parsePairingLink } from '../src/environments/linked-environments';
 import { detectedLabelOf, type MachineFacts, machineKindOf } from '../src/environments/machine-facts';
+import { freeBranch, handoffConversation } from '../src/environments/machine-handoff';
 import { LaunchFailed, launchScript, parseLaunch } from '../src/environments/remote-launch';
 import { SshAskpass } from '../src/environments/ssh-askpass';
 import { sshConfigHosts } from '../src/environments/ssh-config';
@@ -249,5 +260,66 @@ describe('remote open targets', () => {
   it('keeps the lower Access mode', () => {
     expect(lowerAccess(AccessMode.Full, AccessMode.AcceptEdits)).toBe(AccessMode.AcceptEdits);
     expect(lowerAccess(AccessMode.Supervised, AccessMode.Auto)).toBe(AccessMode.Supervised);
+  });
+});
+
+const message = (role: 'user' | 'agent', text: string): Message => ({
+  id: text.slice(0, 8),
+  role,
+  status: 'done',
+  parts: [{ kind: 'text', text }],
+  created_at: '2026-12-22T00:00:00.000Z',
+});
+
+describe('forwarded calls', () => {
+  it('runs a call with no or a bad limit header at Supervised', () => {
+    expect(accessLimitOf(undefined)).toBe(AccessMode.Supervised);
+    expect(accessLimitOf('root')).toBe(AccessMode.Supervised);
+    expect(accessLimitOf([AccessMode.Auto])).toBe(AccessMode.Auto);
+  });
+
+  it('reads a message as its text', () => {
+    expect(messageText(message('agent', ' done '))).toBe('done');
+  });
+
+  it('maps a Session state to a Delegated task state', () => {
+    expect(taskStateOf(SessionState.Working)).toBe(DelegatedTaskState.Working);
+    expect(taskStateOf(SessionState.WaitingApproval)).toBe(DelegatedTaskState.Waiting);
+    expect(taskStateOf(SessionState.Failed)).toBe(DelegatedTaskState.Failed);
+    expect(taskStateOf(SessionState.Idle)).toBe(DelegatedTaskState.Done);
+  });
+});
+
+describe('Machine handoff', () => {
+  it('carries the conversation, newest turns kept when it is long', () => {
+    const short = handoffConversation([message('user', 'fix it'), message('agent', 'fixed')]);
+    expect(short).toBe('Operator: fix it\n\nAgent: fixed');
+    const long = handoffConversation([
+      message('user', 'a'.repeat(30_000)),
+      message('agent', 'b'.repeat(30_000)),
+      message('user', 'last'),
+    ]);
+    expect(long.startsWith('(1 earlier turns left out)')).toBe(true);
+    expect(long.endsWith('Operator: last')).toBe(true);
+  });
+
+  it('lands on a free branch name', async () => {
+    const dir = await tempDir();
+    await run('git', ['init', '--quiet', '-b', 'main', dir]);
+    await run('git', [
+      '-C',
+      dir,
+      '-c',
+      'user.name=t',
+      '-c',
+      'user.email=t@example.com',
+      'commit',
+      '--quiet',
+      '--allow-empty',
+      '-m',
+      'x',
+    ]);
+    expect(await freeBranch(dir, 'feature')).toBe('feature');
+    expect(await freeBranch(dir, 'main')).toBe('main-moved-2');
   });
 });
