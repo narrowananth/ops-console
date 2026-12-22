@@ -479,7 +479,8 @@ describe('when processes end', () => {
 
     // The output each printed is there for a viewer and the agent until it runs again.
     await (await watch(second, job.id)).wait('job-said-bye');
-    expect(await second.app.get(ProcessesService).outputOf(sessionId, 'job', 5)).toBe('job-said-bye');
+    // Bash as a login shell adds `logout` as `exit` ends it; the line the job printed comes first.
+    expect(await second.app.get(ProcessesService).outputOf(sessionId, 'job', 5)).toMatch(/^job-said-bye(\nlogout)?$/);
 
     const restarted = await api(second).post(`/processes/${one.id}/restart`);
     expect(restarted.body.data.state).toBe('running');
@@ -564,43 +565,47 @@ describe('a terminal', () => {
     feed.close();
   });
 
-  it('opens a file it printed in the editor, at its line, from the folder the shell is in', async () => {
-    const opened: { dir: string; file?: string; at?: { line?: number; column?: number } }[] = [];
-    const daemon = await startProcessDaemon(undefined, async (dir, _target, file, at) => {
-      opened.push({ dir, ...(file ? { file } : {}), ...(at ? { at } : {}) });
-    });
-    running.push(daemon);
-    const sessionId = daemon.createSession();
-    const folder = path.join(WORKING_DIR, 'terminal-links');
-    await mkdir(folder, { recursive: true });
-    await writeFile(path.join(folder, 'app.ts'), 'export {};\n');
-    try {
-      const started = await startProcess(daemon, sessionId, { name: 'shell' });
-      const view = await watch(daemon, started.id);
-      view.socket.send(JSON.stringify({ type: 'input', data: 'cd terminal-links\r' }));
-      // The second reading is the file; the first, as grep's `app.ts:3:text` would read, is not.
-      const body = { candidates: [{ path: 'app.ts:3' }, { path: 'app.ts', line: 3, column: 5 }] };
-      await until(
-        async () => (await api(daemon).post(`/processes/${started.id}/open-file`, body)).status,
-        (status) => status === 204,
-        'the shell to change folder',
-      );
-      const root = await realpath(WORKING_DIR);
-      expect(opened.at(-1)).toEqual({
-        dir: root,
-        file: path.join(root, 'terminal-links', 'app.ts'),
-        at: { line: 3, column: 5 },
+  // Windows gives no way to read another process's current folder, so there a link reads from the terminal's own.
+  it.skipIf(process.platform === 'win32')(
+    'opens a file it printed in the editor, at its line, from the folder the shell is in',
+    async () => {
+      const opened: { dir: string; file?: string; at?: { line?: number; column?: number } }[] = [];
+      const daemon = await startProcessDaemon(undefined, async (dir, _target, file, at) => {
+        opened.push({ dir, ...(file ? { file } : {}), ...(at ? { at } : {}) });
       });
+      running.push(daemon);
+      const sessionId = daemon.createSession();
+      const folder = path.join(WORKING_DIR, 'terminal-links');
+      await mkdir(folder, { recursive: true });
+      await writeFile(path.join(folder, 'app.ts'), 'export {};\n');
+      try {
+        const started = await startProcess(daemon, sessionId, { name: 'shell' });
+        const view = await watch(daemon, started.id);
+        view.socket.send(JSON.stringify({ type: 'input', data: 'cd terminal-links\r' }));
+        // The second reading is the file; the first, as grep's `app.ts:3:text` would read, is not.
+        const body = { candidates: [{ path: 'app.ts:3' }, { path: 'app.ts', line: 3, column: 5 }] };
+        await until(
+          async () => (await api(daemon).post(`/processes/${started.id}/open-file`, body)).status,
+          (status) => status === 204,
+          'the shell to change folder',
+        );
+        const root = await realpath(WORKING_DIR);
+        expect(opened.at(-1)).toEqual({
+          dir: root,
+          file: path.join(root, 'terminal-links', 'app.ts'),
+          at: { line: 3, column: 5 },
+        });
 
-      const missing = await api(daemon).post(`/processes/${started.id}/open-file`, {
-        candidates: [{ path: 'nowhere.ts', line: 1 }],
-      });
-      expect(missing.status).toBe(404);
-      expect(missing.body.error).toMatchObject({ code: 'not_found', message: 'No such file: nowhere.ts' });
-    } finally {
-      await rm(folder, { recursive: true, force: true });
-    }
-  });
+        const missing = await api(daemon).post(`/processes/${started.id}/open-file`, {
+          candidates: [{ path: 'nowhere.ts', line: 1 }],
+        });
+        expect(missing.status).toBe(404);
+        expect(missing.body.error).toMatchObject({ code: 'not_found', message: 'No such file: nowhere.ts' });
+      } finally {
+        await rm(folder, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("opens what `$BROWSER` names in the Session's Browser panel, http and https only", async () => {
     const { daemon, sessionId } = await start();

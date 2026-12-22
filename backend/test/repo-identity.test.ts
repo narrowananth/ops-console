@@ -13,7 +13,7 @@ import { type AgentDaemon, api, startAgentDaemon, until } from './agent-fixtures
 import { FakeConnectorTools } from './fakes/connector-tools';
 import { FakeGitHost } from './fakes/git-host';
 import { FakeProbe } from './fakes/probe';
-import { tempDir } from './helpers';
+import { tempDir, writeProgram } from './helpers';
 
 const running: AgentDaemon[] = [];
 const PATH = process.env.PATH;
@@ -119,11 +119,10 @@ describe('Repo identity (21-28)', () => {
     const id = (await http.post('/repos', { path: dir })).body.data.id as string;
     // `gh repo create NAME --private --source DIR --remote origin --push`, as GitHub's CLI would leave the folder.
     const bin = await tempDir('ops-console-gh-');
-    await writeFile(
+    await writeProgram(
       path.join(bin, 'gh'),
       '#!/bin/sh\ngit -C "$6" remote add origin "git@github.com:octo-operator/$3.git"\n',
     );
-    await chmod(path.join(bin, 'gh'), 0o755);
     process.env.PATH = `${bin}${path.delimiter}${PATH}`;
 
     const published = await http.post(`/repos/${id}/publish`, { name: 'ledger-service' });

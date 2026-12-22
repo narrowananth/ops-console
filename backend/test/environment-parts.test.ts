@@ -164,7 +164,8 @@ describe('WSL distributions', () => {
   });
 });
 
-describe('the launch script', () => {
+// The script runs in the linked machine's POSIX sh; Windows has none to run it in.
+describe.skipIf(process.platform === 'win32')('the launch script', () => {
   it('hands over to an installed ops-console', async () => {
     const home = await tempDir();
     const bin = path.join(home, '.ops-console', 'current', 'bin');

@@ -84,6 +84,9 @@ async function start() {
 }
 
 /** An executable hook in the Repo's own hooks folder, which its worktrees share. */
+/** `file` as a hook's `sh` reads it: Git for Windows runs hooks in its own sh, where a `\` is an escape. */
+const shPath = (file: string) => file.split(path.sep).join('/');
+
 async function hook(dir: string, name: string, script: string) {
   const file = path.join(dir, '.git', 'hooks', name);
   await writeFile(file, `#!/bin/sh\n${script}\n`);
@@ -145,7 +148,7 @@ describe('Git actions', () => {
   it('asks before a pre-push hook runs, and again once it changes (7)', async () => {
     const ctx = await start();
     const marker = path.join(await tempDir('ops-console-marker-'), 'pushed');
-    await hook(ctx.dir, 'pre-push', `echo checked > ${marker}`);
+    await hook(ctx.dir, 'pre-push', `echo checked > ${shPath(marker)}`);
     const refused = await ctx.http.post(`/sessions/${ctx.id}/git-actions`, { action: 'push' });
     expect(refused.status).toBe(409);
     expect(refused.body.error.code).toBe('push_hooks_unapproved');
@@ -153,7 +156,7 @@ describe('Git actions', () => {
 
     const hooks = (await ctx.http.get(`/sessions/${ctx.id}/push-hooks`)).body.data;
     expect(hooks).toMatchObject({ repo_id: ctx.repoId, approved: false });
-    expect(hooks.files[0].text).toContain(`echo checked > ${marker}`);
+    expect(hooks.files[0].text).toContain(`echo checked > ${shPath(marker)}`);
     expect(hooks.files[0].path).toBe('$GIT_DIR/hooks/pre-push');
     const approve = await ctx.http.post(`/repos/${ctx.repoId}/push-hook-approvals`, { digest: hooks.digest });
     expect(approve.status).toBe(204);
@@ -163,7 +166,7 @@ describe('Git actions', () => {
     expect(await readFile(marker, 'utf8')).toBe('checked\n');
     expect(git(ctx.remote, 'log', '-1', '--format=%s', 'work')).toBe('Fix the total');
 
-    await hook(ctx.dir, 'pre-push', `echo changed > ${marker}`);
+    await hook(ctx.dir, 'pre-push', `echo changed > ${shPath(marker)}`);
     const again = await ctx.http.post(`/sessions/${ctx.id}/git-actions`, { action: 'push' });
     expect(again.body.error.code).toBe('push_hooks_unapproved');
   });
@@ -171,7 +174,7 @@ describe('Git actions', () => {
   it('runs the same pre-push hook approval when Create PR’s form opens the pull request (7)', async () => {
     const ctx = await start();
     const marker = path.join(await tempDir('ops-console-marker-'), 'pushed');
-    await hook(ctx.dir, 'pre-push', `echo checked > ${marker}`);
+    await hook(ctx.dir, 'pre-push', `echo checked > ${shPath(marker)}`);
     const form = { title: 'Fix the total', description: 'Rounds the total.', base_branch: 'main' };
     const refused = await ctx.http.post(`/sessions/${ctx.id}/pull-request`, form);
     expect(refused.status).toBe(409);

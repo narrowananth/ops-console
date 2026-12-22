@@ -45,17 +45,17 @@ async function sessionWithFiles(request: APIRequestContext): Promise<string> {
   const response = await request.post(api('/sessions'), { headers: auth, data: { kind: 'anonymous' } });
   const id = ((await response.json()) as { data: { id: string } }).data.id;
   made.push(id);
-  const b64 = (text: string) => Buffer.from(text).toString('base64');
-  const writer = await request.post(api(`/sessions/${id}/processes`), {
-    headers: auth,
-    data: {
-      name: 'setup',
-      command: `mkdir -p src && echo ${b64(APP)} | base64 --decode > src/app.ts && echo ${b64(NOTEBOOK)} | base64 --decode > notes.ipynb`,
-    },
-  });
-  expect(writer.status()).toBe(201);
-  await expect.poll(async () => (await processesOf(request, id))[0]?.state, shellStarts).toBe('exited');
-  await request.delete(api(`/processes/${(await processesOf(request, id))[0]?.id}`), { headers: auth });
+  // Through the File tab's own save, so the files are there whatever shell this OS starts.
+  for (const [path, text] of [
+    ['src/app.ts', APP],
+    ['notes.ipynb', NOTEBOOK],
+  ]) {
+    const saved = await request.put(api(`/sessions/${id}/file`), {
+      headers: auth,
+      data: { path, text, base_version: null },
+    });
+    expect(saved.status()).toBe(200);
+  }
   return id;
 }
 

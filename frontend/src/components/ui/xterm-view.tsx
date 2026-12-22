@@ -4,6 +4,7 @@ import type { ILink, Terminal } from '@xterm/xterm';
 import { type MutableRefObject, useEffect, useRef } from 'react';
 import { DISPLAY_ZOOM, useUi } from '../../app/ui-store';
 import { type TerminalLook, useTerminalLook } from '../../appearance/terminal-look';
+import { dispatchPress } from '../../keybindings/commands';
 import { isMacPlatform } from '../../keybindings/match';
 import { socketUrl } from '../../lib/environment-target';
 import { sessionToken, socketCredential } from '../../lib/session';
@@ -190,6 +191,9 @@ export function XtermView({
       terminal.loadAddon(fit);
       terminal.loadAddon(search);
       terminal.open(node);
+      // The console's terminal shortcuts (Find, split, close…) run before xterm, which would send Ctrl+F and the rest
+      // to the shell as control characters off macOS.
+      terminal.attachCustomKeyEventHandler((event) => !(event.type === 'keydown' && dispatchPress(event)));
       fit.fit();
       const send = (message: object) => {
         if (interactive && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));

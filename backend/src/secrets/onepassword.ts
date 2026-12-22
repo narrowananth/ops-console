@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import type { SecretProvider } from '@ops-console/shared';
 import { SecretProviderId } from '@ops-console/shared';
+import { type ProgramCommand, programCommand } from '../common/platform';
 
 /** What one run of `op` printed. */
 export type OpResult = { code: number; stdout: string; stderr: string };
@@ -17,7 +18,19 @@ export const runOp =
   (limitMs = READ_LIMIT_MS): RunOp =>
   (op, args, input) =>
     new Promise((resolve) => {
-      const child = spawn(op, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+      // Through `programCommand`: an `op` that a package manager put on Windows as a `.cmd` starts too.
+      let command: ProgramCommand;
+      try {
+        command = programCommand(op, args);
+      } catch (error) {
+        resolve({ code: -1, stdout: '', stderr: error instanceof Error ? error.message : String(error) });
+        return;
+      }
+      const child = spawn(command.file, command.args, {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        windowsHide: true,
+        ...(command.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+      });
       let stdout = '';
       let stderr = '';
       const timer = setTimeout(() => {

@@ -16,6 +16,7 @@ import {
   type SessionDiffFile,
   SessionDiffStatus,
 } from '@ops-console/shared';
+import { execProgram } from '../common/platform';
 import { gitPool } from '../common/spawn-pool';
 import { type OutputLine, streamProcess } from './stream-process';
 
@@ -525,8 +526,8 @@ export class Git {
    */
   async publishToGithub(dir: string, name: string): Promise<void> {
     try {
-      await exec('gh', ['repo', 'create', name, '--private', '--source', dir, '--remote', 'origin', '--push'], {
-        encoding: 'utf8',
+      // Through `execProgram`: a `gh` that scoop or npm put on Windows as a `.cmd` starts too.
+      await execProgram('gh', ['repo', 'create', name, '--private', '--source', dir, '--remote', 'origin', '--push'], {
         maxBuffer: 10 * 1024 * 1024,
         timeout: CLONE_TIMEOUT_MS,
         env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
@@ -967,12 +968,14 @@ export class Git {
     if (!(await runnable(hook))) return null;
     const common = await this.commonDir(dir);
     const top = await realpath(dir).catch(() => dir);
+    // Written with `/` on every OS, so the approval dialog reads the same and a Repo's digest does not hang on it.
+    const slashed = (relative: string) => relative.split(path.sep).join('/');
     const name = (file: string) => {
       const relative = path.relative(top, file);
-      if (!relative.startsWith('..') && !path.isAbsolute(relative)) return relative;
+      if (!relative.startsWith('..') && !path.isAbsolute(relative)) return slashed(relative);
       if (common) {
         const inGit = path.relative(common, file);
-        if (!inGit.startsWith('..') && !path.isAbsolute(inGit)) return path.join('$GIT_DIR', inGit);
+        if (!inGit.startsWith('..') && !path.isAbsolute(inGit)) return `$GIT_DIR/${slashed(inGit)}`;
       }
       return file;
     };

@@ -666,6 +666,12 @@ describe('switching accounts', () => {
     const id = daemon.createSession();
     daemon.sdk.script({ wait: hold.promise });
     await api(daemon).post(`/sessions/${id}/messages`, { text: 'long job' });
+    // The run starts after the answer: switch only once it has reached the agent on the first account.
+    await until(
+      () => daemon.sdk.calls.length,
+      (calls) => calls === 1,
+      'the long job to reach the agent',
+    );
     await api(daemon).post(`/agent-accounts/${personal.id}/activate`);
     hold.open();
     await converse(daemon, daemon.createSession(), 'next');

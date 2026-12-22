@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 import type { PromptSuggestion } from '@ops-console/shared';
 import { WsHub } from '../common/ws-hub';
 import { TextGenerationService } from '../text-generation/text-generation.service';
@@ -14,8 +14,11 @@ import type { SessionRow } from './sessions.service';
  * per Session, for the turn that produced it; the next turn makes it stale.
  */
 @Injectable()
-export class PromptSuggestions {
+export class PromptSuggestions implements OnModuleDestroy {
+  private readonly logger = new Logger(PromptSuggestions.name);
   private readonly latest = new Map<string, PromptSuggestion>();
+  /** Set as the daemon stops: a suggestion still being written reads nothing from the database it closes. */
+  private stopped = false;
 
   constructor(
     @Inject(AgentRuntime) private readonly runtime: AgentRuntime,
@@ -24,8 +27,18 @@ export class PromptSuggestions {
     @Inject(WsHub) private readonly hub: WsHub,
   ) {
     runtime.afterRuns((session, done, run) => {
-      if (done && isOperatorChat(run)) void this.suggest(session);
+      if (!done || !isOperatorChat(run)) return;
+      void this.suggest(session).catch((error: unknown) => {
+        if (this.stopped) return;
+        this.logger.warn(
+          `No prompt suggestion for Session ${session.id}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      });
     });
+  }
+
+  onModuleDestroy(): void {
+    this.stopped = true;
   }
 
   /** The suggestion after the Session's last finished turn; null when there is none. */
@@ -36,10 +49,10 @@ export class PromptSuggestions {
   /** Writes and publishes a suggestion after the Session's last turn, unless the setting is off. */
   async suggest(session: SessionRow): Promise<PromptSuggestion | null> {
     this.latest.delete(session.id);
-    if (!this.settings.read().prompt_suggestions || session.sideChatOf !== null) return null;
+    if (this.stopped || !this.settings.read().prompt_suggestions || session.sideChatOf !== null) return null;
     const messages = conversationText(await this.runtime.messages(session.id));
     const text = await this.textGeneration.promptSuggestion(messages, session.repoId).catch(() => null);
-    if (text === null) return null;
+    if (text === null || this.stopped) return null;
     const suggestion = { at: new Date().toISOString(), text };
     this.latest.set(session.id, suggestion);
     this.hub.publish({

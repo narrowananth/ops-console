@@ -101,6 +101,8 @@ type Slot = {
   /** The page Chrome opens with, kept for the first tab. */
   spare: Page | undefined;
   tabs: BrowserTab[];
+  /** Tabs being opened: not in `tabs` yet, and Chrome must not idle out under them. */
+  opening: number;
   idle: NodeJS.Timeout | undefined;
   titles: NodeJS.Timeout | undefined;
   /** Set while the daemon closes this Chrome; the slot leaves the map when it is done. */
@@ -229,11 +231,16 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
     }
     const slot = await this.slotFor(sessionId);
     if (!slot.context) await this.refuseWhileUpdateWaits();
-    slot.context ??= this.launch(slot);
-    const context = await slot.context;
-    const page = slot.spare ?? (await context.newPage());
-    slot.spare = undefined;
-    return this.adopt(slot, context, page, openedBy);
+    slot.opening += 1;
+    try {
+      slot.context ??= this.launch(slot);
+      const context = await slot.context;
+      const page = slot.spare ?? (await context.newPage());
+      slot.spare = undefined;
+      return await this.adopt(slot, context, page, openedBy);
+    } finally {
+      slot.opening -= 1;
+    }
   }
 
   private async slotFor(sessionId: string): Promise<Slot> {
@@ -255,6 +262,7 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
       context: null,
       spare: undefined,
       tabs: [],
+      opening: 0,
       idle: undefined,
       titles: undefined,
       stopping: null,
@@ -466,9 +474,9 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
   private touch(slot: Slot): void {
     clearTimeout(slot.idle);
     slot.idle = setTimeout(() => {
-      const watched = slot.tabs.some(
-        (tab) => tab.viewers.size > 0 || tab.inspectorCount > 0 || tab.agentBusy || tab.recording,
-      );
+      const watched =
+        slot.opening > 0 ||
+        slot.tabs.some((tab) => tab.viewers.size > 0 || tab.inspectorCount > 0 || tab.agentBusy || tab.recording);
       if (watched) this.touch(slot);
       else void this.stop(slot);
     }, this.idleMs);

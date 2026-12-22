@@ -365,7 +365,8 @@ describe('ops-console repo (cli-and-keys 8)', () => {
 
     const added = await cli(daemon.dataDir, ['repo', 'add', '/work/new']);
     expect(added.stdout).toContain('Imported new (repo_new)');
-    expect(daemon.calls.at(-1)).toMatchObject({ method: 'POST', body: { path: '/work/new' } });
+    // The CLI resolves the folder as the OS does: on Windows `/work/new` is on the current drive.
+    expect(daemon.calls.at(-1)).toMatchObject({ method: 'POST', body: { path: path.resolve('/work/new') } });
 
     expect((await cli(daemon.dataDir, ['repo', 'rename', 'shop', 'store'])).stdout).toContain('Renamed to store');
     expect(daemon.calls.at(-1)).toMatchObject({ method: 'PATCH', body: { name: 'store' } });

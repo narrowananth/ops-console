@@ -97,6 +97,8 @@ test('a tab opens in a window of its own, at the window size, and the panel step
   // A click in the window's bottom-right corner lands on the page's own corner button: the page has the window's size.
   await clickUntil(popup, canvas, 'br', /hit-br/);
   await popup.getByRole('button', { name: 'Reload' }).click();
+  // The reload is done once the page's own title is back.
+  await expect(popup).toHaveTitle(/Corners/, { timeout: 20_000 });
   await clickUntil(popup, canvas, 'tl', /hit-tl/);
 
   // The panel does not draw the tab it handed over, and draws it again when the window closes.
