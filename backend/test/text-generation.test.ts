@@ -147,6 +147,7 @@ describe('Text generators', () => {
       style: 'repo_conventions',
       custom_instructions: '',
       title_instructions: '',
+      transcript_instructions: '',
       generators: [],
       repos: [],
     });
@@ -751,5 +752,44 @@ describe('Review guides', () => {
     const empty = await ctx.http.post(url, {});
     expect(empty.status).toBe(502);
     expect((await ctx.http.get(url)).body.data.stops).toHaveLength(2);
+  });
+});
+
+describe('Transcript cleanup', () => {
+  it("tidies dictated text with the title generator, the draft around it as context, and the operator's rules", async () => {
+    const { http } = await start();
+    const refused = await http.post('/text-generation/transcript-cleanup', { transcript: 'um make it 42 sorry 24' });
+    expect([refused.status, refused.body.error.message]).toEqual([409, expect.stringContaining('text generator')]);
+
+    const api0 = await standIn();
+    const id = await chooseGenerator(http, api0);
+    api0.answers.push({ text: '{"transcription":"Make it 24."}' });
+    const done = await http.post('/text-generation/transcript-cleanup', {
+      transcript: 'um make it 42 sorry 24',
+      before: 'Set the retry count.',
+      after: 'Then deploy.',
+    });
+    expect([done.status, done.body.data]).toEqual([200, { text: 'Make it 24.' }]);
+    const prompt = api0.prompts.at(-1) ?? '';
+    expect(prompt).toContain('Clean this speech-to-text transcript.');
+    expect(prompt).toContain('<transcript>\num make it 42 sorry 24\n</transcript>');
+    expect(prompt).toContain('<composer_before>\nSet the retry count.\n</composer_before>');
+
+    await http.patch('/settings', {
+      text_generation: {
+        generator_id: id,
+        style: 'repo_conventions',
+        custom_instructions: '',
+        transcript_instructions: 'Keep British spelling.',
+      },
+    });
+    api0.answers.push({ text: '{"transcription":"  "}' });
+    const blank = await http.post('/text-generation/transcript-cleanup', { transcript: 'colour it red' });
+    expect(blank.body.data).toEqual({ text: 'colour it red' });
+    expect(api0.prompts.at(-1)).toMatch(/^Keep British spelling\./);
+    expect(api0.prompts.at(-1)).not.toContain('Clean this speech-to-text transcript.');
+
+    api0.answers.push({ status: 500, message: 'overloaded' });
+    expect((await http.post('/text-generation/transcript-cleanup', { transcript: 'a' })).status).toBe(502);
   });
 });

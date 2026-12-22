@@ -85,6 +85,8 @@ export const textGenerationSettingSchema = z.object({
   style: z.enum(WritingStyle),
   custom_instructions: instructionsSchema,
   title_instructions: instructionsSchema.default(''),
+  /** How Clean up transcript tidies dictated text; empty for the built-in rules. */
+  transcript_instructions: instructionsSchema.default(''),
 });
 
 export type TextGenerationSetting = z.infer<typeof textGenerationSettingSchema>;
@@ -287,3 +289,19 @@ export const reviewGuideSchema = z.object({
 });
 
 export type ReviewGuide = z.infer<typeof reviewGuideSchema>;
+
+/**
+ * `POST /text-generation/transcript-cleanup`: dictated text to tidy. `before` and `after` are the draft around it, read
+ * only to settle terms and references; they never come back.
+ */
+export const cleanTranscriptSchema = z.strictObject({
+  transcript: z.string().min(1).max(20_000),
+  before: z.string().max(20_000).default(''),
+  after: z.string().max(20_000).default(''),
+});
+
+export type CleanTranscript = z.input<typeof cleanTranscriptSchema>;
+
+export const cleanedTranscriptSchema = z.object({ text: z.string() });
+
+export type CleanedTranscript = z.infer<typeof cleanedTranscriptSchema>;

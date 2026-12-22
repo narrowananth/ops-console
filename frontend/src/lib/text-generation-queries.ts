@@ -1,5 +1,7 @@
 import {
+  type CleanTranscript,
   type CreateTextGenerator,
+  cleanedTranscriptSchema,
   type ListTextGeneratorModels,
   type PutRepoTextGeneration,
   type RegeneratedTitle,
@@ -96,5 +98,15 @@ export function useTextGeneratorModels() {
       ),
     // A passed test clears the generator's last error.
     onSettled: () => void client.invalidateQueries({ queryKey: TEXT_GENERATION }),
+  });
+}
+
+/** Tidies dictated text with the generator that writes titles; the cleaned text comes back. */
+export function useCleanTranscript() {
+  return useMutation({
+    mutationFn: (input: CleanTranscript) =>
+      apiSend('POST', '/text-generation/transcript-cleanup', input, z.object({ data: cleanedTranscriptSchema })).then(
+        (body) => body.data.text,
+      ),
   });
 }

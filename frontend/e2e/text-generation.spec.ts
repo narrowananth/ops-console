@@ -41,6 +41,7 @@ async function fakeTextGeneration(page: Page) {
       style: 'repo_conventions' as TextGeneration['style'],
       custom_instructions: '',
       title_instructions: '',
+      transcript_instructions: '',
     },
     repos: [],
   };

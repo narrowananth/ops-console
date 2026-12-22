@@ -197,6 +197,7 @@ function ConsoleChoices({ state }: { state: TextGeneration }) {
     custom_instructions: state.custom_instructions,
     source_control_generator_id: state.source_control_generator_id,
     title_instructions: state.title_instructions,
+    transcript_instructions: state.transcript_instructions,
   };
   return (
     <div className="divide-y divide-line">
@@ -258,6 +259,14 @@ function ConsoleChoices({ state }: { state: TextGeneration }) {
         saved={state.title_instructions}
         busy={patch.isPending}
         onSave={(title_instructions) => patch.mutate({ ...setting, title_instructions })}
+      />
+      <InstructionsField
+        label="Transcript cleanup instructions"
+        hint="How Clean up transcript tidies dictated text in the composer. Empty keeps the built-in rules: punctuation, fillers and spoken corrections, nothing reworded."
+        placeholder="Keep British spelling."
+        saved={state.transcript_instructions}
+        busy={patch.isPending}
+        onSave={(transcript_instructions) => patch.mutate({ ...setting, transcript_instructions })}
       />
       {patch.isError && (
         <p role="alert" className="m-0 px-5 py-3 text-xs text-accent-700">

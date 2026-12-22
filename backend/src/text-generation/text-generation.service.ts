@@ -53,6 +53,7 @@ import {
   sessionTitleText,
   type TitleMessage,
   titleContext,
+  transcriptCleanupPrompt,
   type WritingPolicy,
 } from './prompts';
 import { TEXT_GENERATOR_DRIVERS, type TextGeneratorConnection, TextGeneratorFailed } from './text-generator-drivers';
@@ -64,6 +65,7 @@ const DEFAULT_SETTING: TextGenerationSetting = {
   style: WritingStyle.RepoConventions,
   custom_instructions: '',
   title_instructions: '',
+  transcript_instructions: '',
 };
 const AGENTS_FILE_LIMIT = 20_000;
 /** A new Session's title is tried three times, 2 s then 4 s apart, all within 45 s (t3code's limits). */
@@ -101,6 +103,7 @@ const commitReply = z.object({ subject: z.string(), body: z.string().default('')
 const commitWithBranchReply = commitReply.extend({ branch: z.string() });
 const branchReply = z.object({ branch: z.string() });
 const pullRequestReply = z.object({ title: z.string(), body: z.string().default('') });
+const transcriptReply = z.object({ transcription: z.string() });
 const reviewGuideReply = z.object({
   stops: z
     .array(
@@ -474,6 +477,29 @@ export class TextGenerationService {
     );
     if (reply === null) return null;
     return { title: pullRequestTitle(maskSecrets(reply.title)), description: maskSecrets(reply.body).trim() };
+  }
+
+  /**
+   * Dictated text tidied by the generator that writes titles: punctuation, fillers and spoken corrections. One try;
+   * refused with Default chosen. An empty reply keeps the transcript as it was.
+   */
+  async cleanTranscript(input: { transcript: string; before: string; after: string }): Promise<string> {
+    const chosen = this.chosen(null, 'title');
+    if (chosen === null) {
+      throw new ApiError(
+        409,
+        ErrorCode.InvalidState,
+        'Clean up transcript needs a text generator. Choose one in Settings › Text generation.',
+      );
+    }
+    const prompt = transcriptCleanupPrompt({ ...input, instructions: this.setting().transcript_instructions });
+    const outcome = await this.attempt(chosen, prompt, transcriptReply);
+    if (!outcome.ok) {
+      this.failed(chosen, 'Transcript cleanup', outcome.why);
+      throw new ApiError(502, ErrorCode.UpstreamFailed, cutFailure(outcome.why));
+    }
+    const text = maskSecrets(outcome.value.transcription).trim();
+    return text === '' ? input.transcript : text;
   }
 
   /**

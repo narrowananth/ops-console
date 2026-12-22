@@ -30,6 +30,7 @@ import { useFollowUpBehavior } from '../lib/follow-up';
 import { modelShortName } from '../lib/model-names';
 import { useFanOut, useQuestions, useRunQueue, useSendMessage, useStartSideChat, warmSession } from '../lib/queries';
 import { useStored } from '../lib/remember';
+import { useCleanTranscript } from '../lib/text-generation-queries';
 import { useAttachments } from './attachments';
 import { CiteChips } from './cite-chips';
 import { addCites, clearCites, useCites, withCites } from './cites';
@@ -413,6 +414,34 @@ export function SessionComposer({
     const newest = queued.at(-1);
     if (!newest || edit || question || !ownsKeys() || !editor.current?.caretAtStart()) return false;
     startEdit(newest);
+  });
+
+  // Clean up transcript: the selection in the box, else the whole draft, tidied by the text generator (t3code's
+  // transcript post-processing, for text the operator dictated).
+  const cleanup = useCleanTranscript();
+  useCommand('composer.cleanTranscript', () => {
+    if (cleanup.isPending || !ownsKeys()) return false;
+    const picked = editor.current?.selection() ?? null;
+    const transcript = picked?.text ?? active.text;
+    if (transcript.trim() === '') return false;
+    setNote({ text: 'Cleaning up the transcript…', tone: 'info' });
+    const draftBefore = active.text;
+    cleanup.mutate(
+      { transcript, before: picked?.before ?? '', after: picked?.after ?? '' },
+      {
+        onSuccess: (cleaned) => {
+          setNote(null);
+          if (picked === null) {
+            // Typed over meanwhile: the operator's newer words win.
+            if (active.text === draftBefore) active.setText(cleaned);
+            return;
+          }
+          if (editor.current?.selection()?.text === picked.text) editor.current.insertText(cleaned);
+          else setNote({ text: 'The selection changed; the cleaned text was not put in.', tone: 'warning' });
+        },
+        onError: (failure) => setNote({ text: failure.message, tone: 'warning' }),
+      },
+    );
   });
 
   const busy =

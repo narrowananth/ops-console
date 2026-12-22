@@ -30,6 +30,8 @@ export type MessageEditorHandle = {
   caretOnEdge: (edge: 'start' | 'end') => boolean;
   /** The cursor sits, collapsed, before the box's first character. */
   caretAtStart: () => boolean;
+  /** The text selected in the box with the text before and after it; null with nothing selected there. */
+  selection: () => { text: string; before: string; after: string } | null;
 };
 
 type Props = {
@@ -181,6 +183,20 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
         if (!node) return;
         replaceTokenIn(node, raw);
         emit();
+      },
+      selection: () => {
+        const node = root.current;
+        const picked = document.getSelection();
+        if (!node || !picked || picked.rangeCount === 0 || picked.isCollapsed) return null;
+        const range = picked.getRangeAt(0);
+        if (!node.contains(range.startContainer) || !node.contains(range.endContainer)) return null;
+        const before = document.createRange();
+        before.selectNodeContents(node);
+        before.setEnd(range.startContainer, range.startOffset);
+        const after = document.createRange();
+        after.selectNodeContents(node);
+        after.setStart(range.endContainer, range.endOffset);
+        return { text: range.toString(), before: before.toString(), after: after.toString() };
       },
       insertText: (text) => {
         root.current?.focus();

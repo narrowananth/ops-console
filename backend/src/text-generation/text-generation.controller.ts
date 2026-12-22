@@ -1,5 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Put } from '@nestjs/common';
 import {
+  type CleanedTranscript,
+  cleanTranscriptSchema,
   createTextGeneratorSchema,
   listTextGeneratorModelsSchema,
   putRepoTextGenerationSchema,
@@ -69,6 +71,15 @@ export class TextGenerationController {
   resetRepo(@Param() params: unknown): void {
     const { repo_id } = parseInput(repoParams, params, 'params');
     this.textGeneration.resetRepo(repo_id);
+  }
+
+  /** Tidies dictated text in a Session's composer: any Session's operator may, so it needs Sessions, not Settings. */
+  @Post('transcript-cleanup')
+  @RequiresScope(Scope.Sessions)
+  @HttpCode(200)
+  async cleanTranscript(@Body() body: unknown): Promise<{ data: CleanedTranscript }> {
+    const input = parseInput(cleanTranscriptSchema, body, 'body');
+    return { data: { text: await this.textGeneration.cleanTranscript(input) } };
   }
 
   /** The models a generator serves; with `test`, a tiny request proves the key, endpoint and model. */

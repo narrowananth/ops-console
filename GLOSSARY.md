@@ -521,6 +521,12 @@ two questions about intent. The text generator that writes pull requests writes 
 threads review resolved; every changed file sits in one stop. The newest is kept until the daemon stops and reads as
 written for an older head once the branch moves.
 
+**Clean up transcript**:
+A composer command that tidies dictated text with the text generator that writes Session titles: punctuation,
+fillers and spoken corrections, nothing reworded. It takes the selection in the box, with the draft around it as context,
+or the whole draft when nothing is selected. Transcript cleanup instructions in Settings › Text generation replace the
+built-in rules.
+
 **Writing style**:
 How a text generator words commit messages and pull requests: Repository conventions (the Repo's recent commit
 subjects, pull request titles and `AGENTS.md`), Conventional commits, or Custom instructions.
