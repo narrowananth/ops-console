@@ -132,3 +132,110 @@ test('Require approval: a new device waits showing a code, the console approves 
   await other.close();
   await second.close();
 });
+
+test('Tailscale missing: the card installs it, shows the failure, then the next step, and Check again turns it on', async ({
+  page,
+}) => {
+  const base = {
+    port: 4546,
+    error: null,
+    tailnet: null,
+    active_devices: 0,
+    pending_devices: 0,
+    require_approval: false,
+    machine: 'devbox',
+    device: null,
+  };
+  let access: Record<string, unknown> = { ...base, mode: 'off', addresses: [] };
+  let check = { state: 'missing', detail: null, platform: 'darwin' };
+  const tailscale = {
+    id: 'tailscale',
+    name: 'Tailscale',
+    found: false,
+    version: null,
+    detail: null,
+    installing: false,
+    queued: false,
+    items: [],
+    kind: 'connector',
+    used_by: [],
+    installable: true,
+    hint: null,
+    commands: [{ label: 'Homebrew', command: 'brew install --cask tailscale-app' }],
+    output: [],
+    install_failed: false,
+  };
+  let tool: Record<string, unknown> = tailscale;
+  const puts: unknown[] = [];
+  await page.route('**/api/remote-access', (route) => {
+    if (route.request().method() !== 'PUT') return route.fulfill({ json: { data: access } });
+    puts.push(route.request().postDataJSON());
+    if (check.state !== 'running') {
+      return route.fulfill({
+        status: 424,
+        json: {
+          error: {
+            code: 'tailscale_unavailable',
+            message: 'Tailscale is not installed on this machine. Install Tailscale, then try again.',
+          },
+        },
+      });
+    }
+    access = { ...base, mode: 'tailscale', addresses: ['https://devbox.example-tailnet.ts.net'] };
+    return route.fulfill({ json: { data: access } });
+  });
+  await page.route('**/api/remote-access/tailscale', (route) => route.fulfill({ json: { data: check } }));
+  const opened: string[] = [];
+  await page.route('**/api/remote-access/tailscale/open', (route) => {
+    opened.push(route.request().method());
+    return route.fulfill({ status: 204 });
+  });
+  await page.route('**/api/paired-devices', (route) => route.fulfill({ json: { data: [] } }));
+  await page.route('**/api/machine/local-tools', (route) => route.fulfill({ json: { data: [tool] } }));
+  await page.route('**/api/machine/local-tools/install', (route) => {
+    tool = { ...tailscale, installing: true, output: ['==> Downloading Tailscale-1.92.1-macos.pkg'] };
+    return route.fulfill({ status: 202, json: { data: [tool] } });
+  });
+
+  await page.goto(`${daemon.url}/settings?tab=remote#token=${daemon.token}`);
+  await page.getByRole('radio', { name: 'Tailscale' }).click({ force: true });
+  const card = page.getByRole('region', { name: 'Install Tailscale' });
+  await expect(card).toContainText('your tailnet');
+  await expect(card).toContainText('This machine does not have Tailscale yet.');
+  // The mode went back; the card stands in for the bare error line.
+  await expect(page.getByRole('radio', { name: 'Off' })).toBeChecked();
+  await expect(page.getByText('Tailscale is not installed on this machine.')).toHaveCount(0);
+
+  const install = page.waitForRequest((request) => request.url().endsWith('/api/machine/local-tools/install'));
+  await card.getByRole('button', { name: 'Install Tailscale' }).click();
+  expect((await install).postDataJSON()).toEqual({ ids: ['tailscale'] });
+  await expect(card.getByRole('button', { name: 'Installing Tailscale…' })).toBeDisabled();
+  await expect(card).toContainText('==> Downloading Tailscale-1.92.1-macos.pkg');
+
+  // The installer's password prompt fails without Administrator access: the reason and the command to run by hand.
+  tool = {
+    ...tailscale,
+    install_failed: true,
+    detail: 'install failed: sudo: a terminal is required to read the password',
+    output: ['==> Installing Cask tailscale-app', 'sudo: a terminal is required to read the password'],
+  };
+  await expect(card.getByRole('alert')).toContainText('a terminal is required', { timeout: 10_000 });
+  await expect(card).toContainText('brew install --cask tailscale-app');
+
+  // Tried again, it installs: the card reads Tailscale again and moves on to signing in.
+  await card.getByRole('button', { name: 'Try the install again' }).click();
+  check = { state: 'signed_out', detail: null, platform: 'darwin' };
+  tool = { ...tailscale, found: true, version: '1.92.1' };
+  const signIn = page.getByRole('region', { name: 'Sign in to Tailscale' });
+  await expect(signIn).toContainText('no one is signed in', { timeout: 10_000 });
+  await signIn.getByRole('button', { name: 'Open Tailscale' }).click();
+  await expect.poll(() => opened).toEqual(['POST']);
+
+  // Signed in: Check again turns Remote access on through Tailscale.
+  check = { state: 'running', detail: null, platform: 'darwin' };
+  await signIn.getByRole('button', { name: 'Check again' }).click();
+  await expect(page.getByRole('radio', { name: 'Tailscale' })).toBeChecked();
+  await expect(page.getByText('https://devbox.example-tailnet.ts.net')).toBeVisible();
+  await expect(signIn).toHaveCount(0);
+  expect(puts.at(-1)).toEqual({ mode: 'tailscale' });
+});

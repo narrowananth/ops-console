@@ -11,6 +11,7 @@ import {
   type RemoteAccess,
   remoteAccessSchema,
   Scope,
+  tailscaleCheckSchema,
 } from '@ops-console/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
@@ -54,6 +55,21 @@ export function useSetRemoteAccess() {
     onSuccess: (access: RemoteAccess) => client.setQueryData(queryKeys.remoteAccess, access),
     onSettled: () => void client.invalidateQueries({ queryKey: queryKeys.remoteAccess }),
   });
+}
+
+/** Whether Tailscale is installed, running and signed in on this machine; read while the setup card shows. */
+export function useTailscaleCheck(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.tailscaleCheck,
+    queryFn: () =>
+      apiGet('/remote-access/tailscale', z.object({ data: tailscaleCheckSchema })).then((body) => body.data),
+    enabled,
+  });
+}
+
+/** Opens Tailscale's app on the console's Mac, where the operator signs in. */
+export function useOpenTailscale() {
+  return useMutation({ mutationFn: () => apiSend('POST', '/remote-access/tailscale/open', undefined, z.unknown()) });
 }
 
 /** Require approval for new devices, on or off. */
