@@ -51,7 +51,10 @@ describe('Desktop app report', () => {
   it('reads null until the app reports, then its state; a request rides the next report once', async () => {
     const daemon = await start();
     expect((await request(daemon.url).get('/api/desktop-app').set(local(daemon))).body).toEqual({ data: null });
-    const absent = await request(daemon.url).post('/api/desktop-app/requests').set(local(daemon)).send({ action: 'check' });
+    const absent = await request(daemon.url)
+      .post('/api/desktop-app/requests')
+      .set(local(daemon))
+      .send({ action: 'check' });
     expect(absent.status).toBe(409);
     expect(absent.body.error.code).toBe('desktop_app_absent');
 
@@ -79,7 +82,10 @@ describe('Desktop app report', () => {
     await request(daemon.url).put('/api/desktop-app').set(local(daemon)).send({ state: state() }).expect(200);
     const reader = await paired(daemon, [Scope.Read]);
     expect((await request(reader.remote).get('/api/desktop-app').set(reader.auth)).status).toBe(200);
-    const refused = await request(reader.remote).post('/api/desktop-app/requests').set(reader.auth).send({ action: 'check' });
+    const refused = await request(reader.remote)
+      .post('/api/desktop-app/requests')
+      .set(reader.auth)
+      .send({ action: 'check' });
     expect(refused.body.error.code).toBe('scope_missing');
     const report = await request(reader.remote).put('/api/desktop-app').set(reader.auth).send({ state: state() });
     expect(report.body.error.code).toBe('loopback_only');

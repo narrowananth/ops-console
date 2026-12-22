@@ -407,7 +407,9 @@ test('a browser that used the console keeps its chime and alerts in the mode; a 
   expect(await mode({})).toBe('Off');
 });
 
-test('Only when a Session needs you skips finished turns and keeps the ones that need the operator', async ({ page }) => {
+test('Only when a Session needs you skips finished turns and keeps the ones that need the operator', async ({
+  page,
+}) => {
   const { socket } = await prepare(page, {
     focused: false,
     storage: { 'ops-console:notify.mode': '"notifications-and-sound"' },
