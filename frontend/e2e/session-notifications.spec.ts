@@ -406,3 +406,91 @@ test('a browser that used the console keeps its chime and alerts in the mode; a 
   expect(await mode({ 'ops-console:notify.sound': 'false' })).toBe('Off');
   expect(await mode({})).toBe('Off');
 });
+
+test('Only when a Session needs you skips finished turns; Approvals and failures still notify', async ({ page }) => {
+  const { socket } = await prepare(page, {
+    focused: false,
+    storage: { 'ops-console:notify.mode': '"notifications"' },
+  });
+  await page.goto(`${daemon.url}/settings?tab=notifications#token=${daemon.token}`);
+  const ws = await socket();
+  const only = page.getByRole('switch', { name: 'Only when a Session needs you' });
+  await expect(only).toHaveAttribute('aria-checked', 'false');
+  await only.click();
+  await expect(only).toHaveAttribute('aria-checked', 'true');
+
+  send(ws, 'session.finished', finished('s1', 'm1', 'done'));
+  send(ws, 'approval.requested', { approval_id: 'a1', session_id: 's1', kind: 'command', summary: 'ls' });
+  send(ws, 'session.finished', finished('s2', 'm2', 'failed'));
+  await expect
+    .poll(() => shown(page))
+    .toEqual([
+      ['Approval needed', 'Fix the cart'],
+      ['Session failed', 'Tidy the logs'],
+    ]);
+});
+
+const DEVICE = {
+  id: 'd1',
+  name: 'Pixel',
+  scopes: ['sessions'],
+  route: 'lan',
+  state: 'pending',
+  created_at: NOW,
+  last_seen_at: NOW,
+  last_address: null,
+  verification_code: '482913',
+  approval_expires_at: new Date(Date.now() + 600_000).toISOString(),
+  approved_at: null,
+  current: false,
+};
+const requested = { id: 'd1', state: 'pending', change: 'requested', name: 'Pixel' };
+
+test('Device join requests: off, a request raises no system notification; the card still shows', async ({ page }) => {
+  const { socket } = await prepare(page, {
+    focused: false,
+    storage: { 'ops-console:notify.mode': '"notifications"' },
+  });
+  await page.route('**/api/paired-devices', (route) => route.fulfill({ json: { data: [DEVICE] } }));
+  await page.goto(`${daemon.url}/settings?tab=notifications#token=${daemon.token}`);
+  const ws = await socket();
+  const toggle = page.getByRole('switch', { name: 'Device join requests' });
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+
+  send(ws, 'paired_device.changed', requested);
+  await expect.poll(() => shown(page)).toEqual([['Pixel wants to connect', 'Approve it if it shows the same code.']]);
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  send(ws, 'paired_device.changed', requested);
+  await page.waitForTimeout(300);
+  expect(await shown(page)).toHaveLength(1);
+  await expect(page.getByRole('alertdialog', { name: 'Pixel wants to connect' })).toBeVisible();
+});
+
+test('Not now closes the card and mutes join request notifications for a day; Unmute ends it', async ({ page }) => {
+  const { socket } = await prepare(page, {
+    focused: false,
+    storage: { 'ops-console:notify.mode': '"notifications"' },
+  });
+  await page.route('**/api/paired-devices', (route) => route.fulfill({ json: { data: [DEVICE] } }));
+  await page.goto(`${daemon.url}/settings?tab=notifications#token=${daemon.token}`);
+  const ws = await socket();
+  const card = page.getByRole('alertdialog', { name: 'Pixel wants to connect' });
+  await card.getByRole('button', { name: 'Not now' }).click();
+  await expect(card).toHaveCount(0);
+  const until = await page.evaluate(() => localStorage.getItem('ops-console:notify.device-requests-muted-until'));
+  const left = Date.parse(JSON.parse(until ?? 'null')) - Date.now();
+  expect(left).toBeGreaterThan(23 * 3600_000);
+  expect(left).toBeLessThanOrEqual(24 * 3600_000);
+
+  send(ws, 'paired_device.changed', requested);
+  await page.waitForTimeout(300);
+  expect(await shown(page)).toEqual([]);
+
+  await expect(page.getByText(/Muted until/)).toBeVisible();
+  await page.getByRole('button', { name: 'Unmute' }).click();
+  await expect(page.getByText(/Muted until/)).toHaveCount(0);
+  send(ws, 'paired_device.changed', requested);
+  await expect.poll(() => shown(page)).toHaveLength(1);
+});

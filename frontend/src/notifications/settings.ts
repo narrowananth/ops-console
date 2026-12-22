@@ -63,3 +63,28 @@ export const useNotificationMode = () => useStored(MODE_KEY, notificationModeSch
 export const useInAppNotifications = () => useStored(IN_APP_KEY, flag, false);
 export const useScreenReaderLevel = () => useStored(SCREEN_READER_KEY, screenReaderLevelSchema, 'status');
 export const useScreenReaderWindowTitle = () => useStored(WINDOW_TITLE_KEY, flag, false);
+
+/** On, a completed turn stays quiet; Approvals, questions, failures and usage limits still notify. */
+export const ONLY_NEEDS_YOU_KEY = 'notify.only-needs-you';
+/** Off, a device asking to connect raises no system notification; its in-app card still shows. */
+export const DEVICE_REQUESTS_KEY = 'notify.device-requests';
+/** Until when Deny or Not now muted device join request notifications. */
+export const DEVICE_REQUESTS_MUTED_KEY = 'notify.device-requests-muted-until';
+const DAY_MS = 24 * 60 * 60 * 1000;
+const mutedUntil = z.string().nullable();
+
+export const readOnlyNeedsYou = () => readStored(ONLY_NEEDS_YOU_KEY, flag, false);
+export const useOnlyNeedsYou = () => useStored(ONLY_NEEDS_YOU_KEY, flag, false);
+export const useDeviceRequestAlerts = () => useStored(DEVICE_REQUESTS_KEY, flag, true);
+export const useDeviceRequestsMutedUntil = () => useStored(DEVICE_REQUESTS_MUTED_KEY, mutedUntil, null);
+
+/** Mutes device join request notifications for 24 hours from now. */
+export const muteDeviceRequests = (now = Date.now()) =>
+  writeStored(DEVICE_REQUESTS_MUTED_KEY, new Date(now + DAY_MS).toISOString(), null);
+
+/** Whether a device join request raises a system notification now: on, and not muted. */
+export function deviceRequestAlertsOn(now = Date.now()): boolean {
+  if (!readStored(DEVICE_REQUESTS_KEY, flag, true)) return false;
+  const until = readStored(DEVICE_REQUESTS_MUTED_KEY, mutedUntil, null);
+  return until === null || Date.parse(until) <= now;
+}

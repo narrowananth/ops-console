@@ -28,6 +28,7 @@ import {
   hasNotificationSound,
   readInAppNotifications,
   readNotificationMode,
+  readOnlyNeedsYou,
   useInAppNotifications,
   useNotificationMode,
 } from './settings';
@@ -190,6 +191,8 @@ export function useSessionNotifications(): void {
         const ending = endingOf(event.data.outcome, event.data.status);
         if (ending === null) return;
         if (ending === 'completed') {
+          // Only when a Session needs you: a finished turn makes no sound, toast or notification.
+          if (readOnlyNeedsYou()) return;
           if (gate.completion(id, messageId, options(id, event.data.started_by === 'console'))) {
             present(id, 'completion', 'completed');
           }

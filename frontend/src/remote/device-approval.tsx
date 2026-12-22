@@ -13,7 +13,12 @@ import { ApiError } from '../lib/api';
 import { useLiveEvent } from '../lib/live';
 import { useForgetThisConsole, usePairedDeviceAction, usePairedDevices } from '../lib/remote-queries';
 import { forgetDevice } from '../lib/session';
-import { hasDesktopNotifications, readNotificationMode } from '../notifications/settings';
+import {
+  deviceRequestAlertsOn,
+  hasDesktopNotifications,
+  muteDeviceRequests,
+  readNotificationMode,
+} from '../notifications/settings';
 
 const SMALL = 'px-3 py-1.25 text-xs';
 const REMOTE_TAB = '/settings?tab=remote';
@@ -72,7 +77,10 @@ export function PendingDeviceRow({ device }: { device: PairedDevice }) {
         <Button
           className={SMALL}
           disabled={action.isPending}
-          onClick={() => action.mutate({ kind: 'end', id: device.id })}
+          onClick={() => {
+            muteDeviceRequests();
+            action.mutate({ kind: 'end', id: device.id });
+          }}
         >
           Deny
         </Button>
@@ -82,25 +90,38 @@ export function PendingDeviceRow({ device }: { device: PairedDevice }) {
 }
 
 /**
- * On the console's own machine, any page: a card for each device waiting for approval, with Approve, Deny and Review,
- * so a request is answered without opening Settings. The Remote access tab lists them itself.
+ * On the console's own machine, any page: a card for each device waiting for approval, with Approve, Deny, Review and
+ * Not now, so a request is answered without opening Settings. Deny and Not now mute join request notifications for a
+ * day. The Remote access tab lists them itself.
  */
 export function DeviceRequests() {
   const location = useLocation();
   const navigate = useNavigate();
   const onRemoteTab = location.pathname === '/settings' && location.search.includes('tab=remote');
-  const waiting = (usePairedDevices().data ?? []).filter((device) => device.state === PairedDeviceState.Pending);
+  // Cards closed with Not now, in this window: the request still waits on the Remote access tab.
+  const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
+  const waiting = (usePairedDevices().data ?? []).filter(
+    (device) => device.state === PairedDeviceState.Pending && !closed.has(device.id),
+  );
   if (onRemoteTab || waiting.length === 0) return null;
   return (
     <section aria-label="Devices waiting for approval" className="fixed right-4 bottom-4 z-40 flex w-88 flex-col gap-2">
       {waiting.map((device) => (
-        <RequestCard key={device.id} device={device} review={() => navigate(REMOTE_TAB)} />
+        <RequestCard
+          key={device.id}
+          device={device}
+          review={() => navigate(REMOTE_TAB)}
+          notNow={() => {
+            muteDeviceRequests();
+            setClosed((before) => new Set(before).add(device.id));
+          }}
+        />
       ))}
     </section>
   );
 }
 
-function RequestCard({ device, review }: { device: PairedDevice; review: () => void }) {
+function RequestCard({ device, review, notNow }: { device: PairedDevice; review: () => void; notNow: () => void }) {
   const action = usePairedDeviceAction();
   const left = timeLeft(device.approval_expires_at, useNow());
   return (
@@ -135,12 +156,18 @@ function RequestCard({ device, review }: { device: PairedDevice; review: () => v
         <Button
           className={SMALL}
           disabled={action.isPending}
-          onClick={() => action.mutate({ kind: 'end', id: device.id })}
+          onClick={() => {
+            muteDeviceRequests();
+            action.mutate({ kind: 'end', id: device.id });
+          }}
         >
           Deny
         </Button>
         <Button variant="plain" className={SMALL} onClick={review}>
           Review
+        </Button>
+        <Button variant="plain" className={SMALL} onClick={notNow}>
+          Not now
         </Button>
       </div>
     </div>
@@ -158,6 +185,7 @@ export function usePairingAlerts(): void {
     if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
     if (!hasDesktopNotifications(readNotificationMode())) return;
     if (event.data.change === PairedDeviceChange.Requested) {
+      if (!deviceRequestAlertsOn()) return;
       show(navigate, REMOTE_TAB, `${event.data.name} wants to connect`, 'Approve it if it shows the same code.');
     } else if (event.data.change === PairedDeviceChange.Paired) {
       show(navigate, REMOTE_TAB, `${event.data.name} paired with Remote access`, 'Revoke it on the Remote access tab.');

@@ -24,8 +24,11 @@ import {
   type NotificationMode,
   SCREEN_READER_LABELS,
   SCREEN_READER_LEVELS,
+  useDeviceRequestAlerts,
+  useDeviceRequestsMutedUntil,
   useInAppNotifications,
   useNotificationMode,
+  useOnlyNeedsYou,
   useScreenReaderLevel,
   useScreenReaderWindowTitle,
 } from './settings';
@@ -111,6 +114,10 @@ async function notificationsRefusal(): Promise<string | null> {
 export function NotificationsSection() {
   const [mode, setMode] = useNotificationMode();
   const [inApp, setInApp] = useInAppNotifications();
+  const [onlyNeedsYou, setOnlyNeedsYou] = useOnlyNeedsYou();
+  const [deviceRequests, setDeviceRequests] = useDeviceRequestAlerts();
+  const [mutedUntil, setMutedUntil] = useDeviceRequestsMutedUntil();
+  const muted = mutedUntil !== null && Date.parse(mutedUntil) > Date.now() ? new Date(mutedUntil) : null;
   const [volume, setVolume] = useStored(VOLUME_KEY, volumeSchema, DEFAULT_VOLUME);
   const health = useHealthAlert();
   const permission = useAlertPermission();
@@ -160,6 +167,35 @@ export function NotificationsSection() {
             text="Show a toast when another Session finishes, fails, or needs input or approval while this console has focus."
           >
             <Toggle label="In-app notifications" checked={inApp} onChange={setInApp} />
+          </Row>
+          <Row
+            title="Only when a Session needs you"
+            text="Skip finished turns: no sound, toast or notification when a turn completes. Approvals, questions, failures and usage limits still notify."
+          >
+            <Toggle label="Only when a Session needs you" checked={onlyNeedsYou} onChange={setOnlyNeedsYou} />
+          </Row>
+          <Row
+            title="Device join requests"
+            text={
+              muted && deviceRequests ? (
+                <>
+                  Muted until{' '}
+                  {muted.toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}, after you
+                  denied a request or chose Not now.{' '}
+                  <button
+                    type="button"
+                    onClick={() => setMutedUntil(null)}
+                    className="cursor-pointer border-0 bg-transparent p-0 text-xs text-accent-700 underline"
+                  >
+                    Unmute
+                  </button>
+                </>
+              ) : (
+                'A system notification when a device asks to connect. The request card in the console shows either way.'
+              )
+            }
+          >
+            <Toggle label="Device join requests" checked={deviceRequests} onChange={setDeviceRequests} />
           </Row>
           <Row
             title="Volume"
