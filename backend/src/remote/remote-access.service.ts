@@ -37,6 +37,7 @@ import { isPrivateAddress, lanAddresses } from './networks';
 import { PairedDevices } from './paired-devices';
 import { SocketTickets } from './pairing-codes';
 import { markRemote } from './principal';
+import { SignIns } from './sign-ins';
 import { TAILSCALE, type Tailscale, type TailscaleStatus, TailscaleUnavailable } from './tailscale';
 
 /**
@@ -53,6 +54,8 @@ const storedSchema = z.object({
   port: z.number().int().min(1).max(65535).nullable(),
   // Off by default, as t3code: a Pairing code alone lets a device in.
   require_approval: z.boolean().default(false),
+  /** The address Pairing code links use while it is one of `addresses`; null for the first. */
+  pairing_address: z.string().nullable().default(null),
 });
 type Stored = z.infer<typeof storedSchema>;
 
@@ -71,7 +74,7 @@ export class RemoteAccess {
   private readonly log = new Logger('remote-access');
   private handler: RequestListener | null = null;
   private server: Server | null = null;
-  private stored: Stored = { mode: RemoteAccessMode.Off, port: null, require_approval: false };
+  private stored: Stored = { mode: RemoteAccessMode.Off, port: null, require_approval: false, pairing_address: null };
   private error: string | null = null;
   private tailscaleAddress: string | null = null;
   /** What the last read of Tailscale found: the MagicDNS name, its exit node and SSH; null when it is not up. */
@@ -92,11 +95,19 @@ export class RemoteAccess {
     @Inject(DATA_DIR) private readonly dataDir: string,
     @Inject(REMOTE_LAN) private readonly lan: boolean | null,
     @Inject(ManagedPolicy) private readonly policy: ManagedPolicy,
+    @Inject(SignIns) signIns: SignIns,
   ) {
     devices.onEnd((id) => hub.closeRemote(id));
-    hub.useTickets((ticket) => {
-      const id = tickets.redeem(ticket);
-      return id === null ? null : devices.active(id);
+    signIns.onEnd((id) => hub.closeSignIn(id));
+    // A ticket works only on the port its holder belongs to: a device's on the Remote port, a Sign-in's on this one.
+    hub.useTickets((ticket, remote) => {
+      const holder = tickets.redeem(ticket);
+      if (holder === null) return null;
+      if (holder.kind === 'device') {
+        const device = remote ? devices.active(holder.id) : null;
+        return device === null ? null : { kind: 'device', device };
+      }
+      return !remote && signIns.active(holder.id) ? { kind: 'loopback', signInId: holder.id } : null;
     });
   }
 
@@ -161,7 +172,33 @@ export class RemoteAccess {
       require_approval: this.requiresApproval(),
       machine: device === null || host === null ? this.machine() : machineFromHost(host),
       device,
+      pairing_address: this.pairingAddress(),
     };
+  }
+
+  /** The address Pairing code links use: the one the operator picked while Remote access still shows it, else the first. */
+  pairingAddress(): string | null {
+    const addresses = this.addresses();
+    const picked = this.stored.pairing_address;
+    if (picked !== null && addresses.includes(picked)) return picked;
+    return addresses[0] ?? null;
+  }
+
+  /** Whether `address` is one Remote access shows now, so a link may use it. */
+  shows(address: string): boolean {
+    return this.addresses().includes(address);
+  }
+
+  /** Keeps the Pairing address; null goes back to the first. It must be one of the addresses shown now. */
+  setPairingAddress(address: string | null): RemoteAccessView {
+    if (address !== null && !this.shows(address)) {
+      throw new ApiError(400, ErrorCode.ValidationFailed, 'Pick one of the addresses Remote access shows.');
+    }
+    if (address !== this.stored.pairing_address) {
+      this.save({ ...this.stored, pairing_address: address });
+      this.announce();
+    }
+    return this.view(null);
   }
 
   /** Applies a mode; on a failure the mode stays as it was and the error says why. */

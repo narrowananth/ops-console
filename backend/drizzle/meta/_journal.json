@@ -736,6 +736,13 @@
       "when": 1797923820809,
       "tag": "0104_text_generator_agent_account",
       "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "6",
+      "when": 1797923920809,
+      "tag": "0105_sign_ins_and_pairing_codes",
+      "breakpoints": true
     }
   ]
 }

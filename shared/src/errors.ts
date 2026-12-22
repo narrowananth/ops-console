@@ -40,6 +40,10 @@ export enum ErrorCode {
   /** The agent's sign-in needs its OAuth client secret, entered once per Mac, and none is saved. */
   ClientSecretMissing = 'client_secret_missing',
   PairingCodeInvalid = 'pairing_code_invalid',
+  /** A Sign-in code that is wrong, used or older than 60 seconds. */
+  SignInCodeInvalid = 'sign_in_code_invalid',
+  /** A path a client named is one of the daemon's own state files. */
+  ServerInternalFile = 'server_internal_file',
   /** A Paired device lacks the route's Scope; the message names it. */
   ScopeMissing = 'scope_missing',
   /** A Paired device called a route only a Loopback client may call. */

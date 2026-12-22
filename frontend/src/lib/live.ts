@@ -113,6 +113,9 @@ export function useLiveEvents(): void {
         refetch(queryKeys.pairedDevices);
       }
       if (event.event === 'mcp_clients.changed') refetch(queryKeys.mcpClients);
+      if (event.event === 'pairing_code.changed') refetch(queryKeys.pairingCodes);
+      if (event.event === 'sign_in.changed') refetch(queryKeys.signIns);
+      if (event.event === 'desktop_app.changed') client.setQueryData(queryKeys.desktopApp, event.data.app);
       if (event.event === 'keychain.wait_changed') refetch(queryKeys.keychainWait);
       if (event.event === 'keychain.handover_refused') refetch(queryKeys.keychainHandover);
       if (event.event === 'secret.requested' || event.event === 'secret.settled') {

@@ -22,7 +22,7 @@ import { RequiresScope, TakesSecret } from '../src/remote/route-scope';
 import { forgetSecrets, rememberSecret } from '../src/secrets/secret-values';
 import { FakeTailscale } from './fakes/tailscale';
 import { ItemsFixtureModule } from './fixtures';
-import { freePort, startTestDaemon, type TestDaemon, tempDir } from './helpers';
+import { freePort, memoryStore, startTestDaemon, type TestDaemon, tempDir } from './helpers';
 
 /** One route per Scope, and one that takes a secret, so the guard is tried against each kind. */
 @RequiresScope(Scope.Sessions)
@@ -674,14 +674,18 @@ describe('remote access over tailscale', () => {
 describe('pairing codes', () => {
   it('lets a waiting code through after the minute of wrong guesses, and never after 10 minutes', () => {
     let now = 0;
-    const codes = new PairingCodes(() => now);
-    const made = codes.make([], null);
+    const codes = new PairingCodes(
+      memoryStore(),
+      () => {},
+      () => now,
+    );
+    const made = codes.make([], null, 'http://192.0.2.1:4546');
     for (let i = 0; i < 10; i++) expect(() => codes.redeem(`nope-${i}`)).toThrow('wrong, used or expired');
     expect(() => codes.redeem(made.typed)).toThrow('Too many wrong codes');
     now += 60_000;
     expect(codes.redeem(made.typed.replace(/0/g, 'o'))).toEqual({ scopes: ['read'], label: null });
 
-    const late = codes.make([], null);
+    const late = codes.make([], null, 'http://192.0.2.1:4546');
     now += 10 * 60_000;
     expect(() => codes.redeem(late.secret)).toThrow('wrong, used or expired');
   });

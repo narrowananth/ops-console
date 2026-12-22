@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ResultView } from '../../devtools/result-tables';
 import { apiBlob } from '../../lib/api';
 import { copyLabel, useCopy } from '../../lib/clipboard';
+import { useMediaUrl } from '../../lib/media-ticket';
 import { Button } from './button';
 import { CodeBlock } from './code-block';
 import { DiagramView } from './viewer/diagram-view';
@@ -10,7 +11,7 @@ import { FontView } from './viewer/font-view';
 import { HtmlView } from './viewer/html-view';
 import { asOpsResult, parseJson } from './viewer/json';
 import { JsonTree } from './viewer/json-tree';
-import { DRAWN, NOTEBOOK_LIMIT, PARSED, RENDER_LIMIT, TEXT_SHOWN, viewKind } from './viewer/kinds';
+import { DRAWN, NOTEBOOK_LIMIT, PARSED, RENDER_LIMIT, streamedKind, TEXT_SHOWN, viewKind } from './viewer/kinds';
 import { MarkdownView } from './viewer/markdown-view';
 import { NotebookView } from './viewer/notebook-view';
 import { OfficeView } from './viewer/office-view';
@@ -18,7 +19,7 @@ import { PdfView } from './viewer/pdf-view';
 import { TableView } from './viewer/table-view';
 import { ZoomText } from './viewer/zoom-text';
 import { ZoomableImage } from './viewer/zoomable-image';
-import { ZoomableVideo } from './viewer/zoomable-video';
+import { type MediaHooks, ZoomableVideo } from './viewer/zoomable-video';
 
 export const size = (bytes: number) =>
   bytes < 1024
@@ -46,6 +47,36 @@ export type Viewed =
   | { name: string; path: string }
   | { name: string; address: string }
   | { name: string; text: string };
+
+/** The daemon address a Viewed is fetched from; null for one the page holds. */
+const daemonAddress = (viewed: Viewed) =>
+  'file' in viewed || 'text' in viewed ? null : 'address' in viewed ? viewed.address : attachmentAddress(viewed.path);
+
+/**
+ * A streamed file's hooks: when the element stops partway (its Media ticket ran out), a fresh ticket, and the new
+ * element picks up at the same time, playing if it was. A stop before the fresh ticket's URL loaded is the file's own
+ * fault.
+ */
+function useResume(renew: () => void, fail: () => void): MediaHooks {
+  const resume = useRef<{ at: number; playing: boolean } | null>(null);
+  const renewing = useRef(false);
+  return {
+    onReady: (element) => {
+      renewing.current = false;
+      const held = resume.current;
+      if (held === null) return;
+      resume.current = null;
+      element.currentTime = held.at;
+      if (held.playing) void element.play().catch(() => {});
+    },
+    onFailed: (element) => {
+      if (renewing.current) return fail();
+      renewing.current = true;
+      resume.current = { at: element.currentTime, playing: !element.paused };
+      renew();
+    },
+  };
+}
 
 /** What the daemon or the page holds for a Viewed, as bytes. */
 const initialBlob = (viewed: Viewed) =>
@@ -107,6 +138,11 @@ export function AttachmentViewer({
   const [url, setUrl] = useState<string | null>(null);
   const [view, setView] = useState<'rendered' | 'source'>('rendered');
   const [copied, copy] = useCopy();
+  // A daemon video or audio file streams from its address with a Media ticket, seeking as it plays, never loaded whole.
+  const address = daemonAddress(viewed);
+  const streamed = address === null ? null : streamedKind(viewed.name);
+  const media = useMediaUrl(streamed ? address : null);
+  const resume = useResume(media.renew, () => setError('The file could not be played.'));
 
   useEffect(() => {
     const box = dialog.current;
@@ -129,12 +165,14 @@ export function AttachmentViewer({
     };
   }, []);
   useEffect(() => {
-    if ('file' in viewed || 'text' in viewed) return;
-    apiBlob('address' in viewed ? viewed.address : attachmentAddress(viewed.path)).then(setBlob, (failure: unknown) =>
+    if (address === null || streamed) return;
+    apiBlob(address).then(setBlob, (failure: unknown) =>
       setError(failure instanceof Error ? failure.message : String(failure)),
     );
-  }, [viewed]);
-  const kind = blob ? viewKind(blob.type, viewed.name) : null;
+  }, [address, streamed]);
+  const kind = streamed ?? (blob ? viewKind(blob.type, viewed.name) : null);
+  const shown = streamed ? media.url : url;
+  const failed = error ?? media.error;
   // A drawn type is read whole up to 2 MB; a larger file, and any other text, shows only its first 256 KB as source.
   const limit = kind === 'notebook' ? NOTEBOOK_LIMIT : DRAWN.has(kind ?? 'other') ? RENDER_LIMIT : TEXT_SHOWN;
   const cut = blob !== null && blob.size > limit;
@@ -215,9 +253,9 @@ export function AttachmentViewer({
             Annotate
           </button>
         )}
-        {url && (
+        {shown && (
           <a
-            href={url}
+            href={shown}
             download={viewed.name}
             className="rounded-md px-2 py-1 text-xs text-neutral-700 no-underline hover:bg-neutral-200 hover:text-text"
           >
@@ -229,23 +267,30 @@ export function AttachmentViewer({
         </Button>
       </div>
       <div className="flex min-h-40 flex-1 items-center justify-center overflow-auto bg-bg">
-        {error ? (
+        {failed ? (
           <p role="alert" className="m-0 p-6 text-sm text-accent-700">
-            Could not open the file: {error}
+            Could not open the file: {failed}
           </p>
-        ) : !url || !kind || (readable && text === null) ? (
+        ) : !shown || !kind || (readable && text === null) ? (
           <p className="m-0 p-6 text-sm text-neutral-700">Opening…</p>
         ) : kind === 'image' || (kind === 'svg' && !source) ? (
-          <ZoomableImage key={url} src={url} alt={viewed.name} />
+          <ZoomableImage key={shown} src={shown} alt={viewed.name} />
         ) : kind === 'pdf' ? (
-          <PdfView src={url} name={viewed.name} />
+          <PdfView src={shown} name={viewed.name} />
         ) : kind === 'html' && !source && blob ? (
           <HtmlView file={blob} name={viewed.name} />
         ) : kind === 'video' ? (
-          <ZoomableVideo key={url} src={url} name={viewed.name} />
+          <ZoomableVideo key={shown} src={shown} name={viewed.name} {...resume} />
         ) : kind === 'audio' ? (
           // biome-ignore lint/a11y/useMediaCaption: an operator's file has no caption track
-          <audio src={url} controls className="m-6 w-full max-w-xl" />
+          <audio
+            key={shown}
+            src={shown}
+            controls
+            className="m-6 w-full max-w-xl"
+            onLoadedMetadata={(event) => resume.onReady?.(event.currentTarget)}
+            onError={(event) => resume.onFailed?.(event.currentTarget)}
+          />
         ) : !source && kind === 'markdown' ? (
           <MarkdownView source={text ?? ''} />
         ) : !source && (kind === 'json' || kind === 'jsonl') ? (

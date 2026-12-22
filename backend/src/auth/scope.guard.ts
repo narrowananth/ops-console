@@ -2,12 +2,12 @@ import { type CanActivate, type ExecutionContext, Inject, Injectable } from '@ne
 import { ErrorCode, machineFromHost, RemoteAccessMode } from '@ops-console/shared';
 import type { Request } from 'express';
 import { ApiError } from '../common/errors';
-import { holds, principalOf } from '../remote/principal';
+import { holds, principalOf, reachedRemotePort } from '../remote/principal';
 import { RemoteAccess } from '../remote/remote-access.service';
 import { allowsPending, LOOPBACK_ONLY, scopeOf, takesSecret } from '../remote/route-scope';
 
 /**
- * Holds a Paired device to the Scope each route names (ADR 0003). Loopback clients hold every Scope. A route that names
+ * Holds a Paired device or Script token to the Scope each route names (ADR 0003). Loopback clients hold every Scope. A route that names
  * none, or is Loopback only, refuses every Paired device.
  */
 @Injectable()
@@ -20,8 +20,8 @@ export class ScopeGuard implements CanActivate {
     if (principal.kind === 'loopback') return true;
     const handler = context.getHandler();
     const scope = scopeOf(context.getClass(), handler, request.method === 'GET' || request.method === 'HEAD');
-    if (principal.kind === 'pairing') {
-      // The auth middleware lets only the pairing route through without a credential; that route checks the code.
+    if (principal.kind === 'pairing' || principal.kind === 'signing_in') {
+      // The auth middleware lets only the pairing and sign-in routes through without a credential; they check the code.
       return true;
     }
     if (principal.kind === 'pending') {
@@ -36,9 +36,14 @@ export class ScopeGuard implements CanActivate {
       throw new ApiError(403, ErrorCode.LoopbackOnly, 'Only a browser on the console’s own machine can do this.');
     }
     if (!holds(principal, scope)) {
-      throw new ApiError(403, ErrorCode.ScopeMissing, `This device needs the ${scope} scope for that.`);
+      const who = principal.kind === 'script' ? 'This script token' : 'This device';
+      throw new ApiError(403, ErrorCode.ScopeMissing, `${who} needs the ${scope} scope for that.`);
     }
-    if (takesSecret(handler, request.body) && this.remote.mode() === RemoteAccessMode.Lan) {
+    if (
+      takesSecret(handler, request.body) &&
+      reachedRemotePort(request) &&
+      this.remote.mode() === RemoteAccessMode.Lan
+    ) {
       throw new ApiError(
         403,
         ErrorCode.SecretNeedsHttps,

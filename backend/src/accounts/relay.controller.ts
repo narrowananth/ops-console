@@ -5,7 +5,7 @@ import { RequiresScope } from '../remote/route-scope';
 import { ConsoleRelay } from './console-relay';
 
 /** The Console relay on the Accounts page: its self-check, its fallbacks, and Try relay again. */
-@RequiresScope(Scope.Settings)
+@RequiresScope(Scope.Accounts)
 @Controller('relay')
 export class RelayController {
   constructor(@Inject(ConsoleRelay) private readonly relay: ConsoleRelay) {}

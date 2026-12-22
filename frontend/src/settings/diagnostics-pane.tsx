@@ -55,7 +55,7 @@ const KIND_LABEL: Record<ProcessKind, string> = {
 
 /** Settings › Diagnostics: the daemon's own log, its Trace spans, what it and its Child processes use, and OTLP export. */
 export function DiagnosticsPane() {
-  const canChange = useScopes().holds(Scope.Settings);
+  const canChange = useScopes().holds(Scope.Diagnostics);
   return (
     <div>
       <p className="m-0 mb-6 px-1 text-xs text-neutral-700">
@@ -69,7 +69,7 @@ export function DiagnosticsPane() {
         </Link>
         .
         {!canChange &&
-          ' This device reads this tab; pair it with the settings scope to stop processes or change the export.'}
+          ' This device needs the diagnostics scope to read this tab, stop processes or change the export.'}
       </p>
       <LogSection />
       <FailuresSection />

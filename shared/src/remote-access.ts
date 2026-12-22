@@ -7,13 +7,39 @@ export enum RemoteAccessMode {
   Tailscale = 'tailscale',
 }
 
-/** What a Paired device may do. A Loopback client holds every Scope. */
+/** What a Paired device or a Script token may do. A Loopback client holds every Scope. */
 export enum Scope {
   Read = 'read',
   Sessions = 'sessions',
-  Connections = 'connections',
   Terminal = 'terminal',
+  Browser = 'browser',
+  Connections = 'connections',
   Settings = 'settings',
+  Accounts = 'accounts',
+  Updates = 'updates',
+  Diagnostics = 'diagnostics',
+}
+
+/** A named set of Scopes the pairing form and `--bundle` fill in. */
+export enum ScopeBundle {
+  ReadOnly = 'read_only',
+  Standard = 'standard',
+  Everything = 'everything',
+}
+
+export const SCOPE_BUNDLES: Record<ScopeBundle, readonly Scope[]> = {
+  [ScopeBundle.ReadOnly]: [Scope.Read],
+  [ScopeBundle.Standard]: [Scope.Read, Scope.Sessions, Scope.Terminal, Scope.Browser],
+  [ScopeBundle.Everything]: Object.values(Scope),
+};
+
+/** The bundle a set of Scopes is exactly, or null for a hand-picked set. */
+export function bundleOf(scopes: readonly Scope[]): ScopeBundle | null {
+  const held = new Set([Scope.Read, ...scopes]);
+  for (const [bundle, members] of Object.entries(SCOPE_BUNDLES) as [ScopeBundle, readonly Scope[]][]) {
+    if (members.length === held.size && members.every((scope) => held.has(scope))) return bundle;
+  }
+  return null;
 }
 
 export enum PairedDeviceState {
@@ -38,6 +64,18 @@ export const DEVICE_IDLE_EXPIRY_MS = 30 * 24 * 60 * 60_000;
 export const APPROVAL_WAIT_MS = 10 * 60_000;
 /** A Socket ticket lives this long. */
 export const SOCKET_TICKET_TTL_MS = 30_000;
+/** A Sign-in code lives this long. */
+export const SIGN_IN_CODE_TTL_MS = 60_000;
+/** A Sign-in unused this long ends. */
+export const SIGN_IN_IDLE_EXPIRY_MS = DEVICE_IDLE_EXPIRY_MS;
+/** A Media ticket answers GETs of its path this long. */
+export const MEDIA_TICKET_TTL_MS = 5 * 60_000;
+/** The query parameter a Media ticket rides in. */
+export const MEDIA_TICKET_PARAM = 'media_ticket';
+/** A Script token lives at most this long. */
+export const SCRIPT_TOKEN_MAX_DAYS = 365;
+/** Every Script token starts so; a Device token or Sign-in token never does. */
+export const SCRIPT_TOKEN_PREFIX = 'opsc_';
 
 export const pairedDeviceSchema = z.object({
   id: z.string(),
@@ -56,6 +94,10 @@ export const pairedDeviceSchema = z.object({
   approved_at: z.string().nullable(),
   /** True for the device asking. */
   current: z.boolean(),
+  /** The browser and OS it paired from, as "Safari on iOS"; null when its user agent named neither. */
+  client: z.string().nullable(),
+  /** Its token is bound to a Device key: a copy of the token alone is refused. */
+  bound: z.boolean(),
 });
 export type PairedDevice = z.infer<typeof pairedDeviceSchema>;
 
@@ -84,6 +126,8 @@ export const remoteAccessSchema = z.object({
   machine: z.string(),
   /** The Paired device asking; null for a Loopback client. */
   device: pairedDeviceSchema.nullable(),
+  /** The address Pairing code links use: the one the operator picked while it is listed, else the first. */
+  pairing_address: z.string().nullable(),
 });
 export type RemoteAccess = z.infer<typeof remoteAccessSchema>;
 
@@ -113,20 +157,39 @@ export const putRemoteAccessSchema = z.object({
 });
 export type PutRemoteAccess = z.infer<typeof putRemoteAccessSchema>;
 
-export const patchRemoteAccessSchema = z.object({ require_approval: z.boolean() });
+export const patchRemoteAccessSchema = z
+  .object({
+    require_approval: z.boolean().optional(),
+    /** One of `addresses`, or null to go back to the first. */
+    pairing_address: z.string().max(300).nullable().optional(),
+  })
+  .refine((body) => body.require_approval !== undefined || body.pairing_address !== undefined, {
+    message: 'name require_approval or pairing_address',
+  });
 export type PatchRemoteAccess = z.infer<typeof patchRemoteAccessSchema>;
 
 export const createPairingCodeSchema = z.object({
   scopes: z.array(z.enum(Scope)),
   label: z.string().trim().min(1).max(100).optional(),
+  /** The address its link uses, one of Remote access's addresses; the Pairing address when left out. */
+  address: z.string().max(300).optional(),
 });
 export type CreatePairingCode = z.infer<typeof createPairingCodeSchema>;
 
-export const pairingCodeSchema = z.object({
+/** A Pairing code not yet used, as the list shows it: never the link or the code, which only its maker saw. */
+export const unusedPairingCodeSchema = z.object({
+  id: z.string(),
+  label: z.string().nullable(),
+  scopes: z.array(z.enum(Scope)),
+  address: z.string(),
+  created_at: z.string(),
+  expires_at: z.string(),
+});
+export type UnusedPairingCode = z.infer<typeof unusedPairingCodeSchema>;
+
+export const pairingCodeSchema = unusedPairingCodeSchema.extend({
   code: z.string(),
   link: z.string(),
-  expires_at: z.string(),
-  scopes: z.array(z.enum(Scope)),
 });
 export type PairingCode = z.infer<typeof pairingCodeSchema>;
 
@@ -142,6 +205,95 @@ export type Pairing = z.infer<typeof pairingSchema>;
 export const socketTicketSchema = z.object({ ticket: z.string(), expires_at: z.string() });
 export type SocketTicket = z.infer<typeof socketTicketSchema>;
 
+/** A Sign-in: a browser on the console's machine signed in through `ops-console open`. */
+export const signInSchema = z.object({
+  id: z.string(),
+  /** "Chrome on macOS", or null when the user agent named neither. */
+  label: z.string().nullable(),
+  created_at: z.string(),
+  last_seen_at: z.string(),
+  /** The browser asking. */
+  current: z.boolean(),
+  /** Bound to a Device key. */
+  bound: z.boolean(),
+});
+export type SignIn = z.infer<typeof signInSchema>;
+
+export const signInCodeMadeSchema = z.object({ code: z.string(), expires_at: z.string() });
+export type SignInCodeMade = z.infer<typeof signInCodeMadeSchema>;
+
+export const createSignInSchema = z.object({ code: z.string().trim().min(1).max(200) });
+export const signInMadeSchema = z.object({ token: z.string(), sign_in: signInSchema });
+export type SignInMade = z.infer<typeof signInMadeSchema>;
+
+/** What Sign out all other devices ended. */
+export const signOutsSchema = z.object({ devices: z.number().int(), sign_ins: z.number().int() });
+export type SignOuts = z.infer<typeof signOutsSchema>;
+
+export const scriptTokenSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  scopes: z.array(z.enum(Scope)),
+  created_at: z.string(),
+  expires_at: z.string(),
+  last_used_at: z.string().nullable(),
+  state: z.enum(['active', 'expired', 'revoked']),
+});
+export type ScriptToken = z.infer<typeof scriptTokenSchema>;
+
+export const createScriptTokenSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  scopes: z.array(z.enum(Scope)),
+  ttl_days: z.number().int().min(1).max(SCRIPT_TOKEN_MAX_DAYS),
+});
+export type CreateScriptToken = z.infer<typeof createScriptTokenSchema>;
+
+export const scriptTokenMadeSchema = z.object({ token: z.string(), script_token: scriptTokenSchema });
+export type ScriptTokenMade = z.infer<typeof scriptTokenMadeSchema>;
+
+export const createMediaTicketSchema = z.object({
+  /** A GET path under `/api`, as `/api/sessions/s_1/outputs/clip.mp4`. */
+  path: z
+    .string()
+    .max(2000)
+    .regex(/^\/api\/[^?#]*$/, 'a path under /api, without a query'),
+});
+export const mediaTicketSchema = z.object({ ticket: z.string(), expires_at: z.string() });
+export type MediaTicket = z.infer<typeof mediaTicketSchema>;
+
+/** "Chrome on macOS" from a user agent, or null when it names neither a known browser nor a known OS. */
+export function browserLabel(userAgent: string | null | undefined): string | null {
+  if (!userAgent) return null;
+  const browser = /Edg\//.test(userAgent)
+    ? 'Edge'
+    : /OPR\//.test(userAgent)
+      ? 'Opera'
+      : /Electron\//.test(userAgent)
+        ? 'Desktop app'
+        : /Firefox\//.test(userAgent)
+          ? 'Firefox'
+          : /Chrome\/|CriOS\//.test(userAgent)
+            ? 'Chrome'
+            : /Safari\//.test(userAgent)
+              ? 'Safari'
+              : null;
+  const os = /iPhone|iPad|iPod/.test(userAgent)
+    ? 'iOS'
+    : /Android/.test(userAgent)
+      ? 'Android'
+      : /Mac OS X|Macintosh/.test(userAgent)
+        ? 'macOS'
+        : /Windows/.test(userAgent)
+          ? 'Windows'
+          : /CrOS/.test(userAgent)
+            ? 'ChromeOS'
+            : /Linux/.test(userAgent)
+              ? 'Linux'
+              : null;
+  if (browser && os) return `${browser} on ${os}`;
+  return browser ?? os;
+}
+
 export const renamePairedDeviceSchema = z.object({ name: z.string().trim().min(1).max(100) });
 export type RenamePairedDevice = z.infer<typeof renamePairedDeviceSchema>;
 
@@ -154,6 +306,13 @@ export enum PairedDeviceChange {
   Renamed = 'renamed',
   Revoked = 'revoked',
   Removed = 'removed',
+}
+
+/** What happened to a Pairing code, for `pairing_code.changed`. */
+export enum PairingCodeChange {
+  Made = 'made',
+  Used = 'used',
+  Cancelled = 'cancelled',
 }
 
 /** A verification code as the operator may type it: any case, with or without the dash. */

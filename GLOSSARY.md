@@ -1314,12 +1314,29 @@ Remote access on through Tailscale once it runs.
 
 **Remote port**:
 The second listener Remote access opens, by default the daemon's port plus one. It never accepts the session token:
-every request there needs a Device token or a Socket ticket, except the built UI, the Pair page and pairing itself.
+every request there needs a Device token, a Script token, a Socket ticket or a Media ticket, except the built UI, the
+Pair page and pairing itself.
 
 **Loopback client**:
-A browser or the CLI on the console's own machine, signed in with the session token from the runtime file. It holds
-every Scope and alone changes Remote access, makes Pairing codes and revokes other devices.
+A browser or the CLI on the console's own machine, signed in with the session token from the runtime file or with a
+Sign-in. It holds every Scope and alone changes Remote access, makes Pairing codes and Script tokens, and revokes other
+devices.
 _Avoid_: local client, admin
+
+**Sign-in**:
+What a browser on this machine holds after `ops-console open`: a token the page got by swapping a Sign-in code, kept
+across daemon restarts. It is a Loopback client. It ends after 30 days unused, or when the operator signs it out under
+Browsers on this machine.
+_Avoid_: browser session, login
+
+**Sign-in code**:
+The one-use, 60-second code `ops-console open` asks the daemon for and puts in the page's `#signin=` fragment, so the
+session token never reaches a command line.
+
+**Device key**:
+A non-extractable P-256 key pair a browser makes when it pairs or signs in, where it has WebCrypto (HTTPS, or a page on
+this machine). Its Device token or Sign-in token is bound to it, and every request carries a fresh proof signed with it,
+so a copied token alone gets 401. A page over plain-HTTP `lan` has none, and its token stays a plain bearer.
 
 **Paired device**:
 A browser on another machine that swapped a Pairing code for a Device token. It has a name, Scopes and a route (`lan` or
@@ -1341,21 +1358,43 @@ show. The operator approves only when the two match. `ops-console devices approv
 
 **Pairing code**:
 The one-time credential a Loopback client makes for one Paired device: a link with a secret in its fragment, a QR of
-the link and a 10-character code to type. Valid 10 minutes, once.
+the link and a 10-character code to type. Valid 10 minutes, once. Kept as a row, so it survives a restart, and listed
+under Unused codes with Cancel until it is used, cancelled or expired.
 _Avoid_: invite, pairing token
+
+**Pairing address**:
+The address, of those Remote access shows, that a Pairing code's link and QR use. The operator picks it and it is kept;
+when it is no longer one of them, the first address is used.
 
 **Device token**:
 The long-lived credential of a Paired device, sent as `Authorization: Bearer` to the address it paired with and nowhere
-else. The daemon keeps only its SHA-256.
+else, and bound to its Device key where it has one. The daemon keeps only its SHA-256.
 
 **Scope**:
-What a Paired device may do: `read` (always held), `sessions`, `connections`, `terminal` and `settings`. Every route and
-socket names the Scope it needs, or Loopback only. Scopes limit the routes a device calls, not what the agent does in a
-run it starts.
+What a Paired device or Script token may do: `read` (always held), `sessions`, `terminal`, `browser`, `connections`,
+`settings`, `accounts`, `updates` and `diagnostics`. Every route and socket names the Scope it needs, or Loopback only.
+Scopes limit the routes a device calls, not what the agent does in a run it starts.
 _Avoid_: permission, role
 
+**Scope bundle**:
+A preset that fills the Scope boxes: Read only (`read`), Standard (`read`, `sessions`, `terminal`, `browser`) and
+Everything.
+
 **Socket ticket**:
-A 30-second, one-use credential a Paired device swaps its Device token for, to open one socket.
+A 30-second, one-use credential a Paired device or a Sign-in swaps its token for, to open one socket.
+
+**Script token**:
+A scoped bearer token for a script, made on this machine with a name, Scopes and a lifetime of 1 to 365 days. It works
+on the daemon's own port and on the Remote port, holds only its Scopes and opens no socket. Revoke ends it.
+_Avoid_: API key, personal access token
+
+**Media ticket**:
+A 5-minute credential for one GET path, which a `<video>` or `<audio>` element carries as `?media_ticket=` since it sends
+no header. It answers as the client that asked for it, so a video streams and seeks without loading whole.
+
+**Server-internal file**:
+A file in the console's own data that no route naming a file, and no `read_local_file`, will read: `runtime.json`,
+`service.env`, the database files in the data folder, and `/dev/fd`.
 
 **Session token**:
 The per-start credential in the runtime file. Accepted only on the daemon's own port, never on the Remote port.

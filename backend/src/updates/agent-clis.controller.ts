@@ -8,7 +8,7 @@ import { AgentClisService } from './agent-clis.service';
 const params = z.object({ id: z.enum(AgentCliId) });
 
 /** The agents' CLIs: versions, the newest ones, and Update by how each was installed. */
-@RequiresScope(Scope.Settings)
+@RequiresScope(Scope.Updates)
 @Controller('updates/agent-clis')
 export class AgentClisController {
   constructor(@Inject(AgentClisService) private readonly clis: AgentClisService) {}

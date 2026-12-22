@@ -93,8 +93,9 @@ function SettingsTabs() {
   const tab = tabOf(address.tab);
   useScrollToSection(tab);
   const [isFolded, toggleFold] = useFolded('settings');
-  // A Paired device without `settings` reads these tabs but changes nothing on them.
-  const readOnly = !useScopes().holds(Scope.Settings) && SETTINGS_SCOPED.includes(tab);
+  // A Paired device without `settings` (`accounts` for Accounts) reads these tabs but changes nothing on them.
+  const readOnly =
+    !useScopes().holds(tab === 'accounts' ? Scope.Accounts : Scope.Settings) && SETTINGS_SCOPED.includes(tab);
   const buttons = useRef<Partial<Record<SettingsTab, HTMLButtonElement | null>>>({});
   const pick = (id: SettingsTab) => setAddress({ tab: id === FIRST_TAB ? null : id });
   // Arrow keys move between the tabs, Home and End go to the first and last, and focus follows.

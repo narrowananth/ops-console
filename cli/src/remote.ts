@@ -7,7 +7,14 @@ import {
   RemoteAccessMode,
   type Runtime,
   remoteAccessSchema,
+  SCOPE_BUNDLES,
+  SCRIPT_TOKEN_MAX_DAYS,
   Scope,
+  ScopeBundle,
+  scriptTokenMadeSchema,
+  scriptTokenSchema,
+  signOutsSchema,
+  unusedPairingCodeSchema,
 } from '@ops-console/shared';
 import qrcode from 'qrcode-generator';
 import { z } from 'zod';
@@ -131,19 +138,62 @@ export function terminalQr(text: string): string {
 }
 
 const SCOPE_NAMES = Object.values(Scope) as string[];
+const BUNDLE_NAMES = Object.values(ScopeBundle) as string[];
 
-/** `pair [--scope <scope>]… [--name <label>]`: a Pairing code as a QR, a link and a code to type. */
+/** The Scopes `--bundle` and `--scope` name together, or a message saying which name is wrong. */
+function scopesFrom(args: string[]): { ok: true; scopes: Scope[] } | { ok: false; message: string } {
+  const named = values(args, '--scope');
+  const wrong = named.filter((scope) => !SCOPE_NAMES.includes(scope));
+  if (wrong.length > 0)
+    return { ok: false, message: `Unknown scope ${wrong.join(', ')}. Scopes: ${SCOPE_NAMES.join(', ')}.` };
+  const bundles = values(args, '--bundle');
+  const wrongBundle = bundles.filter((bundle) => !BUNDLE_NAMES.includes(bundle));
+  if (wrongBundle.length > 0) {
+    return { ok: false, message: `Unknown bundle ${wrongBundle.join(', ')}. Bundles: ${BUNDLE_NAMES.join(', ')}.` };
+  }
+  const scopes = new Set<Scope>(named as Scope[]);
+  for (const bundle of bundles) for (const scope of SCOPE_BUNDLES[bundle as ScopeBundle]) scopes.add(scope);
+  return { ok: true, scopes: [...scopes] };
+}
+
+const PAIR_USAGE =
+  'Usage: ops-console pair [--bundle <bundle>] [--scope <scope>]… [--name <label>] [--address <url>] | pair list | pair cancel <id>';
+
+/**
+ * `pair [--bundle <bundle>] [--scope <scope>]… [--name <label>] [--address <url>]`: a Pairing code as a QR, a link
+ * and a code to type. `pair list` shows the unused codes; `pair cancel <id>` ends one.
+ */
 export async function pair(runtime: Runtime, args: string[]): Promise<number> {
-  const scopes = values(args, '--scope');
-  const wrong = scopes.filter((scope) => !SCOPE_NAMES.includes(scope));
-  if (wrong.length > 0) {
-    console.error(`Unknown scope ${wrong.join(', ')}. Scopes: ${SCOPE_NAMES.join(', ')}.`);
+  if (args[0] === 'list') return pairList(runtime);
+  if (args[0] === 'cancel') {
+    const id = args[1];
+    if (id === undefined) {
+      console.error(PAIR_USAGE);
+      return 2;
+    }
+    const answer = await call(runtime, 'DELETE', `/pairing-codes/${encodeURIComponent(id)}`, null);
+    if (!answer.ok) {
+      console.error(`Could not cancel ${id}: ${answer.message}`);
+      return 1;
+    }
+    console.log(`Cancelled ${id}: its link and code no longer pair a device.`);
+    return 0;
+  }
+  if (args[0] !== undefined && !args[0].startsWith('--')) {
+    console.error(PAIR_USAGE);
+    return 2;
+  }
+  const picked = scopesFrom(args);
+  if (!picked.ok) {
+    console.error(picked.message);
     return 2;
   }
   const label = values(args, '--name')[0];
+  const address = values(args, '--address')[0];
   const answer = await call(runtime, 'POST', '/pairing-codes', pairingCodeSchema, {
-    scopes,
+    scopes: picked.scopes,
     ...(label === undefined ? {} : { label }),
+    ...(address === undefined ? {} : { address }),
   });
   if (!answer.ok) {
     console.error(`No Pairing code: ${answer.message}`);
@@ -155,8 +205,110 @@ export async function pair(runtime: Runtime, args: string[]): Promise<number> {
 link     ${code.link}
 code     ${code.code}
 scopes   ${code.scopes.join(', ')}
-expires  ${new Date(code.expires_at).toLocaleTimeString()} (10 minutes, one use)`);
+expires  ${new Date(code.expires_at).toLocaleTimeString()} (10 minutes, one use)
+id       ${code.id} (ops-console pair cancel ${code.id} ends it)`);
   if (code.scopes.includes(Scope.Sessions)) console.log('The agent can run commands on this machine for that device.');
+  return 0;
+}
+
+async function pairList(runtime: Runtime): Promise<number> {
+  const listed = await call(runtime, 'GET', '/pairing-codes', z.array(unusedPairingCodeSchema));
+  if (!listed.ok) {
+    console.error(`Could not list Pairing codes: ${listed.message}`);
+    return 1;
+  }
+  if (listed.data.length === 0) {
+    console.log('No unused Pairing codes.');
+    return 0;
+  }
+  const now = Date.now();
+  console.log('id  left  address  scopes  label');
+  for (const code of listed.data) {
+    console.log(
+      [code.id, left(code.expires_at, now), code.address, code.scopes.join(','), code.label ?? '-'].join('  '),
+    );
+  }
+  return 0;
+}
+
+const TOKENS_USAGE =
+  'Usage: ops-console tokens [list] | tokens issue <name> [--bundle <bundle>] [--scope <scope>]… [--days <n>] | tokens revoke <id>';
+
+/** A Script token lives this many days unless `--days` says otherwise. */
+const SCRIPT_TOKEN_DEFAULT_DAYS = 30;
+
+/** `tokens [list]`, `tokens issue <name> …`, `tokens revoke <id>`: Script tokens for scripts on any port. */
+export async function tokens(runtime: Runtime, args: string[]): Promise<number> {
+  const verb = args[0] ?? 'list';
+  if (verb === 'list') {
+    const listed = await call(runtime, 'GET', '/script-tokens', z.array(scriptTokenSchema));
+    if (!listed.ok) {
+      console.error(`Could not list Script tokens: ${listed.message}`);
+      return 1;
+    }
+    if (listed.data.length === 0) {
+      console.log('No Script tokens.');
+      return 0;
+    }
+    console.log('id  state  expires  last used  scopes  name');
+    for (const token of listed.data) {
+      console.log(
+        [
+          token.id,
+          token.state,
+          token.expires_at.slice(0, 10),
+          token.last_used_at?.slice(0, 16).replace('T', ' ') ?? 'never',
+          token.scopes.join(','),
+          token.name,
+        ].join('  '),
+      );
+    }
+    return 0;
+  }
+  if (verb === 'revoke') {
+    const id = args[1];
+    if (id === undefined) {
+      console.error(TOKENS_USAGE);
+      return 2;
+    }
+    const answer = await call(runtime, 'DELETE', `/script-tokens/${encodeURIComponent(id)}`, null);
+    if (!answer.ok) {
+      console.error(`Could not revoke ${id}: ${answer.message}`);
+      return 1;
+    }
+    console.log(`Revoked ${id}: its next request is refused.`);
+    return 0;
+  }
+  const name = args[1];
+  if (verb !== 'issue' || name === undefined || name.startsWith('--')) {
+    console.error(TOKENS_USAGE);
+    return 2;
+  }
+  const picked = scopesFrom(args);
+  if (!picked.ok) {
+    console.error(picked.message);
+    return 2;
+  }
+  const days = values(args, '--days')[0] ?? String(SCRIPT_TOKEN_DEFAULT_DAYS);
+  if (!/^\d+$/.test(days) || Number(days) < 1 || Number(days) > SCRIPT_TOKEN_MAX_DAYS) {
+    console.error(`--days takes 1 to ${SCRIPT_TOKEN_MAX_DAYS}.`);
+    return 2;
+  }
+  const answer = await call(runtime, 'POST', '/script-tokens', scriptTokenMadeSchema, {
+    name,
+    scopes: picked.scopes,
+    ttl_days: Number(days),
+  });
+  if (!answer.ok) {
+    console.error(`No Script token: ${answer.message}`);
+    return 1;
+  }
+  const made = answer.data;
+  console.log(`token    ${made.token}
+id       ${made.script_token.id}
+scopes   ${made.script_token.scopes.join(', ')}
+expires  ${made.script_token.expires_at.slice(0, 10)}
+Shown once: keep it somewhere safe. Send it as Authorization: Bearer <token>.`);
   return 0;
 }
 
@@ -184,7 +336,7 @@ function row(device: PairedDevice, now: number): string {
   ].join('  ');
 }
 
-const DEVICES_USAGE = 'Usage: ops-console devices [approve|deny|revoke <code-or-id>]';
+const DEVICES_USAGE = 'Usage: ops-console devices [approve|deny|revoke <code-or-id>] | devices revoke --all';
 
 const waiting = (device: PairedDevice) => device.state === PairedDeviceState.Pending;
 
@@ -231,6 +383,7 @@ export async function devices(runtime: Runtime, args: string[]): Promise<number>
     return 2;
   }
   const named = args[1];
+  if (verb === 'revoke' && named === '--all') return signOutAll(runtime);
   if (verb !== undefined && named === undefined) {
     console.error(DEVICES_USAGE);
     return 2;
@@ -267,5 +420,18 @@ export async function devices(runtime: Runtime, args: string[]): Promise<number>
     return 1;
   }
   console.log(action.done(device));
+  return 0;
+}
+
+/** `devices revoke --all`: Sign out all other devices, every Paired device and every Sign-in. */
+async function signOutAll(runtime: Runtime): Promise<number> {
+  const answer = await call(runtime, 'POST', '/sign-outs', signOutsSchema);
+  if (!answer.ok) {
+    console.error(`Could not sign out other devices: ${answer.message}`);
+    return 1;
+  }
+  console.log(
+    `Signed out ${answer.data.devices} Paired device${answer.data.devices === 1 ? '' : 's'} and ${answer.data.sign_ins} browser${answer.data.sign_ins === 1 ? '' : 's'} on this machine.`,
+  );
   return 0;
 }

@@ -4,7 +4,7 @@ import { parseInput } from '../common/errors';
 import { RequiresScope } from '../remote/route-scope';
 import { UpdatesService } from './updates.service';
 
-@RequiresScope(Scope.Settings)
+@RequiresScope(Scope.Updates)
 @Controller('updates')
 export class UpdatesController {
   constructor(@Inject(UpdatesService) private readonly updates: UpdatesService) {}

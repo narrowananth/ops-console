@@ -14,6 +14,7 @@ import {
 import { backgroundActivitySchema } from './background-activity';
 import { sessionProcessSchema } from './browser';
 import { connectionTypeStateSchema, keychainWaitSchema } from './connections';
+import { desktopAppSchema } from './desktop-app';
 import { gitActionProgressSchema, worktreeSetupSchema } from './git-actions';
 import { gitHostAccountSchema } from './git-host-accounts';
 import { HealthArea } from './health-watch';
@@ -21,7 +22,7 @@ import { localToolSchema } from './local-tools';
 import { maintenanceSchema } from './maintenance';
 import { CheckTarget, HealthStatus } from './mcp';
 import { FixStage, FixStatus, ReviewDecision, ScanStatus, Severity } from './monitor';
-import { PairedDeviceChange, PairedDeviceState, remoteAccessSchema } from './remote-access';
+import { PairedDeviceChange, PairedDeviceState, PairingCodeChange, remoteAccessSchema } from './remote-access';
 import { cloneProgressSchema } from './repos';
 import { UpdateStatus } from './updates';
 import { PrActionState, prRefreshStatus } from './workspace';
@@ -299,6 +300,12 @@ export const wsEventSchema = z.discriminatedUnion('event', [
       name: z.string(),
     }),
   ),
+  /** To Loopback clients only. */
+  event('pairing_code.changed', z.object({ id: z.string(), change: z.enum(PairingCodeChange) })),
+  /** To Loopback clients only. */
+  event('sign_in.changed', z.object({ id: z.string(), change: z.enum(['signed_in', 'signed_out']) })),
+  /** To every client: the Desktop app on the console's machine reported a new update state, or went away. */
+  event('desktop_app.changed', z.object({ app: desktopAppSchema.nullable() })),
 ]);
 
 export type WsEvent = z.infer<typeof wsEventSchema>;

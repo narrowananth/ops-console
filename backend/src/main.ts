@@ -17,6 +17,7 @@ import { BrowserModule } from './browser/browser.module';
 import { DaemonStop } from './common/daemon-stop';
 import { configureOutboundHttp } from './common/outbound-http';
 import { machinePaths } from './common/platform';
+import { trustSystemCertificates } from './common/system-certificates';
 import { McpConnectionTester } from './connections/connection-tester';
 import { ConnectionsModule } from './connections/connections.module';
 import { systemClaudeCredentials } from './connectors/claude-credentials';
@@ -81,6 +82,7 @@ function loadServiceEnv(): string[] {
   return ignored;
 }
 const ignoredServiceEnv = loadServiceEnv();
+trustSystemCertificates();
 configureOutboundHttp();
 
 const env = z

@@ -189,7 +189,7 @@ describe.runIf(onMac)('ops-console service', () => {
 });
 
 describe.runIf(onMac)('ops-console open', () => {
-  it('opens the console URL with the token from the runtime file', async () => {
+  it('opens the console URL with a one-use Sign-in code, never the session token', async () => {
     const m = await installed();
     await opsConsole(m, 'start');
     const { token } = JSON.parse(await readFile(path.join(m.dataDir, 'runtime.json'), 'utf8'));
@@ -197,8 +197,19 @@ describe.runIf(onMac)('ops-console open', () => {
     const result = await opsConsole(m, 'open');
 
     expect(result.code).toBe(0);
-    expect(await m.opened()).toEqual([`http://127.0.0.1:${m.env.OPS_CONSOLE_PORT}/#token=${token}`]);
-    expect(result.stdout).not.toContain(token);
+    const [opened] = await m.opened();
+    const code = opened?.match(/^http:\/\/127\.0\.0\.1:\d+\/#signin=(.+)$/)?.[1];
+    expect(code).toBeDefined();
+    expect(opened).not.toContain(token);
+    expect(result.stdout).not.toContain(code);
+    const signIn = (code: string) =>
+      fetch(`http://127.0.0.1:${m.env.OPS_CONSOLE_PORT}/api/sign-ins`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code }),
+      });
+    expect((await signIn(code as string)).status).toBe(201);
+    expect((await signIn(code as string)).status).toBe(401);
   });
 
   it('opens it signed in in the browser app named, for a second browser', async () => {
@@ -209,7 +220,9 @@ describe.runIf(onMac)('ops-console open', () => {
     const result = await opsConsole(m, 'open', 'Firefox');
 
     expect(result.code).toBe(0);
-    expect(await m.opened()).toEqual([`-a Firefox http://127.0.0.1:${m.env.OPS_CONSOLE_PORT}/#token=${token}`]);
+    expect(await m.opened()).toEqual([
+      expect.stringMatching(new RegExp(`^-a Firefox http://127\\.0\\.0\\.1:${m.env.OPS_CONSOLE_PORT}/#signin=.+$`)),
+    ]);
     expect(result.stdout).toContain('in Firefox');
     expect(result.stdout).not.toContain(token);
   });

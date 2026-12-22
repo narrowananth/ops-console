@@ -5,7 +5,7 @@ import { RequiresScope, TakesSecret } from '../remote/route-scope';
 import { CliProxyService } from './cliproxy.service';
 
 /** CLIProxy as the Claude account hub. Turning it on and its address go through `PATCH /settings` key `cliproxy`. */
-@RequiresScope(Scope.Settings)
+@RequiresScope(Scope.Accounts)
 @Controller('cliproxy')
 export class CliProxyController {
   constructor(@Inject(CliProxyService) private readonly cliProxy: CliProxyService) {}

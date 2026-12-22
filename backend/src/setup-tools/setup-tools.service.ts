@@ -12,6 +12,7 @@ import {
 import { AgentRuntime } from '../agent/runtime';
 import { SessionsService } from '../agent/sessions.service';
 import { type SetupCall, type SetupTools, type ToolPlan } from '../agent/setup-tools';
+import { DATA_DIR } from '../common/data-dir';
 import { ApiError, parseInput, validationFailed } from '../common/errors';
 import { ConnectionsService } from '../connections/connections.service';
 import { ConnectorsService } from '../connectors/connectors.service';
@@ -109,6 +110,7 @@ export class SetupToolsService implements SetupTools {
     @Inject(McpServersService) private readonly mcp: McpServersService,
     @Inject(LOCAL_KEYCHAIN) private readonly keychain: LocalKeychain,
     @Inject(AgentRuntime) runtime: AgentRuntime,
+    @Inject(DATA_DIR) private readonly dataDir: string,
     @Optional() @Inject(LocalDatabasesService) private readonly localDatabases: LocalDatabasesService | null = null,
   ) {
     runtime.setSetupTools(this);
@@ -289,7 +291,7 @@ export class SetupToolsService implements SetupTools {
       case 'list_mcp_servers':
         return this.mcp.registeredServers();
       case 'read_local_file':
-        return readLocalFile(call.input.path, keep, call.input.pick);
+        return readLocalFile(call.input.path, keep, call.input.pick, this.dataDir);
       case 'list_local_folder':
         return listLocalDir(call.input.path);
       case 'fetch_url':

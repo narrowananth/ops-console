@@ -5,6 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { ErrorCode } from '@ops-console/shared';
 import { ApiError, validationFailed } from '../common/errors';
+import { refuseServerInternal } from '../common/server-internal';
 import { maskText } from './secret-masking';
 
 const run = promisify(execFile);
@@ -59,8 +60,10 @@ function fileError(error: unknown, where: string, platform: string = process.pla
  * A text file, its secrets swapped for placeholders. A binary file is refused. With `pick`, the part of a JSON file
  * those keys lead to, pretty-printed so each field sits on its own line for the masking.
  */
-export async function readLocalFile(given: string, keep: Keep, pick?: string[]) {
+export async function readLocalFile(given: string, keep: Keep, pick?: string[], dataDir?: string) {
   const { shown: file, real } = await openable(given);
+  // The daemon's own state files stay out of the agent's reach, links and `/dev/fd` included.
+  if (dataDir !== undefined) await refuseServerInternal(file, dataDir);
   try {
     const handle = await open(real, 'r');
     try {

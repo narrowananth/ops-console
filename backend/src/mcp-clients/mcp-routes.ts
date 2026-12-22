@@ -10,6 +10,7 @@ import { ApiError } from '../common/errors';
 import { RootRoutes } from '../common/root-routes';
 import { SESSION, type Session } from '../common/session';
 import { ManagedPolicy } from '../policy/managed-policy';
+import { DeviceProofs, DPOP_HEADER } from '../remote/device-proof';
 import { PairedDevices } from '../remote/paired-devices';
 import { reachedRemotePort } from '../remote/principal';
 import { McpApprovals } from './approvals';
@@ -77,6 +78,7 @@ export class McpRoutes implements OnModuleInit {
     @Inject(McpClientRegistry) private readonly registry: McpClientRegistry,
     @Inject(McpApprovals) private readonly approvals: McpApprovals,
     @Inject(PairedDevices) private readonly devices: PairedDevices,
+    @Inject(DeviceProofs) private readonly proofs: DeviceProofs,
     @Inject(SessionTools) private readonly tools: SessionTools,
     @Inject(DAEMON_ADDRESS) private readonly address: DaemonAddress,
     @Inject(SESSION) private readonly session: Session,
@@ -254,7 +256,14 @@ export class McpRoutes implements OnModuleInit {
     const header = request.headers.authorization;
     const token = header?.startsWith('Bearer ') ? header.slice('Bearer '.length) : undefined;
     if (reachedRemotePort(request)) {
-      const found = token === undefined ? null : this.devices.authenticate(token, request.socket.remoteAddress ?? null);
+      // A device token bound to a Device key needs its proof here too, as on the API.
+      const proof = request.headers[DPOP_HEADER];
+      const pathname = request.originalUrl.split('?')[0] ?? '';
+      const proven = (jkt: string) =>
+        token !== undefined &&
+        this.proofs.check(typeof proof === 'string' ? proof : undefined, request.method, pathname, token) === jkt;
+      const found =
+        token === undefined ? null : this.devices.authenticate(token, request.socket.remoteAddress ?? null, proven);
       if (found === null) {
         this.unauthorized(response, `http://127.0.0.1:${this.address.port}`, token !== undefined);
         return null;

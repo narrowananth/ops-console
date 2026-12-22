@@ -7,11 +7,10 @@ import { App } from './app/app';
 import { applyDisplaySize, useUi } from './app/ui-store';
 import { startAppearance } from './appearance/apply';
 import { startI18n, whenLocaleReady } from './i18n/runtime';
-import { takeTokenFromUrl } from './lib/session';
+import { takeCredentialFromUrl } from './lib/session';
 import { migrateNotificationMode } from './notifications/settings';
 import { APP_NAME } from './notifications/window-title';
 
-takeTokenFromUrl();
 // Before anything else stores a choice, so a browser new to the console reads as new.
 migrateNotificationMode();
 // `pnpm dev` runs beside the installed app: its tab says which one it is.
@@ -38,7 +37,8 @@ const queryClient = new QueryClient({
 });
 
 // The picked language's catalog loads before the first paint, so the console never draws in English and then switches.
-void whenLocaleReady().then(() =>
+// A Sign-in code is swapped first, so the first request already carries the token it gives.
+void Promise.all([whenLocaleReady(), takeCredentialFromUrl()]).then(() =>
   createRoot(root).render(
     <StrictMode>
       <QueryClientProvider client={queryClient}>

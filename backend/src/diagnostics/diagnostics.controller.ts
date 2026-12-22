@@ -29,7 +29,7 @@ const BUCKETS = 60;
 
 const PID_PARAMS = z.object({ pid: z.coerce.number().int().positive() });
 
-@RequiresScope(Scope.Settings)
+@RequiresScope(Scope.Diagnostics)
 @Controller('diagnostics')
 export class DiagnosticsController {
   constructor(

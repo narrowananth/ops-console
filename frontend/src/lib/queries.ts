@@ -261,6 +261,10 @@ export const queryKeys = {
   pairedDevices: ['paired-devices'] as const,
   mcpClients: ['mcp-clients'] as const,
   mcpApprovalRequest: (id: string) => ['mcp-clients', 'requests', id] as const,
+  pairingCodes: ['pairing-codes'] as const,
+  signIns: ['sign-ins'] as const,
+  scriptTokens: ['script-tokens'] as const,
+  desktopApp: ['desktop-app'] as const,
 };
 
 /** `poll`: asks every second and a half, while the console restarts on a new version. */

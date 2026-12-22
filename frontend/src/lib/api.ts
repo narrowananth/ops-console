@@ -1,7 +1,7 @@
 import { errorBodySchema } from '@ops-console/shared';
 import { z } from 'zod';
 import { randomId } from './random-id';
-import { sessionToken } from './session';
+import { credentialHeaders } from './session';
 
 /** The daemon answered with an error envelope; branch on `code`. */
 export class ApiError extends Error {
@@ -45,8 +45,9 @@ export function apiSend<T extends z.ZodType>(
   body: unknown,
   schema: T,
   signal?: AbortSignal,
+  options?: { headers?: Record<string, string> },
 ): Promise<z.infer<T>> {
-  return request(method, path, body, schema, undefined, signal);
+  return request(method, path, body, schema, undefined, signal, options?.headers);
 }
 
 /** How long a Session command waits before each resend after it got no answer. */
@@ -88,7 +89,7 @@ export function apiUpload<T extends z.ZodType>(
 export async function apiBlob(path: string): Promise<Blob> {
   let response: Response;
   try {
-    response = await fetch(`/api${path}`, { headers: authorization() });
+    response = await fetch(`/api${path}`, { headers: await credentialHeaders('GET', `/api${path}`) });
   } catch {
     throw new DaemonUnreachableError('no answer from the daemon');
   }
@@ -98,12 +99,6 @@ export async function apiBlob(path: string): Promise<Blob> {
   throw new ApiError(response.status, error.data.error.code, error.data.error.message);
 }
 
-/** The credential header; none at all without one, as pairing on the Remote port needs. */
-function authorization(): Record<string, string> {
-  const token = sessionToken();
-  return token === null ? {} : { Authorization: `Bearer ${token}` };
-}
-
 async function request<T extends z.ZodType>(
   method: string,
   path: string,
@@ -111,14 +106,17 @@ async function request<T extends z.ZodType>(
   schema: T,
   file?: Blob,
   signal?: AbortSignal,
+  extraHeaders?: Record<string, string>,
 ): Promise<z.infer<T>> {
   let response: Response;
+  const credential = await credentialHeaders(method, `/api${path}`);
   try {
     response = await fetch(`/api${path}`, {
       method,
       signal,
       headers: {
-        ...authorization(),
+        ...credential,
+        ...extraHeaders,
         ...(file !== undefined
           ? { 'Content-Type': 'application/octet-stream' }
           : json === undefined

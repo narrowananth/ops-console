@@ -12,7 +12,9 @@ import {
 import { eq, isNull } from 'drizzle-orm';
 import { SessionKinds } from '../agent/session-kinds';
 import { SessionsService } from '../agent/sessions.service';
+import { DATA_DIR } from '../common/data-dir';
 import { ApiError } from '../common/errors';
+import { isServerInternal } from '../common/server-internal';
 import { repos } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { GIT, Git } from '../repos/git';
@@ -55,6 +57,7 @@ export class FileMenuService {
     @Inject(SessionsService) private readonly sessions: SessionsService,
     @Inject(WorkspaceSessionsService) private readonly workspace: WorkspaceSessionsService,
     @Inject(SessionKinds) private readonly kinds: SessionKinds,
+    @Inject(DATA_DIR) private readonly dataDir: string,
   ) {}
 
   /** `own` lists only the Session's own folder, as the Files tab does; else the `@` menu's files. */
@@ -97,9 +100,10 @@ export class FileMenuService {
       wholeWord: query.whole_word,
       regex: query.regex,
     });
+    const shown = found.filter((match) => !isServerInternal(path.resolve(folder, match.path), this.dataDir));
     return {
-      matches: found.slice(0, SEARCH_LIMIT).map((match) => ({ ...match, text: match.text.slice(0, LINE_CHARS) })),
-      truncated: found.length > SEARCH_LIMIT,
+      matches: shown.slice(0, SEARCH_LIMIT).map((match) => ({ ...match, text: match.text.slice(0, LINE_CHARS) })),
+      truncated: shown.length > SEARCH_LIMIT,
     };
   }
 
@@ -121,7 +125,11 @@ export class FileMenuService {
     const now = Date.now();
     const kept = this.listed.get(folder);
     if (kept && now - kept.at < KEEP_MS) return kept.files;
-    const files = this.git.files(folder).then((listed) => (listed.length > 0 ? listed : walk(folder)));
+    // A data folder inside a Repo keeps its Server-internal files out of the menu.
+    const files = this.git
+      .files(folder)
+      .then((listed) => (listed.length > 0 ? listed : walk(folder)))
+      .then((all) => all.filter((file) => !isServerInternal(path.resolve(folder, file), this.dataDir)));
     this.listed.set(folder, { at: now, files });
     return files;
   }

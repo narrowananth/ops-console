@@ -1,6 +1,9 @@
 # Loopback by default, remote access by pairing
 
-The daemon listens on `127.0.0.1`, and every API request and socket there carries the session token issued at startup.
+The daemon listens on `127.0.0.1`, and every API request and socket there carries a credential: the session token issued
+at startup, a Sign-in or a Script token. `ops-console open` never puts the session token on a command line. It asks the
+daemon for a one-use, 60-second Sign-in code and opens the page with it in the fragment; the page swaps it for a Sign-in
+token that survives a restart, ends after 30 days unused, and is listed under Browsers on this machine with Sign out.
 The terminal is a real shell on the operator's machine, and the agent holds connections to production data, so reaching
 the server is the same as reaching the machine.
 
@@ -8,10 +11,22 @@ Other machines reach it only after the operator turns Remote access on from this
 second listener, the Remote port: on every interface for `lan`, or on loopback behind `tailscale serve` for `tailscale`.
 The Remote port never accepts the session token. Trust follows the listener a request reached, never its address or a
 header, since Tailscale Serve's proxy connects from loopback. Each other machine pairs once with a one-time code a
-Loopback client made. The code is valid 10 minutes and turns into a Device token, which the daemon keeps as a hash. The
-token is limited to the Scopes picked, expires after 30 days unused, and Revoke ends it at once. Sockets open with
-30-second one-use Socket tickets, so the Device token never rides in a handshake. Only a Loopback client changes Remote
-access, makes codes and revokes other devices. A client never falls back to loopback.
+Loopback client made. The code is a row, valid 10 minutes, listed with Cancel until it is used, and its link uses the
+Pairing address the operator picked. It turns into a Device token, which the daemon keeps as a hash. The token is
+limited to the Scopes picked, expires after 30 days unused, and Revoke ends it at once; Sign out all other devices ends
+every Device token and Sign-in but the caller's. Sockets open with 30-second one-use Socket tickets, so no token rides
+in a handshake. Only a Loopback client changes Remote access, makes codes and Script tokens and revokes other devices.
+A client never falls back to loopback.
+
+Where the browser has WebCrypto (HTTPS through Tailscale, or a page on this machine), it makes a Device key, a
+non-extractable P-256 key pair, when it pairs or signs in. The daemon binds the Device token or Sign-in token to the
+key's thumbprint, and each request must carry a DPoP proof signed by it, for that method and path, made within 5
+minutes and never seen before. A copied token alone gets 401. A page over plain-HTTP `lan` has no WebCrypto, so its
+token stays a plain bearer.
+
+A Script token is a scoped bearer token for a script, made on this machine with a name, Scopes and a lifetime of 1 to 365
+days. It works on both ports, holds only its Scopes and opens no socket. A `<video>` or `<audio>` element can't send a
+header, so the page asks for a Media ticket, which answers GETs of one path for 5 minutes as the client that asked.
 
 With Require approval for new devices on (off by default, as in t3code), a code alone is not enough. The device that
 pairs is a Pending device: it shows a Verification code made from its token, and may only read whether it got in or
@@ -39,6 +54,12 @@ are the routes the Hosted bridge and the Console tools bridge call.
 
 ## Consequences
 
+Replay markers for DPoP proofs live in memory for 10 minutes, so a proof captured just before a restart could be replayed
+once after it; the attacker would also need the token. Script tokens on `lan` cross the network in plain text, as a
+Device token does there. Routes that read a file a client names, and the agent's `read_local_file`, refuse
+Server-internal files (`runtime.json`, `service.env`, the database files, `/dev/fd`), so no client reads a token through
+them.
+
 With Remote access `off`, nothing changes from a local-only server: no second listener, no tunnel, no `0.0.0.0`, no
 CORS beyond the frontend's own origin. A review flags any change that widens what the Remote port accepts, or that lets
 the daemon's own port listen beyond loopback. Every route names the Scope a Paired device needs, or Loopback only; a
@@ -52,7 +73,7 @@ The token sits in `runtime.json`, mode 600, which the operator's own processes r
 tools run as the operator and can read it too, then call the console's API as the operator, turning Remote access on or
 making a Pairing code included; nothing asks first ([ADR 0006](0006-agent-runs-are-not-sandboxed.md)). Each such change
 writes an Action Log row and alerts every local browser.
-The CLI reaches the daemon the same way. `ops-console admin`, `remote`, `pair`, `devices` and `uninstall` call the API on
+The CLI reaches the daemon the same way. `ops-console admin`, `remote`, `pair`, `devices`, `tokens` and `uninstall` call the API on
 `127.0.0.1` with the token from `runtime.json`, and on Windows so do `stop` and `update`: `POST /api/daemon/stop` has
 the daemon stop itself, which needs no UAC prompt when it runs elevated
 ([ADR 0015](0015-administrator-access-by-default.md)). The route sits behind the token like every other and is Loopback
@@ -66,6 +87,11 @@ used.
 
 ## Considered Options
 
+- **The session token in the URL `ops-console open` launches**: the previous design. Any process listing argv read it,
+  and every tab signed out when the daemon restarted. A Sign-in code is useless a minute later and once used.
+- **A 1-hour access token with a refresh token**: the Device key already makes a copied token useless, and a refresh
+  round trip on every wake is a second failure path.
+- **DPoP over plain-HTTP `lan`**: browsers keep WebCrypto from insecure pages.
 - **Local only, no remote access**: the previous design. The backend listened on `127.0.0.1` only, with no tunnel and
   no `0.0.0.0`, and sharing meant a separate deployment. It lost because the operator runs the daemon on one machine and
   wants to follow and answer runs from their other devices. Pairing, Scopes and an opt-in setting keep the default as

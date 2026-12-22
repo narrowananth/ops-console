@@ -59,8 +59,8 @@ export function BrowserPanel({
   onTabClosed?: (url: string) => void;
 }) {
   const state = useBrowserState(sessionId, true);
-  // Without `terminal` a Paired device watches the page and sends it nothing.
-  const drives = useScopes().holds(Scope.Terminal);
+  // Without `browser` a Paired device watches the page and sends it nothing.
+  const drives = useScopes().holds(Scope.Browser);
   const servers = useLocalServers(sessionId, true, true);
   const stopServer = useStopServer(sessionId);
   const processes = useProcesses(sessionId, true);

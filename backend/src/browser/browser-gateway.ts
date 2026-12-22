@@ -23,7 +23,7 @@ export class BrowserGateway implements OnModuleInit, OnModuleDestroy {
   private readonly inspectors = socketServer((protocols) => (protocols.has(WS_PROTOCOL) ? WS_PROTOCOL : false));
 
   onModuleInit(): void {
-    this.hub.route(/^\/browser\/([^/]+)\/devtools$/, Scope.Terminal, (match, request, socket, head) => {
+    this.hub.route(/^\/browser\/([^/]+)\/devtools$/, Scope.Browser, (match, request, socket, head) => {
       const id = match[1] ?? '';
       const refusal = this.browser.inspectorRefusal(id);
       if (refusal !== null) {
@@ -39,14 +39,14 @@ export class BrowserGateway implements OnModuleInit, OnModuleDestroy {
         }
       });
     });
-    // Watching a tab needs `read`; driving it needs `terminal`, so a viewer without it sends only its size.
+    // Watching a tab needs `read`; driving it needs `browser`, so a viewer without it sends only its size.
     this.hub.route(/^\/browser\/([^/]+)$/, Scope.Read, (match, request, socket, head, principal) => {
       const id = match[1] ?? '';
       if (!this.browser.known(id)) {
         socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
         return;
       }
-      const drives = holds(principal, Scope.Terminal);
+      const drives = holds(principal, Scope.Browser);
       this.server.handleUpgrade(request, socket, head, (client) => {
         client.on('error', () => {});
         client.on('close', () => void this.browser.detach(id, client));
