@@ -2,6 +2,7 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { createLogger, defineConfig } from 'vite';
 import { desktopFrontend } from './desktop-frontend-plugin';
+import { thirdPartyLicenses } from './licenses-plugin';
 
 // Development only: the installed daemon serves the built UI itself on 127.0.0.1:4545, so `pnpm dev` keeps to
 // 4555 and 4556 and both run at once.
@@ -20,7 +21,7 @@ logger.error = (message, options) => {
 };
 
 export default defineConfig(({ command }) => ({
-  plugins: [react(), tailwindcss(), desktopFrontend()],
+  plugins: [react(), tailwindcss(), desktopFrontend(), thirdPartyLicenses()],
   ...(command === 'serve' ? { customLogger: logger } : {}),
   build: {
     // Mermaid's layout and Graphviz are over a megabyte each; they load only when a diagram is drawn (`viewer/draw.ts`).

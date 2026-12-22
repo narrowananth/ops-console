@@ -51,6 +51,7 @@ export * from './theme-css';
 export * from './theme-file';
 export * from './theme-palettes';
 export * from './theme-preview';
+export * from './third-party-licenses';
 export * from './trace-files';
 export * from './triggers';
 export * from './updates';
