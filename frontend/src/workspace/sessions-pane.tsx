@@ -12,6 +12,7 @@ import {
   SubagentStatus,
   sessionSection,
   sortSection,
+  WorkspaceMode,
 } from '@ops-console/shared';
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
@@ -25,6 +26,7 @@ import { BranchIcon, PullRequestIcon } from '../components/ui/icons';
 import { item } from '../components/ui/item';
 import { useCommand } from '../keybindings/commands';
 import { ApiError } from '../lib/api';
+import { useDefaultWorkspaceMode } from '../lib/git-queries';
 import { useSetSessionModel } from '../lib/palette-queries';
 import {
   useAgentRuns,
@@ -43,6 +45,8 @@ import { ago } from '../monitor/scan-scope';
 import { showPaletteNotice } from '../palette/palette-notice';
 import { takePendingPrompt } from '../palette/prompt-links';
 import { LayoutApprovalDialog } from '../repos/layout-approval-dialog';
+import { RepoBadge } from '../repos/repo-badge';
+import { groupHeading, inRepoOrder, shownRepos } from '../repos/repo-order';
 import { attachToDraft, filesIn } from './attachments';
 import { sessionDraftKey } from './links';
 import { FilterTabs, ListGroup, SearchField, useFolded } from './list-parts';
@@ -138,6 +142,10 @@ function RepoStart({
   const picked = known.find((b) => b.name === chosen);
   const isNew = fresh !== null && picked === undefined;
   const label = isNew ? `new branch from ${repo.default_branch}` : picked?.remote ? 'on origin' : '';
+  // The Repo's Defaults, then Settings › Worktrees, then a Session worktree.
+  const machineMode = useDefaultWorkspaceMode();
+  const [mode, setMode] = useState<WorkspaceMode | null>(null);
+  const workspace = mode ?? repo.default_workspace_mode ?? machineMode.data ?? WorkspaceMode.Worktree;
   const choose = (name: string) => {
     create.reset();
     setFresh(null);
@@ -189,6 +197,7 @@ function RepoStart({
                 branch: chosen,
                 ...(isNew ? { new_branch: true } : picked?.remote ? { from_origin: true } : {}),
                 ...(groupId === null ? {} : { group_id: groupId }),
+                workspace_mode: workspace,
               },
               { onSuccess: (s) => onCreated(s.id) },
             )
@@ -196,6 +205,34 @@ function RepoStart({
         >
           Start
         </Button>
+      </div>
+      <div className="flex items-center gap-1.5 text-xs text-neutral-700">
+        <span>Works in</span>
+        <Dropdown<WorkspaceMode>
+          label={`Workspace for a new Session in ${repo.name}`}
+          caption=""
+          compact
+          value={workspace}
+          options={[
+            {
+              value: WorkspaceMode.Worktree,
+              label: 'Worktree',
+              description: 'A Session worktree of its own; your folder stays as it is',
+            },
+            {
+              value: WorkspaceMode.Folder,
+              label: 'Repo folder',
+              description: `${repo.path}, checking the branch out there`,
+            },
+          ]}
+          onChange={(next) => {
+            create.reset();
+            setMode(next);
+          }}
+          align="left"
+          className="min-w-32"
+          listClassName="w-max max-w-md"
+        />
       </div>
       {create.isError && (
         <div role="alert" className="text-xs text-accent-700">
@@ -272,10 +309,8 @@ function NewSession({
   group: SessionGroup | null;
   onCreated: (id: string) => void;
 }) {
-  const usable = ascending(
-    repos.filter((repo) => !repo.missing),
-    (repo) => repo.name,
-  );
+  // Hidden Repos stay out; Repo groups head the list, pinned Repos first in each.
+  const usable = inRepoOrder(shownRepos(repos.filter((repo) => !repo.missing)));
   const [stored, setStored] = useStored('workspace.new-repo', z.string(), '');
   const known = (id: string) => id === NO_REPO || usable.some((repo) => repo.id === id);
   const choice = [repoFilter, stored].find((id) => id !== '' && id !== ANY && known(id)) ?? usable[0]?.id ?? NO_REPO;
@@ -297,6 +332,7 @@ function NewSession({
             value: candidate.id,
             label: candidate.name,
             description: candidate.branch ?? undefined,
+            group: groupHeading(candidate, usable),
           })),
         ]}
         onChange={setStored}
@@ -329,25 +365,6 @@ const STATE_DOT: Record<SessionState, string> = {
   [SessionState.WaitingApproval]: 'bg-accent',
   [SessionState.Failed]: 'bg-accent-700',
 };
-
-/** `RepoName` as two capitals for the badge: `ops-console` is OC, `apis` is AP. */
-const initials = (name: string) => {
-  const words = name.split(/[^A-Za-z0-9]+/).filter(Boolean);
-  const letters = words.length > 1 ? words.map((word) => word[0]).join('') : (words[0] ?? '').slice(0, 2);
-  return letters.slice(0, 2).toUpperCase();
-};
-
-/** The Repo's two capitals, or `··` for a Session with no Repo. */
-function RepoBadge({ repo }: { repo: Repo | null }) {
-  return (
-    <span
-      aria-hidden
-      className={`flex size-4.5 flex-none items-center justify-center rounded-sm font-mono text-[9px] font-semibold ${repo ? 'bg-accent-100 text-accent-700' : 'bg-neutral-200 text-neutral-700'}`}
-    >
-      {repo ? initials(repo.name) : '··'}
-    </span>
-  );
-}
 
 /** Seconds under a minute, then whole minutes, then hours and minutes: `42s`, `36m`, `1h 05m`. */
 const elapsed = (ms: number) => {
@@ -686,6 +703,7 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
   const [q, setQ] = useStored('workspace.session-search', z.string(), '');
   const [state, setState] = useStored('workspace.session-state', z.enum(['all', 'needs', 'running']), 'all');
   const [repoFilter, setRepoFilter] = useStored('workspace.session-repo', z.string(), ANY);
+  const [byRepo, setByRepo] = useStored('workspace.session-by-repo', z.boolean(), false);
   const [workingOn] = useStored(WORKING_SECTION_KEY, z.boolean(), true);
   const [starting, setStarting] = useState(false);
   const [isFolded, toggleFold] = useFolded('session');
@@ -750,16 +768,19 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
   const matches = matcher(q);
   const withRepo = new Set(sessions.data.map((session) => session.repo_id).filter((id) => id !== null));
   const hasAnonymous = sessions.data.some(noRepo);
+  const filterRepos = inRepoOrder(
+    repos.data.data.filter((repo) => withRepo.has(repo.id) && (repo.hidden_at === null || repo.id === repoFilter)),
+  );
+  const repoRank = new Map(inRepoOrder(repos.data.data).map((repo, index) => [repo.id, index]));
   const repoOptions = [
     { value: ANY, label: 'All Repos', description: `${sessions.data.length} Sessions` },
     ...(hasAnonymous ? [{ value: NO_REPO, label: 'No Repo', description: 'anonymous' }] : []),
-    ...ascending(
-      repos.data.data.filter((repo) => withRepo.has(repo.id)),
-      (repo) => repo.name,
-    ).map((repo) => ({
+    // Hidden Repos stay out of the filter, unless it is the one picked.
+    ...filterRepos.map((repo) => ({
       value: repo.id,
       label: repo.name,
       description: `${sessions.data.filter((session) => session.repo_id === repo.id).length} Sessions`,
+      group: groupHeading(repo, filterRepos),
     })),
   ];
   const repoPicked = repoOptions.some((option) => option.value === repoFilter) ? repoFilter : ANY;
@@ -950,7 +971,12 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
     const folded = settled ? !isFolded('settled:open') : isFolded(section);
     const groupsHere = groupsOn ? groupList.filter((one) => rows.some((session) => session.group_id === one.id)) : [];
     const ungrouped = groupsOn ? rows.filter((session) => groupOf(session.group_id) === null) : rows;
-    const loose = paged(section, settled, ungrouped);
+    // Group by Repo: each Repo's Sessions together, in the Repos' order, keeping their order within it.
+    const rank = (session: Session) =>
+      session.repo_id === null
+        ? Number.MAX_SAFE_INTEGER
+        : (repoRank.get(session.repo_id) ?? Number.MAX_SAFE_INTEGER - 1);
+    const loose = paged(section, settled, byRepo ? [...ungrouped].sort((a, b) => rank(a) - rank(b)) : ungrouped);
     const visible: string[] = [];
     const blocks = groupsHere.map((one) => {
       const members = inGroup(rows, one.id);
@@ -1007,7 +1033,23 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
           onToggle={() => toggleFold(settled ? 'settled:open' : section)}
         >
           {blocks}
-          {loose.shown.map((session) => row(session, section))}
+          {loose.shown.map((session, index) => {
+            const previous = loose.shown[index - 1];
+            if (!byRepo || (previous && previous.repo_id === session.repo_id)) return row(session, section);
+            const repo = repoOf(session);
+            const heading = repo?.group_name ? `${repo.group_name} › ${repo.name}` : (repo?.name ?? 'No Repo');
+            return [
+              <li
+                key={`${section}:repo:${session.repo_id ?? 'none'}`}
+                aria-label={`Repo ${heading}`}
+                className="flex items-center gap-1.5 px-2.5 pt-2 pb-0.5 text-[11px] font-semibold text-neutral-600"
+              >
+                <RepoBadge repo={repo} />
+                <span className="truncate">{heading}</span>
+              </li>,
+              row(session, section),
+            ];
+          })}
           {moreButton(section, loose.hidden)}
         </ListGroup>
       </div>
@@ -1088,6 +1130,15 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
             className="ml-auto min-w-0"
             listClassName="w-max min-w-52 max-w-sm"
           />
+          <button
+            type="button"
+            aria-pressed={byRepo}
+            title="Group by Repo: each Repo's Sessions under its name, Repo groups first"
+            onClick={() => setByRepo(!byRepo)}
+            className={`flex-none cursor-pointer rounded-md border px-1.5 py-0.5 text-xs ${byRepo ? 'border-accent-400 bg-accent-100 text-accent-700' : 'border-transparent bg-transparent text-neutral-700 hover:text-text'}`}
+          >
+            By Repo
+          </button>
         </div>
       </div>
       {SECTIONS.filter((one) => workingOn || one.section !== SessionSection.Working).map(group)}

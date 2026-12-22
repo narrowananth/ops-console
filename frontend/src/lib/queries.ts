@@ -165,6 +165,7 @@ import {
   type UpdateWhen,
   updateStateSchema,
   usageReadSchema,
+  type WorkspaceMode,
 } from '@ops-console/shared';
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
@@ -1640,6 +1641,7 @@ export function useCreateRepoSession() {
       branch: string;
       from_origin?: boolean;
       new_branch?: boolean;
+      workspace_mode?: WorkspaceMode;
       group_id?: string;
     }) => apiSend('POST', '/sessions', input, z.object({ data: sessionSchema })).then((body) => body.data),
     onSuccess: (session) => addSession(client, session),
