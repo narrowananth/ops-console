@@ -140,7 +140,7 @@ async function openSession(page: Page, parts: object[], opts: { renderMissing?: 
   });
   await page.route('**/api/sessions/s1/queue', async (route) => {
     seen.queued.push((route.request().postDataJSON() as { text: string }).text);
-    await route.fulfill({ json: { data: { id: 'q1', text: 'x', created_at: T0, steer_reason: null } } });
+    await route.fulfill({ json: { data: { steered: false, queued: true, id: 'q1', note: null } } });
   });
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
   return seen;
