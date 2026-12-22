@@ -10,6 +10,7 @@ import {
   ErrorCode,
   type PairedDevice,
   PairedDeviceChange,
+  PairedDeviceKind,
   type PairedDeviceRoute,
   PairedDeviceState,
   Scope,
@@ -80,6 +81,7 @@ export class PairedDevices {
     pending: boolean;
     /** The Device key the token is bound to; null for a plain bearer token. */
     jkt: string | null;
+    kind?: PairedDeviceKind;
   }): { token: string; device: PairedDevice } {
     const token = randomBytes(32).toString('base64url');
     const scopes = [...new Set([Scope.Read, ...input.scopes])];
@@ -96,6 +98,7 @@ export class PairedDevices {
           lastAddress: input.address,
           approvedAt: input.pending ? null : new Date().toISOString(),
           dpopJkt: input.jkt,
+          kind: input.kind ?? PairedDeviceKind.Browser,
         })
         .returning()
         .get(),
@@ -244,7 +247,13 @@ export class PairedDevices {
   }
 
   private identity(row: Row): DeviceIdentity {
-    return { id: row.id, name: row.name, scopes: scopesColumn.parse(JSON.parse(row.scopes)), route: row.route };
+    return {
+      id: row.id,
+      name: row.name,
+      scopes: scopesColumn.parse(JSON.parse(row.scopes)),
+      route: row.route,
+      kind: row.kind,
+    };
   }
 
   private view(row: Row, currentId: string | null): PairedDevice {
@@ -253,6 +262,7 @@ export class PairedDevices {
       name: row.name,
       scopes: scopesColumn.parse(JSON.parse(row.scopes)),
       route: row.route,
+      kind: row.kind,
       state: stateOf(row, Date.now()),
       created_at: row.createdAt,
       last_seen_at: row.lastSeenAt,

@@ -194,6 +194,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       return app.close();
     });
     app.setGlobalPrefix(API_PREFIX);
+    // A guest's proposal carries up to three 5 MB images as base64: its one route reads a larger body.
+    app.use(`/${API_PREFIX}/guest/proposals`, express.json({ limit: '24mb' }));
     // A message may hold 120,000 characters (MESSAGE_MAX_CHARS), past the parser's 100 kB default.
     (app as NestExpressApplication).useBodyParser('json', { limit: '2mb' });
     app.use(httpGuard());

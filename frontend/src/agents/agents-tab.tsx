@@ -5,7 +5,6 @@ import {
   agentOf,
   type ClaudeAccount,
   Effort,
-  HARNESS_AGENTS,
   MANAGE_USAGE_URL,
   Model,
   RUNNABLE_AGENTS,

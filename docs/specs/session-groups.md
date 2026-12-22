@@ -154,4 +154,4 @@ None.
 
 ## Out of scope
 
-- Linked machines' groups: `linked-machines`.
+- Linked environments' groups: `environments` shows one environment per tab, each with its own groups.

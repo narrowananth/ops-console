@@ -3,7 +3,6 @@ import {
   Agent,
   type ClaudeAccount,
   CliProxyStatus,
-  HARNESS_AGENTS,
   RUNNABLE_AGENTS,
   usageWindows,
 } from '@ops-console/shared';

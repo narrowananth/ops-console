@@ -29,7 +29,6 @@ import type {
   OwnedPullRequest,
   PullRequestEdit,
 } from './git-host';
-import { encodePath } from './github-host';
 import { DEFAULT_ACCESS, type HostAccess, headMoved, Kept } from './host-access';
 
 const run = execProgram;

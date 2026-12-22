@@ -8,7 +8,6 @@ import {
   type KeyboardEvent,
   type MutableRefObject,
   type ReactNode,
-  type RefObject,
   useEffect,
   useId,
   useMemo,

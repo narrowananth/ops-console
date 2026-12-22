@@ -11,6 +11,7 @@ import {
   sendToSessionInputSchema,
 } from '../delegation-tools';
 import { DEVICE_TOOL_NAMES, type DeviceTools } from '../device-tools';
+import { type EnvironmentAgentTools, environmentToolWrites } from '../environment-tools';
 import type { FeedbackRecorder } from '../feedback-tool';
 import { HTML_RENDER_TOOL_NAME } from '../html-render-tool';
 import { HtmlRenders } from '../html-renders';
@@ -97,6 +98,8 @@ export class ConsoleTools {
   delegation: SessionDelegation | null = null;
   /** Who keeps the agent's Feedback reports. Set once by the Feedback module. */
   feedback: FeedbackRecorder | null = null;
+  /** Who runs the Environment tools. Set once by the Environments module. */
+  environmentTools: EnvironmentAgentTools | null = null;
 
   constructor(
     @Inject(OutputFiles) private readonly outputs: OutputFiles,
@@ -152,6 +155,9 @@ export class ConsoleTools {
     // The Session group tools: the operator's chat, while groups are on (docs/specs/session-groups.md).
     const groups =
       operatorChat && this.sessionGroups.enabled() ? { groups: this.sessionGroups, store: this.store } : null;
+    // The Environment tools: the operator's chat (docs/specs/environments.md).
+    const environments =
+      operatorChat && this.environmentTools ? { tools: this.environmentTools, access: run.accessMode } : null;
     // HTML renders: the operator's chat. A Session in Full access may have the daemon read a page file and local images.
     const html = operatorChat
       ? {
@@ -185,6 +191,7 @@ export class ConsoleTools {
       sessionList,
       delegation,
       groups,
+      environments,
       html,
       theme,
       feedback,
@@ -247,6 +254,10 @@ export class ConsoleTools {
         appearance === undefined ? null : `mode ${appearance}`,
       ].filter((part) => part !== null);
       return { kind: ActionKind.Query, target: 'theme', command: `set_theme ${parts.join(', ')}` };
+    }
+    const environmentWrite = environmentToolWrites(toolName, toolInput);
+    if (environmentWrite !== null) {
+      return { kind: ActionKind.Query, target: 'environments', command: environmentWrite };
     }
     if (SESSION_GROUP_WRITE_TOOLS.has(toolName)) {
       return { kind: ActionKind.Query, target: 'session groups', command: stepText(toolName, toolInput) };

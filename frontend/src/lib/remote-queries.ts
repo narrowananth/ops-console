@@ -1,8 +1,6 @@
 import {
   type CreatePairingCode,
   type CreateScriptToken,
-  type DesktopAppAction,
-  desktopAppSchema,
   ErrorCode,
   type PairedDevice,
   PairedDeviceState,

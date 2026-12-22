@@ -2,6 +2,7 @@ import { WS_PATH, WS_PROTOCOL, wsEventSchema } from '@ops-console/shared';
 import { type QueryKey, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { agentPageKeys } from './agent-pages-queries';
+import { socketUrl } from './environment-target';
 import { type Listener, listeners } from './live-bus';
 import { patchLocalTool, patchTranscript, queryKeys } from './queries';
 import { sessionToken, socketCredential } from './session';
@@ -73,7 +74,7 @@ export function useLiveEvents(): void {
         for (const key of keys) void client.invalidateQueries({ queryKey: key });
       }, BATCH_MS);
     };
-    const url = `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}${WS_PATH}`;
+    const url = socketUrl(WS_PATH);
     let socket: WebSocket | null = null;
     let reopen: ReturnType<typeof setTimeout> | null = null;
     let wait = RECONNECT_MIN_MS;

@@ -55,7 +55,6 @@ import { STORE, type Store } from '../db/store';
 import { GIT, Git } from '../repos/git';
 import type { OpenPrBranches } from '../repos/open-pr-branches';
 import { SettingsRegistry } from '../settings/settings.registry';
-import { SettingsService } from '../settings/settings.service';
 import {
   GIT_HOSTS,
   type GitHostAdapter,

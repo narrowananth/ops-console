@@ -5,6 +5,7 @@ import { type MutableRefObject, useEffect, useRef } from 'react';
 import { DISPLAY_ZOOM, useUi } from '../../app/ui-store';
 import { type TerminalLook, useTerminalLook } from '../../appearance/terminal-look';
 import { isMacPlatform } from '../../keybindings/match';
+import { socketUrl } from '../../lib/environment-target';
 import { sessionToken, socketCredential } from '../../lib/session';
 import { findLinks, type TerminalLink } from './terminal-links';
 
@@ -149,8 +150,7 @@ export function XtermView({
     let disposed = false;
     let dispose = () => {};
     let socket: WebSocket | null = null;
-    const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
-    const url = `${scheme}://${window.location.host}${path}${interactive ? '' : '?observe'}`;
+    const url = `${socketUrl(path)}${interactive ? '' : '?observe'}`;
     // Output that arrives before xterm has loaded waits here; a clear meanwhile drops it.
     const early: string[] = [];
     let write = (data: string): void => void early.push(data);

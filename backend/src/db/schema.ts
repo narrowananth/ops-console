@@ -16,6 +16,7 @@ import {
   type CheckInterval,
   type ConnectionType,
   type ConnectorId,
+  type DelegatedTaskState,
   type Effort,
   type EndpointAuth,
   type FailureClass,
@@ -24,17 +25,21 @@ import {
   type FixStage,
   type FixStatus,
   type GitHost,
+  type GuestProposalState,
   type Harness,
   type HealthStatus,
   type HostAccountStatus,
   type HostAuth,
   InteractionMode,
   type LayoutCommandKind,
+  type LinkKind,
+  type LinkRequestState,
   type LogSource,
   type McpClientKind,
   type McpScope,
   type McpTransport,
   type ModelId,
+  PairedDeviceKind,
   type PairedDeviceRoute,
   type PrAction,
   type ReportKind,
@@ -55,7 +60,6 @@ import {
   type SubagentStatus,
   type TextGeneratorKind,
   WorkspaceMode,
-  type WritingStyle,
 } from '@ops-console/shared';
 import { sql } from 'drizzle-orm';
 import {
@@ -116,6 +120,8 @@ export const pairedDevices = sqliteTable(
     approvedAt: text('approved_at'),
     /** Thumbprint of the Device key its token is bound to; null for a plain bearer token. */
     dpopJkt: text('dpop_jkt'),
+    /** `console` for another console that paired to make a Link here. */
+    kind: text().$type<PairedDeviceKind>().notNull().default(PairedDeviceKind.Browser),
   },
   (table) => [index('paired_devices_seen_idx').on(table.lastSeenAt)],
 );
@@ -1646,4 +1652,105 @@ export const feedbackReports = sqliteTable(
     trace: text().notNull().default('[]'),
   },
   (table) => [index('feedback_reports_created_idx').on(table.createdAt)],
+);
+
+/** Linked environments: other consoles this one reaches (docs/specs/environments.md). */
+export const linkedEnvironments = sqliteTable('linked_environments', {
+  id: text().primaryKey().notNull(),
+  kind: text().$type<LinkKind>().notNull(),
+  label: text().notNull(),
+  /** JSON of the link's target: a console's address, an SSH host, a WSL distribution. Never a credential. */
+  target: text().notNull(),
+  /** What the other console reported last time it answered. */
+  remoteId: text('remote_id'),
+  remoteVersion: text('remote_version'),
+  machineKind: text('machine_kind'),
+  platform: text(),
+  /** JSON array of its capabilities. */
+  capabilities: text().notNull().default('[]'),
+  /** JSON array of the Scopes the link holds there. */
+  scopes: text().notNull().default('[]'),
+  /** The Paired device id the other console gave this console's Link; null for SSH and WSL. */
+  remoteDeviceId: text('remote_device_id'),
+  createdAt: text('created_at').notNull().default(nowIso),
+  lastConnectedAt: text('last_connected_at'),
+});
+
+/** Delegated tasks: Sessions an agent here started on a Linked environment, followed until they end. */
+export const delegatedTasks = sqliteTable(
+  'delegated_tasks',
+  {
+    id: text().primaryKey().notNull(),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'cascade' }),
+    environmentId: text('environment_id').notNull(),
+    remoteSessionId: text('remote_session_id').notNull(),
+    repo: text().notNull(),
+    task: text().notNull(),
+    state: text().$type<DelegatedTaskState>().notNull(),
+    lastReply: text('last_reply'),
+    question: text(),
+    /** The state the parent Session was last told about, so each change reaches it once. */
+    toldState: text('told_state'),
+    createdAt: text('created_at').notNull().default(nowIso),
+    updatedAt: text('updated_at').notNull().default(nowIso),
+  },
+  (table) => [index('delegated_tasks_session_idx').on(table.sessionId)],
+);
+
+/** Sessions here a Link started, so a Link below every Scope changes only those (Linked-environment fencing). */
+export const linkDelegations = sqliteTable('link_delegations', {
+  sessionId: text('session_id')
+    .primaryKey()
+    .notNull()
+    .references(() => sessions.id, { onDelete: 'cascade' }),
+  deviceId: text('device_id').notNull(),
+  createdAt: text('created_at').notNull().default(nowIso),
+});
+
+/** Link requests: an agent asked the operator to link a machine. */
+export const linkRequests = sqliteTable('link_requests', {
+  id: text().primaryKey().notNull(),
+  sessionId: text('session_id')
+    .notNull()
+    .references(() => sessions.id, { onDelete: 'cascade' }),
+  reason: text().notNull(),
+  kind: text().$type<LinkKind>(),
+  host: text(),
+  state: text().$type<LinkRequestState>().notNull(),
+  environmentId: text('environment_id'),
+  createdAt: text('created_at').notNull().default(nowIso),
+});
+
+/** Guest links: 24-hour watch links of one Session. The Guest token is signed, never stored. */
+export const guestShares = sqliteTable('guest_shares', {
+  id: text().primaryKey().notNull(),
+  sessionId: text('session_id')
+    .notNull()
+    .references(() => sessions.id, { onDelete: 'cascade' }),
+  createdAt: text('created_at').notNull().default(nowIso),
+  expiresAt: text('expires_at').notNull(),
+  revokedAt: text('revoked_at'),
+});
+
+/** Messages a guest proposed, which the operator sends or dismisses. */
+export const guestProposals = sqliteTable(
+  'guest_proposals',
+  {
+    id: text().primaryKey().notNull(),
+    shareId: text('share_id')
+      .notNull()
+      .references(() => guestShares.id, { onDelete: 'cascade' }),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'cascade' }),
+    name: text().notNull(),
+    text: text().notNull(),
+    /** JSON array of { name, type, size, path }: images saved in the data folder. */
+    attachments: text().notNull().default('[]'),
+    state: text().$type<GuestProposalState>().notNull(),
+    createdAt: text('created_at').notNull().default(nowIso),
+  },
+  (table) => [index('guest_proposals_session_idx').on(table.sessionId)],
 );

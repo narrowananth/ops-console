@@ -32,11 +32,18 @@ import { Empty } from '../components/ui/empty';
 import { BellIcon, BookIcon, CopyIcon, DockWindowIcon, PanelIcon } from '../components/ui/icons';
 import { type PathwayState, StatusPill } from '../components/ui/pathway';
 import { ResizeHandle, usePanelWidth } from '../components/ui/resize-handle';
+import { SessionEnvironmentCards, useSessionEnvironmentMenu } from '../environments/session-environment';
 import { useCommand, useKeybindingContext, useShortcutLabel } from '../keybindings/commands';
 import { useShowsRepo } from '../lib/background-lease';
 import { copyLabel, useCopy } from '../lib/clipboard';
 import { useOpenAtLastMessage } from '../lib/composer-settings';
-import { type FileTarget, fileMenuEntries, useFileOpener } from '../lib/editors';
+import {
+  type FileTarget,
+  fileMenuEntries,
+  useFileOpener,
+  usePreferredEditor,
+  useRemoteOpenTargets,
+} from '../lib/editors';
 import { useCheckoutStatus } from '../lib/git-queries';
 import { useLiveEvent } from '../lib/live';
 import {
@@ -331,6 +338,14 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   const [formOpen, setFormOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const openFolder = useOpenFolder(id);
+  // On an SSH or WSL environment an editor here opens the folder over Remote-SSH or Remote-WSL, by link.
+  const remoteOpen = useRemoteOpenTargets(session?.folder ?? null);
+  const [preferredEditor] = usePreferredEditor();
+  const openEditor = () => {
+    const link = remoteOpen.find((one) => one.editor === preferredEditor) ?? remoteOpen[0];
+    if (link) window.location.assign(link.url);
+    else openFolder.mutate(FolderTarget.Editor);
+  };
   // The branch in the Session's own worktree. While the agent works it may make one for its fix; after the run the
   // Session follows it.
   const branch = (working ? diff.data?.branch : null) ?? session?.branch ?? null;
@@ -604,7 +619,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   useCommand('session.copyReference', () => copy(externalPull?.url ?? sessionLink));
   useCommand('pullRequest.copyNumber', externalPull ? () => copy(`#${externalPull.number}`) : null);
   useCommand('session.popOut', onPopOut ?? null);
-  useCommand('editor.openFavorite', hasDiff ? () => openFolder.mutate(FolderTarget.Editor) : null);
+  useCommand('editor.openFavorite', hasDiff ? openEditor : null);
   useCommand(
     'composer.branch',
     session?.kind === SessionKind.Repo
@@ -627,6 +642,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   useCommand('session.pin', session ? () => void act(session, { action: session.pinned_at ? 'unpin' : 'pin' }) : null);
   useCommand('session.restartAgent', hasBrowser && !working ? restart : null);
   const restartKey = useShortcutLabel('session.restartAgent');
+  const environmentMenu = useSessionEnvironmentMenu();
   const panelKey = useShortcutLabel('sessionPanel.toggle');
   const diffKey = useShortcutLabel('diff.toggle');
   const browserKey = useShortcutLabel('browser.toggle');
@@ -718,23 +734,29 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
               placement="header"
               face={HEADER_MENU_BUTTON}
               first={
-                hasBrowser
+                hasBrowser || environmentMenu.on
                   ? (close) => (
-                      <MenuItem
-                        hint={restartKey ?? undefined}
-                        disabled={working}
-                        title="The next message starts a new agent process, which reads skills, plugins and MCP servers again"
-                        onClick={() => {
-                          close();
-                          restart();
-                        }}
-                      >
-                        Restart agent session
-                      </MenuItem>
+                      <>
+                        {hasBrowser && (
+                          <MenuItem
+                            hint={restartKey ?? undefined}
+                            disabled={working}
+                            title="The next message starts a new agent process, which reads skills, plugins and MCP servers again"
+                            onClick={() => {
+                              close();
+                              restart();
+                            }}
+                          >
+                            Restart agent session
+                          </MenuItem>
+                        )}
+                        {environmentMenu.items(session, close)}
+                      </>
                     )
                   : undefined
               }
             />
+            {environmentMenu.dialogs}
             <MenuButton
               label={copyLabel(copied, 'Copy')}
               title={
@@ -1013,6 +1035,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
               {hasDiff && <WorktreeSetupCard sessionId={id} />}
               <TodoPanel messages={messages.data ?? NO_MESSAGES} />
               <SubagentApprovals session={session} />
+              <SessionEnvironmentCards session={session} />
               <SubagentWait subagents={session.subagents} stopping={stop.isPending} onStop={() => stop.mutate()} />
               {messages.isPending && <SyncingMessages />}
               {scopes.holds(Scope.Sessions) && (
@@ -1202,7 +1225,8 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                           hasDiff
                             ? {
                                 disabled: openFolder.isPending,
-                                onEditor: () => openFolder.mutate(FolderTarget.Editor),
+                                onEditor: openEditor,
+                                remote: remoteOpen,
                                 onFolder: () => openFolder.mutate(FolderTarget.Folder),
                                 error: openFolder.isError ? openFolder.error.message : null,
                               }

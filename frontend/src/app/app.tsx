@@ -6,6 +6,7 @@ import { Button } from '../components/ui/button';
 import { ContextMenuLayer } from '../components/ui/context-menu';
 import { Empty } from '../components/ui/empty';
 import { TipLayer } from '../components/ui/tip';
+import { GuestPage } from '../environments/guest-page';
 import { ApiError } from '../lib/api';
 import { flushBrowserSpans, recordPageView } from '../lib/browser-spans';
 import { desktopBridge, openMessage } from '../lib/desktop';
@@ -193,6 +194,8 @@ const FAVICON: Record<Theme, string> = { light: '/favicon.svg', dark: '/favicon-
 
 export function App() {
   const theme = useUi((state) => state.theme);
+  // A Guest link's page: no sign-in, no pairing, and nothing of the console but the one Session it shares.
+  const guest = useMatch('/guest');
   useDiffColors();
   useEffect(watchSystemTheme, []);
   useEffect(() => {
@@ -201,9 +204,7 @@ export function App() {
   return (
     <div className="theme-anim flex h-full min-h-160 flex-col bg-bg font-body text-text">
       <WindowBar />
-      <CrashBoundary>
-        <Gate />
-      </CrashBoundary>
+      <CrashBoundary>{guest ? <GuestPage /> : <Gate />}</CrashBoundary>
       <TipLayer />
       <ContextMenuLayer />
       <DesktopNative />

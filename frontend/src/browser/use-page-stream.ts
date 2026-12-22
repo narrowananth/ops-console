@@ -6,6 +6,7 @@ import {
   WS_PROTOCOL,
 } from '@ops-console/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { socketUrl } from '../lib/environment-target';
 import { sessionToken, socketCredential } from '../lib/session';
 
 const RECONNECT_MIN_MS = 500;
@@ -41,7 +42,7 @@ export function usePageStream(
 
   useEffect(() => {
     if (sessionToken() === null) return;
-    const base = `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/browser/${tabId}`;
+    const base = socketUrl(`/browser/${tabId}`);
     let ended = false;
     let wait = RECONNECT_MIN_MS;
     let reopen: ReturnType<typeof setTimeout> | null = null;

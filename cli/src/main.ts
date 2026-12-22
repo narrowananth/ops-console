@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { lstat, readdir, readFile, rm } from 'node:fs/promises';
+import { lstat, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
@@ -39,6 +39,7 @@ import {
 import { runningDaemon } from './daemon';
 import { daemonSpec } from './daemon-spec';
 import { runDoctor } from './doctor';
+import { environment, sshHelper } from './environment';
 import { feedback, triage } from './feedback';
 import { followLog } from './follow-log';
 import { launchd } from './launchd';
@@ -69,7 +70,7 @@ import { taskScheduler } from './task-scheduler';
 import { theme } from './theme';
 import { traceSummary } from './trace';
 import { checkBackupSpace, pointCurrent, readsDatabase, settleUpdate, snapshotDatabase } from './update-safety';
-import { environment, repo, session, usage, type WorkContext } from './work';
+import { repo, session, usage, type WorkContext } from './work';
 
 const manager: ServiceManager = { darwin: launchd, linux: systemd, win32: taskScheduler }[PLATFORM];
 
@@ -193,6 +194,10 @@ const USAGE = `Usage: ops-console <command>
   environment [--json] | environment name <name>|--reset
               This console: name, version, port, data folder, Remote access. name sets the name every
               device shows; --reset goes back to the host name
+              that shows the code, deny turns it away, revoke ends a device at once.
+  environment [name <label>|--reset] [link ssh|wsl|console <target>] [reconnect|unlink <id-or-label>]
+              Show this machine's Environment and its Linked environments, name it, link another
+              machine over SSH, in WSL or by another console's pairing link, or reconnect or unlink one.
   --version   Print the installed version
 
 service.env in the data folder holds KEY=VALUE lines the daemon reads at each start (not PATH or the
@@ -753,7 +758,30 @@ const folders = () => ({ dataDir: DATA_DIR, installDir: INSTALL_DIR, platform: P
  * or name a mirror. A running daemon restarts on the new version once the operator says so (`--yes`, or yes at the
  * prompt), after a copy of its database; one that does not answer on it goes back to this version and the copy.
  */
+/** While `update` runs, `__ssh-helper launch` answers `updating` so a linking console waits for the new version. */
+const UPDATING_FILE = path.join(DATA_DIR, 'updating');
+
+/** True while a live `update` holds the marker; one left by an update that died does not count. */
+function updating(): boolean {
+  try {
+    const pid = Number(readFileSync(UPDATING_FILE, 'utf8').trim());
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function update(): Promise<number> {
+  await writeFile(UPDATING_FILE, String(process.pid)).catch(() => undefined);
+  try {
+    return await runUpdate();
+  } finally {
+    await rm(UPDATING_FILE, { force: true });
+  }
+}
+
+async function runUpdate(): Promise<number> {
   const args = process.argv.slice(3);
   let channelFlag: string | null = null;
   let version: string | null = null;
@@ -1165,7 +1193,6 @@ const commands: Record<string, () => Promise<number> | number> = {
   session: withWork(session),
   repo: withWork(repo),
   usage: withDaemon(usage),
-  environment: withWork(environment),
   feedback: withDaemon((running, args) =>
     feedback(
       running,
@@ -1182,6 +1209,14 @@ const commands: Record<string, () => Promise<number> | number> = {
       (text) => console.error(text),
     ),
   ),
+  environment: withDaemon(environment),
+  '__ssh-helper': () =>
+    sshHelper(process.argv.slice(3), {
+      running: (patienceMs) => runningDaemon(patienceMs),
+      start: () => launch(),
+      updating,
+      print: (line) => console.log(line),
+    }),
   '--version': version,
 };
 

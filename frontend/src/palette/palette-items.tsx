@@ -6,13 +6,10 @@ import {
   type KeybindingCommand,
   MODEL_PICKER_JUMP_COMMANDS,
   parseIssueRef,
-  RELEASE_REPO,
   type Repo,
   SESSION_JUMP_COMMANDS,
   type Session,
   SessionKind,
-  TRIAGE_PROMPT,
-  TRIAGE_TITLE,
 } from '@ops-console/shared';
 import { useQuery } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router-dom';

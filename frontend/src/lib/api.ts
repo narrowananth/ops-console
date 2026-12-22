@@ -1,6 +1,7 @@
 import { errorBodySchema } from '@ops-console/shared';
 import { z } from 'zod';
 import { recordRequest } from './browser-spans';
+import { apiBase } from './environment-target';
 import { randomId } from './random-id';
 import { credentialHeaders } from './session';
 
@@ -76,6 +77,21 @@ export async function apiCommand<T extends z.ZodType>(
   }
 }
 
+/** GET on this console itself, whichever environment the tab shows: the switcher's own reads. */
+export function localGet<T extends z.ZodType>(path: string, schema: T): Promise<z.infer<T>> {
+  return request('GET', path, undefined, schema, undefined, undefined, undefined, undefined, true);
+}
+
+/** A change on this console itself, whichever environment the tab shows: linking, renaming, unlinking. */
+export function localSend<T extends z.ZodType>(
+  method: 'POST' | 'PATCH' | 'PUT' | 'DELETE',
+  path: string,
+  body: unknown,
+  schema: T,
+): Promise<z.infer<T>> {
+  return request(method, path, body, schema, undefined, undefined, undefined, undefined, true);
+}
+
 /** Sends a file as the raw request body, as `type`: POST adds it, PUT puts it in place of the one there. */
 export function apiUpload<T extends z.ZodType>(
   path: string,
@@ -90,7 +106,8 @@ export function apiUpload<T extends z.ZodType>(
 export async function apiBlob(path: string): Promise<Blob> {
   let response: Response;
   try {
-    response = await fetch(`/api${path}`, { headers: await credentialHeaders('GET', `/api${path}`) });
+    const url = `${apiBase()}${path}`;
+    response = await fetch(url, { headers: await credentialHeaders('GET', url) });
   } catch {
     throw new DaemonUnreachableError('no answer from the daemon');
   }
@@ -109,12 +126,14 @@ async function request<T extends z.ZodType>(
   signal?: AbortSignal,
   extraHeaders?: Record<string, string>,
   fileType = 'application/octet-stream',
+  local = false,
 ): Promise<z.infer<T>> {
   let response: Response;
   const startMs = Date.now();
-  const credential = await credentialHeaders(method, `/api${path}`);
+  const url = `${apiBase(local)}${path}`;
+  const credential = await credentialHeaders(method, url);
   try {
-    response = await fetch(`/api${path}`, {
+    response = await fetch(url, {
       method,
       signal,
       headers: {

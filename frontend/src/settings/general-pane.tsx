@@ -4,7 +4,6 @@ import {
   quitShortcutModeSchema,
   type SnapShotSettings,
 } from '@ops-console/shared';
-import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 import { MachineSection } from '../agents/machine-section';
 import { Section } from '../app/page';

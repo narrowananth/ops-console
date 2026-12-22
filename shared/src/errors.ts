@@ -105,6 +105,14 @@ export enum ErrorCode {
   NoAccount = 'no_account',
   /** A file save named a version the file on disk no longer has: someone, or the agent, changed it since. */
   FileChanged = 'file_changed',
+  /** A Linked environment did not answer through its link; the message says what the console last saw. */
+  EnvironmentUnreachable = 'environment_unreachable',
+  /** A forwarded call asked for more than the calling Session's Access mode allows there. */
+  AccessAboveLimit = 'access_above_limit',
+  /** A Guest link that is wrong, expired or revoked. */
+  GuestLinkInvalid = 'guest_link_invalid',
+  /** A guest's attachment that is not a PNG, JPEG, GIF or WebP image, or too large. */
+  AttachmentRefused = 'attachment_refused',
 }
 
 export const errorBodySchema = z.object({

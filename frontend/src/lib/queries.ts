@@ -182,7 +182,7 @@ import {
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { z } from 'zod';
-import { ApiError, apiCommand, apiGet, apiGetTrustedList, apiSend, apiUpload } from './api';
+import { ApiError, apiCommand, apiGet, apiGetTrustedList, apiSend, apiUpload, localGet } from './api';
 import { PREFERRED_EDITOR } from './editors';
 import { randomId } from './random-id';
 import { readStored } from './remember';
@@ -274,7 +274,8 @@ export const queryKeys = {
 export function useHealth(poll = false) {
   return useQuery({
     queryKey: queryKeys.health,
-    queryFn: () => apiGet('/health', z.object({ data: healthSchema })),
+    // This console's own health, whichever environment the tab shows: the switcher tells a Linked one that is down.
+    queryFn: () => localGet('/health', z.object({ data: healthSchema })),
     enabled: sessionToken() !== null,
     retry: false,
     refetchInterval: poll ? 1500 : false,

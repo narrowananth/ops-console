@@ -15,7 +15,7 @@ The operator approved rewriting ADR 0003 (2026-12-21). Loopback stays the defaul
 
 Turning it on
 
-1. Remote access is `off` on every install and after this update. The daemon then listens only on `127.0.0.1` at its port, as today. No new port opens, and nothing reads or writes the tailnet. SSH hosts ([ssh-remote-hosts](ssh-remote-hosts.md)) build on this and add their own exception.
+1. Remote access is `off` on every install and after this update. The daemon then listens only on `127.0.0.1` at its port, as today. No new port opens, and nothing reads or writes the tailnet. SSH and WSL environments ([environments](environments.md)) reach another console through an SSH tunnel or WSL's own loopback forwarding, so they open no port either.
 2. A Loopback client, and nothing else, sets Remote access, on the Remote access tab or with `ops-console remote off|lan|tailscale`. The setting survives restarts and updates.
 3. `lan` opens a second listener, the Remote port (by default the daemon's port plus one, so 4546), on every interface. Plain HTTP. The Remote access tab and the CLI show each address it answers on: LAN addresses and the Tailscale `100.x` address when Tailscale runs. Pairing codes and Device tokens cross the network unencrypted, and the tab says so in one line beside the choice.
 4. `tailscale` opens the Remote port on `127.0.0.1` only and runs `tailscale serve --bg --https=443 http://127.0.0.1:<remote port>`. The tab and the CLI show the HTTPS address, `https://<machine>.<tailnet>.ts.net`. Only devices on the operator's tailnet reach it, and the certificate is Tailscale's.
@@ -38,7 +38,7 @@ The Remote port is never loopback-trusted
 
 Pairing
 
-12. A Loopback client makes a Pairing code on the tab (Pair a device) or with `ops-console pair [--scope <scope>]… [--name <label>]`. The operator picks Scopes: `read` is always on, and the others start off. The code is valid for 10 minutes and works once. The tab shows it as a QR code, a pairing link `<remote address>/pair#code=<secret>` with Copy, and a 10-character code to type. The CLI prints the same three, the QR as terminal blocks. Making a code with Remote access `off` is refused: "Turn on Remote access first". SSH hosts ([ssh-remote-hosts](ssh-remote-hosts.md)) add `ops-console pair --ssh` on top of this.
+12. A Loopback client makes a Pairing code on the tab (Pair a device) or with `ops-console pair [--scope <scope>]… [--name <label>]`. The operator picks Scopes: `read` is always on, and the others start off. The code is valid for 10 minutes and works once. The tab shows it as a QR code, a pairing link `<remote address>/pair#code=<secret>` with Copy, and a 10-character code to type. The CLI prints the same three, the QR as terminal blocks. Making a code with Remote access `off` is refused: "Turn on Remote access first". Another console links to this one with the pairing link ([environments](environments.md)).
 13. The pairing link carries a 32-byte secret in the URL fragment, so it never reaches a server log or a proxy. The typed code is 10 characters from a 32-letter alphabet without look-alikes. Either one pairs.
 14. Opening the pairing link, or the Remote port's address with no Device token, shows the Pair page: the machine's name (from the address the browser reached: `devbox` for `devbox.example-tailnet.ts.net`, the IP address on `lan`, so the page needs no call to name it), a code field (filled from the link), a device name (filled from the browser and OS, editable) and Pair. Pair swaps the code for a Device token, stores it in that browser, removes the fragment from the address bar and opens the console.
 15. A wrong, used or expired code gets 401 `pairing_code_invalid`, with nothing about which of the three. After 10 wrong codes in a minute on the Remote port, every pairing attempt gets 429 `rate_limited` for the rest of that minute. Codes still waiting are not used up by wrong guesses.
@@ -322,9 +322,7 @@ Server to client, to Loopback clients only: `{ "id", "state", "change", "name" }
 
 ## Out of scope
 
-- **SSH hosts**: [ssh-remote-hosts](ssh-remote-hosts.md).
-- **Linked daemons**: [linked-machines](linked-machines.md).
-- **Guest links**: [guest-links](guest-links.md).
+- **SSH hosts, WSL distributions, linked consoles and Guest links**: [environments](environments.md).
 - **An Access mode ceiling and allowed clients**: [managed-policy](managed-policy.md).
 - **The desktop app as a client of a remote daemon**: [electron-desktop-app](electron-desktop-app.md).
 - **The inbound MCP endpoint for outside agents**: its own spec, using these Scopes.

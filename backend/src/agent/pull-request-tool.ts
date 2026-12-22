@@ -1,5 +1,6 @@
 import { createSdkMcpServer, type McpSdkServerConfigWithInstance, tool } from '@anthropic-ai/claude-agent-sdk';
 import {
+  type AccessMode,
   FindingSeverity,
   modelIdSchema,
   PrAction,
@@ -19,6 +20,7 @@ import {
   waitNote,
 } from './delegation-tools';
 import { type DeviceTools, deviceTools } from './device-tools';
+import { type EnvironmentAgentTools, environmentAgentTools } from './environment-tools';
 import { type FeedbackRecorder, sendFeedbackTool } from './feedback-tool';
 import { type HtmlRenderTools, htmlRenderTools } from './html-render-tool';
 import { type IntegrationRunner, integrationInputSchema } from './integration-cli';
@@ -301,6 +303,8 @@ export function consoleToolsServer(
     delegation?: SessionDelegation | null;
     /** The Session group tools, while groups are on. */
     groups?: SessionGroupToolsDeps | null;
+    /** The Environment tools, at the run's Access mode. */
+    environments?: { tools: EnvironmentAgentTools; access: AccessMode } | null;
     /** `html_preview` and `html_render`; `localImages` in Full access, `callId` the `html_render` call being run. */
     html?: { tools: HtmlRenderTools; localImages: boolean; callId: () => string } | null;
     /** `read_theme` and `set_theme`: the operator's chat restyles the console. */
@@ -330,6 +334,7 @@ export function consoleToolsServer(
     sessionList = null,
     delegation = null,
     groups = null,
+    environments = null,
     html = null,
     theme = null,
     devices = null,
@@ -405,6 +410,7 @@ export function consoleToolsServer(
         : []),
       ...(setup ? setupSessionTools(setup, sessionId, signal) : []),
       ...(groups ? sessionGroupTools(groups, sessionId) : []),
+      ...(environments ? environmentAgentTools(environments.tools, sessionId, environments.access, signal) : []),
       ...sessionTools(browser, processes, sessionId, signal),
       ...(reader ? [readSessionTool(reader, sessionId)] : []),
       ...(sessionList ? [listSessionsTool(sessionList)] : []),

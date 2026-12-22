@@ -1,8 +1,7 @@
-import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
-import { TRIAGE_PROMPT, TRIAGE_TITLE } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { chromeInstallCommand, findChrome } from '../src/browser';
 import { findRepo } from '../src/work';
@@ -405,35 +404,6 @@ describe('ops-console usage (cli-and-keys 9)', () => {
     expect(limits.stdout).toMatch(/me@example\.com {2}42% {2}1h (29|30)m {2}10% {2}(2d 23h|3d 0h)/);
     expect(limits.stdout).not.toContain('Spare');
     expect((await cli(daemon.dataDir, ['usage', '--range', 'year'])).code).toBe(2);
-  });
-});
-
-describe('ops-console environment (cli-and-keys 12)', () => {
-  it('shows this console and names it on every device', async () => {
-    const daemon = await started();
-    const shown = await cli(daemon.dataDir, ['environment']);
-    expect(shown.stdout).toContain('name       devbox (host name)');
-    expect(shown.stdout).toContain('version    9.9.9');
-    expect(shown.stdout).toContain(`data       ${daemon.dataDir}`);
-
-    const named = await cli(daemon.dataDir, ['environment', 'name', 'Build box']);
-    expect(named.stdout).toContain('Named Build box on every device');
-    expect(daemon.calls.at(-1)).toMatchObject({ method: 'PATCH', body: { machine_name: 'Build box' } });
-    expect(JSON.parse((await cli(daemon.dataDir, ['environment', '--json'])).stdout)).toMatchObject({
-      name: 'Build box',
-      named: true,
-    });
-
-    await cli(daemon.dataDir, ['environment', 'name', '--reset']);
-    expect(daemon.calls.at(-1)).toMatchObject({ method: 'PATCH', body: { machine_name: null } });
-    expect((await cli(daemon.dataDir, ['environment', 'name'])).code).toBe(2);
-  });
-
-  it('says the daemon is down and exits 1', async () => {
-    const dataDir = await tempDir('work-none-');
-    const result = await cli(dataDir, ['session', 'list']);
-    expect(result.code).toBe(1);
-    expect(result.stderr).toContain('not running');
   });
 });
 

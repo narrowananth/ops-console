@@ -147,6 +147,7 @@ export class RemoteAccessController {
       address: request.socket.remoteAddress ?? null,
       pending: this.remote.requiresApproval(),
       jkt,
+      ...(input.kind ? { kind: input.kind } : {}),
     });
     return { data: paired };
   }

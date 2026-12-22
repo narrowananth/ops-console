@@ -28,6 +28,7 @@ import { readGoogleClient } from './connectors/google-client';
 import { startDaemon } from './daemon';
 import { DevicesModule } from './devices/devices.module';
 import { DevtoolsModule } from './devtools/devtools.module';
+import { EnvironmentsModule } from './environments/environments.module';
 import { FeedbackModule } from './feedback/feedback.module';
 import { HealthWatchModule } from './health-watch/health-watch.module';
 import { IssuesModule } from './issues/issues.module';
@@ -219,6 +220,7 @@ const daemon = await startDaemon({
     FeedbackModule.forRoot(),
     KeybindingsModule.forRoot(),
     ThemesModule.forRoot(),
+    EnvironmentsModule.forRoot(),
     SetupToolsModule.forRoot(),
     BrowserModule.forRoot(),
     ProcessesModule.forRoot(),

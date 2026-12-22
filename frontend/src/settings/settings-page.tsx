@@ -3,6 +3,7 @@ import { type KeyboardEvent, useEffect, useRef } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { AccountsPane } from '../agents/agents-tab';
 import { item } from '../components/ui/item';
+import { EnvironmentsPane } from '../environments/environments-pane';
 import { useAddress } from '../lib/remember';
 import { useScopes } from '../lib/remote-queries';
 import { NotificationsSection, ScreenReaderSection } from '../notifications/notifications-section';
@@ -280,6 +281,7 @@ function SettingsTabs() {
           </div>
           {tab === 'remote' && <RemoteAccessPane />}
           {tab === 'mcp' && <McpClientsPane />}
+          {tab === 'environments' && <EnvironmentsPane />}
           {tab === 'diagnostics' && <DiagnosticsPane />}
           {tab === 'about' && <AboutPane />}
           {tab === 'licenses' && <LicensesPane />}

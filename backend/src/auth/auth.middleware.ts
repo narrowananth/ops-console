@@ -4,6 +4,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { ApiError } from '../common/errors';
 import { SESSION, type Session } from '../common/session';
 import { DeviceProofs, DPOP_HEADER } from '../remote/device-proof';
+import { GuestTokens } from '../remote/guest-tokens';
 import { PairedDevices } from '../remote/paired-devices';
 import { MediaTickets } from '../remote/pairing-codes';
 import { type Principal, reachedRemotePort, setPrincipal } from '../remote/principal';
@@ -14,6 +15,8 @@ import { SignIns } from '../remote/sign-ins';
 const PAIRINGS_PATH = `/${API_PREFIX}/pairings`;
 /** The one route the daemon's own port answers without a credential: swapping a Sign-in code for a Sign-in token. */
 const SIGN_INS_PATH = `/${API_PREFIX}/sign-ins`;
+/** Routes a guest calls with `Authorization: Guest <token>`, on either port. */
+const GUEST_PATH = `/${API_PREFIX}/guest`;
 
 /**
  * Every `/api` request needs `Authorization: Bearer <credential>` (ADR 0003). On the daemon's own port that is the
@@ -31,9 +34,21 @@ export class AuthMiddleware implements NestMiddleware {
     @Inject(ScriptTokens) private readonly scripts: ScriptTokens,
     @Inject(DeviceProofs) private readonly proofs: DeviceProofs,
     @Inject(MediaTickets) private readonly media: MediaTickets,
+    @Inject(GuestTokens) private readonly guests: GuestTokens,
   ) {}
 
   use(request: Request, _response: Response, next: NextFunction): void {
+    const header = request.headers.authorization;
+    const pathname = request.originalUrl.split('?')[0] ?? '';
+    if (pathname === GUEST_PATH || pathname.startsWith(`${GUEST_PATH}/`)) {
+      const share = header?.startsWith('Guest ') ? this.guests.verify(header.slice('Guest '.length)) : null;
+      if (share === null) {
+        throw new ApiError(401, ErrorCode.GuestLinkInvalid, 'This Guest link ended. Ask for a new one.');
+      }
+      setPrincipal(request, { kind: 'guest', shareId: share.id, sessionId: share.sessionId });
+      next();
+      return;
+    }
     setPrincipal(request, this.principal(request));
     next();
   }

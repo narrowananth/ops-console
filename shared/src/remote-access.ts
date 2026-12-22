@@ -61,6 +61,12 @@ export function tailscaleUrl(dnsName: string, httpsPort: number): string {
   return httpsPort === TAILSCALE_HTTPS_PORT_DEFAULT ? `https://${dnsName}` : `https://${dnsName}:${httpsPort}`;
 }
 
+/** What paired: a browser, or another console making a Link to this one. */
+export enum PairedDeviceKind {
+  Browser = 'browser',
+  Console = 'console',
+}
+
 /** A Pairing code lives this long. */
 export const PAIRING_CODE_TTL_MS = 10 * 60_000;
 /** A Device token unused this long expires. */
@@ -87,6 +93,7 @@ export const pairedDeviceSchema = z.object({
   name: z.string(),
   scopes: z.array(z.enum(Scope)),
   route: z.enum(PairedDeviceRoute),
+  kind: z.enum(PairedDeviceKind).default(PairedDeviceKind.Browser),
   state: z.enum(PairedDeviceState),
   created_at: z.string(),
   last_seen_at: z.string(),
@@ -216,6 +223,8 @@ export type PairingCode = z.infer<typeof pairingCodeSchema>;
 export const createPairingSchema = z.object({
   code: z.string().trim().min(1).max(200),
   name: z.string().trim().min(1).max(100),
+  /** `console` when another console pairs to make a Link. */
+  kind: z.enum(PairedDeviceKind).optional(),
 });
 export type CreatePairing = z.infer<typeof createPairingSchema>;
 

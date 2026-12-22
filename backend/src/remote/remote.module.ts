@@ -3,6 +3,7 @@ import { ActionLogService } from '../action-log/action-log.service';
 import { WsHub } from '../common/ws-hub';
 import { STORE, type Store } from '../db/store';
 import { DeviceProofs } from './device-proof';
+import { GuestTokens } from './guest-tokens';
 import { PairedDevices } from './paired-devices';
 import { MediaTickets, PairingCodes, SocketTickets } from './pairing-codes';
 import { RemoteAccessController } from './remote-access.controller';
@@ -22,6 +23,7 @@ export class RemoteModule {
       controllers: [RemoteAccessController, SignInsController],
       providers: [
         PairedDevices,
+        GuestTokens,
         RemoteAccess,
         SignIns,
         ScriptTokens,
@@ -44,7 +46,7 @@ export class RemoteModule {
         { provide: TAILSCALE, useValue: tailscale },
         { provide: REMOTE_LAN, useValue: lan },
       ],
-      exports: [PairedDevices, RemoteAccess, SignIns, ScriptTokens, MediaTickets, DeviceProofs],
+      exports: [PairedDevices, GuestTokens, RemoteAccess, SignIns, ScriptTokens, MediaTickets, DeviceProofs],
     };
   }
 }

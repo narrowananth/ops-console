@@ -1,14 +1,6 @@
 import { realpathSync } from 'node:fs';
 import path from 'node:path';
-import {
-  AccessMode,
-  Effort,
-  type Runtime,
-  remoteAccessSchema,
-  SessionState,
-  sessionPagePath,
-  UsageRange,
-} from '@ops-console/shared';
+import { AccessMode, Effort, type Runtime, SessionState, UsageRange } from '@ops-console/shared';
 import { z } from 'zod';
 import { call } from './remote';
 
@@ -739,70 +731,3 @@ export async function usage(runtime: Runtime, args: string[]): Promise<number> {
 
 const ENVIRONMENT_USAGE =
   'Usage: ops-console environment [--json] | environment name <name> | environment name --reset';
-
-/** `environment`: this console, its name, version, port, data folder and how other devices reach it. */
-export async function environment(runtime: Runtime, args: string[], context: WorkContext): Promise<number> {
-  const parsed = parseArgs(args, [], ['--json', '--reset']);
-  if (typeof parsed === 'string') {
-    console.error(`${parsed}\n${ENVIRONMENT_USAGE}`);
-    return 2;
-  }
-  const [verb, name, ...rest] = parsed.words;
-  const reset = parsed.flags.has('--reset');
-  if (verb === 'name') {
-    if (rest.length > 0 || (name === undefined) === !reset) {
-      console.error(ENVIRONMENT_USAGE);
-      return 2;
-    }
-    const answer = await call(runtime, 'PATCH', '/remote-access', remoteAccessSchema, {
-      machine_name: reset ? null : name,
-    });
-    if (!answer.ok) {
-      console.error(`The name did not change: ${answer.message}`);
-      return 1;
-    }
-    console.log(
-      reset ? `Named by its host name again: ${answer.data.machine}.` : `Named ${answer.data.machine} on every device.`,
-    );
-    return 0;
-  }
-  if (verb !== undefined || reset) {
-    console.error(ENVIRONMENT_USAGE);
-    return 2;
-  }
-  const [health, remote] = await Promise.all([
-    call(runtime, 'GET', '/health', healthView),
-    call(runtime, 'GET', '/remote-access', remoteAccessSchema),
-  ]);
-  if (!remote.ok) {
-    console.error(`Could not read the console: ${remote.message}`);
-    return 1;
-  }
-  const view = {
-    name: remote.data.machine,
-    named: remote.data.machine_name !== null,
-    version: health.ok ? health.data.version : runtime.version,
-    port: runtime.port,
-    data_dir: context.dataDir,
-    remote_access: remote.data.mode,
-    addresses: remote.data.addresses,
-    active_devices: remote.data.active_devices ?? 0,
-    pending_devices: remote.data.pending_devices ?? 0,
-  };
-  if (parsed.flags.has('--json')) {
-    out(view);
-    return 0;
-  }
-  console.log(
-    [
-      `name       ${view.name}${view.named ? '' : ' (host name)'}`,
-      `version    ${view.version}`,
-      `port       ${view.port}`,
-      `data       ${view.data_dir}`,
-      `remote     ${view.remote_access}`,
-      `addresses  ${view.addresses.length === 0 ? '(none)' : view.addresses.join('\n           ')}`,
-      `devices    ${view.active_devices} active, ${view.pending_devices} waiting for approval`,
-    ].join('\n'),
-  );
-  return 0;
-}

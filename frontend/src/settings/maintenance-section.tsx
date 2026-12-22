@@ -1,5 +1,4 @@
 import { formatBytes, type Maintenance, RECLAIM_OFFER_BYTES } from '@ops-console/shared';
-import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { z } from 'zod';
 import { Section } from '../app/page';

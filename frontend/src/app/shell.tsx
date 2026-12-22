@@ -6,6 +6,7 @@ import { useHealthAlerts } from '../agent-runs/alerts';
 import { ThemeEditorHost } from '../appearance/theme-editor-panel';
 import { useThemeSync } from '../appearance/theme-sync';
 import { Empty } from '../components/ui/empty';
+import { EnvironmentLayer } from '../environments/environment-switcher';
 import { useCommand, useKeybindingDispatch } from '../keybindings/commands';
 import { cycleFocusArea, useRememberAreaFocus } from '../keybindings/focus-areas';
 import { useBackgroundLease } from '../lib/background-lease';
@@ -127,6 +128,7 @@ export function Shell() {
         <VersionSkewNotice />
         <KeychainWaitBanner />
         <AdminAccessBanner />
+        <EnvironmentLayer />
         <main className="flex min-h-0 min-w-0 flex-1">
           <Routes>
             <Route

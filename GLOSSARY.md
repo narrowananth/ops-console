@@ -1517,6 +1517,73 @@ The last 1,000 Milestones, kept in memory, each with a cursor. `get_milestones` 
 a cursor, oldest first; a cursor from an earlier start or older than the oldest kept answers `reset: true`.
 _Avoid_: event stream, notifications
 
+**Environment**:
+One console as other consoles see it: an id made once per data folder that stays the same across restarts and updates,
+its Environment label, version, platform, Machine kind and what it can do for other consoles.
+_Avoid_: host, machine (for the console), instance
+
+**Environment label**:
+The operator's name for an Environment, or else the machine's own name. Settings › Environments renames it, and Use
+`<name>` hands it back to the machine's name.
+
+**Machine kind**:
+What an Environment runs on, read from the host, most specific first: WSL, container, cloud, virtual machine, laptop,
+desktop or server.
+
+**Linked environment**:
+Another console this one reaches for the operator: over SSH, in a WSL distribution, or as a Console link. It moves
+through Connecting, Connected, Waiting for approval, Needs a password, Disconnected and Failed. An SSH or WSL link holds
+every Scope there.
+_Avoid_: linked machine, remote host, linked daemon
+
+**Console link**:
+A Linked environment made from another console's pairing link. It is a Paired device of kind `console` there and holds
+the Scopes its Pairing code gave.
+
+**Link token**:
+The Device token a Console link got by pairing, kept in the Keychain under `environment-link:<id>`, never in the
+database.
+
+**Environment switcher**:
+The control at the top of the sidebar that names the environment a tab shows and switches it: this console or a
+connected Linked environment. Each tab picks its own. `mod+shift+h` opens it.
+_Avoid_: host picker, machine menu
+
+**Delegated task**:
+A Session an agent starts on a Linked environment with `delegate_task`, at no more than its own Session's Access mode.
+Its card in the asking Session shows its state (Working, Waiting on you, Done, Failed, Lost), newest reply and question.
+_Avoid_: remote task, sub-session
+
+**Environment tools**:
+The tools an agent calls on a Linked environment through `environment_call`: `read_environment`, `list_repos`,
+`list_sessions`, `read_session`, `send_message` and `stop_session`.
+
+**Linked-environment fencing**:
+The rule that a Console link holding fewer than every Scope reaches, through the Environment tools, only the Sessions it
+started there.
+
+**Link request**:
+A card an agent puts in its Session with `request_environment_link`, asking the operator to link a machine, pick one
+already connected, or decline.
+
+**Machine handoff**:
+Moving a Repo Session to a Linked environment: its branch and uncommitted work go as a git bundle, the conversation as a
+note, and a new Session opens there. The Session here stays, with a note of where it went.
+_Avoid_: migration, teleport
+
+**Guest link**:
+A link, `<address>/guest#guest=<token>`, that shows one Session to someone who has not paired, for 24 hours or until
+End link. Needs Remote access on.
+_Avoid_: share link, public link
+
+**Guest token**:
+The credential in a Guest link: the share id signed with a key made once per data folder, never stored. Accepted on
+`/api/guest` only.
+
+**Guest proposal**:
+A message a guest writes on the Guest page, with their name and up to 3 images. It waits as a card in the Session until
+the operator sends it as their own message or dismisses it.
+
 **Desktop app**:
 The Electron app that shows the console on this machine in a window of its own. It attaches to the daemon, starting it
 through the installed command if needed, opens Desktop links, has native menus and updates itself from GitHub Releases.

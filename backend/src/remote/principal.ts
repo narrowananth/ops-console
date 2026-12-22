@@ -1,8 +1,15 @@
 import type { IncomingMessage } from 'node:http';
-import type { PairedDeviceRoute, Scope } from '@ops-console/shared';
+import type { PairedDeviceKind, PairedDeviceRoute, Scope } from '@ops-console/shared';
 
 /** A Paired device as a request carries it, read once per request. */
-export type DeviceIdentity = { id: string; name: string; scopes: readonly Scope[]; route: PairedDeviceRoute };
+export type DeviceIdentity = {
+  id: string;
+  name: string;
+  scopes: readonly Scope[];
+  route: PairedDeviceRoute;
+  /** `console` for another console's Link. */
+  kind: PairedDeviceKind;
+};
 
 /** A Script token as a request carries it. */
 export type ScriptIdentity = { id: string; name: string; scopes: readonly Scope[] };
@@ -22,7 +29,9 @@ export type Principal =
   | { kind: 'pending'; device: DeviceIdentity }
   | { kind: 'pairing' }
   // A browser on this machine swapping a Sign-in code for a Sign-in token.
-  | { kind: 'signing_in' };
+  | { kind: 'signing_in' }
+  // Holds a live Guest token: it may only read its one Session and propose messages there.
+  | { kind: 'guest'; shareId: string; sessionId: string };
 
 const remoteRequests = new WeakSet<IncomingMessage>();
 const principals = new WeakMap<IncomingMessage, Principal>();

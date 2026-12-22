@@ -18,6 +18,7 @@ export type SettingsTab =
   | 'remote'
   | 'mcp'
   | 'secrets'
+  | 'environments'
   | 'storage'
   | 'diagnostics'
   | 'archive'
@@ -245,6 +246,19 @@ export const TABS: { id: SettingsTab; group: SettingsGroup; label: string; sub: 
       <>
         <circle cx="8" cy="15" r="4" />
         <path d="M10.85 12.15 19 4M18 5l2 2M15 8l2 2" />
+      </>,
+    ),
+  },
+  {
+    id: 'environments',
+    group: ACCESS,
+    label: 'Environments',
+    sub: 'this machine, SSH hosts, WSL, other consoles',
+    icon: icon(
+      <>
+        <rect x="2" y="3" width="9" height="7" rx="1.5" />
+        <rect x="13" y="14" width="9" height="7" rx="1.5" />
+        <path d="M6.5 10v4a3 3 0 0 0 3 3H13" />
       </>,
     ),
   },

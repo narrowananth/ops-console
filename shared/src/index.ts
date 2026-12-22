@@ -16,6 +16,7 @@ export * from './desktop-links';
 export * from './devices';
 export * from './diagnostics';
 export * from './editors';
+export * from './environments';
 export * from './errors';
 export * from './feedback';
 export * from './git-actions';

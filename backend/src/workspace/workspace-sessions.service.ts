@@ -38,7 +38,6 @@ import { ProjectFileService } from '../repos/project-file.service';
 import { ReposService } from '../repos/repos.service';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
-import { TextGenerationService } from '../text-generation/text-generation.service';
 import { FOLDER_OPENER, type FolderOpener, type OpenAt } from './folder-opener';
 import { WorktreeSetups } from './worktree-setups';
 
