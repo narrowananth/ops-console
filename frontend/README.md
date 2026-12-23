@@ -2,7 +2,7 @@
 
 React 18 + TypeScript + Vite web UI. The installed daemon serves the built UI on
 `127.0.0.1:4545`; in development Vite serves it on `127.0.0.1:4555` and proxies `/api`, `/ws`, `/terminals`,
-`/browser` and `/processes` to the backend on 4556. Stack and layout in [../docs/architecture.md](../docs/architecture.md); screens
+`/browser` and `/processes` to the backend on 4556. Stack and areas in [../docs/specs/system.md](../docs/specs/system.md); screens
 in [../design/ops-console.html](../design/ops-console.html).
 
 ```

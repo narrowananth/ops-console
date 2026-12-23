@@ -321,7 +321,7 @@ export class CodexDriver implements AgentDriver {
 
   /**
    * `/goal` with no run going: pauses, clears or reads the Session's goal with a short-lived app-server, and keeps what
-   * Codex answers (docs/specs/goals-and-compact.md).
+   * Codex answers (docs/specs/composer-and-conversation.md).
    */
   async goal(session: SessionRow, op: GoalControl): Promise<void> {
     const threadId = session.codexThreadId;
@@ -384,7 +384,7 @@ export class CodexDriver implements AgentDriver {
     run.error = undefined;
     // Through CLIProxy, which picks the account by the model: no sign-in of the console's is used. Otherwise every model
     // request goes through the Console relay, which holds the account's sign-in or sends to its Custom endpoint
-    // (docs/specs/relay-shared-accounts.md). An account on a Custom endpoint goes through the relay whatever the hub.
+    // (docs/specs/agents-and-accounts.md). An account on a Custom endpoint goes through the relay whatever the hub.
     const agent = session.agent ?? agentOf(session.model);
     const onEndpoint = account.endpointBaseUrl !== null;
     const proxy = onEndpoint ? null : await this.cliProxy.target();
@@ -443,7 +443,7 @@ export class CodexDriver implements AgentDriver {
           ]),
     ];
     const env = {
-      // The account's own Environment, under the names the console sets for the run (docs/specs/agent-instances.md).
+      // The account's own Environment, under the names the console sets for the run (docs/specs/agents-and-accounts.md).
       ...(await this.accounts.envFor(account)),
       ...mcp.env,
       ...(proxy === null ? {} : { [CLIPROXY_KEY_ENV]: proxy.key }),

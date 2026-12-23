@@ -141,7 +141,7 @@ export const runsOnClaudeCode = (agent: Agent): boolean => agent === Agent.Claud
 
 /**
  * A Session's harness: the agent program its runs go through. Claude Code and Codex reach every account but Cursor's
- * through the Console relay; Cursor reaches only its own (docs/specs/relay-shared-accounts.md).
+ * through the Console relay; Cursor reaches only its own (docs/specs/agents-and-accounts.md).
  */
 export type Harness = Agent.Claude | Agent.Codex | Agent.Cursor;
 export const HARNESSES: readonly Harness[] = [Agent.Claude, Agent.Codex, Agent.Cursor];
@@ -871,7 +871,7 @@ export const sessionSchema = z.object({
     plan: z.boolean().default(false),
     /**
      * `/goal`: `controls` sets, shows, clears, pauses and resumes a goal; `native` sets, shows and clears one the agent
-     * keeps itself (Claude Code); `none` has no goals (docs/specs/goals-and-compact.md).
+     * keeps itself (Claude Code); `none` has no goals (docs/specs/composer-and-conversation.md).
      */
     goals: z.enum(['none', 'native', 'controls']).default('none'),
     /** `/compact`: the agent shortens its conversation when asked. */
@@ -939,7 +939,7 @@ export const sessionSchema = z.object({
   can_mark_unread: z.boolean().default(false),
   /** False is the per-Session Never of auto-settle. */
   auto_settle: z.boolean(),
-  /** A side chat's Session, its Context from; null for any other Session (docs/specs/side-chats.md). */
+  /** A side chat's Session, its Context from; null for any other Session (docs/specs/composer-and-conversation.md). */
   side_chat_of: z.object({ id: z.string(), title: z.string() }).nullable().default(null),
   /** The Session's side chats, oldest first. `used` once one has had a message. */
   side_chats: z.array(sideChatSchema).default([]),
@@ -1205,7 +1205,7 @@ export const sendMessageSchema = z.object({
 
 /**
  * `POST /sessions/:id/fan-out`: a new Repo Session's first message sent to several models, one Session and worktree
- * each (docs/specs/multiple-model-send.md).
+ * each (docs/specs/sessions.md).
  */
 export const fanOutSchema = sendMessageSchema.extend({
   models: z
@@ -1643,7 +1643,7 @@ export const MODEL_PREFIX: Partial<Record<Agent, string>> = {
   [Agent.Antigravity]: 'antigravity-',
 };
 
-/** What one Agent account runs with beyond its sign-in. Empty, the agent's defaults (docs/specs/agent-instances.md). */
+/** What one Agent account runs with beyond its sign-in. Empty, the agent's defaults (docs/specs/agents-and-accounts.md). */
 export const accountSettingsSchema = z.object({
   /** The name the account shows by everywhere; null keeps its sign-in's email. */
   display_name: z.string().nullable().default(null),

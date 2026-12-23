@@ -897,7 +897,7 @@ function removeFromUserPath(binDir: string): void {
   });
 }
 
-/** `admin on|off|status`: Administrator access (docs/specs/administrator-access.md). */
+/** `admin on|off|status`: Administrator access (docs/specs/app-and-install.md). */
 async function admin(): Promise<number> {
   const action = process.argv[3];
   if (action === 'status') return adminStatus();

@@ -159,7 +159,7 @@ function menuOf(status: SessionPullRequest): { action: GitAction; off: string | 
 }
 
 /**
- * The Git actions row (docs/specs/git-actions.md): the one-click action for the checkout's state, a menu of the rest,
+ * The Git actions row (docs/specs/git-and-diffs.md): the one-click action for the checkout's state, a menu of the rest,
  * the commit dialog with file ticks, the default-branch dialog, the push hook approval, and the progress card with the
  * hooks' output. `onCreatePrForm` opens Create PR's form from the menu; without it Create PR writes the text itself.
  */

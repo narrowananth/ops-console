@@ -8,7 +8,7 @@ import { settingsTabPath } from '../settings/tabs';
 /**
  * The Usage page, as t3code's `/usage`: what each Agent account spent, by day and account, for a range, as cost,
  * tokens or limits. Its account, agent, range and view ride in the address. C, T and L pick the view, and the period
- * keys the range (docs/specs/cli-and-keys.md).
+ * keys the range (docs/specs/app-and-install.md).
  */
 export function UsagePage() {
   const [address, setAddress] = useAddress('account', 'agent', 'range', 'view');

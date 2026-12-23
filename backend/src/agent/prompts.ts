@@ -38,7 +38,7 @@ const INTEGRATIONS_RULE = `Integrations. The pup, gh, glab, bkt and slashdocs CL
  * Work that splits into independent parts goes to subagents at once, and comes back as one answer; long reads and long
  * command output go to the console's own subagents (`subagents.ts`).
  */
-/** What the console's context chips read as in a message (docs/specs/context-chips.md, docs/specs/side-chats.md). */
+/** What the console's context chips read as in a message (docs/specs/composer-and-conversation.md, docs/specs/composer-and-conversation.md). */
 const CONTEXT_RULE = `Context in messages. The operator's messages may carry context the console wrote as links. [@title](session:<id>) is another Session, such as a side chat: read its conversation with the read_session tool and that session_id when the request needs it. [#12 title](https://…) is a pull request: read it with gh, glab or bkt. @model:<id> names a model the operator wants work handed to, without changing this Session's model: run that part as a subagent on that model when you can, or start a Session on it with the spawn_sessions tool and its model. A path ending in / is a folder you may read; it does not change your working folder. Lines starting with > are a passage the operator cites from an earlier reply, followed by their comment on it.`;
 
 const SUBAGENTS_RULE =

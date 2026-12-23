@@ -1,4 +1,4 @@
-/** A side chat's title until its first message names it (docs/specs/side-chats.md). */
+/** A side chat's title until its first message names it (docs/specs/composer-and-conversation.md). */
 export const SIDE_CHAT_TITLE = 'Side chat';
 
 /** What a side chat's runs are told about the Session they ask beside, in their system prompt. */

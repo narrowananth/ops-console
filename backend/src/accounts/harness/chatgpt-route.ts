@@ -126,7 +126,7 @@ const modelListSchema = z.object({
 const EFFORTS = Object.values(Effort) as string[];
 
 /**
- * Codex's models on a ChatGPT account through the Claude Code harness (docs/specs/relay-shared-accounts.md): each
+ * Codex's models on a ChatGPT account through the Claude Code harness (docs/specs/agents-and-accounts.md): each
  * Messages request Claude Code sends becomes a Responses request to the Codex backend with the account's token, and
  * the answer comes back as Anthropic's. The Responses door uses the same backend for a Codex run, unchanged.
  */

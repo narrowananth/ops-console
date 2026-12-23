@@ -46,10 +46,11 @@ Each ad hoc release is a new app, and macOS asks for the login password once per
 create. The previous version's app hands its items over when a new version first starts, and the daemon's reads wait
 for that; `keychain-owner.json` in the data folder names the app that holds them. The daemon checks that app before it
 runs it: a real path inside another version folder, a bundle that passes `codesign --verify --strict`, and the same
-bundle identifier as its own. From the first signed version on, the previous app must also be signed by the same team
-as this app. Below that version an ad hoc previous app still passes, so the first signed release can take its items
-from the last ad hoc one. Releases are ad hoc signed, so only the path, `codesign` and identifier checks run. A previous app of the same team needs no handover: macOS trusts both apps for the same
-items, so the console records this app as the owner and moves nothing. A failed check refuses the handover and the
+bundle identifier as its own. Releases are ad hoc signed, so these three checks are all that run. Once releases carry a
+Developer ID, the previous app must also be signed by the same team as this app, an ad hoc previous app still passing so
+the first signed release can take its items from the last ad hoc one, and a previous app of the same team needs no
+handover, since macOS trusts both apps for the same items. That team check is not built yet
+(`backend/src/keychain/handover.ts`) and must land with the first signed release. A failed check refuses the handover and the
 items stay where they are. The check keeps a planted or damaged bundle from handing the new app items of its own
 choosing. It does not stop someone who can already replace the installed app. It pins the team and never a `cdhash`,
 which changes with every Node. The previous app's version is its folder's name, as trustworthy as whoever can write

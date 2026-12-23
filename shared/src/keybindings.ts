@@ -26,7 +26,7 @@ export const MODEL_PICKER_JUMP_COMMANDS = [
   'modelPicker.jump.9',
 ] as const;
 
-/** The Usage page's three views (docs/specs/cli-and-keys.md). */
+/** The Usage page's three views (docs/specs/app-and-install.md). */
 export const USAGE_VIEW_COMMANDS = ['usage.cost', 'usage.tokens', 'usage.limits'] as const;
 
 /** The Usage page's ranges by key: Today, 7, 30 and 90 days. */
@@ -122,7 +122,7 @@ export const KEYBINDING_COMMANDS = [
 ] as const;
 export type FixedKeybindingCommand = (typeof KEYBINDING_COMMANDS)[number];
 
-/** Runs an Action of the Session's Repo by its id (docs/specs/repo-project-file.md), as t3code's `script.<id>.run`. */
+/** Runs an Action of the Session's Repo by its id (docs/specs/repos-and-worktrees.md), as t3code's `script.<id>.run`. */
 export type ScriptRunCommand = `script.${string}.run`;
 
 export type KeybindingCommand = FixedKeybindingCommand | ScriptRunCommand;

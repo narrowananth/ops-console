@@ -102,7 +102,7 @@ export function ComposerSettings({
   const reasoning = useRef<HTMLDivElement>(null);
   const modes = useRef<HTMLDivElement>(null);
 
-  // Only agents with a driver; any of them carries the Session on (docs/specs/cross-agent-sessions.md).
+  // Only agents with a driver; any of them carries the Session on (docs/specs/composer-and-conversation.md).
   const offered = useModelOptions(null, false);
   const current = session.agent ?? agentOf(session.model);
   const agents = AGENTS.filter((one) => one === current || offered.some((model) => model.agent === one));

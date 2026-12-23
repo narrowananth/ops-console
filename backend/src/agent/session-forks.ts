@@ -39,7 +39,7 @@ export class SessionForks {
     if (source.sdkSessionId === null || source.accountId === null) {
       throw new ApiError(409, ErrorCode.InvalidState, 'this session has no conversation to fork yet');
     }
-    // Codex's thread cannot be forked with the Claude Code transcript (docs/specs/cross-agent-sessions.md).
+    // Codex's thread cannot be forked with the Claude Code transcript (docs/specs/composer-and-conversation.md).
     if (source.codexThreadId !== null || source.cursorSessionId !== null) {
       throw new ApiError(409, ErrorCode.InvalidState, 'a Session that has run on Codex or Cursor cannot be forked');
     }

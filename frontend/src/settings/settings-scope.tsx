@@ -18,7 +18,7 @@ import {
 const EVERY_REPO = 'console';
 
 /**
- * The Repo Settings shows (docs/specs/settings-scopes.md): null for the console's own values, which every Repo inherits.
+ * The Repo Settings shows (docs/specs/settings-and-appearance.md): null for the console's own values, which every Repo inherits.
  * Kept in the address as `repo`, so it holds from tab to tab; a Repo since removed reads as the console.
  */
 export function useSettingsRepo(): Repo | null {

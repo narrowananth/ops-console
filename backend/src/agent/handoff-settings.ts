@@ -9,7 +9,7 @@ import { DEFAULT_WINDOW, HANDOFF_TOKENS_DEFAULT } from './handoff';
 const MODEL_WINDOWS = 'model_windows';
 const windowsSchema = z.record(z.string(), z.number().int().positive());
 
-/** Handoff size and the windows runs report, which a handoff fits (docs/specs/handoff-token-budget.md). */
+/** Handoff size and the windows runs report, which a handoff fits (docs/specs/composer-and-conversation.md). */
 @Injectable()
 export class HandoffSettings {
   constructor(

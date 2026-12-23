@@ -10,7 +10,7 @@ import {
 } from './managed-policy';
 
 /**
- * Templates an administrator deploys the Managed policy with (docs/specs/mcp-policy.md): ADMX and ADML for Group
+ * Templates an administrator deploys the Managed policy with (docs/specs/mcp-servers.md): ADMX and ADML for Group
  * Policy and Intune, and a macOS configuration profile. `ops-console policy templates` writes them.
  */
 export type PolicyTemplates = { admx: string; adml: string; mobileconfig: string };

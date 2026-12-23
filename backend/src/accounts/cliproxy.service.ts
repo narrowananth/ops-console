@@ -148,7 +148,7 @@ export class CliProxyService implements OnApplicationBootstrap {
 
   /**
    * Where a Codex run sends its requests through CLIProxy: its address, for CLIProxy's Responses API, and the key; null
-   * while the hub is off (docs/specs/cliproxy-every-agent.md).
+   * while the hub is off (docs/specs/agents-and-accounts.md).
    */
   async target(): Promise<{ baseUrl: string; key: string } | null> {
     const { enabled, address } = this.setting();

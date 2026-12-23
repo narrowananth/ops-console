@@ -750,7 +750,7 @@ export function useSetAccountEnabled(id: string) {
 }
 
 /**
- * One account's Account settings (docs/specs/agent-instances.md): `program` and `timeout` PATCH the account, `variable`
+ * One account's Account settings (docs/specs/agents-and-accounts.md): `program` and `timeout` PATCH the account, `variable`
  * and `deleteVariable` one Environment variable, `models` the whole list of Custom models. Each answers the account, and
  * the list and the model picker refetch.
  */
@@ -1481,7 +1481,7 @@ export function useRepoSessions() {
   return useQuery({ queryKey: queryKeys.sessions, queryFn: readRepoSessions });
 }
 
-/** The Sessions the inbox lists: every one but side chats, which list under their Session (docs/specs/side-chats.md). */
+/** The Sessions the inbox lists: every one but side chats, which list under their Session (docs/specs/composer-and-conversation.md). */
 const inbox = (all: Session[]) => all.filter((session) => session.side_chat_of === null);
 
 export function useInboxSessions() {
@@ -1729,7 +1729,7 @@ export function useForkSession() {
   });
 }
 
-/** A side chat of the Session, sending `text` when given (docs/specs/side-chats.md). */
+/** A side chat of the Session, sending `text` when given (docs/specs/composer-and-conversation.md). */
 export function useStartSideChat(parentId: string) {
   const client = useQueryClient();
   return useMutation({
@@ -1994,7 +1994,7 @@ export function useSendMessage(sessionId: string) {
 
 /**
  * A new Repo Session's first message to several models: this Session runs the first, each other model a Session of its
- * own on the same branch (docs/specs/multiple-model-send.md).
+ * own on the same branch (docs/specs/sessions.md).
  */
 export function useFanOut(sessionId: string) {
   const client = useQueryClient();
@@ -2018,7 +2018,7 @@ export function useFanOut(sessionId: string) {
   });
 }
 
-/** Restart agent session: the next message starts a new agent process (docs/specs/goals-and-compact.md). */
+/** Restart agent session: the next message starts a new agent process (docs/specs/composer-and-conversation.md). */
 export function useRestartAgent(sessionId: string) {
   return useMutation({
     mutationFn: () => apiSend('POST', `/sessions/${sessionId}/agent/restart`, undefined, z.undefined()),

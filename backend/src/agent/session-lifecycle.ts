@@ -35,7 +35,7 @@ export const SESSION_LIFECYCLE_KEY = 'session_lifecycle';
 const invalid = (message: string) => new ApiError(409, ErrorCode.InvalidState, message);
 
 /**
- * Pin, settle and archive a Session (docs/specs/session-lifecycle.md). Each change writes the Session's row and
+ * Pin, settle and archive a Session (docs/specs/sessions.md). Each change writes the Session's row and
  * sends `session.updated`; the inbox works out the section from the columns.
  */
 @Injectable()
@@ -140,7 +140,7 @@ export class SessionLifecycle {
 
   /**
    * Out of the inbox and the search. A run going stops, and a queued message goes. Its side chats are archived with it
-   * (docs/specs/side-chats.md).
+   * (docs/specs/composer-and-conversation.md).
    */
   archive(id: string): SessionRow {
     const row = this.sessions.get(id);

@@ -29,7 +29,7 @@ export function policyFingerprint(policy: LoadedPolicy): string {
 }
 
 /**
- * The Managed policy the daemon started with (docs/specs/mcp-policy.md). Read once: a policy deployed later applies at
+ * The Managed policy the daemon started with (docs/specs/mcp-servers.md). Read once: a policy deployed later applies at
  * the next start, and `ops-console policy show` says when the running daemon has an older one.
  */
 export class ManagedPolicy {

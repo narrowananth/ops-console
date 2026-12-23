@@ -15,7 +15,7 @@ import { Transcripts } from './transcripts';
 const WITH_SIDE_CHATS: SessionKind[] = [SessionKind.Repo, SessionKind.Anonymous];
 
 /**
- * Side chats (docs/specs/side-chats.md): a Session that asks a quick question beside another, with that Session's
+ * Side chats (docs/specs/composer-and-conversation.md): a Session that asks a quick question beside another, with that Session's
  * conversation, folder, model and Access mode, while it keeps working. Its row names the Session it asks beside; it is
  * left out of the inbox, and is deleted or archived with that Session.
  */

@@ -127,7 +127,7 @@ const isHttp = (server: unknown): boolean =>
 
 /**
  * The Cursor driver: runs each attempt on `cursor-agent acp`, Cursor's Agent Client Protocol server, in the account's
- * own folder, one Cursor session per Session (docs/specs/cursor-agent.md). The console records each turn as it ends,
+ * own folder, one Cursor session per Session (docs/specs/agents-and-accounts.md). The console records each turn as it ends,
  * since Cursor replays a session with no times.
  */
 @Injectable()
@@ -204,7 +204,7 @@ export class CursorDriver implements AgentDriver {
     if (kind?.refresh && run.workingDir === kind.workingDir(session)) await kind.refresh(session);
     if (session.accountId !== account.id) this.sessions.write(run.sessionId, { accountId: account.id });
     run.error = undefined;
-    // The account's own Program first (docs/specs/agent-instances.md), else the one on the login PATH.
+    // The account's own Program first (docs/specs/agents-and-accounts.md), else the one on the login PATH.
     if (account.program !== null && !(await runnable(account.program))) {
       run.failure = `${account.label}'s Program, ${account.program}, is not there or does not run: fix it in the account's settings`;
       return 'upstream_failed';
@@ -359,7 +359,7 @@ export class CursorDriver implements AgentDriver {
     } catch (error) {
       if (!(error instanceof RpcError)) throw error;
       if (this.accounts.isCustomModel(model)) {
-        // Cursor's own words, in the run's output and its Run outcome (docs/specs/agent-instances.md, Behavior 10).
+        // Cursor's own words, in the run's output and its Run outcome (docs/specs/agents-and-accounts.md).
         this.addPart(run, { kind: 'step', text: `Cursor refused the Custom model ${modelId}: ${error.message}` });
         run.error = { message: error.message, code: 'model_not_found' };
         return false;

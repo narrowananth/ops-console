@@ -25,8 +25,9 @@ the server refuses one. The daemon is the only one that refreshes, one refresh a
 rotates is spent once. One sign-in then serves every Claude account, one added later and CLIProxy. A server that will
 not register the console, or that pins its own client as Slack's does, keeps Claude Code's sign-in in each account. When a server will not
 register the console, as New Relic's will not, the console may read the sign-in Claude Code stored for it, and never
-refreshes it; the Signed-in check reads it the same way from each Claude account's own item. Both let a Scan call the hosted server's tools with no model turn. Connect also registers the server with
-Claude Code, so the agent reaches the same logs through the same MCP server. The second path depends on Claude Code's
+refreshes it; the Signed-in check reads it the same way from each Claude account's own item. Both let a Scan call the hosted server's tools with no model turn. Connect also registers the server for
+the agent, so it reaches the same logs through the same MCP server: as the Hosted bridge where the daemon holds the
+sign-in, as for Loki's Grafana server, and with Claude Code's own sign-in otherwise. The second path depends on Claude Code's
 private storage and, on macOS, a Keychain prompt; the alternative, a model turn for each Scan, costs tokens and varies.
 New Relic logs have a second route, for an organization whose administrator turned off New Relic's MCP server, a switch in
 New Relic's Feature Control Manager that the console cannot change. The operator may give the console a User API key

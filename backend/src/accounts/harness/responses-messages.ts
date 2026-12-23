@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { type AnthropicEvent, arr, isRecord, type Json, num, parseJson, rec, str } from './anthropic';
 
 /**
- * The Console relay's Responses door (docs/specs/relay-shared-accounts.md): Codex speaks OpenAI's Responses API, and for
+ * The Console relay's Responses door (docs/specs/agents-and-accounts.md): Codex speaks OpenAI's Responses API, and for
  * an account that is not ChatGPT's the relay turns its request into Anthropic's Messages API, its own shape, sends it on
  * the agent's route, and turns the answer back into Responses events as they arrive.
  */

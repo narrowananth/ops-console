@@ -1,6 +1,6 @@
 import { AGENT_NAME, type Agent, type Message, splitAttachments } from '@ops-console/shared';
 
-/** Handoff size: the most tokens a handoff may take, and its bounds (docs/specs/handoff-token-budget.md). */
+/** Handoff size: the most tokens a handoff may take, and its bounds (docs/specs/composer-and-conversation.md). */
 export const HANDOFF_TOKENS_DEFAULT = 16_000;
 export const HANDOFF_TOKENS_MIN = 1_024;
 export const HANDOFF_TOKENS_MAX = 64_000;

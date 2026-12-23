@@ -52,7 +52,7 @@ export type SettingEntry = {
   /** Other words search finds it by. */
   keywords?: string;
   store: SettingStore;
-  /** The Repo settings it holds (docs/specs/settings-scopes.md): a Repo can set its own value. */
+  /** The Repo settings it holds (docs/specs/settings-and-appearance.md): a Repo can set its own value. */
   repo?: RepoSettingId[];
   /** Shown only where it applies, such as the desktop app; search leaves it out elsewhere. */
   available?: () => boolean;

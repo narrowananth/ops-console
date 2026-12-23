@@ -10,7 +10,7 @@ const CARD_LINES = 8;
 type Made = { state: 'making' | 'made' | 'failed'; startedAt: string; error: string | null; cancelled: boolean };
 
 /**
- * The Setup card (docs/specs/git-actions.md): where the making of a Session worktree stands, then its Setup script, with
+ * The Setup card (docs/specs/git-and-diffs.md): where the making of a Session worktree stands, then its Setup script, with
  * the script's last lines and a Cancel that stops it. Kept in memory: after a restart the card shows the script alone.
  */
 @Injectable()

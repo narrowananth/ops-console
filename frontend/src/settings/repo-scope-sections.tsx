@@ -15,7 +15,7 @@ import { SettingRow } from './setting-row';
 import { useRepoSetting } from './setting-values';
 
 /**
- * The scoped rows of a tab shown for one Repo (docs/specs/settings-scopes.md): each control shows the value in force in
+ * The scoped rows of a tab shown for one Repo (docs/specs/settings-and-appearance.md): each control shows the value in force in
  * the Repo, its own or inherited, and a change saves the Repo's own value.
  */
 

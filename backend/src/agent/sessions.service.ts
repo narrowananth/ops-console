@@ -599,7 +599,7 @@ export class SessionsService {
 
   /**
    * For each Session, the Session that spawned it and those it spawned, with where each stands, and its side chats'
-   * Session and its own side chats (docs/specs/side-chats.md); a Session with none has no entry. A fixed number of
+   * Session and its own side chats (docs/specs/composer-and-conversation.md); a Session with none has no entry. A fixed number of
    * reads however many Sessions.
    */
   private linksOf(rows: SessionRow[]): Map<string, SessionLinks> {
@@ -712,7 +712,7 @@ export class SessionsService {
       ...extraRepos,
       ...(patch.harness === undefined ? {} : { harness: patch.harness }),
       ...(patch.title === undefined ? {} : { title: patch.title }),
-      // The Session moves to the agent the model names from its next run (docs/specs/cross-agent-sessions.md).
+      // The Session moves to the agent the model names from its next run (docs/specs/composer-and-conversation.md).
       ...(patch.model === undefined
         ? {}
         : { model: patch.model, ...(row.agent === null ? {} : { agent: agentOf(patch.model) }) }),
@@ -787,7 +787,7 @@ export class SessionsService {
   remove(id: string, options: RemoveOptions = {}): void {
     const row = this.get(id);
     if (this.runs.get(id)) throw new ApiError(409, ErrorCode.SessionBusy, "the session's run is still going");
-    // Its side chats go with it, each as its own delete does (docs/specs/side-chats.md).
+    // Its side chats go with it, each as its own delete does (docs/specs/composer-and-conversation.md).
     const sideChats = this.sideChatsOf(id);
     if (sideChats.some((chat) => this.runs.get(chat.id))) {
       throw new ApiError(409, ErrorCode.SessionBusy, "a side chat's run is still going");

@@ -473,7 +473,7 @@ export class AgentRuntime implements OnModuleDestroy {
 
   /**
    * The program the Session's next run goes through: the one it keeps while the Console relay (or CLIProxy) can carry
-   * its agent there now, else the agent's own (docs/specs/relay-shared-accounts.md).
+   * its agent there now, else the agent's own (docs/specs/agents-and-accounts.md).
    */
   private harnessOfSession(session: SessionRow): Harness {
     const agent = this.agentOfSession(session);
@@ -690,7 +690,7 @@ export class AgentRuntime implements OnModuleDestroy {
     return run;
   }
 
-  /** A side chat's note on the Session it asks beside; null for any other Session (docs/specs/side-chats.md). */
+  /** A side chat's note on the Session it asks beside; null for any other Session (docs/specs/composer-and-conversation.md). */
   private sideChatLines(session: SessionRow): string | null {
     if (session.sideChatOf === null) return null;
     try {
@@ -1664,7 +1664,7 @@ export class AgentRuntime implements OnModuleDestroy {
           continue;
         }
         // A run rejected for a limit resumes on the next account of its agent with room (Behavior 26); with none left it
-        // moves to the best account of another agent (docs/specs/cross-agent-sessions.md). One whose Claude sign-in no
+        // moves to the best account of another agent (docs/specs/composer-and-conversation.md). One whose Claude sign-in no
         // longer works resumes on the next signed-in account (Behavior 26a). Through CLIProxy a Claude Code limit or
         // refused key is CLIProxy's to handle: no account switch, no account signed out.
         const agent = this.agentOfSession(this.sessions.get(run.sessionId));
@@ -1857,7 +1857,7 @@ export class AgentRuntime implements OnModuleDestroy {
           : `Moved from ${AGENT_NAME[from]} to ${AGENT_NAME[to]}${on}`,
     };
     const index = run.parts.push(step) - 1;
-    // The same program keeps its conversation: nothing to hand over (docs/specs/relay-shared-accounts.md).
+    // The same program keeps its conversation: nothing to hand over (docs/specs/agents-and-accounts.md).
     if (storeOf(fromHarness) === storeOf(harness)) {
       this.output(run, index);
       return prompt;

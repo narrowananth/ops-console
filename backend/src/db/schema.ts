@@ -212,13 +212,13 @@ export const sessions = sqliteTable(
     sdkSessionId: text('sdk_session_id'),
     /** The Codex thread; a Session that moves keeps both. */
     codexThreadId: text('codex_thread_id'),
-    /** The Cursor session its ACP server resumes (docs/specs/cursor-agent.md). */
+    /** The Cursor session its ACP server resumes (docs/specs/agents-and-accounts.md). */
     cursorSessionId: text('cursor_session_id'),
     /** The agent the Session's last run went on, so the next one on another agent names the move. */
     lastRunAgent: text('last_run_agent').$type<Agent>(),
     /**
      * The agent program the Session's runs go through (Claude Code, Codex or Cursor): kept across moves the Console relay
-     * can carry; null before its first run (docs/specs/relay-shared-accounts.md).
+     * can carry; null before its first run (docs/specs/agents-and-accounts.md).
      */
     harness: text().$type<Harness>(),
     /** The program of the Session's last run, so a run on another program hands over what its store has not seen. */
@@ -270,7 +270,7 @@ export const sessions = sqliteTable(
     spawnDeliveredAt: text('spawn_delivered_at'),
     createdAt: text('created_at').notNull().default(nowIso),
     lastActiveAt: text('last_active_at').notNull().default(nowIso),
-    /** Lifecycle (docs/specs/session-lifecycle.md). Pinned order, lowest first. */
+    /** Lifecycle (docs/specs/sessions.md). Pinned order, lowest first. */
     pinnedAt: text('pinned_at'),
     pinOrder: real('pin_order'),
     /** A place in Active the operator dragged to, highest first; null sorts by last activity. */
@@ -288,13 +288,13 @@ export const sessions = sqliteTable(
     /** False is the per-Session Never. */
     autoSettle: bool('auto_settle').notNull().default(true),
     /**
-     * The Session a side chat asks beside (docs/specs/side-chats.md): it works in that Session's folder and is deleted
+     * The Session a side chat asks beside (docs/specs/composer-and-conversation.md): it works in that Session's folder and is deleted
      * or archived with it; null for any other Session.
      */
     sideChatOf: text('side_chat_of').references((): AnySQLiteColumn => sessions.id, { onDelete: 'cascade' }),
-    /** JSON `SessionGoal`: the goal the agent works toward across turns; null with none (docs/specs/goals-and-compact.md). */
+    /** JSON `SessionGoal`: the goal the agent works toward across turns; null with none (docs/specs/composer-and-conversation.md). */
     goal: text(),
-    /** Where a Session in a Repo works: its Session worktree or the Repo folder (docs/specs/git-actions.md). */
+    /** Where a Session in a Repo works: its Session worktree or the Repo folder (docs/specs/git-and-diffs.md). */
     workspaceMode: text('workspace_mode').$type<WorkspaceMode>().notNull().default(WorkspaceMode.Worktree),
     /** JSON `ModelOptions`: fast mode, thinking, the 1M window and ultracode; null for the defaults. */
     modelOptions: text('model_options'),
@@ -670,7 +670,7 @@ export const repos = sqliteTable('repos', {
   issueTrackerUrl: text('issue_tracker_url'),
   /** JSON array of the Repo's own Actions (`RepoActionInput`), in order; null for none. */
   actions: text(),
-  /** A theme accent name for its badge; null for the default (docs/specs/git-actions.md). */
+  /** A theme accent name for its badge; null for the default (docs/specs/git-and-diffs.md). */
   color: text(),
   /** An emoji for its badge; null for the monogram, or the Project file's icon. */
   icon: text(),
@@ -701,7 +701,7 @@ export const prViewedFiles = sqliteTable(
 
 /**
  * The `pre-push` hook of a Repo the operator approved, by the SHA-256 over its files' names and text: one changed byte
- * asks again (docs/specs/git-actions.md).
+ * asks again (docs/specs/git-and-diffs.md).
  */
 export const pushHookApprovals = sqliteTable('push_hook_approvals', {
   repoId: text('repo_id')
@@ -1104,7 +1104,7 @@ export const cursorTurns = sqliteTable(
 
 /**
  * A conversation `/clear` closed: the Session's messages up to it, kept to show above the New session line, and the
- * agent's own stores it used, so they go with the Session (docs/specs/goals-and-compact.md).
+ * agent's own stores it used, so they go with the Session (docs/specs/composer-and-conversation.md).
  */
 export const clearedConversations = sqliteTable(
   'cleared_conversations',
@@ -1249,7 +1249,7 @@ export const sessionProcesses = sqliteTable(
 );
 
 /**
- * A Repo's override of one daemon setting, or of one field of it (docs/specs/settings-scopes.md). No row: the Repo
+ * A Repo's override of one daemon setting, or of one field of it (docs/specs/settings-and-appearance.md). No row: the Repo
  * inherits the daemon's value.
  */
 export const repoSettingOverrides = sqliteTable(

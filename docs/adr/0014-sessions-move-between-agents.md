@@ -3,7 +3,7 @@
 A Session is not bound to the agent it first ran on. It moves when the operator picks another agent's model, before a
 run when no account of its agent can take it, and on a usage limit once every account of its agent is used up; with
 Auto-switch or Smart usage on, the run goes to the best account of another agent and carries on there
-(`docs/specs/cross-agent-sessions.md`).
+([agents and accounts](../specs/agents-and-accounts.md)).
 
 Each program keeps the conversation where its own host keeps it: Claude Code's transcript, Codex's thread, and
 Cursor's session, whose turns the console records. A Session has a Harness, the program its runs go through. A move to
@@ -12,7 +12,7 @@ with nothing handed over ([ADR 0012](0012-harness-agents-through-the-relay.md)).
 (to or from Cursor, or a harness the operator changed) opens the next run with a handoff: the items of the turns the
 new program's store has not seen, written out by the console from what it already holds, picked by priority to fit a
 token budget the operator sets and the room the new model has, with the rest readable through the `read_session` tool
-(`docs/specs/handoff-token-budget.md`, after t3code's portable handoffs).
+([composer and conversation](../specs/composer-and-conversation.md), after t3code's portable handoffs).
 
 ## Consequences
 

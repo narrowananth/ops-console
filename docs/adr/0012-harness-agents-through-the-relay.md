@@ -22,7 +22,7 @@ CLI reaches only Cursor's backend, so the Cursor harness carries Cursor alone.
 
 While Use CLIProxy is on, the same runs send their requests to CLIProxy instead, which picks the agent's account by the
 model's name and translates the same way; DeepSeek, which CLIProxy has no sign-in for, pauses
-(`docs/specs/cliproxy-every-agent.md`).
+([agents and accounts](../specs/agents-and-accounts.md)).
 
 ## Consequences
 

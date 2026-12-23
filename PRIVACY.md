@@ -57,7 +57,7 @@ Three parties handle your data: your machine, Anthropic's API and the services y
 
 None of this reaches an Ops Console server. The only requests tied to the project go to GitHub: the update check asks for the latest release, and an update downloads from it. The app never calls opsconsole.org. Claude Code, which the console runs, has its own traffic to Anthropic under Anthropic's terms and your Claude Code settings. The console does not change it.
 
-The [data-flow page](https://opsconsole.org/docs/data-flow/) lists each route.
+[What stays on your machine](https://opsconsole.org/docs/settings-and-privacy/#what-stays-on-your-machine) lists where each kind of data goes.
 
 ## What leaves your machine
 

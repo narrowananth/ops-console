@@ -3,7 +3,7 @@ import { AccessMode, AGENT_NAME, Agent } from './agents';
 import type { ConsolePlatform } from './platform-paths';
 
 /**
- * The Managed policy an administrator deploys for every user of a machine (docs/specs/mcp-policy.md): a policy file, a
+ * The Managed policy an administrator deploys for every user of a machine (docs/specs/mcp-servers.md): a policy file, a
  * macOS configuration profile or Windows Group Policy. Read once when the daemon starts; a policy it cannot fully
  * enforce stops it.
  */

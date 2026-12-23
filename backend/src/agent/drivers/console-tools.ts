@@ -155,7 +155,7 @@ export class ConsoleTools {
     const theme = operatorChat ? this.themeTools : null;
     // Following Spawned Sessions and messaging other Sessions: the operator's chat, a Spawned Session's included.
     const delegation = operatorChat ? this.delegation : null;
-    // Feedback reports: the operator's chat, unless they are off (docs/specs/server-remaining.md).
+    // Feedback reports: the operator's chat, unless they are off (docs/specs/app-and-install.md).
     const feedback =
       operatorChat && this.feedback && this.feedback.setting().mode !== FeedbackMode.Off ? this.feedback : null;
     const offered = {

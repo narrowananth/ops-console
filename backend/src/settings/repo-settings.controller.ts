@@ -8,7 +8,7 @@ const repoParams = z.object({ id: z.string().min(1) });
 const settingParams = repoParams.extend({ setting_id: z.string().min(1) });
 const resetAllQuery = z.object({ repo_id: z.union([z.string(), z.array(z.string())]).optional() });
 
-/** Repo overrides and the defaults the inheritance chain ends in (docs/specs/settings-scopes.md). */
+/** Repo overrides and the defaults the inheritance chain ends in (docs/specs/settings-and-appearance.md). */
 @Controller()
 export class RepoSettingsController {
   constructor(@Inject(RepoSettingsService) private readonly repoSettings: RepoSettingsService) {}

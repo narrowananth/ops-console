@@ -34,7 +34,7 @@ type RepoRow = typeof repos.$inferSelect;
 export type SessionActions = { actions: ProjectAction[]; error: string | null };
 
 /**
- * Runs a Repo's Actions as Session processes (docs/specs/repo-project-file.md): the Setup script when the console makes
+ * Runs a Repo's Actions as Session processes (docs/specs/repos-and-worktrees.md): the Setup script when the console makes
  * a Session worktree, the Settle script when the Session settles, and any Action the operator runs from the Session
  * panel, the Terminals dock or its `script.<id>.run` command.
  */

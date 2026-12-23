@@ -6,7 +6,7 @@ import { orderRepos, type RepoOrder } from '../settings/general-preferences';
 export const NO_GROUP = 'Other Repos';
 
 /**
- * Repos as the console lists them (docs/specs/git-actions.md 22): Repo groups A to Z with the ungrouped last, and in
+ * Repos as the console lists them (docs/specs/git-and-diffs.md): Repo groups A to Z with the ungrouped last, and in
  * each, pinned Repos first, then A to Z.
  */
 export function inRepoOrder(repos: readonly Repo[], order: RepoOrder = 'name'): Repo[] {

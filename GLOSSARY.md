@@ -52,7 +52,7 @@ An account an agent runs on, named by its email: a Claude account for Claude Cod
 account for Gemini and Antigravity, an xAI account for Grok, an API key for DeepSeek, a Cursor account for Cursor.
 Claude Code's sign in through its own CLI, and Cursor's through `cursor-agent login` in the account's own folder; the
 others through the console's own sign-ins, ported from CLIProxy, in this browser or by a link, and their tokens stay in
-the Keychain. One account is active at a time across the agents with a driver; new Sessions start on its agent, and Auto-switch and Smart usage move the active account across those agents. A running Session moves to another of its agent's accounts on a limit, and to another agent once its agent has none with room; a Session also moves when the operator picks another agent's model (`docs/specs/cross-agent-sessions.md`).
+the Keychain. One account is active at a time across the agents with a driver; new Sessions start on its agent, and Auto-switch and Smart usage move the active account across those agents. A running Session moves to another of its agent's accounts on a limit, and to another agent once its agent has none with room; a Session also moves when the operator picks another agent's model (`docs/specs/composer-and-conversation.md`).
 
 **Account settings**:
 What one Agent account runs with beyond its sign-in: its Display name and Accent colour, Custom endpoint, Program,
@@ -208,9 +208,9 @@ the Smart pick, or a change to the Smart usage, Auto-switch or threshold setting
 _Avoid_: pinned account, manual mode
 
 **Resume at reset**:
-A run that stopped because every Claude account was used up starts again on its own a minute after
-the first account resets, as Retry would. A new message, a dismiss or Don't resume drops it; it works
-while Auto-switch or Smart usage is on. Not through CLIProxy.
+A run that stopped because every account of its agent was used up starts again on its own a minute after
+the first account resets, as Retry would. A new message, a dismiss or Don't resume drops it. Auto-resume in
+Settings › Sessions (`agent_runtime.auto_resume_limited`, on by default) turns it on or off. Not through CLIProxy.
 _Avoid_: auto-retry, scheduled resume
 
 **Automatic retry**:
@@ -225,7 +225,9 @@ Automatic retry can carry it on.
 
 **Restart carry-on**:
 A run the console's restart cut off carries on by itself once the daemon is up, at most 3 times in 5 minutes per
-Session, while Auto-switch or Smart usage is on. Its message opens with "Resumed after the console restarted".
+Session, while Carry on runs after a restart is on (`continue_after_restart`, Settings › General, on by default, a Repo
+can override it). A planned stop does not count toward the cap, and a run that was waiting on the operator does not
+carry on. Its message opens with "Resumed after the console restarted".
 _Avoid_: auto-continue
 
 **Access mode**:
@@ -237,9 +239,9 @@ _Avoid_: permission mode (Claude Code's own setting, which the Access mode and t
 
 **Interaction mode**:
 How the agent works through a Session's next messages, beside its Access mode: default (work as usual) or plan (read
-and propose a plan, change nothing). The Plan switch beside the Access chip sets it, and it applies from the next
-message the operator sends; a Trigger, a Verification and a PR Round always run in default. Claude Code and Codex have
-plan mode; Cursor and the harness agents do not, and the switch is off with the reason.
+and propose a plan, change nothing). It is set through `PATCH /sessions/:id` (`interaction_mode`) and applies from the
+next message the operator sends; the composer shows it but has no switch for it now. A Trigger, a Verification and a PR
+Round always run in default. Claude Code and Codex have plan mode; Cursor and the harness agents do not.
 _Avoid_: plan permission, planning mode
 
 **Plan card**:
@@ -295,7 +297,7 @@ A `pup`, `gh`, `glab`, `bkt` or `slashdocs` command the agent asks the console t
 The one folder the operator chooses for clones of repositories on a Git host. It is saved in the `repos` setting, so it stays after a restart or an update, and every clone from the Repos page goes into a new folder of it until the operator picks another. Repos already cloned stay where they are.
 
 **Opened Repo**:
-An imported Repo, other than the Session's own, that the operator tagged `&name` in one of the Session's messages. The operator's own runs in that Session write and read its checkout and run `git` there. `open_pull_request` opens a pull request for the Session's own branch only.
+An imported Repo, other than the Session's own, that the operator tagged `&name` in one of the Session's messages. The operator's own runs in that Session write and read its checkout and run `git` there, in an Opened Repo worktree of its own unless the Session works in the Repo folder. Its Git actions, Create PR among them, work as the Session's own do.
 
 **Output file**:
 A file the agent wrote in its Session's output folder for the operator: a PDF, a spreadsheet, a chart, an archive. It shows
@@ -546,8 +548,14 @@ A pull request comment whose line a later commit moved or removed. The Git host'
 
 **Sessions inbox**:
 The Sessions page's list of Sessions, in the sections Pinned, Active, Working and Settled, with the Repo as a chip, a
-filter and a + New that picks a Repo (or none) and a branch. A row shows the Session's pull requests, and hovering it
+filter and a + New that picks a Repo (or none), a branch and where the Session works (a Session worktree or the Repo
+folder). A row shows the Session's pull requests, and hovering it
 opens a card with them.
+
+**Unread**:
+A Session with something new since the operator last opened it. Its row shows a dot and a bold title; opening it, or
+Mark read, clears it (`read_at`, `POST /sessions/:id/read` and `/unread`).
+_Avoid_: new, badge
 
 **Drag to settle**:
 Pressing a row's Settle or Reopen button and dragging down or up to act on the run of rows it passes.
@@ -640,8 +648,7 @@ operator saw in this browser. Picked once per visit; a first visit has none.
 **Side chat**:
 A Session that asks a quick question beside another, with its conversation, folder, model and Access mode, while that
 Session keeps working. `/side` or `/btw` starts one, as do New side chat and Ask in side chat. It opens as a tab of the
-right panel, is listed under the Session's Side chats and nowhere in the inbox, and is deleted or archived with the
-Session. Add to chat, or an `@` mention of its title, brings it into the Session's next message.
+right panel and in the `@` menu, and nowhere in the inbox, and is deleted or archived with the Session. Add to chat, or an `@` mention of its title, brings it into the Session's next message.
 _Avoid_: thread, sub-session
 
 **Goal**:
@@ -655,7 +662,7 @@ New session line, and the goal goes.
 
 **Restart agent session**:
 The Session's next message starts a new agent process, which reads skills, plugins and MCP servers again; the
-conversation goes on.
+conversation goes on. `/restart` and the `session.restartAgent` command do it.
 
 **Context from**:
 The link from a side chat to the Session it asks beside.
@@ -707,7 +714,7 @@ them, and Integrations counts the ones in Docker. The agent finds them with `fin
 without asking, once its check passes; it asks only for a login it cannot find.
 
 **Local tool**:
-A command line tool the machine already has set up and signed in, such as Docker, `kubectl`, Helm or Terraform. The console finds
+A command line tool the machine already has set up and signed in, such as Docker, `kubectl`, Helm, Terraform or nginx. The console finds
 it, lists it under On this machine in Integrations and names it in a Session's prompt. A command of it runs as any other
 command does. It is not a Connector: there is nothing to sign in to.
 _Avoid_: integration, plugin
@@ -717,7 +724,7 @@ A folder in the data folder that was kept for a Session, such as its attached fi
 _Avoid_: orphan, garbage
 
 **Connector program**:
-A program a Connector runs or installs with, such as `pup`, `gh`, `bkt` or `npx`. The console finds it on the login PATH and lists it under On this machine beside the Local tools, with the Connectors that use it. A run is not told about it: a `gh` or `pup` command runs in the run's shell or as an Integration command. The console installs the ones it has a route for on this OS (Homebrew, winget, `apt-get` or `dnf` with Administrator access, or the program's own release); for the rest the tile says where to get it.
+A program a Connector runs or installs with, such as `pup`, `gh`, `bkt`, `cursor-agent` or `npx`. The console finds it on the login PATH and lists it under On this machine beside the Local tools, with the Connectors that use it. A run is not told about it: a `gh` or `pup` command runs in the run's shell or as an Integration command. The console installs the ones it has a route for on this OS (Homebrew, winget, `apt-get` or `dnf` with Administrator access, or the program's own release); for the rest the tile says where to get it.
 _Avoid_: dependency, local tool
 
 **Local server**:
@@ -844,7 +851,7 @@ _Avoid_: notification panel, running tasks
 **Settings**:
 The page at the foot of the sidebar, under the Activity and account cards. Its list column, the same as on Sessions and
 Pull requests, holds its tabs as t3code groups them: first, with no heading, General, Appearance, Chat, Diffs & pull
-requests, Keybindings and Notifications; then Agents (Accounts, Sessions), Code (Worktrees) and
+requests, Keybindings and Notifications; then Agents (Accounts, Sessions), Code (Browser) and
 More (Storage & privacy, Diagnostics, Archive, About). `/settings` opens General. In the collapsed
 sidebar, hovering it opens a menu of every tab. An old address goes to its new home: Usage to the Usage page, Runs,
 Insights and Failures to the Activity page, Privacy to Storage & privacy, and a section General held to the tab that
@@ -882,7 +889,8 @@ _Avoid_: Agent runs page, dashboard, monitor
 
 **Usage page**:
 The page the sidebar's account card opens, at `/usage` (as t3code's), and `mod+U`: the Account usage of each Agent
-account for a range, by day and account, narrowed to one account or agent. It links to Insights for the account picked.
+account for a range, by day and account, narrowed to one account or agent, in Cost, Tokens and Limits views, with a
+Prices dialog for the per-model rates. It links to Insights for the account picked.
 _Avoid_: Settings › Usage, dashboard
 
 **Insights**:
@@ -921,8 +929,8 @@ The Session an Alert's first Verification makes, linked to the Alert. Every late
 it: a Session in the Service's Repo, on the Repo's default branch, or an Anonymous Session holding a clone.
 
 **Session worktree**:
-The git worktree a Session in a Repo works in, under the data folder, made from the newest commit of the Repo's default
-branch fetched from origin. Sessions on different branches work at once, and the operator's own folder is never checked
+The git worktree a Session in a Repo works in, under the data folder, made from the Repo's default branch as last fetched,
+then moved to origin's newest in the background. Sessions on different branches work at once, and the operator's own folder is never checked
 out. A Session on the default branch, or on a branch the operator's own folder holds, starts on a detached HEAD and keeps
 the branch's name. The console fetches the default branch before each run and pushes the branch for a Pull request
 opening. Every new Session in a Repo starts in one unless the operator picks the Repo folder. Branches the console makes
@@ -930,6 +938,20 @@ start with `ops/`. Deleting the Session asks whether to delete its worktree or k
 Remove a Session's worktree when it is deleted is on; a missing worktree is made
 again by the next run, process, Commit or Push.
 _Avoid_: checkout, working copy
+
+**Workspace mode**:
+Where a Session in a Repo works: its own Session worktree, or the Repo's own folder. + New picks it, and an idle Session
+with a clean checkout can move between them.
+_Avoid_: checkout mode
+
+**Git action**:
+A git step the console runs for the operator in a Session's checkout, as the operator: Commit, Push, Create PR and their
+chains. A commit runs the Repo's own hooks; a push runs its `pre-push` hook only once approved (ADR 0029).
+_Avoid_: git command, source control action
+
+**Push hook approval**:
+The operator's OK for a Repo's `pre-push` hook, kept as the SHA-256 of its exact text. A changed hook asks again.
+_Avoid_: hook trust
 
 **Session diff**:
 What a Session's folder changes, shown in the Diff panel beside the conversation from one Diff source.
@@ -944,7 +966,7 @@ of the branch's newest 100 against its parent. Every source reads the Session's 
 **Anonymous Session**:
 A Session with no imported Repo. It works in a folder of its own in the data directory, and the agent may clone a
 repository into it. When the operator names an imported Repo, the agent joins it with `join_repo`, and the Session
-becomes a Session in that Repo. A Verification or Fix for a Service with no local Repo runs in one that holds a clone of
+becomes a Session in that Repo. Deleting the Session deletes its folder. A Verification or Fix for a Service with no local Repo runs in one that holds a clone of
 the Service's Git URL.
 
 **Setup tools**:
@@ -1179,7 +1201,7 @@ The background work the daemon holds back while it boots, such as the first MCP 
 daemon missed. It opens once the port listens and runs two tasks at a time.
 
 **Keychain wait**:
-A Keychain call the OS has not answered, usually because it waits for the login password. The console shows it after
+A Keychain call the OS has not answered, usually because its password prompt is up. The console shows it after
 10 seconds and fails the call after 60.
 
 **Keychain handover**:
@@ -1225,7 +1247,7 @@ _Avoid_: push
 **Session notifications**:
 What a Session's events do in this browser, one setting with four choices: Off, Notifications only, Sound only, or
 Notifications with sound. The events are a completed turn, an Approval, a question or Masked field, a usage limit and a
-failed run (docs/specs/notifications-by-event.md).
+failed run (docs/specs/notifications.md).
 _Avoid_: alerts, chime
 
 **In-app notification**:
@@ -1280,6 +1302,11 @@ once, stops the daemon. It sets Managed settings and limits: the Access ceiling,
 OTLP export, layout commands and updates. `GET /policy` and `ops-console policy` show it.
 _Avoid_: admin policy, enterprise config
 
+**Launcher**:
+`mcp-exec`, the program every stdio MCP Server the console registers starts through. It reads the server's secrets from
+the Keychain at start and hands them only to the exact command saved for it (ADR 0018).
+_Avoid_: wrapper, shim
+
 **Managed setting**:
 A setting the Managed policy sets. Locked, it reads as the policy says, shows the Managed by note and refuses a change
 (409 `setting_locked`); not locked, it replaces the default until the operator changes it.
@@ -1325,9 +1352,20 @@ the page in a `#token=` fragment.
 
 **Desktop app**:
 The Electron app that shows the console on this machine in a window of its own. It attaches to the daemon, starting it
-through the installed command if needed, opens Desktop links, has native menus and updates itself from GitHub Releases.
-It holds no daemon of its own (ADR 0016). Its main window has the Window bar in place of the system's title bar.
+through the installed command if needed and again whenever the daemon stops answering, opens Desktop links, has native
+menus and updates itself from GitHub Releases, downloading in the background unless the connection is metered. It may
+load a Custom frontend for UI development. It holds no daemon of its own (ADR 0016). Its main window has the Window bar in place of the system's title bar.
 _Avoid_: Electron app, desktop client
+
+**Custom frontend**:
+A UI the Desktop app loads in place of the daemon's, from a development server that proves the Vite plugin's key or from a
+build folder, for working on the UI. The API stays the daemon's.
+_Avoid_: dev UI
+
+**Update track**:
+Stable or Nightly: which releases an update installs. The daemon follows the track of the version it runs, and the
+Desktop app keeps its own per device (ADR 0028).
+_Avoid_: channel (in prose), branch
 
 **Window bar**:
 The title bar the Desktop app's main window draws in place of the system's, as t3code's: a 40 px strip across the top

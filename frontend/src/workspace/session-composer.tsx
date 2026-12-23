@@ -530,7 +530,7 @@ export function SessionComposer({
   // With mod+Enter as the send key, the other action has no key of its own.
   const otherKey = sendKey === 'Enter' ? (alternateKey ?? 'mod+Enter') : null;
   const otherPart = (does: string) => (otherKey ? `; ${otherKey} ${does}` : '');
-  // Held Mod names what Mod+Enter does here (docs/specs/cli-and-keys.md 22).
+  // Held Mod names what Mod+Enter does here (docs/specs/settings-and-appearance.md).
   const modHeld = useModifierHeld();
   const modEnterCommand = running
     ? 'composer.sendAlternate'

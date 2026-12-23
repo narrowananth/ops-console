@@ -773,7 +773,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       ...(resume === null ? {} : { resume, ...(run.resumeAt === null ? {} : { resumeSessionAt: run.resumeAt }) }),
       env: {
         ...claudeEnv(configDir),
-        // The account's own Environment, under the names the console sets for the run (docs/specs/agent-instances.md).
+        // The account's own Environment, under the names the console sets for the run (docs/specs/agents-and-accounts.md).
         ...(await this.accounts.envFor(account)),
         ...(endpointEnv !== null
           ? endpointEnv
@@ -923,7 +923,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
 
   /** Turns SDK messages into parts. Text grows from stream deltas, then is replaced by its finished block. */
   private stream(run: Run, message: SDKMessage): void {
-    // Claude Code keeps `/goal` itself and says what became of it only in its replies (docs/specs/goals-and-compact.md).
+    // Claude Code keeps `/goal` itself and says what became of it only in its replies (docs/specs/composer-and-conversation.md).
     if (mayTouchGoal(message)) {
       const current = goalOf(this.sessions.get(run.sessionId).goal);
       const next = nextClaudeGoal(current, message);
