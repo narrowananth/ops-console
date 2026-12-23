@@ -238,7 +238,8 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
       );
     }
     this.saving = setInterval(() => void this.saveHistories(), HISTORY_SAVE_MS).unref();
-    this.watchingBusy = setInterval(() => this.watchBusy(), BUSY_POLL_MS).unref();
+    // node-pty on Windows answers the terminal's name (xterm-256color) for the program in front, so nothing is read there.
+    if (process.platform !== 'win32') this.watchingBusy = setInterval(() => this.watchBusy(), BUSY_POLL_MS).unref();
   }
 
   async onModuleDestroy(): Promise<void> {

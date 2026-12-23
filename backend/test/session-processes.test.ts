@@ -565,6 +565,16 @@ describe('a terminal', () => {
     feed.close();
   });
 
+  it.runIf(WINDOWS)('says nothing runs in front of a Windows shell, which has no way to tell', async () => {
+    const { daemon, sessionId } = await start();
+    const started = await startProcess(daemon, sessionId, { name: 'shell' });
+    const view = await watch(daemon, started.id);
+    await view.wait('>');
+    // Past a few polls of the program in front.
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    expect((await listProcesses(daemon, sessionId))[0]?.busy_with).toBeNull();
+  });
+
   // Windows gives no way to read another process's current folder, so there a link reads from the terminal's own.
   it.skipIf(process.platform === 'win32')(
     'opens a file it printed in the editor, at its line, from the folder the shell is in',
