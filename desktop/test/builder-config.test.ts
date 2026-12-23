@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { builderConfig } from '../src/builder-config';
+import { builderConfig, withoutBlankSigning } from '../src/builder-config';
 
 describe('the installers', () => {
   it('are unsigned when the environment holds no signing identity: ad hoc on macOS, so Apple silicon runs them', () => {
@@ -7,6 +7,12 @@ describe('the installers', () => {
     expect(mac.mac).toMatchObject({ identity: '-', notarize: false, hardenedRuntime: false });
     expect(mac.extraMetadata).toMatchObject({ version: '2.3.0', opsConsoleSigned: false });
     expect(builderConfig({}, 'win32', '2.3.0').extraMetadata).toMatchObject({ opsConsoleSigned: false });
+  });
+
+  it('drop blank signing variables, which electron-builder reads itself as a certificate path', () => {
+    // A secret the repository does not hold reaches the job as an empty string.
+    const env = { CSC_LINK: '', CSC_KEY_PASSWORD: ' ', WIN_CSC_LINK: 'cert.pfx', APPLE_ID: '', PATH: '/usr/bin' };
+    expect(withoutBlankSigning(env)).toEqual({ WIN_CSC_LINK: 'cert.pfx', PATH: '/usr/bin' });
   });
 
   it('sign with the identity the environment names, and notarize on macOS only with Apple credentials too', () => {

@@ -20,6 +20,28 @@ export function signing(env: Env, platform: NodeJS.Platform): { signed: boolean;
   return { signed: false, notarize: false };
 }
 
+const SIGNING_VARS = [
+  'CSC_LINK',
+  'CSC_KEY_PASSWORD',
+  'CSC_NAME',
+  'WIN_CSC_LINK',
+  'WIN_CSC_KEY_PASSWORD',
+  'APPLE_ID',
+  'APPLE_APP_SPECIFIC_PASSWORD',
+  'APPLE_TEAM_ID',
+  'APPLE_API_KEY',
+  'APPLE_API_KEY_ID',
+  'APPLE_API_ISSUER',
+];
+
+/**
+ * The environment without signing variables that are blank. A secret the repository does not hold reaches a release job
+ * as an empty string, and electron-builder, which reads these itself, takes an empty CSC_LINK as a certificate path.
+ */
+export function withoutBlankSigning(env: Env): Env {
+  return Object.fromEntries(Object.entries(env).filter(([name, value]) => !SIGNING_VARS.includes(name) || set(value)));
+}
+
 // electron-builder's own macros, filled per installer. No version in the name: `releases/latest/download/<name>` then
 // always finds the newest, which install.sh and install.ps1 read, and an AppImage is replaced in place.
 // biome-ignore lint/suspicious/noTemplateCurlyInString: electron-builder expands these, not JavaScript
