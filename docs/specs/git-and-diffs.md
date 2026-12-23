@@ -34,7 +34,8 @@ Session changed from one Diff source, and lets the operator comment on picked li
    minutes. A failed install stops the action with `hook_failed`.
 7. A push runs the Repo's `pre-push` hook only once the operator approved that hook's exact text: the SHA-256 over its
    files' paths and text, one approval per Repo. An unapproved or changed hook stops before anything runs with
-   `push_hooks_unapproved`; the panel shows the files (masked) and Approve and push.
+   `push_hooks_unapproved`; the panel shows the files (masked) and Approve and push. A push with its hook gets an
+   hour, a commit 15 minutes.
 8. A push is never forced. A branch that moved on origin is rebased onto it and pushed again, up to 3 times; a rebase
    that conflicts is aborted with `branch_moved` and nothing pushed.
 9. On the default branch, or on its detached HEAD, Push and Create PR are refused (`invalid_state`, "move the work to a

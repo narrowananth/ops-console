@@ -37,8 +37,10 @@ export const NO_PROGRAMS = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmoni
 /** A Git action's commit and push run the Repo's own hooks; `core.fsmonitor` stays off. */
 const WITH_HOOKS = ['-c', 'core.fsmonitor=false'];
 
-/** A commit or push whose hooks run longer is given up. */
-const HOOK_TIMEOUT_MS = 15 * 60_000;
+/** A commit whose hooks run longer is given up. */
+const COMMIT_TIMEOUT_MS = 15 * 60_000;
+/** A push gets longer: a `pre-push` hook may run a Repo's whole test suite. */
+const PUSH_TIMEOUT_MS = 60 * 60_000;
 
 /** The commit hooks git starts on `git commit`, in the order it starts them. */
 export const COMMIT_HOOKS = ['pre-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit'] as const;
@@ -973,7 +975,7 @@ export class Git {
         cwd: dir,
         env: { ...options.env, GIT_TERMINAL_PROMPT: '0' },
         onLine: options.onLine,
-        timeout: HOOK_TIMEOUT_MS,
+        timeout: COMMIT_TIMEOUT_MS,
       },
     );
     if (done.code !== 0) {
@@ -1129,7 +1131,7 @@ export class Git {
         cwd: dir,
         env: { ...hooks.env, GIT_TERMINAL_PROMPT: '0' },
         onLine: hooks.onLine,
-        timeout: HOOK_TIMEOUT_MS,
+        timeout: PUSH_TIMEOUT_MS,
       });
       if (done.code === 0) return;
       const text = done.tail.join('\n');
