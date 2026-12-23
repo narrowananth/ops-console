@@ -38,7 +38,7 @@ function parseListeners(text: string): { pid: number; command: string; port: num
 }
 
 /** `p<pid>` then `n<path>` for each process asked about. */
-function parseCwds(text: string): Map<number, string> {
+export function parseCwds(text: string): Map<number, string> {
   const cwds = new Map<number, string>();
   let pid = 0;
   for (const line of text.split('\n')) {

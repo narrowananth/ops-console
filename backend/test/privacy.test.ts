@@ -59,6 +59,7 @@ describe('Privacy: what the console keeps', () => {
         'outputs',
         'packages',
         'session_worktrees',
+        'subagent_worktrees',
         'transcripts',
       ].sort(),
     );

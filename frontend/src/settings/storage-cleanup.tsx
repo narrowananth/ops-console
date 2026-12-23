@@ -1,3 +1,4 @@
+import type { StorageCleanupSetting } from '@ops-console/shared';
 import { useEffect, useRef, useState } from 'react';
 import { Toggle } from '../components/ui/toggle';
 import { useCleanupSettings, usePatchCleanupSettings } from '../lib/storage-cleanup-queries';
@@ -84,11 +85,36 @@ export function DaysRule({
   );
 }
 
-/** Settings › Storage & privacy › Cleanup rules: how long rotated logs and unused browser panel data stay. */
+type WorktreeSwitch = 'worktree_unchanged' | 'worktree_on_merge' | 'worktree_on_delete';
+
+const WORKTREE_SWITCHES: { key: WorktreeSwitch; title: string; text: string }[] = [
+  {
+    key: 'worktree_unchanged',
+    title: 'Remove worktrees production holds',
+    text: 'A Session or Subagent worktree whose commits are all on the default branch goes. Its branch and commits stay.',
+  },
+  {
+    key: 'worktree_on_merge',
+    title: 'Remove worktrees of merged pull requests',
+    text: 'A worktree whose branch was merged in a pull request goes, squash and rebase merges too. Its branch and commits stay.',
+  },
+  {
+    key: 'worktree_on_delete',
+    title: "Remove a Session's worktree when it is deleted",
+    text: 'Delete stops asking about the worktree and takes it. One with changes not committed stays. Its branch and commits stay.',
+  },
+];
+
+/**
+ * Settings › Storage & privacy › Cleanup rules: how long rotated logs and unused browser panel data stay, and which
+ * worktrees go by themselves. A worktree with changes, a run going or a process inside it always stays.
+ */
 export function StorageCleanupRows() {
   const settings = useCleanupSettings();
   const patch = usePatchCleanupSettings();
   const storage = settings.data?.storage_cleanup;
+  const save = (change: Partial<StorageCleanupSetting>) =>
+    storage && patch.mutate({ storage_cleanup: { ...storage, ...change } });
   return (
     <ManagedSetting path="storage_cleanup" block>
       <DaysRule
@@ -97,7 +123,7 @@ export function StorageCleanupRows() {
         value={storage?.logs_after_days ?? null}
         min={1}
         disabled={!settings.data}
-        onChange={(logs_after_days) => storage && patch.mutate({ storage_cleanup: { ...storage, logs_after_days } })}
+        onChange={(logs_after_days) => save({ logs_after_days })}
       />
       <DaysRule
         title="Delete old browser data"
@@ -105,9 +131,25 @@ export function StorageCleanupRows() {
         value={storage?.browser_after_days ?? null}
         min={1}
         disabled={!settings.data}
-        onChange={(browser_after_days) =>
-          storage && patch.mutate({ storage_cleanup: { ...storage, browser_after_days } })
-        }
+        onChange={(browser_after_days) => save({ browser_after_days })}
+      />
+      {WORKTREE_SWITCHES.map((one) => (
+        <SettingRow key={one.key} title={one.title} text={one.text}>
+          <Toggle
+            label={one.title}
+            checked={storage?.[one.key] ?? false}
+            disabled={!settings.data}
+            onChange={(checked) => save({ [one.key]: checked })}
+          />
+        </SettingRow>
+      ))}
+      <DaysRule
+        title="Remove idle worktrees"
+        text="A worktree unchanged this long goes. Its branch and commits stay."
+        value={storage?.worktree_after_days ?? null}
+        min={1}
+        disabled={!settings.data}
+        onChange={(worktree_after_days) => save({ worktree_after_days })}
       />
     </ManagedSetting>
   );

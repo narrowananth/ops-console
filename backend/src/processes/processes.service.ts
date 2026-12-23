@@ -35,7 +35,7 @@ import { maskSecrets, SecretStream } from '../secrets/secret-values';
 import type { FolderOpener } from '../workspace/folder-opener';
 import { LOCAL_SERVER_SCANNER, type LocalServerScanner } from './local-servers';
 import { baseEnv, type Env, LoginEnv } from './login-env';
-import { descendantsOf, familyOf, isAlive, processTable, signal } from './process-tree';
+import { descendantsOf, familyOf, isAlive, processTable, signal, waitUntil } from './process-tree';
 import { readScripts } from './scripts';
 import { SessionProcessPids } from './session-process-pids';
 import { currentFolder } from './shell-cwd';
@@ -174,15 +174,6 @@ const invalid = (message: string) => new ApiError(422, ErrorCode.ValidationFaile
 const inside = (folder: string, root: string) => {
   const relative = path.relative(root, folder);
   return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
-};
-
-const waitUntil = async (done: () => boolean, ms: number): Promise<boolean> => {
-  const deadline = Date.now() + ms;
-  while (!done()) {
-    if (Date.now() > deadline) return false;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  return true;
 };
 
 /**

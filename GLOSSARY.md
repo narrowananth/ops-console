@@ -899,6 +899,11 @@ every panel of Insights to the runs that match it. Clicking a mark sets it and c
 chip and stays in the address. A panel ignores its own dimension's filter, so it still shows what was picked against
 the rest.
 
+**Subagent worktree**:
+A worktree Claude Code makes for a subagent started with `isolation: "worktree"`, under `.claude/worktrees/agent-*` in
+the folder the run works in. Claude Code removes it only when the subagent changed nothing; Storage cleanup's worktree rules
+and Remove worktrees nothing needs remove the rest. The console tells runs not to start subagents this way.
+
 **Subagent scorecard**:
 Insights' list of each subagent type, worst failure rate first: agents, failure rate and its trend by day, average
 time, cost per agent and cost. A type that fails a quarter of the time or more is marked as failing often.
@@ -921,7 +926,8 @@ branch fetched from origin. Sessions on different branches work at once, and the
 out. A Session on the default branch, or on a branch the operator's own folder holds, starts on a detached HEAD and keeps
 the branch's name. The console fetches the default branch before each run and pushes the branch for a Pull request
 opening. Every new Session in a Repo starts in one unless the operator picks the Repo folder. Branches the console makes
-start with `ops/`. Deleting the Session asks whether to delete its worktree or keep the folder; a missing worktree is made
+start with `ops/`. Deleting the Session asks whether to delete its worktree or keep the folder, unless Storage cleanup's
+Remove a Session's worktree when it is deleted is on; a missing worktree is made
 again by the next run, process, Commit or Push.
 _Avoid_: checkout, working copy
 
@@ -1162,7 +1168,10 @@ fetches only Repos under a live lease.
 
 **Storage cleanup**:
 The daemon's sweep, at start, hourly and on a settings change, that removes rotated logs and unused browser panel data
-older than their retention. A Session worktree goes only when its Session is deleted and the operator says so.
+older than their retention, and Session and Subagent worktrees by the worktree rules the operator turned on: production
+holds its commits, a merged pull request names them, idle for a set number of days, or its Session was deleted. It keeps
+a worktree with uncommitted changes, a process working in it, a run going, commits no branch holds, or a change in the
+last hour, and never deletes a branch.
 _Avoid_: garbage collection, prune
 
 **Start-up queue**:

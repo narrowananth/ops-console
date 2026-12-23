@@ -3,6 +3,7 @@ import {
   PRIVACY_SETTING_DEFAULT,
   type PrivacySetting,
   privacySettingSchema,
+  type WorktreeEntry,
 } from '@ops-console/shared';
 import { useState } from 'react';
 import { Section } from '../app/page';
@@ -13,14 +14,18 @@ import { formatBytes } from '../lib/bytes';
 import {
   useAgentSettings,
   useCleanLeftovers,
+  useCleanWorktrees,
   useCompactMonitor,
   useDeleteSessions,
   usePatchSettings,
+  useStopWorktreeProcesses,
   useStorage,
+  useWorktrees,
 } from '../lib/queries';
+import { ascending } from '../lib/sort';
 import { SettingRow } from '../settings/setting-row';
 
-type Ask = 'leftovers' | 'monitor' | 'ended' | 'all';
+type Ask = 'leftovers' | 'monitor' | 'ended' | 'all' | 'worktrees' | 'stop';
 
 /** The word the operator types before every Session, live ones too, is deleted. */
 const CONFIRM_WORD = 'DELETE';
@@ -48,6 +53,60 @@ const KEEP_SAMPLES = [
 ];
 
 const Row = SettingRow;
+
+/** The last part of a worktree's path: a Session id, or `agent-…` for a Subagent's. */
+const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+
+/** `1 worktree`, `3 worktrees`. */
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const processes = (n: number) => count(n, 'process', 'processes');
+
+/** Why a kept worktree stays, in words. */
+function keptBecause(entry: WorktreeEntry): string {
+  switch (entry.reason) {
+    case 'run_going':
+      return 'A run is going in it.';
+    case 'uncommitted_changes':
+      return 'It has changes that are not committed.';
+    case 'in_use':
+      return `Used by ${processes(entry.processes)}.`;
+    case 'unique_commits':
+      return 'It is on commits no branch holds; removing it would lose them.';
+    case 'recently_changed':
+      return 'Changed in the last hour.';
+    case 'rule_unmet':
+      return 'Production does not hold its commits and no merged pull request names them.';
+    case 'holds_kept_worktree':
+      return 'A worktree inside it stays, and removing this one would take it too.';
+    case 'git_refused':
+      return `Git would not remove it${entry.detail ? `: ${entry.detail}` : '.'}`;
+    default:
+      return 'Kept.';
+  }
+}
+
+/** A kept worktree worth a look: its folder, branch and why it stays, and Stop processes when processes hold it. */
+function KeptWorktree({ entry, busy, onStop }: { entry: WorktreeEntry; busy: boolean; onStop: () => void }) {
+  const name = folderName(entry.path);
+  return (
+    <li aria-label={name} className="flex items-center gap-4 px-5 py-3">
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <span className="truncate font-mono text-xs font-semibold" title={entry.path}>
+            {name}
+          </span>
+          <span className="font-mono text-[11px] text-neutral-600">{entry.branch ?? 'detached'}</span>
+        </div>
+        <div className="text-xs text-neutral-700">{keptBecause(entry)}</div>
+      </div>
+      {entry.reason === 'in_use' && (
+        <Button className="px-3 py-1 text-xs" disabled={busy} onClick={onStop}>
+          Stop processes
+        </Button>
+      )}
+    </li>
+  );
+}
 
 /** One kind of data: its name, a bar as long as its share of the largest, its size, and what no Session holds. */
 function Usage({
@@ -89,7 +148,11 @@ export function PrivacyPane() {
   const deleteSessions = useDeleteSessions();
   const cleanLeftovers = useCleanLeftovers();
   const compact = useCompactMonitor();
+  const worktrees = useWorktrees();
+  const cleanWorktrees = useCleanWorktrees();
+  const stopProcesses = useStopWorktreeProcesses();
   const [ask, setAsk] = useState<Ask | null>(null);
+  const [stopping, setStopping] = useState<WorktreeEntry | null>(null);
   const [typed, setTyped] = useState('');
   const [days, setDays] = useState('30');
   const [done, setDone] = useState<string | null>(null);
@@ -104,11 +167,25 @@ export function PrivacyPane() {
   const leftover = (report?.items ?? []).reduce((sum, item) => sum + (item.leftover_bytes ?? 0), 0);
   const widest = Math.max(0, ...(report?.items ?? []).map((item) => item.bytes));
   const sampled = report?.alerts ?? { resolved_with_samples: 0, resolved_sample_bytes: 0 };
-  const busy = deleteSessions.isPending || cleanLeftovers.isPending || compact.isPending;
+  const listed = worktrees.data?.worktrees ?? [];
+  const removable = listed.filter((entry) => entry.action === 'remove');
+  const removableBytes = removable.reduce((sum, entry) => sum + (entry.bytes ?? 0), 0);
+  // A live Session's worktree is the Session itself; the rest are the ones to look at.
+  const kept = ascending(
+    listed.filter((entry) => entry.action === 'keep' && entry.reason !== 'session_exists'),
+    (entry) => folderName(entry.path),
+  );
+  const busy =
+    deleteSessions.isPending ||
+    cleanLeftovers.isPending ||
+    compact.isPending ||
+    cleanWorktrees.isPending ||
+    stopProcesses.isPending;
 
   const close = () => {
     setAsk(null);
     setTyped('');
+    setStopping(null);
   };
   const confirm = () => {
     const finished = (text: string) => {
@@ -127,6 +204,19 @@ export function PrivacyPane() {
             finished(`Cleared the log lines of ${result.alerts} Alerts, freed ${formatBytes(result.freed_bytes)}.`),
         },
       );
+    } else if (ask === 'worktrees') {
+      cleanWorktrees.mutate(undefined, {
+        onSuccess: (result) =>
+          finished(
+            `Removed ${count(result.removed, 'worktree', 'worktrees')}, up to ${formatBytes(result.freed_bytes)}.`,
+          ),
+      });
+    } else if (ask === 'stop' && stopping) {
+      const name = folderName(stopping.path);
+      stopProcesses.mutate(
+        { path: stopping.path },
+        { onSuccess: (result) => finished(`Stopped ${processes(result.stopped)} in ${name}.`) },
+      );
     } else if (ask === 'ended' || ask === 'all') {
       deleteSessions.mutate(
         { scope: ask },
@@ -141,7 +231,8 @@ export function PrivacyPane() {
       );
     }
   };
-  const failure = deleteSessions.error ?? cleanLeftovers.error ?? compact.error;
+  const failure =
+    deleteSessions.error ?? cleanLeftovers.error ?? compact.error ?? cleanWorktrees.error ?? stopProcesses.error;
 
   return (
     <div className="text-sm">
@@ -299,6 +390,77 @@ export function PrivacyPane() {
         </div>
       </Section>
 
+      <Section
+        title="Worktrees"
+        sub="Session and Subagent worktrees. A removed worktree's branch and its commits stay in the Repo."
+      >
+        <div className="divide-y divide-line">
+          <Row
+            title="Remove worktrees nothing needs"
+            text={
+              worktrees.isError ? (
+                <span role="alert" className="text-accent-700">
+                  Could not read the worktrees: {worktrees.error.message}
+                </span>
+              ) : !worktrees.data ? (
+                'Reading the worktrees…'
+              ) : removable.length > 0 ? (
+                `${count(removable.length, 'worktree holds', 'worktrees hold')} ${formatBytes(removableBytes)}. Removing may free less, because copied packages share disk blocks.`
+              ) : (
+                'No worktree is ready to remove.'
+              )
+            }
+          >
+            <Button
+              className="px-3 py-1.25 text-xs"
+              disabled={removable.length === 0 || busy}
+              onClick={() => setAsk('worktrees')}
+            >
+              Remove
+            </Button>
+          </Row>
+          {kept.length > 0 && (
+            <ul aria-label="Kept worktrees" className="m-0 list-none divide-y divide-line p-0">
+              {kept.map((entry) => (
+                <KeptWorktree
+                  key={entry.path}
+                  entry={entry}
+                  busy={busy}
+                  onStop={() => {
+                    setStopping(entry);
+                    setAsk('stop');
+                  }}
+                />
+              ))}
+            </ul>
+          )}
+        </div>
+      </Section>
+
+      {ask === 'worktrees' && (
+        <ConfirmDialog
+          title="Remove the worktrees nothing needs?"
+          action="Remove"
+          pending={cleanWorktrees.isPending}
+          onConfirm={confirm}
+          onCancel={close}
+        >
+          Removes {count(removable.length, 'worktree', 'worktrees')} ({formatBytes(removableBytes)}
+          ). Their branches and commits stay in the Repo. A worktree with changes, or one in use, stays.
+        </ConfirmDialog>
+      )}
+      {ask === 'stop' && stopping && (
+        <ConfirmDialog
+          title={`Stop the processes in ${folderName(stopping.path)}?`}
+          action="Stop processes"
+          pending={stopProcesses.isPending}
+          onConfirm={confirm}
+          onCancel={close}
+        >
+          Stops the {processes(stopping.processes)} working inside this worktree, such as a dev server or a watcher.
+          What they have not saved is lost.
+        </ConfirmDialog>
+      )}
       {ask === 'leftovers' && (
         <ConfirmDialog
           title="Clear what no Session holds?"

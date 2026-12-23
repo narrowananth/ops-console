@@ -100,6 +100,9 @@ export function codeBaseStep(base: CodeBase): string {
     : `Code: ${at}, local; could not fetch from origin (${base.error ?? 'no reason given'}), so it may be behind`;
 }
 
+/** A worktree as `git worktree list` names it; `branch` is null on a detached HEAD. */
+export type GitWorktree = { path: string; head: string; branch: string | null };
+
 /** Reads from a local git repository. Tests use real repositories in temporary folders. */
 export class Git {
   /** Fetches by repository and ref: callers that ask at once share one process. */
@@ -727,6 +730,51 @@ export class Git {
     if (aside !== null && common) await this.try(common, ['worktree', 'prune']);
     await rm(aside ?? dir, { recursive: true, force: true });
     if (aside === null && common) await this.try(common, ['worktree', 'prune']);
+  }
+
+  /** The worktrees `repo` lists, its own folder first. Throws with git's first line. */
+  async worktrees(repo: string): Promise<GitWorktree[]> {
+    const out = await this.read(repo, ['worktree', 'list', '--porcelain']);
+    const found: GitWorktree[] = [];
+    for (const block of out.split('\n\n')) {
+      const field = (name: string) =>
+        block
+          .split('\n')
+          .find((line) => line.startsWith(`${name} `))
+          ?.slice(name.length + 1) ?? null;
+      const dir = field('worktree');
+      const head = field('HEAD');
+      if (dir === null || head === null) continue;
+      found.push({ path: dir, head, branch: field('branch')?.replace(/^refs\/heads\//, '') ?? null });
+    }
+    return found;
+  }
+
+  /** Whether `ancestor` is in the history of `ref`; false when either is unknown. */
+  async isAncestor(dir: string, ancestor: string, ref: string): Promise<boolean> {
+    return (await this.try(dir, ['merge-base', '--is-ancestor', ancestor, ref])) !== null;
+  }
+
+  /** Whether a local or remote branch holds `sha`. */
+  async branchHolds(dir: string, sha: string): Promise<boolean> {
+    const out = await this.try(dir, ['for-each-ref', '--count=1', '--contains', sha, 'refs/heads', 'refs/remotes']);
+    return out !== null && out.trim() !== '';
+  }
+
+  /** When the worktree last changed, in ms: staging or committing touches the index, so both count. */
+  async changedAt(dir: string): Promise<number> {
+    const committed = Number((await this.try(dir, ['log', '-1', '--format=%ct', 'HEAD']))?.trim()) * 1000 || 0;
+    const index = (await this.try(dir, ['rev-parse', '--path-format=absolute', '--git-path', 'index']))?.trim();
+    const indexed = index ? ((await stat(index).catch(() => null))?.mtimeMs ?? 0) : 0;
+    return Math.max(committed, indexed);
+  }
+
+  /**
+   * `git worktree remove` without `--force`: git refuses a worktree with changes, and deletes its ignored files with it.
+   * The branch stays. Throws `GitFailed` with git's first line when it refuses.
+   */
+  async removeCleanWorktree(repo: string, dir: string): Promise<void> {
+    await this.must(repo, ['worktree', 'remove', dir]);
   }
 
   /** Whether `origin` has `branch`: null when origin could not be asked (offline, refused, timed out). */

@@ -7,13 +7,14 @@ import { StartupQueue } from '../common/startup-queue';
 import { everyMinutes, Scheduler } from '../scheduler/scheduler';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
+import { WorktreeCleanup } from './worktree-cleanup.service';
 
 const DAY_MS = 86_400_000;
 const ROTATED = /\.(?:log|ndjson)\.\d+$/;
 
 /**
- * Storage cleanup: removes rotated logs and unused browser panel data older than their retention, when the console
- * starts, when the retention changes and every hour. One sweep at a time; requests made while one runs collapse into
+ * Storage cleanup: removes rotated logs and unused browser panel data older than their retention, and worktrees by the
+ * worktree rules, when the console starts, when a rule changes and every hour. One sweep at a time; requests made while one runs collapse into
  * one more.
  */
 @Injectable()
@@ -27,6 +28,7 @@ export class StorageCleanupService implements OnApplicationBootstrap {
     @Inject(SettingsService) private readonly settings: SettingsService,
     @Inject(SettingsRegistry) registry: SettingsRegistry,
     @Inject(Scheduler) scheduler: Scheduler,
+    @Inject(WorktreeCleanup) private readonly worktrees: WorktreeCleanup,
     @Optional() @Inject(StartupQueue) private readonly startup?: StartupQueue,
   ) {
     registry.register({
@@ -68,6 +70,7 @@ export class StorageCleanupService implements OnApplicationBootstrap {
     const now = Date.now();
     await this.oldLogs(now);
     await this.oldBrowserData(now);
+    await this.worktrees.sweep();
   }
 
   /** Rotated log and trace files older than the retention, by when they were last written. */

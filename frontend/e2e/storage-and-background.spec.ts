@@ -106,7 +106,47 @@ test('Storage & privacy saves log and browser data retention side by side', asyn
   await expect.poll(() => state.settings.storage_cleanup.logs_after_days).toBe(8);
   await section.getByRole('switch', { name: 'Delete old browser data' }).click();
   await section.getByRole('spinbutton', { name: 'Delete old browser data, days' }).press('Enter');
-  await expect.poll(() => state.settings.storage_cleanup).toEqual({ logs_after_days: 8, browser_after_days: 8 });
+  await expect
+    .poll(() => state.settings.storage_cleanup)
+    .toEqual({ ...STORAGE_CLEANUP_DEFAULT, logs_after_days: 8, browser_after_days: 8 });
+});
+
+test('the worktree rules start off and each one saves storage_cleanup', async ({ page }) => {
+  const state = await mock(page);
+  await open(page, '/settings?tab=storage');
+  const section = page.getByRole('region', { name: 'Cleanup rules' });
+  const rules = [
+    'Remove worktrees production holds',
+    'Remove worktrees of merged pull requests',
+    "Remove a Session's worktree when it is deleted",
+    'Remove idle worktrees',
+  ];
+  for (const rule of rules)
+    await expect(section.getByRole('switch', { name: rule })).toHaveAttribute('aria-checked', 'false');
+  await expect(section).toContainText('Its branch and commits stay.');
+
+  await section.getByRole('switch', { name: 'Remove worktrees production holds' }).click();
+  await expect.poll(() => state.settings.storage_cleanup.worktree_unchanged).toBe(true);
+  await section.getByRole('switch', { name: 'Remove worktrees of merged pull requests' }).click();
+  await section.getByRole('switch', { name: "Remove a Session's worktree when it is deleted" }).click();
+  await section.getByRole('switch', { name: 'Remove idle worktrees' }).click();
+  await section.getByRole('spinbutton', { name: 'Remove idle worktrees, days' }).fill('30');
+  await section.getByRole('spinbutton', { name: 'Remove idle worktrees, days' }).press('Enter');
+  await expect
+    .poll(() => state.settings.storage_cleanup)
+    .toEqual({
+      ...STORAGE_CLEANUP_DEFAULT,
+      worktree_unchanged: true,
+      worktree_on_merge: true,
+      worktree_on_delete: true,
+      worktree_after_days: 30,
+    });
+
+  await section.getByRole('switch', { name: 'Remove worktrees production holds' }).click();
+  await section.getByRole('switch', { name: 'Remove idle worktrees' }).click();
+  await expect
+    .poll(() => state.settings.storage_cleanup)
+    .toMatchObject({ worktree_unchanged: false, worktree_on_merge: true, worktree_after_days: null });
 });
 
 test('Background activity picks a profile, overrides it under Advanced, and says why it is paused', async ({
@@ -230,6 +270,21 @@ test('deleting a repo Session asks whether to keep its worktree', async ({ page 
   await page.getByRole('button', { name: 'Delete', exact: true }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete worktree' }).click();
   await expect.poll(() => deletes).toEqual(['?worktree=keep', '?worktree=remove']);
+});
+
+test("with Remove a Session's worktree when it is deleted on, Delete asks no worktree question and sends none", async ({
+  page,
+}) => {
+  await mock(page, { storage_cleanup: { ...STORAGE_CLEANUP_DEFAULT, worktree_on_delete: true } });
+  const deletes = await archived(page);
+  await open(page, '/settings?tab=archive');
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog.getByRole('button', { name: 'Delete', exact: true })).toBeVisible();
+  await expect(dialog).not.toContainText('Delete the worktree too?');
+  await expect(dialog.getByRole('button', { name: 'Keep worktree' })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect.poll(() => deletes).toEqual(['']);
 });
 
 test('a visible Session view leases its Repo for the background fetch, and a hidden tab releases it', async ({
