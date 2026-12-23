@@ -1,20 +1,18 @@
 name: Release
 
-# A tag builds, proves and publishes a stable release. The schedule builds a nightly from main, as t3code's: at most every
-# six hours and only with new commits, versioned `<major>.<minor>.<patch+1>-nightly.<yyyymmdd>.<run>`, published as a
-# prerelease that is never "latest", with the update-feed release's nightly.json pointing at it; the PAUSE_NIGHTLY
-# repository variable stops it. A run by hand (`gh workflow run release.yml --ref <branch>`) is a dry run unless asked
-# for a nightly: every artifact is built, installed with its own installer, started and driven end to end, then kept as
-# a workflow artifact; nothing is published and no formula or manifest is committed.
+# A tag builds, proves and publishes a stable release; nothing else starts one by itself. A run by hand (`gh workflow run
+# release.yml --ref <branch>`) is a dry run: every artifact is built, installed with its own installer, started and
+# driven end to end, then kept as a workflow artifact; nothing is published and no formula or manifest is committed.
+# Asked for a nightly (`-f nightly=true`), it publishes one from that commit: versioned
+# `<major>.<minor>.<patch+1>-nightly.<yyyymmdd>.<run>`, a prerelease that is never "latest", with the update-feed
+# release's nightly.json pointing at it.
 on:
   push:
     tags: ["v*.*.*", "!v*-nightly.*"]
-  schedule:
-    - cron: "8,38 * * * *"
   workflow_dispatch:
     inputs:
       nightly:
-        description: Publish a nightly from this commit, past the six-hour gate
+        description: Publish a nightly from this commit
         type: boolean
         default: false
 
@@ -43,8 +41,7 @@ jobs:
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-          PAUSED: ${{ vars.PAUSE_NIGHTLY }}
-          FORCED: ${{ github.event.inputs.nightly }}
+          NIGHTLY: ${{ github.event.inputs.nightly }}
         shell: bash
         run: |
           set -eu
@@ -52,25 +49,10 @@ jobs:
             { echo "version=${GITHUB_REF_NAME#v}"; echo "channel=stable"; echo "publish=true"; } >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [[ "$GITHUB_EVENT_NAME" == schedule || "${FORCED:-false}" == true ]]; then
-            if [[ "$GITHUB_EVENT_NAME" == schedule && -n "${PAUSED:-}" ]]; then
-              { echo "version=0.0.0"; echo "channel=nightly"; echo "publish=false"; } >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
+          if [[ "${NIGHTLY:-false}" == true ]]; then
             base=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName 2>/dev/null || echo "v$(node -p "require('./package.json').version")")
-            last=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 50 --json tagName,publishedAt,isPrerelease \
-              -q '[.[] | select(.isPrerelease and (.tagName | test("-nightly[.]")))][0] // empty | "\(.tagName) \(.publishedAt)"')
-            ahead=true
-            published=-
-            if [[ -n "$last" ]]; then
-              tag=${last%% *}
-              published=${last#* }
-              git fetch --tags --force >/dev/null 2>&1 || true
-              if [[ -z "$(git log --oneline "$tag..HEAD" 2>/dev/null | head -n 1)" ]]; then ahead=false; fi
-            fi
-            if [[ "${FORCED:-false}" == true ]]; then ahead=true; published=-; fi
-            node scripts/nightly.mjs "${base#v}" "$(date -u +%Y%m%d)" "$GITHUB_RUN_NUMBER" "$published" "$ahead" >> "$GITHUB_OUTPUT"
-            echo "channel=nightly" >> "$GITHUB_OUTPUT"
+            version=$(node scripts/nightly.mjs "${base#v}" "$(date -u +%Y%m%d)" "$GITHUB_RUN_NUMBER")
+            { echo "version=$version"; echo "channel=nightly"; echo "publish=true"; } >> "$GITHUB_OUTPUT"
             exit 0
           fi
           { echo "version=$(node -p "require('./package.json').version")-dryrun.$GITHUB_RUN_NUMBER"; echo "channel=stable"; echo "publish=false"; } >> "$GITHUB_OUTPUT"
@@ -79,8 +61,6 @@ jobs:
   # Chrome's own Linux tools and handed to each package job.
   devtools:
     needs: plan
-    # A scheduled run the gate held back builds nothing.
-    if: needs.plan.outputs.publish == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     # The name is fixed here, on Linux: hashFiles reads a CRLF checkout on Windows and would name another artifact.
     outputs:
@@ -314,7 +294,6 @@ jobs:
   # updates by hand.
   desktop:
     needs: plan
-    if: needs.plan.outputs.publish == 'true' || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -412,7 +391,7 @@ jobs:
 
   publish:
     needs: [plan, build, desktop, desktop-windows]
-    # A tag, or a nightly the gate let through: a dry run publishes nothing.
+    # A tag or a nightly: a dry run publishes nothing.
     if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-latest
     outputs:
@@ -498,6 +477,27 @@ jobs:
           done
           echo "nightly.json did not read back v$VERSION" >&2
           exit 1
+
+  # The site goes last: once the app is published, what the site says about it goes out (site.yml has the rest).
+  site:
+    needs: [plan, publish]
+    if: needs.plan.outputs.channel == 'stable' && needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: site
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Move the site branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/move-site.sh
 
   # A failure here leaves the published release as it is; rerun the job.
   tap:

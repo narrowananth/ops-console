@@ -8,8 +8,6 @@ import { REPO } from './helpers';
 const nightly = async () =>
   (await import(path.join(REPO, 'scripts/nightly.mjs'))) as {
     nightlyVersion(base: string, date: string, run: number): string;
-    shouldPublish(input: { lastPublishedAt: string | null; ahead: boolean; now: number }): { publish: boolean };
-    MINIMUM_GAP_MS: number;
   };
 const cask = async () =>
   (await import(path.join(REPO, 'scripts/homebrew/render-cask.mjs'))) as {
@@ -20,24 +18,11 @@ const scoop = async () =>
     renderDesktopManifest(input: { version: string; sha256: string; arm64Sha256?: string }): string;
   };
 
-describe('the nightly job', () => {
-  it('versions a nightly after the last stable release, by date and run', async () => {
+describe('a nightly', () => {
+  it('is versioned after the last stable release, by date and run', async () => {
     const { nightlyVersion } = await nightly();
     expect(nightlyVersion('2.2.0', '20261221', 412)).toBe('2.2.1-nightly.20261221.412');
     expect(() => nightlyVersion('2.2.0', '2026-12-21', 1)).toThrow();
-  });
-
-  it('publishes only with new commits and six hours after the last nightly', async () => {
-    const { shouldPublish, MINIMUM_GAP_MS } = await nightly();
-    const now = Date.parse('2026-12-21T12:00:00Z');
-    expect(shouldPublish({ lastPublishedAt: null, ahead: true, now }).publish).toBe(true);
-    expect(shouldPublish({ lastPublishedAt: '2026-12-21T01:00:00Z', ahead: false, now }).publish).toBe(false);
-    expect(
-      shouldPublish({ lastPublishedAt: new Date(now - MINIMUM_GAP_MS + 1).toISOString(), ahead: true, now }).publish,
-    ).toBe(false);
-    expect(
-      shouldPublish({ lastPublishedAt: new Date(now - MINIMUM_GAP_MS).toISOString(), ahead: true, now }).publish,
-    ).toBe(true);
   });
 });
 

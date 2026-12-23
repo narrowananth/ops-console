@@ -346,11 +346,12 @@ optional window onto that daemon.
 
 89. A `v*.*.*` tag builds `ops-console-darwin-arm64.tar.gz`, `-darwin-x64`, `-linux-x64`, `-linux-arm64`,
     `ops-console-win32-x64.zip` and `-win32-arm64.zip` with one `checksums.txt`, installs and starts each on its own OS's
-    runner, and only then publishes. The Desktop installers (dmg and zip per Mac architecture, NSIS for Windows x64 and
+    runner, and only then publishes. Nothing else starts a build by itself: running the workflow by hand is a dry run,
+    or with `nightly` set publishes a nightly from that commit. The Desktop installers (dmg and zip per Mac architecture, NSIS for Windows x64 and
     arm64, AppImage for Linux x64 and arm64) and electron-updater's feed join the same release; signing comes from the
     environment, else macOS is signed ad hoc. When the only failed jobs of a tag's run are ones GitHub found no runner
-    for, `release-retry.yml` re-runs them, up to the run's fifth attempt, and does the same for a CI run on `main`; a
-    nightly is not retried. The `MAC_RUNNER`
+    for, `release-retry.yml` re-runs them, up to the run's fifth attempt; a run started by hand is not retried. The
+    `MAC_RUNNER`
     repository variable moves the darwin-arm64 build and the macOS Desktop job to a self-hosted runner with that label,
     run by a macOS user of its own that never logs in, with `OPS_CONSOLE_PORT` set and `node` on its login shell's
     PATH; unset, they run on `macos-latest`.
@@ -363,10 +364,12 @@ optional window onto that daemon.
     failure fails that job and leaves the release up. npm and AUR publish only when their token or key exists.
 92. Release notes group commits by area, fixes and unnamed last, drop merges and housekeeping, and link every commit
     since the last release of the same track. `RELEASE_WEBHOOK_URL` announces a release to Discord or Slack.
-93. A pull request that touches `desktop/` builds the macOS dmgs and keeps them 14 days as an artifact, commenting the
-    link on branches of this repository.
-94. `pnpm check` runs lint, typecheck and tests in every package, never downloading Electron. CI runs the backend and
-    CLI suites on macOS, Linux and Windows.
+93. `desktop-macos-preview.yml`, run by hand on a branch, builds the macOS dmgs and keeps them 14 days as an artifact.
+94. `pnpm check` runs lint, typecheck and tests in every package, never downloading Electron. `pnpm install` sets up a
+    husky pre-push hook that runs it on the machine that pushes, and a failure stops the push. A push that changed only
+    the site and docs runs `pnpm check:site`: lint and the site's tests. Files that passed once with nothing uncommitted
+    are not checked again, and a push that only deletes branches checks nothing. No check runs on GitHub by itself;
+    `ci.yml`, run by hand, runs them on macOS, Linux and Windows.
 
 ## Settled
 
@@ -482,7 +485,7 @@ never holds a secret.
 ## Tests
 
 - `cli/test/install.test.ts`, `install-ps1.test.ts`: 1-8. `brew-entry.test.ts`, `brew-formula.test.ts`,
-  `scoop-manifest.test.ts`: 9-15. `release-scripts.test.ts`: 16, 91-92.
+  `scoop-manifest.test.ts`: 9-15. `release-scripts.test.ts`: 16, 91-92. `scripts/pipeline.test.mjs`: 94.
 - `cli/test/cli.test.ts`, `cli-linux.test.ts`, `task-scheduler.test.ts`, `service-files.test.ts`: 17-23.
   `serve.test.ts`: 24. `service-env.test.ts`, `protect.test.ts`: 25-28. `work-commands.test.ts`: 21, 29.
   `admin.test.ts`: 57-60. `update-channels.test.ts`: 20, 64, 67-68. `paths.test.ts`, `powershell.test.ts`: 50, 52.

@@ -124,9 +124,14 @@ opens an empty window in dev.
 
 ```
 pnpm check             # lint, typecheck and tests in every package
+pnpm check:site        # lint and the site's tests
 pnpm db:generate       # write a migration after changing backend/src/db/schema.ts
 pnpm package           # build out/ops-console-<os>-<arch>.tar.gz (.zip on Windows) for this machine
 ```
+
+`pnpm install` sets up a husky pre-push hook that runs `pnpm check` before every push, or `pnpm check:site` when only the
+site and docs changed. GitHub runs no check by itself; `gh workflow run ci.yml --ref <branch>` runs them on macOS, Linux
+and Windows.
 
 To try the install flow from your build (it replaces the installed app, and `pnpm dev` can keep running):
 
@@ -140,7 +145,11 @@ ops-console stop && ops-console start
 Pushing a `v*` tag builds the five packages (macOS arm64 and Intel, Linux x64 and arm64, Windows x64), each on its own
 OS's runner, installs and starts each with its own installer, turns Administrator access on and drives it end to end,
 then attaches them to the GitHub Release and commits the Homebrew formula and the Scoop manifest. Running the workflow by
-hand (`gh workflow run release.yml --ref <branch>`) is a dry run: the same builds and checks, with nothing published.
+hand (`gh workflow run release.yml --ref <branch>`) is a dry run: the same builds and checks, with nothing published. Add `-f nightly=true`
+to publish a nightly from that branch.
+
+A change to the site alone deploys when it reaches `main`. One that changed the app too deploys after the release that
+ships it.
 
 Google Docs, Sheets, Drive and Gmail sign in with a Google OAuth client the build ships. The release reads it from the repo
 secrets `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`; `pnpm dev` reads `OPS_CONSOLE_GOOGLE_CLIENT_ID` and

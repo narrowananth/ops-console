@@ -2,13 +2,12 @@ name: Release retry
 
 # GitHub cancels a hosted job it finds no machine for after about 15 minutes, annotated "The job was not acquired by
 # Runner of type hosted even after multiple attempts"; macOS arm64 runners run short most often. When every failed or
-# cancelled job of a tag's Release run, or of a CI run on main, ended that way, this re-runs the failed jobs, waits for
-# the attempt and repeats, up to the run's fifth attempt. A run with any other failure is left for the operator.
-# Nightlies are left alone: the next schedule builds a newer one, and a late retry could publish an older nightly after
-# it.
+# cancelled job of a tag's Release run ended that way, this re-runs the failed jobs, waits for the attempt and repeats,
+# up to the run's fifth attempt. A run with any other failure is left for the operator.
+# Runs started by hand, a nightly or a dry run, are left alone.
 on:
   workflow_run:
-    workflows: [Release, CI]
+    workflows: [Release]
     types: [completed]
 
 permissions:

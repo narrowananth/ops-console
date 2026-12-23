@@ -17,7 +17,7 @@ flows come from `design/ops-console.html`; the layout (left sidebar, rounded con
 - `cli/`: `ops-console` command (start, stop, status, open, logs, update, uninstall).
 - `shared/`: TypeScript types both sides import: REST bodies, WebSocket events.
 - `install.sh`: `curl … | sh` installer. Release tarballs from `.github/workflows/release.yml`.
-- `site/`: opsconsole.org: static docs site, built by `node site/build.mjs` into `site/dist`; Privacy and Terms come from the root `PRIVACY.md` and `TERMS.md`. Cloudflare Workers Builds deploys it from `main` using `wrangler.jsonc`.
+- `site/`: opsconsole.org: static docs site, built by `node site/build.mjs` into `site/dist`; Privacy and Terms come from the root `PRIVACY.md` and `TERMS.md`. Cloudflare Workers Builds deploys it from the `site` branch using `wrangler.jsonc`; `scripts/move-site.sh` moves that branch along `main`.
 - `design/`: Claude Design export. Source of truth for screens; open the HTML in a browser.
 - `docs/specs/`: one current-state spec per area (`system.md` maps them), plus a change spec while `/spec` and `/ship` work on it.
 - `docs/adr/`, `GLOSSARY.md`: domain docs. `docs/` holds only ADRs and specs: no diagrams.
@@ -80,7 +80,8 @@ pnpm workspace. Run from repo root.
 pnpm install
 pnpm dev               # backend :4556, frontend :4555, data in backend/.data; installed app keeps :4545
 pnpm dev:open          # open UI signed in to dev backend
-pnpm check             # lint + typecheck + test, every package
+pnpm check             # lint + typecheck + test, every package; husky pre-push hook runs it
+pnpm check:site        # lint + site tests; what hook runs when only site and docs changed
 pnpm db:generate       # Drizzle migration from backend/src/db/schema.ts
 ```
 
