@@ -249,3 +249,58 @@ test('a long conversation draws only what is near the screen; find and the map s
   await expect(page.getByText('message number 150', { exact: true })).toBeInViewport();
   await expect(marks.nth(150)).toHaveAttribute('aria-current', 'location');
 });
+
+for (const size of ['small', 'medium', 'large'])
+  test(`a tall message ends above the reply under it at display size ${size}`, async ({ page }) => {
+    await page.addInitScript((value) => localStorage.setItem('ops-console-ui-scale', value), size);
+    const paste = Array.from({ length: 120 }, (_, n) => `Installing gem ${n}`).join('\n');
+    await openSession(page, [
+      { id: 'u1', role: 'user', status: 'done', created_at: T0, parts: [{ kind: 'text', text: paste }] },
+      agent('a1', 'The install failed.'),
+    ]);
+    await expect(page.getByText('The install failed.')).toBeInViewport();
+    // The rows' own margins are 8px each, less what the display size takes off.
+    const gap = () =>
+      page.evaluate(() => {
+        const row = (id: string) =>
+          document.querySelector(`[data-timeline] > [data-message-id="${id}"]`)?.getBoundingClientRect();
+        return (row('a1')?.top ?? 0) - (row('u1')?.bottom ?? 0);
+      });
+    await expect.poll(gap).toBeGreaterThan(10);
+    expect(await gap()).toBeLessThan(20);
+  });
+
+for (const size of ['small', 'medium', 'large'])
+  test(`find puts a match deep in a tall message a third down the view at display size ${size}`, async ({ page }) => {
+    await page.addInitScript((value) => localStorage.setItem('ops-console-ui-scale', value), size);
+    const paste = Array.from({ length: 300 }, (_, n) => (n === 200 ? 'the needle line' : `Installing gem ${n}`)).join(
+      '\n',
+    );
+    await openSession(page, [
+      { id: 'u1', role: 'user', status: 'done', created_at: T0, parts: [{ kind: 'text', text: paste }] },
+      agent('a1', 'The install failed.'),
+    ]);
+    await expect(page.getByText('The install failed.')).toBeInViewport();
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+f' : 'Control+f');
+    await page.getByRole('searchbox', { name: 'Find in the Session' }).fill('needle');
+    await expect(page.getByRole('search')).toContainText('1/1');
+    // How far down the view the match sits, as a share of the view's height.
+    const share = () =>
+      page.evaluate(() => {
+        const list = document.querySelector('[data-timeline]');
+        let view = list?.parentElement ?? null;
+        while (view && !/auto|scroll/.test(getComputedStyle(view).overflowY)) view = view.parentElement;
+        const walker = document.createTreeWalker(list as Node, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+          const at = walker.currentNode.textContent?.indexOf('needle') ?? -1;
+          if (at === -1 || !view) continue;
+          const range = document.createRange();
+          range.setStart(walker.currentNode, at);
+          range.setEnd(walker.currentNode, at + 6);
+          const box = view.getBoundingClientRect();
+          return (range.getBoundingClientRect().top - box.top) / box.height;
+        }
+        return -1;
+      });
+    await expect.poll(share).toBeCloseTo(1 / 3, 1);
+  });
