@@ -1,6 +1,6 @@
-import { execFile } from 'node:child_process';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { execFile, spawn } from 'node:child_process';
+import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { runningDaemon } from '@ops-console/cli/daemon';
 import { cliPaths, LOG_FILE, PLATFORM } from '@ops-console/cli/paths';
@@ -8,17 +8,22 @@ import { readUpdatePolicy } from '@ops-console/cli/releases';
 import {
   DEFAULT_QUIT_SHORTCUT_MODE,
   DESKTOP_SCHEME,
+  DesktopAppAction,
   type DesktopUpdateState,
   quitShortcutModeSchema,
   ReleaseChannel,
   type Runtime,
   readDesktopLink,
+  SNAPSHOT_ACCELERATOR,
+  type SnapShotEvent,
+  type SnapShotSettings,
 } from '@ops-console/shared';
 import {
   app,
   BrowserWindow,
   clipboard,
   dialog,
+  globalShortcut,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
   ipcMain,
@@ -30,8 +35,12 @@ import {
   screen,
   session,
   shell,
+  systemPreferences,
+  type WebContents,
 } from 'electron';
 import { autoUpdater } from 'electron-updater';
+import { AltMenu } from './alt-menu';
+import { AppReport } from './app-report';
 import {
   type AttachProblem,
   attachDaemon,
@@ -44,9 +53,12 @@ import {
 } from './attach';
 import {
   CLI_CHANNEL,
+  DRAG_OUT_CHANNEL,
   FRONTEND_CHANNEL,
+  LANGUAGE_CHANNEL,
   NOTIFICATION_BADGE_CHANNEL,
   OPEN_CHANNEL,
+  PRIMARY_PASTE_CHANNEL,
   QUIT_HINT_CHANNEL,
   QUIT_MODE_GET_CHANNEL,
   QUIT_MODE_SET_CHANNEL,
@@ -55,7 +67,11 @@ import {
   RETRY_CHANNEL,
   REVEAL_CHANNEL,
   SIGN_IN_CHANNEL,
+  SNAPSHOT_CHANNEL,
+  SNAPSHOT_EVENT_CHANNEL,
   SYSTEM_LOCALES_CHANNEL,
+  TEXT_MENU_ACTION_CHANNEL,
+  TEXT_MENU_CHANNEL,
   UPDATES_CHANNEL,
   UPDATES_STATE_CHANNEL,
   WEB_LINK_CHANNEL,
@@ -64,20 +80,40 @@ import {
 } from './channels';
 import { addWindowsPath, CliCommand } from './cli-command';
 import { readChoice } from './custom-frontend';
+import { dragOutFile } from './drag-out';
+import { bringToFront } from './foreground';
 import { FrontendHost, type TrustQuestion } from './frontend-host';
 import { pickerAction, pickerPage } from './frontend-pages';
+import {
+  gnomeHourCycle,
+  monitorPortal,
+  primaryPasteEnabled,
+  runSync,
+  watchColorScheme,
+  withHourCycle,
+} from './linux-desktop';
 import { menuTemplate } from './menu';
+import { isMetered } from './metered';
 import { applyNotificationBadge, type NotificationBadge, notificationBadgeSchema } from './notification-badge';
 import { openTarget } from './open-policy';
-import { PairedConsoles } from './paired-consoles';
 import { CrashReloads, isPopOutName, popOutSize } from './popouts';
 import { makeQuitShortcutHandler } from './quit-hold';
 import { DesktopSettings } from './settings';
+import { permissionPane, runTool, shortcutLabel, takeSnapShot } from './snapshot';
 import { statusPage, statusText } from './status-page';
+import { desktopStrings } from './strings';
 import { DaemonSupervisor, type RecoveryOffer, recoveryDetails, recoveryPage } from './supervisor';
+import { readTextMenuAction, runTextMenuAction, spellLanguages, textMenuFacts } from './text-menu';
 import { DesktopUpdates, RELEASES_URL, updateBlocker } from './updates';
 import { isWebLink, isWebPageFile, WebLinks, webPageFileUrl } from './web-links';
-import { BAR_COLORS, WINDOW_BAR_ARG, WINDOW_BAR_HEIGHT, windowFrame } from './window-frame';
+import {
+  BAR_COLORS,
+  BAR_GRACE_MS,
+  missingBarCss,
+  WINDOW_BAR_ARG,
+  WINDOW_BAR_HEIGHT,
+  windowFrame,
+} from './window-frame';
 
 /**
  * A development run against `pnpm dev`: the UI comes from Vite at this address and the app attaches to the dev backend
@@ -100,11 +136,10 @@ let pendingPath = '/';
 let attaching: Promise<void> | null = null;
 /** Pages that listen for OPEN_CHANNEL, by their WebContents id. */
 const listening = new Set<number>();
-/** Pairing links already confirmed this run: the code in each works once. */
-const pairedThisRun = new Set<string>();
-let paired: PairedConsoles | null = null;
 let settings: DesktopSettings | null = null;
 let updates: DesktopUpdates | null = null;
+/** The Desktop app report to the daemon this app is signed in to, for other clients' Settings › About. */
+let report: AppReport | null = null;
 let frontend: FrontendHost | null = null;
 let cli: CliCommand | null = null;
 let supervisor: DaemonSupervisor | null = null;
@@ -170,12 +205,31 @@ function start(): void {
     app.setAsDefaultProtocolClient(DESKTOP_SCHEME);
   }
   app.setAboutPanelOptions({ applicationName: 'Ops Console', applicationVersion: app.getVersion() });
-  paired = new PairedConsoles(userFile('paired-consoles.json'));
   settings = new DesktopSettings(userFile('settings.json'), app.getVersion());
   // Electron pins `navigator.languages` to the app's own locale; the page's System default language reads the OS's.
+  // GNOME's 12h/24h clock rides in the regional locale, which the page formats times with.
+  const hourCycle = gnomeHourCycle(process.platform, process.env, runSync);
   ipcMain.on(SYSTEM_LOCALES_CHANNEL, (event) => {
-    event.returnValue = { languages: app.getPreferredSystemLanguages(), locale: app.getSystemLocale() };
+    event.returnValue = {
+      languages: app.getPreferredSystemLanguages(),
+      locale: withHourCycle(app.getSystemLocale(), hourCycle),
+    };
   });
+  // Read once, before any window: each page's preload asks it as it starts.
+  const primaryPaste = primaryPasteEnabled(process.platform, process.env, runSync);
+  ipcMain.on(PRIMARY_PASTE_CHANNEL, (event) => {
+    event.returnValue = primaryPaste;
+  });
+  if (process.platform === 'linux') {
+    const stop = watchColorScheme({
+      run: runSync,
+      monitor: monitorPortal,
+      apply: (scheme) => {
+        nativeTheme.themeSource = scheme ?? 'system';
+      },
+    });
+    app.on('will-quit', stop);
+  }
   ipcMain.handle(QUIT_MODE_GET_CHANNEL, () => settings?.quitShortcut());
   ipcMain.handle(QUIT_MODE_SET_CHANNEL, (_event, mode: unknown) => {
     const parsed = quitShortcutModeSchema.safeParse(mode);
@@ -183,6 +237,9 @@ function start(): void {
     settings?.setQuitShortcut(parsed.data);
     return parsed.data;
   });
+  applySpellLanguages();
+  syncSnapShotShortcut();
+  app.on('will-quit', () => globalShortcut.unregisterAll());
   frontend = new FrontendHost({
     settings,
     fetch: (input, init) => net.fetch(input as string, { ...init, bypassCustomProtocolHandlers: true }),
@@ -207,8 +264,7 @@ function start(): void {
   wireIpc();
   handleLink = (raw) => {
     const link = readDesktopLink(raw);
-    if (link?.kind === 'page') showPage(link.path);
-    else if (link?.kind === 'pair') void pair(link.url);
+    if (link) showPage(link.path);
   };
   handleWeb = (url) => webLinks.receive(url);
   // The first page link picks the page the window opens on.
@@ -218,8 +274,7 @@ function start(): void {
       continue;
     }
     const link = readDesktopLink(raw);
-    if (link?.kind === 'page') pendingPath = link.path;
-    else handleLink(raw);
+    if (link) pendingPath = link.path;
   }
   createMain();
   // The saved Custom frontend is checked while the daemon attaches; the menu follows once it is known.
@@ -257,9 +312,7 @@ function wireIpc(): void {
     if (!fromMain(event) || typeof name !== 'string') return;
     const win = popOuts.get(name);
     if (!win || win.isDestroyed()) return;
-    if (win.isMinimized()) win.restore();
-    win.show();
-    win.focus();
+    toFront(win);
   });
   ipcMain.handle(RESTART_DAEMON_CHANNEL, async (event) => {
     if (fromMain(event)) await restartDaemon();
@@ -271,6 +324,7 @@ function wireIpc(): void {
     else showNotificationBadge(parsed.data);
   });
   ipcMain.on(WINDOW_BAR_THEME_CHANNEL, (event, theme: unknown) => {
+    if (fromMain(event)) drawsBar.add(event.sender.id);
     if (!fromMain(event) || (theme !== 'light' && theme !== 'dark') || process.platform === 'darwin') return;
     main?.setTitleBarOverlay({ ...BAR_COLORS[theme], height: WINDOW_BAR_HEIGHT });
   });
@@ -305,6 +359,180 @@ function wireIpc(): void {
     if (action === 'choose') openPicker();
     return frontend.state();
   });
+  ipcMain.handle(SNAPSHOT_CHANNEL, async (event, action: unknown, value: unknown) => {
+    if (!fromMain(event)) return null;
+    if (action === 'enable' && typeof value === 'boolean') {
+      settings?.setSnapshot(value);
+      syncSnapShotShortcut();
+    }
+    if (action === 'take') void snapShot(value !== false);
+    if (action === 'settings' && (value === 'screen' || value === 'accessibility') && process.platform === 'darwin')
+      await shell.openExternal(permissionPane(value));
+    return snapShotSettings();
+  });
+  // The text-field menu and drag-out come from any page of the app's own console: the main window and its pop-outs.
+  const ownPage = (sender: WebContents) =>
+    sender === main?.webContents ||
+    [...popOuts.values()].some((win) => !win.isDestroyed() && win.webContents === sender);
+  ipcMain.on(TEXT_MENU_ACTION_CHANNEL, (event, value: unknown) => {
+    const chosen = readTextMenuAction(value);
+    if (!ownPage(event.sender) || chosen === null) return;
+    const page = event.sender;
+    runTextMenuAction(
+      {
+        replaceMisspelling: (word) => page.replaceMisspelling(word),
+        learn: (word) => page.session.addWordToSpellCheckerDictionary(word),
+        cut: () => page.cut(),
+        copy: () => page.copy(),
+        paste: () => page.paste(),
+        selectAll: () => page.selectAll(),
+        writeClipboard: (text) => clipboard.writeText(text),
+      },
+      chosen,
+    );
+  });
+  ipcMain.on(DRAG_OUT_CHANNEL, (event, value: unknown) => {
+    const file = dragOutFile(value, isRegularFile);
+    if (!ownPage(event.sender) || file === null) return;
+    const page = event.sender;
+    void app
+      .getFileIcon(file, { size: 'normal' })
+      .catch(() => nativeImage.createFromPath(path.join(__dirname, '..', 'resources', 'icon.png')))
+      .then((icon) => {
+        if (!page.isDestroyed() && !icon.isEmpty()) page.startDrag({ file, icon });
+      });
+  });
+  ipcMain.on(LANGUAGE_CHANNEL, (event, value: unknown) => {
+    if (!fromMain(event) || typeof value !== 'string' || value.length > 20 || value === settings?.language) return;
+    settings?.setLanguage(value);
+    applySpellLanguages();
+    buildMenu();
+  });
+}
+
+/** The app's own text in the console's language, as the page last told it. */
+const text = () => desktopStrings(settings?.language ?? null);
+
+/** Outside macOS, Chromium's spell checker checks the console's language and the OS's, those with a dictionary. */
+function applySpellLanguages(): void {
+  if (process.platform === 'darwin') return;
+  const spell = session.defaultSession;
+  const chosen = spellLanguages(
+    settings?.language ?? null,
+    app.getPreferredSystemLanguages(),
+    spell.availableSpellCheckerLanguages,
+  );
+  if (chosen.length > 0) spell.setSpellCheckerLanguages(chosen);
+}
+
+/** Whether the SnapShot shortcut is ours now: another app may own it. */
+let snapShotRegistered = false;
+
+function snapShotSettings(): SnapShotSettings {
+  return {
+    enabled: settings?.snapshot ?? true,
+    shortcut: shortcutLabel(process.platform),
+    registered: snapShotRegistered,
+  };
+}
+
+/** Registers the SnapShot shortcut while the switch is on, and lets it go when off. */
+function syncSnapShotShortcut(): void {
+  const on = settings?.snapshot ?? true;
+  if (on && !snapShotRegistered) {
+    try {
+      snapShotRegistered = globalShortcut.register(SNAPSHOT_ACCELERATOR, () => void snapShot(true));
+    } catch {
+      snapShotRegistered = false;
+    }
+  } else if (!on && snapShotRegistered) {
+    globalShortcut.unregister(SNAPSHOT_ACCELERATOR);
+    snapShotRegistered = false;
+  }
+}
+
+let snapping = false;
+
+/** Takes a SnapShot with the OS's own tool and hands it to the main window's page, which puts it in the Draft. */
+async function snapShot(withText: boolean): Promise<void> {
+  if (snapping) return;
+  snapping = true;
+  try {
+    const shot = await takeSnapShot(
+      {
+        platform: process.platform,
+        run: runTool,
+        has: (program) =>
+          (process.env.PATH ?? '')
+            .split(path.delimiter)
+            .some((dir) => dir !== '' && isRegularFile(path.join(dir, program))),
+        tempFile: () => path.join(tmpdir(), `ops-console-snapshot-${process.pid}-${Date.now()}.png`),
+        takeFile: (file) => {
+          try {
+            const bytes = readFileSync(file);
+            return bytes.length > 0 ? bytes : null;
+          } catch {
+            return null;
+          } finally {
+            rmSync(file, { force: true });
+          }
+        },
+        permissions: () => ({
+          screen: systemPreferences.getMediaAccessStatus('screen') === 'granted',
+          accessibility: systemPreferences.isTrustedAccessibilityClient(false),
+        }),
+        clipboardImage: async () => {
+          const items = await clipboard.read().catch(() => []);
+          const png = items.find((item) => item.types.includes('image/png'));
+          if (!png) return null;
+          const blob = await png.getType('image/png');
+          return Buffer.from(await blob.arrayBuffer());
+        },
+        openClip: () => {
+          spawn('explorer.exe', ['ms-screenclip:'], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+        },
+        wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      },
+      withText,
+    );
+    if (shot.kind === 'cancelled') return;
+    const event: SnapShotEvent =
+      shot.kind === 'captured' ? { kind: 'captured', image: shot.image.toString('base64'), text: shot.text } : shot;
+    const win = revealMain();
+    win.webContents.send(SNAPSHOT_EVENT_CHANNEL, event);
+  } catch (error) {
+    main?.webContents.send(SNAPSHOT_EVENT_CHANNEL, {
+      kind: 'failed',
+      message: error instanceof Error ? error.message : String(error),
+    } satisfies SnapShotEvent);
+  } finally {
+    snapping = false;
+  }
+}
+
+function isRegularFile(file: string): boolean {
+  try {
+    return statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The app's touches on a console page: the text-field menu the page draws from a right click's facts, and on Windows
+ * and Linux the menu bar Alt alone opens.
+ */
+function nativeTouches(win: BrowserWindow): void {
+  win.webContents.on('context-menu', (_event, params) => {
+    const facts = textMenuFacts(params);
+    if (facts !== null) win.webContents.send(TEXT_MENU_CHANNEL, facts);
+  });
+  if (process.platform === 'darwin') return;
+  const alt = new AltMenu();
+  win.webContents.on('before-input-event', (_event, input) => {
+    if (alt.key(input)) Menu.getApplicationMenu()?.popup({ window: win, x: 0, y: 0 });
+  });
+  win.webContents.on('before-mouse-event', () => alt.pointer());
 }
 
 /** Shows the count of Sessions with an unread notification on the dock, or as the taskbar overlay on Windows. */
@@ -338,7 +566,37 @@ function clearNotificationBadge(): void {
 }
 
 const secure = { contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true } as const;
+
+/**
+ * The window icon a run from source gives Windows and Linux, whose taskbars otherwise show Electron's. A packaged app
+ * carries its own (builder-config.ts), and on macOS the bundle `scripts/electron-runtime.mjs` makes does.
+ */
+const SOURCE_ICON =
+  !app.isPackaged && process.platform !== 'darwin' ? { icon: path.join(__dirname, '..', 'resources', 'icon.png') } : {};
 const MAIN_MIN = { width: 960, height: 640 };
+
+/** The main windows whose page said it draws the title bar since it last loaded. */
+const drawsBar = new Set<number>();
+
+/**
+ * A page that draws no bar, as an older console's, gets room for one: the system's title bar area keeps every click
+ * on it, so whatever the page draws there could not be clicked.
+ */
+function roomForBar(win: BrowserWindow): void {
+  const id = win.webContents.id;
+  drawsBar.delete(id);
+  setTimeout(async () => {
+    if (win.isDestroyed() || drawsBar.has(id)) return;
+    const page = await win.webContents
+      .executeJavaScript(
+        "({ marked: document.documentElement.hasAttribute('data-window-bar'), zoom: Number(getComputedStyle(document.documentElement).zoom) || 1 })",
+        true,
+      )
+      .catch(() => ({ marked: true, zoom: 1 }));
+    if (!page.marked && !win.isDestroyed())
+      await win.webContents.insertCSS(missingBarCss(page.zoom)).catch(() => undefined);
+  }, BAR_GRACE_MS);
+}
 
 function createMain(): BrowserWindow {
   const win = new BrowserWindow({
@@ -348,6 +606,7 @@ function createMain(): BrowserWindow {
     minHeight: MAIN_MIN.height,
     title: 'Ops Console',
     show: false,
+    ...SOURCE_ICON,
     // The page draws the title bar: it drags the window and leaves room for the window's own buttons.
     ...windowFrame(process.platform, nativeTheme.shouldUseDarkColors ? 'dark' : 'light'),
     webPreferences: {
@@ -359,11 +618,14 @@ function createMain(): BrowserWindow {
   main = win;
   const id = win.webContents.id;
   win.once('ready-to-show', () => win.show());
+  win.webContents.on('did-finish-load', () => roomForBar(win));
   win.on('closed', () => {
+    drawsBar.delete(id);
     listening.delete(id);
     webLinks.setReady(false);
-    closePopOuts();
+    // The window is gone by now: let go of it before anything reads it.
     if (main === win) main = null;
+    closePopOuts();
   });
   win.webContents.on('did-start-navigation', (event) => {
     if (!event.isMainFrame || event.isSameDocument) return;
@@ -389,6 +651,7 @@ function createMain(): BrowserWindow {
   });
   guard(win, () => consoleAt?.origin ?? null, true);
   holdToQuit(win);
+  nativeTouches(win);
   return win;
 }
 
@@ -431,7 +694,7 @@ function holdToQuit(win: BrowserWindow): void {
 function closePopOuts(): void {
   for (const win of popOuts.values()) if (!win.isDestroyed()) win.destroy();
   popOuts.clear();
-  main?.webContents.setBackgroundThrottling(true);
+  if (main && !main.isDestroyed()) main.webContents.setBackgroundThrottling(true);
 }
 
 /** A console page's path, query and nothing else: the token never rides along. */
@@ -477,6 +740,7 @@ function guard(win: BrowserWindow, origin: () => string | null, isMain: boolean)
   win.webContents.on('did-create-window', (child, details) => {
     if (isMain && isPopOutName(details.frameName)) {
       popOuts.set(details.frameName, child);
+      nativeTouches(child);
       // A covered main window keeps drawing while a Session sits in its own window.
       win.webContents.setBackgroundThrottling(false);
       child.on('closed', () => {
@@ -494,11 +758,13 @@ function guard(win: BrowserWindow, origin: () => string | null, isMain: boolean)
   });
 }
 
+function toFront(win: BrowserWindow): void {
+  bringToFront(win, process.platform, () => app.focus({ steal: true }));
+}
+
 function revealMain(): BrowserWindow {
   const win = main ?? createMain();
-  if (win.isMinimized()) win.restore();
-  win.show();
-  win.focus();
+  toFront(win);
   return win;
 }
 
@@ -527,7 +793,7 @@ function showPage(page: string): void {
 
 function showStatus(state: Parameters<typeof statusText>[0]): void {
   const win = main ?? createMain();
-  void win.loadURL(statusPage(statusText(state, process.platform)));
+  void win.loadURL(statusPage(statusText(state, process.platform, text())));
 }
 
 function startEnv(): Promise<NodeJS.ProcessEnv> {
@@ -693,37 +959,6 @@ async function restartDaemon(): Promise<void> {
   else showRecovery(`ops-console start exited ${started.code}.`, started.output);
 }
 
-/** Opens another machine's Pair page in a window of its own, once the operator confirms the address. */
-async function pair(url: string): Promise<void> {
-  const origin = new URL(url).origin;
-  if (pairedThisRun.has(url)) {
-    openConsoleWindow(origin, `${origin}/`);
-    return;
-  }
-  const plain = origin.startsWith('http:');
-  const { response } = await dialog.showMessageBox({
-    type: 'question',
-    message: `Pair with the console at ${origin}?`,
-    detail: plain
-      ? 'This address is plain HTTP: anyone on the network between you can read the pairing code and the token it gives. Pair only with a console you run.'
-      : 'Pair only with a console you run. It gets a window of its own here.',
-    buttons: ['Pair', 'Cancel'],
-    defaultId: 1,
-    cancelId: 1,
-  });
-  if (response !== 0) return;
-  pairedThisRun.add(url);
-  if (paired?.add(origin)) buildMenu();
-  openConsoleWindow(origin, url);
-}
-
-/** Another machine's console in a window: no desktop bridge, and the same rule for links as the main window. */
-function openConsoleWindow(origin: string, url: string): void {
-  const win = new BrowserWindow({ width: 1280, height: 860, minWidth: 720, minHeight: 480, webPreferences: secure });
-  guard(win, () => origin, false);
-  void win.loadURL(url);
-}
-
 let intercepting = false;
 
 /**
@@ -757,7 +992,7 @@ function frontendChanged(): void {
 
 async function restoreFrontend(): Promise<void> {
   const problem = await frontend?.restore();
-  if (problem) await dialog.showMessageBox({ type: 'warning', message: problem, buttons: ['OK'] });
+  if (problem) await dialog.showMessageBox({ type: 'warning', message: problem, buttons: [text().ok] });
 }
 
 /** View › Use Custom Frontend…: a small window of its own, modal to the main one, that runs no script. */
@@ -770,12 +1005,12 @@ function openPicker(): void {
     resizable: false,
     minimizable: false,
     maximizable: false,
-    title: 'Custom frontend',
+    title: text().pickerTitle,
     ...(main ? { parent: main, modal: true } : {}),
     webPreferences: { ...secure, javascript: false },
   });
   const render = (value: string, error: string | null) =>
-    void picker.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(pickerPage(value, error))}`);
+    void picker.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(pickerPage(value, error, text()))}`);
   picker.webContents.on('before-input-event', (_event, input) => {
     if (input.type === 'keyDown' && input.key === 'Escape') picker.close();
   });
@@ -807,19 +1042,18 @@ function openPicker(): void {
 }
 
 async function trust(parent: BrowserWindow, question: TrustQuestion): Promise<boolean> {
+  const strings = text();
   const lines = [
     question.url,
-    ...(question.plainHttp
-      ? ['Plain HTTP can expose your code and hot reload traffic. Use HTTPS or Tailscale on shared networks.']
-      : []),
-    'Compare this fingerprint with the one the development server prints. Only continue if they match and you trust the network.',
+    ...(question.plainHttp ? [strings.trustPlainHttp] : []),
+    strings.trustCompare,
     question.fingerprint,
   ];
   const { response } = await dialog.showMessageBox(parent, {
     type: 'warning',
-    message: question.changed ? 'The frontend server identity has changed' : 'Trust this frontend server?',
+    message: question.changed ? strings.trustChanged : strings.trustQuestion,
     detail: lines.join('\n\n'),
-    buttons: ['Cancel', 'Trust and Use'],
+    buttons: [strings.cancel, strings.trustAndUse],
     defaultId: 0,
     cancelId: 0,
   });
@@ -832,11 +1066,10 @@ function buildMenu(): void {
     process.platform,
     {
       openPage: showPage,
-      checkForUpdates: () => void checkByOperator(),
+      checkForUpdates: checkByOperator,
       openExternal: (url) => void shell.openExternal(url),
       showDaemonLog: () => shell.showItemInFolder(LOG_FILE),
       restartDaemon: () => void restartDaemon(),
-      openPairedConsole: (origin) => openConsoleWindow(origin, `${origin}/`),
       useCustomFrontend: openPicker,
       restoreBundledFrontend: () => void restoreFrontend(),
       pasteAsText: () => {
@@ -845,10 +1078,10 @@ function buildMenu(): void {
       },
     },
     {
-      pairedConsoles: paired?.list() ?? [],
       savedFrontend: saved === null ? null : saved.kind === 'folder' ? saved.path : saved.url,
       savedFrontendAvailable: frontend?.savedAvailable() ?? true,
     },
+    text(),
   );
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
@@ -934,50 +1167,41 @@ function startUpdates(): void {
     now: () => Date.now(),
     setTimer: (run, ms) => setTimeout(run, ms),
     clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+    metered: () => isMetered(process.platform),
     onState: (state) => {
       main?.webContents.send(UPDATES_STATE_CHANNEL, state);
+      void report?.send();
       if (lastFailure) showRecovery(lastFailure.reason, lastFailure.output);
     },
     log: (line) => console.error(line),
   });
   updates.start();
   powerMonitor.on('resume', () => updates?.wake());
+  report = new AppReport({
+    console: () => consoleAt,
+    fetch: (url, init) => net.fetch(url, { ...init, bypassCustomProtocolHandlers: true }),
+    state: () => updates?.current() ?? null,
+    act: (action) => {
+      if (action === DesktopAppAction.Check) void updates?.check(true);
+      else if (action === DesktopAppAction.Download) void updates?.download(true);
+      else updates?.install();
+    },
+    setInterval: (run, ms) => setInterval(run, ms),
+    clearInterval: (timer) => clearInterval(timer as ReturnType<typeof setInterval>),
+    log: (line) => console.error(line),
+  });
+  report.start();
 }
 
-/** Check for Updates…: always checks, and says what it found. */
-async function checkByOperator(): Promise<void> {
+/** Where Check for Updates… shows the check: Settings › About, at the Desktop app's own version. */
+const UPDATES_PAGE = '/settings?tab=about#desktop-app';
+
+/**
+ * Check for Updates…: always checks, and shows what it found in the console's own Settings › About, which follows the
+ * check as it runs and offers Download or Restart.
+ */
+function checkByOperator(): void {
   if (!updates) return;
-  const ask = async (message: string, detail: string, buttons: string[]) => {
-    const options = { message, detail, buttons, defaultId: 0, cancelId: buttons.length - 1 };
-    return (main ? await dialog.showMessageBox(main, options) : await dialog.showMessageBox(options)).response;
-  };
-  const state = await updates.check(true);
-  if (state.blocker !== null) {
-    if ((await ask('Updates unavailable', state.blocker, ['Open Releases', 'OK'])) === 0) {
-      void shell.openExternal(RELEASES_URL);
-    }
-    return;
-  }
-  if (state.status === 'up_to_date') {
-    await ask(
-      "You're up to date!",
-      `Ops Console ${state.version} is the newest version on the ${state.channel} track.`,
-      ['OK'],
-    );
-  } else if (state.status === 'downloaded') {
-    const restart = await ask(
-      `Ops Console ${state.available_version} is ready`,
-      'Ops Console will restart to install it. Any running work in this window is interrupted; the daemon keeps running.',
-      ['Restart', 'Later'],
-    );
-    if (restart === 0) updates.install();
-  } else if (state.status === 'available' || state.status === 'downloading') {
-    await ask(
-      `Ops Console ${state.available_version} is downloading`,
-      'It downloads in the background. Restart from Settings › About or this menu once it is ready.',
-      ['OK'],
-    );
-  } else if (state.error) {
-    await ask('Update check failed', state.error, ['OK']);
-  }
+  showPage(UPDATES_PAGE);
+  void updates.check(true);
 }

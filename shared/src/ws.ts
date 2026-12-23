@@ -13,16 +13,18 @@ import {
 import { backgroundActivitySchema } from './background-activity';
 import { sessionProcessSchema } from './browser';
 import { connectionTypeStateSchema, keychainWaitSchema } from './connections';
+import { desktopAppSchema } from './desktop-app';
+import { gitActionProgressSchema, worktreeSetupSchema } from './git-actions';
 import { HealthArea } from './health-watch';
 import { localToolSchema } from './local-tools';
 import { maintenanceSchema } from './maintenance';
 import { CheckTarget, HealthStatus } from './mcp';
 import { FixStage, FixStatus, ReviewDecision, ScanStatus, Severity } from './monitor';
-import { PairedDeviceChange, PairedDeviceState, remoteAccessSchema } from './remote-access';
+import { cloneProgressSchema } from './repos';
 import { UpdateStatus } from './updates';
 import { PrActionState, prRefreshStatus } from './workspace';
 
-/** First WebSocket subprotocol; the session token, or a Paired device's Socket ticket, is the second. */
+/** First WebSocket subprotocol; the session token is the second. */
 export const WS_PROTOCOL = 'ops-console';
 export const WS_PATH = '/ws';
 
@@ -33,27 +35,25 @@ export const wsEventSchema = z.discriminatedUnion('event', [
   event('repo.branches_changed', z.object({ repo_id: z.string() })),
   event('browser.tabs_changed', z.object({ session_id: z.string() })),
   event('browser.servers_changed', z.object({ session_id: z.string() })),
+  /** The Browser panel saved a recording or a screenshot in the Session's Output files. */
+  event('browser.file_saved', z.object({ session_id: z.string(), name: z.string() })),
   event('process.changed', z.object({ session_id: z.string(), process: sessionProcessSchema })),
   event('process.removed', z.object({ session_id: z.string(), process_id: z.string() })),
+  /** A program in a terminal opened an address through `$BROWSER`: a page showing the Session opens it in its Browser panel. */
+  event('process.url_opened', z.object({ session_id: z.string(), process_id: z.string(), url: z.string() })),
   event('settings.updated', z.object({ keys: z.array(z.string()) })),
+  /** A Repo override was set or reset; read `GET /settings/repo-overrides` again. */
+  event('repo_settings.updated', z.object({ repo_ids: z.array(z.string()), setting_ids: z.array(z.string()) })),
   /** `keybindings.json` changed, by a save on Settings › Keybindings or by hand; read `GET /keybindings` again. */
   event('keybindings.changed', z.object({})),
+  /** A Published theme, a background beside one, or the Environment theme changed; read `GET /themes` again. */
+  event('themes.changed', z.object({})),
   /** A program's row on On this Mac changed while Homebrew installs it: a new line, the end, the failure. */
   event('local_tool.changed', z.object({ tool: localToolSchema })),
   /** A resource level, the Keep awake hold or a reclaim changed. */
   event('maintenance.changed', maintenanceSchema),
   /** The Background activity setting, the machine's lock or power state, or the Repos fetched changed. */
   event('background_activity.changed', backgroundActivitySchema),
-  /** A Storage cleanup sweep ended; read `GET /storage-cleanup` for its report. */
-  event(
-    'storage_cleanup.finished',
-    z.object({
-      trigger: z.enum(['automatic', 'manual']),
-      removed: z.number().int(),
-      failed: z.number().int(),
-      freed_bytes: z.number().int(),
-    }),
-  ),
   event('update.changed', z.object({ status: z.enum(UpdateStatus) })),
   /** An agent CLI's version, latest version or Update moved. */
   event('agent_clis.changed', z.object({})),
@@ -82,6 +82,14 @@ export const wsEventSchema = z.discriminatedUnion('event', [
       outcome: z.enum(RunOutcome).nullable().default(null),
     }),
   ),
+  /** A Git action's step, hook or install line, end or failure (docs/specs/git-actions.md). */
+  event('git_action.progressed', gitActionProgressSchema),
+  /** A Session's checkout may have new commits, a new branch or new counts against origin: read its status again. */
+  event('session.git_changed', z.object({ session_id: z.string() })),
+  /** A clone from the Repos page moved on: git's phase and its percentage. */
+  event('repo.clone_progressed', cloneProgressSchema),
+  /** A Session worktree is being made, or its Setup script runs, ends or was cancelled. */
+  event('worktree_setup.changed', worktreeSetupSchema),
   event(
     'session.updated',
     z.object({
@@ -92,8 +100,14 @@ export const wsEventSchema = z.discriminatedUnion('event', [
       branch: z.string().nullable(),
     }),
   ),
-  /** A Session group was made, edited, moved or removed; its Sessions send `session.updated` for their own changes. */
-  event('session_group.changed', z.object({ group_id: z.string() })),
+  /**
+   * A page the agent published with `html_render`, or an MCP App captured under a tool call, is ready to draw: a
+   * Session page that shows the call reads it again.
+   */
+  event(
+    'agent_page.published',
+    z.object({ session_id: z.string(), call_id: z.string(), kind: z.enum(['html_render', 'mcp_app']) }),
+  ),
   event(
     'approval.requested',
     z.object({
@@ -255,18 +269,8 @@ export const wsEventSchema = z.discriminatedUnion('event', [
       five_hour_pct: z.number().nullable(),
     }),
   ),
-  /** To every client; a Paired device's copy has no device count and no `device`. */
-  event('remote_access.changed', remoteAccessSchema.omit({ device: true })),
-  /** To Loopback clients only. */
-  event(
-    'paired_device.changed',
-    z.object({
-      id: z.string(),
-      state: z.union([z.enum(PairedDeviceState), z.literal('removed')]),
-      change: z.enum(PairedDeviceChange),
-      name: z.string(),
-    }),
-  ),
+  /** To every client: the Desktop app on the console's machine reported a new update state, or went away. */
+  event('desktop_app.changed', z.object({ app: desktopAppSchema.nullable() })),
 ]);
 
 export type WsEvent = z.infer<typeof wsEventSchema>;

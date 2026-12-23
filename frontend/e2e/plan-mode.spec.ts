@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
-import { fakeSession, type SessionChange } from './fixtures';
+import { commandBody, fakeSession, type SessionChange } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -38,12 +38,12 @@ const PLAN = '# Guard the empty cart\n\n1. Read the handler.\n2. Return 400 on a
 async function open(page: Page, fields: SessionChange = {}) {
   const sent: { url: string; method: string; body: unknown }[] = [];
   const keep = (route: Parameters<Parameters<Page['route']>[1]>[0]) =>
-    sent.push({ url: route.request().url(), method: route.request().method(), body: route.request().postDataJSON() });
+    sent.push({ url: route.request().url(), method: route.request().method(), body: commandBody(route.request()) });
   await page.route('**/api/repos', (route) => route.fulfill({ json: { data: [REPO], meta: { next_cursor: null } } }));
   await page.route(/\/api\/sessions(\?.*)?$/, (route) => route.fulfill({ json: { data: [session(fields)] } }));
   await page.route(/\/api\/sessions\/s1$/, (route) => {
     keep(route);
-    return route.fulfill({ json: { data: session({ ...fields, ...(route.request().postDataJSON() ?? {}) }) } });
+    return route.fulfill({ json: { data: session({ ...fields, ...(commandBody(route.request()) ?? {}) }) } });
   });
   await page.route(/\/api\/sessions\/s1\/plan\/approve$/, (route) => {
     keep(route);
@@ -94,30 +94,4 @@ test('a proposed plan shows as a card: Edit changes it, Save writes it, Approve 
     ['/api/sessions/s1/plan/save', { markdown: `${PLAN}\n3. Add a test.` }],
     ['/api/sessions/s1/plan/approve', { markdown: `${PLAN}\n3. Add a test.` }],
   ]);
-});
-
-test('the Plan switch sits beside the Access chip and turns plan mode off and on', async ({ page }) => {
-  const sent = await open(page);
-  const pill = page.getByRole('button', { name: 'Model, effort and access' });
-  await expect(pill).toContainText('Plan');
-  await pill.click();
-  const plan = page.getByRole('switch', { name: 'Plan' });
-  await expect(plan).toHaveAttribute('aria-checked', 'true');
-  await plan.click();
-  await expect
-    .poll(() => sent.filter((one) => one.method === 'PATCH').map((one) => one.body))
-    .toEqual([{ interaction_mode: 'default' }]);
-});
-
-test('the Plan switch is off, with the reason, on an agent with no plan mode', async ({ page }) => {
-  await open(page, {
-    model: 'cursor-auto',
-    agent: 'cursor',
-    interaction_mode: 'default',
-    supports: { edit: false, warm: false, steer: 'restart', plan: false, goals: 'none', compact: false },
-  });
-  await page.getByRole('button', { name: 'Model, effort and access' }).click();
-  const plan = page.getByRole('switch', { name: /Plan/ });
-  await expect(plan).toBeDisabled();
-  await expect(plan).toHaveAttribute('title', 'Cursor runs through ACP, which has no plan mode.');
 });

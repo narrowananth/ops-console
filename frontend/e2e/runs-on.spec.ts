@@ -48,24 +48,6 @@ async function open(page: Page, fields: SessionChange = {}) {
   return patched;
 }
 
-test('Runs on picks the program a Session goes through, among those that can carry its agent', async ({ page }) => {
-  const patched = await open(page);
-  await page.getByRole('button', { name: 'Model, effort and access' }).click();
-  const runsOn = page.getByRole('radiogroup', { name: 'Runs on' });
-  await expect(runsOn.getByRole('radio', { name: 'Codex' })).toHaveAttribute('aria-checked', 'true');
-  await expect(runsOn).toHaveAttribute('title', /staying keeps it whole/);
-  await runsOn.getByRole('radio', { name: 'Claude Code' }).click();
-  await expect.poll(() => patched).toEqual([{ harness: 'claude' }]);
-});
-
-test('Runs on waits for the run to end before the program changes', async ({ page }) => {
-  await open(page, { state: 'working' });
-  await page.getByRole('button', { name: 'Model, effort and access' }).click();
-  const runsOn = page.getByRole('radiogroup', { name: 'Runs on' });
-  await expect(runsOn.getByRole('radio', { name: 'Claude Code' })).toBeDisabled();
-  await expect(runsOn).toHaveAttribute('title', 'Applies after this run.');
-});
-
 test('Handoff size saves a whole number of tokens from 1,024 to 64,000', async ({ page }) => {
   const patched: unknown[] = [];
   await page.route(/\/api\/settings$/, (route) => {

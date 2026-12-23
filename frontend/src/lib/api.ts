@@ -1,6 +1,8 @@
 import { errorBodySchema } from '@ops-console/shared';
 import { z } from 'zod';
-import { sessionToken } from './session';
+import { recordRequest } from './browser-spans';
+import { randomId } from './random-id';
+import { credentialHeaders } from './session';
 
 /** The daemon answered with an error envelope; branch on `code`. */
 export class ApiError extends Error {
@@ -44,20 +46,51 @@ export function apiSend<T extends z.ZodType>(
   body: unknown,
   schema: T,
   signal?: AbortSignal,
+  options?: { headers?: Record<string, string> },
 ): Promise<z.infer<T>> {
-  return request(method, path, body, schema, undefined, signal);
+  return request(method, path, body, schema, undefined, signal, options?.headers);
 }
 
-/** POSTs a file as the raw request body. */
-export function apiUpload<T extends z.ZodType>(path: string, file: Blob, schema: T): Promise<z.infer<T>> {
-  return request('POST', path, undefined, schema, file);
+/** How long a Session command waits before each resend after it got no answer. */
+const COMMAND_RETRY_MS = [500, 1500, 3000];
+
+/**
+ * A Session command that starts work (send, steer, edit, fan-out, approve, answer): it carries a Command id, and a
+ * request that got no answer is sent again with the same id, so the daemon runs it once and answers the resend with the
+ * first answer. Any answer from the daemon, a refusal included, is final.
+ */
+export async function apiCommand<T extends z.ZodType>(
+  path: string,
+  body: object | undefined,
+  schema: T,
+  commandId: string = randomId(),
+): Promise<z.infer<T>> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await request('POST', path, { ...body, command_id: commandId }, schema);
+    } catch (error) {
+      const wait = COMMAND_RETRY_MS[attempt];
+      if (!(error instanceof DaemonUnreachableError) || wait === undefined) throw error;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  }
+}
+
+/** Sends a file as the raw request body, as `type`: POST adds it, PUT puts it in place of the one there. */
+export function apiUpload<T extends z.ZodType>(
+  path: string,
+  file: Blob,
+  schema: T,
+  { method = 'POST', type = 'application/octet-stream' }: { method?: 'POST' | 'PUT'; type?: string } = {},
+): Promise<z.infer<T>> {
+  return request(method, path, undefined, schema, file, undefined, undefined, type);
 }
 
 /** GETs a file the daemon serves, such as an attached screenshot, as bytes. */
 export async function apiBlob(path: string): Promise<Blob> {
   let response: Response;
   try {
-    response = await fetch(`/api${path}`, { headers: authorization() });
+    response = await fetch(`/api${path}`, { headers: credentialHeaders() });
   } catch {
     throw new DaemonUnreachableError('no answer from the daemon');
   }
@@ -67,12 +100,6 @@ export async function apiBlob(path: string): Promise<Blob> {
   throw new ApiError(response.status, error.data.error.code, error.data.error.message);
 }
 
-/** The credential header; none at all without one, as pairing on the Remote port needs. */
-function authorization(): Record<string, string> {
-  const token = sessionToken();
-  return token === null ? {} : { Authorization: `Bearer ${token}` };
-}
-
 async function request<T extends z.ZodType>(
   method: string,
   path: string,
@@ -80,16 +107,20 @@ async function request<T extends z.ZodType>(
   schema: T,
   file?: Blob,
   signal?: AbortSignal,
+  extraHeaders?: Record<string, string>,
+  fileType = 'application/octet-stream',
 ): Promise<z.infer<T>> {
   let response: Response;
+  const startMs = Date.now();
   try {
     response = await fetch(`/api${path}`, {
       method,
       signal,
       headers: {
-        ...authorization(),
+        ...credentialHeaders(),
+        ...extraHeaders,
         ...(file !== undefined
-          ? { 'Content-Type': 'application/octet-stream' }
+          ? { 'Content-Type': fileType }
           : json === undefined
             ? {}
             : { 'Content-Type': 'application/json' }),
@@ -99,8 +130,10 @@ async function request<T extends z.ZodType>(
   } catch (error) {
     // A request the caller stopped is theirs to read, not a daemon that went quiet.
     if (signal?.aborted) throw error;
+    recordRequest(method, path, startMs, 'no answer');
     throw new DaemonUnreachableError('no answer from the daemon');
   }
+  recordRequest(method, path, startMs, response.status >= 500 ? `HTTP ${response.status}` : null);
   if (response.status === 204) return schema.parse(undefined);
   const body: unknown = await response.json().catch(() => undefined);
   if (response.ok) return schema.parse(body);

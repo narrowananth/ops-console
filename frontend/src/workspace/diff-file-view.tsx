@@ -1,11 +1,16 @@
 import { type SessionDiffFile, SessionDiffStatus } from '@ops-console/shared';
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { TokenText, useDiffTokens } from '../components/ui/diff-tokens';
 import type { ReviewComment } from './review-comments';
 
 type Sign = '+' | '-' | ' ';
-/** One line of a file's diff, numbered from the hunk header above it. `index` is its place in the file's lines. */
+/**
+ * One line of a file's diff, numbered from the hunk header above it. `index` is its place in the rows drawn; `source`
+ * its place in the file's lines, null for an unchanged line shown from the file between hunks.
+ */
 export type DiffRow = {
   index: number;
+  source: number | null;
   sign: Sign;
   text: string;
   hunk: boolean;
@@ -19,17 +24,86 @@ export function numberedRows(lines: SessionDiffFile['lines']): DiffRow[] {
   let old = 0;
   let next = 0;
   return lines.map((line, index) => {
+    const base = { index, source: index, sign: line.sign, text: line.text };
     const hunk = line.sign === ' ' ? HUNK.exec(line.text) : null;
     if (hunk) {
       old = Number(hunk[1]);
       next = Number(hunk[2]);
-      return { index, sign: line.sign, text: line.text, hunk: true, old: null, new: null };
+      return { ...base, hunk: true, old: null, new: null };
     }
-    if (line.sign === '+') return { index, sign: line.sign, text: line.text, hunk: false, old: null, new: next++ };
-    if (line.sign === '-') return { index, sign: line.sign, text: line.text, hunk: false, old: old++, new: null };
-    return { index, sign: line.sign, text: line.text, hunk: false, old: old++, new: next++ };
+    if (line.sign === '+') return { ...base, hunk: false, old: null, new: next++ };
+    if (line.sign === '-') return { ...base, hunk: false, old: old++, new: null };
+    return { ...base, hunk: false, old: old++, new: next++ };
   });
 }
+
+/** Unchanged lines hidden between two hunks, or before the first or after the last: new-side lines `from` to `to`. */
+export type Gap = { key: number; from: number; to: number; offset: number };
+/** How much of each gap shows: lines from its top and from its bottom. */
+export type Opened = Record<number, { top: number; bottom: number }>;
+/** The lines one press of Expand up or down shows. */
+export const EXPAND_STEP = 20;
+
+/**
+ * The rows with the hidden unchanged lines the operator opened put back from `text` (the file's new side), and a gap
+ * row where lines stay hidden. With no text yet a gap row stands in for each gap, its size from the hunk headers; the
+ * gap after the last hunk shows only once the text says how long the file is.
+ */
+export function rowsWithContext(
+  base: DiffRow[],
+  text: string[] | null,
+  opened: Opened,
+): ({ gap: Gap; hidden: number } | DiffRow)[] {
+  const out: ({ gap: Gap; hidden: number } | DiffRow)[] = [];
+  let lastNew = 0;
+  let lastOld = 0;
+  let key = 0;
+  const context = (gap: Gap, from: number, to: number) => {
+    for (let line = from; line <= to; line++) {
+      out.push({
+        index: -1,
+        source: null,
+        sign: ' ',
+        text: text?.[line - 1] ?? '',
+        hunk: false,
+        old: line + gap.offset,
+        new: line,
+      });
+    }
+  };
+  const place = (gap: Gap) => {
+    const size = gap.to - gap.from + 1;
+    if (size <= 0) return;
+    const shown = opened[gap.key] ?? { top: 0, bottom: 0 };
+    const top = text ? Math.min(shown.top, size) : 0;
+    const bottom = text ? Math.min(shown.bottom, size - top) : 0;
+    context(gap, gap.from, gap.from + top - 1);
+    if (size - top - bottom > 0) out.push({ gap, hidden: size - top - bottom });
+    context(gap, gap.to - bottom + 1, gap.to);
+  };
+  for (const row of base) {
+    if (row.hunk) {
+      const hunk = HUNK.exec(row.text);
+      if (hunk) {
+        const oldStart = Number(hunk[1]);
+        const newStart = Number(hunk[2]);
+        place({ key: key++, from: lastNew + 1, to: newStart - 1, offset: oldStart - newStart });
+      }
+    } else {
+      if (row.new !== null) lastNew = row.new;
+      if (row.old !== null) lastOld = row.old;
+    }
+    out.push(row);
+  }
+  if (text !== null && base.some((row) => row.hunk)) {
+    const total = text.at(-1) === '' ? text.length - 1 : text.length;
+    place({ key: key++, from: lastNew + 1, to: total, offset: lastOld - lastNew });
+  }
+  let index = 0;
+  return out.map((item) => ('gap' in item ? item : { ...item, index: index++ }));
+}
+
+const isHunkLine = (line: { hunk?: boolean }) => line.hunk === true;
 
 /** The line number a row reads as: the old side's for a removed line, the new side's for the rest. */
 const lineOf = (row: DiffRow) => (row.sign === '-' ? row.old : row.new);
@@ -75,6 +149,7 @@ export function DiffFileView({
   wrap,
   comments,
   find,
+  context,
   onComment,
   onRemoveComment,
 }: {
@@ -83,12 +158,35 @@ export function DiffFileView({
   wrap: boolean;
   /** This file's comments in this diff. */
   comments: ReviewComment[];
-  /** The text to mark, and the row of the match Find is on. */
+  /** The text to mark, and the line of the file (its place in `file.lines`) Find is on. */
   find: { query: string; current: number | null };
+  /** The file's new side, for the hidden lines between hunks: read once the operator asks to see some. */
+  context?: FileContext;
   onComment: (comment: NewComment) => void;
   onRemoveComment: (id: string) => void;
 }) {
-  const rows = useMemo(() => numberedRows(file.lines), [file.lines]);
+  const [opened, setOpened] = useState<Opened>({});
+  const base = useMemo(() => numberedRows(file.lines), [file.lines]);
+  const text = context?.lines ?? null;
+  const items = useMemo(() => rowsWithContext(base, text, opened), [base, text, opened]);
+  const rows = useMemo(() => items.filter((item): item is DiffRow => !('gap' in item)), [items]);
+  const tokens = useDiffTokens(rows, file.name, isHunkLine);
+  // A press waits for the file's text, then opens the lines it asked for.
+  const [asked, setAsked] = useState<{ key: number; top: number; bottom: number } | null>(null);
+  useEffect(() => {
+    if (asked === null || text === null) return;
+    setOpened((now) => {
+      const was = now[asked.key] ?? { top: 0, bottom: 0 };
+      return { ...now, [asked.key]: { top: was.top + asked.top, bottom: was.bottom + asked.bottom } };
+    });
+    setAsked(null);
+  }, [asked, text]);
+  const expand = (gap: Gap, top: number, bottom: number) => {
+    if (text === null) context?.load();
+    setAsked({ key: gap.key, top, bottom });
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new version of the file hides its lines again
+  useEffect(() => setOpened({}), [file.lines]);
   const [picked, setPicked] = useState<{ from: number; to: number } | null>(null);
   const [drafting, setDrafting] = useState(false);
   const dragging = useRef<number | null>(null);
@@ -124,10 +222,15 @@ export function DiffFileView({
   const enter = (index: number) => {
     if (dragging.current !== null) setPicked({ from: dragging.current, to: index });
   };
+  const tooLong = (row: DiffRow) => wrap && row.text.length > SCREEN_READER_MAX_LINE_CHARS;
   const gutter = (row: DiffRow, number: number | null, side: 'old' | 'new') => (
     <td
       className={`${GUTTER} ${isPicked(row.index) ? 'bg-accent-200 text-text' : LOOK[row.sign].gutter}`}
-      aria-label={number === null ? undefined : `${side === 'old' ? 'Old' : 'New'} line ${number}`}
+      aria-label={
+        number === null
+          ? undefined
+          : `${side === 'old' ? 'Old' : 'New'} line ${number}${tooLong(row) ? `. ${LONG_LINE_NOTE}` : ''}`
+      }
       onMouseDown={(event) => {
         if (number === null || event.button !== 0) return;
         event.preventDefault();
@@ -147,7 +250,27 @@ export function DiffFileView({
       {number ?? ''}
     </td>
   );
-  const text = (row: DiffRow) => <Marked text={row.text} query={find.query} current={find.current === row.index} />;
+  const code = (row: DiffRow) => {
+    const found = find.query !== '' && row.text.toLowerCase().includes(find.query.toLowerCase());
+    const highlighted = found ? undefined : tokens(row.index);
+    return highlighted ? (
+      <TokenText tokens={highlighted} />
+    ) : (
+      <Marked text={row.text} query={find.query} current={row.source !== null && find.current === row.source} />
+    );
+  };
+  const gapRow = (gap: Gap, hidden: number, span: number) => (
+    <GapRow
+      key={`gap-${gap.key}`}
+      hidden={hidden}
+      span={span}
+      first={gap.from === 1}
+      pending={asked?.key === gap.key && (context?.pending ?? false)}
+      error={asked?.key === gap.key ? (context?.error ?? null) : null}
+      available={context !== undefined}
+      onExpand={(top, bottom) => expand(gap, top, bottom)}
+    />
+  );
 
   const last = pickedRows.at(-1);
   const draftBox =
@@ -192,7 +315,7 @@ export function DiffFileView({
   const textCell = wrap ? 'whitespace-pre-wrap break-all' : 'whitespace-pre';
 
   if (layout === 'split') {
-    const pairs = paired(rows);
+    const pairs = paired(items);
     return (
       <div className="overflow-x-auto [container-type:inline-size]">
         <table aria-label={`${file.name}, ${STATUS_WORD[file.status]}`} className={`${TABLE} table-fixed`}>
@@ -206,7 +329,9 @@ export function DiffFileView({
           </colgroup>
           <tbody>
             {pairs.map((pair, at) =>
-              'hunk' in pair ? (
+              'gap' in pair ? (
+                gapRow(pair.gap, pair.hidden, 6)
+              ) : 'hunk' in pair ? (
                 <HunkRow key={pair.hunk.index} text={pair.hunk.text} span={6} />
               ) : (
                 // biome-ignore lint/suspicious/noArrayIndexKey: pairs sit by position
@@ -220,7 +345,12 @@ export function DiffFileView({
                         >
                           {SIGN[pair.left.sign]}
                         </td>
-                        <td className={`pr-3 ${textCell} ${LOOK[pair.left.sign].row}`}>{text(pair.left)}</td>
+                        <td
+                          aria-hidden={tooLong(pair.left) || undefined}
+                          className={`pr-3 ${textCell} ${LOOK[pair.left.sign].row}`}
+                        >
+                          {code(pair.left)}
+                        </td>
                       </>
                     ) : (
                       <td colSpan={3} className="bg-neutral-200/60" />
@@ -233,7 +363,12 @@ export function DiffFileView({
                         >
                           {SIGN[pair.right.sign]}
                         </td>
-                        <td className={`pr-3 ${textCell} ${LOOK[pair.right.sign].row}`}>{text(pair.right)}</td>
+                        <td
+                          aria-hidden={tooLong(pair.right) || undefined}
+                          className={`pr-3 ${textCell} ${LOOK[pair.right.sign].row}`}
+                        >
+                          {code(pair.right)}
+                        </td>
                       </>
                     ) : (
                       <td colSpan={3} className="bg-neutral-200/60" />
@@ -253,8 +388,10 @@ export function DiffFileView({
     <div className="overflow-x-auto [container-type:inline-size]">
       <table aria-label={`${file.name}, ${STATUS_WORD[file.status]}`} className={TABLE}>
         <tbody>
-          {rows.map((row) =>
-            row.hunk ? (
+          {items.map((row) =>
+            'gap' in row ? (
+              gapRow(row.gap, row.hidden, 4)
+            ) : row.hunk ? (
               <HunkRow key={row.index} text={row.text} span={4} />
             ) : (
               <Fragment key={row.index}>
@@ -262,7 +399,9 @@ export function DiffFileView({
                   {gutter(row, row.old, 'old')}
                   {gutter(row, row.new, 'new')}
                   <td className={`w-px select-none pr-1 pl-3 align-top ${LOOK[row.sign].sign}`}>{SIGN[row.sign]}</td>
-                  <td className={`pr-4 ${textCell}`}>{text(row)}</td>
+                  <td aria-hidden={tooLong(row) || undefined} className={`pr-4 ${textCell}`}>
+                    {code(row)}
+                  </td>
                 </tr>
                 <Below span={4} node={below(row)} />
               </Fragment>
@@ -276,14 +415,31 @@ export function DiffFileView({
 
 const TABLE = 'min-w-full border-collapse font-mono text-xs leading-5';
 
-type Pair = { hunk: DiffRow } | { left: DiffRow | null; right: DiffRow | null };
+/**
+ * A wrapped line longer than this is hidden from screen readers, with a note on its number instead: Chromium describes
+ * every row of a wrapped line before it paints, and a one-line file of a few MB froze the window for most of a minute.
+ */
+export const SCREEN_READER_MAX_LINE_CHARS = 100_000;
+export const LONG_LINE_NOTE = 'This line is too long for screen readers. Turn off wrapping to read it.';
+
+type GapItem = { gap: Gap; hidden: number };
+type Pair = GapItem | { hunk: DiffRow } | { left: DiffRow | null; right: DiffRow | null };
+
+const isRow = (item: GapItem | DiffRow | undefined): item is DiffRow => item !== undefined && !('gap' in item);
 
 /** Removed lines face the added lines that replace them; unchanged lines sit on both sides. */
-function paired(rows: DiffRow[]): Pair[] {
+function paired(items: (GapItem | DiffRow)[]): Pair[] {
   const out: Pair[] = [];
   let index = 0;
-  while (index < rows.length) {
-    const row = rows[index] as DiffRow;
+  while (index < items.length) {
+    const item = items[index] as GapItem | DiffRow;
+    if ('gap' in item) {
+      out.push(item);
+      index++;
+      continue;
+    }
+    const row = item;
+    const rows = items;
     if (row.hunk) {
       out.push({ hunk: row });
       index++;
@@ -293,8 +449,10 @@ function paired(rows: DiffRow[]): Pair[] {
     } else {
       const removed: DiffRow[] = [];
       const added: DiffRow[] = [];
-      while (rows[index]?.sign === '-' && !rows[index]?.hunk) removed.push(rows[index++] as DiffRow);
-      while (rows[index]?.sign === '+') added.push(rows[index++] as DiffRow);
+      for (let next = rows[index]; isRow(next) && next.sign === '-' && !next.hunk; next = rows[index])
+        removed.push(rows[index++] as DiffRow);
+      for (let next = rows[index]; isRow(next) && next.sign === '+'; next = rows[index])
+        added.push(rows[index++] as DiffRow);
       for (let at = 0; at < Math.max(removed.length, added.length); at++) {
         out.push({ left: removed[at] ?? null, right: added[at] ?? null });
       }
@@ -314,6 +472,82 @@ function pairBelow(pair: { left: DiffRow | null; right: DiffRow | null }, below:
     </>
   );
 }
+
+/** The file's new side for Expand: its lines once read, and the read's state. */
+export type FileContext = { lines: string[] | null; pending: boolean; error: string | null; load: () => void };
+
+/** Hidden unchanged lines: Expand up and down show `EXPAND_STEP` more from either end, Expand all the rest. */
+function GapRow({
+  hidden,
+  span,
+  first,
+  pending,
+  error,
+  available,
+  onExpand,
+}: {
+  hidden: number;
+  span: number;
+  /** The gap starts at the top of the file: only Expand down makes sense. */
+  first: boolean;
+  pending: boolean;
+  error: string | null;
+  available: boolean;
+  onExpand: (top: number, bottom: number) => void;
+}) {
+  const lines = `${hidden} hidden ${hidden === 1 ? 'line' : 'lines'}`;
+  return (
+    <tr className="bg-diff-hunk/60 text-diff-hunk-text" data-find-ignore="">
+      <td colSpan={span} className="px-2 py-0.5 font-body">
+        <span className="flex items-center gap-1.5 text-xs">
+          {available && hidden > EXPAND_STEP && !first && (
+            <button
+              type="button"
+              aria-label={`Expand down ${EXPAND_STEP} lines`}
+              title={`Show ${EXPAND_STEP} more lines under the hunk above`}
+              onClick={() => onExpand(EXPAND_STEP, 0)}
+              className={GAP_BUTTON}
+            >
+              ↓
+            </button>
+          )}
+          {available && hidden > EXPAND_STEP && (
+            <button
+              type="button"
+              aria-label={`Expand up ${EXPAND_STEP} lines`}
+              title={`Show ${EXPAND_STEP} more lines over the hunk below`}
+              onClick={() => onExpand(0, EXPAND_STEP)}
+              className={GAP_BUTTON}
+            >
+              ↑
+            </button>
+          )}
+          {available ? (
+            <button
+              type="button"
+              aria-label={`Expand all ${lines}`}
+              title="Show the unchanged lines hidden here"
+              onClick={() => onExpand(hidden, 0)}
+              className={`${GAP_BUTTON} px-1.5`}
+            >
+              {pending ? 'Reading the file…' : `⋯ ${lines}`}
+            </button>
+          ) : (
+            <span className="px-1.5">⋯ {lines}</span>
+          )}
+          {error && (
+            <span role="alert" className="text-accent-700">
+              Could not read the file: {error}
+            </span>
+          )}
+        </span>
+      </td>
+    </tr>
+  );
+}
+
+const GAP_BUTTON =
+  'cursor-pointer rounded border-0 bg-transparent px-1 py-0 font-body text-xs text-diff-hunk-text hover:bg-diff-hunk hover:underline';
 
 function HunkRow({ text, span }: { text: string; span: number }) {
   return (

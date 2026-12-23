@@ -2,6 +2,7 @@ import { type DynamicModule, Module } from '@nestjs/common';
 import { AccountSettingsStore } from '../accounts/account-settings';
 import { AccountsController } from '../accounts/accounts.controller';
 import { AccountsService } from '../accounts/accounts.service';
+import { ClaudeResetCredits } from '../accounts/claude-reset-credits';
 import { CliProxyController } from '../accounts/cliproxy.controller';
 import { CliProxyService } from '../accounts/cliproxy.service';
 import { ConsoleRelay, RELAY_CONFIG } from '../accounts/console-relay';
@@ -14,17 +15,22 @@ import { ActionLogService } from '../action-log/action-log.service';
 import { ApprovalsService } from '../action-log/approvals.service';
 import { SkillPacksController, SkillsController } from '../skills/skills.controller';
 import { SkillsService } from '../skills/skills.service';
-import { TextGenerationController } from '../text-generation/text-generation.controller';
-import { TextGenerationService } from '../text-generation/text-generation.service';
 import { TriggersService } from '../triggers/triggers.service';
+import { AccessCeilingController } from './access-ceiling.controller';
 import { AccountUsage } from './account-usage';
 import { AGENT_CONFIG, type AgentConfig } from './agent-config';
 import { AgentPagesController } from './agent-pages.controller';
+import { AgentRuntimeSettings } from './agent-runtime-settings';
+import { AgentSkills } from './agent-skills';
+import { AgentUsageReaders } from './agent-usage-readers';
 import { Attachments } from './attachments';
+import { ClaudeModeLimits } from './claude-mode-limits';
+import { CommandReceipts } from './command-receipts';
 import { ConnectionLookup } from './connection-lookup';
 import { ConsoleToolsBridgeController, ConsoleToolsBridges } from './console-tools-bridges';
 import { AgentDrivers } from './drivers/agent-drivers';
 import { ClaudeDriver } from './drivers/claude-driver';
+import { ClaudeModels } from './drivers/claude-models';
 import { CodexDriver } from './drivers/codex-driver';
 import { CodexModels } from './drivers/codex-models';
 import { ConsoleTools } from './drivers/console-tools';
@@ -40,6 +46,7 @@ import { MessageInterceptors } from './message-interceptors';
 import { MessageSearchController, MessageSearchService } from './message-search';
 import { OutputFiles } from './output-files';
 import { ReachableConnections } from './reachable-connections';
+import { RepoSessionDefaultsController } from './repo-session-defaults.controller';
 import { ResumeAtReset } from './resume-at-reset';
 import { Retention } from './retention';
 import { RunAnalytics } from './run-analytics';
@@ -52,8 +59,6 @@ import { AgentRuntime } from './runtime';
 import { SessionCommands } from './session-commands';
 import { SessionFanOut } from './session-fan-out';
 import { SessionForks } from './session-forks';
-import { SessionGroups } from './session-groups';
-import { SessionGroupsController } from './session-groups.controller';
 import { SessionKinds } from './session-kinds';
 import { SessionLifecycle } from './session-lifecycle';
 import { AccountUsageController, AgentRunsController, SessionsController } from './sessions.controller';
@@ -61,6 +66,7 @@ import { SessionsService } from './sessions.service';
 import { SideChats } from './side-chats';
 import { SkillMenuController } from './skill-menu.controller';
 import { SkillMenuService } from './skill-menu.service';
+import { ToolImages } from './tool-images';
 import { Transcripts } from './transcripts';
 import { TurnCheckpoints } from './turn-checkpoints';
 
@@ -87,10 +93,10 @@ export class AgentModule {
         SkillPacksController,
         SkillMenuController,
         ConsoleToolsBridgeController,
-        TextGenerationController,
-        SessionGroupsController,
         AgentPagesController,
         MessageSearchController,
+        AccessCeilingController,
+        RepoSessionDefaultsController,
       ],
       providers: [
         { provide: AGENT_CONFIG, useValue: config },
@@ -100,7 +106,11 @@ export class AgentModule {
         AgentSignIns,
         HarnessRoutes,
         ConsoleRelay,
+        ClaudeResetCredits,
         RunRegistry,
+        CommandReceipts,
+        AgentRuntimeSettings,
+        ClaudeModels,
         SessionKinds,
         MessageInterceptors,
         ConnectionLookup,
@@ -114,6 +124,8 @@ export class AgentModule {
         SideChats,
         SessionCommands,
         Attachments,
+        ClaudeModeLimits,
+        ToolImages,
         OutputFiles,
         ActionLogService,
         ApprovalsService,
@@ -144,11 +156,11 @@ export class AgentModule {
         HandoffSettings,
         AgentRuntime,
         SessionLifecycle,
-        SessionGroups,
         TriggersService,
         SkillsService,
         SkillMenuService,
-        TextGenerationService,
+        AgentSkills,
+        AgentUsageReaders,
       ],
       exports: [
         RunRegistry,
@@ -165,12 +177,10 @@ export class AgentModule {
         ActionLogService,
         AgentRuntime,
         SessionLifecycle,
-        SessionGroups,
         AccountsService,
         AccountSettingsStore,
         TriggersService,
         SkillsService,
-        TextGenerationService,
         TurnCheckpoints,
       ],
     };

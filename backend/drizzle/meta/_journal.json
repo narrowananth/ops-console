@@ -673,6 +673,83 @@
       "when": 1797921200000,
       "tag": "0095_repo_issue_tracker",
       "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "6",
+      "when": 1797922000000,
+      "tag": "0096_repo_setting_overrides",
+      "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "6",
+      "when": 1797922100000,
+      "tag": "0097_session_workspaces_and_repo_identity",
+      "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "6",
+      "when": 1797922200000,
+      "tag": "0098_agent_runtime",
+      "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "6",
+      "when": 1797922300000,
+      "tag": "0099_drop_session_snooze",
+      "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "6",
+      "when": 1797922400000,
+      "tag": "0100_pr_viewed_files",
+      "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "6",
+      "when": 1797923720809,
+      "tag": "0101_claude_5_6_default",
+      "breakpoints": true
+    },
+    {
+      "idx": 102,
+      "version": "6",
+      "when": 1797924020809,
+      "tag": "0102_session_read_at",
+      "breakpoints": true
+    },
+    {
+      "idx": 103,
+      "version": "6",
+      "when": 1797924120809,
+      "tag": "0103_account_read_usage",
+      "breakpoints": true
+    },
+    {
+      "idx": 104,
+      "version": "6",
+      "when": 1797924220809,
+      "tag": "0104_delegation_and_history",
+      "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "6",
+      "when": 1797924320809,
+      "tag": "0105_feedback_reports",
+      "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "6",
+      "when": 1797924420809,
+      "tag": "0106_simpler_console",
+      "breakpoints": true
     }
   ]
 }

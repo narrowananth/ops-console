@@ -1,16 +1,12 @@
 import {
   type FolderBrowse,
   folderBrowseSchema,
-  type IssueTracker,
-  issueTrackerSchema,
   type MessageSearch,
   messageSearchSchema,
   type NewRepoResult,
   newRepoResultSchema,
   type ProjectSearch,
   projectSearchSchema,
-  type Repo,
-  repoSchema,
   type Session,
   sessionSchema,
 } from '@ops-console/shared';
@@ -83,34 +79,6 @@ export function useMessageSearch(q: string) {
       apiGet(`/message-search?${new URLSearchParams({ q: query })}`, z.object({ data: messageSearchSchema })).then(
         (body): MessageSearch => body.data,
       ),
-  });
-}
-
-/** Where Open issues goes for a Repo; null when the Repo names no tracker. */
-export function useIssueTracker(repoId: string | null) {
-  return useQuery({
-    queryKey: ['issue-tracker', repoId],
-    enabled: repoId !== null,
-    staleTime: 60_000,
-    queryFn: () =>
-      apiGet(`/repos/${repoId}/issue-tracker`, z.object({ data: issueTrackerSchema.nullable() })).then(
-        (body): IssueTracker | null => body.data,
-      ),
-  });
-}
-
-/** Sets a Repo's Issue tracker address; null works it out from the folder's `origin` again. */
-export function useSetIssueTracker() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, url }: { id: string; url: string | null }) =>
-      apiSend('PATCH', `/repos/${id}`, { issue_tracker_url: url }, z.object({ data: repoSchema })).then(
-        (body): Repo => body.data,
-      ),
-    onSuccess: (repo) => {
-      void client.invalidateQueries({ queryKey: queryKeys.repos });
-      void client.invalidateQueries({ queryKey: ['issue-tracker', repo.id] });
-    },
   });
 }
 

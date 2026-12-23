@@ -38,7 +38,6 @@ export class SessionAutoSettle {
   }
 
   private async pass(): Promise<number> {
-    const rules = this.lifecycle.rules();
     const all = this.store.db
       .select()
       .from(sessions)
@@ -66,7 +65,7 @@ export class SessionAutoSettle {
         autoSettleDue({
           row: now,
           pulls: states,
-          rules,
+          rules: this.lifecycle.rules(row.repoId),
           now: Date.now(),
           queued: this.queuedCounts([now.id]).get(now.id) ?? 0,
         }),

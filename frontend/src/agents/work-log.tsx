@@ -1,8 +1,10 @@
 import { type Part, type ToolCall, ToolCallKind, ToolCallStatus } from '@ops-console/shared';
-import { type ReactNode, useId, useState } from 'react';
+import { type ReactNode, useContext, useId, useState } from 'react';
 import { CodeLines } from '../components/ui/fenced-block';
 import { languageOfPath, useHighlighted } from '../components/ui/highlight';
 import { FileChange } from './file-change';
+import { ToolImages } from './session-image';
+import { MessagePagesContext, WorkFolder } from './timeline-context';
 import { type Placed, readText, summarizeWork, toolLabel, type WorkPart } from './timeline-model';
 
 type Step = Extract<Part, { kind: 'step' }>;
@@ -85,6 +87,7 @@ function OutputPanel({ tool }: { tool: ToolCall }) {
   const text = read && tool.output !== undefined ? readText(tool.output) : (tool.output ?? '');
   const lang = read && tool.path ? languageOfPath(tool.path) : null;
   const lines = useHighlighted(text, lang);
+  const pages = useContext(MessagePagesContext);
   const cut =
     tool.truncated === true
       ? tool.kind === ToolCallKind.Command
@@ -113,6 +116,7 @@ function OutputPanel({ tool }: { tool: ToolCall }) {
           </code>
         </pre>
       )}
+      {pages && tool.images && tool.images.length > 0 && <ToolImages sessionId={pages.sessionId} names={tool.images} />}
       {(cut || (tool.exit_code !== undefined && tool.exit_code !== null && tool.exit_code !== 0)) && (
         <p className="m-0 text-xs text-neutral-600">
           {tool.exit_code ? `Exit code ${tool.exit_code}. ` : ''}
@@ -193,14 +197,16 @@ function WorkRow({ part, root }: { part: WorkPart; root: string | null }) {
 export function WorkGroup({
   rows,
   live,
-  root = null,
+  root: given,
 }: {
   rows: Placed<WorkPart>[];
   /** The turn is streaming and this run is its last segment. */
   live: boolean;
-  /** The Session's folder: paths inside it show from there. */
+  /** The Session's folder: paths inside it show from there. Left out, the timeline's `WorkFolder`. */
   root?: string | null;
 }) {
+  const folder = useContext(WorkFolder);
+  const root = given === undefined ? folder : given;
   const [open, setOpen] = useState(false);
   const list = useId();
   const parts = rows.map((row) => row.part);

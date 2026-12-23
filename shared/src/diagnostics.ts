@@ -46,8 +46,21 @@ export const logsPageSchema = z.object({
 
 const spanRef = { trace_id: z.string(), span_id: z.string() };
 
+/** The trace file on disk, as `ops-console trace summary` reads it: lines that are no span count as parse errors. */
+export const traceFileStateSchema = z.object({
+  path: z.string(),
+  /** The active file and the rotated ones that exist. */
+  files: z.number().int(),
+  bytes: z.number().int(),
+  spans: z.number().int(),
+  parse_errors: z.number().int(),
+});
+export type TraceFileState = z.infer<typeof traceFileStateSchema>;
+
 export const traceSummarySchema = z.object({
   read_at: z.string(),
+  /** Null when no trace file is written yet, or it could not be read. */
+  file: traceFileStateSchema.nullable().default(null),
   span_count: z.number().int(),
   failure_count: z.number().int(),
   slow_count: z.number().int(),
@@ -61,6 +74,8 @@ export const traceSummarySchema = z.object({
       failure_count: z.number().int(),
       average_ms: z.number(),
       max_ms: z.number(),
+      /** Mean heap growth while one ran, from the spans that measure it (API requests); null when none does. */
+      average_heap_delta_bytes: z.number().nullable().default(null),
     }),
   ),
   slowest_spans: z.array(z.object({ name: z.string(), duration_ms: z.number(), ended_at: z.string(), ...spanRef })),
@@ -81,6 +96,9 @@ export enum ProcessKind {
   Terminal = 'terminal',
   Other = 'other',
 }
+
+/** The windows the Resources section offers, as t3code's: 5, 15, 30 and 60 minutes. */
+export const RESOURCE_WINDOWS_MS = [5 * 60_000, 15 * 60_000, 30 * 60_000, 60 * 60_000] as const;
 
 export const RESOURCE_WINDOW_MAX_MS = 60 * 60_000;
 
@@ -107,8 +125,39 @@ export const resourceHistorySchema = z.object({
       max_cpu_percent: z.number(),
       max_rss_bytes: z.number(),
       max_process_count: z.number().int(),
+      /** Bytes read and written a second, all processes together; null where this OS gives no I/O counts. */
+      read_bytes_per_s: z.number().nullable().default(null),
+      write_bytes_per_s: z.number().nullable().default(null),
     }),
   ),
+  /** Across the whole window. */
+  stats: z
+    .object({
+      samples: z.number().int(),
+      avg_cpu_percent: z.number(),
+      max_cpu_percent: z.number(),
+      avg_rss_bytes: z.number(),
+      max_rss_bytes: z.number(),
+      max_process_count: z.number().int(),
+      read_bytes: z.number().nullable(),
+      write_bytes: z.number().nullable(),
+    })
+    .nullable()
+    .default(null),
+  /** CPU, memory and I/O per kind of process: what the agents, MCP servers and terminals each cost. */
+  by_kind: z
+    .array(
+      z.object({
+        kind: z.enum(ProcessKind),
+        avg_cpu_percent: z.number(),
+        current_rss_bytes: z.number(),
+        read_bytes: z.number().nullable(),
+        write_bytes: z.number().nullable(),
+      }),
+    )
+    .default([]),
+  /** This OS reports bytes read and written per process: Linux and Windows do, macOS does not without privileges. */
+  io_supported: z.boolean().default(false),
   top_processes: z.array(
     z.object({
       process_key: z.string(),
@@ -120,11 +169,52 @@ export const resourceHistorySchema = z.object({
       current_rss_bytes: z.number(),
       max_rss_bytes: z.number(),
       sample_count: z.number().int(),
+      read_bytes: z.number().nullable().default(null),
+      write_bytes: z.number().nullable().default(null),
     }),
   ),
   error: z.string().nullable(),
 });
 export type ResourceHistory = z.infer<typeof resourceHistorySchema>;
+
+/** Where the resource readings stand: how often they run, the last one, and the last error. */
+export const collectorHealthSchema = z.object({
+  interval_ms: z.number().int(),
+  last_sample_at: z.string().nullable(),
+  samples: z.number().int(),
+  error: z.string().nullable(),
+});
+export type CollectorHealth = z.infer<typeof collectorHealthSchema>;
+
+/** `GET /diagnostics/system`: the machine the daemon runs on, and what the daemon itself takes of it. */
+export const systemFootprintSchema = z.object({
+  read_at: z.string(),
+  platform: z.string(),
+  arch: z.string(),
+  cpus: z.number().int(),
+  /** Cores the daemon may use when a cgroup caps it (containers, systemd); null with no cap. */
+  cpu_limit: z.number().nullable(),
+  /** 1, 5 and 15 minute load averages; null on Windows, which has none. */
+  load_average: z.tuple([z.number(), z.number(), z.number()]).nullable(),
+  total_memory_bytes: z.number(),
+  free_memory_bytes: z.number(),
+  /** A cgroup memory cap; null with none. */
+  memory_limit_bytes: z.number().nullable(),
+  data_folder: z.string(),
+  disk_free_bytes: z.number().nullable(),
+  disk_total_bytes: z.number().nullable(),
+  daemon: z.object({
+    pid: z.number().int(),
+    uptime_seconds: z.number(),
+    rss_bytes: z.number(),
+    heap_used_bytes: z.number(),
+    heap_total_bytes: z.number(),
+  }),
+  collector: collectorHealthSchema,
+  /** Where the daemon log and trace files are. */
+  logs_folder: z.string(),
+});
+export type SystemFootprint = z.infer<typeof systemFootprintSchema>;
 
 export enum ProcessSignal {
   Interrupt = 'SIGINT',
@@ -139,6 +229,8 @@ export const childProcessSchema = z.object({
   kind: z.enum(ProcessKind),
   /** A Session process's name; null for the rest. */
   label: z.string().nullable(),
+  /** The command line's shape: program, flag names and a script's file name, every value hidden as `…`. */
+  command: z.string().nullable().default(null),
   status: z.string(),
   cpu_percent: z.number(),
   rss_bytes: z.number(),
@@ -168,6 +260,7 @@ export type SignalProcess = z.infer<typeof signalProcessSchema>;
 export enum OtlpSignal {
   Traces = 'traces',
   Logs = 'logs',
+  Metrics = 'metrics',
 }
 
 export enum OtlpSource {
@@ -191,6 +284,8 @@ export const savedOtlpUrlSchema = z
 export const otlpExportSettingSchema = z.object({
   traces_url: savedOtlpUrlSchema.nullable(),
   logs_url: savedOtlpUrlSchema.nullable(),
+  /** Off until the operator sets it: the console sends no metrics anywhere on its own. */
+  metrics_url: savedOtlpUrlSchema.nullable().default(null),
 });
 export type OtlpExportSetting = z.infer<typeof otlpExportSettingSchema>;
 
@@ -210,7 +305,13 @@ export const otlpSignalStateSchema = z.object({
 });
 export type OtlpSignalState = z.infer<typeof otlpSignalStateSchema>;
 
-export const otlpExportSchema = z.object({ traces: otlpSignalStateSchema, logs: otlpSignalStateSchema });
+export const otlpExportSchema = z.object({
+  traces: otlpSignalStateSchema,
+  logs: otlpSignalStateSchema,
+  /** Why the Managed policy keeps export off, whatever the settings or environment say; null when it allows it. */
+  policy_denied: z.string().nullable(),
+  metrics: otlpSignalStateSchema,
+});
 export type OtlpExport = z.infer<typeof otlpExportSchema>;
 
 export const otlpCheckBodySchema = z.object({
@@ -225,3 +326,30 @@ export const otlpCheckResultSchema = z.discriminatedUnion('result', [
   z.object({ result: z.literal('unreachable'), timed_out: z.boolean() }),
 ]);
 export type OtlpCheckResult = z.infer<typeof otlpCheckResultSchema>;
+
+/** A heap snapshot the daemon wrote: where, and how big. */
+export const heapSnapshotSchema = z.object({ path: z.string(), bytes: z.number().int() });
+export type HeapSnapshot = z.infer<typeof heapSnapshotSchema>;
+
+/** What the daemon writes to its log: lines below `level` are left out; `websocket_events` adds a line per pushed event. */
+export const daemonLogSettingSchema = z.object({
+  level: z.enum(LogLevel),
+  websocket_events: z.boolean(),
+});
+export type DaemonLogSetting = z.infer<typeof daemonLogSettingSchema>;
+export const DAEMON_LOG_DEFAULT: DaemonLogSetting = { level: LogLevel.Info, websocket_events: false };
+
+/** Most spans one `POST /diagnostics/browser-spans` carries. */
+export const BROWSER_SPAN_BATCH = 100;
+
+/** A span the web client timed: a page view or a request as the browser saw it. Names never hold ids. */
+export const browserSpanSchema = z.object({
+  name: z.string().min(1).max(200),
+  start_ms: z.number().nonnegative(),
+  end_ms: z.number().nonnegative(),
+  attributes: z.record(z.string().max(100), z.union([z.string().max(500), z.number()])).default({}),
+  failure: z.string().max(500).nullable().default(null),
+});
+export type BrowserSpan = z.infer<typeof browserSpanSchema>;
+export const browserSpansBodySchema = z.object({ spans: z.array(browserSpanSchema).max(BROWSER_SPAN_BATCH) });
+export type BrowserSpansBody = z.infer<typeof browserSpansBodySchema>;

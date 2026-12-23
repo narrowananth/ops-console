@@ -1,8 +1,16 @@
 import type { McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-sdk';
 import { Inject, Injectable } from '@nestjs/common';
-import { AccessMode, ActionKind, type LogSource, RunPurpose } from '@ops-console/shared';
+import { AccessMode, ActionKind, FeedbackMode, type LogSource, RunPurpose } from '@ops-console/shared';
 import { redact } from '../../action-log/redact';
 import { STORE, type Store } from '../../db/store';
+import {
+  ANSWER_SESSION_QUESTION_TOOL,
+  CANCEL_SESSIONS_TOOL,
+  SEND_TO_SESSION_TOOL,
+  type SessionDelegation,
+  sendToSessionInputSchema,
+} from '../delegation-tools';
+import type { FeedbackRecorder } from '../feedback-tool';
 import { HTML_RENDER_TOOL_NAME } from '../html-render-tool';
 import { HtmlRenders } from '../html-renders';
 import { type IntegrationInput, integrationInputSchema, runCli } from '../integration-cli';
@@ -26,8 +34,6 @@ import {
 } from '../pull-request-tool';
 import type { SessionReader } from '../read-session-tool';
 import { isOperatorChat, type Run } from '../runs';
-import { SESSION_GROUP_WRITE_TOOLS } from '../session-group-tools';
-import { SessionGroups } from '../session-groups';
 import {
   BROWSER_EVALUATE_TOOL,
   BROWSER_QUIET_TOOLS,
@@ -40,6 +46,7 @@ import {
   startProcessInputSchema,
 } from '../session-tools';
 import { parseSetupCall, type SetupTools, setupToolOf } from '../setup-tools';
+import { SET_THEME_TOOL, setThemeInputSchema, type ThemeTools } from '../theme-tools';
 
 /** The console's own tools one run gets, whichever agent runs it. */
 export type RunConsoleTools = {
@@ -79,10 +86,15 @@ export class ConsoleTools {
   processTools: ProcessTools | null = null;
   /** Who reads a Session's conversation for `read_session`. Set once by the runtime. */
   sessionReader: SessionReader | null = null;
+  /** Who reads and sets the Environment theme. Set once by the Themes module. */
+  themeTools: ThemeTools | null = null;
+  /** Who follows Spawned Sessions and messages other Sessions. Set once by the Workspace. */
+  delegation: SessionDelegation | null = null;
+  /** Who keeps the agent's Feedback reports. Set once by the Feedback module. */
+  feedback: FeedbackRecorder | null = null;
 
   constructor(
     @Inject(OutputFiles) private readonly outputs: OutputFiles,
-    @Inject(SessionGroups) private readonly sessionGroups: SessionGroups,
     @Inject(STORE) private readonly store: Store,
     @Inject(HtmlRenders) private readonly htmlRenders: HtmlRenders,
   ) {}
@@ -129,9 +141,8 @@ export class ConsoleTools {
       offersNewRelicQuery(run.purpose, logSource) && this.newRelicQuery?.offers() ? this.newRelicQuery : null;
     // The operator's chat, and any run that opened with a handoff, reads its own Session's conversation.
     const reader = operatorChat || run.handedOver ? this.sessionReader : null;
-    // The Session group tools: the operator's chat, while groups are on (docs/specs/session-groups.md).
-    const groups =
-      operatorChat && this.sessionGroups.enabled() ? { groups: this.sessionGroups, store: this.store } : null;
+    // `list_sessions`, with `read_session`: the operator's chat finds a Session, archived ones too, and reads it.
+    const sessionList = operatorChat && reader ? this.store : null;
     // HTML renders: the operator's chat. A Session in Full access may have the daemon read a page file and local images.
     const html = operatorChat
       ? {
@@ -140,6 +151,13 @@ export class ConsoleTools {
           callId: () => run.renderCallIds.shift() ?? '',
         }
       : null;
+    // The theme tools: the operator's chat, which restyles the console when asked.
+    const theme = operatorChat ? this.themeTools : null;
+    // Following Spawned Sessions and messaging other Sessions: the operator's chat, a Spawned Session's included.
+    const delegation = operatorChat ? this.delegation : null;
+    // Feedback reports: the operator's chat, unless they are off (docs/specs/server-remaining.md).
+    const feedback =
+      operatorChat && this.feedback && this.feedback.setting().mode !== FeedbackMode.Off ? this.feedback : null;
     const offered = {
       opener,
       prAction,
@@ -152,8 +170,11 @@ export class ConsoleTools {
       processes,
       setup,
       reader,
-      groups,
+      sessionList,
+      delegation,
       html,
+      theme,
+      feedback,
     };
     const names = Object.entries(offered)
       .filter(([, one]) => one)
@@ -186,13 +207,33 @@ export class ConsoleTools {
       const repos = parsed.data.sessions.map((entry) => entry.repo);
       return { kind: ActionKind.Query, target: repos.join(', '), command: `spawn_sessions ${repos.join(', ')}` };
     }
+    if (toolName === SEND_TO_SESSION_TOOL) {
+      const parsed = sendToSessionInputSchema.safeParse(toolInput);
+      return parsed.success
+        ? {
+            kind: ActionKind.Message,
+            target: `session ${parsed.data.session_id}`,
+            command: `send_to_session ${parsed.data.session_id}: ${redact(parsed.data.text).slice(0, 500)}`,
+          }
+        : null;
+    }
+    if (toolName === CANCEL_SESSIONS_TOOL || toolName === ANSWER_SESSION_QUESTION_TOOL) {
+      return { kind: ActionKind.Query, target: 'spawned sessions', command: stepText(toolName, toolInput) };
+    }
     if (toolName === HTML_RENDER_TOOL_NAME) {
       // The tool reads its call id from here: the page is kept under it, and the Session page finds it by it.
       run.renderCallIds.push(stepId);
       return null;
     }
-    if (SESSION_GROUP_WRITE_TOOLS.has(toolName)) {
-      return { kind: ActionKind.Query, target: 'session groups', command: stepText(toolName, toolInput) };
+    if (toolName === SET_THEME_TOOL) {
+      const parsed = setThemeInputSchema.safeParse(toolInput);
+      if (!parsed.success) return null;
+      const { theme_id, theme, appearance } = parsed.data;
+      const parts = [
+        theme_id === undefined ? null : `${theme ? 'publish and use' : 'use'} theme ${theme_id}`,
+        appearance === undefined ? null : `mode ${appearance}`,
+      ].filter((part) => part !== null);
+      return { kind: ActionKind.Query, target: 'theme', command: `set_theme ${parts.join(', ')}` };
     }
     if (toolName === JOIN_REPO_TOOL) {
       const parsed = joinRepoInputSchema.safeParse(toolInput);

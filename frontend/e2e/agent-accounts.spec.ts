@@ -308,6 +308,7 @@ test('Settings › Accounts reads CLIProxy, Agent accounts with a group per agen
     'Agent accounts',
     'Account switching',
     'Defaults for new sessions',
+    'Models',
     'Agent CLIs',
   ]);
   const view = pane.getByRole('region', { name: 'Agent accounts' });
@@ -378,14 +379,18 @@ test('an agent with no account shows its empty state, and its card in Add an acc
   await expect(page.getByText('Could not load the agent accounts.')).toHaveCount(0);
 });
 
-test('General holds Language and time, Background work and On this machine, and no account', async ({ page }) => {
+test('General holds Language and time, Confirmations, Sidebar and lists, Background work and On this machine, and no account', async ({
+  page,
+}) => {
   await routeAccounts(page, TWO);
   await page.goto(`${daemon.url}/settings?tab=general#token=${daemon.token}`);
 
   const pane = page.getByRole('region', { name: 'General', exact: true });
   await expect(pane.getByRole('heading', { level: 2 })).toHaveText([
-    // Confirmations shows in the Desktop app only.
+    // Confirmations holds this browser's asks; only its Quit shortcut row is the Desktop app's.
     'Language and time',
+    'Confirmations',
+    'Sidebar and lists',
     'Background work',
     'On this machine',
   ]);
@@ -414,7 +419,11 @@ test('Add an account has a card per agent, whose menu starts the sign-in it name
   await card.focus();
   await page.keyboard.press('Enter');
   const menu = page.getByRole('menu', { name: 'Add a Claude Code account' });
-  await expect(menu.getByRole('menuitem')).toHaveText(['Sign in in this browser', 'Get a sign-in link']);
+  await expect(menu.getByRole('menuitem')).toHaveText([
+    'Sign in in this browser',
+    'Get a sign-in link',
+    'Name it first…',
+  ]);
   await expect(menu.getByRole('menuitem', { name: 'Sign in in this browser' })).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(menu.getByRole('menuitem', { name: 'Get a sign-in link' })).toBeFocused();
@@ -555,7 +564,7 @@ test('Google Gemini and Antigravity sign in in this browser only: no sign-in lin
   for (const agent of ['Google Gemini', 'Antigravity']) {
     await openMenu(page, page.getByRole('button', { name: `Add a ${agent} account` }));
     const menu = page.getByRole('menu', { name: `Add a ${agent} account` });
-    await expect(menu.getByRole('menuitem')).toHaveText(['Sign in in this browser']);
+    await expect(menu.getByRole('menuitem')).toHaveText(['Sign in in this browser', 'Name it first…']);
     await page.keyboard.press('Escape');
   }
 });
@@ -765,7 +774,14 @@ test('the composer picker has a rail of the agents that can run, each with its o
   await expect(rail.getByRole('tab')).toHaveText(['Claude Code', 'Codex', 'Google Gemini']);
   await expect(rail.getByRole('tab', { name: 'Claude Code' })).toHaveAttribute('aria-selected', 'true');
   const models = dialog.getByRole('listbox', { name: 'Model' });
-  await expect(models.getByRole('option')).toHaveText([/Opus 5\.5/, /Sonnet 5\.5/, /Haiku/, /Fable/]);
+  await expect(models.getByRole('option')).toHaveText([
+    /Opus 5\.5/,
+    /Sonnet 5\.5/,
+    /Opus 5\.6/,
+    /Sonnet 5\.6/,
+    /Haiku/,
+    /Fable/,
+  ]);
 
   await rail.getByRole('tab', { name: 'Google Gemini' }).click();
   await expect(models.getByRole('option')).toHaveText([/Gemini 3 Pro Preview/]);
@@ -819,7 +835,7 @@ test('a saved default model the plan does not offer reads by name, never its id,
 
   const defaults = page.getByRole('region', { name: 'Defaults for new sessions' });
   await expect(defaults.getByRole('button', { name: 'Default agent' })).toHaveText('Codex');
-  const model = defaults.getByRole('button', { name: 'Default model' });
+  const model = defaults.getByRole('button', { name: 'Default model', exact: true });
   await expect(model).toHaveText('GPT 6.3 Astra');
   await expect(defaults).toContainText('GPT 6.3 Astra is not on your plan; pick another.');
   await expect(page.getByRole('main')).not.toContainText('gpt-6.3-astra');
@@ -829,7 +845,9 @@ test('a saved default model the plan does not offer reads by name, never its id,
   await expect(list.getByRole('option', { name: /GPT 6\.3 Astra.*Not on your plan/ })).toBeDisabled();
 });
 
-test('the sidebar card opens Agent accounts, with each agent that has an account under its name', async ({ page }) => {
+test("the sidebar card's arrow opens Agent accounts, with each agent that has an account under its name", async ({
+  page,
+}) => {
   await routeAccounts(page, TWO);
   await page.goto(`${daemon.url}/#token=${daemon.token}`);
 
@@ -862,6 +880,8 @@ test('the composer model picker lists Claude Code models from the models endpoin
   await expect(dialog.getByRole('listbox', { name: 'Model' }).getByRole('option')).toHaveText([
     /Opus 5\.5/,
     /Sonnet 5\.5/,
+    /Opus 5\.6/,
+    /Sonnet 5\.6/,
     /Haiku/,
     /Fable/,
   ]);
@@ -892,7 +912,7 @@ test("a Session that has run offers every signed-in agent's models, and edit and
   // Any agent carries the Session on: another agent's model moves it there from its next run.
   const rail = dialog.getByRole('tablist', { name: 'Agent' });
   await expect(rail.getByRole('tab')).toHaveText(['Claude Code', 'Codex']);
-  await expect(listbox.getByRole('option')).toHaveText([/Opus/, /Sonnet/, /Haiku/, /Fable/]);
+  await expect(listbox.getByRole('option')).toHaveText([/Opus/, /Sonnet/, /Opus/, /Sonnet/, /Haiku/, /Fable/]);
   await page.keyboard.press('Escape');
 
   await expect(page.getByText('add a health check')).toBeVisible();

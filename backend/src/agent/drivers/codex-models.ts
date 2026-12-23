@@ -54,6 +54,21 @@ const modelListSchema = z.object({
   nextCursor: z.string().nullable().optional(),
 });
 
+const skillsListSchema = z.object({
+  data: z.array(
+    z.object({
+      skills: z.array(
+        z.object({
+          name: z.string(),
+          description: z.string(),
+          shortDescription: z.string().nullable().optional(),
+          enabled: z.boolean(),
+        }),
+      ),
+    }),
+  ),
+});
+
 /** Pages of `model/list` read at most; the catalog fits in one. */
 const MAX_PAGES = 5;
 
@@ -174,13 +189,38 @@ export class CodexModels {
     else this.kept.delete(accountId);
   }
 
-  private async read(tokens: ChatgptTokens, env: Record<string, string>, waitMs: number): Promise<CodexModel[]> {
+  private read(tokens: ChatgptTokens, env: Record<string, string>, waitMs: number): Promise<CodexModel[]> {
+    return this.withServer(tokens, env, waitMs, readCatalog);
+  }
+
+  /**
+   * Codex's own skills for `folder` (`skills/list`): the user's, the Repo's and its plugins', as Codex finds them.
+   * Disabled ones are left out. Needs no sign-in.
+   */
+  async skills(folder: string, waitMs: number): Promise<{ name: string; description: string }[]> {
+    const listed = await this.withServer(null, {}, waitMs, async (server) =>
+      skillsListSchema.parse(await server.request('skills/list', { cwds: [folder] })),
+    );
+    return listed.data.flatMap((entry) =>
+      entry.skills
+        .filter((skill) => skill.enabled)
+        .map((skill) => ({ name: skill.name, description: skill.shortDescription ?? skill.description })),
+    );
+  }
+
+  /** Runs `work` on an app-server of its own, as `tokens`' account when given, and closes it after or at `waitMs`. */
+  async withServer<T>(
+    tokens: ChatgptTokens | null,
+    env: Record<string, string>,
+    waitMs: number,
+    work: (server: CodexAppServer) => Promise<T>,
+  ): Promise<T> {
     const server = CodexAppServer.start(this.launch(), await codexHome(this.dataDir), [EPHEMERAL_AUTH], env);
     // A read that hangs ends with the wait, not with the daemon.
     setTimeout(() => server.close(), waitMs).unref();
     try {
       await openSession(server, tokens);
-      return await readCatalog(server);
+      return await work(server);
     } finally {
       server.close();
     }

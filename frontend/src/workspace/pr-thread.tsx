@@ -1,10 +1,19 @@
-import { GitHost, PrAction, type PrComment, type PullRequestDetail } from '@ops-console/shared';
+import {
+  GitHost,
+  PR_REACTION_EMOJI,
+  PrAction,
+  PrCapability,
+  type PrComment,
+  PrReaction,
+  type PullRequestDetail,
+} from '@ops-console/shared';
 import { createContext, useContext, useMemo, useState } from 'react';
 import { z } from 'zod';
 import { MenuButton, MenuItem } from '../browser/menu-button';
 import { Button, Spinner } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { Markdown } from '../components/ui/markdown';
+import { useEditComment, useReact } from '../lib/pr-host-queries';
 import { useDeleteComment, usePostComment, useResolveComment } from '../lib/queries';
 import { useStored } from '../lib/remember';
 import { ago } from '../monitor/scan-scope';
@@ -26,6 +35,8 @@ export function CommentComposer(props: {
   onSubmit: (body: string, done: () => void) => void;
   onCancel?: () => void;
   autoFocus?: boolean;
+  /** A second way to send, such as Add to review: given the text, and `done` to clear the box. */
+  secondary?: { label: string; title: string; onSubmit: (body: string, done: () => void) => void };
 }) {
   const [body, setBody] = useStored(`workspace.draft.${props.draft}`, z.string(), '');
   const cancel = () => {
@@ -67,11 +78,24 @@ export function CommentComposer(props: {
               Cancel
             </Button>
           )}
+          {props.secondary && (
+            <Button
+              className="px-2.5 py-1 text-xs"
+              title={props.secondary.title}
+              disabled={props.pending || body.trim() === ''}
+              // The box keeps focus, so it does not shrink under the pointer between press and release.
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => props.secondary?.onSubmit(body, () => setBody(''))}
+            >
+              {props.secondary.label}
+            </Button>
+          )}
           <Button
             variant="primary"
             className="px-2.5 py-1 text-xs"
             title="Posts on the Git host under your name"
             disabled={props.pending || body.trim() === ''}
+            onMouseDown={(event) => event.preventDefault()}
             onClick={submit}
           >
             {props.pending && <Spinner />}
@@ -96,8 +120,11 @@ export const ThreadActionsContext = createContext<ThreadActions | null>(null);
 
 const SESSION_BUSY = 'The Session is working on this pull request';
 
-/** A comment of yours: the three-dot button with Delete, which asks first, since the host keeps no copy. */
-function CommentMenu({ onDelete }: { onDelete: () => void }) {
+/**
+ * A comment of yours: the three-dot button with Edit, where the host allows it, and Delete, which asks first, since the
+ * host keeps no copy.
+ */
+function CommentMenu({ onEdit, onDelete }: { onEdit?: () => void; onDelete: () => void }) {
   return (
     <MenuButton
       icon
@@ -105,14 +132,26 @@ function CommentMenu({ onDelete }: { onDelete: () => void }) {
       width="w-40"
       className="ml-auto"
       menuChildren={(close) => (
-        <MenuItem
-          onClick={() => {
-            close();
-            onDelete();
-          }}
-        >
-          Delete
-        </MenuItem>
+        <>
+          {onEdit && (
+            <MenuItem
+              onClick={() => {
+                close();
+                onEdit();
+              }}
+            >
+              Edit
+            </MenuItem>
+          )}
+          <MenuItem
+            onClick={() => {
+              close();
+              onDelete();
+            }}
+          >
+            Delete
+          </MenuItem>
+        </>
       )}
     >
       <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden fill="currentColor">
@@ -121,6 +160,124 @@ function CommentMenu({ onDelete }: { onDelete: () => void }) {
         <circle cx="13" cy="8" r="1.4" />
       </svg>
     </MenuButton>
+  );
+}
+
+/** A comment's text in a box to change it; Save posts it to the host, Escape or Cancel leaves it as it was. */
+function CommentEditor({
+  comment,
+  pending,
+  error,
+  onSave,
+  onCancel,
+}: {
+  comment: PrComment;
+  pending: boolean;
+  error: Error | null;
+  onSave: (body: string) => void;
+  onCancel: () => void;
+}) {
+  const [body, setBody] = useState(comment.body);
+  const save = () => {
+    if (body.trim() !== '' && !pending) onSave(body);
+  };
+  return (
+    <div className="mt-1 flex flex-col gap-1.5">
+      <textarea
+        aria-label="Edit comment"
+        value={body}
+        // biome-ignore lint/a11y/noAutofocus: the box opens because the operator chose Edit
+        autoFocus
+        onChange={(event) => setBody(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) save();
+          if (event.key === 'Escape') onCancel();
+        }}
+        className="field-sizing-content min-h-14 w-full resize-y rounded-md border border-divider bg-card px-2 py-1.5 font-body text-[13px] leading-relaxed text-text outline-none focus:border-accent-400"
+      />
+      <div className="flex items-center gap-1.5">
+        {error && (
+          <span role="alert" className="text-xs text-accent-700">
+            {error.message}
+          </span>
+        )}
+        <span className="ml-auto flex gap-1.5">
+          <Button className="px-2.5 py-1 text-xs" onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button
+            variant="primary"
+            className="px-2.5 py-1 text-xs"
+            disabled={pending || body.trim() === '' || body === comment.body}
+            onClick={save}
+          >
+            {pending && <Spinner />}
+            Save
+          </Button>
+        </span>
+      </div>
+    </div>
+  );
+}
+
+/** The reactions under a comment: each with its count, pressed when it is yours, and a menu to add one of your own. */
+function Reactions({
+  comment,
+  pending,
+  onReact,
+}: {
+  comment: PrComment;
+  pending: boolean;
+  onReact: (reaction: PrReaction, on: boolean) => void;
+}) {
+  const shown = comment.reactions.filter((one) => one.count > 0);
+  return (
+    <div className="mt-1.5 flex flex-wrap items-center gap-1">
+      {shown.map((one) => (
+        <button
+          key={one.reaction}
+          type="button"
+          aria-pressed={one.mine}
+          aria-label={`${one.reaction} reaction, ${one.count}`}
+          disabled={pending}
+          onClick={() => onReact(one.reaction, !one.mine)}
+          className={`cursor-pointer rounded-full border px-2 py-px text-xs ${one.mine ? 'border-accent-300 bg-accent-100' : 'border-line bg-card hover:bg-neutral-200'}`}
+        >
+          {PR_REACTION_EMOJI[one.reaction]} {one.count}
+        </button>
+      ))}
+      <MenuButton
+        icon
+        label="Add a reaction"
+        width="w-auto"
+        menuChildren={(close) => (
+          <div className="flex gap-0.5 p-1">
+            {Object.values(PrReaction).map((reaction) => {
+              const mine = comment.reactions.some((one) => one.reaction === reaction && one.mine);
+              return (
+                <button
+                  key={reaction}
+                  type="button"
+                  aria-label={`React ${reaction}`}
+                  aria-pressed={mine}
+                  onClick={() => {
+                    close();
+                    onReact(reaction, !mine);
+                  }}
+                  className={`cursor-pointer rounded-md border-0 px-1.5 py-1 text-base ${mine ? 'bg-accent-100' : 'bg-transparent hover:bg-neutral-200'}`}
+                >
+                  {PR_REACTION_EMOJI[reaction]}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      >
+        <span aria-hidden className="text-xs text-neutral-700">
+          ☺+
+        </span>
+      </MenuButton>
+    </div>
   );
 }
 
@@ -174,6 +331,11 @@ export function Thread({
   const post = usePostComment(repoId, number);
   const resolve = useResolveComment(repoId, number);
   const remove = useDeleteComment(repoId, number);
+  const edit = useEditComment(repoId, number);
+  const react = useReact(repoId, number);
+  const [editing, setEditing] = useState<string | null>(null);
+  const editable = pr.capabilities.includes(PrCapability.EditComment);
+  const reactable = pr.capabilities.includes(PrCapability.Reactions);
   const actions = useContext(ThreadActionsContext);
   const refs = useMemo(() => pullRequestRefs(pr), [pr]);
   const [replying, setReplying] = useStored(`workspace.replying.${repoId}#${number}.${root.id}`, z.boolean(), false);
@@ -247,6 +409,14 @@ export function Thread({
                   </span>
                   {comment.is_mine && (
                     <CommentMenu
+                      onEdit={
+                        editable
+                          ? () => {
+                              edit.reset();
+                              setEditing(comment.id);
+                            }
+                          : undefined
+                      }
                       onDelete={() => {
                         remove.reset();
                         setDeleting(comment);
@@ -254,7 +424,26 @@ export function Thread({
                     />
                   )}
                 </div>
-                <Markdown source={comment.body} refs={refs} className="mt-1" />
+                {editing === comment.id ? (
+                  <CommentEditor
+                    comment={comment}
+                    pending={edit.isPending}
+                    error={edit.error}
+                    onCancel={() => setEditing(null)}
+                    onSave={(body) =>
+                      edit.mutate({ comment_id: comment.id, body }, { onSuccess: () => setEditing(null) })
+                    }
+                  />
+                ) : (
+                  <Markdown source={comment.body} refs={refs} className="mt-1" />
+                )}
+                {reactable && (
+                  <Reactions
+                    comment={comment}
+                    pending={react.isPending}
+                    onReact={(reaction, on) => react.mutate({ comment_id: comment.id, reaction, on })}
+                  />
+                )}
               </div>
             </div>
           ))}
@@ -338,9 +527,9 @@ export function Thread({
               </>
             )}
           </div>
-          {resolve.error && (
+          {(resolve.error ?? react.error) && (
             <div role="alert" className="px-3 pb-2 text-xs text-accent-700">
-              {resolve.error.message}
+              {(resolve.error ?? react.error)?.message}
             </div>
           )}
         </>

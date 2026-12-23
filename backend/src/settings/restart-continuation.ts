@@ -3,6 +3,7 @@ import type { PlannedRestartReason } from '@ops-console/shared';
 import { plannedRestartSchema } from '@ops-console/shared';
 import { z } from 'zod';
 import { STORE, type Store } from '../db/store';
+import { RepoSettingsService } from './repo-settings.service';
 import { SettingsRegistry } from './settings.registry';
 import { SettingsService } from './settings.service';
 
@@ -23,13 +24,18 @@ export class RestartContinuation {
     @Inject(STORE) private readonly store: Store,
     @Inject(SettingsService) private readonly settings: SettingsService,
     @Inject(SettingsRegistry) registry: SettingsRegistry,
+    @Inject(RepoSettingsService) private readonly repoSettings: RepoSettingsService,
   ) {
     registry.register({ key: CONTINUE_AFTER_RESTART, schema: z.boolean(), default: true });
     registry.register({ key: PLANNED_RESTART, schema: storedPlan, default: null });
   }
 
-  enabled(): boolean {
-    return this.settings.get(CONTINUE_AFTER_RESTART, z.boolean());
+  /** The daemon's choice, or a Repo's own for its Sessions. */
+  enabled(repoId: string | null = null): boolean {
+    return (
+      this.repoSettings.override<boolean>(repoId, 'continue_after_restart') ??
+      this.settings.get(CONTINUE_AFTER_RESTART, z.boolean())
+    );
   }
 
   /**

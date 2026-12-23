@@ -18,18 +18,18 @@ import {
   type Effort,
   type EndpointAuth,
   type FailureClass,
+  type FeedbackKind,
+  type FeedbackSource,
   type FixStage,
   type FixStatus,
   type GitHost,
   type Harness,
   type HealthStatus,
   InteractionMode,
-  type LayoutCommandKind,
   type LogSource,
   type McpScope,
   type McpTransport,
   type ModelId,
-  type PairedDeviceRoute,
   type PrAction,
   type ReportKind,
   type ReviewDecision,
@@ -45,10 +45,9 @@ import {
   SessionState,
   type SettledBy,
   type Severity,
+  type SpawnRole,
   type SubagentStatus,
-  type TextGeneratorKind,
-  type WorktreeSubmodules,
-  type WritingStyle,
+  WorkspaceMode,
 } from '@ops-console/shared';
 import { sql } from 'drizzle-orm';
 import {
@@ -86,30 +85,6 @@ export const settings = sqliteTable(
 );
 
 const bool = (name: string) => integer(name, { mode: 'boolean' });
-
-/** A browser on another machine that paired with a Pairing code (ADR 0003). Expiry is read from `last_seen_at`. */
-export const pairedDevices = sqliteTable(
-  'paired_devices',
-  {
-    id: text().primaryKey().notNull(),
-    name: text().notNull(),
-    /** SHA-256 of the Device token, hex; the token itself is never stored. */
-    tokenHash: text('token_hash').notNull().unique(),
-    /** JSON array of Scope names; always holds `read`. */
-    scopes: text().notNull(),
-    route: text().$type<PairedDeviceRoute>().notNull(),
-    userAgent: text('user_agent'),
-    /** The address its last request came from; loopback behind Tailscale Serve. */
-    lastAddress: text('last_address'),
-    createdAt: text('created_at').notNull().default(nowIso),
-    lastSeenAt: text('last_seen_at').notNull().default(nowIso),
-    /** Set by Revoke or Forget this console. */
-    revokedAt: text('revoked_at'),
-    /** Null while the device waits for approval on the console's machine. */
-    approvedAt: text('approved_at'),
-  },
-  (table) => [index('paired_devices_seen_idx').on(table.lastSeenAt)],
-);
 
 export const claudeAccounts = sqliteTable(
   'claude_accounts',
@@ -149,6 +124,8 @@ export const claudeAccounts = sqliteTable(
     endpointAuth: text('endpoint_auth').$type<EndpointAuth>(),
     /** Whether `account-endpoint:<id>` holds the endpoint's key; the key itself is never here. */
     endpointHasKey: integer('endpoint_has_key', { mode: 'boolean' }).notNull().default(false),
+    /** Off, the console never reads the account's usage from its provider; its runs still report theirs. */
+    readUsage: bool('read_usage').notNull().default(true),
   },
   (table) => [
     uniqueIndex('claude_accounts_config_dir_idx').on(sql`ifnull(${table.configDir}, '')`),
@@ -214,17 +191,6 @@ export const removedClaudeAccounts = sqliteTable('removed_claude_accounts', {
   email: text(),
   label: text().notNull(),
   removedAt: text('removed_at').notNull(),
-});
-
-/** Session groups: Sessions with a shared goal kept together in the inbox, across Repos (t3code's thread groups). */
-export const sessionGroups = sqliteTable('session_groups', {
-  id: text().primaryKey().notNull(),
-  name: text().notNull(),
-  /** An emoji or a short mark the operator or an agent picked; null for none. */
-  icon: text(),
-  /** Where the group lists among groups, lowest first. */
-  position: real().notNull(),
-  createdAt: text('created_at').notNull().default(nowIso),
 });
 
 export const sessions = sqliteTable(
@@ -295,6 +261,13 @@ export const sessions = sqliteTable(
       onDelete: 'set null',
     }),
     spawnCallId: text('spawn_call_id'),
+    /** The kind of work a Spawned Session was given (`SpawnRole`); null for any other Session. */
+    spawnRole: text('spawn_role').$type<SpawnRole>(),
+    /** A Spawned Session's reply when its last run ended, masked and cut, and when it ended. */
+    spawnResult: text('spawn_result'),
+    spawnResultAt: text('spawn_result_at'),
+    /** When the starting Session's agent got that result (a wait, a status read or a report message); null until then. */
+    spawnDeliveredAt: text('spawn_delivered_at'),
     createdAt: text('created_at').notNull().default(nowIso),
     lastActiveAt: text('last_active_at').notNull().default(nowIso),
     /** Lifecycle (docs/specs/session-lifecycle.md). Pinned order, lowest first. */
@@ -306,16 +279,14 @@ export const sessions = sqliteTable(
     settledBy: text('settled_by').$type<SettledBy>(),
     /** The operator reopened it; auto-settle skips it until the next run starts. */
     reopenedAt: text('reopened_at'),
-    snoozedAt: text('snoozed_at'),
-    /** `INDEFINITE_SNOOZE_UNTIL` until woken. */
-    snoozedUntil: text('snoozed_until'),
     archivedAt: text('archived_at'),
+    /**
+     * When the operator last saw the Session: a run that finished after it leaves the Session unread. Null is marked
+     * unread, or never read.
+     */
+    readAt: text('read_at'),
     /** False is the per-Session Never. */
     autoSettle: bool('auto_settle').notNull().default(true),
-    /** The Session group it lists in (docs/specs/session-groups.md); null for none. */
-    groupId: text('group_id').references(() => sessionGroups.id, { onDelete: 'set null' }),
-    /** Its place in the group, lowest first: a Session that joins goes last. */
-    groupOrder: real('group_order'),
     /**
      * The Session a side chat asks beside (docs/specs/side-chats.md): it works in that Session's folder and is deleted
      * or archived with it; null for any other Session.
@@ -323,11 +294,14 @@ export const sessions = sqliteTable(
     sideChatOf: text('side_chat_of').references((): AnySQLiteColumn => sessions.id, { onDelete: 'cascade' }),
     /** JSON `SessionGoal`: the goal the agent works toward across turns; null with none (docs/specs/goals-and-compact.md). */
     goal: text(),
+    /** Where a Session in a Repo works: its Session worktree or the Repo folder (docs/specs/git-actions.md). */
+    workspaceMode: text('workspace_mode').$type<WorkspaceMode>().notNull().default(WorkspaceMode.Worktree),
+    /** JSON `ModelOptions`: fast mode, thinking, the 1M window and ultracode; null for the defaults. */
+    modelOptions: text('model_options'),
   },
   (table) => [
     index('sessions_archived_idx').on(table.archivedAt),
     index('sessions_side_chat_idx').on(table.sideChatOf),
-    index('sessions_group_idx').on(table.groupId),
     check('sessions_settled_by', sql`${table.settledBy} IN ('operator', 'inactive', 'pull_request')`),
     index('sessions_spawned_by_idx').on(table.spawnedBySessionId),
     index('sessions_alert_idx').on(table.alertId),
@@ -692,32 +666,51 @@ export const repos = sqliteTable('repos', {
   createdAt: text('created_at').notNull().default(nowIso),
   /** Set when the operator removed it and kept its Sessions; importing the folder again clears it. */
   removedAt: text('removed_at'),
-  /** JSON `RepoWorktreeCleanup`: null inherits the global Worktree cleanup rules. */
-  worktreeCleanup: text('worktree_cleanup'),
   /** The operator's Issue tracker address for the Repo; null works it out from the folder's `origin` remote. */
   issueTrackerUrl: text('issue_tracker_url'),
   /** JSON array of the Repo's own Actions (`RepoActionInput`), in order; null for none. */
   actions: text(),
-  /** The Repo's own Submodules choice for new worktrees; null inherits this machine's, then the Project file's. */
-  worktreeSubmodules: text('worktree_submodules').$type<WorktreeSubmodules>(),
+  /** A theme accent name for its badge; null for the default (docs/specs/git-actions.md). */
+  color: text(),
+  /** An emoji for its badge; null for the monogram, or the Project file's icon. */
+  icon: text(),
+  /** Pinned Repos sort first; hidden ones stay out of New Session and the Repo filter. */
+  pinnedAt: text('pinned_at'),
+  hiddenAt: text('hidden_at'),
+  /** The Repo group it lists under; null for none. */
+  groupName: text('group_name'),
+  /** Moves the clean folder forward to origin's default branch after each background fetch. */
+  autoPull: bool('auto_pull').notNull().default(false),
+  /** New Session's Access mode for this Repo; null takes the console's. */
+  defaultAccessMode: text('default_access_mode').$type<AccessMode>(),
 });
 
-/**
- * A `worktreeLayout` command of a Repo's Project file the operator approved on this machine, by the SHA-256 of its exact
- * text: one changed character asks again.
- */
-export const layoutCommandApprovals = sqliteTable(
-  'layout_command_approvals',
+/** Files of a pull request the operator ticked Viewed, on a host that keeps no ticks of its own. */
+export const prViewedFiles = sqliteTable(
+  'pr_viewed_files',
   {
     repoId: text('repo_id')
       .notNull()
       .references(() => repos.id, { onDelete: 'cascade' }),
-    kind: text().$type<LayoutCommandKind>().notNull(),
-    commandHash: text('command_hash').notNull(),
-    approvedAt: text('approved_at').notNull().default(nowIso),
+    prNumber: integer('pr_number').notNull(),
+    path: text().notNull(),
+    viewedAt: text('viewed_at').notNull().default(nowIso),
   },
-  (table) => [primaryKey({ columns: [table.repoId, table.kind] })],
+  (table) => [primaryKey({ columns: [table.repoId, table.prNumber, table.path] })],
 );
+
+/**
+ * The `pre-push` hook of a Repo the operator approved, by the SHA-256 over its files' names and text: one changed byte
+ * asks again (docs/specs/git-actions.md).
+ */
+export const pushHookApprovals = sqliteTable('push_hook_approvals', {
+  repoId: text('repo_id')
+    .primaryKey()
+    .notNull()
+    .references(() => repos.id, { onDelete: 'cascade' }),
+  digest: text().notNull(),
+  approvedAt: text('approved_at').notNull().default(nowIso),
+});
 
 /** The agent's submitted review of a pull request, tied to the commit it read. Written once `submit_review` succeeds. */
 export const prAgentReviews = sqliteTable(
@@ -1050,37 +1043,6 @@ export const sessionPullRequests = sqliteTable(
   (table) => [primaryKey({ columns: [table.sessionId, table.number] })],
 );
 
-/**
- * The worktree of a deleted Session, left for Worktree cleanup to remove once it is safe ("Delete worktrees with
- * deleted Sessions"). The row goes when the folder does.
- */
-export const deletedSessionWorktrees = sqliteTable('deleted_session_worktrees', {
-  path: text().primaryKey().notNull(),
-  /** No key: the Session row is gone. */
-  sessionId: text('session_id').notNull(),
-  repoId: text('repo_id').notNull(),
-  branch: text(),
-  title: text().notNull(),
-  deletedAt: text('deleted_at').notNull(),
-  /** The Session's last activity before it was deleted. */
-  lastActivityAt: text('last_activity_at').notNull(),
-});
-
-/** The last Storage cleanup report of each trigger. */
-export const storageCleanupRuns = sqliteTable(
-  'storage_cleanup_runs',
-  {
-    trigger: text().primaryKey().notNull(),
-    finishedAt: text('finished_at').notNull(),
-    /** JSON `CleanupReport`. */
-    report: text().notNull(),
-  },
-  (table) => [
-    check('storage_cleanup_runs_trigger', sql`${table.trigger} IN ('automatic', 'manual')`),
-    check('storage_cleanup_runs_report_json', sql`json_valid(${table.report})`),
-  ],
-);
-
 /** A Queued message: one the operator queued behind the Session's run, in the Session's queue order. */
 export const queuedMessages = sqliteTable(
   'queued_messages',
@@ -1188,6 +1150,56 @@ export const sessionCheckpoints = sqliteTable(
 );
 
 /**
+ * An Opened Repo's folder after one turn of a Session, saved as a commit in a hidden ref of that Repo
+ * (`refs/ops-console/checkpoints/<session>/repos/<repo>/<n>`). `ordinal` is the Session's own Turn checkpoint's.
+ */
+export const openedRepoCheckpoints = sqliteTable(
+  'opened_repo_checkpoints',
+  {
+    id: text().primaryKey().notNull(),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'cascade' }),
+    repoId: text('repo_id')
+      .notNull()
+      .references(() => repos.id, { onDelete: 'cascade' }),
+    ordinal: integer().notNull(),
+    status: text().$type<'ready' | 'missing'>().notNull(),
+    /** Null when `missing`. */
+    commitSha: text('commit_sha'),
+    /** JSON `[{ path, additions, deletions }]` against the Repo's checkpoint before it. */
+    files: text().notNull().default('[]'),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('opened_repo_checkpoints_ordinal').on(table.sessionId, table.repoId, table.ordinal),
+    check('opened_repo_checkpoints_status', sql`${table.status} IN ('ready', 'missing')`),
+  ],
+);
+
+/**
+ * A Claude Code or Codex conversation imported from its own store into a Session. One per conversation: importing it
+ * again opens the same Session.
+ */
+export const importedSessions = sqliteTable(
+  'imported_sessions',
+  {
+    id: text().primaryKey().notNull(),
+    agent: text().$type<'claude' | 'codex'>().notNull(),
+    /** The conversation's id in its agent's store: Claude Code's session id, Codex's thread id. */
+    nativeId: text('native_id').notNull(),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'cascade' }),
+    importedAt: text('imported_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('imported_sessions_native').on(table.agent, table.nativeId),
+    check('imported_sessions_agent', sql`${table.agent} IN ('claude', 'codex')`),
+  ],
+);
+
+/**
  * The skill a Session message was sent with. The transcript keeps only the prompt the agent got, so a row holds that
  * prompt to find its message again, and the text the operator typed to show in its place.
  */
@@ -1200,7 +1212,7 @@ export const messageSkills = sqliteTable(
       .references(() => sessions.id, { onDelete: 'cascade' }),
     prompt: text().notNull(),
     typed: text().notNull(),
-    kind: text().$type<'builtin' | 'custom' | 'project'>().notNull(),
+    kind: text().$type<'builtin' | 'custom' | 'project' | 'agent'>().notNull(),
     name: text().notNull(),
     createdAt: text('created_at').notNull(),
   },
@@ -1236,47 +1248,23 @@ export const sessionProcesses = sqliteTable(
   (table) => [index('session_processes_session_idx').on(table.sessionId, table.createdAt)],
 );
 
-/** A model API the console calls to write titles, branch names, commit messages and pull request text. */
-export const textGenerators = sqliteTable(
-  'text_generators',
-  {
-    id: text().primaryKey().notNull(),
-    kind: text().$type<TextGeneratorKind>().notNull(),
-    label: text(),
-    baseUrl: text('base_url').notNull(),
-    /** The model it writes with; null until picked. */
-    model: text(),
-    enabled: bool('enabled').notNull().default(true),
-    /** Whether `text-generator:<id>` in the Keychain holds a key; the key itself is never here. */
-    hasKey: bool('has_key').notNull().default(false),
-    createdAt: text('created_at').notNull().default(nowIso),
-  },
-  (table) => [check('text_generators_kind', sql`${table.kind} IN ('openai_compatible', 'anthropic')`)],
-);
-
-/** A Repo's own text generation settings; a null column inherits the console's `text_generation` setting. */
-export const repoTextGeneration = sqliteTable(
-  'repo_text_generation',
+/**
+ * A Repo's override of one daemon setting, or of one field of it (docs/specs/settings-scopes.md). No row: the Repo
+ * inherits the daemon's value.
+ */
+export const repoSettingOverrides = sqliteTable(
+  'repo_setting_overrides',
   {
     repoId: text('repo_id')
-      .primaryKey()
       .notNull()
       .references(() => repos.id, { onDelete: 'cascade' }),
-    /** A text generator's id, or `default`; writes Session titles, and the rest unless the next column says otherwise. */
-    generatorId: text('generator_id'),
-    /** A text generator's id, or `default`; writes commit messages, branch names and pull request text. */
-    sourceControlGeneratorId: text('source_control_generator_id'),
-    style: text().$type<WritingStyle>(),
-    customInstructions: text('custom_instructions'),
-    titleInstructions: text('title_instructions'),
+    /** A `RepoSettingId`, such as `session_defaults.model`. */
+    settingId: text('setting_id').notNull(),
+    /** JSON, checked against the setting's schema when written. */
+    value: text().notNull(),
     updatedAt: text('updated_at').notNull().default(nowIso),
   },
-  (table) => [
-    check(
-      'repo_text_generation_style',
-      sql`${table.style} IS NULL OR ${table.style} IN ('repo_conventions', 'conventional_commits', 'custom')`,
-    ),
-  ],
+  (table) => [primaryKey({ columns: [table.repoId, table.settingId] })],
 );
 
 /** A page the agent published with `html_render`; its HTML is a file in the data folder's `html-renders/<session>/`. */
@@ -1326,4 +1314,60 @@ export const mcpApps = sqliteTable(
     createdAt: text('created_at').notNull().default(nowIso),
   },
   (table) => [index('mcp_apps_session_idx').on(table.sessionId)],
+);
+
+/**
+ * A Command receipt: the answer the console gave a Session command that carried a client's Command id, so the same
+ * request sent again gets that answer instead of starting the work twice. Kept 24 hours.
+ */
+export const commandReceipts = sqliteTable(
+  'command_receipts',
+  {
+    /** The client's Command id. */
+    id: text().primaryKey().notNull(),
+    /** What the id was used for: the route and the Session or Approval it named. A repeat for anything else is refused. */
+    command: text().notNull(),
+    /** JSON of the `data` the command answered with; `null` for a command that answers 204. */
+    response: text().notNull(),
+    createdAt: text('created_at').notNull().default(nowIso),
+  },
+  (table) => [
+    index('command_receipts_created_idx').on(table.createdAt),
+    check('command_receipts_response_json', sql`json_valid(${table.response})`),
+  ],
+);
+
+/** A Repo's own model for new Sessions (t3code's project default model); a null column inherits the Session defaults. */
+export const repoSessionDefaults = sqliteTable('repo_session_defaults', {
+  repoId: text('repo_id')
+    .primaryKey()
+    .notNull()
+    .references(() => repos.id, { onDelete: 'cascade' }),
+  model: text().$type<ModelId>(),
+  effort: text().$type<Effort>(),
+  updatedAt: text('updated_at').notNull().default(nowIso),
+});
+
+/**
+ * A Feedback report, kept on this machine only: nothing sends it. The text is scrubbed before it is stored; `trace`
+ * is JSON, the tool names of the Session's last turns and how each ended, never what went in or came out.
+ */
+export const feedbackReports = sqliteTable(
+  'feedback_reports',
+  {
+    id: text().primaryKey().notNull(),
+    createdAt: text('created_at').notNull().default(nowIso),
+    source: text().$type<FeedbackSource>().notNull(),
+    /** No key: a report outlives its Session. */
+    sessionId: text('session_id'),
+    kind: text().$type<FeedbackKind>().notNull(),
+    subject: text().notNull(),
+    expected: text().notNull(),
+    actual: text().notNull(),
+    workaround: text().notNull(),
+    version: text().notNull(),
+    platform: text().notNull(),
+    trace: text().notNull().default('[]'),
+  },
+  (table) => [index('feedback_reports_created_idx').on(table.createdAt)],
 );

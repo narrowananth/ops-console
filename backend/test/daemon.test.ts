@@ -1,8 +1,9 @@
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import request from 'supertest';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Scheduler } from '../src/scheduler/scheduler';
 import { startAgentDaemon } from './agent-fixtures';
 import { removeDir, startTestDaemon, type TestDaemon, tempDir } from './helpers';
 
@@ -109,6 +110,25 @@ describe('daemon', () => {
     blocker.close();
   });
 
+  it('logs why a start failed and frees the data folder even when a cleanup throws', async () => {
+    const dataDir = await tempDir();
+    // A folder where the runtime file goes fails the start after every part is up.
+    await mkdir(path.join(dataDir, 'runtime.json'));
+    const stop = vi.spyOn(Scheduler.prototype, 'stop').mockImplementation(() => {
+      throw new Error('close went wrong');
+    });
+    const log: string[] = [];
+
+    await expect(startTestDaemon({ dataDir, log })).rejects.toThrow(/runtime\.json/);
+    stop.mockRestore();
+
+    expect(log.join('\n')).toContain('close went wrong');
+    expect(log.at(-1)).toMatch(/failed to start: .*runtime\.json/);
+    await expect(stat(path.join(dataDir, 'daemon.lock'))).rejects.toThrow(/ENOENT/);
+    await rm(path.join(dataDir, 'runtime.json'), { recursive: true });
+    await start({ dataDir });
+  });
+
   it('refuses to start on a data folder another running daemon holds, and names it', async () => {
     const dataDir = await tempDir();
     const first = await start({ dataDir });
@@ -130,6 +150,28 @@ describe('daemon', () => {
     const daemon = await start({ dataDir });
     const health = await request(daemon.url).get('/api/health').set('Authorization', `Bearer ${daemon.token}`);
     expect(health.status).toBe(200);
+  });
+
+  it('takes over a lock whose pid a different process took after a crash', async () => {
+    const dataDir = await tempDir();
+    // This test process runs, but it started long after the time the lock names.
+    await writeFile(path.join(dataDir, 'daemon.lock'), `${process.pid}\n${Date.parse('2020-01-01T00:00:00Z')}\n`);
+
+    const daemon = await start({ dataDir });
+    const health = await request(daemon.url).get('/api/health').set('Authorization', `Bearer ${daemon.token}`);
+    expect(health.status).toBe(200);
+  });
+
+  it('refuses a damaged database with what to do about it, and lets go of the lock', async () => {
+    const dataDir = await tempDir();
+    await writeFile(path.join(dataDir, 'state.db'), 'not a database, just text that fills a page'.repeat(200));
+    const log: string[] = [];
+
+    await expect(startTestDaemon({ dataDir, log })).rejects.toThrow(/damaged \(SQLITE_NOTADB\)/);
+    const text = log.join('\n');
+    expect(text).toContain('move state.db');
+    expect(text).toContain('ops-console doctor');
+    await expect(stat(path.join(dataDir, 'daemon.lock'))).rejects.toThrow(/ENOENT/);
   });
 
   it('allows a fresh start on the same folder after a clean stop', async () => {

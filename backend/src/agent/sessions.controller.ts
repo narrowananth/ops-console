@@ -1,24 +1,13 @@
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Query, Req, Res } from '@nestjs/common';
 import {
-  Body,
-  Controller,
-  Delete,
-  Get,
-  HttpCode,
-  Inject,
-  Param,
-  Patch,
-  Post,
-  Query,
-  Req,
-  StreamableFile,
-} from '@nestjs/common';
-import {
+  type AccessModeLimit,
   type AccountUsageReport,
   type AgentRun,
   type Attachment,
   accountUsageQuerySchema,
   answerQuestionsSchema,
   type CheckpointDiff,
+  commandBodySchema,
   createSideChatSchema,
   type DeletedPrompt,
   deleteSessionQuerySchema,
@@ -39,7 +28,6 @@ import {
   type QuestionRequest,
   type QueuedMessage,
   queueMoveBodySchema,
-  type RegeneratedTitle,
   type RewoundMessage,
   type RunDetail,
   type RunFailure,
@@ -47,22 +35,21 @@ import {
   rewindMessageSchema,
   runFailuresQuerySchema,
   runInsightsQuerySchema,
-  Scope,
   type Session,
   type SessionCheckpoints,
   SessionKind,
   sendMessageSchema,
   sessionListQuerySchema,
   sessionPatchSchema,
-  snoozeBodySchema,
 } from '@ops-console/shared';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { parseInput, validationFailed } from '../common/errors';
-import { RequiresScope } from '../remote/route-scope';
-import { maskFile } from '../secrets/masked-file';
+import { serveFile } from '../common/serve-file';
 import { AccountUsage } from './account-usage';
 import { Attachments } from './attachments';
+import { ClaudeModeLimits } from './claude-mode-limits';
+import { CommandReceipts } from './command-receipts';
 import { OutputFiles } from './output-files';
 import { ResumeAtReset } from './resume-at-reset';
 import { RunAnalytics } from './run-analytics';
@@ -72,16 +59,17 @@ import { RunRegistry } from './runs';
 import { AgentRuntime } from './runtime';
 import { SessionFanOut } from './session-fan-out';
 import { SessionForks } from './session-forks';
-import { SessionGroups } from './session-groups';
 import { SessionKinds } from './session-kinds';
 import { SessionLifecycle } from './session-lifecycle';
 import { SessionsService } from './sessions.service';
 import { SideChats } from './side-chats';
+import { ToolImages } from './tool-images';
 import { TurnCheckpoints } from './turn-checkpoints';
 
 const idParams = z.object({ id: z.string().min(1) });
 const editParams = idParams.extend({ message_id: z.string().min(1) });
 const fileParams = idParams.extend({ file: z.string().min(1) });
+const subagentTranscriptParams = idParams.extend({ agent_id: z.string().regex(/^[A-Za-z0-9_-]+$/) });
 const questionParams = idParams.extend({ request_id: z.string().min(1) });
 const checkpointParams = idParams.extend({ ordinal: z.coerce.number().int().min(0) });
 /** `restore_files` on a delete; left out, the files go back when they can. */
@@ -89,7 +77,6 @@ const deletePromptQuery = z.object({ restore_files: z.enum(['true', 'false']).op
 const attachQuery = z.object({ name: z.string().trim().min(1).max(255) });
 
 /** What the console recorded for each Claude account: totals, per day, per kind, per subagent type and top runs. */
-@RequiresScope(Scope.Read)
 @Controller('agent-accounts/usage')
 export class AccountUsageController {
   constructor(@Inject(AccountUsage) private readonly usage: AccountUsage) {}
@@ -101,7 +88,6 @@ export class AccountUsageController {
 }
 
 /** The Running tray. */
-@RequiresScope(Scope.Sessions)
 @Controller('agent-runs')
 export class AgentRunsController {
   constructor(
@@ -177,10 +163,6 @@ export class AgentRunsController {
 /** Routes shared by every kind; each kind's own fields come from its handler in `SessionKinds`. */
 const subagentParams = z.object({ id: z.string().min(1), taskId: z.string().min(1) });
 
-/** A create body as the kinds read it, with the group a New Session in group joins. */
-const groupedBodySchema = z.looseObject({ group_id: z.string().min(1).optional() });
-
-@RequiresScope(Scope.Sessions)
 @Controller('sessions')
 export class SessionsController {
   constructor(
@@ -188,13 +170,15 @@ export class SessionsController {
     @Inject(AgentRuntime) private readonly runtime: AgentRuntime,
     @Inject(SessionKinds) private readonly kinds: SessionKinds,
     @Inject(Attachments) private readonly attachments: Attachments,
+    @Inject(ToolImages) private readonly toolImages: ToolImages,
     @Inject(OutputFiles) private readonly outputs: OutputFiles,
     @Inject(SessionForks) private readonly forks: SessionForks,
     @Inject(SessionLifecycle) private readonly lifecycle: SessionLifecycle,
     @Inject(TurnCheckpoints) private readonly checkpoints: TurnCheckpoints,
-    @Inject(SessionGroups) private readonly groups: SessionGroups,
     @Inject(SideChats) private readonly sideChats: SideChats,
     @Inject(SessionFanOut) private readonly fanOut: SessionFanOut,
+    @Inject(CommandReceipts) private readonly receipts: CommandReceipts,
+    @Inject(ClaudeModeLimits) private readonly modeLimits: ClaudeModeLimits,
   ) {}
 
   /** Each kind's spec makes its own Sessions; a body without a `kind` is a `repo` Session. */
@@ -205,13 +189,7 @@ export class SessionsController {
       ? this.kinds.get(named as SessionKind)?.create
       : undefined;
     if (!create) throw validationFailed('invalid body: kind');
-    // New Session in group: the group is the console's, not the kind's, so it comes off the body first.
-    const { group_id: groupId, ...rest } = parseInput(groupedBodySchema, body, 'body');
-    if (groupId !== undefined) this.groups.get(groupId);
-    const created = await create(rest);
-    if (groupId === undefined) return { data: created };
-    this.groups.join([created.id], { groupId });
-    return { data: this.sessions.view(this.sessions.get(created.id)) };
+    return { data: await create(body) };
   }
 
   @Get()
@@ -225,9 +203,20 @@ export class SessionsController {
   }
 
   @Patch(':id')
-  update(@Param() params: unknown, @Body() body: unknown): { data: Session } {
+  async update(@Param() params: unknown, @Body() body: unknown): Promise<{ data: Session }> {
     const { id } = parseInput(idParams, params, 'params');
-    return { data: this.sessions.view(this.sessions.update(id, parseInput(sessionPatchSchema, body, 'body'))) };
+    const patch = parseInput(sessionPatchSchema, body, 'body');
+    const session = this.sessions.get(id);
+    // A mode the Session's Claude settings turn off would be refused by Claude at start-up: it is refused here.
+    if (patch.access_mode !== undefined && patch.access_mode !== session.accessMode)
+      await this.modeLimits.refuse({ ...session, ...(patch.model ? { model: patch.model } : {}) }, patch.access_mode);
+    return { data: this.sessions.view(this.sessions.update(id, patch)) };
+  }
+
+  /** The Access modes the Session's agent's own settings turn off, for its Access picker. */
+  @Get(':id/access-limits')
+  async accessLimits(@Param() params: unknown): Promise<{ data: AccessModeLimit[] }> {
+    return { data: await this.modeLimits.forSession(this.sessions.get(parseInput(idParams, params, 'params').id)) };
   }
 
   @Delete(':id')
@@ -263,8 +252,12 @@ export class SessionsController {
   @HttpCode(202)
   async edit(@Param() params: unknown, @Body() body: unknown): Promise<{ data: EditedMessage }> {
     const { id, message_id } = parseInput(editParams, params, 'params');
-    const { text, skill, restore_files } = parseInput(editMessageSchema, body, 'body');
-    return { data: await this.runtime.edit(id, message_id, text, skill, restore_files) };
+    const { text, skill, restore_files, command_id } = parseInput(editMessageSchema, body, 'body');
+    return {
+      data: await this.receipts.once(command_id, `edit ${id} ${message_id}`, () =>
+        this.runtime.edit(id, message_id, text, skill, restore_files),
+      ),
+    };
   }
 
   /**
@@ -313,10 +306,7 @@ export class SessionsController {
   @HttpCode(201)
   async fork(@Param() params: unknown): Promise<{ data: Session }> {
     const { id, message_id } = parseInput(editParams, params, 'params');
-    const forked = await this.forks.fork(id, message_id);
-    // A fork joins the group of the Session it came from; one with no group starts a new one with it.
-    this.groups.adopt(id, [forked.id]);
-    return { data: this.sessions.view(this.sessions.get(forked.id)) };
+    return { data: await this.forks.fork(id, message_id) };
   }
 
   /**
@@ -346,17 +336,19 @@ export class SessionsController {
   /** Queue: adds the message at the end of the Session's queue; with no run going the oldest starts. */
   @Post(':id/queue')
   @HttpCode(200)
-  queue(@Param() params: unknown, @Body() body: unknown): { data: FollowUp } {
-    const { text } = parseInput(followUpBodySchema, body, 'body');
-    return { data: this.runtime.queue(parseInput(idParams, params, 'params').id, text) };
+  async queue(@Param() params: unknown, @Body() body: unknown): Promise<{ data: FollowUp }> {
+    const { id } = parseInput(idParams, params, 'params');
+    const { text, command_id } = parseInput(followUpBodySchema, body, 'body');
+    return { data: await this.receipts.once(command_id, `queue ${id}`, () => this.runtime.queue(id, text)) };
   }
 
   /** Steer: puts the message into the running turn, or queues it with why. */
   @Post(':id/steer')
   @HttpCode(200)
   async steer(@Param() params: unknown, @Body() body: unknown): Promise<{ data: FollowUp }> {
-    const { text } = parseInput(followUpBodySchema, body, 'body');
-    return { data: await this.runtime.steer(parseInput(idParams, params, 'params').id, text) };
+    const { id } = parseInput(idParams, params, 'params');
+    const { text, command_id } = parseInput(followUpBodySchema, body, 'body');
+    return { data: await this.receipts.once(command_id, `steer ${id}`, () => this.runtime.steer(id, text)) };
   }
 
   /** Resume on a held queue: the oldest Queued message starts. */
@@ -394,16 +386,23 @@ export class SessionsController {
   /** Send now on one Queued message: steered into the running turn, or started when no run goes. */
   @Post(':id/queue/:message_id/send')
   @HttpCode(200)
-  async sendQueued(@Param() params: unknown): Promise<{ data: FollowUp }> {
+  async sendQueued(@Param() params: unknown, @Body() body: unknown): Promise<{ data: FollowUp }> {
     const { id, message_id } = parseInput(editParams, params, 'params');
-    return { data: await this.runtime.sendQueuedNow(id, message_id) };
+    const { command_id } = parseInput(commandBodySchema, body ?? {}, 'body');
+    return {
+      data: await this.receipts.once(command_id, `send-queued ${id} ${message_id}`, () =>
+        this.runtime.sendQueuedNow(id, message_id),
+      ),
+    };
   }
 
   /** Starts a paused, stopped or failed run again; 409 `session_busy` while a run is going. */
   @Post(':id/resume')
   @HttpCode(202)
-  async resume(@Param() params: unknown): Promise<{ data: { message_id: string } }> {
-    return { data: await this.runtime.resumeRun(parseInput(idParams, params, 'params').id) };
+  async resume(@Param() params: unknown, @Body() body: unknown): Promise<{ data: { message_id: string } }> {
+    const { id } = parseInput(idParams, params, 'params');
+    const { command_id } = parseInput(commandBodySchema, body ?? {}, 'body');
+    return { data: await this.receipts.once(command_id, `resume ${id}`, () => this.runtime.resumeRun(id)) };
   }
 
   /** Resume on one interrupted subagent: a message that has the agent resume it by its id. */
@@ -423,9 +422,13 @@ export class SessionsController {
   /** The operator's answers to one Agent question, one per question. */
   @Post(':id/questions/:request_id')
   @HttpCode(204)
-  answerQuestion(@Param() params: unknown, @Body() body: unknown): void {
+  async answerQuestion(@Param() params: unknown, @Body() body: unknown): Promise<void> {
     const { id, request_id } = parseInput(questionParams, params, 'params');
-    this.runtime.answerQuestion(id, request_id, parseInput(answerQuestionsSchema, body, 'body').answers);
+    const { answers, attachments, command_id } = parseInput(answerQuestionsSchema, body, 'body');
+    const files = attachments ? { attachments, folder: this.attachments.folder(id) } : undefined;
+    await this.receipts.once(command_id, `answer ${id} ${request_id}`, () =>
+      this.runtime.answerQuestion(id, request_id, answers, files),
+    );
   }
 
   /** Dismisses one Agent question without an answer; the run carries on. */
@@ -442,7 +445,17 @@ export class SessionsController {
     return { data, meta: { next_cursor: null } };
   }
 
-  /** Saves the request body as a file for the Session's next message; `name` is the operator's file name. */
+  /** A subagent's own transcript, for the Session page's subagent view. */
+  @Get(':id/subagents/:agent_id/messages')
+  async subagentMessages(@Param() params: unknown): Promise<{ data: Message[]; meta: { next_cursor: null } }> {
+    const { id, agent_id } = parseInput(subagentTranscriptParams, params, 'params');
+    return { data: await this.runtime.subagentMessages(id, agent_id), meta: { next_cursor: null } };
+  }
+
+  /**
+   * Saves the request body as a file for the Session's next message; `name` is the operator's file name. A file over
+   * `ATTACHMENT_MAX_BYTES` is refused with 413, and one that would leave too little free disk with 507.
+   */
   @Post(':id/attachments')
   @HttpCode(201)
   async attach(
@@ -453,20 +466,24 @@ export class SessionsController {
     const { id } = parseInput(idParams, params, 'params');
     const { name } = parseInput(attachQuery, query, 'query');
     this.sessions.get(id);
-    return { data: await this.attachments.save(id, name, request) };
+    const length = Number(request.headers['content-length']);
+    return { data: await this.attachments.save(id, name, request, Number.isFinite(length) ? length : null) };
   }
 
   /** A file attached to one of the Session's messages, to open in the console. */
   @Get(':id/attachments/:file')
-  file(@Param() params: unknown): StreamableFile {
+  file(@Param() params: unknown, @Req() request: Request, @Res() response: Response): void {
     const { id, file } = parseInput(fileParams, params, 'params');
     this.sessions.get(id);
-    const found = maskFile(this.attachments.read(id, file));
-    return new StreamableFile(found.stream, {
-      type: found.type,
-      length: found.size,
-      disposition: 'inline',
-    });
+    serveFile(request, response, this.attachments.read(id, file));
+  }
+
+  /** An image a tool returned in one of the Session's turns, for its work log row. */
+  @Get(':id/tool-images/:file')
+  toolImage(@Param() params: unknown, @Req() request: Request, @Res() response: Response): void {
+    const { id, file } = parseInput(fileParams, params, 'params');
+    this.sessions.get(id);
+    serveFile(request, response, this.toolImages.read(file));
   }
 
   /** Files the agent wrote for the operator in the Session's output folder. */
@@ -479,11 +496,10 @@ export class SessionsController {
 
   /** One output file, to open in the console. */
   @Get(':id/outputs/:file')
-  async outputFile(@Param() params: unknown): Promise<StreamableFile> {
+  async outputFile(@Param() params: unknown, @Req() request: Request, @Res() response: Response): Promise<void> {
     const { id, file } = parseInput(fileParams, params, 'params');
     this.sessions.get(id);
-    const found = maskFile(await this.outputs.read(id, file));
-    return new StreamableFile(found.stream, { type: found.type, length: found.size, disposition: 'inline' });
+    serveFile(request, response, await this.outputs.read(id, file));
   }
 
   /** To the top of Pinned, or to `order` (Undo). */
@@ -522,19 +538,6 @@ export class SessionsController {
     return this.lifecycleView(this.lifecycle.unsettle(parseInput(idParams, params, 'params').id));
   }
 
-  @Post(':id/snooze')
-  @HttpCode(200)
-  snooze(@Param() params: unknown, @Body() body: unknown): { data: Session } {
-    const { id } = parseInput(idParams, params, 'params');
-    return this.lifecycleView(this.lifecycle.snooze(id, parseInput(snoozeBodySchema, body, 'body').until));
-  }
-
-  @Post(':id/wake')
-  @HttpCode(200)
-  wake(@Param() params: unknown): { data: Session } {
-    return this.lifecycleView(this.lifecycle.wake(parseInput(idParams, params, 'params').id));
-  }
-
   @Post(':id/archive')
   @HttpCode(200)
   archive(@Param() params: unknown): { data: Session } {
@@ -547,11 +550,18 @@ export class SessionsController {
     return this.lifecycleView(this.lifecycle.unarchive(parseInput(idParams, params, 'params').id));
   }
 
-  /** Regenerate title: the text generator writes the title again from the whole conversation. */
-  @Post(':id/title/regenerate')
+  /** The operator saw the Session: its finished turns read as read. */
+  @Post(':id/read')
   @HttpCode(200)
-  async regenerateTitle(@Param() params: unknown): Promise<{ data: RegeneratedTitle }> {
-    return { data: await this.runtime.regenerateTitle(parseInput(idParams, params, 'params').id) };
+  read(@Param() params: unknown): { data: Session } {
+    return this.lifecycleView(this.lifecycle.markRead(parseInput(idParams, params, 'params').id));
+  }
+
+  /** Unread again until the operator next opens it; 409 `invalid_state` with no finished turn. */
+  @Post(':id/unread')
+  @HttpCode(200)
+  unread(@Param() params: unknown): { data: Session } {
+    return this.lifecycleView(this.lifecycle.markUnread(parseInput(idParams, params, 'params').id));
   }
 
   private lifecycleView(row: Parameters<SessionsService['view']>[0]): { data: Session } {
@@ -564,11 +574,15 @@ export class SessionsController {
    */
   @Post(':id/plan/approve')
   @HttpCode(202)
-  approvePlan(@Param() params: unknown, @Body() body: unknown): { data: { message_id: string } } {
+  async approvePlan(@Param() params: unknown, @Body() body: unknown): Promise<{ data: { message_id: string } }> {
     const { id } = parseInput(idParams, params, 'params');
-    const { markdown } = parseInput(planBodySchema, body, 'body');
-    this.sessions.update(id, { interaction_mode: InteractionMode.Default });
-    return { data: this.runtime.send(id, `${PLAN_IMPLEMENTATION_PROMPT_PREFIX}${markdown}`) };
+    const { markdown, command_id } = parseInput(planBodySchema, body, 'body');
+    return {
+      data: await this.receipts.once(command_id, `plan-approve ${id}`, () => {
+        this.sessions.update(id, { interaction_mode: InteractionMode.Default });
+        return this.runtime.send(id, `${PLAN_IMPLEMENTATION_PROMPT_PREFIX}${markdown}`);
+      }),
+    };
   }
 
   /** Save on a plan card: the plan as a Markdown file in the Session's output folder. */
@@ -588,8 +602,10 @@ export class SessionsController {
     @Body() body: unknown,
   ): Promise<{ data: { message_id: string; side_chat_id?: string } }> {
     const { id } = parseInput(idParams, params, 'params');
-    const { text, skill } = parseInput(sendMessageSchema, body, 'body');
-    return { data: await this.runtime.sendOperator(id, text, skill) };
+    const { text, skill, command_id } = parseInput(sendMessageSchema, body, 'body');
+    return {
+      data: await this.receipts.once(command_id, `send ${id}`, () => this.runtime.sendOperator(id, text, skill)),
+    };
   }
 
   /**
@@ -600,8 +616,10 @@ export class SessionsController {
   @HttpCode(202)
   async fanOutSend(@Param() params: unknown, @Body() body: unknown): Promise<{ data: FanOutResult }> {
     const { id } = parseInput(idParams, params, 'params');
-    const { models, text, skill } = parseInput(fanOutSchema, body, 'body');
-    return { data: await this.fanOut.send(id, models, text, skill) };
+    const { models, text, skill, command_id } = parseInput(fanOutSchema, body, 'body');
+    return {
+      data: await this.receipts.once(command_id, `fan-out ${id}`, () => this.fanOut.send(id, models, text, skill)),
+    };
   }
 
   /**

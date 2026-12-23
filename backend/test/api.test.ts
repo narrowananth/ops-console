@@ -18,9 +18,11 @@ afterEach(async () => {
 });
 
 /** The daemon's own setting: Diagnostics' OTLP export, off. */
-const NO_OTLP = { traces_url: null, logs_url: null };
+const NO_OTLP = { traces_url: null, logs_url: null, metrics_url: null };
 /** Settings › General › Carry on runs after a restart, on; and no planned stop recorded. */
 const RESTART = { continue_after_restart: true, planned_restart: null };
+/** Diagnostics' Logging, at Info with no pushed events. */
+const LOGGING = { daemon_log: { level: 'info', websocket_events: false } };
 
 const auth = (daemon: TestDaemon) => ({ Authorization: `Bearer ${daemon.token}` });
 
@@ -30,7 +32,7 @@ describe('settings', () => {
     const response = await request(daemon.url).get('/api/settings').set(auth(daemon));
     expect(response.status).toBe(200);
     expect(response.body).toEqual({
-      data: { 'scan.interval_minutes': 15, theme: 'light', otlp_export: NO_OTLP, ...RESTART },
+      data: { 'scan.interval_minutes': 15, theme: 'light', otlp_export: NO_OTLP, ...RESTART, ...LOGGING },
     });
   });
 
@@ -40,7 +42,7 @@ describe('settings', () => {
     const patched = await request(daemon.url).patch('/api/settings').set(auth(daemon)).send({ theme: 'dark' });
     expect(patched.status).toBe(200);
     expect(patched.body).toEqual({
-      data: { 'scan.interval_minutes': 15, theme: 'dark', otlp_export: NO_OTLP, ...RESTART },
+      data: { 'scan.interval_minutes': 15, theme: 'dark', otlp_export: NO_OTLP, ...RESTART, ...LOGGING },
     });
 
     await running.pop()?.stop();
@@ -70,7 +72,13 @@ describe('settings', () => {
     });
 
     const read = await request(daemon.url).get('/api/settings').set(auth(daemon));
-    expect(read.body.data).toEqual({ 'scan.interval_minutes': 15, theme: 'light', otlp_export: NO_OTLP, ...RESTART });
+    expect(read.body.data).toEqual({
+      'scan.interval_minutes': 15,
+      theme: 'light',
+      otlp_export: NO_OTLP,
+      ...RESTART,
+      ...LOGGING,
+    });
   });
 });
 

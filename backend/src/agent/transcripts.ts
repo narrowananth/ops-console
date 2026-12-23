@@ -1,9 +1,12 @@
 import { cp, open, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { getSessionMessages, type SessionStore, type SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk';
-import { Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import type { Message } from '@ops-console/shared';
+import { autoMemoryRestores, isAutoMemoryPath, undoAutoMemoryWrites } from './claude-auto-memory';
+import { withBackgroundOutput } from './claude-tasks';
 import { type ServerLabel, toMessages } from './parts';
+import { ToolImages } from './tool-images';
 
 /** The folder name Claude Code files a working directory's transcripts under. */
 const projectKey = (dir: string) => dir.replace(/[^A-Za-z0-9]/g, '-');
@@ -93,8 +96,11 @@ async function writeCopy(folder: string, lines: string[]): Promise<string> {
  * Claude Code keeps a Session's transcript at `<config dir>/projects/<project key>/<sdk session id>.jsonl`.
  * The console stores no messages; it reads and moves these files.
  */
+@Injectable()
 export class Transcripts {
   private readonly logger = new Logger('transcripts');
+
+  constructor(@Optional() @Inject(ToolImages) private readonly images?: ToolImages) {}
   /** By account folder and SDK session id, least recently read first. */
   private readonly parsed = new Map<string, Parsed>();
   /** Where each conversation was last found, so a read looks there first. */
@@ -158,10 +164,11 @@ export class Transcripts {
     const skipped = skip?.size ?? 0;
     const kept = parsed?.messages;
     if (kept && kept.entries === entries && kept.skipped === skipped && kept.label === (label ?? null))
-      return kept.value;
-    const value = toMessages(entries, skip, label);
+      return withBackgroundOutput(kept.value, sdkSessionId);
+    const value = toMessages(entries, skip, label, this.images?.keep);
     if (parsed) parsed.messages = { entries, skipped, label: label ?? null, value };
-    return value;
+    // A background shell's output lives in its own file, which may grow after the transcript last changed.
+    return withBackgroundOutput(value, sdkSessionId);
   }
 
   /**
@@ -228,6 +235,41 @@ export class Transcripts {
     const tail = Buffer.alloc(cached.tail.length);
     await handle.read(tail, 0, tail.length, cached.offset - tail.length);
     return tail.equals(cached.tail);
+  }
+
+  /**
+   * What one subagent of the conversation said and did, oldest first: its own transcript, which Claude Code keeps
+   * beside the conversation's (`<sdk session id>/subagents/agent-<id>.jsonl`). Null when there is none.
+   */
+  async subagentMessages(
+    sdkSessionId: string,
+    configDir: string,
+    agentId: string,
+    label: ServerLabel | null | undefined,
+  ): Promise<Message[] | null> {
+    if (!/^[A-Za-z0-9_-]+$/.test(agentId)) return null;
+    const key = await this.find(sdkSessionId, configDir);
+    if (key === null) return null;
+    const file = path.join(configDir, 'projects', key, sdkSessionId, 'subagents', `agent-${agentId}.jsonl`);
+    const text = await readFile(file, 'utf8').catch(() => null);
+    if (text === null) return null;
+    // The subagent's own entries are its main line; the fields `toMessages` reads take the SDK's names.
+    const entries = text.split('\n').flatMap((line) => {
+      const entry = entryOf(line);
+      if (entry === null || (entry.type !== 'user' && entry.type !== 'assistant')) return [];
+      return [
+        {
+          type: entry.type,
+          uuid: entry.uuid,
+          message: entry.message,
+          parent_tool_use_id: null,
+          timestamp: entry.timestamp,
+          is_meta: entry.isMeta === true,
+          isCompactSummary: entry.isCompactSummary === true,
+        },
+      ];
+    });
+    return toMessages(entries, undefined, label);
   }
 
   /** The newest name Claude Code gave the conversation (`ai-title` entries); null when it has not named it yet. */
@@ -303,6 +345,47 @@ export class Transcripts {
     const kept = linesLeadingTo(lines, uuid);
     if (!kept.some((line) => typeof entryOf(line)?.uuid === 'string')) return null;
     return writeCopy(folder, kept);
+  }
+
+  /**
+   * Undoes the Claude auto-memory writes of the turns a rewind to just before `uuid` takes away: memory lives outside
+   * the Session's folder and every later Session reads it. A file another Session changed since is left alone. Gives
+   * the files put back; a failure is logged, never thrown, so the rewind goes on.
+   */
+  async undoAutoMemory(sdkSessionId: string, workingDir: string, configDir: string, uuid: string): Promise<string[]> {
+    try {
+      const projectKey = await this.find(sdkSessionId, configDir, workingDir);
+      if (projectKey === null) return [];
+      const projects = path.join(configDir, 'projects');
+      const lines = (await readFile(path.join(projects, projectKey, `${sdkSessionId}.jsonl`), 'utf8'))
+        .split('\n')
+        .filter(Boolean);
+      return await undoAutoMemoryWrites(autoMemoryRestores(lines, uuid, (file) => isAutoMemoryPath(projects, file)));
+    } catch (error) {
+      this.logger.warn(`auto-memory was not rolled back: ${error instanceof Error ? error.message : String(error)}`);
+      return [];
+    }
+  }
+
+  /**
+   * Replaces every `from` in the transcript with `to`, as written in its JSON lines, so a fork's messages name the fork's
+   * own copies of files. Nothing happens when the transcript is not there.
+   */
+  async replaceText(
+    sdkSessionId: string,
+    workingDir: string,
+    configDir: string,
+    from: string,
+    to: string,
+  ): Promise<void> {
+    const projectKey = await this.find(sdkSessionId, configDir, workingDir);
+    if (projectKey === null) return;
+    const file = path.join(configDir, 'projects', projectKey, `${sdkSessionId}.jsonl`);
+    // A Windows path is written with its backslashes doubled inside JSON strings.
+    const inJson = (text: string) => JSON.stringify(text).slice(1, -1);
+    const text = await readFile(file, 'utf8');
+    const replaced = text.split(inJson(from)).join(inJson(to));
+    if (replaced !== text) await writeFile(file, replaced);
   }
 
   /** Copies the transcript, and its folder of subagent files when there is one, into another config dir. */

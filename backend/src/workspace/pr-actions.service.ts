@@ -24,7 +24,7 @@ import {
   submitThreadResultsInputSchema,
 } from '../agent/pull-request-tool';
 import { AgentRuntime } from '../agent/runtime';
-import { type SessionRow, SessionsService, toSession, turnRunning } from '../agent/sessions.service';
+import { type SessionRow, SessionsService, turnRunning } from '../agent/sessions.service';
 import { DATA_DIR } from '../common/data-dir';
 import { ApiError, validationFailed } from '../common/errors';
 import { mapLimit } from '../common/map-limit';
@@ -243,7 +243,7 @@ export class PrActionsService implements PrActionTools {
     this.sessions.update(row.id, { title: prSessionTitle(number) });
     this.announce(current, PrActionState.Working);
     this.runtime.send(row.id, openingPrompt(action, brief, skill, existing !== undefined), undefined, { round: true });
-    return toSession(this.sessions.get(row.id), []);
+    return this.sessions.view(this.sessions.get(row.id), []);
   }
 
   /** The pull request's PR Session: its newest Session opened by a button. */

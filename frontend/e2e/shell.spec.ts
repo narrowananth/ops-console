@@ -40,7 +40,7 @@ test('the sidebar holds every page, and Setup and Connections are no page of it'
     'Skills',
   ]);
   // Settings sits at the foot, apart from the pages.
-  await expect(page.getByRole('group', { name: 'Settings' }).getByRole('link', { name: /^Settings/ })).toBeVisible();
+  await expect(page.getByRole('link', { name: /^Settings/ })).toBeVisible();
 
   await nav.getByRole('link', { name: 'Repos' }).click();
   // Exact: the page also has an "Imported repos" heading, and a name matches as a substring.
@@ -53,9 +53,9 @@ test('the sidebar holds every page, and Setup and Connections are no page of it'
   // No Connections page: the agent saves them in a Session, and the old address opens Sessions.
   await page.goto(`${daemon.url}/connections`);
   await expect(page).toHaveURL(/\/sessions$/);
-  // An address no page has goes back to the last page.
+  // The old Setup address opens Welcome.
   await page.goto(`${daemon.url}/setup`);
-  await expect(page).toHaveURL(/\/sessions$/);
+  await expect(page).toHaveURL(/\/welcome$/);
 
   await page.getByRole('button', { name: 'Collapse sidebar' }).click();
   await nav.getByRole('link', { name: 'Monitor' }).hover();
@@ -287,14 +287,15 @@ test('two neighbouring sidebar items never touch, so the selected one’s shadow
   }
 });
 
-test('a visit to /setup or /permissions opens the Sessions page, and no screen names the Setup agent', async ({
+test('a visit to /setup opens Welcome, /permissions the Sessions page, and no screen names the Setup agent', async ({
   page,
 }) => {
-  for (const old of ['/setup', '/permissions']) {
-    await page.goto(`${daemon.url}${old}#token=${daemon.token}`);
-    await expect(page.getByRole('heading', { name: 'Sessions', level: 1 })).toBeVisible();
-    expect(new URL(page.url()).pathname).toBe('/sessions');
-  }
+  await page.goto(`${daemon.url}/setup#token=${daemon.token}`);
+  await expect(page.getByRole('heading', { name: 'Welcome to Ops Console' })).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe('/welcome');
+  await page.goto(`${daemon.url}/permissions#token=${daemon.token}`);
+  await expect(page.getByRole('heading', { name: 'Sessions', level: 1 })).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe('/sessions');
   await expect(page.getByRole('navigation').getByRole('link', { name: /Setup|Permissions/ })).toHaveCount(0);
 });
 
@@ -485,25 +486,23 @@ const iconFromLogo = (page: Page) =>
 test('the tab icon follows the console’s theme and looks like the sidebar logo in each', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.goto(`${daemon.url}/#token=${daemon.token}`);
-  const icon = page.locator('link[rel="icon"]');
-  await expect(icon).toHaveAttribute('href', '/favicon-dark.svg');
   await expect.poll(() => iconFromLogo(page)).toBeLessThanOrEqual(2);
 
   await page.getByRole('button', { name: 'Switch to light mode' }).click();
-  await expect(icon).toHaveAttribute('href', '/favicon.svg');
   await expect.poll(() => iconFromLogo(page)).toBeLessThanOrEqual(2);
 
   await page.reload();
-  await expect(icon).toHaveAttribute('href', '/favicon.svg');
+  await expect.poll(() => iconFromLogo(page)).toBeLessThanOrEqual(2);
   await page.getByRole('button', { name: 'Switch to dark mode' }).click();
-  await expect(icon).toHaveAttribute('href', '/favicon-dark.svg');
+  await expect.poll(() => iconFromLogo(page)).toBeLessThanOrEqual(2);
 
-  // The daemon serves both from the built UI, not the page that stands in for an unknown address.
-  for (const href of ['/favicon.svg', '/favicon-dark.svg']) {
-    const answer = await page.request.get(`${daemon.url}${href}`);
-    expect(answer.status()).toBe(200);
-    expect(answer.headers()['content-type']).toContain('image/svg+xml');
-  }
+  // A theme picked in Appearance sets its colours on the root element; the icon takes them up.
+  await page.evaluate(() => {
+    document.documentElement.style.setProperty('--color-accent', '#6e56cf');
+    document.documentElement.style.setProperty('--color-on-fill', '#ffffff');
+  });
+  await expect.poll(() => iconFromLogo(page)).toBeLessThanOrEqual(2);
+  await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', /%236e56cf/);
 });
 
 test('without a token the shell asks to sign in', async ({ page }) => {

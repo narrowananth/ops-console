@@ -10,7 +10,9 @@ import { compileRules, formatShortcut, isMacPlatform, matchingCommands } from '.
 export type CommandHandler = (event: KeyboardEvent) => boolean | undefined;
 
 /** The conditions a view knows and the page's focus cannot tell. */
-type ViewContext = Partial<Record<'turnRunning' | 'rightPanelOpen' | 'terminalOpen' | 'previewOpen', boolean>>;
+type ViewContext = Partial<
+  Record<'turnRunning' | 'rightPanelOpen' | 'terminalOpen' | 'previewOpen' | 'sessionUnstarted', boolean>
+>;
 
 /** Each command's handlers, newest last: the newest mounted view runs the command first. */
 const handlers = new Map<KeybindingCommand, CommandHandler[]>();
@@ -62,14 +64,14 @@ const PALETTE_COMMANDS = new Set<KeybindingCommand>([
 
 /** Tells `when` clauses what this view shows, while it is mounted. */
 export function useKeybindingContext(context: ViewContext): void {
-  const { turnRunning, rightPanelOpen, terminalOpen, previewOpen } = context;
+  const { turnRunning, rightPanelOpen, terminalOpen, previewOpen, sessionUnstarted } = context;
   useEffect(() => {
-    const entry = { turnRunning, rightPanelOpen, terminalOpen, previewOpen };
+    const entry = { turnRunning, rightPanelOpen, terminalOpen, previewOpen, sessionUnstarted };
     views.push(entry);
     return () => {
       views.splice(views.indexOf(entry), 1);
     };
-  }, [turnRunning, rightPanelOpen, terminalOpen, previewOpen]);
+  }, [turnRunning, rightPanelOpen, terminalOpen, previewOpen, sessionUnstarted]);
 }
 
 const TEXT_INPUTS = /^(text|search|url|tel|email|password|number|date|datetime-local|month|time|week)$/;
@@ -105,6 +107,7 @@ export function readContext(): Record<string, boolean> {
     composerEmpty: shown?.dataset.empty === 'true',
     modelPickerOpen: document.querySelector(`[${MODEL_PICKER_ATTR}]`) !== null,
     usagePageOpen: address.pathname === '/usage',
+    settingsPageOpen: address.pathname === '/settings',
     isMac: isMacPlatform(),
     isDesktop: desktop,
     isWeb: !desktop,
@@ -119,32 +122,45 @@ export function readContext(): Record<string, boolean> {
 const inConfirmation = (target: EventTarget | null) =>
   target instanceof Element && target.closest('[role="alertdialog"]') !== null;
 
+/** The rules in force, as the dispatcher compiled them last. */
+let compiledRules = compileRules(DEFAULT_KEYBINDINGS);
+
+/**
+ * Runs the command a press is a shortcut of, as the page-wide listener does; true when a handler took it, which then
+ * prevents the press's default. The Browser panel's page asks this before it sends a key on to the page, so the
+ * console's own shortcuts still work while the page has the focus.
+ */
+export function dispatchPress(event: KeyboardEvent): boolean {
+  if (event.isComposing || event.keyCode === 229) return false;
+  // The capture field of Settings › Keybindings records the press instead.
+  if (event.target instanceof Element && event.target.closest('[data-keybinding-capture]')) return false;
+  // In the command palette, the rest of the page is out of reach (t3code makes it inert).
+  const inPalette = event.target instanceof Element && event.target.closest(`[${COMMAND_PALETTE_ATTR}]`) !== null;
+  const handled = (command: KeybindingCommand) => hasHandler(command) && (!inPalette || PALETTE_COMMANDS.has(command));
+  for (const command of matchingCommands(event, compiledRules, readContext, handled)) {
+    if (inConfirmation(event.target)) return false;
+    const list = [...(handlers.get(command) ?? [])];
+    for (let index = list.length - 1; index >= 0; index--) {
+      if (list[index]?.(event) === false) continue;
+      event.preventDefault();
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Sends each press to the command its shortcut runs, once per page; a press no handler takes goes on as it was. */
 export function useKeybindingDispatch(): void {
   const rules = useKeybindings().data?.data.rules ?? DEFAULT_KEYBINDINGS;
   const compiled = useMemo(() => compileRules(rules), [rules]);
+  compiledRules = compiled;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-      // The capture field of Settings › Keybindings records the press instead.
-      if (event.target instanceof Element && event.target.closest('[data-keybinding-capture]')) return;
-      // In the command palette, the rest of the page is out of reach (t3code makes it inert).
-      const inPalette = event.target instanceof Element && event.target.closest(`[${COMMAND_PALETTE_ATTR}]`) !== null;
-      const handled = (command: KeybindingCommand) =>
-        hasHandler(command) && (!inPalette || PALETTE_COMMANDS.has(command));
-      for (const command of matchingCommands(event, compiled, readContext, handled)) {
-        if (inConfirmation(event.target)) return;
-        const list = [...(handlers.get(command) ?? [])];
-        for (let index = list.length - 1; index >= 0; index--) {
-          if (list[index]?.(event) === false) continue;
-          event.preventDefault();
-          return;
-        }
-      }
+      if (!event.defaultPrevented) dispatchPress(event);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [compiled]);
+  }, []);
 }
 
 /** The shortcut a button's tip names for its command: the newest rule for it that is not unassigned; null for none. */

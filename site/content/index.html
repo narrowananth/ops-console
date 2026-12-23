@@ -2,23 +2,23 @@
   <div class="wrap hero-grid">
     <div>
       <a class="badge-link" href="/releases/"><b>v{{version}}</b>macOS · Linux · Windows</a>
-      <h1 id="hero-title">A local console for your <span class="accent">coding agents</span>.</h1>
-      <p class="lead">Ops Console watches your services and reproduces a failing route. Once you confirm, the agent fixes the code and the console opens the pull request.</p>
+      <h1 id="hero-title">{{t:home.heroTitle}}</h1>
+      <p class="lead">{{t:home.lead}}</p>
       <div class="actions">
-        <a class="button primary" href="/docs/quick-start/">Quick start</a>
-        <a class="button secondary" href="/docs/">Read the docs</a>
+        <a class="button primary" href="/docs/quick-start/">{{t:home.quickStart}}</a>
+        <a class="button secondary" href="/docs/">{{t:home.readDocs}}</a>
       </div>
     </div>
     <div id="install">
       <div class="install" data-tabs>
         <div class="install-bar">
-          <div class="install-tabs" role="tablist" aria-label="Install with" hidden>
+          <div class="install-tabs" role="tablist" aria-label="{{t:home.installWith}}" hidden>
             <button type="button" role="tab" id="install-tab-sh" aria-controls="install-sh" aria-selected="true">macOS &amp; Linux</button>
             <button type="button" role="tab" id="install-tab-ps" aria-controls="install-ps" aria-selected="false" tabindex="-1">Windows</button>
             <button type="button" role="tab" id="install-tab-brew" aria-controls="install-brew" aria-selected="false" tabindex="-1">Homebrew</button>
             <button type="button" role="tab" id="install-tab-scoop" aria-controls="install-scoop" aria-selected="false" tabindex="-1">Scoop</button>
           </div>
-          <button class="copy" type="button" data-copy-from="tabs">Copy<span class="sr-only"> the install commands</span></button>
+          <button class="copy" type="button" data-copy-from="tabs" data-copied="{{t:layout.copied}}">{{t:layout.copy}}<span class="sr-only"> {{t:home.copyInstall}}</span></button>
         </div>
         <div role="tabpanel" id="install-sh" aria-labelledby="install-tab-sh" data-copy-text="curl -fsSL https://raw.githubusercontent.com/narrowananth/ops-console/main/install.sh | sh&#10;ops-console start&#10;ops-console open">
           <pre><code><span class="cmd"><span class="prompt" aria-hidden="true">$ </span>curl -fsSL https://raw.githubusercontent.com/narrowananth/ops-console/main/install.sh | sh</span><span class="cmd"><span class="prompt" aria-hidden="true">$ </span>ops-console start</span><span class="cmd"><span class="prompt" aria-hidden="true">$ </span>ops-console open</span></code></pre>
@@ -33,7 +33,7 @@
           <pre><code><span class="cmd"><span class="prompt" aria-hidden="true">&gt; </span>scoop bucket add ops-console https://github.com/narrowananth/ops-console</span><span class="cmd"><span class="prompt" aria-hidden="true">&gt; </span>scoop install ops-console</span><span class="cmd"><span class="prompt" aria-hidden="true">&gt; </span>ops-console start</span><span class="cmd"><span class="prompt" aria-hidden="true">&gt; </span>ops-console open</span></code></pre>
         </div>
       </div>
-      <p class="install-note">No sudo needed to install. For versions, Administrator access and uninstall, see the <a href="/docs/install/">install guide</a>.</p>
+      <p class="install-note">{{t:home.installNote}}</p>
     </div>
   </div>
 </section>
@@ -41,13 +41,13 @@
 <section class="section" aria-labelledby="how-title">
   <div class="wrap">
     <div class="section-head">
-      <p class="kicker">How it works</p>
-      <h2 id="how-title">From a failing route to a pull request</h2>
+      <p class="kicker">{{t:home.howKicker}}</p>
+      <h2 id="how-title">{{t:home.howTitle}}</h2>
     </div>
     <ol class="steps">
-      <li><h3>Alert</h3><p>Monitor reads your logs and raises an Alert for each route that fails.</p></li>
-      <li><h3>Report</h3><p>The agent replays the failure in a scratch copy of your code and writes up what it found.</p></li>
-      <li><h3>Fix PR</h3><p>Confirm the Report, and the agent fixes the code. You merge the pull request.</p></li>
+      <li><h3>{{t:home.alertTitle}}</h3><p>{{t:home.alertBody}}</p></li>
+      <li><h3>{{t:home.reportTitle}}</h3><p>{{t:home.reportBody}}</p></li>
+      <li><h3>{{t:home.fixTitle}}</h3><p>{{t:home.fixBody}}</p></li>
     </ol>
   </div>
 </section>
@@ -55,24 +55,24 @@
 <section class="section" aria-labelledby="features-title">
   <div class="wrap">
     <div class="section-head">
-      <p class="kicker">What's in it</p>
-      <h2 id="features-title">One app for your agents and your services</h2>
+      <p class="kicker">{{t:home.featuresKicker}}</p>
+      <h2 id="features-title">{{t:home.featuresTitle}}</h2>
     </div>
     <ul class="tiles">
-      <li><a class="tile" href="/docs/sessions/"><h3>Sessions &amp; PRs</h3><p>Each Session gets its own worktree. Review pull requests from GitHub, GitLab and Bitbucket.</p><span class="more" aria-hidden="true">Sessions →</span></a></li>
-      <li><a class="tile" href="/docs/monitor/"><h3>Monitor any log source</h3><p>Datadog, CloudWatch, Loki, New Relic or a folder of OpenTelemetry logs.</p><span class="more" aria-hidden="true">Monitor →</span></a></li>
-      <li><a class="tile" href="/docs/connectors/"><h3>{{connector-count}} Connectors</h3><p>Sign in once for every agent: GitHub, Jira, Slack, Sentry and more.</p><span class="more" aria-hidden="true">Connectors →</span></a></li>
-      <li><a class="tile" href="/docs/data-flow/"><h3>Runs on your machine</h3><p>The server listens only on 127.0.0.1. Secrets stay in your OS secret store, and Administrator access is yours to turn off.</p><span class="more" aria-hidden="true">Data flow →</span></a></li>
+      <li><a class="tile" href="/docs/sessions/"><h3>{{t:home.sessionsTitle}}</h3><p>{{t:home.sessionsBody}}</p><span class="more" aria-hidden="true">{{t:home.sessionsMore}} →</span></a></li>
+      <li><a class="tile" href="/docs/monitor/"><h3>{{t:home.monitorTitle}}</h3><p>{{t:home.monitorBody}}</p><span class="more" aria-hidden="true">{{t:home.monitorMore}} →</span></a></li>
+      <li><a class="tile" href="/docs/connectors/"><h3>{{t:home.connectorsTitle}}</h3><p>{{t:home.connectorsBody}}</p><span class="more" aria-hidden="true">{{t:home.connectorsMore}} →</span></a></li>
+      <li><a class="tile" href="/docs/data-flow/"><h3>{{t:home.localTitle}}</h3><p>{{t:home.localBody}}</p><span class="more" aria-hidden="true">{{t:home.localMore}} →</span></a></li>
     </ul>
   </div>
 </section>
 
-<section class="section" aria-label="Platforms">
+<section class="section" aria-label="{{t:home.platforms}}">
   <div class="wrap">
     <ul class="os">
-      <li><a href="/docs/platforms/"><h3>macOS</h3><p>13.5 or later, Apple silicon or Intel. launchd starts it at login.</p></a></li>
-      <li><a href="/docs/platforms/"><h3>Linux</h3><p>x64 or arm64 with glibc. Runs as a systemd user service.</p></a></li>
-      <li><a href="/docs/platforms/"><h3>Windows</h3><p>Windows 10 1809 or later, x64. Task Scheduler starts it at logon.</p></a></li>
+      <li><a href="/docs/platforms/"><h3>macOS</h3><p>{{t:home.macBody}}</p></a></li>
+      <li><a href="/docs/platforms/"><h3>Linux</h3><p>{{t:home.linuxBody}}</p></a></li>
+      <li><a href="/docs/platforms/"><h3>Windows</h3><p>{{t:home.windowsBody}}</p></a></li>
     </ul>
   </div>
 </section>

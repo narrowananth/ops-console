@@ -1,6 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  AGENT_NAME,
+  Agent,
+  agentOf,
   ErrorCode,
+  type Harness,
+  harnessOf,
   SessionKind,
   type SkillCopy,
   SkillKind,
@@ -13,10 +18,12 @@ import { ApiError } from '../common/errors';
 import { repos } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { SkillsService } from '../skills/skills.service';
+import { AgentSkills } from './agent-skills';
 import { type ProjectSkill, readProjectSkills, readProjectSkillsAsync } from './project-skills';
 import { SessionKinds } from './session-kinds';
 import { type SessionRow, SessionsService } from './sessions.service';
 import { SKILL_PLUGIN } from './skill-plugin';
+import { searchSkills } from './skill-search';
 
 /** A message that names a skill, resolved: what the agent is told, and the copy a console skill hands to the run. */
 export type ResolvedSkill = {
@@ -42,10 +49,19 @@ const BUNDLED_BY_SLASH = new Set(['ship', 'steward']);
 
 /** Project first, then Custom, then Built-in, when a typed name matches several (Behavior 16). */
 const PRECEDENCE = [SkillKind.Project, SkillKind.Custom, SkillKind.Builtin] as const;
+/** The menu's order on a tie: the typed-name order, then the agent's own skills. */
+const MENU_ORDER: readonly SkillKind[] = [...PRECEDENCE, SkillKind.Agent];
 
 const byName = (a: SkillMenuItem, b: SkillMenuItem) =>
   a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) ||
-  PRECEDENCE.indexOf(a.kind) - PRECEDENCE.indexOf(b.kind);
+  MENU_ORDER.indexOf(a.kind) - MENU_ORDER.indexOf(b.kind);
+
+const harnessOfSession = (session: SessionRow): Harness =>
+  harnessOf(session.harness, session.agent ?? agentOf(session.model));
+
+/** How each program takes a skill by name: Codex as `$name`, Claude Code and Cursor as `/name`. */
+const agentSkillPrompt = (harness: Harness, name: string, note: string): string =>
+  `${harness === Agent.Codex ? '$' : '/'}${name}${note === '' ? '' : ` ${note}`}`;
 
 /** The `$` menu of a Session, and the skill a message names. */
 @Injectable()
@@ -58,6 +74,7 @@ export class SkillMenuService {
     @Inject(SessionsService) private readonly sessions: SessionsService,
     @Inject(SessionKinds) private readonly kinds: SessionKinds,
     @Inject(SkillsService) private readonly skills: SkillsService,
+    @Inject(AgentSkills) private readonly agentSkills: AgentSkills,
   ) {}
 
   /**
@@ -65,20 +82,12 @@ export class SkillMenuService {
    * those; a dev-tools or pull request reply Session has no menu (Behavior 8).
    */
   async menu(query: { session_id?: string; repo_id?: string; q?: string }): Promise<SkillMenu> {
-    const { menuAllowed, folder } = this.scope(query.session_id, query.repo_id);
+    const { menuAllowed, folder, harness } = this.scope(query.session_id, query.repo_id);
     if (!menuAllowed) return { items: [] };
-    const all = await this.entries(folder);
+    const all = await this.entries(folder, harness);
     const q = (query.q ?? '').replace(/^[$/]/, '').trim().toLowerCase();
     if (q === '') return { items: all.sort(byName) };
-    // A name that starts with the text comes first, then names that hold it, then descriptions that do; each A to Z.
-    const starts = all.filter((item) => item.name.toLowerCase().startsWith(q)).sort(byName);
-    const holds = all
-      .filter((item) => !item.name.toLowerCase().startsWith(q) && item.name.toLowerCase().includes(q))
-      .sort(byName);
-    const described = all
-      .filter((item) => !item.name.toLowerCase().includes(q) && item.description.toLowerCase().includes(q))
-      .sort(byName);
-    return { items: [...starts, ...holds, ...described] };
+    return { items: searchSkills(all, q, byName) };
   }
 
   /**
@@ -94,6 +103,14 @@ export class SkillMenuService {
     }
     if (session.kind !== SessionKind.Repo && session.kind !== SessionKind.Anonymous) return null;
     const folder = session.kind === SessionKind.Repo ? this.projectFolder(session) : null;
+    if (picked?.kind === SkillKind.Agent) {
+      const harness = harnessOfSession(session);
+      if (!this.agentSkills.known(harness, folder, picked.name)) {
+        throw new ApiError(404, ErrorCode.SkillNotFound, `no skill named ${picked.name}`);
+      }
+      const note = typed?.[1] === picked.name ? (typed[2] ?? '').trim() : text.trim();
+      return { ref: picked, prompt: agentSkillPrompt(harness, picked.name, note), copies: [] };
+    }
     if (picked) {
       const found = this.find(picked, folder);
       if (!found) throw new ApiError(404, ErrorCode.SkillNotFound, `no skill named ${picked.name}`);
@@ -130,8 +147,9 @@ export class SkillMenuService {
     return { ref, prompt, copies };
   }
 
-  /** The skills the run holds when the skill exists, else false. */
+  /** The skills the run holds when the skill exists, else false. An Agent skill is never found here. */
   private find(ref: SkillRef, folder: string | null): { copies: SkillCopy[] } | false {
+    if (ref.kind === SkillKind.Agent) return false;
     if (ref.kind === SkillKind.Project) {
       return folder !== null && readProjectSkills(folder).some((skill) => skill.name === ref.name)
         ? { copies: [] }
@@ -145,12 +163,20 @@ export class SkillMenuService {
     return builtin ? { copies: this.skills.packCopies(builtin.pack.id) } : false;
   }
 
-  private async entries(folder: string | null): Promise<SkillMenuItem[]> {
-    const project =
-      folder === null
-        ? []
-        : (await this.projectSkills(folder)).map((skill) => ({ kind: SkillKind.Project, ...skill, pack: null }));
-    return [...this.skills.menuEntries(), ...project];
+  private async entries(folder: string | null, harness: Harness): Promise<SkillMenuItem[]> {
+    const [projectSkills, own] = await Promise.all([
+      folder === null ? Promise.resolve([]) : this.projectSkills(folder),
+      this.agentSkills.list(harness, folder),
+    ]);
+    const project = projectSkills.map((skill) => ({ kind: SkillKind.Project, ...skill, pack: null }));
+    const listed = [...this.skills.menuEntries(), ...project];
+    // The agent lists the Repo's skills too, and Claude Code the console's plugin ones: each shows once, as the console's.
+    const agent = own
+      .filter(
+        (skill) => !listed.some((item) => item.name === skill.name || `${SKILL_PLUGIN}:${item.name}` === skill.name),
+      )
+      .map((skill) => ({ kind: SkillKind.Agent, ...skill, pack: AGENT_NAME[harness] }));
+    return [...listed, ...agent];
   }
 
   private projectSkills(folder: string): Promise<ProjectSkill[]> {
@@ -161,13 +187,21 @@ export class SkillMenuService {
     return read;
   }
 
-  private scope(sessionId?: string, repoId?: string): { menuAllowed: boolean; folder: string | null } {
+  private scope(
+    sessionId?: string,
+    repoId?: string,
+  ): { menuAllowed: boolean; folder: string | null; harness: Harness } {
     if (sessionId !== undefined) {
       const session = this.sessions.get(sessionId);
+      const harness = harnessOfSession(session);
       if (session.kind !== SessionKind.Repo && session.kind !== SessionKind.Anonymous) {
-        return { menuAllowed: false, folder: null };
+        return { menuAllowed: false, folder: null, harness };
       }
-      return { menuAllowed: true, folder: session.kind === SessionKind.Repo ? this.projectFolder(session) : null };
+      return {
+        menuAllowed: true,
+        folder: session.kind === SessionKind.Repo ? this.projectFolder(session) : null,
+        harness,
+      };
     }
     if (repoId !== undefined) {
       const repo = this.store.db
@@ -176,9 +210,9 @@ export class SkillMenuService {
         .where(and(eq(repos.id, repoId), isNull(repos.removedAt)))
         .get();
       if (!repo) throw new ApiError(404, ErrorCode.NotFound, 'no such Repo');
-      return { menuAllowed: true, folder: repo.path };
+      return { menuAllowed: true, folder: repo.path, harness: Agent.Claude };
     }
-    return { menuAllowed: true, folder: null };
+    return { menuAllowed: true, folder: null, harness: Agent.Claude };
   }
 
   private projectFolder(session: SessionRow): string | null {

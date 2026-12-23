@@ -23,7 +23,15 @@ const updatesState = {
   continue_after_restart: true,
   updated: null,
   rolled_back: null,
-  policy: { managed: false, mode: 'auto', allow_nightly: true, feed_url: null, message: null },
+  policy: {
+    managed: false,
+    mode: 'auto',
+    allow_nightly: true,
+    feed_url: null,
+    message: null,
+    organization: null,
+    support_url: null,
+  },
 };
 const clis = {
   clis: [
@@ -38,6 +46,7 @@ const clis = {
       install: 'own',
       command: 'claude update',
       manual: null,
+      remove_command: null,
       updating: false,
       last: null,
       runs_going: 0,
@@ -53,12 +62,14 @@ const clis = {
       install: 'manual',
       command: null,
       manual: 'Update it through Nix.',
+      remove_command: null,
       updating: false,
       last: null,
       runs_going: 0,
     },
   ],
   auto_update: false,
+  update_checks: true,
   checked_at: new Date().toISOString(),
 };
 
@@ -171,6 +182,10 @@ test('Accounts shows the agent CLIs by how each updates, and their automatic opt
   await expect
     .poll(() => sent.map((one) => `${one.method} ${one.path}`))
     .toEqual(expect.arrayContaining(['POST /api/updates/agent-clis/claude', 'PATCH /api/settings']));
+  await clis.getByRole('switch', { name: 'Check for newer agent CLIs' }).click();
+  await expect
+    .poll(() => sent.map((one) => one.body))
+    .toEqual(expect.arrayContaining([{ agent_cli_update_checks: false }]));
 });
 
 test('About shows the version and the Update track, and no agent CLI', async ({ page }) => {
@@ -183,7 +198,7 @@ test('About shows the version and the Update track, and no agent CLI', async ({ 
 
   await about.getByText('Nightly', { exact: true }).click();
   const confirm = page.getByRole('alertdialog', { name: 'Switch to Nightly?' });
-  await expect(confirm).toContainText('The newest nightly build is 2.3.1-nightly.20261221.4.');
+  await expect(confirm).toContainText('The newest Nightly build is 2.3.1-nightly.20261221.4.');
   await confirm.getByRole('button', { name: 'Switch to Nightly' }).click();
   await expect
     .poll(() => sent.find((one) => one.path === '/api/updates' && one.method === 'POST')?.body)
@@ -241,4 +256,45 @@ test('a web page the Desktop app gets as the default browser opens a Session wit
     .toBe(true);
   await expect(page).toHaveURL(/\/sessions\?session=/);
   await expect(page.getByText('example.com').first()).toBeVisible();
+});
+
+test('outside the Desktop app, About shows the app and asks it to download', async ({ page }) => {
+  await mock(page);
+  const asked: unknown[] = [];
+  const app = {
+    state: {
+      version: '2.2.0',
+      channel: 'stable',
+      status: 'available',
+      available_version: '2.3.0',
+      progress: null,
+      blocker: null,
+      error: 'Paused on a metered connection: Download fetches it now.',
+      error_context: null,
+      managed: null,
+      allow_nightly: true,
+      not_applied_version: null,
+      release_notes: null,
+    },
+    seen_at: new Date().toISOString(),
+  };
+  await page.route('**/api/desktop-app', (route) => route.fulfill({ json: { data: app } }));
+  await page.route('**/api/desktop-app/requests', (route) => {
+    asked.push(route.request().postDataJSON());
+    return route.fulfill({ status: 202, json: { data: { action: 'download' } } });
+  });
+  await open(page, '/settings?tab=about');
+  const card = page.getByRole('region', { name: 'Desktop app' });
+  await expect(card).toContainText('Version 2.2.0 (stable)');
+  await expect(card).toContainText('Paused on a metered connection');
+  await card.getByRole('button', { name: 'Download' }).click();
+  await expect.poll(() => asked).toEqual([{ action: 'download' }]);
+});
+
+test('outside the Desktop app, About has no Desktop app card while none reports', async ({ page }) => {
+  await mock(page);
+  await page.route('**/api/desktop-app', (route) => route.fulfill({ json: { data: null } }));
+  await open(page, '/settings?tab=about');
+  await expect(page.getByRole('region', { name: 'Ops Console' })).toBeVisible();
+  await expect(page.getByRole('region', { name: /^Desktop app/ })).toHaveCount(0);
 });

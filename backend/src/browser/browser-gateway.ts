@@ -1,8 +1,7 @@
 import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
-import { browserClientMessageSchema, Scope, WS_PROTOCOL } from '@ops-console/shared';
-import { WebSocketServer } from 'ws';
+import { browserClientMessageSchema, WS_PROTOCOL } from '@ops-console/shared';
+import { socketServer } from '../common/socket-heartbeat';
 import { WsHub } from '../common/ws-hub';
-import { holds } from '../remote/principal';
 import { BrowserService } from './browser.service';
 
 const REFUSALS = { 404: 'Not Found', 409: 'Conflict', 429: 'Too Many Requests' } as const;
@@ -10,9 +9,8 @@ const REFUSALS = { 404: 'Not Found', 409: 'Conflict', 429: 'Too Many Requests' }
 /** `/browser/:tabId`: the page's frames to the panel and the panel's input back, behind the same token as `/ws`. */
 @Injectable()
 export class BrowserGateway implements OnModuleInit, OnModuleDestroy {
-  private readonly server = new WebSocketServer({
-    noServer: true,
-    handleProtocols: (protocols) => (protocols.has(WS_PROTOCOL) ? WS_PROTOCOL : false),
+  private readonly server = socketServer((protocols) => (protocols.has(WS_PROTOCOL) ? WS_PROTOCOL : false), {
+    compress: false,
   });
 
   constructor(
@@ -21,13 +19,10 @@ export class BrowserGateway implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   /** The Inspector windows' sockets: DevTools' protocol to a tab, not the page stream. */
-  private readonly inspectors = new WebSocketServer({
-    noServer: true,
-    handleProtocols: (protocols) => (protocols.has(WS_PROTOCOL) ? WS_PROTOCOL : false),
-  });
+  private readonly inspectors = socketServer((protocols) => (protocols.has(WS_PROTOCOL) ? WS_PROTOCOL : false));
 
   onModuleInit(): void {
-    this.hub.route(/^\/browser\/([^/]+)\/devtools$/, Scope.Terminal, (match, request, socket, head) => {
+    this.hub.route(/^\/browser\/([^/]+)\/devtools$/, (match, request, socket, head) => {
       const id = match[1] ?? '';
       const refusal = this.browser.inspectorRefusal(id);
       if (refusal !== null) {
@@ -43,21 +38,19 @@ export class BrowserGateway implements OnModuleInit, OnModuleDestroy {
         }
       });
     });
-    // Watching a tab needs `read`; driving it needs `terminal`, so a viewer without it sends only its size.
-    this.hub.route(/^\/browser\/([^/]+)$/, Scope.Read, (match, request, socket, head, principal) => {
+    this.hub.route(/^\/browser\/([^/]+)$/, (match, request, socket, head) => {
       const id = match[1] ?? '';
       if (!this.browser.known(id)) {
         socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
         return;
       }
-      const drives = holds(principal, Scope.Terminal);
       this.server.handleUpgrade(request, socket, head, (client) => {
         client.on('error', () => {});
         client.on('close', () => void this.browser.detach(id, client));
         client.on('message', (raw) => {
           const parsed = browserClientMessageSchema.safeParse(parseJson(String(raw)));
           // A message that is not valid, or for a tab that closed, is dropped.
-          if (!parsed.success || (!drives && parsed.data.type !== 'resize')) return;
+          if (!parsed.success) return;
           void this.browser.input(id, client, parsed.data).catch(() => {});
         });
         void this.browser.attach(id, client, sizeOf(request.url)).catch(() => client.close(1011, 'tab_unavailable'));

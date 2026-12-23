@@ -12,11 +12,6 @@
       "minLength": 1,
       "maxLength": 512
     },
-    "worktreeSubmodules": {
-      "description": "How a new Session worktree fills submodules: \"recursive\" (the default), \"top-level\" or \"none\". The Repo's own choice and this machine's in Ops Console win over it.",
-      "type": "string",
-      "enum": ["recursive", "top-level", "none"]
-    },
     "worktreeSparsePatternsPath": {
       "description": "Repo-relative file of git sparse-checkout patterns (non-cone). New worktrees check out only what it matches; a pattern file the branch lacks fails the worktree.",
       "type": "string",
@@ -30,24 +25,15 @@
         "type": "string"
       }
     },
-    "worktreeLayout": {
-      "type": "object",
-      "properties": {
-        "create": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 4096,
-          "description": "Shell command that makes the Session worktree in place of the console: it runs in the Repo folder with OPS_CONSOLE_PROJECT_ROOT, OPS_CONSOLE_WORKTREE_ROOT, OPS_CONSOLE_WORKTREE_PROJECT_PATH, OPS_CONSOLE_WORKTREE_BRANCH, OPS_CONSOLE_WORKTREE_BASE and OPS_CONSOLE_WORKTREE_REPOSITORIES set, and must leave a git worktree of the Repo on the branch at OPS_CONSOLE_WORKTREE_PROJECT_PATH. Ten minutes; runs only once the operator approves its exact text."
-        },
-        "remove": {
-          "description": "Shell command run before the console removes the worktree, with the same variables. It must cope with a folder that is partly gone.",
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 4096
-        }
-      },
-      "required": ["create"],
-      "description": "Lets the Repo make and remove a Session's worktree itself."
+    "worktreeCopy": {
+      "description": "Repo-relative files git ignores, such as \".env\", copied from the Repo folder into each new Session worktree. A missing one is skipped.",
+      "maxItems": 50,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512
+      }
     },
     "scripts": {
       "description": "Up to 50 Actions shared with everyone who opens this Repo in Ops Console.",

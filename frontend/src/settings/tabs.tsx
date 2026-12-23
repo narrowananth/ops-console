@@ -8,10 +8,8 @@ export type SettingsTab =
   | 'keybindings'
   | 'notifications'
   | 'accounts'
-  | 'text'
   | 'sessions'
-  | 'worktrees'
-  | 'remote'
+  | 'browser'
   | 'storage'
   | 'diagnostics'
   | 'archive'
@@ -42,7 +40,6 @@ export type SettingsGroup = { name: string; heading: boolean };
 const PREFERENCES: SettingsGroup = { name: 'Preferences', heading: false };
 const AGENTS: SettingsGroup = { name: 'Agents', heading: true };
 const CODE: SettingsGroup = { name: 'Code', heading: true };
-const ACCESS: SettingsGroup = { name: 'Access', heading: true };
 const MORE: SettingsGroup = { name: 'More', heading: true };
 
 export const TABS: { id: SettingsTab; group: SettingsGroup; label: string; sub: string; icon: ReactNode }[] = [
@@ -50,7 +47,7 @@ export const TABS: { id: SettingsTab; group: SettingsGroup; label: string; sub: 
     id: 'general',
     group: PREFERENCES,
     label: 'General',
-    sub: 'language, time format, quit shortcut, background work, this machine',
+    sub: 'language, time format, confirmations, sidebar, background work, this machine',
     icon: icon(
       <>
         <rect x="3" y="4" width="18" height="12" rx="2" />
@@ -62,7 +59,7 @@ export const TABS: { id: SettingsTab; group: SettingsGroup; label: string; sub: 
     id: 'appearance',
     group: PREFERENCES,
     label: 'Appearance',
-    sub: 'theme, display size',
+    sub: 'themes, fonts, contrast, Session rows, display size',
     icon: icon(
       <>
         <circle cx="12" cy="12" r="9" />
@@ -74,7 +71,7 @@ export const TABS: { id: SettingsTab; group: SettingsGroup; label: string; sub: 
     id: 'chat',
     group: PREFERENCES,
     label: 'Chat',
-    sub: 'follow-ups, side chats, handoff size',
+    sub: 'send shortcut, tool calls, streaming, follow-ups, handoff size',
     icon: icon(<path d="M4 5h16v11h-9l-4 3.5V16H4z" />),
   },
   {
@@ -122,17 +119,10 @@ export const TABS: { id: SettingsTab; group: SettingsGroup; label: string; sub: 
     ),
   },
   {
-    id: 'text',
-    group: AGENTS,
-    label: 'Text generation',
-    sub: 'titles, branches, commits, pull requests',
-    icon: icon(<path d="M4 6h16M4 12h10M4 18h7M17 15l2 2 3-4" />),
-  },
-  {
     id: 'sessions',
     group: AGENTS,
     label: 'Sessions',
-    sub: 'auto-settle, snooze presets, Working section',
+    sub: 'auto-settle, Auto-resume',
     icon: icon(
       <>
         <path d="M4 6h16M4 12h16M4 18h10" />
@@ -141,29 +131,14 @@ export const TABS: { id: SettingsTab; group: SettingsGroup; label: string; sub: 
     ),
   },
   {
-    id: 'worktrees',
+    id: 'browser',
     group: CODE,
-    label: 'Worktrees',
-    sub: 'layout, submodules, cleanup',
+    label: 'Browser',
+    sub: 'agent access, links, search, new tabs, cookie profiles',
     icon: icon(
       <>
-        <circle cx="6" cy="5" r="2" />
-        <circle cx="6" cy="19" r="2" />
-        <circle cx="18" cy="9" r="2" />
-        <path d="M6 7v10M18 11c0 4-6 3-12 6" />
-      </>,
-    ),
-  },
-  {
-    id: 'remote',
-    group: ACCESS,
-    label: 'Remote access',
-    sub: 'other devices, pairing',
-    icon: icon(
-      <>
-        <rect x="2" y="4" width="13" height="9" rx="1.5" />
-        <rect x="16" y="9" width="6" height="11" rx="1.5" />
-        <path d="M5 17h8M9 13v4" />
+        <rect x="3" y="4" width="18" height="16" rx="2" />
+        <path d="M3 9h18M7 6.5h.01M10 6.5h.01" />
       </>,
     ),
   },

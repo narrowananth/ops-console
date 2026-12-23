@@ -39,9 +39,18 @@ async function migrationsWith(extra: { tag: string; sql: string }): Promise<stri
 const agentAfterMigration = (row: Row) => (row.sdk_session_id != null || row.run_started_at != null ? 'claude' : null);
 
 /**
- * The Session lifecycle migration's new columns, as a Session row has them after it: not pinned, ordered, settled,
- * snoozed or archived, and settled on its own when it goes quiet.
+ * The Session lifecycle migration's new columns, as a Session row has them after it: not pinned, ordered, settled or
+ * archived, and settled on its own when it goes quiet.
  */
+/** The unread migration marks a Session read as of its last run's end, and the delegation migration adds a role and a result. */
+const laterColumns = (row: Row): Row => ({
+  read_at: row.run_finished_at ?? row.created_at ?? null,
+  spawn_role: null,
+  spawn_result: null,
+  spawn_result_at: null,
+  spawn_delivered_at: null,
+});
+
 const LIFECYCLE_AFTER_MIGRATION = {
   pinned_at: null,
   pin_order: null,
@@ -49,16 +58,17 @@ const LIFECYCLE_AFTER_MIGRATION = {
   settled_at: null,
   settled_by: null,
   reopened_at: null,
-  snoozed_at: null,
-  snoozed_until: null,
   archived_at: null,
   auto_settle: 1,
 };
 
 /** Later migrations give `sessions` the columns of a PR action Session and drop `run_blocked_hosts`. */
+// `group_id` stays in the table, always null: SQLite drops no column a foreign key names without rebuilding the table.
 const withoutPrAction = (row: Row): Row =>
   Object.fromEntries(
-    Object.entries(row).filter(([name]) => !name.startsWith('pr_action') && name !== 'run_blocked_hosts'),
+    Object.entries(row).filter(
+      ([name]) => !name.startsWith('pr_action') && name !== 'run_blocked_hosts' && name !== 'group_id',
+    ),
   );
 
 describe('state.db migrations', () => {
@@ -194,13 +204,14 @@ describe('migration that drops the connector CHECK', () => {
     // A later migration moves these columns out of `sessions`, another drops `run_blocked_hosts`, another moves
     // every Session to Full access, the agent platform migration names the agent of a Session that has run, and the
     // cross-agent migration takes that agent as its last run's, and the harness migration its program. The plan mode
-    // migration puts every Session in default, the Session groups migration in none, and the side chats migration
-    // makes none a side chat.
+    // migration puts every Session in default, the side chats migration makes none a side chat, and the goals
+    // migration sets no goal.
     // The queue migration moves `queued_text` into `queued_messages`, and the lifecycle migration adds its columns.
     rows.sessions = (rows.sessions as Row[]).map(
       ({ opened_pr_number, opened_pr_url, opened_pr_branch, run_blocked_hosts, queued_text, ...rest }) => ({
         ...rest,
         ...LIFECYCLE_AFTER_MIGRATION,
+        ...laterColumns(rest),
         access_mode: 'full',
         agent: agentAfterMigration(rest),
         codex_thread_id: null,
@@ -211,9 +222,9 @@ describe('migration that drops the connector CHECK', () => {
         last_run_harness: agentAfterMigration(rest),
         context_tokens: null,
         goal: null,
-        group_id: null,
-        group_order: null,
         side_chat_of: null,
+        workspace_mode: 'worktree',
+        model_options: null,
       }),
     );
     // The Trigger skills migration drops a Report's Playbook id and branches and adds `skill`. The Playbook leftovers
@@ -295,11 +306,13 @@ describe('migration that moves the opened pull request into a list', () => {
     const dropped = ['opened_pr_number', 'opened_pr_url', 'opened_pr_branch', 'run_blocked_hosts', 'queued_text'];
     const sessionsAfter = (db.prepare('SELECT * FROM sessions ORDER BY id').all() as Row[]).map(withoutPrAction);
     // A later migration moves every Session to Full access, another names the agent of a Session that has run, the
-    // plan mode migration puts every Session in default, and the lifecycle migration adds its columns.
+    // plan mode migration puts every Session in default, the lifecycle migration adds its columns, and the goals
+    // migration sets no goal.
     expect(sessionsAfter).toEqual(
       sessionsBefore.map((row) => ({
         ...Object.fromEntries(Object.entries(row).filter(([name]) => !dropped.includes(name))),
         ...LIFECYCLE_AFTER_MIGRATION,
+        ...laterColumns(row),
         access_mode: 'full',
         agent: agentAfterMigration(row),
         codex_thread_id: null,
@@ -310,9 +323,9 @@ describe('migration that moves the opened pull request into a list', () => {
         last_run_harness: agentAfterMigration(row),
         context_tokens: null,
         goal: null,
-        group_id: null,
-        group_order: null,
         side_chat_of: null,
+        workspace_mode: 'worktree',
+        model_options: null,
       })),
     );
     expect(db.pragma('foreign_key_check')).toEqual([]);
@@ -774,6 +787,50 @@ describe('migration that links a subagent to the call that started it', () => {
       { task_id: 'a-review2', tool_use_id: null },
       { task_id: 'a-ship', tool_use_id: 'toolu_ship' },
     ]);
+    db.close();
+  });
+});
+
+describe('migration that moves Repo overrides into one table', () => {
+  it('drops the old Repo stores, and keeps none of the settings the console no longer has', async () => {
+    const before = await tempDir('migrations-');
+    await cp(MIGRATIONS_DIR, before, { recursive: true });
+    const journalFile = path.join(before, 'meta', '_journal.json');
+    const journal = JSON.parse(await readFile(journalFile, 'utf8')) as { entries: { tag: string }[] };
+    journal.entries.length = journal.entries.findIndex((entry) => entry.tag === '0096_repo_setting_overrides');
+    await writeFile(journalFile, JSON.stringify(journal));
+    const db = openSqlite(await tempDir());
+    applyMigrations(db, before, () => {});
+    const repo = (id: string, cleanup: string | null, submodules: string | null) =>
+      insert(db, 'repos', {
+        id,
+        name: id,
+        path: `/work/${id}`,
+        host: 'local',
+        default_branch: 'main',
+        worktree_cleanup: cleanup,
+        worktree_submodules: submodules,
+      });
+    repo('shop', '{"mode":"off"}', null);
+    repo('api', null, 'none');
+    insert(db, 'repo_text_generation', {
+      repo_id: 'api',
+      generator_id: 'default',
+      source_control_generator_id: null,
+      style: 'custom',
+      custom_instructions: 'Say "why".',
+      title_instructions: null,
+    });
+
+    applyMigrations(db, MIGRATIONS_DIR, () => {});
+
+    expect(
+      db.prepare('SELECT repo_id, setting_id, value FROM repo_setting_overrides ORDER BY repo_id, setting_id').all(),
+    ).toEqual([]);
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'repo_text_generation'").all()).toEqual([]);
+    const columns = (db.pragma('table_info(repos)') as { name: string }[]).map((column) => column.name);
+    expect(columns).not.toContain('worktree_cleanup');
+    expect(columns).not.toContain('worktree_submodules');
     db.close();
   });
 });

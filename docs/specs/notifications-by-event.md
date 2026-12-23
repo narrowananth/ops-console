@@ -48,17 +48,16 @@ what the open Session was doing. t3code covers all of this (`threadNotifications
 8. **Gate**, as t3code's:
    - a request notifies once by its id, and may again once the Session has worked or rested in between;
    - a run's end notifies once by its message;
-   - a completed turn stays quiet while the Session is snoozed, and for a run a job started (a Verify step, an Agent
-     Review);
+   - a completed turn stays quiet for a run a job started (a Verify step, an Agent Review);
    - a stopped or paused run never notifies;
-   - an archived Session never notifies; a snoozed one still does for a request or a failure.
+   - an archived Session never notifies.
 9. **Badge.** The count of Sessions with an unread system notification shows on the browser tab's icon as a red disc
    (9+ past nine), on the desktop app's dock icon on macOS and Linux, and as the taskbar overlay on Windows, which names
    the count for a screen reader. Focus on the console clears them all, and the desktop app clears the badge when any of
    its windows takes focus and tells the page. Opening a Session clears its own. Changing the mode clears them all.
 10. **Background announcements.** A polite live region, outside the sidebar, speaks events of Sessions other than the
     open one, for the life of the page: "Needs approval: Fix the cart", "Needs your input: …", and each run's end as
-    "Done", "Failed" or "Stopped". A job's completed turn, snoozed Sessions and archived ones stay quiet. Events of one
+    "Done", "Failed" or "Stopped". A job's completed turn and archived Sessions stay quiet. Events of one
     moment are read as one line.
 11. **Screen reader announcements** (Status only by default, Status and messages, Everything) set what the open Session
     tells a screen reader, through two polite live regions. Status only says a turn starting ("Working"), needing the

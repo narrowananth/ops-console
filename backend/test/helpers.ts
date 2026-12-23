@@ -3,13 +3,16 @@ import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { DynamicModule } from '@nestjs/common';
+import { parsePolicyDocument } from '@ops-console/shared';
+import Database from 'better-sqlite3';
 import { type Daemon, startDaemon } from '../src/daemon';
+import { applyMigrations } from '../src/db/migrate';
+import { Store } from '../src/db/store';
 import type { KeychainHandoverTracker } from '../src/keychain/handover-state';
 import type { Keychain } from '../src/keychain/keychain';
 import type { KeychainWaitTracker } from '../src/keychain/keychain-wait';
-import type { Tailscale } from '../src/remote/tailscale';
+import { ManagedPolicy, UNMANAGED } from '../src/policy/managed-policy';
 import { FakeKeychain } from './fakes/keychain';
-import { FakeTailscale } from './fakes/tailscale';
 
 const WINDOWS = process.platform === 'win32';
 
@@ -52,21 +55,28 @@ export async function writeProgram(file: string, script: string): Promise<string
   return `${file}.cmd`;
 }
 
-/**
- * An `npx` server as the console registers it with Claude Code: through `cmd /c` on Windows, which can't start a
- * `.cmd` (linux-and-windows, Settled), and as given elsewhere.
- */
-export const registeredNpx = (...args: string[]): { command: string; args: string[] } =>
-  WINDOWS ? { command: 'cmd', args: ['/c', 'npx', ...args] } : { command: 'npx', args };
+/** A stdio server as the console registers it with Claude Code: through the launcher, which starts it on demand. */
+export const launched = (launcher: string, name: string, command: string, ...args: string[]) => ({
+  command: launcher,
+  args: ['mcp-exec', name, '--', command, ...args],
+});
 
 export const FAKE_CLAUDE = fakeProgram(path.resolve(import.meta.dirname, 'fakes/claude.mjs'));
 export const MIGRATIONS_DIR = path.resolve(import.meta.dirname, '../drizzle');
+
+/** A migrated database in memory, for a unit that only needs rows. */
+export function memoryStore(): Store {
+  const sqlite = new Database(':memory:');
+  applyMigrations(sqlite, MIGRATIONS_DIR, () => {});
+  return new Store(sqlite, { publish: () => undefined } as never);
+}
 
 export async function tempDir(prefix = 'ops-console-'): Promise<string> {
   return mkdtemp(path.join(tmpdir(), prefix));
 }
 
-export type TestDaemon = Daemon & { log: string[] };
+/** `keychain` is the stored Keychain under the daemon's Secret reference resolver: a `FakeKeychain` unless given. */
+export type TestDaemon = Daemon & { log: string[]; keychain: Keychain };
 
 export async function startTestDaemon(
   options: {
@@ -81,19 +91,20 @@ export async function startTestDaemon(
     keychain?: Keychain;
     keychainWait?: KeychainWaitTracker;
     keychainHandover?: KeychainHandoverTracker;
-    /** Stands in for the `tailscale` CLI: a tailnet that is up, by default. */
-    tailscale?: Tailscale;
     /** The OTLP variables the daemon reads; none by default, whatever the test runner's environment holds. */
     otlpEnv?: NodeJS.ProcessEnv;
     /** The trace file's variables; none by default, so the file goes in the data folder. */
     traceEnv?: NodeJS.ProcessEnv;
-    /** `OPS_CONSOLE_LAN` from `service.env`; unset by default. */
-    lan?: boolean | null;
     /** The version the daemon reports; `1.2.3-test` by default. */
     version?: string;
+    /** A Managed policy document, as an administrator would deploy it; none by default, whatever this machine has. */
+    policy?: object;
+    /** Where 1Password's `op` is; none by default, whatever the test machine has. */
+    op?: string | null;
   } = {},
 ): Promise<TestDaemon> {
   const log = options.log ?? [];
+  const keychain = options.keychain ?? new FakeKeychain();
   const daemon = await startDaemon({
     dataDir: options.dataDir ?? (await tempDir()),
     port: options.port ?? 0,
@@ -103,15 +114,23 @@ export async function startTestDaemon(
     writeLog: (line) => log.push(line),
     modules: options.modules ?? [],
     claudeBin: options.claudeBin ?? FAKE_CLAUDE,
-    keychain: options.keychain ?? new FakeKeychain(),
-    tailscale: options.tailscale ?? new FakeTailscale(),
+    keychain,
     otlpEnv: options.otlpEnv ?? {},
-    lan: options.lan ?? null,
     traceEnv: options.traceEnv ?? {},
+    policy: options.policy === undefined ? UNMANAGED : testPolicy(options.policy),
+    findOp: async () => options.op ?? null,
     ...(options.keychainWait ? { keychainWait: options.keychainWait } : {}),
     ...(options.keychainHandover ? { keychainHandover: options.keychainHandover } : {}),
   });
-  return Object.assign(daemon, { log });
+  return Object.assign(daemon, { log, keychain });
+}
+
+/** A policy document as the daemon would load it from `/test/policy.json`. */
+export function testPolicy(document: object): ManagedPolicy {
+  return new ManagedPolicy({
+    source: '/test/policy.json',
+    document: parsePolicyDocument(document, '/test/policy.json'),
+  });
 }
 
 export async function removeDir(dir: string): Promise<void> {

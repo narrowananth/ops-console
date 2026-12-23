@@ -30,6 +30,8 @@ export type SessionKindHandler = {
   instructions?: string;
   /** Appended on the operator's chat runs: the Connections every run reaches; null when none has access. */
   connectionsNote?: () => string | null;
+  /** Where the Session works on an Opened Repo: its Opened Repo worktree when it has one; `repoPath` otherwise. */
+  openedRepoFolder?: (session: SessionRow, repoId: string, repoPath: string) => string;
 };
 
 /**
@@ -60,10 +62,13 @@ export class SessionKinds {
 
   register(kind: SessionKind, handler: SessionKindHandler): void {
     if (this.handlers.has(kind)) throw new Error(`session kind ${kind} is registered twice`);
-    const { workingDir, prepare, refresh, afterRun, removed } = handler;
+    const { workingDir, prepare, refresh, afterRun, removed, openedRepoFolder } = handler;
     this.handlers.set(kind, {
       ...handler,
       workingDir: (session) => workingDir(this.owner(session)),
+      ...(openedRepoFolder
+        ? { openedRepoFolder: (session, repoId, repoPath) => openedRepoFolder(this.owner(session), repoId, repoPath) }
+        : {}),
       ...(prepare ? { prepare: (session) => prepare(this.owner(session)) } : {}),
       ...(refresh ? { refresh: (session) => refresh(this.owner(session)) } : {}),
       ...(afterRun ? { afterRun: (session, run) => afterRun(this.owner(session), run) } : {}),
@@ -78,6 +83,11 @@ export class SessionKinds {
 
   get(kind: SessionKind): SessionKindHandler | undefined {
     return this.handlers.get(kind);
+  }
+
+  /** The folder `session` works in for the Opened Repo `repoId`: its Opened Repo worktree, or `repoPath`. */
+  openedRepoFolder(session: SessionRow, repoId: string, repoPath: string): string {
+    return this.handlers.get(session.kind)?.openedRepoFolder?.(session, repoId, repoPath) ?? repoPath;
   }
 
   /** How a kind that takes no messages runs its last run again; throws to refuse. */

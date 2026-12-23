@@ -1,0 +1,149 @@
+import { expect, test } from '@playwright/test';
+import { HEAD, openPullRequest, PULL, pullRequest, routeHost } from './pr-host-fixture';
+
+test('Merge asks for a method, names the commit read, and can delete the branch and drop agent credit', async ({
+  page,
+}) => {
+  const detail = { current: pullRequest() };
+  const sent = await routeHost(page, detail);
+  await openPullRequest(page);
+
+  await page.getByRole('button', { name: 'Merge', exact: true }).click();
+  const dialog = page.getByRole('alertdialog', { name: 'Merge #7?' });
+  await expect(dialog).toContainText('9c1e4b7');
+  // The host's default comes first and is picked.
+  await expect(dialog.getByRole('radio', { name: 'Squash' })).toBeChecked();
+  await dialog.getByText('Remove agent credit from the message').click();
+  await dialog.getByRole('button', { name: 'Merge', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(sent).toEqual([
+    {
+      method: 'POST',
+      path: `${PULL}/merge`,
+      body: { expected_head_sha: HEAD, method: 'squash', delete_branch: true, remove_agent_credit: true },
+    },
+  ]);
+});
+
+test('Merge starts with the Default merge method the repository allows, and Settings puts the repository default back', async ({
+  page,
+}) => {
+  const detail = { current: pullRequest() };
+  await routeHost(page, detail);
+  const stored: { merge_method: string | null } = { merge_method: 'rebase' };
+  const patches: unknown[] = [];
+  await page.route('**/api/settings', async (route) => {
+    if (route.request().method() === 'PATCH') {
+      const body = route.request().postDataJSON() as { merge_method: string | null };
+      patches.push(body);
+      stored.merge_method = body.merge_method;
+    }
+    const real = await route.fetch({ method: 'GET', postData: undefined });
+    const body = (await real.json()) as { data: Record<string, unknown> };
+    return route.fulfill({ json: { data: { ...body.data, ...stored } } });
+  });
+  await openPullRequest(page);
+  await page.getByRole('button', { name: 'Merge', exact: true }).click();
+  const dialog = page.getByRole('alertdialog', { name: 'Merge #7?' });
+  await expect(dialog.getByRole('radio', { name: 'Rebase' })).toBeChecked();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+  await page.goto(`${page.url().split('/').slice(0, 3).join('/')}/settings?tab=diffs`);
+  const defaults = page.getByRole('group', { name: 'Default merge method' });
+  await expect(defaults.getByRole('radio', { name: 'Rebase' })).toBeChecked();
+  await defaults.getByText('Repository default', { exact: true }).click();
+  await expect.poll(() => patches).toEqual([{ merge_method: null }]);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+test('A merge refused because the branch moved says so and reads the pull request again', async ({ page }) => {
+  const detail = { current: pullRequest() };
+  await routeHost(page, detail, () => ({
+    status: 409,
+    json: { error: { code: 'head_moved', message: 'moved' } },
+  }));
+  await openPullRequest(page);
+  await page.getByRole('button', { name: 'Merge', exact: true }).click();
+  const dialog = page.getByRole('alertdialog', { name: 'Merge #7?' });
+  await dialog.getByRole('radio', { name: 'Rebase' }).check({ force: true });
+  await expect(dialog.getByText('Remove agent credit from the message')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Merge', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Someone pushed to the branch since you read it');
+});
+
+test('Merge when ready sets auto-merge, which shows on the page', async ({ page }) => {
+  const detail = { current: pullRequest() };
+  const sent = await routeHost(page, detail, (one) => {
+    detail.current = pullRequest({ auto_merge: one.method === 'PUT' ? 'squash' : null });
+    return { status: 200, json: { data: detail.current } };
+  });
+  await openPullRequest(page);
+  await page.getByRole('button', { name: 'Merge', exact: true }).click();
+  await page.getByRole('button', { name: 'Merge when ready' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Auto-merge is on' })).toContainText('squash');
+  expect(sent).toEqual([
+    { method: 'PUT', path: `${PULL}/auto-merge`, body: { method: 'squash', expected_head_sha: HEAD } },
+  ]);
+});
+
+test('Convert to draft and Ready for review go to the host from the More actions menu', async ({ page }) => {
+  const detail = { current: pullRequest() };
+  const sent = await routeHost(page, detail, (one) => {
+    const body = (one.body ?? {}) as Record<string, unknown>;
+    if (one.method === 'PATCH') detail.current = { ...detail.current, ...body } as typeof detail.current;
+    return { status: 200, json: { data: detail.current } };
+  });
+  await openPullRequest(page);
+  const menu = page.getByRole('button', { name: 'More actions' });
+
+  await menu.click();
+  await page.getByRole('menuitem', { name: 'Convert to draft' }).click();
+  await expect(page.getByRole('button', { name: 'Merge', exact: true })).toBeDisabled();
+  await menu.click();
+  await page.getByRole('menuitem', { name: 'Ready for review' }).click();
+  await expect(page.getByRole('button', { name: 'Merge', exact: true })).toBeEnabled();
+
+  expect(sent).toEqual([
+    { method: 'PATCH', path: PULL, body: { draft: true } },
+    { method: 'PATCH', path: PULL, body: { draft: false } },
+  ]);
+});
+
+test('Decline in the More actions menu asks first, then closes the pull request on the host', async ({ page }) => {
+  const detail = { current: pullRequest() };
+  const sent = await routeHost(page, detail, (one) => {
+    const body = (one.body ?? {}) as Record<string, unknown>;
+    if (one.method === 'PATCH') detail.current = { ...detail.current, ...body } as typeof detail.current;
+    return { status: 200, json: { data: detail.current } };
+  });
+  await openPullRequest(page);
+
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Decline…' }).click();
+  const dialog = page.getByRole('alertdialog', { name: 'Decline #7?' });
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  expect(sent).toEqual([]);
+
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Decline…' }).click();
+  await dialog.getByRole('button', { name: 'Decline' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(sent).toEqual([{ method: 'PATCH', path: PULL, body: { state: 'closed' } }]);
+});
+
+test('GitLab says merge request: Review MR and the button titles', async ({ page }) => {
+  const detail = {
+    current: pullRequest({ host: 'gitlab', url: 'https://gitlab.com/example/checkout-api/-/merge_requests/7' }),
+  };
+  await routeHost(page, detail);
+  await openPullRequest(page);
+  await expect(page.getByRole('button', { name: 'Review MR' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Approve', exact: true })).toHaveAttribute(
+    'title',
+    /^Approve this merge request/,
+  );
+  await expect(page.getByRole('button', { name: 'Merge', exact: true })).toHaveAttribute(
+    'title',
+    'Merge this merge request on the Git host. You confirm first.',
+  );
+});

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
-import { fakeSession } from './fixtures';
+import { commandBody, fakeSession } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -69,7 +69,7 @@ async function open(page: import('@playwright/test').Page, calls: Call[]) {
   await page.route(/\/api\/sessions\/s1\/questions(\/.*)?$/, (route) => {
     const request = route.request();
     if (request.method() === 'GET') return route.fulfill({ json: { data: pending ? [REQUEST] : [] } });
-    calls.push({ method: request.method(), url: request.url(), body: request.postDataJSON() });
+    calls.push({ method: request.method(), url: request.url(), body: commandBody(request) });
     pending = false;
     return route.fulfill({ status: 204 });
   });
@@ -141,7 +141,7 @@ test('a question can be dismissed without an answer, and a message typed meanwhi
   const queued: unknown[] = [];
   // Enter steers by default; a turn waiting on a question cannot take it, so the daemon queues it with a note.
   await page.route(/\/api\/sessions\/s1\/steer$/, (route) => {
-    queued.push(route.request().postDataJSON());
+    queued.push(commandBody(route.request()));
     return route.fulfill({
       json: { data: { steered: false, queued: true, id: 'q1', note: 'The agent waits on your answer.' } },
     });
@@ -180,4 +180,43 @@ test('an option that replaces a typed answer moves the text to the message box, 
     'A migration, not a script',
   );
   await expect.poll(() => box.innerText()).toMatch(/^check staging first\s*$/);
+});
+
+test('a file attached to an answer uploads and goes with that question’s answer', async ({ page }) => {
+  const calls: Call[] = [];
+  const saved = { name: 'trace.log', path: '/data/attachments/s1/1.log', size: 4, type: 'text/plain' };
+  await page.route(/\/api\/sessions\/s1\/attachments\?name=/, (route) => route.fulfill({ json: { data: saved } }));
+  const panel = await open(page, calls);
+  await panel.getByRole('textbox', { name: 'Or type your own answer' }).fill('See the trace');
+  await panel.locator('input[type=file]').setInputFiles({
+    name: 'trace.log',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('boom'),
+  });
+  await expect(panel.getByRole('list', { name: 'Files to send' })).toContainText('trace.log');
+  await panel.getByRole('button', { name: 'Next' }).click();
+  // The next question has files of its own: none yet.
+  await expect(panel.getByRole('list', { name: 'Files to send' })).toBeHidden();
+  await panel.getByRole('checkbox', { name: 'store-a' }).check();
+  await panel.getByRole('button', { name: 'Next' }).click();
+  // A secret takes no files.
+  await expect(panel.getByRole('button', { name: 'Attach files' })).toBeHidden();
+  await panel.getByLabel('Secret answer').fill('sk-live-0123456789');
+  await panel.getByRole('button', { name: 'Send answers' }).click();
+  await expect
+    .poll(() => calls)
+    .toEqual([
+      {
+        method: 'POST',
+        url: expect.stringContaining('/api/sessions/s1/questions/toolu_1'),
+        body: {
+          answers: {
+            'How should I fix the missing data?': ['See the trace'],
+            'Which stores?': ['store-a'],
+            key: ['sk-live-0123456789'],
+          },
+          attachments: { 'How should I fix the missing data?': [saved] },
+        },
+      },
+    ]);
 });

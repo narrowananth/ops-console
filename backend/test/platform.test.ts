@@ -17,7 +17,7 @@ import {
 } from '../src/common/platform';
 import { pathWithUsualFolders } from '../src/machine/local-tools';
 import { ServiceStartAtLogin } from '../src/machine/start-at-login';
-import { defaultLauncher, helperArgv, launcherArgv, shellFree, unwrapLauncher, withoutCmd } from '../src/mcp/launcher';
+import { defaultLauncher, helperArgv, launcherArgv, unwrapLauncher, withoutCmd } from '../src/mcp/launcher';
 import { LoginEnv } from '../src/processes/login-env';
 import { commandLines } from '../src/processes/process-tree';
 import { shellArgs } from '../src/processes/processes.service';
@@ -530,13 +530,7 @@ describe('the console registers its own commands on Windows', () => {
     expect(unwrapLauncher(node, node, [`${app}\\other.js`, 'jira', '--', 'npx'])).toBeNull();
   });
 
-  it('registers an npx server through cmd /c on Windows only, and shows it without', async () => {
-    const bin = await tempDir('win-npx-');
-    await writeFile(path.join(bin, 'npx.cmd'), '');
-    await writeFile(path.join(bin, 'uvx.exe'), '');
-    expect(shellFree('npx', ['-y', 'server'], 'win32', { PATH: bin })).toEqual(['cmd', ['/c', 'npx', '-y', 'server']]);
-    expect(shellFree('uvx', ['server'], 'win32', { PATH: bin })).toEqual(['uvx', ['server']]);
-    expect(shellFree('npx', ['-y', 'server'], 'linux', { PATH: bin })).toEqual(['npx', ['-y', 'server']]);
+  it('shows a cmd /c registration as the command it runs', () => {
     expect(withoutCmd('cmd', ['/c', 'npx', '-y', 'server'])).toEqual({ command: 'npx', args: ['-y', 'server'] });
   });
 });
@@ -575,4 +569,46 @@ describe('the process list', () => {
     const mine = (await commandLines()).find((entry) => entry.pid === process.pid);
     expect(mine?.command).toContain('node');
   });
+});
+
+describe.runIf(POSIX_HOST)('a program stopped by a timeout or an abort', () => {
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  async function until(check: () => boolean, ms: number): Promise<boolean> {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (check()) return true;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    return check();
+  }
+
+  it('ends what the program started too, not just the program', async () => {
+    const dir = await tempDir('tree-kill-');
+    const pidFile = path.join(dir, 'grandchild');
+    const run = execProgram('sh', ['-c', `sleep 30 & echo $! > "${pidFile}"; wait`], { timeout: 300 });
+    await expect(run).rejects.toMatchObject({ killed: true });
+    const grandchild = Number((await readFile(pidFile, 'utf8')).trim());
+    expect(await until(() => !alive(grandchild), 1_000)).toBe(true);
+  });
+
+  it('kills a program that ignores SIGTERM once the grace runs out', async () => {
+    const dir = await tempDir('tree-kill-');
+    const pidFile = path.join(dir, 'stubborn');
+    const controller = new AbortController();
+    const run = execProgram('sh', ['-c', `trap '' TERM; echo $$ > "${pidFile}"; while :; do sleep 0.1; done`], {
+      signal: controller.signal,
+    });
+    expect(await until(() => existsSync(pidFile), 2_000)).toBe(true);
+    controller.abort();
+    await expect(run).rejects.toMatchObject({ name: 'AbortError' });
+    const pid = Number((await readFile(pidFile, 'utf8')).trim());
+    expect(alive(pid)).toBe(false);
+  }, 10_000);
 });

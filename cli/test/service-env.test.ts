@@ -1,8 +1,8 @@
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ServiceDiagnosis } from '../src/service';
-import { readServiceEnv, restoreServiceEnv, setServiceEnv } from '../src/service-env';
+import { readServiceEnv } from '../src/service-env';
 import { serviceStatusLines } from '../src/service-status';
 import { tempDir } from './helpers';
 
@@ -28,22 +28,6 @@ describe('service.env', () => {
     expect(env.values).toEqual({ OPS_CONSOLE_PORT: '4600', GREETING: 'hello # world' });
     expect(env.ignored).toEqual(['PATH', 'OPS_CONSOLE_DATA_DIR']);
     expect(readServiceEnv(path.join(dir, 'missing'))).toEqual({ values: {}, ignored: [] });
-  });
-
-  it('up --lan sets one line, keeps the rest, and puts the file back when the daemon refuses', async () => {
-    const dir = await folder();
-    const file = path.join(dir, 'service.env');
-    await writeFile(file, '# mine\nOPS_CONSOLE_LAN=false\nFOO=bar\n');
-    const before = await setServiceEnv(dir, 'OPS_CONSOLE_LAN', 'true');
-    expect(await readFile(file, 'utf8')).toBe('# mine\nOPS_CONSOLE_LAN=true\nFOO=bar\n');
-    await restoreServiceEnv(dir, before);
-    expect(await readFile(file, 'utf8')).toBe('# mine\nOPS_CONSOLE_LAN=false\nFOO=bar\n');
-
-    const fresh = await folder();
-    const none = await setServiceEnv(fresh, 'OPS_CONSOLE_LAN', 'true');
-    expect(await readFile(path.join(fresh, 'service.env'), 'utf8')).toBe('OPS_CONSOLE_LAN=true\n');
-    await restoreServiceEnv(fresh, none);
-    expect(readServiceEnv(fresh).values).toEqual({});
   });
 });
 

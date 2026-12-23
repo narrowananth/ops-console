@@ -106,7 +106,7 @@ const FILES: Record<string, Served> = {
   'later.txt': { body: 'later', modified_at: T2 },
 };
 
-async function open(page: Page, extraMessageText = '') {
+async function open(page: Page, extraMessageText = '', extraFiles: Record<string, Served> = {}) {
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.route('**/api/repos', (route) =>
     route.fulfill({
@@ -197,7 +197,7 @@ async function open(page: Page, extraMessageText = '') {
   await page.route('**/api/sessions/s1/outputs', (route) =>
     route.fulfill({
       json: {
-        data: Object.entries(FILES).map(([name, file]) => ({
+        data: Object.entries({ ...FILES, ...extraFiles }).map(([name, file]) => ({
           name,
           size: file.body.length,
           modified_at: file.modified_at ?? T1,
@@ -722,6 +722,35 @@ test('a file that is gone shows the error line', async ({ page }) => {
   await expect(page.getByRole('dialog', { name: 'report.md' }).getByRole('alert')).toContainText(
     'Could not open the file',
   );
+});
+
+test('a video streams from its address with a Media ticket, and a stop on an expired ticket gets a fresh one once', async ({
+  page,
+}) => {
+  await open(page, '', { 'clip.webm': { body: 'not really a video', modified_at: T1 } });
+  const asked: unknown[] = [];
+  await page.route('**/api/media-tickets', (route) => {
+    asked.push(route.request().postDataJSON());
+    return route.fulfill({ json: { data: { ticket: `t${asked.length}`, expires_at: T2 } } });
+  });
+  const loads: string[] = [];
+  await page.route(/\/api\/sessions\/s1\/outputs\/clip\.webm/, (route) => {
+    loads.push(route.request().url());
+    return route.fulfill({ status: 401, json: { error: { code: 'unauthorized', message: 'Ticket expired' } } });
+  });
+  await chip(page, 'clip.webm').click();
+  const viewer = page.getByRole('dialog', { name: 'clip.webm' });
+  // The element loads the file itself, with the ticket for its own path; the page never fetches it whole.
+  await expect(viewer.locator('video')).toHaveAttribute(
+    'src',
+    /\/api\/sessions\/s1\/outputs\/clip\.webm\?media_ticket=t/,
+  );
+  expect(asked[0]).toEqual({ path: '/api/sessions/s1/outputs/clip.webm' });
+  // Refused, it asks for a fresh ticket once; refused again, it says so.
+  await expect(viewer.getByRole('alert')).toHaveText('Could not open the file: The file could not be played.');
+  expect(asked).toHaveLength(2);
+  expect(loads.some((url) => url.endsWith('media_ticket=t1'))).toBe(true);
+  expect(loads.some((url) => url.endsWith('media_ticket=t2'))).toBe(true);
 });
 
 test('a code block of a drawn language has Expand beside Copy and opens the Viewer on its text', async ({ page }) => {

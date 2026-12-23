@@ -34,9 +34,19 @@ const UNKNOWN_PRICE: Price = { input: 15, output: 75, cacheRead: 1.5, cacheWrite
 const PER_MILLION = 1_000_000;
 
 export function priceOf(model: string | null): Price {
-  const id = (model ?? '').toLowerCase();
-  return PRICES.find((row) => id.startsWith(row.prefix))?.price ?? UNKNOWN_PRICE;
+  return listPriceOf(model)?.price ?? UNKNOWN_PRICE;
 }
+
+/** The list row for a model, or null when no family matches (an unknown model, priced at `UNKNOWN_PRICE`). */
+export function listPriceOf(model: string | null): { price: Price; free: boolean } | null {
+  const id = (model ?? '').toLowerCase();
+  const row = PRICES.find((one) => id.startsWith(one.prefix));
+  if (!row) return null;
+  const { input, output, cacheRead, cacheWrite } = row.price;
+  return { price: row.price, free: input + output + cacheRead + cacheWrite === 0 };
+}
+
+export { UNKNOWN_PRICE };
 
 /** What `tokens` cost on `model`: each bucket at its own price. */
 export function costOf(tokens: TokenCounts, model: string | null): number {

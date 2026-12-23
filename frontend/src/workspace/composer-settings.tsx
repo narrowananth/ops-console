@@ -2,15 +2,13 @@ import {
   AccessMode,
   AGENT_NAME,
   type Agent,
+  aboveCeiling,
   agentOf,
   Effort,
-  type Harness,
   InteractionMode,
   MODEL_PICKER_JUMP_COMMANDS,
   type Model,
-  PLAN_MODE_UNAVAILABLE,
   type Session,
-  SessionState,
 } from '@ops-console/shared';
 import { type KeyboardEvent, type ReactElement, useEffect, useRef, useState } from 'react';
 import { ACCESS_MODES, AGENTS, EFFORTS, MODELS, type ModelOption, useModelOptions } from '../agents/options';
@@ -20,7 +18,7 @@ import { LockIcon, PencilIcon, ShieldOffIcon, SparkleIcon } from '../components/
 import { item } from '../components/ui/item';
 import { MODEL_PICKER_ATTR, useCommand, useShortcutLabel } from '../keybindings/commands';
 import { modelFullName, modelShortName } from '../lib/model-names';
-import { useAgentSettings, useUpdateSession } from '../lib/queries';
+import { useAccessCeiling, useAccessLimits, useAgentSettings, useUpdateSession } from '../lib/queries';
 import { toggleModel } from './model-selection';
 
 /** Several picked models on the pill: two by name, the rest counted (t3code). */
@@ -75,64 +73,10 @@ const DefaultTag = () => (
 /**
  * The composer's one settings pill, `Sonnet 5.5 High`, and the popover it opens: a rail of the agents that can run
  * Sessions and have a signed-in account (a model of another agent moves the Session there from its next run), the chosen agent's
- * models with a search, the efforts the Session's model takes as Reasoning, and in the footer the Plan switch beside the
- * Access mode chip. Plan is off, with the reason, on an agent with no plan mode. A change applies from the Session's next run. The popover
+ * models with a search, the efforts the Session's model takes as Reasoning, and in the footer the Access mode chip. A
+ * change applies from the Session's next run. The popover
  * sits over the composer box, the nearest positioned ancestor, so it never runs wider than the Session column.
  */
-/**
- * Runs on: the agent program the Session's runs go through, among those that can carry its agent through the Console
- * relay. Staying keeps the conversation whole; moving between programs hands it over (relay-shared-accounts).
- */
-function RunsOn({ session, onPick }: { session: Session; onPick: (harness: Harness) => void }) {
-  const group = useRef<HTMLDivElement>(null);
-  const busy = session.state !== SessionState.Idle && session.state !== SessionState.Failed;
-  const tip = busy
-    ? 'Applies after this run.'
-    : 'Moving between programs hands the conversation over; staying keeps it whole.';
-  if (session.harnesses.length < 2) {
-    return (
-      <div className="flex items-center justify-between gap-2 px-1 text-xs" title={tip}>
-        <span className="font-semibold text-neutral-700">Runs on</span>
-        <span className="text-text">{AGENT_NAME[session.harness]}</span>
-      </div>
-    );
-  }
-  return (
-    <div className="flex items-center justify-between gap-2 px-1">
-      <span className="text-xs font-semibold text-neutral-700">Runs on</span>
-      <div
-        ref={group}
-        role="radiogroup"
-        aria-label="Runs on"
-        title={tip}
-        onKeyDown={(event) => walk(event, group.current)}
-        className="flex gap-0.5 rounded-lg bg-neutral-200 p-0.5"
-      >
-        {session.harnesses.map((one) => {
-          const selected = one === session.harness;
-          return (
-            // biome-ignore lint/a11y/useSemanticElements: the radio is a styled button, as the segmented rows are
-            <button
-              key={one}
-              type="button"
-              role="radio"
-              aria-checked={selected}
-              disabled={busy}
-              onClick={() => {
-                if (!selected) onPick(one);
-              }}
-              className={`cursor-pointer rounded-md border-0 px-2 py-1 text-xs outline-none transition-colors focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-60 ${
-                selected ? 'bg-card text-text shadow-sm' : 'bg-transparent text-neutral-700 hover:text-text'
-              }`}
-            >
-              {AGENT_NAME[one]}
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
 
 export function ComposerSettings({
   session,
@@ -150,6 +94,8 @@ export function ComposerSettings({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [accessOpen, setAccessOpen] = useState(false);
+  const ceiling = useAccessCeiling().data;
+  const limits = useAccessLimits(session.id, accessOpen).data ?? [];
   const trigger = useRef<HTMLButtonElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const models = useRef<HTMLDivElement>(null);
@@ -174,10 +120,6 @@ export function ComposerSettings({
   const matching = needle ? mine.filter((one) => one.label.toLowerCase().includes(needle)) : mine;
   const ModeIcon = MODE_ICON[session.access_mode];
   const planning = session.interaction_mode === InteractionMode.Plan;
-  const noPlan = session.supports.plan
-    ? null
-    : (PLAN_MODE_UNAVAILABLE[current] ??
-      `${AGENT_NAME[current]} runs on ${AGENT_NAME[session.harness]} through the Console relay, which offers no plan mode for it.`);
 
   useEffect(() => {
     if (!open) return;
@@ -443,7 +385,6 @@ export function ComposerSettings({
             </div>
           </div>
           <div className="flex flex-none flex-col gap-2 border-t border-line p-2">
-            <RunsOn session={session} onPick={(harness) => update.mutate({ harness })} />
             {accessOpen && (
               <div id={`access-${session.id}`} className="flex flex-col gap-1.5 px-1 pt-0.5 pb-1">
                 <div className="text-xs font-semibold text-neutral-700">Access</div>
@@ -457,6 +398,11 @@ export function ComposerSettings({
                   {ACCESS_MODES.map((one) => {
                     const Icon = MODE_ICON[one.value];
                     const selected = one.value === session.access_mode;
+                    // Above the Managed policy's Access ceiling: shown, not pickable.
+                    const capped =
+                      !selected && ceiling?.max_access_mode != null && aboveCeiling(one.value, ceiling.max_access_mode);
+                    // Turned off in the agent's own settings, as Claude's `disableBypassPermissionsMode` does.
+                    const limit = selected ? undefined : limits.find((other) => other.mode === one.value);
                     return (
                       // biome-ignore lint/a11y/useSemanticElements: the radio is a styled button, as the segmented rows are
                       <button
@@ -465,11 +411,18 @@ export function ComposerSettings({
                         role="radio"
                         aria-checked={selected}
                         aria-label={one.label}
-                        title={one.label}
+                        title={
+                          capped
+                            ? `${one.label}: ${ceiling?.message ?? ''}`
+                            : limit
+                              ? `${one.label}: ${limit.reason}`
+                              : one.label
+                        }
+                        disabled={capped || limit !== undefined}
                         onClick={() => {
                           if (!selected) update.mutate({ access_mode: one.value });
                         }}
-                        className={`flex cursor-pointer items-center justify-center rounded-md border-0 py-1.5 outline-none transition-colors focus-visible:outline-2 focus-visible:outline-accent ${
+                        className={`flex cursor-pointer items-center justify-center rounded-md border-0 py-1.5 outline-none transition-colors focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-40 ${
                           selected ? 'bg-card text-text shadow-sm' : 'bg-transparent text-neutral-700 hover:text-text'
                         }`}
                       >
@@ -480,32 +433,15 @@ export function ComposerSettings({
                 </div>
                 <div className="text-[13px] font-semibold text-text">{mode?.label}</div>
                 <p className="m-0 text-xs text-neutral-700">{mode?.description}</p>
+                {ceiling?.message && <p className="m-0 text-xs text-neutral-700">{ceiling.message}</p>}
+                {limits.map((one) => (
+                  <p key={one.mode} className="m-0 text-xs text-neutral-700">
+                    {one.reason}
+                  </p>
+                ))}
               </div>
             )}
-            <div className="flex items-center justify-between gap-2">
-              <button
-                type="button"
-                role="switch"
-                aria-checked={planning && noPlan === null}
-                disabled={noPlan !== null}
-                title={
-                  noPlan ??
-                  (planning
-                    ? 'Plan mode: the agent reads and proposes a plan for you to approve, and changes nothing. Click to work as usual.'
-                    : 'Plan mode: the agent reads and proposes a plan for you to approve, and changes nothing.')
-                }
-                onClick={() =>
-                  update.mutate({ interaction_mode: planning ? InteractionMode.Default : InteractionMode.Plan })
-                }
-                className={`flex min-w-0 cursor-pointer items-center gap-1.5 rounded-lg border-0 px-2.5 py-1.5 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
-                  planning && noPlan === null
-                    ? 'bg-accent-100 font-semibold text-accent-700 hover:bg-accent-200'
-                    : 'bg-neutral-200 text-text hover:bg-neutral-300'
-                }`}
-              >
-                Plan
-                {noPlan !== null && <span className="sr-only">: {noPlan}</span>}
-              </button>
+            <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
                 aria-expanded={accessOpen}

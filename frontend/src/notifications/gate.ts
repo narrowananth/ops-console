@@ -40,14 +40,14 @@ export function endingOf(outcome: RunOutcome | null, status: 'done' | 'failed'):
 export type GateOptions = {
   /** Archived: nothing notifies. */
   archived: boolean;
-  /** Snoozed, or a run a job started: a completed turn stays quiet. */
+  /** A run a job started: a completed turn stays quiet. */
   silenced: boolean;
 };
 
 /**
  * Decides which events notify, as t3code's notification gate: a request notifies once by its id until the Session
- * stops needing the operator, a run's end once by its message, a completed turn never while the Session is snoozed or
- * the run was a job's, and nothing for an archived Session.
+ * stops needing the operator, a run's end once by its message, a completed turn never when the run was a job's, and
+ * nothing for an archived Session.
  */
 export function createNotificationGate() {
   /** Request keys seen since the Session last stopped needing the operator. */

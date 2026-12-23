@@ -1,11 +1,14 @@
-import { rm, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { GitHost, SessionKind, type WsEvent } from '@ops-console/shared';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { SessionsService } from '../src/agent/sessions.service';
 import { repos } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { ProcessesService } from '../src/processes/processes.service';
+import { PROCESS_ID_VAR, writeBrowserScript } from '../src/processes/terminal-browser';
 import { type AgentDaemon, api, listen, until, WORKING_DIR } from './agent-fixtures';
 import { tempDir } from './helpers';
 import {
@@ -214,7 +217,9 @@ describe('what a process runs with', () => {
       // The operator's home: HOME on macOS and Linux, USERPROFILE on Windows.
       expect(all).toContain(WINDOWS ? `USERPROFILE=${process.env.USERPROFILE}` : `HOME=${process.env.HOME}`);
       expect(all).toMatch(/PATH=/i);
-      expect(all).not.toContain('OPS_CONSOLE');
+      // The one console variable is the process's own id, which `ops-console browser open` reads.
+      expect(all).toContain(`OPS_CONSOLE_PROCESS_ID=${started.id}`);
+      expect(all.replace(/OPS_CONSOLE_PROCESS_ID=\S+/, '')).not.toContain('OPS_CONSOLE');
       expect(all).not.toContain('sentinel');
     } finally {
       if (saved.token === undefined) delete process.env.OPS_CONSOLE_TOKEN;
@@ -426,10 +431,10 @@ describe('the agent’s start_process', () => {
       'the server output',
     );
 
-    expect(service.outputOf(sessionId, 'web', 500)).toContain('line-one\nline-two\nline-three');
-    expect(service.outputOf(sessionId, 'web', 500)).not.toContain('\u001b');
-    expect(service.outputOf(sessionId, 'web', 1).trim()).toMatch(/^listening on \d+$/);
-    expect(() => service.outputOf(sessionId, 'nope', 5)).toThrow(/no process named nope/);
+    expect(await service.outputOf(sessionId, 'web', 500)).toContain('line-one\nline-two\nline-three');
+    expect(await service.outputOf(sessionId, 'web', 500)).not.toContain('\u001b');
+    expect((await service.outputOf(sessionId, 'web', 1)).trim()).toMatch(/^listening on \d+$/);
+    await expect(service.outputOf(sessionId, 'nope', 5)).rejects.toThrow(/no process named nope/);
 
     expect((await service.stopByName(sessionId, 'web')).state).toBe('stopped');
     expect(service.list(sessionId).map((p) => [p.name, p.state])).toEqual([['web', 'stopped']]);
@@ -450,7 +455,7 @@ describe('when processes end', () => {
     expect((await api(daemon).post(`/processes/${started.id}/stop`)).status).toBe(404);
   });
 
-  it('a daemon exit stops every process, and the next start lists the rows as stopped', async () => {
+  it('a daemon exit stops every process, and the next start lists the rows as stopped with what they printed', async () => {
     const dataDir = await tempDir();
     const first = await startProcessDaemon(dataDir);
     const sessionId = first.createSession();
@@ -458,7 +463,8 @@ describe('when processes end', () => {
       name: 'api',
       command: node(fixtures.server, '127.0.0.1', 'child'),
     });
-    await startProcess(first, sessionId, { name: 'job', command: 'exit 4' });
+    const job = await startProcess(first, sessionId, { name: 'job', command: 'echo job-said-bye; exit 4' });
+    await reach(first, sessionId, job.id, 'exited');
     const pids = pidsIn(await (await watch(first, one.id)).wait('pids '));
     await first.stop();
     await gone(...pids);
@@ -471,8 +477,170 @@ describe('when processes end', () => {
       ['job', 'stopped', null],
     ]);
 
+    // The output each printed is there for a viewer and the agent until it runs again.
+    await (await watch(second, job.id)).wait('job-said-bye');
+    // Bash as a login shell adds `logout` as `exit` ends it; the line the job printed comes first.
+    expect(await second.app.get(ProcessesService).outputOf(sessionId, 'job', 5)).toMatch(/^job-said-bye(\nlogout)?$/);
+
     const restarted = await api(second).post(`/processes/${one.id}/restart`);
     expect(restarted.body.data.state).toBe('running');
     expect(portIn(await (await watch(second, one.id)).wait('listening on'))).toBeGreaterThan(0);
+  });
+});
+
+describe('a terminal', () => {
+  it('clears for every viewer, and a viewer that opens later gets none of the cleared output', async () => {
+    const { daemon, sessionId } = await start();
+    const started = await startProcess(daemon, sessionId, { name: 'job', command: 'echo before-clear; sleep 30' });
+    const one = await watch(daemon, started.id);
+    const two = await watch(daemon, started.id);
+    await one.wait('before-clear');
+
+    one.socket.send(JSON.stringify({ type: 'clear' }));
+    await until(
+      () => two.messages,
+      (all) => all.some((m) => m.type === 'clear'),
+      'the clear',
+    );
+    const late = await watch(daemon, started.id);
+    // The kept output would be the late viewer's first message; give it the time one takes.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(late.output()).not.toContain('before-clear');
+  });
+
+  it('takes no keys from a viewer that only watches', async () => {
+    const { daemon, sessionId } = await start();
+    const started = await startProcess(daemon, sessionId, { name: 'api', command: node(fixtures.server) });
+    const watcher = await watch(daemon, started.id, daemon.token, true);
+    const typist = await watch(daemon, started.id);
+    await watcher.wait('listening on');
+    watcher.socket.send(JSON.stringify({ type: 'input', data: 'from-watcher\r' }));
+    typist.socket.send(JSON.stringify({ type: 'input', data: 'from-typist\r' }));
+    await watcher.wait('got:from-typist');
+    expect(watcher.output()).not.toContain('got:from-watcher');
+  });
+
+  it.skipIf(WINDOWS)(
+    'keeps a question the program asked while nobody watched for the next viewer, and no later one',
+    async () => {
+      const { daemon, sessionId } = await start();
+      const service = daemon.app.get(ProcessesService);
+      const started = await startProcess(daemon, sessionId, { name: 'tui', command: node(fixtures.asks) });
+      await until(
+        () => service.outputOf(sessionId, 'tui', 5),
+        (text) => text.includes('asked'),
+        'the program to ask',
+      );
+
+      const first = await watch(daemon, started.id);
+      await until(first.output, (text) => text.includes('\u001b[6n'), 'the question');
+      // The kept output holds no question, so nothing asks twice; the question comes once, on its own.
+      expect(first.messages.filter((m) => String(m.data).includes('\u001b[6n'))).toHaveLength(1);
+      expect(String(first.messages[0]?.data)).toContain('asked ');
+      expect(String(first.messages[0]?.data)).not.toContain('\u001b[6n');
+      first.socket.send(JSON.stringify({ type: 'input', data: '\u001b[3;7R' }));
+      await first.wait('answer:');
+
+      const later = await watch(daemon, started.id);
+      await later.wait('answer:');
+      expect(later.output()).not.toContain('\u001b[6n');
+    },
+  );
+
+  it.skipIf(WINDOWS)('says what the shell runs in front, and nothing once it is back at its prompt', async () => {
+    const { daemon, sessionId } = await start();
+    const feed = await listen(daemon);
+    const started = await startProcess(daemon, sessionId, { name: 'shell' });
+    const view = await watch(daemon, started.id);
+    view.socket.send(JSON.stringify({ type: 'input', data: 'sleep 20\r' }));
+    const busy = () =>
+      feed.events.flatMap((e: WsEvent) =>
+        e.event === 'process.changed' && e.data.process.id === started.id ? [e.data.process.busy_with] : [],
+      );
+    await until(busy, (all) => all.includes('sleep'), 'the shell to run sleep');
+    expect((await listProcesses(daemon, sessionId))[0]?.busy_with).toBe('sleep');
+
+    view.socket.send(JSON.stringify({ type: 'input', data: '\u0003' }));
+    await until(busy, (all) => all.at(-1) === null, 'the shell to be back at its prompt');
+    feed.close();
+  });
+
+  // Windows gives no way to read another process's current folder, so there a link reads from the terminal's own.
+  it.skipIf(process.platform === 'win32')(
+    'opens a file it printed in the editor, at its line, from the folder the shell is in',
+    async () => {
+      const opened: { dir: string; file?: string; at?: { line?: number; column?: number } }[] = [];
+      const daemon = await startProcessDaemon(undefined, async (dir, _target, file, at) => {
+        opened.push({ dir, ...(file ? { file } : {}), ...(at ? { at } : {}) });
+      });
+      running.push(daemon);
+      const sessionId = daemon.createSession();
+      const folder = path.join(WORKING_DIR, 'terminal-links');
+      await mkdir(folder, { recursive: true });
+      await writeFile(path.join(folder, 'app.ts'), 'export {};\n');
+      try {
+        const started = await startProcess(daemon, sessionId, { name: 'shell' });
+        const view = await watch(daemon, started.id);
+        view.socket.send(JSON.stringify({ type: 'input', data: 'cd terminal-links\r' }));
+        // The second reading is the file; the first, as grep's `app.ts:3:text` would read, is not.
+        const body = { candidates: [{ path: 'app.ts:3' }, { path: 'app.ts', line: 3, column: 5 }] };
+        await until(
+          async () => (await api(daemon).post(`/processes/${started.id}/open-file`, body)).status,
+          (status) => status === 204,
+          'the shell to change folder',
+        );
+        const root = await realpath(WORKING_DIR);
+        expect(opened.at(-1)).toEqual({
+          dir: root,
+          file: path.join(root, 'terminal-links', 'app.ts'),
+          at: { line: 3, column: 5 },
+        });
+
+        const missing = await api(daemon).post(`/processes/${started.id}/open-file`, {
+          candidates: [{ path: 'nowhere.ts', line: 1 }],
+        });
+        expect(missing.status).toBe(404);
+        expect(missing.body.error).toMatchObject({ code: 'not_found', message: 'No such file: nowhere.ts' });
+      } finally {
+        await rm(folder, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("opens what `$BROWSER` names in the Session's Browser panel, http and https only", async () => {
+    const { daemon, sessionId } = await start();
+    const feed = await listen(daemon);
+    const started = await startProcess(daemon, sessionId, { name: 'job', command: 'sleep 30' });
+    expect((await api(daemon).post(`/processes/${started.id}/open-url`, { url: 'file:///etc/passwd' })).status).toBe(
+      422,
+    );
+
+    // The program terminals get as `$BROWSER` on Linux, run here on any Unix.
+    if (!WINDOWS) {
+      const dir = await tempDir('ops-console-browser-');
+      const runtimeFile = path.join(dir, 'runtime.json');
+      await writeFile(runtimeFile, JSON.stringify({ port: Number(new URL(daemon.url).port), token: daemon.token }));
+      const script = await writeBrowserScript(dir, runtimeFile);
+      if (script === null) throw new Error('no $BROWSER program');
+      await promisify(execFile)(script, ['http://localhost:5173/'], { env: { [PROCESS_ID_VAR]: started.id } });
+      await until(
+        () => feed.events,
+        (all) =>
+          all.some(
+            (e) =>
+              e.event === 'process.url_opened' &&
+              e.data.session_id === sessionId &&
+              e.data.url === 'http://localhost:5173/',
+          ),
+        'the address to reach the Session',
+      );
+    }
+    feed.close();
+  });
+
+  it.runIf(process.platform === 'linux')('gives a terminal the console as `$BROWSER` on Linux', async () => {
+    const { daemon, sessionId } = await start();
+    const started = await startProcess(daemon, sessionId, { name: 'job', command: 'echo "browser=$BROWSER"' });
+    await (await watch(daemon, started.id)).wait('ops-console-browser');
   });
 });

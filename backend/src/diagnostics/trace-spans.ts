@@ -7,12 +7,16 @@ export const KEPT_SPANS = 5000;
 /** A span this long or longer counts as slow (t3code's threshold). */
 export const SLOW_SPAN_MS = 1000;
 const TOP_LIMIT = 10;
+/** The attribute a span's heap growth is in. */
+export const HEAP_DELTA = 'process.heap.delta_bytes';
 const RECENT_LIMIT = 20;
 
 export enum SpanKind {
   Http = 'http',
   Run = 'run',
   Scan = 'scan',
+  /** Timed in the web client and sent to the daemon. */
+  Browser = 'browser',
 }
 
 /** One timed piece of the daemon's work. `failure` is the cause when it failed, masked. */
@@ -63,7 +67,10 @@ const duration = (span: Span) => span.endMs - span.startMs;
 
 /** Counts, the busiest and slowest span names, and the latest and most common failures (t3code's trace summary). */
 export function summarize(spans: Span[], now = Date.now()): TraceSummary {
-  const byName = new Map<string, { count: number; failures: number; total: number; max: number }>();
+  const byName = new Map<
+    string,
+    { count: number; failures: number; total: number; max: number; heap: number; heapCount: number }
+  >();
   const failures = new Map<string, { name: string; cause: string; count: number; last: number }>();
   let first: number | null = null;
   let last: number | null = null;
@@ -74,7 +81,12 @@ export function summarize(spans: Span[], now = Date.now()): TraceSummary {
     first = first === null ? span.startMs : Math.min(first, span.startMs);
     last = last === null ? span.endMs : Math.max(last, span.endMs);
     if (took >= SLOW_SPAN_MS) slowCount += 1;
-    const entry = byName.get(span.name) ?? { count: 0, failures: 0, total: 0, max: 0 };
+    const entry = byName.get(span.name) ?? { count: 0, failures: 0, total: 0, max: 0, heap: 0, heapCount: 0 };
+    const heap = span.attributes[HEAP_DELTA];
+    if (typeof heap === 'number') {
+      entry.heap += heap;
+      entry.heapCount += 1;
+    }
     entry.count += 1;
     entry.total += took;
     entry.max = Math.max(entry.max, took);
@@ -92,6 +104,7 @@ export function summarize(spans: Span[], now = Date.now()): TraceSummary {
   const ref = (span: Span) => ({ trace_id: span.traceId, span_id: span.spanId });
   return {
     read_at: iso(now),
+    file: null,
     span_count: spans.length,
     failure_count: failureCount,
     slow_count: slowCount,
@@ -105,6 +118,7 @@ export function summarize(spans: Span[], now = Date.now()): TraceSummary {
         failure_count: entry.failures,
         average_ms: entry.total / entry.count,
         max_ms: entry.max,
+        average_heap_delta_bytes: entry.heapCount === 0 ? null : entry.heap / entry.heapCount,
       }))
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
       .slice(0, TOP_LIMIT),

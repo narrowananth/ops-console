@@ -9,13 +9,13 @@ import {
 import { useState } from 'react';
 import { BrandIcon, serverBrand } from '../components/ui/brand-icon';
 import { Button } from '../components/ui/button';
+import { Toggle } from '../components/ui/toggle';
 import {
   useAuthenticateMcpServer,
   useReconnectMcpServer,
   useRemoveMcpServer,
   useUpdateMcpServer,
 } from '../lib/queries';
-import { useScopes } from '../lib/remote-queries';
 import { ascending } from '../lib/sort';
 import { accountsToSignIn, SignInOthersButton, SignInSection } from '../mcp/sign-in-section';
 import { checkedFor, checkedLook, type StatusLook } from '../mcp/status';
@@ -27,19 +27,14 @@ const mono = 'font-mono';
 export function RowAction({ server, onManage }: { server: McpServer; onManage: () => void }) {
   const authenticate = useAuthenticateMcpServer();
   const reconnect = useReconnectMcpServer();
-  // The Daemon sign-in returns to a loopback address: it finishes only in a browser on the console's machine.
-  const { remote, machine } = useScopes();
   const signIn = (
     <button
       type="button"
       className={rowActionAttention}
-      disabled={authenticate.isPending || remote}
-      title={
-        remote ? 'This sign-in returns to the console’s own machine: open the console there to finish it' : undefined
-      }
+      disabled={authenticate.isPending}
       onClick={() => authenticate.mutate(server.name)}
     >
-      {remote ? `Sign in on ${machine ?? 'its machine'}` : 'Sign in'}
+      Sign in
     </button>
   );
   if (server.registered ? server.status === HealthStatus.Auth : server.transport !== McpTransport.Stdio) return signIn;
@@ -183,6 +178,22 @@ export function McpDetail({ server, onBack }: { server: McpServer; onBack: () =>
               Reconnect
             </Button>
           </div>
+          {server.on_demand && (
+            <div className={section}>
+              <div className="flex-1">
+                <div className="font-semibold">Start with every Session</div>
+                <div className="text-xs text-neutral-700">
+                  Off, it starts at a Session's first call to it; its tools are listed from the last start meanwhile.
+                </div>
+              </div>
+              <Toggle
+                label="Start with every Session"
+                checked={server.start_with_session}
+                disabled={update.isPending}
+                onChange={(on) => update.mutate({ name: server.name, body: { start_with_session: on } })}
+              />
+            </div>
+          )}
           <div className={section}>
             <div className="flex-1">
               <div className="font-semibold">{server.enabled ? 'Disconnect' : 'Enable'}</div>

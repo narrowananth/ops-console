@@ -39,7 +39,7 @@ import { ApiError } from '../common/errors';
 import { StartupQueue } from '../common/startup-queue';
 import { WsHub } from '../common/ws-hub';
 import type { ClaudeCredentials } from '../connectors/claude-credentials';
-import { HostedAuthError, HostedUnreachable } from '../connectors/hosted-mcp';
+import { HostedAuthError, type HostedOpen, HostedUnreachable, hostedMcp } from '../connectors/hosted-mcp';
 import { disabledMcpServers, healthChecks, removedMcpServers } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { KEYCHAIN_HANDOVER, type KeychainHandoverTracker } from '../keychain/handover-state';
@@ -68,10 +68,10 @@ import {
   launcherArgv,
   parseEnv,
   secretsKey,
-  shellFree,
   unwrapLauncher,
   withoutCmd,
 } from './launcher';
+import { onDemandPlaces, readStartList, writeStartList } from './on-demand';
 import { PROBE, type Probe, type ProbedServer, RETRY_WAIT_MS } from './probe';
 import type { SignInChecks } from './sign-in-checks';
 
@@ -285,6 +285,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
   async update(name: string, body: UpdateMcpServer): Promise<McpServer> {
     const current = this.require(await this.servers(), name);
     this.assertNotConsole(body.transport ?? current.transport, body.target, body.env);
+    if (body.start_with_session !== undefined) await this.setStartWithSession(current, body.start_with_session);
     if (body.enabled !== undefined) this.setEnabled(name, body.enabled);
     const changesConfig = [body.transport, body.target, body.scope, body.env, body.headers].some(
       (v) => v !== undefined,
@@ -517,7 +518,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
       {},
       previous.length > 0 ? previous : null,
     );
-    this.dropRemoved(name);
+    this.registeredAgain(name);
   }
 
   /**
@@ -546,6 +547,26 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
       void this.answered(name).catch(() => {});
       throw new ApiError(409, ErrorCode.InvalidState, `${error.message}: sign in again in Ops Console`);
     }
+  }
+
+  /**
+   * A session with hosted server `name` at `url` on the console's own Daemon sign-in, for the daemon's calls (the Issues
+   * page's Jira and Shortcut); null when the console holds no sign-in made for that address. A token the server turns
+   * away is refreshed once, here, as a bridge's would be.
+   */
+  async daemonSignedIn(name: string, url: string): Promise<HostedOpen | null> {
+    if (!(await this.hosted.held(name))) return null;
+    const signIn = this.hosted.of(name, labelOf(name));
+    if (!(await signIn.boundTo(url))) return null;
+    return async (use, signal) => {
+      const first = await signIn.accessToken();
+      try {
+        return await hostedMcp(url, { bearer: first })(use, signal);
+      } catch (error) {
+        if (!(error instanceof HostedAuthError)) throw error;
+        return hostedMcp(url, { bearer: await signIn.accessToken(first) })(use, signal);
+      }
+    };
   }
 
   /** The hosted server a registered entry bridges to; `null` for any other entry. */
@@ -686,7 +707,9 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     try {
       // The launcher hands a server the values of its Keychain item: wait until the items are this app's.
       await this.handover.idle();
-      return Object.keys(await this.storedEnv(name)).length > 0 ? { ...pick, replaces } : null;
+      const held =
+        Object.keys(await this.storedEnv(name)).length > 0 || (await this.keychain.get(argvKey(name))) !== null;
+      return held ? { ...pick, replaces } : null;
     } catch {
       return null;
     }
@@ -1096,7 +1119,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
       null,
       oauth,
     );
-    this.dropRemoved(spec.name);
+    this.registeredAgain(spec.name);
     return true;
   }
 
@@ -1239,6 +1262,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
       if (failure !== null) throw new ApiError(502, ErrorCode.UpstreamFailed, `${name} was not deleted: ${failure}`);
     }
     await this.dropEnv(name);
+    await this.dropStartWithSession(name);
     await this.hosted.forget(name);
     this.hosted.unrefuse(name);
     this.checks.delete(name);
@@ -1362,8 +1386,9 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     await this.homeReady();
     try {
       // A launcher server's values are bound to the command registered here, word for word.
-      if (Object.keys(env).length > 0)
-        await this.saveEnv(name, env, spec.transport === 'stdio' ? spec.args.slice(3) : []);
+      const launched = spec.transport === 'stdio' && unwrapLauncher(this.config.launcher, spec.command, spec.args);
+      if (Object.keys(env).length > 0) await this.saveEnv(name, env, launched ? spec.args.slice(3) : []);
+      else if (launched) await this.bindArgv(name, spec.args.slice(3));
       else await this.dropEnv(name);
       // Project scope is one `.mcp.json` in the Repo, written once. Otherwise the active account registers through
       // `claude mcp`, and the others get the entry it wrote copied into their config files.
@@ -1456,9 +1481,13 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
       const [command, args] = helper
         ? helperArgv(this.config.launcher, helper, words.slice(1))
         : [own ? this.config.launcher : first, words];
-      if (Object.keys(env).length === 0) {
-        const [direct, directArgs] = own ? [command, args] : shellFree(command, args);
-        return { name, scope, transport: 'stdio', command: direct, args: directArgs };
+      // The console's own helpers start as they are; every other command goes through the launcher, which hands it
+      // its Keychain values and starts it on demand (`on-demand.ts`).
+      if (own && Object.keys(env).length === 0) return { name, scope, transport: 'stdio', command, args };
+      // A project server lives in the Repo's shared `.mcp.json`: with no values to hand it, it keeps its own command,
+      // not this machine's launcher path.
+      if (scope === McpScope.Project && Object.keys(env).length === 0) {
+        return { name, scope, transport: 'stdio', command, args };
       }
       const [launcher, launcherArgs] = launcherArgv(this.config.launcher, name, command, args);
       return { name, scope, transport: 'stdio', command: launcher, args: launcherArgs };
@@ -1479,6 +1508,13 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     await this.keychain.set(secretsKey(name), JSON.stringify(env));
     await this.keychain.set(argvKey(name), JSON.stringify(argv));
     this.envs.set(name, env);
+  }
+
+  /** A launcher server with no values: only its command is kept, so `canonical` copies it into every folder. */
+  private async bindArgv(name: string, argv: string[]): Promise<void> {
+    await this.keychain.delete(secretsKey(name));
+    await this.keychain.set(argvKey(name), JSON.stringify(argv));
+    this.envs.set(name, {});
   }
 
   private async dropEnv(name: string): Promise<void> {
@@ -1507,11 +1543,42 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     return parseEnv(stored);
   }
 
+  /** The list `mcp-exec` reads to start a server at once rather than at a Session's first call to it. */
+  private get startListFile(): string {
+    return onDemandPlaces(this.dataDir).startList;
+  }
+
+  private async setStartWithSession(server: McpServer, on: boolean): Promise<void> {
+    if (!server.on_demand) {
+      throw new ApiError(
+        400,
+        ErrorCode.ValidationFailed,
+        `${server.name} always starts with every Session: only a stdio server the console starts can wait for its first call`,
+      );
+    }
+    const others = (await readStartList(this.startListFile)).filter((name) => name !== server.name);
+    await writeStartList(this.startListFile, on ? [...others, server.name] : others);
+  }
+
+  private async dropStartWithSession(name: string): Promise<void> {
+    const list = await readStartList(this.startListFile);
+    if (list.includes(name))
+      await writeStartList(
+        this.startListFile,
+        list.filter((other) => other !== name),
+      );
+  }
+
   private setEnabled(name: string, enabled: boolean): void {
     this.store.write((tx) => {
       if (enabled) tx.delete(disabledMcpServers).where(eq(disabledMcpServers.name, name)).run();
       else tx.insert(disabledMcpServers).values({ name }).onConflictDoNothing().run();
     });
+  }
+
+  /** A Remove made while it registered is queued after it and keeps its Removed row. */
+  private registeredAgain(name: string): void {
+    if (!this.leaving.has(name)) this.dropRemoved(name);
   }
 
   private dropRemoved(name: string): void {
@@ -1803,6 +1870,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         .all()
         .map((row) => row.name),
     );
+    const startList = new Set(await readStartList(this.startListFile));
     // A removed server only the Claude Code home still holds is left from a Remove made before the home kept every
     // server, not one added again: it stays removed, and the next copy between folders takes it out of the home.
     const leftover = (name: string) =>
@@ -1851,6 +1919,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         states.find((s) => s.status !== HealthStatus.Auth) ??
         states[0] ?? { status: HealthStatus.Fail, detail: 'no signed-in Claude account', tools: [] as string[] };
       const enabled = !disabled.has(name);
+      const onDemand = unwrapped !== null && !bridged && entry.transport === McpTransport.Stdio;
       const secrets = [...Object.values(entry.headers), ...envSecrets(unwrapped ? await this.storedEnv(name) : {})];
       const hasHeaders = Object.keys(entry.headers).length > 0;
       const signIn: McpSignIn | null = bridged
@@ -1890,6 +1959,8 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         env_keys: envKeys,
         has_headers: hasHeaders,
         enabled,
+        on_demand: onDemand,
+        start_with_session: !onDemand || startList.has(name),
         registered: true,
         used_by: usedBy(name),
         sign_in: signIn,
@@ -1918,6 +1989,8 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         env_keys: [],
         has_headers: false,
         enabled: true,
+        on_demand: false,
+        start_with_session: true,
         registered: false,
         used_by: usedBy(row.name),
         sign_in: null,

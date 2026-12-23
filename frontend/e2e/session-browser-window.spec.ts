@@ -55,8 +55,8 @@ async function openPanelOn(page: Page, request: APIRequestContext, address: stri
   await page.goto(`${daemon.url}/sessions?session=${id}#token=${daemon.token}`);
   await browserButton(page).click();
   const panel = page.getByRole('complementary', { name: 'Browser' });
-  await panel.getByRole('textbox', { name: 'Address' }).fill(address);
-  await panel.getByRole('textbox', { name: 'Address' }).press('Enter');
+  await panel.getByRole('combobox', { name: 'Address' }).fill(address);
+  await panel.getByRole('combobox', { name: 'Address' }).press('Enter');
   await expect(panel.getByRole('tab', { name: /Corners/ })).toBeVisible({ timeout: 30_000 });
   return { id, panel };
 }
@@ -97,6 +97,8 @@ test('a tab opens in a window of its own, at the window size, and the panel step
   // A click in the window's bottom-right corner lands on the page's own corner button: the page has the window's size.
   await clickUntil(popup, canvas, 'br', /hit-br/);
   await popup.getByRole('button', { name: 'Reload' }).click();
+  // The reload is done once the page's own title is back.
+  await expect(popup).toHaveTitle(/Corners/, { timeout: 20_000 });
   await clickUntil(popup, canvas, 'tl', /hit-tl/);
 
   // The panel does not draw the tab it handed over, and draws it again when the window closes.
@@ -154,8 +156,8 @@ test('the window button waits for a tab, and a blocked popup says so (35)', asyn
   const panel = page.getByRole('complementary', { name: 'Browser' });
   await expect(panel.getByRole('button', { name: 'Open in a window' })).toBeDisabled();
 
-  await panel.getByRole('textbox', { name: 'Address' }).fill(`${origin}/`);
-  await panel.getByRole('textbox', { name: 'Address' }).press('Enter');
+  await panel.getByRole('combobox', { name: 'Address' }).fill(`${origin}/`);
+  await panel.getByRole('combobox', { name: 'Address' }).press('Enter');
   await expect(panel.getByRole('tab', { name: /Corners/ })).toBeVisible({ timeout: 30_000 });
   await panel.getByRole('button', { name: 'Open in a window' }).click();
   await expect(panel.getByText('The browser blocked the window. Allow pop-ups for this page.')).toBeVisible();

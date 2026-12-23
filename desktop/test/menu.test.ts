@@ -10,7 +10,6 @@ function recorder() {
     openExternal: (url) => calls.push(`external ${url}`),
     showDaemonLog: () => calls.push('log'),
     restartDaemon: () => calls.push('restart'),
-    openPairedConsole: (origin) => calls.push(`console ${origin}`),
     useCustomFrontend: () => calls.push('custom'),
     restoreBundledFrontend: () => calls.push('bundled'),
     pasteAsText: () => calls.push('paste'),
@@ -18,7 +17,7 @@ function recorder() {
   return { actions, calls };
 }
 
-const none: MenuState = { pairedConsoles: [], savedFrontend: null, savedFrontendAvailable: true };
+const none: MenuState = { savedFrontend: null, savedFrontendAvailable: true };
 const items = (menu: MenuItemConstructorOptions | undefined) => (menu?.submenu ?? []) as MenuItemConstructorOptions[];
 const titles = (template: MenuItemConstructorOptions[]) => template.map((menu) => menu.label ?? menu.role);
 const find = (menu: MenuItemConstructorOptions | undefined, label: string) =>
@@ -35,10 +34,10 @@ describe('the menus', () => {
       'Edit',
       'View',
       'Window',
-      'help',
+      'Help',
     ]);
     const windows = menuTemplate('win32', actions, none);
-    expect(titles(windows)).toEqual(['File', 'Edit', 'View', 'Window', 'help']);
+    expect(titles(windows)).toEqual(['File', 'Edit', 'View', 'Window', 'Help']);
     expect(items(windows[0]).at(-1)).toMatchObject({ role: 'quit', label: 'Exit' });
     expect(items(menuTemplate('linux', actions, none)[0]).at(-1)).toMatchObject({ role: 'quit', label: 'Quit' });
   });
@@ -70,15 +69,5 @@ describe('the menus', () => {
     expect(find(ampersand, '/home/ada/R&&D/dist')).toBeDefined();
     expect(find(ampersand, 'Saved frontend unavailable')).toBeUndefined();
     expect(calls).toEqual(['custom', 'bundled']);
-  });
-
-  it('list each paired console in the Window menu, to open again', () => {
-    const { actions, calls } = recorder();
-    const template = menuTemplate('darwin', actions, {
-      ...none,
-      pairedConsoles: ['https://devbox.example-tailnet.ts.net'],
-    });
-    click(find(template[4], 'Open https://devbox.example-tailnet.ts.net'));
-    expect(calls).toEqual(['console https://devbox.example-tailnet.ts.net']);
   });
 });

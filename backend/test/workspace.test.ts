@@ -205,6 +205,14 @@ describe('Sessions in a Repo', () => {
     expect(all.map((item) => item.repo).sort()).toEqual(['billing', 'orders-api']);
     expect(all.every((item) => path.isAbsolute(item.path))).toBe(true);
     expect((await ctx.http.get('/file-menu?session_id=nope')).status).toBe(404);
+
+    // The Files tab lists only an Anonymous Session's own folder, which git does not know.
+    const folder = (await ctx.http.get(`/sessions/${anonymous}`)).body.data.folder as string;
+    await mkdir(path.join(folder, 'src', 'node_modules'), { recursive: true });
+    await writeFile(path.join(folder, 'src', 'retry-notes.md'), 'x\n');
+    await writeFile(path.join(folder, 'src', 'node_modules', 'retry.js'), 'x\n');
+    const own = (await ctx.http.get(`/file-menu?session_id=${anonymous}&q=retry&own=true`)).body.data.items;
+    expect(own).toEqual([{ path: 'src/retry-notes.md', name: 'retry-notes.md', dir: 'src', repo: null }]);
   });
 
   it("searches the text of a Repo Session's files, any case, ignored and binary files left out", async () => {
@@ -345,6 +353,8 @@ describe('Sessions in a Repo', () => {
     const held = await ctx.http.post('/sessions', { repo_id: ctx.repoId, branch: 'feature-2' });
     expect(held.status).toBe(201);
     expect(held.body.data.branch).toBe('feature-2');
+    // The Session says where it works, so the transcript shows paths inside it from there.
+    expect(held.body.data.folder).toBe(worktree(ctx, held.body.data.id));
     expect(git(worktree(ctx, held.body.data.id), 'branch', '--show-current').toString().trim()).toBe('');
     expect(git(worktree(ctx, held.body.data.id), 'rev-parse', 'HEAD').toString().trim()).toBe(
       git(ctx.dir, 'rev-parse', 'feature-2').toString().trim(),
@@ -745,7 +755,7 @@ describe('Session diff', () => {
 });
 
 describe('pull requests', () => {
-  it('lists the commits and, checked with git against origin, the files that conflict with the base', async () => {
+  it('lists the commits and, checked with git against origin, the files that conflict with the base and how far behind it is', async () => {
     const ctx = await start();
     const bare = path.join(await tempDir('ops-console-origin-'), 'origin.git');
     git(path.dirname(bare), 'clone', '-q', '--bare', ctx.dir, bare);
@@ -787,7 +797,8 @@ describe('pull requests', () => {
         `the merge check of #${number}`,
       );
     expect(await conflicts(7)).toMatchObject({ state: 'conflict', files: ['README.md'] });
-    expect(await conflicts(8)).toMatchObject({ state: 'clean', files: [] });
+    // main moved on by one commit after #8 branched off it.
+    expect(await conflicts(8)).toMatchObject({ state: 'clean', files: [], behind_by: 1 });
 
     // A closed pull request has nothing to merge.
     ctx.host.prs = [hostPr(9, { state: PrState.Closed })];
@@ -1162,23 +1173,34 @@ describe('pull requests', () => {
   it('merges only an approved open pull request, logs it first, and keeps it open when the host refuses', async () => {
     const ctx = await start();
     ctx.host.prs = [hostPr(1), hostPr(2, { review_state: PrReviewState.Approved })];
-    const early = await ctx.http.post(`/repos/${ctx.repoId}/pull-requests/1/merge`);
+    const at = { expected_head_sha: 'sha-2-a' };
+    const early = await ctx.http.post(`/repos/${ctx.repoId}/pull-requests/1/merge`, { expected_head_sha: 'sha-1-a' });
     expect(early.status).toBe(409);
     expect(early.body.error.code).toBe('invalid_state');
     expect(ctx.host.merged).toEqual([]);
 
     ctx.host.rejectMerge = true;
-    const rejected = await ctx.http.post(`/repos/${ctx.repoId}/pull-requests/2/merge`);
+    const rejected = await ctx.http.post(`/repos/${ctx.repoId}/pull-requests/2/merge`, at);
     expect(rejected.status).toBe(502);
     expect(rejected.body.error.code).toBe('upstream_failed');
     expect((await ctx.http.get(`/repos/${ctx.repoId}/pull-requests/2`)).body.data.state).toBe('open');
 
     ctx.host.rejectMerge = false;
-    const merged = await ctx.http.post(`/repos/${ctx.repoId}/pull-requests/2/merge`);
+    const merged = await ctx.http.post(`/repos/${ctx.repoId}/pull-requests/2/merge`, at);
     expect(merged.body.data.state).toBe('merged');
     const rows = (await ctx.http.get('/action-log?kind=pr')).body.data;
     expect(rows.map((row: { outcome: string }) => row.outcome).sort()).toEqual(['failed', 'ok']);
     expect(rows[0].actor).toBe('operator');
+  });
+
+  it('keeps the Default merge method the Merge dialog starts with, and refuses one no host has', async () => {
+    const ctx = await start();
+    expect((await ctx.http.get('/settings')).body.data.merge_method).toBeNull();
+    expect((await ctx.http.patch('/settings', { merge_method: 'squash' })).status).toBe(200);
+    expect((await ctx.http.get('/settings')).body.data.merge_method).toBe('squash');
+    const bad = await ctx.http.patch('/settings', { merge_method: 'octopus' });
+    expect(bad.body.error.code).toBe('validation_failed');
+    expect((await ctx.http.patch('/settings', { merge_method: null })).status).toBe(200);
   });
 
   it("lists every repository's pull requests under the host's owners, linking the imported Repo", async () => {

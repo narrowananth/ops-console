@@ -10,21 +10,11 @@ export enum SideChatOpenIn {
   Main = 'main',
 }
 
+export const SIDE_CHAT_OPEN_IN_KEY = 'side-chat-open-in';
+
 /** Settings › Chat: "Open side chats in", kept per browser as t3code keeps it per client. */
 export function useSideChatOpenIn() {
-  return useStored('side-chat-open-in', z.enum(SideChatOpenIn), SideChatOpenIn.Panel);
-}
-
-/** The side chat a Session shows in its right panel, kept per browser. */
-export const openSideChatKey = (sessionId: string) => `workspace.side-chat.${sessionId}`;
-
-export const openSideChatSchema = z.string().nullable();
-
-/** Shows the side chat as the right panel's tab beside its Session; the other surfaces fold, as one column holds one. */
-export function showSideChatInPanel(parentId: string, chatId: string): void {
-  writeStored('workspace.session-browser-open', false, false);
-  writeStored('workspace.session-diff-open', false, false);
-  writeStored(openSideChatKey(parentId), chatId, null);
+  return useStored(SIDE_CHAT_OPEN_IN_KEY, z.enum(SideChatOpenIn), SideChatOpenIn.Panel);
 }
 
 /** Leaves `draft` unsent in the side chat's composer: Ask in side chat quotes the passage there. */

@@ -18,7 +18,7 @@ The operator reported a set of faults and gaps in daily use:
 
 1. The Operate group lists Sessions, Pull requests and Monitor, in that order.
 2. The collapse button in the header of the Sessions list and of the Pull requests list is a 32 px square with an 18 px icon. On the folded rail it is 40 px.
-3. The Connect group has no Setup entry, and no screen, button or link in the console names a Setup agent. `/setup` and `/permissions` open the Sessions page.
+3. The Connect group has no Setup entry, and no screen, button or link in the console names a Setup agent. `/setup` opens Welcome and `/permissions` the Sessions page.
 
 ### Sessions list
 

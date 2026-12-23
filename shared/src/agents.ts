@@ -2,9 +2,14 @@ import { z } from 'zod';
 import { ACCENT_COLOR } from './account-identity';
 import { pageQuerySchema } from './api';
 import type { ElementCapture } from './browser';
+import { WorkspaceMode } from './git-actions';
 import { SettledBy } from './session-lifecycle';
 import { skillRefSchema } from './skills';
-import { textGeneratorBaseUrlSchema } from './text-generation';
+
+/** The WHATWG `URL` both Node and the browser have; this package compiles with neither's types. */
+declare const URL: new (
+  input: string,
+) => { protocol: string; username: string; password: string; search: string; hash: string; host: string };
 
 export enum SessionKind {
   Repo = 'repo',
@@ -22,8 +27,11 @@ export enum PrAction {
 }
 
 export enum Model {
-  Opus = 'claude-opus-5-5',
-  Sonnet = 'claude-sonnet-5-5',
+  /** The newest Opus and Sonnet carry the plain names: the default and the `opus`/`sonnet` aliases follow them. */
+  Opus = 'claude-opus-5-6',
+  Sonnet = 'claude-sonnet-5-6',
+  Opus55 = 'claude-opus-5-5',
+  Sonnet55 = 'claude-sonnet-5-5',
   Haiku = 'claude-haiku-5-5',
   Fable = 'claude-fable-5-1',
   GptAstra = 'gpt-6.3-astra',
@@ -116,6 +124,18 @@ export const RUNNABLE_AGENTS: readonly Agent[] = AGENT_ORDER;
  */
 export const HARNESS_AGENTS: readonly Agent[] = [Agent.Gemini, Agent.Grok, Agent.DeepSeek, Agent.Antigravity];
 
+/**
+ * The usage windows the console shows for an account of `agent`, by label: the short window (`five_hour_*`) and the long
+ * one (`weekly_*`), null where the agent names none. Cursor's long window is its monthly billing cycle; Antigravity names
+ * only a 5-hour quota; Gemini, Grok and DeepSeek name none.
+ */
+export function usageWindows(agent: Agent): { short: string | null; long: string | null } {
+  if (agent === Agent.Cursor) return { short: null, long: 'Monthly' };
+  if (agent === Agent.Antigravity) return { short: '5-hour', long: null };
+  if (HARNESS_AGENTS.includes(agent)) return { short: null, long: null };
+  return { short: '5-hour', long: 'Weekly' };
+}
+
 /** Whether a run of `agent` is Claude Code: Claude's own, or a harness agent's. */
 export const runsOnClaudeCode = (agent: Agent): boolean => agent === Agent.Claude || HARNESS_AGENTS.includes(agent);
 
@@ -141,8 +161,10 @@ export const harnessOf = (kept: Harness | null, agent: Agent): Harness =>
 
 /** Each model the console offers, with its agent and the name the pickers show. */
 export const AGENT_MODELS: readonly { id: Model; agent: Agent; name: string }[] = [
-  { id: Model.Opus, agent: Agent.Claude, name: 'Claude Opus 5.5' },
-  { id: Model.Sonnet, agent: Agent.Claude, name: 'Claude Sonnet 5.5' },
+  { id: Model.Opus, agent: Agent.Claude, name: 'Claude Opus 5.6' },
+  { id: Model.Sonnet, agent: Agent.Claude, name: 'Claude Sonnet 5.6' },
+  { id: Model.Opus55, agent: Agent.Claude, name: 'Claude Opus 5.5' },
+  { id: Model.Sonnet55, agent: Agent.Claude, name: 'Claude Sonnet 5.5' },
   { id: Model.Haiku, agent: Agent.Claude, name: 'Claude Haiku 5.5' },
   { id: Model.Fable, agent: Agent.Claude, name: 'Claude Fable 5.1' },
   { id: Model.GptAstra, agent: Agent.Codex, name: 'GPT 6.3 Astra' },
@@ -294,6 +316,26 @@ export enum SubagentStatus {
   Interrupted = 'interrupted',
 }
 
+/** The kind of work a Spawned Session is given: it shapes what its agent is told to hand back. */
+export enum SpawnRole {
+  /** Changes code on a branch and opens a pull request. */
+  Implementation = 'implementation',
+  /** Reads and reports; changes nothing. */
+  Research = 'research',
+  /** Reviews code and reports findings; changes nothing. */
+  Review = 'review',
+  /** Runs or writes tests and reports what passed and failed. */
+  Test = 'test',
+  General = 'general',
+}
+
+/** The step in a todo list the agent keeps (Claude Code's `TodoWrite`, Codex's plan). */
+export enum TodoStatus {
+  Pending = 'pending',
+  InProgress = 'in_progress',
+  Completed = 'completed',
+}
+
 /** What the Agent runs page says about a run: whether to look at it. */
 export enum RunHealth {
   OnTrack = 'on_track',
@@ -345,8 +387,6 @@ export enum ActionKind {
   Pr = 'pr',
   Ticket = 'ticket',
   Skill = 'skill',
-  /** Remote access turned on, off or changed, a device paired or revoked. */
-  Access = 'access',
 }
 
 export enum ActionOutcome {
@@ -432,6 +472,8 @@ export const toolCallSchema = z.object({
   truncated: z.boolean().optional(),
   /** A command's exit code, where the agent reports one. */
   exit_code: z.number().int().nullable().optional(),
+  /** Images the result held (a screenshot, a read PNG), by the name `GET /sessions/:id/tool-images/:file` serves. */
+  images: z.array(z.string()).optional(),
 });
 
 export type ToolCall = z.infer<typeof toolCallSchema>;
@@ -480,7 +522,42 @@ export const partSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('spawn'),
     call_id: z.string(),
-    entries: z.array(z.object({ repo: z.string(), task: z.string() })),
+    entries: z.array(z.object({ repo: z.string(), task: z.string(), role: z.enum(SpawnRole).optional() })),
+  }),
+  /** The agent's todo list as its last update left it (Claude Code's `TodoWrite`, Codex's plan). */
+  z.object({
+    kind: z.literal('todos'),
+    items: z.array(z.object({ text: z.string(), status: z.enum(TodoStatus) })),
+  }),
+  /**
+   * A shell the agent started in the background: its command, the end of what it printed so far, and whether it still
+   * runs. The console reads its output file while the run goes.
+   */
+  z.object({
+    kind: z.literal('background'),
+    task_id: z.string(),
+    command: z.string(),
+    output: z.string(),
+    status: z.enum(['running', 'done', 'failed', 'stopped']),
+  }),
+  /**
+   * A Claude Code workflow the agent runs in the background: its phases and each agent's state, as its last progress
+   * report left them.
+   */
+  z.object({
+    kind: z.literal('workflow'),
+    task_id: z.string(),
+    name: z.string(),
+    status: z.enum(['running', 'done', 'failed', 'stopped']),
+    phases: z.array(z.object({ index: z.number().int(), title: z.string() })),
+    agents: z.array(
+      z.object({
+        index: z.number().int(),
+        label: z.string(),
+        state: z.enum(['queued', 'running', 'completed', 'failed']),
+        phase: z.number().int().nullable(),
+      }),
+    ),
   }),
   /** The rows one Connection gave for one question (`10-dev-tools-compare`). */
   z.object({
@@ -524,9 +601,30 @@ export const messageSchema = z.object({
   ended_at: z.string().nullable().optional(),
   /** The operator stopped the turn before it finished. */
   stopped: z.boolean().optional(),
+  /** The Session whose agent sent this user message (`send_to_session`, a Spawned Session's report); absent for the operator's. */
+  from_session: z.object({ id: z.string(), title: z.string() }).nullable().optional(),
 });
 
 export type Message = z.infer<typeof messageSchema>;
+
+const SESSION_MESSAGE = /^<session_message from="([^"]+)" title="([^"]*)">\n([\s\S]*)\n<\/session_message>\s*$/;
+const escapeTitle = (title: string) => title.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/\n/g, ' ');
+const unescapeTitle = (title: string) => title.replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+
+/**
+ * A message one Session's agent sends another Session, wrapped so the receiving agent and the Session page both know
+ * which Session sent it.
+ */
+export function sessionMessageText(from: { id: string; title: string }, text: string): string {
+  return `<session_message from="${from.id}" title="${escapeTitle(from.title)}">\n${text}\n</session_message>`;
+}
+
+/** The sender and the words of a message `sessionMessageText` wrapped; `from` is null for any other text. */
+export function splitSessionMessage(text: string): { from: { id: string; title: string } | null; text: string } {
+  const found = SESSION_MESSAGE.exec(text);
+  if (!found) return { from: null, text };
+  return { from: { id: found[1] ?? '', title: unescapeTitle(found[2] ?? '') }, text: found[3] ?? '' };
+}
 
 /** A Session the agent started from another through `spawn_sessions`. */
 const spawnedSessionSchema = z.object({
@@ -539,6 +637,12 @@ const spawnedSessionSchema = z.object({
   state: z.enum(SessionState),
   run_outcome: z.enum(RunOutcome).nullable(),
   pull_request: z.object({ number: z.number().int(), url: z.string() }).nullable(),
+  /** The work it was given; null for a Session spawned before roles. */
+  role: z.enum(SpawnRole).nullable().default(null),
+  /** The start of its reply when its last run ended; null while none has. */
+  result_preview: z.string().nullable().default(null),
+  /** Whether the starting Session's agent has its latest result. */
+  delivered: z.boolean().default(false),
 });
 
 export type SpawnedSession = z.infer<typeof spawnedSessionSchema>;
@@ -572,8 +676,28 @@ export type QueuedMessage = z.infer<typeof queuedMessageSchema>;
 /** The longest message the operator may send, its files' list, cited passages and review comments included (t3code). */
 export const MESSAGE_MAX_CHARS = 120_000;
 
+/**
+ * A Command id: the id the client gives one Session command that starts work, so a retry of the same request lands
+ * once. The server answers a repeat with the first answer (t3code `CommandReceiptStore`).
+ */
+export const commandIdSchema = z
+  .string()
+  .trim()
+  .min(8)
+  .max(100)
+  .regex(/^[A-Za-z0-9_-]+$/, 'letters, digits, - and _');
+
+/** The Command id field every work-starting Session command takes; left out, a repeat runs again. */
+export const commandIdField = { command_id: commandIdSchema.optional() };
+
 /** A follow-up's text, for Queue, Steer and the edit of a Queued message. */
-export const followUpBodySchema = z.object({ text: z.string().trim().min(1).max(MESSAGE_MAX_CHARS) });
+export const followUpBodySchema = z.object({
+  text: z.string().trim().min(1).max(MESSAGE_MAX_CHARS),
+  ...commandIdField,
+});
+
+/** `POST /sessions/:id/resume` and Send now on a Queued message: only the Command id. */
+export const commandBodySchema = z.object(commandIdField);
 
 /** Moves a Queued message before another, or to the end with `before_id` null (t3code `reorderQueuedRun`). */
 export const queueMoveBodySchema = z.object({ before_id: z.string().min(1).nullable() });
@@ -678,6 +802,46 @@ export function sideChatCommand(text: string): string | null {
   return match === null ? null : (match[1] ?? '').trim();
 }
 
+/**
+ * Model options: the switches a Session's model may take beside its effort (t3code's model option descriptors). Each
+ * applies from the Session's next run, and only where the model takes it.
+ *
+ * - `fast`: Claude Code's fast mode (`fastMode`), Codex's fast service tier (`serviceTier: "fast"`).
+ * - `thinking`: extended thinking on (the default) or off.
+ * - `context_1m`: the 1M-token context window, as the model's `[1m]` id.
+ * - `ultracode`: Claude Code's standing dynamic-workflow orchestration.
+ */
+export const modelOptionsSchema = z.object({
+  fast: z.boolean().default(false),
+  thinking: z.boolean().default(true),
+  context_1m: z.boolean().default(false),
+  ultracode: z.boolean().default(false),
+});
+
+export type ModelOptions = z.infer<typeof modelOptionsSchema>;
+
+export const DEFAULT_MODEL_OPTIONS: ModelOptions = { fast: false, thinking: true, context_1m: false, ultracode: false };
+
+/** `PATCH /sessions/:id` key `model_options`: the switches to change; the rest stay. */
+export const modelOptionsPatchSchema = z
+  .object({
+    fast: z.boolean().optional(),
+    thinking: z.boolean().optional(),
+    context_1m: z.boolean().optional(),
+    ultracode: z.boolean().optional(),
+  })
+  .strict();
+
+/** Which Model options a model takes. */
+export const modelCapabilitiesSchema = z.object({
+  fast: z.boolean(),
+  thinking: z.boolean(),
+  context_1m: z.boolean(),
+  ultracode: z.boolean(),
+});
+
+export type ModelCapabilities = z.infer<typeof modelCapabilitiesSchema>;
+
 export const sessionSchema = z.object({
   id: z.string(),
   kind: z.enum(SessionKind),
@@ -687,6 +851,8 @@ export const sessionSchema = z.object({
   access_mode: z.enum(AccessMode),
   /** Plan or default; applies from the Session's next run, on an agent whose driver has plan mode. */
   interaction_mode: z.enum(InteractionMode).default(InteractionMode.Default),
+  /** Fast mode, thinking, the 1M window and ultracode, as the operator set them; a run uses those its model takes. */
+  model_options: modelOptionsSchema.default(DEFAULT_MODEL_OPTIONS),
   account_id: z.string().nullable(),
   /** The agent the Session runs on, fixed at its first run; null before it. */
   agent: z.enum(Agent).nullable(),
@@ -732,6 +898,13 @@ export const sessionSchema = z.object({
   alert_id: z.string().nullable(),
   /** Other Repos the operator opened to the agent in this Session: it reads and writes their checkouts. */
   extra_repo_ids: z.array(z.string()),
+  /** Where a `repo` Session works: its Session worktree or the Repo folder. */
+  workspace_mode: z.enum(WorkspaceMode).default(WorkspaceMode.Worktree),
+  /**
+   * The folder the agent works in on the daemon's machine: a Repo Session's worktree, a PR review's Repo folder, an
+   * Anonymous Session's own folder. The transcript shows paths inside it from there. Null where the console does not say.
+   */
+  folder: z.string().nullable().default(null),
   state: z.enum(SessionState),
   last_message_preview: z.string().nullable(),
   /** Why the last run failed, when the console can say, such as the Keychain did not answer. */
@@ -755,17 +928,17 @@ export const sessionSchema = z.object({
   settled_by: z.enum(SettledBy).nullable(),
   /** The operator reopened it; auto-settle skips it until its next message. */
   reopened_at: z.string().nullable(),
-  snoozed_at: z.string().nullable(),
-  /** Hidden until then; `INDEFINITE_SNOOZE_UNTIL` until woken. An early wake clears it. */
-  snoozed_until: z.string().nullable(),
   /** Out of the inbox and the search; refuses messages until unarchived. */
   archived_at: z.string().nullable(),
+  /**
+   * A turn finished since the operator last saw the Session, or the operator marked it unread. A stopped or paused run
+   * never leaves it unread, nor does one still going.
+   */
+  unread: z.boolean().default(false),
+  /** A turn finished on its own, so Mark unread has something to mark; false before the first one ends. */
+  can_mark_unread: z.boolean().default(false),
   /** False is the per-Session Never of auto-settle. */
   auto_settle: z.boolean(),
-  /** The Session group it lists in; null for none (docs/specs/session-groups.md). */
-  group_id: z.string().nullable().default(null),
-  /** Its place in the group, lowest first. */
-  group_order: z.number().nullable().default(null),
   /** A side chat's Session, its Context from; null for any other Session (docs/specs/side-chats.md). */
   side_chat_of: z.object({ id: z.string(), title: z.string() }).nullable().default(null),
   /** The Session's side chats, oldest first. `used` once one has had a message. */
@@ -999,6 +1172,7 @@ export const sessionPatchSchema = z
     effort: z.enum(Effort).optional(),
     access_mode: z.enum(AccessMode).optional(),
     interaction_mode: z.enum(InteractionMode).optional(),
+    model_options: modelOptionsPatchSchema.optional(),
     /** The agent program the Session's next runs go through; one that cannot carry its agent is refused. */
     harness: harnessSchema.optional(),
     /** The other Repos this Session's agent may write in; replaces the list. */
@@ -1011,7 +1185,7 @@ export const sessionPatchSchema = z
 export type SessionPatch = z.infer<typeof sessionPatchSchema>;
 
 /** `POST /sessions/:id/plan/approve` and `POST /sessions/:id/plan/save`: the plan as the card holds it, edits included. */
-export const planBodySchema = z.object({ markdown: z.string().trim().min(1) }).strict();
+export const planBodySchema = z.object({ markdown: z.string().trim().min(1), ...commandIdField }).strict();
 
 export type PlanBody = z.infer<typeof planBodySchema>;
 
@@ -1026,6 +1200,7 @@ export const sendMessageSchema = z.object({
     .min(1)
     .max(MESSAGE_MAX_CHARS, `A message holds at most ${MESSAGE_MAX_CHARS.toLocaleString('en-US')} characters`),
   skill: skillRefSchema.optional(),
+  ...commandIdField,
 });
 
 /**
@@ -1071,14 +1246,6 @@ export const questionRequestSchema = z.object({
 
 export type QuestionRequest = z.infer<typeof questionRequestSchema>;
 
-/**
- * `POST /sessions/:id/questions/:request_id`: one answer per question id. A single choice, a typed answer and a secret
- * hold one value; a multi-select question holds the labels picked, or none.
- */
-export const answerQuestionsSchema = z.object({ answers: z.record(z.string(), z.array(z.string())) });
-
-export type QuestionAnswers = z.infer<typeof answerQuestionsSchema>['answers'];
-
 /** A file the operator attached to a message: saved in the daemon's data folder, read by the agent from `path`. */
 export const attachmentSchema = z.object({
   name: z.string(),
@@ -1086,8 +1253,28 @@ export const attachmentSchema = z.object({
   size: z.number().int(),
   /** The media type from the file's extension, told to the agent with the path. */
   type: z.string().default('application/octet-stream'),
+  /** For an Office, OpenDocument, RTF, EPUB or notebook file: its text, read out into a file beside it. */
+  text_path: z.string().optional(),
 });
 export type Attachment = z.infer<typeof attachmentSchema>;
+
+/**
+ * `POST /sessions/:id/questions/:request_id`: one answer per question id. A single choice, a typed answer and a secret
+ * hold one value; a multi-select question holds the labels picked, or none.
+ */
+export const answerQuestionsSchema = z.object({
+  answers: z.record(z.string(), z.array(z.string())),
+  /** Files the operator attached to an answer, by question id; a secret question takes none. */
+  attachments: z.record(z.string(), z.array(attachmentSchema)).optional(),
+  ...commandIdField,
+});
+
+export type AnswerAttachments = NonNullable<z.infer<typeof answerQuestionsSchema>['attachments']>;
+
+export type QuestionAnswers = z.infer<typeof answerQuestionsSchema>['answers'];
+
+/** Most bytes one attached file may have: the daemon refuses a larger one, and the composer says so before uploading. */
+export const ATTACHMENT_MAX_BYTES = 200 * 1024 * 1024;
 
 /** A file the agent wrote in its Session's output folder for the operator. `modified_at` is an ISO time. */
 export const outputFileSchema = z.object({ name: z.string(), size: z.number().int(), modified_at: z.string() });
@@ -1104,14 +1291,18 @@ export const fileSize = (bytes: number) =>
       : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 
 /** A file a message lists: `- <name>: <path> (<type>, <size>)`. The type and size are what the agent decides on. */
-export type AttachedFile = Pick<Attachment, 'name' | 'path'> & Partial<Pick<Attachment, 'type' | 'size'>>;
+export type AttachedFile = Pick<Attachment, 'name' | 'path'> & Partial<Pick<Attachment, 'type' | 'size' | 'text_path'>>;
+
+/** The line under a document's entry that points the agent at the text the console read out of it. */
+export const DOCUMENT_TEXT_LINE = '  Its text, read out for you:';
 
 /** A message with its attachments: the text, then one line per file under a heading. */
 export function withAttachments(text: string, attachments: AttachedFile[]): string {
   if (attachments.length === 0) return text;
   const lines = attachments.map((file) => {
     const facts = [file.type, file.size === undefined ? undefined : fileSize(file.size)].filter(Boolean).join(', ');
-    return `- ${file.name}: ${file.path}${facts ? ` (${facts})` : ''}`;
+    const entry = `- ${file.name}: ${file.path}${facts ? ` (${facts})` : ''}`;
+    return file.text_path ? `${entry}\n${DOCUMENT_TEXT_LINE} ${file.text_path}` : entry;
   });
   return [text.trim(), [ATTACHED, ...lines].join('\n')].filter(Boolean).join('\n\n');
 }
@@ -1223,8 +1414,11 @@ export function splitElementPicks(message: string): {
 export const fileToken = (name: string) => `[📎 ${name}]`;
 export const FILE_TOKEN = /\[📎 ([^\]\n]+)\]/g;
 
-/** Text pasted past this many characters attaches as a `pasted-text.txt` file, shown as a card with its first lines. */
-export const PASTE_AS_FILE_LIMIT = 3000;
+/**
+ * Text pasted at this size or more, in characters or UTF-8 bytes, attaches as a `pasted-text.txt` file, shown as a card
+ * with its first lines (t3code: 32 KiB).
+ */
+export const PASTE_AS_FILE_LIMIT = 32 * 1024;
 /** The name a pasted text file goes under; a second one in a message is `pasted-text (2).txt`. */
 export const PASTED_TEXT_NAME = /^pasted-text(?: \(\d+\))?\.txt$/;
 
@@ -1240,7 +1434,7 @@ export function namesInText(text: string): string[] {
 export const rewoundMessageSchema = z.object({
   /** Files put back from the Turn checkpoint before the prompt, with their line counts; null when they were left. */
   reverted: z.object({ files: z.array(z.string()), insertions: z.number(), deletions: z.number() }).nullable(),
-  /** Opened Repos the Session's checkpoints do not hold: their files stayed as they are. */
+  /** Opened Repos left as they are: no ready checkpoint at that turn holds them, or another Session works in them. */
   unrestored: z.array(z.string()),
 });
 export type RewoundMessage = z.infer<typeof rewoundMessageSchema>;
@@ -1275,6 +1469,18 @@ export const sessionCheckpointSchema = z.object({
   additions: z.number(),
   deletions: z.number(),
   created_at: z.string(),
+  /** The Opened Repos' checkpoints at the same ordinal, one per Repo opened to the Session then. */
+  repos: z
+    .array(
+      z.object({
+        repo_id: z.string(),
+        status: z.enum(['ready', 'missing']),
+        files: z.array(z.object({ path: z.string(), additions: z.number(), deletions: z.number() })),
+        additions: z.number(),
+        deletions: z.number(),
+      }),
+    )
+    .default([]),
 });
 export type SessionCheckpoint = z.infer<typeof sessionCheckpointSchema>;
 
@@ -1335,11 +1541,19 @@ export type Approval = z.infer<typeof approvalSchema>;
 
 export const approvalListQuerySchema = pageQuerySchema.extend({ status: z.enum(ApprovalStatus).optional() });
 
-export const approvalDecisionSchema = z.object({
-  decision: z.enum([ApprovalStatus.Approved, ApprovalStatus.Denied]),
-  /** With a yes: stop asking for this Approval's `trust_cli` in its Session, until the Session is deleted. */
-  trust_session: z.boolean().optional(),
-});
+/** `POST /approvals/:id/decision`. `cancel` with a no also stops the agent's turn (t3code `cancel`). */
+export const approvalDecisionSchema = z
+  .object({
+    decision: z.enum([ApprovalStatus.Approved, ApprovalStatus.Denied]),
+    cancel: z.boolean().optional(),
+    ...commandIdField,
+  })
+  .refine((body) => body.cancel !== true || body.decision === ApprovalStatus.Denied, {
+    message: 'only a no cancels the turn',
+    path: ['cancel'],
+  });
+
+export type ApprovalDecisionBody = z.infer<typeof approvalDecisionSchema>;
 
 /** Why the last read of an account's usage failed. `auth`: its saved sign-in no longer works, so signing in again fixes it. */
 const usageErrorSchema = z.object({
@@ -1388,8 +1602,28 @@ export const accountEndpointSchema = z.object({
 
 export type AccountEndpoint = z.infer<typeof accountEndpointSchema>;
 
-/** An http or https address with no user name, password, query or fragment: a key goes only to such a base. */
-export const endpointBaseUrlSchema = textGeneratorBaseUrlSchema;
+/** An http or https address with no user name, password, query or fragment, at most 2048 characters: a key goes only to such a base. */
+export const endpointBaseUrlSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(2048)
+  .refine((value) => {
+    try {
+      const url = new URL(value);
+      return (
+        (url.protocol === 'http:' || url.protocol === 'https:') &&
+        !url.username &&
+        !url.password &&
+        !url.search &&
+        !url.hash &&
+        !value.endsWith('?') &&
+        !value.endsWith('#')
+      );
+    } catch {
+      return false;
+    }
+  }, 'an http or https URL with no user name, password, query or fragment');
 
 /** `PUT /agent-accounts/:id/endpoint`. With no `api_key`, a key already saved for the same base stays. */
 export const accountEndpointPutSchema = z.object({
@@ -1442,6 +1676,29 @@ export const EMPTY_ACCOUNT_SETTINGS: AccountSettings = {
   models: [],
 };
 
+/** One kind of Claude usage reset the account may claim: the grant claimed first, how many are left, when it ends. */
+export const resetCreditOptionSchema = z.object({
+  credit_id: z.string(),
+  /** `5-hour reset`, `Weekly reset`, `Fable reset` or `Full reset`. */
+  label: z.string(),
+  description: z.string(),
+  available: z.number().int().nonnegative(),
+  expires_at: z.string().nullable(),
+});
+
+export type ResetCreditOption = z.infer<typeof resetCreditOptionSchema>;
+
+/** `POST /agent-accounts/:id/reset-credits`: claims the grant `credit_id`. */
+export const claimResetCreditSchema = z.object({ credit_id: z.string().regex(/^[a-z0-9_-]{1,40}$/) });
+
+/** What a claim did: the limits reset, nothing was limited, the grant was used already, or the account has none. */
+export enum ResetCreditOutcome {
+  Reset = 'reset',
+  NothingToReset = 'nothing_to_reset',
+  AlreadyUsed = 'already_used',
+  NoCredit = 'no_credit',
+}
+
 export const claudeAccountSchema = z.object({
   /** Program, Check timeout, Custom models and Environment. */
   settings: accountSettingsSchema.default(EMPTY_ACCOUNT_SETTINGS),
@@ -1463,7 +1720,11 @@ export const claudeAccountSchema = z.object({
   usage_seen_at: z.string().nullable(),
   /** The last read's failure and when it happened; `null` once a read works. Held in memory. */
   usage_error: usageErrorSchema.extend({ at: z.string() }).nullable().default(null),
+  /** Claude usage resets the account may claim, by kind, from its last usage read; empty when it has none. In memory. */
+  reset_credits: z.array(resetCreditOptionSchema).default([]),
   last_checked_at: z.string().nullable(),
+  /** Off, the console never reads this account's usage from its provider; runs still report theirs. */
+  read_usage: z.boolean().default(true),
   created_at: z.string(),
   is_active: z.boolean(),
   smart_note: z.string().optional(),
@@ -1493,6 +1754,7 @@ export const startLoginSchema = z.object({
 export const accountPatchSchema = z
   .object({
     enabled: z.boolean().optional(),
+    read_usage: z.boolean().optional(),
     display_name: z.string().trim().min(1).max(60).nullable().optional(),
     accent_color: z.string().regex(ACCENT_COLOR, 'a colour as #RRGGBB').nullable().optional(),
     launch_args: z.string().trim().min(1).max(LAUNCH_ARGS_MAX).nullable().optional(),
@@ -1572,7 +1834,20 @@ export const usageReadSchema = z.object({
 export type UsageRead = z.infer<typeof usageReadSchema>;
 
 /** `POST /agent-accounts`. */
-export const addAccountSchema = z.object({ agent: z.enum(Agent).default(Agent.Claude) });
+export const addAccountSchema = z.object({
+  agent: z.enum(Agent).default(Agent.Claude),
+  /** The Display name it shows by from the start; none keeps its email once signed in. */
+  display_name: z.string().trim().min(1).max(60).optional(),
+});
+
+/** `DELETE /agent-accounts/:id/logins?keep=true`: Skip for now keeps a new account that has not signed in. */
+export const cancelLoginQuerySchema = z.object({ keep: z.enum(['true', 'false']).optional() });
+
+/** Where an agent's provider shows the plan's usage, for an account's Manage usage link. */
+export const MANAGE_USAGE_URL: Partial<Record<Agent, string>> = {
+  [Agent.Codex]: 'https://chatgpt.com/codex/settings/usage',
+  [Agent.Claude]: 'https://claude.ai/settings/usage',
+};
 
 /** An account of an agent other than Claude Code has no command: it signs in through the console. */
 export const addedAccountSchema = z.object({ account: claudeAccountSchema, sign_in_command: z.string().nullable() });
@@ -1587,9 +1862,22 @@ export const agentModelSchema = z.object({
   custom: z.boolean().optional(),
   /** For a Custom model, the accounts that list it; a Session on it runs only on those. */
   account_ids: z.array(z.string()).nullable().optional(),
+  /** The Model options it takes. */
+  capabilities: modelCapabilitiesSchema.optional(),
 });
 
 export type AgentModel = z.infer<typeof agentModelSchema>;
+
+/**
+ * `GET` and `PUT /repos/:id/session-defaults`: the model and effort a new Session in the Repo starts with (t3code's
+ * project default model). Null inherits the Session defaults.
+ */
+export const repoSessionDefaultsSchema = z.object({
+  model: modelIdSchema.nullable(),
+  effort: z.enum(Effort).nullable(),
+});
+
+export type RepoSessionDefaults = z.infer<typeof repoSessionDefaultsSchema>;
 
 /** `PATCH /settings` key `session_defaults`. */
 export const sessionDefaultsSchema = z.object({
@@ -1728,6 +2016,41 @@ export function accountNameOf(
   return { name: gone ? (gone.email ?? gone.label) : UNKNOWN_ACCOUNT, removed: true };
 }
 
+/** Where a model's price on the Usage page comes from. */
+export enum UsagePriceSource {
+  /** The console's list price for the model's family. */
+  List = 'list',
+  /** A price the operator set in Usage › Prices. */
+  Custom = 'custom',
+  /** No family matched: priced like the dearest, so the estimate is never too low. */
+  Estimate = 'estimate',
+  /** No price per token: the plan or the operator's own API key pays, so tokens are counted only. */
+  Unpriced = 'unpriced',
+}
+
+/** A price the operator set for a model, per million tokens. `model` matches an id exactly or as its start. */
+export const usagePriceSchema = z.object({
+  model: z.string().trim().min(1).max(120),
+  input: z.number().min(0).max(10_000),
+  output: z.number().min(0).max(10_000),
+  cache_read: z.number().min(0).max(10_000),
+  cache_write: z.number().min(0).max(10_000),
+});
+export type UsagePrice = z.infer<typeof usagePriceSchema>;
+
+/** A Model alias: ids that start with `alias` are priced as `model`, such as a gateway's name for a known model. */
+export const usageModelAliasSchema = z.object({
+  alias: z.string().trim().min(1).max(120),
+  model: z.string().trim().min(1).max(120),
+});
+export type UsageModelAlias = z.infer<typeof usageModelAliasSchema>;
+
+/** Settings keys of Usage › Prices. */
+export const USAGE_PRICES = 'usage_prices';
+export const USAGE_MODEL_ALIASES = 'usage_model_aliases';
+export const usagePricesSchema = z.array(usagePriceSchema).max(100);
+export const usageModelAliasesSchema = z.array(usageModelAliasSchema).max(100);
+
 /** `GET /agent-accounts/usage`: `account` is an account id, `cliproxy`, or `none` for runs that have no account. */
 export const accountUsageQuerySchema = z.object({
   range: z.enum(UsageRange).default(UsageRange.Week),
@@ -1759,10 +2082,65 @@ export const accountUsageSchema = z.object({
       cost_usd: z.number(),
       tokens: z.number(),
       runs: z.number().int(),
-      by_account: z.array(z.object({ account_id: accountIdOrNull, cost_usd: z.number() })),
+      /** `tokens` is the Usage page's Tokens view; older daemons leave it out. */
+      by_account: z.array(
+        z.object({ account_id: accountIdOrNull, cost_usd: z.number(), tokens: z.number().default(0) }),
+      ),
       by_work: z.array(z.object({ work: z.string(), cost_usd: z.number() })),
+      /** The day's cost and tokens per model, `''` for tokens a run did not split by model. */
+      by_model: z.array(z.object({ model: z.string(), cost_usd: z.number(), tokens: z.number() })).default([]),
     }),
   ),
+  /** Today only: each local hour so far, its cost per account, read from the runs kept 90 days. Null for longer ranges. */
+  hours: z
+    .array(
+      z.object({
+        /** The hour's start, ISO. */
+        at: z.string(),
+        cost_usd: z.number(),
+        tokens: z.number(),
+        runs: z.number().int(),
+        by_account: z.array(z.object({ account_id: accountIdOrNull, cost_usd: z.number() })),
+      }),
+    )
+    .nullable()
+    .default(null),
+  /** Each model's tokens and cost in the range, dearest first. */
+  models: z
+    .array(
+      z.object({
+        /** `''` for tokens a run did not split by model. */
+        model: z.string(),
+        tokens: tokenCountsSchema,
+        total_tokens: z.number(),
+        cost_usd: z.number(),
+        cost_by_type: z.object({
+          input: z.number(),
+          output: z.number(),
+          cache_read: z.number(),
+          cache_write: z.number(),
+        }),
+        /** What the cache reads saved against paying the input price for them. */
+        cache_savings_usd: z.number(),
+        price: z.enum(UsagePriceSource),
+        /** The model a Model alias prices it as; null when none does. */
+        priced_as: z.string().nullable(),
+      }),
+    )
+    .default([]),
+  /** The cost of each kind of token across the range; a run's tokens not split by model are in `other`. */
+  cost_by_type: z
+    .object({
+      input: z.number(),
+      output: z.number(),
+      cache_read: z.number(),
+      cache_write: z.number(),
+      other: z.number(),
+    })
+    .default({ input: 0, output: 0, cache_read: 0, cache_write: 0, other: 0 }),
+  cache_savings_usd: z.number().default(0),
+  /** Tokens on models with no price per token (a plan or the operator's own key pays them), counted but not costed. */
+  unpriced_tokens: z.number().default(0),
   accounts: z.array(
     z.object({
       account_id: accountIdOrNull,

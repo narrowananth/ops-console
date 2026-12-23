@@ -42,3 +42,11 @@ describe('what the installers register', () => {
     ]);
   });
 });
+
+describe('the Windows installers', () => {
+  it('are one per architecture, x64 and arm64, so each machine downloads only its own', () => {
+    const win = builderConfig({}, 'win32', '2.3.0');
+    expect(win.win?.target).toEqual([{ target: 'nsis', arch: ['x64', 'arm64'] }]);
+    expect(win.nsis).toMatchObject({ buildUniversalInstaller: false });
+  });
+});

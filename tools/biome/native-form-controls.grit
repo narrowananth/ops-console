@@ -1,0 +1,18 @@
+language js
+
+// The console draws its own controls; the OS's select, date, time, checkbox, radio and slider look like another app. Use the
+// components in `frontend/src/components/ui` (Dropdown, DatePicker, TimePicker, Checkbox, Radio, Slider).
+or {
+  `<select $props>$kids</select>`,
+  `<select $props />`,
+  `<datalist $props>$kids</datalist>`,
+  `<datalist $props />`,
+  `type="checkbox"`,
+  `type="date"`,
+  `type="time"`,
+  `type="range"`,
+  `type="radio"`
+} as $control where {
+  $filename <: not includes "components/ui/",
+  register_diagnostic(span=$control, message="A native form control draws in the OS's style. Use Dropdown, DatePicker, TimePicker, Checkbox, Radio or Slider from components/ui.", severity="error")
+}

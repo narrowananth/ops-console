@@ -37,7 +37,9 @@ Log lines, request bodies, pull request text and database rows can be written by
 
 ## The console is local
 
-The server listens on `127.0.0.1` only, and every request carries a session token made at startup. There is no tunnel. What leaves your machine is on [Data flow](/docs/data-flow/).
+The server listens on `127.0.0.1` only, and every request carries a session token made at startup. Other devices on your network cannot reach it. What leaves your machine is on [Data flow](/docs/data-flow/).
+
+A run's commands can read the session token in `runtime.json`, so a run can call the console's API as you.
 
 ## Secrets
 

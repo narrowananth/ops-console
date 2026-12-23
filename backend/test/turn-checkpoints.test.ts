@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ConnectorId, FolderTarget, HealthStatus } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
@@ -9,6 +9,7 @@ import { connectors } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { ReposModule } from '../src/repos/repos.module';
+import type { OpenAt } from '../src/workspace/folder-opener';
 import { WorkspaceModule } from '../src/workspace/workspace.module';
 import { type AgentDaemon, api, startAgentDaemon, until } from './agent-fixtures';
 import { FakeConnectorTools } from './fakes/connector-tools';
@@ -39,10 +40,18 @@ async function makeRepo(): Promise<string> {
   return dir;
 }
 
-type Ctx = { daemon: AgentDaemon; http: ReturnType<typeof api>; dir: string; repoId: string; opened: string[][] };
+type Ctx = {
+  daemon: AgentDaemon;
+  http: ReturnType<typeof api>;
+  dir: string;
+  repoId: string;
+  opened: string[][];
+  positions: OpenAt[];
+};
 
 async function start(): Promise<Ctx> {
   const opened: string[][] = [];
+  const positions: OpenAt[] = [];
   const daemon = await startAgentDaemon({
     fixtureKinds: false,
     modules: [
@@ -51,8 +60,9 @@ async function start(): Promise<Ctx> {
       ReposModule.forRoot(),
       WorkspaceModule.forRoot({
         hosts: new FakeGitHost(),
-        opener: async (dir, target, file) => {
+        opener: async (dir, target, file, at) => {
           opened.push([dir, target, ...(file ? [file] : [])]);
+          positions.push(at ?? {});
         },
       }),
     ],
@@ -67,7 +77,7 @@ async function start(): Promise<Ctx> {
   const http = api(daemon);
   const dir = await makeRepo();
   const repoId = (await http.post('/repos', { path: dir })).body.data.id;
-  return { daemon, http, dir, repoId, opened };
+  return { daemon, http, dir, repoId, opened, positions };
 }
 
 const worktree = (ctx: Ctx, id: string) => path.join(ctx.daemon.dataDir, 'session-worktrees', id);
@@ -220,6 +230,146 @@ describe('Turn checkpoints in a Repo Session', () => {
   });
 });
 
+async function makeOther(ctx: Ctx, name = 'billing'): Promise<{ dir: string; id: string }> {
+  const dir = path.join(await tempDir('ops-console-turns-'), name);
+  await mkdir(dir, { recursive: true });
+  git(dir, 'init', '-q', '-b', 'main');
+  await writeFile(path.join(dir, 'x.txt'), 'x\n');
+  git(dir, 'add', '.');
+  git(dir, 'commit', '-q', '-m', 'x');
+  return { dir, id: (await ctx.http.post('/repos', { path: dir })).body.data.id as string };
+}
+
+const names = (diff: { files: { name: string }[] }) => diff.files.map((file) => file.name);
+
+describe('Turn ranges and Opened Repo checkpoints', () => {
+  it('diffs a range of turns, from the checkpoint before its first', async () => {
+    const ctx = await start();
+    const id = (await ctx.http.post('/sessions', { repo_id: ctx.repoId, branch: 'main' })).body.data.id as string;
+    await turn(ctx, id, 'first', { 'a.txt': 'one\ntwo\n' });
+    await turn(ctx, id, 'second', { 'b.txt': 'bee\n' });
+    await turn(ctx, id, 'third', { 'c.txt': 'sea\n' });
+    await until(
+      () => checkpoints(ctx, id),
+      (body) => body.data.length === 4,
+    );
+    const range = (await ctx.http.get(`/sessions/${id}/diff?source=turn&from_turn=1&turn=2`)).body.data;
+    expect(range).toMatchObject({ source: 'turn', turn: 2, from_turn: 1, additions: 2 });
+    expect(names(range)).toEqual(['a.txt', 'b.txt']);
+    const one = (await ctx.http.get(`/sessions/${id}/diff?source=turn&from_turn=3&turn=3`)).body.data;
+    expect(one).toMatchObject({ turn: 3, from_turn: null });
+    expect(names(one)).toEqual(['c.txt']);
+    expect((await ctx.http.get(`/sessions/${id}/diff?source=turn&from_turn=3&turn=2`)).status).toBe(400);
+  });
+
+  it("saves each Opened Repo's checkpoints, diffs and reads them, and puts them back on a rewind", async () => {
+    const ctx = await start();
+    const other = await makeOther(ctx);
+    const id = (await ctx.http.post('/sessions', { repo_id: ctx.repoId, branch: 'main' })).body.data.id as string;
+    expect((await ctx.http.patch(`/sessions/${id}`, { extra_repo_ids: [other.id] })).status).toBe(200);
+    // The Session works in its own worktree of the Opened Repo, made before its first checkpoint.
+    const tree = path.join(ctx.daemon.dataDir, 'opened-repo-worktrees', id, other.id);
+    ctx.daemon.sdk.script(
+      {
+        act: async (cwd: string) => {
+          await writeFile(path.join(cwd, 'a.txt'), 'one\ntwo\n');
+          await writeFile(path.join(tree, 'x.txt'), 'x\nmore\n');
+        },
+      },
+      { text: 'did first' },
+    );
+    expect((await ctx.http.post(`/sessions/${id}/messages`, { text: 'first' })).status).toBe(202);
+    await until(
+      () => ctx.http.get(`/sessions/${id}`).then((res) => res.body.data.state),
+      (state) => state === 'idle',
+    );
+    ctx.daemon.sdk.script({ act: async () => writeFile(path.join(tree, 'y.txt'), 'why\n') }, { text: 'did second' });
+    expect((await ctx.http.post(`/sessions/${id}/messages`, { text: 'second' })).status).toBe(202);
+    const listed = await until(
+      () => checkpoints(ctx, id),
+      (body) => body.data.length === 3 && body.data[2].repos.length === 1,
+      'three checkpoints with the Opened Repo',
+    );
+    expect(listed.data.map((row: { repos: { repo_id: string; status: string }[] }) => row.repos)).toEqual([
+      [{ repo_id: other.id, status: 'ready', files: [], additions: 0, deletions: 0 }],
+      [
+        {
+          repo_id: other.id,
+          status: 'ready',
+          files: [{ path: 'x.txt', additions: 1, deletions: 0 }],
+          additions: 1,
+          deletions: 0,
+        },
+      ],
+      [
+        {
+          repo_id: other.id,
+          status: 'ready',
+          files: [{ path: 'y.txt', additions: 1, deletions: 0 }],
+          additions: 1,
+          deletions: 0,
+        },
+      ],
+    ]);
+
+    const second = (await ctx.http.get(`/sessions/${id}/diff?source=turn&turn=2&repo_id=${other.id}`)).body.data;
+    expect(names(second)).toEqual(['y.txt']);
+    const both = (await ctx.http.get(`/sessions/${id}/diff?source=turn&from_turn=1&turn=2&repo_id=${other.id}`)).body
+      .data;
+    expect(names(both)).toEqual(['x.txt', 'y.txt']);
+    expect(names((await ctx.http.get(`/sessions/${id}/diff?source=turn&turn=2`)).body.data)).toEqual([]);
+    const read = await ctx.http.get(`/sessions/${id}/file?source=turn&turn=1&repo_id=${other.id}&path=x.txt`);
+    expect(read.body.data.text).toBe('x\nmore\n');
+    const stranger = await makeOther(ctx, 'stranger');
+    expect((await ctx.http.get(`/sessions/${id}/diff?source=turn&turn=1&repo_id=${stranger.id}`)).status).toBe(404);
+
+    const [first] = await prompts(ctx, id);
+    const rewound = await ctx.http.post(`/sessions/${id}/messages/${first?.id}/rewind`, { restore_files: true });
+    expect(rewound.status).toBe(200);
+    expect(rewound.body.data.reverted.files.sort()).toEqual(['a.txt', 'billing/x.txt', 'billing/y.txt']);
+    expect(rewound.body.data.unrestored).toEqual([]);
+    expect(await readFile(path.join(tree, 'x.txt'), 'utf8')).toBe('x\n');
+    expect(git(tree, 'status', '--porcelain')).toBe('');
+    const after = await checkpoints(ctx, id);
+    expect(after.data.map((row: { repos: unknown[] }) => row.repos.length)).toEqual([1]);
+    const refs = git(other.dir, 'for-each-ref', '--format=%(refname)', `refs/ops-console/checkpoints/${id}/`);
+    expect(refs.trim().split('\n')).toEqual([`refs/ops-console/checkpoints/${id}/repos/${other.id}/0`]);
+
+    expect((await ctx.http.delete(`/sessions/${id}`)).status).toBe(204);
+    await until(
+      () => git(other.dir, 'for-each-ref', `refs/ops-console/checkpoints/${id}/`),
+      (out) => out.trim() === '',
+      "the deleted Session's refs go from the Opened Repo",
+    );
+  });
+
+  it('leaves an Opened Repo another Session works in, and names it', async () => {
+    const ctx = await start();
+    const other = await makeOther(ctx);
+    // In Repo folder mode the Session works in the Opened Repo's own folder, where another Session can work too.
+    const id = (await ctx.http.post('/sessions', { repo_id: ctx.repoId, branch: 'main', workspace_mode: 'folder' }))
+      .body.data.id as string;
+    await ctx.http.patch(`/sessions/${id}`, { extra_repo_ids: [other.id] });
+    ctx.daemon.sdk.script(
+      { act: async () => writeFile(path.join(other.dir, 'x.txt'), 'changed\n') },
+      { text: 'did first' },
+    );
+    expect((await ctx.http.post(`/sessions/${id}/messages`, { text: 'first' })).status).toBe(202);
+    await until(
+      () => checkpoints(ctx, id),
+      (body) => body.data.length === 2 && body.data[1].repos.length === 1,
+    );
+    expect(
+      (await ctx.http.post('/sessions', { repo_id: other.id, branch: 'main', workspace_mode: 'folder' })).status,
+    ).toBe(201);
+    const [first] = await prompts(ctx, id);
+    const rewound = await ctx.http.post(`/sessions/${id}/messages/${first?.id}/rewind`, { restore_files: true });
+    expect(rewound.status).toBe(200);
+    expect(rewound.body.data.unrestored).toEqual(['billing']);
+    expect(await readFile(path.join(other.dir, 'x.txt'), 'utf8')).toBe('changed\n');
+  });
+});
+
 describe('Diff panel sources', () => {
   it('reads Changes against a picked base, Uncommitted, the branch’s commits and one commit, with or without whitespace', async () => {
     const ctx = await start();
@@ -283,5 +433,117 @@ describe('Diff panel sources', () => {
     expect(ctx.opened.at(-1)).toEqual([worktree(ctx, id), 'editor', path.join(worktree(ctx, id), 'src/a.ts')]);
     const out = await ctx.http.post(`/sessions/${id}/open-folder`, { target: FolderTarget.Editor, path: '../x' });
     expect(out.status).toBe(400);
+  });
+
+  it('opens a file in the picked editor at a line and column, and the folder in it', async () => {
+    const ctx = await start();
+    const id = (await ctx.http.post('/sessions', { repo_id: ctx.repoId, branch: 'main' })).body.data.id as string;
+    const open = (body: Record<string, unknown>) => ctx.http.post(`/sessions/${id}/open-folder`, body);
+    expect((await open({ target: 'editor', path: 'a.txt', editor: 'zed', line: 12, column: 3 })).status).toBe(204);
+    expect(ctx.opened.at(-1)).toEqual([worktree(ctx, id), 'editor', path.join(worktree(ctx, id), 'a.txt')]);
+    expect(ctx.positions.at(-1)).toEqual({ editor: 'zed', line: 12, column: 3 });
+    expect((await open({ target: 'editor', editor: 'cursor' })).status).toBe(204);
+    expect(ctx.positions.at(-1)).toMatchObject({ editor: 'cursor' });
+    expect((await open({ target: 'editor', editor: 'notepad' })).status).toBe(400);
+    expect((await open({ target: 'editor', path: 'a.txt', line: 0 })).status).toBe(400);
+  });
+
+  it('reads a file of the folder: the working tree, a turn, a commit; refuses a path outside it', async () => {
+    const ctx = await start();
+    const id = (await ctx.http.post('/sessions', { repo_id: ctx.repoId, branch: 'main' })).body.data.id as string;
+    await turn(ctx, id, 'first', { 'a.txt': 'one\nturn one\n' });
+    await turn(ctx, id, 'second', { 'a.txt': 'one\nturn two\n' });
+    await until(
+      () => checkpoints(ctx, id),
+      (body) => body.data.length === 3,
+      'three checkpoints',
+    );
+    const read = (query: string) => ctx.http.get(`/sessions/${id}/file?${query}`);
+
+    const now = await read('path=a.txt');
+    expect(now.status).toBe(200);
+    expect(now.body.data).toMatchObject({ path: 'a.txt', text: 'one\nturn two\n', binary: false, truncated: false });
+    expect(now.body.data.version).toMatch(/^[0-9a-f]{32}$/);
+    expect((await read('path=a.txt&source=turn&turn=1')).body.data.version).toBeNull();
+    expect((await read('path=a.txt&source=turn&turn=1')).body.data.text).toBe('one\nturn one\n');
+    expect((await read('path=a.txt&source=turn&turn=9')).status).toBe(404);
+
+    const head = git(worktree(ctx, id), 'rev-parse', 'HEAD').trim();
+    expect((await read(`path=a.txt&source=commit&commit=${head}`)).body.data.text).toBe('one\n');
+    expect((await read(`path=gone.txt&source=commit&commit=${head}`)).body.data.text).toBeNull();
+
+    expect((await read('path=gone.txt')).body.data).toEqual({
+      path: 'gone.txt',
+      text: null,
+      binary: false,
+      truncated: false,
+      version: null,
+    });
+    await writeFile(path.join(worktree(ctx, id), 'bin.dat'), Buffer.from([1, 0, 2]));
+    expect((await read('path=bin.dat')).body.data).toMatchObject({ text: null, binary: true });
+    expect((await read('path=../x.txt')).status).toBe(400);
+    await symlink(ctx.dir, path.join(worktree(ctx, id), 'out'));
+    expect((await read('path=out/a.txt')).status).toBe(400);
+  });
+
+  it('saves an edit of a file, refuses one made over a change on disk unless forced, and stays in the folder', async () => {
+    const ctx = await start();
+    const id = (await ctx.http.post('/sessions', { repo_id: ctx.repoId, branch: 'main' })).body.data.id as string;
+    const save = (body: Record<string, unknown>) => ctx.http.put(`/sessions/${id}/file`, body);
+    const opened = (await ctx.http.get(`/sessions/${id}/file?path=a.txt`)).body.data;
+
+    const saved = await save({ path: 'a.txt', text: 'one\ntwo\n', base_version: opened.version });
+    expect(saved.status).toBe(200);
+    expect(saved.body.data).toMatchObject({ path: 'a.txt', text: 'one\ntwo\n' });
+    expect(await readFile(path.join(worktree(ctx, id), 'a.txt'), 'utf8')).toBe('one\ntwo\n');
+
+    // The agent wrote the file after the operator opened it: the stale edit is refused, and goes in only when forced.
+    await writeFile(path.join(worktree(ctx, id), 'a.txt'), 'agent\n');
+    const stale = await save({ path: 'a.txt', text: 'mine\n', base_version: saved.body.data.version });
+    expect(stale.status).toBe(409);
+    expect(stale.body.error.code).toBe('file_changed');
+    expect(await readFile(path.join(worktree(ctx, id), 'a.txt'), 'utf8')).toBe('agent\n');
+    expect(
+      (await save({ path: 'a.txt', text: 'mine\n', base_version: saved.body.data.version, force: true })).status,
+    ).toBe(200);
+    expect(await readFile(path.join(worktree(ctx, id), 'a.txt'), 'utf8')).toBe('mine\n');
+
+    // A new file in a new folder; a path out of the folder, or through a link out of it, is refused.
+    expect((await save({ path: 'notes/new.md', text: '# hi\n', base_version: null })).status).toBe(200);
+    expect(await readFile(path.join(worktree(ctx, id), 'notes/new.md'), 'utf8')).toBe('# hi\n');
+    expect((await save({ path: '../x.txt', text: 'x', base_version: null })).status).toBe(400);
+    await symlink(ctx.dir, path.join(worktree(ctx, id), 'out'));
+    expect((await save({ path: 'out/b.txt', text: 'x', base_version: null })).status).toBe(400);
+
+    // The Viewer reads a file's bytes; a link out of the folder is refused there too.
+    const raw = await ctx.http.get(`/sessions/${id}/file/raw?path=notes/new.md`);
+    expect(raw.status).toBe(200);
+    expect(raw.text).toBe('# hi\n');
+    expect((await ctx.http.get(`/sessions/${id}/file/raw?path=out/a.txt`)).status).toBe(400);
+    expect((await ctx.http.get(`/sessions/${id}/file/raw?path=gone.bin`)).status).toBe(404);
+  });
+
+  it('serves an image of the folder for a reply by its bytes, and refuses anything else', async () => {
+    const ctx = await start();
+    const id = (await ctx.http.post('/sessions', { repo_id: ctx.repoId, branch: 'main' })).body.data.id as string;
+    await turn(ctx, id, 'first', { 'notes.txt': 'not an image\n' });
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    await mkdir(path.join(worktree(ctx, id), 'shots'), { recursive: true });
+    await writeFile(path.join(worktree(ctx, id), 'shots', 'home.png'), png);
+    await writeFile(path.join(worktree(ctx, id), 'page.png'), '<svg onload="alert(1)"></svg>');
+    const media = (file: string) => ctx.http.get(`/sessions/${id}/media?path=${encodeURIComponent(file)}`);
+
+    const shown = await media('shots/home.png');
+    expect(shown.status).toBe(200);
+    expect(shown.headers['content-type']).toBe('image/png');
+    expect(shown.headers['content-security-policy']).toContain('sandbox');
+    expect((await media(path.join(worktree(ctx, id), 'shots', 'home.png'))).status).toBe(200);
+    expect((await media('page.png')).status).toBe(400);
+    expect((await media('notes.txt')).status).toBe(400);
+    expect((await media('gone.png')).status).toBe(404);
+    expect((await media('../x.png')).status).toBe(400);
   });
 });

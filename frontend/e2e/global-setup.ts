@@ -34,6 +34,15 @@ async function adminOff(url: string, token: string): Promise<void> {
   if (!answer.ok) throw new Error(`turning Administrator access off answered ${answer.status}`);
 }
 
+/** A fresh console opens on Welcome; the suite's specs start past it, and the Welcome spec opens it itself. */
+async function welcomeDone(url: string, token: string): Promise<void> {
+  const answer = await fetch(`${url}/api/welcome/complete`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}` },
+  });
+  if (!answer.ok) throw new Error(`finishing Welcome answered ${answer.status}`);
+}
+
 /**
  * Whether the daemon found a Chrome to run, by its own rule for this OS: the browser specs skip without one, or fail on
  * CI. Asked through a Session made for the question and deleted after.
@@ -88,7 +97,8 @@ export default async function setup(): Promise<() => Promise<void>> {
     printLog();
   });
   const runtimeFile = path.join(dataDir, 'runtime.json');
-  const deadline = Date.now() + 15_000;
+  // A loaded machine (several checkouts building at once) takes well over 15 seconds to load the bundle and migrate.
+  const deadline = Date.now() + 90_000;
   let runtime: { port: number; token: string } | null = null;
   while (runtime === null) {
     if (Date.now() > deadline) {
@@ -100,6 +110,7 @@ export default async function setup(): Promise<() => Promise<void>> {
   }
   const url = `http://127.0.0.1:${runtime.port}`;
   await adminOff(url, runtime.token);
+  await welcomeDone(url, runtime.token);
   await writeFile(
     DAEMON_FILE,
     JSON.stringify({ url, token: runtime.token, chrome: await daemonHasChrome(url, runtime.token) }),
@@ -144,6 +155,7 @@ export default async function setup(): Promise<() => Promise<void>> {
     await rm(DAEMON_FILE, { force: true });
     if (process.env.OC_E2E_STORAGE_FILE) await rm(process.env.OC_E2E_STORAGE_FILE, { force: true });
     await rm(app, { recursive: true, force: true });
-    await rm(dataDir, { recursive: true, force: true });
+    // A process the daemon started can still be writing there as it exits; a retry waits it out.
+    await rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   };
 }

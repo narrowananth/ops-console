@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { PencilIcon } from '../components/ui/icons';
+import { PencilIcon, TerminalIcon } from '../components/ui/icons';
 import { type Cite, citeLabel, removeCite, updateCite } from './cites';
 import { CHIP_CLASS } from './mentions';
 
@@ -37,18 +37,27 @@ export function CiteChips({ sessionId, cites }: { sessionId: string; cites: Cite
             title={`${cite.text}${cite.comment ? `\n\n${cite.comment}` : ''}`}
             className={`${CHIP_CLASS.file} align-middle`}
           >
-            <button
-              type="button"
-              aria-label={`Go to the cited passage ${citeLabel(cite)}`}
-              onClick={() => showCiteSource(cite.message_id)}
-              className="min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left text-inherit"
-            >
-              <span aria-hidden className="mr-1 text-neutral-600">
-                “
+            {cite.message_id === null ? (
+              // Terminal lines: the chip names the terminal; the lines show in its tip.
+              <span className="flex min-w-0 items-center gap-1 truncate [&>svg]:size-3 [&>svg]:flex-none">
+                <TerminalIcon />
+                {citeLabel(cite)}
+                {cite.comment && <span className="ml-1 text-neutral-600">· {cite.comment}</span>}
               </span>
-              {citeLabel(cite)}
-              {cite.comment && <span className="ml-1 text-neutral-600">· {cite.comment}</span>}
-            </button>
+            ) : (
+              <button
+                type="button"
+                aria-label={`Go to the cited passage ${citeLabel(cite)}`}
+                onClick={() => cite.message_id !== null && showCiteSource(cite.message_id)}
+                className="min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left text-inherit"
+              >
+                <span aria-hidden className="mr-1 text-neutral-600">
+                  “
+                </span>
+                {citeLabel(cite)}
+                {cite.comment && <span className="ml-1 text-neutral-600">· {cite.comment}</span>}
+              </button>
+            )}
             <button
               type="button"
               aria-label={cite.comment ? 'Edit the comment' : 'Add a comment'}

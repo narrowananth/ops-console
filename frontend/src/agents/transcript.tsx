@@ -7,7 +7,8 @@ import {
   splitAttachments,
   splitElementPicks,
 } from '@ops-console/shared';
-import { memo, type ReactNode, useContext, useId, useState } from 'react';
+import { memo, type ReactNode, useCallback, useContext, useId, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { AttachmentViewer, outputAddress, size, type Viewed } from '../components/ui/attachment-viewer';
 import { Spinner } from '../components/ui/button';
 import { CodeBlock } from '../components/ui/code-block';
@@ -19,22 +20,26 @@ import { Markdown } from '../components/ui/markdown';
 import { ComparisonView, ResultView } from '../devtools/result-tables';
 import { useRenderMath } from '../lib/chat-display';
 import { COPY_FAILED, copyLabel, useCopy } from '../lib/clipboard';
+import { ResponseStreaming, streamedText, useResponseStreaming, useToolCalls } from '../lib/composer-settings';
 import { useConnections, useRepos } from '../lib/queries';
 import { when } from '../monitor/scan-scope';
 import { KindBadge } from '../skills/kind-badge';
 import { rememberCopy } from '../workspace/copied-message';
-import { messageLink } from '../workspace/links';
+import { messageLink, sessionPath } from '../workspace/links';
 import { MentionChip } from '../workspace/mention-chip';
 import { type KnownNames, mentionsIn } from '../workspace/mentions';
 import { unpackMessage } from '../workspace/queued-message';
 import { FileChange } from './file-change';
+import { HtmlRenderFrame } from './html-render';
 import { InlineText } from './inline-text';
+import { McpAppFrame } from './mcp-app';
 import { PlanCard } from './plan-card';
 import { asReport, ReportDocument } from './report-document';
 import { SpawnCard } from './spawn-card';
-import { FindActive, type Placement, placedProps } from './timeline-context';
+import { FindActive, MessagePagesContext, type Placement, placedProps, TimelinePagesContext } from './timeline-context';
 import { messageSegments, type Segment } from './timeline-model';
 import { WorkGroup } from './work-log';
+import { BackgroundTask, TodoList, WorkflowProgress } from './work-parts';
 
 /** One part of a Session's transcript: text, a tool step, a file change, a code block, a question, a plan or a Dev tools table. */
 const PartView = memo(function PartView({
@@ -91,15 +96,10 @@ const PartView = memo(function PartView({
       </div>
     );
   }
-  // The page and app frames are not drawn here yet: the transcript names them.
-  if (part.kind === 'html_render') return <p className="m-0 text-xs text-neutral-600">Page: {part.title}</p>;
-  if (part.kind === 'mcp_app') {
-    return (
-      <p className="m-0 text-xs text-neutral-600">
-        App: {part.server} · {part.tool}
-      </p>
-    );
-  }
+  if (part.kind === 'html_render' || part.kind === 'mcp_app') return <AgentPage part={part} />;
+  if (part.kind === 'todos') return <TodoList items={part.items} />;
+  if (part.kind === 'background') return <BackgroundTask part={part} />;
+  if (part.kind === 'workflow') return <WorkflowProgress part={part} />;
   return (
     <div className="flex flex-col gap-1 rounded-lg bg-accent-100 px-3.5 py-2.5 text-[13px] text-accent-900">
       {part.header && <span className="text-xs font-semibold tracking-wide uppercase">{part.header}</span>}
@@ -117,6 +117,38 @@ const PartView = memo(function PartView({
     </div>
   );
 });
+
+/**
+ * A page the agent published with `html_render`, where its call sits in the reply, or an MCP App under its tool call.
+ * Outside a message of a Session (no pages context) neither has a Session to read from, so neither draws.
+ */
+function AgentPage({ part }: { part: Extract<Part, { kind: 'html_render' | 'mcp_app' }> }) {
+  const pages = useContext(MessagePagesContext);
+  const { awaitingUser } = useContext(TimelinePagesContext);
+  if (pages === null) return null;
+  if (part.kind === 'html_render')
+    return (
+      <HtmlRenderFrame
+        key={part.call_id}
+        sessionId={pages.sessionId}
+        callId={part.call_id}
+        title={part.title}
+        streaming={pages.streaming}
+        onFullscreenChange={pages.onFullscreenChange}
+      />
+    );
+  return (
+    <McpAppFrame
+      key={part.call_id}
+      sessionId={pages.sessionId}
+      callId={part.call_id}
+      server={part.server}
+      readOnly={pages.readOnly}
+      awaitingUser={awaitingUser}
+      onFullscreenChange={pages.onFullscreenChange}
+    />
+  );
+}
 
 /** A Result table of the agent's `ops-result` block, with an Expand button that opens the block's JSON in the Viewer. */
 function ExpandableResult({ part }: { part: Extract<Part, { kind: 'result' }> }) {
@@ -162,6 +194,7 @@ export const MessageView = memo(
     a.sessionId === b.sessionId &&
     a.editable === b.editable &&
     a.readOnly === b.readOnly &&
+    a.newSince === b.newSince &&
     a.placement?.index === b.placement?.index &&
     a.placement?.start === b.placement?.start &&
     a.placement?.measure === b.placement?.measure &&
@@ -178,6 +211,7 @@ function MessageItem({
   files,
   editable,
   readOnly = false,
+  newSince = false,
   placement,
   onEdit,
   onDelete,
@@ -191,6 +225,8 @@ function MessageItem({
   editable: boolean;
   /** Read only (t3code `ReadOnlyThreadTimeline`): no action that changes the Session. */
   readOnly?: boolean;
+  /** The first message since the operator's last visit: "New since your last visit" goes above it. */
+  newSince?: boolean;
   /** Where the timeline's virtual list puts the message. */
   placement?: Placement;
   onEdit: (message: Message) => void;
@@ -201,6 +237,7 @@ function MessageItem({
   onRewind?: (message: Message) => void;
 }) {
   const agent = message.role === 'agent';
+  const from = message.from_session ?? null;
   const text = message.parts.map((part) => ('text' in part ? part.text : '')).join('\n');
   const divider = message.parts.length === 1 && message.parts[0]?.kind === 'divider' ? message.parts[0] : null;
   const [copied, copy] = useCopy();
@@ -222,6 +259,13 @@ function MessageItem({
   };
   const [forking, setForking] = useState(false);
   const [forkError, setForkError] = useState<string | null>(null);
+  const { pin } = useContext(TimelinePagesContext);
+  const onFullscreenChange = useCallback((on: boolean) => pin(message.id, on), [pin, message.id]);
+  const streaming = message.status === 'streaming';
+  const pages = useMemo(
+    () => ({ sessionId, readOnly, streaming, onFullscreenChange }),
+    [sessionId, readOnly, streaming, onFullscreenChange],
+  );
   const fork = () => {
     if (!onFork || forking) return;
     setForking(true);
@@ -240,15 +284,32 @@ function MessageItem({
     );
   return (
     <li
-      aria-label={agent ? undefined : 'Your message'}
+      aria-label={agent ? undefined : from ? `Message from the Session ${from.title}` : 'Your message'}
       data-message-id={message.id}
       data-role={message.role}
+      data-message-role={agent ? 'assistant' : 'user'}
       {...placedProps(placement)}
       className={`group mx-5 my-2 flex flex-col gap-1.5 rounded-xl px-5 py-3.5 ${agent ? '' : 'border border-line bg-surface'}`}
     >
+      {newSince && (
+        <div data-visit-marker="" className="-mt-1 mb-1 flex items-center gap-3 text-xs font-medium text-accent-700">
+          <span aria-hidden="true" className="h-px flex-1 bg-accent-300" />
+          New since your last visit
+          <span aria-hidden="true" className="h-px flex-1 bg-accent-300" />
+        </div>
+      )}
       <div className="flex min-h-5 items-center gap-1">
         <span className="text-xs tracking-[0.08em] text-neutral-700 uppercase">
-          {agent ? 'Agent' : 'You'}
+          {agent ? 'Agent' : from ? 'From Session ' : 'You'}
+          {from && (
+            <Link
+              to={sessionPath(from.id)}
+              title={`Its agent sent this. Open the Session "${from.title}"`}
+              className="font-semibold text-accent-700 normal-case tracking-normal no-underline hover:underline"
+            >
+              {from.title}
+            </Link>
+          )}
           {message.status === 'streaming' && ' · working'}
           {message.status === 'failed' && ' · failed'}
         </span>
@@ -268,7 +329,9 @@ function MessageItem({
       </div>
       {agent ? (
         <>
-          <MessageParts message={message} sessionId={readOnly ? null : sessionId} />
+          <MessagePagesContext.Provider value={pages}>
+            <MessageParts message={message} sessionId={readOnly ? null : sessionId} />
+          </MessagePagesContext.Provider>
           {message.status !== 'streaming' && <OutputChips sessionId={sessionId} files={files} />}
           {message.status === 'done' && (
             <div className="flex items-center gap-1 pt-1 text-xs text-neutral-600">
@@ -527,7 +590,9 @@ function FileChip({ name, size: sizeLabel, onOpen }: { name: string; size?: stri
  * under "Continued". The reply after the last work stays open.
  */
 function MessageParts({ message, sessionId }: { message: Message; sessionId: string | null }) {
-  const segments = messageSegments(message);
+  const visibility = useToolCalls();
+  const streamingMode = useResponseStreaming();
+  const segments = messageSegments(streamedMessage(message, streamingMode), undefined, visibility);
   return <Segments segments={segments} message={message} sessionId={sessionId} />;
 }
 
@@ -627,3 +692,20 @@ export const responseAction =
 /** An action that appears while the message is hovered or has focus inside it. */
 const revealed =
   'opacity-0 transition-opacity focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100';
+
+/**
+ * A streaming message as Settings › Chat › Response streaming draws it: its last text part cut to its finished
+ * paragraphs, or its words left out until the turn ends. A finished message draws whole.
+ */
+function streamedMessage(message: Message, mode: ResponseStreaming): Message {
+  if (message.status !== 'streaming' || mode === ResponseStreaming.Live) return message;
+  if (mode === ResponseStreaming.Turn)
+    return { ...message, parts: message.parts.filter((part) => part.kind !== 'text') };
+  const last = message.parts.at(-1);
+  if (last?.kind !== 'text') return message;
+  const shown = streamedText(last.text, mode);
+  return {
+    ...message,
+    parts: shown === '' ? message.parts.slice(0, -1) : [...message.parts.slice(0, -1), { ...last, text: shown }],
+  };
+}

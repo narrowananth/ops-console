@@ -3,6 +3,7 @@ import {
   AGENT_MODELS,
   AGENT_NAME,
   Agent,
+  type AnswerAttachments,
   agentOf,
   type DeletedPrompt,
   type EditedMessage,
@@ -25,7 +26,6 @@ import {
   type QuestionAnswers,
   type QuestionRequest,
   type QueuedMessage,
-  type RegeneratedTitle,
   type RewoundMessage,
   RunOutcome,
   RunPurpose,
@@ -36,7 +36,7 @@ import {
   type SkillRef,
   type Subagent,
   SubagentStatus,
-  splitAttachments,
+  splitSessionMessage,
 } from '@ops-console/shared';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
@@ -47,15 +47,16 @@ import { ApprovalsService } from '../action-log/approvals.service';
 import { ApiError } from '../common/errors';
 import { StartupRecovery } from '../common/recovery';
 import { StartupQueue } from '../common/startup-queue';
-import { clearedConversations, cursorTurns, messageSkills, nowIso, repos, sessions } from '../db/schema';
+import { clearedConversations, cursorTurns, messageSkills, nowIso, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { KeychainTimeout } from '../keychain/keychain';
+import { ManagedPolicy } from '../policy/managed-policy';
 import { maskSecrets } from '../secrets/secret-values';
 import { RestartContinuation } from '../settings/restart-continuation';
-import type { TitleMessage } from '../text-generation/prompts';
-import { TextGenerationService, type TitleRepo } from '../text-generation/text-generation.service';
 import { TriggersService } from '../triggers/triggers.service';
+import { refuseAboveCeiling } from './access-ceiling';
 import { AGENT_CONFIG, type AgentConfig } from './agent-config';
+import type { SessionDelegation } from './delegation-tools';
 import {
   AGENT_EFFORTS,
   type AgentDriver,
@@ -66,6 +67,7 @@ import {
 import { AgentDrivers } from './drivers/agent-drivers';
 import { ConsoleTools } from './drivers/console-tools';
 import { RunHost } from './drivers/run-host';
+import type { FeedbackRecorder } from './feedback-tool';
 import { goalOf } from './goals';
 import {
   buildHandoff,
@@ -84,7 +86,6 @@ import { HandoffSettings } from './handoff-settings';
 import { McpApps, withMcpApps } from './mcp-apps';
 import { type Intercepted, MessageInterceptors } from './message-interceptors';
 import type { NewRelicQuery } from './new-relic-tool';
-import { toMessages } from './parts';
 import {
   PR_ACTION_TOOLS,
   type PrActionTools,
@@ -92,7 +93,7 @@ import {
   type RepoJoiner,
   type SessionSpawner,
 } from './pull-request-tool';
-import { checkAnswers } from './questions';
+import { checkAnswers, withAnswerFiles } from './questions';
 import { ReachableConnections } from './reachable-connections';
 import { ResumeAtReset } from './resume-at-reset';
 import { classOf } from './run-failure';
@@ -115,6 +116,7 @@ import type { SetupTools } from './setup-tools';
 import { SIDE_CHAT_TITLE, sideChatNote } from './side-chat-note';
 import { type ResolvedSkill, SkillMenuService } from './skill-menu.service';
 import { type CutSubagent, carryOnText, MOVED_TEXT, REFUSED_TEXT, SWITCHED_TEXT } from './subagents';
+import type { ThemeTools } from './theme-tools';
 import { Transcripts } from './transcripts';
 import { SHARED_FOLDER_MESSAGE, TurnCheckpoints } from './turn-checkpoints';
 
@@ -288,9 +290,6 @@ function outcomeOf(result: RunResult, paused: boolean): RunOutcome {
   }
 }
 
-const asRecord = (value: unknown): Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-
 /** Two sets of a run's lines as one, either of which may be absent. */
 const joinLines = (one: string | null, two: string | null): string | null =>
   [one, two].filter((lines): lines is string => lines !== null && lines.trim() !== '').join('\n\n') || null;
@@ -310,12 +309,21 @@ const othersOf = (turns: Record<Conversation, Message[]>, own: Conversation): Me
     .filter((store) => store !== own)
     .reduce<Message[]>((all, store) => inTimeOrder(turns[store], all), []);
 
+/** A user message another Session's agent sent, unwrapped and marked with that Session. */
+function withSender(message: Message): Message {
+  const [only] = message.parts;
+  if (message.role !== 'user' || message.parts.length !== 1 || only?.kind !== 'text') return message;
+  const { from, text } = splitSessionMessage(only.text);
+  return from === null ? message : { ...message, parts: [{ kind: 'text', text }], from_session: from };
+}
+
 @Injectable()
 export class AgentRuntime implements OnModuleDestroy {
   private readonly logger = new Logger('agent');
 
   constructor(
     @Inject(STORE) private readonly store: Store,
+    @Inject(ManagedPolicy) private readonly policy: ManagedPolicy,
     @Inject(AGENT_CONFIG) private readonly config: AgentConfig,
     @Inject(SessionsService) private readonly sessions: SessionsService,
     @Inject(AccountsService) private readonly accounts: AccountsService,
@@ -336,7 +344,6 @@ export class AgentRuntime implements OnModuleDestroy {
     @Inject(HandoffSettings) private readonly handoff: HandoffSettings,
     @Inject(AgentDrivers) private readonly drivers: AgentDrivers,
     @Inject(ConsoleTools) private readonly tools: ConsoleTools,
-    @Inject(TextGenerationService) private readonly textGeneration: TextGenerationService,
     @Inject(TurnCheckpoints) private readonly checkpoints: TurnCheckpoints,
     @Inject(RunHost) host: RunHost,
     @Inject(RestartContinuation) private readonly continuation: RestartContinuation,
@@ -424,9 +431,19 @@ export class AgentRuntime implements OnModuleDestroy {
     this.tools.spawner = spawner;
   }
 
+  /** Who follows Spawned Sessions and messages other Sessions when the agent asks. Set once by the Workspace. */
+  setSessionDelegation(delegation: SessionDelegation): void {
+    this.tools.delegation = delegation;
+  }
+
   /** Who runs the browser tools. Set once by the Browser module. */
   setBrowserTools(tools: BrowserTools): void {
     this.tools.browserTools = tools;
+  }
+
+  /** Who keeps the agent's Feedback reports. Set once by the Feedback module. */
+  setFeedback(recorder: FeedbackRecorder): void {
+    this.tools.feedback = recorder;
   }
 
   /** Who runs the New Relic query tool, with the User API key only the daemon holds. Set once by the Monitor module. */
@@ -442,6 +459,11 @@ export class AgentRuntime implements OnModuleDestroy {
   /** Who runs the process tools. Set once by the Processes module. */
   setProcessTools(tools: ProcessTools): void {
     this.tools.processTools = tools;
+  }
+
+  /** Who reads and sets the Environment theme for `read_theme` and `set_theme`. Set once by the Themes module. */
+  setThemeTools(tools: ThemeTools): void {
+    this.tools.themeTools = tools;
   }
 
   /** The Session's agent: the one it ran on, or the one its model names before its first run. */
@@ -522,8 +544,6 @@ export class AgentRuntime implements OnModuleDestroy {
         .update(sessions)
         .set({
           state: SessionState.Failed,
-          snoozedAt: null,
-          snoozedUntil: null,
           runOutcome: RunOutcome.Interrupted,
           runFinishedAt: new Date().toISOString(),
         })
@@ -576,11 +596,11 @@ export class AgentRuntime implements OnModuleDestroy {
     cut: { id: string; runStartedAt: string | null }[],
     planned: boolean,
   ): Promise<void> {
-    if (!this.continuation.enabled()) return;
     for (const { id, runStartedAt } of cut) {
       const session = this.store.db.select().from(sessions).where(eq(sessions.id, id)).get();
       if (
         !session ||
+        !this.continuation.enabled(session.repoId) ||
         session.runOutcome !== RunOutcome.Interrupted ||
         session.runStartedAt !== runStartedAt ||
         this.runs.get(id) ||
@@ -813,9 +833,9 @@ export class AgentRuntime implements OnModuleDestroy {
       const why = error instanceof Error && error.message ? error.message : 'the agent refused';
       throw new ApiError(502, ErrorCode.UpstreamFailed, `the conversation did not rewind: ${why}`);
     }
-    const reverted = target === null ? null : await this.checkpoints.restore(session, target);
+    const restored = target === null ? null : await this.checkpoints.restore(session, target);
     await this.checkpoints.discard(session, prompts.slice(at));
-    return { reverted, unrestored: target === null ? [] : this.checkpoints.unrestored(session) };
+    return { reverted: restored?.reverted ?? null, unrestored: restored?.unrestored ?? [] };
   }
 
   /** The ids of the Session's prompts in its agent's conversation store, oldest first. */
@@ -857,6 +877,8 @@ export class AgentRuntime implements OnModuleDestroy {
     refuseArchived(session, 'messages');
     if (this.runs.get(sessionId)) throw new ApiError(409, ErrorCode.SessionBusy, "the session's run is still going");
     if (this.held !== null) throw new ApiError(409, ErrorCode.InvalidState, this.held);
+    refuseAboveCeiling(this.policy, session.accessMode, true);
+    this.policy.refuseAgent(this.agentOfSession(session));
     // The Session's agent has no account that can take the run: it moves to the agent the switching rules hold first.
     const carrier = this.accounts.carrierFor(this.agentOfSession(session), this.relay.refusedNow(), session.model);
     if (carrier !== null) {
@@ -898,7 +920,6 @@ export class AgentRuntime implements OnModuleDestroy {
     run.harness = harness;
     if (isFirst) {
       run.autoTitle = sessionTitle(text) ?? NEW_SESSION_TITLE;
-      run.titling = this.titleFromGenerator(sessionId, text, run.autoTitle);
     }
     this.sessions.write(sessionId, {
       state: SessionState.Working,
@@ -912,12 +933,10 @@ export class AgentRuntime implements OnModuleDestroy {
       runLimitResetsAt: null,
       agent,
       harness,
-      // A new message reactivates a settled Session, wakes a snoozed one and brings it to the top of Active.
+      // A new message reactivates a settled Session and brings it to the top of Active.
       settledAt: null,
       settledBy: null,
       reopenedAt: null,
-      snoozedAt: null,
-      snoozedUntil: null,
       activeOrder: null,
     });
     const executing = this.execute(run, options.prompt ?? text).finally(() => this.executing.delete(executing));
@@ -953,6 +972,7 @@ export class AgentRuntime implements OnModuleDestroy {
       skills: options.skills ?? [],
       parts: options.notice ? [{ kind: 'step', text: options.notice }] : [],
       growing: null,
+      streamingCalls: [],
       outputDirty: new Set(),
       outputTimer: null,
       sdkUuids: new Set(),
@@ -1002,7 +1022,6 @@ export class AgentRuntime implements OnModuleDestroy {
       purpose: options.purpose ?? RunPurpose.Chat,
       failure: null,
       autoTitle: null,
-      titling: null,
       fetching: null,
       warm: null,
       nativeCommand: options.nativeCommand ?? null,
@@ -1039,9 +1058,15 @@ export class AgentRuntime implements OnModuleDestroy {
    * The operator's answers to one Agent question, one per question. A secret answer is kept in the daemon and the agent
    * gets its Secret placeholder.
    */
-  answerQuestion(sessionId: string, requestId: string, answers: QuestionAnswers): void {
+  answerQuestion(
+    sessionId: string,
+    requestId: string,
+    answers: QuestionAnswers,
+    files?: { attachments: AnswerAttachments; folder: string },
+  ): void {
     const open = this.openQuestion(sessionId, requestId);
-    const checked = checkAnswers(open.request.questions, answers);
+    let checked = checkAnswers(open.request.questions, answers);
+    if (files) checked = withAnswerFiles(open.request.questions, checked, files.attachments, files.folder);
     const setup = this.tools.setupTools;
     for (const question of open.request.questions) {
       if (!question.secret) continue;
@@ -1049,10 +1074,6 @@ export class AgentRuntime implements OnModuleDestroy {
       checked[question.id] = (checked[question.id] ?? []).map((value) => setup.keepSecret(sessionId, value));
     }
     open.settle(checked);
-    // The operator is back on it: an answer wakes a snoozed Session, as a new message does.
-    if (this.sessions.get(sessionId).snoozedUntil !== null) {
-      this.sessions.write(sessionId, { snoozedAt: null, snoozedUntil: null });
-    }
   }
 
   /** Ends one Agent question without an answer: the agent is told the operator dismissed it, and carries on. */
@@ -1226,6 +1247,13 @@ export class AgentRuntime implements OnModuleDestroy {
   }
 
   /** The console's slash commands (`/goal`, `/compact`, `/clear`); set once by `SessionCommands`. */
+  /** Called once each run has ended and its Session row is written. */
+  private readonly ended: ((session: SessionRow, done: boolean, run: Run) => void)[] = [];
+
+  afterRuns(listener: (session: SessionRow, done: boolean, run: Run) => void): void {
+    this.ended.push(listener);
+  }
+
   private commands: SessionCommandHandler | null = null;
 
   useCommands(handler: SessionCommandHandler): void {
@@ -1329,7 +1357,23 @@ export class AgentRuntime implements OnModuleDestroy {
 
   /** The transcript, oldest first, with the in-flight message last while a run streams. */
   async messages(sessionId: string): Promise<Message[]> {
-    return [...this.clearedMessages(sessionId), ...(await this.currentMessages(sessionId))];
+    return [...this.clearedMessages(sessionId), ...(await this.currentMessages(sessionId))].map(withSender);
+  }
+
+  /** What a subagent of the Session's Claude Code conversation said and did; 404 when it left no transcript. */
+  async subagentMessages(sessionId: string, agentId: string): Promise<Message[]> {
+    const session = this.sessions.get(sessionId);
+    const said =
+      session.sdkSessionId === null
+        ? null
+        : await this.transcripts.subagentMessages(
+            session.sdkSessionId,
+            await this.transcriptDir(session.sdkSessionId, session.accountId),
+            agentId,
+            this.serverLabel,
+          );
+    if (said === null) throw new ApiError(404, ErrorCode.NotFound, 'no transcript for that subagent');
+    return said;
   }
 
   /** The conversations `/clear` closed, oldest first, each followed by its New session line. */
@@ -1941,8 +1985,6 @@ export class AgentRuntime implements OnModuleDestroy {
         .update(sessions)
         .set({
           state: failed ? SessionState.Failed : SessionState.Idle,
-          // A failure wakes a snoozed Session early.
-          ...(failed ? { snoozedAt: null, snoozedUntil: null } : {}),
           runFinishedAt: finishedAt,
           runOutcome: outcomeOf(result, run.paused),
           runSubagents: subagents.length > 0 ? JSON.stringify(subagents) : null,
@@ -1978,14 +2020,10 @@ export class AgentRuntime implements OnModuleDestroy {
     if (session && run.autoTitle !== null) {
       const autoTitle = run.autoTitle;
       const onClaude = this.harnessOfSession(session) === Agent.Claude;
-      // The text generator's title wins; Claude Code's name only when it gave none.
-      void (run.titling ?? Promise.resolve(false))
-        // A side chat's transcript may carry its Session's name: only the generator or its first sentence names it.
-        .then((named) =>
-          named || !onClaude || session.sideChatOf !== null ? undefined : this.nameForTask(run.sessionId, autoTitle),
-        )
-        .catch(() => {});
+      // A side chat's transcript may carry its Session's name: only its first sentence names it.
+      if (onClaude && session.sideChatOf === null) void this.nameForTask(run.sessionId, autoTitle).catch(() => {});
     }
+    if (session) for (const listener of this.ended) listener(session, result === 'done', run);
     const after = session ? this.kinds.get(session.kind)?.afterRun : undefined;
     if (session && after) void after(session, { startedAt: run.createdAt, workingDir: run.workingDir }).catch(() => {});
     run.onFinish?.({
@@ -2008,70 +2046,6 @@ export class AgentRuntime implements OnModuleDestroy {
     // The oldest Queued message goes out after a run that ended done, or one Send now stopped. After a Stop, a pause or a
     // failure the whole queue is held until Resume or a new message.
     if (session && (result === 'done' || run.sendQueuedAfter)) this.releaseQueued(run.sessionId);
-  }
-
-  /**
-   * Regenerate title: the text generator reads the Session's whole conversation and its title, and keeps or replaces
-   * it. A rename by the operator while it wrote wins; so does a title the generator gave back unchanged.
-   */
-  async regenerateTitle(sessionId: string): Promise<RegeneratedTitle> {
-    const session = this.sessions.get(sessionId);
-    if (session.archivedAt !== null) {
-      throw new ApiError(409, ErrorCode.InvalidState, 'This Session is archived. Unarchive it first.');
-    }
-    const messages = (await this.messages(sessionId)).flatMap((message): TitleMessage[] => {
-      if (message.status === 'streaming') return [];
-      const text = message.parts.flatMap((part) => (part.kind === 'text' ? [part.text] : [])).join('\n');
-      if (message.role !== 'user') return [{ role: 'assistant', text }];
-      const { text: typed, attachments } = splitAttachments(text);
-      const names = attachments.map((file) => file.name).join(', ');
-      return [{ role: 'user', text: [typed, ...(names ? [`[Attachments: ${names}]`] : [])].join('\n') }];
-    });
-    const written = await this.textGeneration.regenerateTitle({
-      messages,
-      previousTitle: session.title,
-      repo: this.titleRepo(session.repoId),
-    });
-    const now = this.sessions.get(sessionId);
-    const title = written === null ? null : shortTitle(written);
-    if (
-      title === null ||
-      title === NEW_SESSION_TITLE ||
-      title === session.title.trim() ||
-      now.title !== session.title
-    ) {
-      return { outcome: 'unchanged', title: now.title };
-    }
-    this.sessions.write(sessionId, { title });
-    return { outcome: 'renamed', title };
-  }
-
-  /** The Repo a Session's title is written for: its own text generation settings, and its name to leave out. */
-  private titleRepo(repoId: string | null): TitleRepo {
-    if (repoId === null) return { repoId: null };
-    const repo = this.store.db.select({ name: repos.name }).from(repos).where(eq(repos.id, repoId)).get();
-    return { repoId, repoName: repo?.name };
-  }
-
-  /**
-   * A new Session's title from the chosen text generator, written unless the operator renamed the Session meanwhile.
-   * True once it named the Session; false with Default chosen or when the generator failed.
-   */
-  private async titleFromGenerator(sessionId: string, text: string, autoTitle: string): Promise<boolean> {
-    const title = await this.textGeneration
-      .sessionTitle(splitAttachments(text).text, this.titleRepo(this.sessions.get(sessionId).repoId))
-      .catch(() => null);
-    if (title === null) return false;
-    const session = (() => {
-      try {
-        return this.sessions.get(sessionId);
-      } catch {
-        return null;
-      }
-    })();
-    if (session?.title !== autoTitle) return false;
-    this.sessions.write(sessionId, { title: shortTitle(title) });
-    return true;
   }
 
   /**

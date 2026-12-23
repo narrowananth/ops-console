@@ -8,6 +8,7 @@ Every `ops-console` command, the environment variables it reads, and where the c
 | ------- | ------------ |
 | `ops-console start` | Start the console under the Service manager and keep it running. Prints the version, port and pid |
 | `ops-console stop` | Stop it, and turn off starting at login, until the next `start` |
+| `ops-console serve [--port <n>]` | Run the console in this terminal instead of under the Service manager, for a container, CI or a host with none. Its log prints to the terminal and Ctrl-C stops it. Refuses while the console already runs |
 | `ops-console status` | Print `running` with pid, version, port and health, or `stopped` (exit code 3) |
 | `ops-console status --json` | The same as one JSON object for scripts, with the data folder, the log, the Service manager's state and the machine's resource levels |
 | `ops-console doctor` | Check the Service manager, the data folder, the database, the free disk and the port, then offer repairs: Reclaim database space, and Start the service again. In a terminal it asks before each repair |
@@ -19,16 +20,20 @@ Every `ops-console` command, the environment variables it reads, and where the c
 | `ops-console browser default` | Forget it: `open` uses the desktop app, else the default browser |
 | `ops-console browser show` | Print what `open` uses now |
 | `ops-console logs` | Follow the console's log, from its last 100 lines |
-| `ops-console update` | Install the newest release of the installed version's track. A running console restarts on it once you say yes; it copies the database first, and goes back to the old version and the copy if the new one does not answer within 10 minutes |
-| `ops-console update <version>` | Install that exact version, such as `2.3.0` or `2.3.1-nightly.20261221.4` |
-| `ops-console update --channel nightly` | Move to the Nightly track, or `--channel stable` back to Stable |
-| `ops-console update --allow-downgrade` | Let an older version replace this one, as moving from Nightly back to Stable needs. It still refuses a version that cannot read your database |
-| `ops-console update --yes` | Restart a running console without asking, as a script needs |
 | `ops-console uninstall` | Turn off Administrator access and remove the install. Data and logs stay |
 | `ops-console admin on` | Turn on [Administrator access](/docs/administrator-access/). Asks for your sudo password on macOS and Linux, or one UAC prompt on Windows |
 | `ops-console admin on --password-stdin` | The same, reading the password from a pipe |
 | `ops-console admin off` | Turn Administrator access off |
 | `ops-console admin status` | Print `on` or `off` and how it works (exit code 3 while off) |
+| `ops-console service install` | Install and start the background service, or repair it |
+| `ops-console service status` | Show the service's state, its log and its health checks |
+| `ops-console service restart` | Restart the service, as a change to `service.env` needs |
+| `ops-console service uninstall` | Stop the service and take it out of startup |
+| `ops-console service protect [--undo] [--yes]` | Linux: systemd settings so the system ends agents before the console when memory runs out. Asks for sudo. `--undo` removes them. See [Background work](/docs/maintenance/) |
+| `ops-console trace summary` | The busiest spans in the trace files. `--since 30m` keeps the last half hour; `--limit <n>` lists more than 25. See [Diagnostics](/docs/diagnostics/) |
+| `ops-console feedback "<what happened>"` | Keep a report about Ops Console on this machine and print a GitHub issue link filled in with it. Nothing is sent. `--kind bug\|confusing\|missing\|other`, `--about <what>`, `--expected <text>` and `--workaround <text>` fill in the rest |
+| `ops-console feedback list [--json]` | List the kept reports with their issue links |
+| `ops-console triage ["<what went wrong>"]` | Start a Triage Session: an agent looks into an Ops Console problem with this install's facts and drafts an issue for you to file |
 | `ops-console --version` | Print the installed version |
 
 Any other command prints the usage and exits with code 2.
@@ -37,7 +42,7 @@ Any other command prints the usage and exits with code 2.
 
 | Variable | Read by | What it does |
 | -------- | ------- | ------------ |
-| `OPS_CONSOLE_PORT` | `start`, `update`, `doctor` | Listen on this port instead of 4545. Set it on every `start` |
+| `OPS_CONSOLE_PORT` | `start`, `serve`, `update`, `doctor` | Listen on this port instead of 4545. Set it on every `start` |
 | `OPS_CONSOLE_START_TIMEOUT_MS` | `start` | How long to wait for the console to answer, 15000 by default |
 | `OPS_CONSOLE_VERSION` | Installers | Install this version instead of the latest |
 | `OPS_CONSOLE_CHANNEL` | Installers | `stable` (the default) or `nightly` |

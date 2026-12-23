@@ -101,3 +101,4 @@ See [Skills and Triggers](/docs/skills-and-triggers/).
 | Start at login | The Service manager starting the console when you log in |
 
 See [Platforms](/docs/platforms/) and [Administrator access](/docs/administrator-access/).
+

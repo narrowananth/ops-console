@@ -1,0 +1,54 @@
+<div class="wrap">
+  <header class="page-head">
+    <p class="kicker">{{t:download.kicker}}</p>
+    <h1>{{t:download.heading}}</h1>
+    <p class="lead">{{t:download.lead}}</p>
+    <a class="badge-link" href="/releases/"><b>v{{version}}</b>macOS · Linux · Windows</a>
+  </header>
+
+  <section class="download-step" aria-labelledby="step-command">
+    <h2 id="step-command">{{t:download.stepCommand}}</h2>
+    <p>{{t:download.stepCommandBody}}</p>
+    <ul class="downloads">
+      <li>
+        <h3>{{t:download.macTitle}} · {{t:download.linuxTitle}}</h3>
+        <p>{{t:download.terminal}}</p>
+        <pre><code>curl -fsSL https://raw.githubusercontent.com/narrowananth/ops-console/main/install.sh | sh</code></pre>
+        <p class="note">{{t:download.brewOr}}</p>
+      </li>
+      <li>
+        <h3>{{t:download.windowsTitle}}</h3>
+        <p>{{t:download.powershell}}</p>
+        <pre><code>irm https://raw.githubusercontent.com/narrowananth/ops-console/main/install.ps1 | iex</code></pre>
+        <p class="note">{{t:download.scoopOr}}</p>
+      </li>
+    </ul>
+    <p>{{t:download.after}}</p>
+  </section>
+
+  <section class="download-step" aria-labelledby="step-desktop">
+    <h2 id="step-desktop">{{t:download.stepDesktop}}</h2>
+    <p>{{t:download.stepDesktopBody}}</p>
+    <ul class="downloads">
+      <li>
+        <h3>{{t:download.macTitle}}</h3>
+        <p class="note">{{t:download.macRequires}}</p>
+        <a class="button primary" href="https://github.com/narrowananth/ops-console/releases/latest/download/ops-console-desktop-mac-arm64.dmg">{{t:download.appleSilicon}}</a>
+        <a class="button secondary" href="https://github.com/narrowananth/ops-console/releases/latest/download/ops-console-desktop-mac-x64.dmg">{{t:download.intel}}</a>
+      </li>
+      <li>
+        <h3>{{t:download.linuxTitle}}</h3>
+        <p class="note">{{t:download.linuxRequires}}</p>
+        <a class="button primary" href="https://github.com/narrowananth/ops-console/releases/latest/download/ops-console-desktop-linux-x86_64.AppImage">{{t:download.linuxX64}}</a>
+        <a class="button secondary" href="https://github.com/narrowananth/ops-console/releases/latest/download/ops-console-desktop-linux-arm64.AppImage">{{t:download.linuxArm64}}</a>
+      </li>
+      <li>
+        <h3>{{t:download.windowsTitle}}</h3>
+        <p class="note">{{t:download.windowsRequires}}</p>
+        <a class="button primary" href="https://github.com/narrowananth/ops-console/releases/latest/download/ops-console-desktop-win-x64.exe">{{t:download.windowsX64}}</a>
+      </li>
+    </ul>
+    <p>{{t:download.allFiles}}</p>
+    <p class="note">{{t:download.official}}</p>
+  </section>
+</div>

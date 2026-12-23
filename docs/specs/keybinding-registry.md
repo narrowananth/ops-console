@@ -38,6 +38,7 @@ mouse: moving between Sessions, opening the model picker, sending the queue's ol
    | `browser.toggle` | `mod+Shift+j` | |
    | `browser.refresh` / `.focusUrl` | `mod+r` / `mod+l` | `previewFocus` |
    | `usage.open` | `mod+u` | `!terminalFocus` |
+   | `issues.open` | `mod+Shift+y` | `!terminalFocus` |
    | `appearance.cycle` | `mod+Alt+Shift+a` | `!terminalFocus` |
    | `composer.stash` | `mod+s` | `!terminalFocus` |
    | `session.stop` | `Escape` | `!terminalFocus && !previewFocus && (!editableFocus \|\| (composerFocus && composerEmpty))` |
@@ -64,7 +65,7 @@ mouse: moving between Sessions, opening the model picker, sending the queue's ol
    | `session.jump.1` to `.9` | `mod+1` to `mod+9` | `!modelPickerOpen && isDesktop` |
    | `modelPicker.jump.1` to `.9` | `mod+1` to `mod+9` | `modelPickerOpen && isDesktop` |
 
-   `session.recent.next`, `session.recent.previous`, `session.previousTurn`, `session.nextTurn`, `session.popOut` and `session.regenerateTitle`
+   `session.recent.next`, `session.recent.previous`, `session.previousTurn`, `session.nextTurn` and `session.popOut`
    have no default, as in t3code; the operator assigns them.
 3. **`when` clauses** use `!`, `&&`, `||` and parentheses over `terminalFocus`, `terminalOpen`, `previewFocus`,
    `previewOpen`, `rightPanelOpen`, `modelPickerOpen`, `usagePageOpen`, `composerFocus`, `turnRunning`,
@@ -90,7 +91,7 @@ mouse: moving between Sessions, opening the model picker, sending the queue's ol
 9. **Special commands**, as t3code:
    - `session.stop` (Escape) stops the run unless a dialog, menu or picker is open to take the key.
    - `sidebar.toggle` leaves Ctrl+B to a focused terminal, so tmux keeps its prefix; Cmd+B still works on macOS.
-   - `session.undo` undoes the lifecycle action whose toast shows (unpin, settle, snooze, archive) within its 5 seconds.
+   - `session.undo` undoes the lifecycle action whose toast shows (unpin, settle, archive) within its 5 seconds.
    - `session.restartAgent`, unbound by default, is Restart agent session; see `goals-and-compact`.
    - `composer.stash` always claims `mod+s`, so the browser's Save never opens; see `prompt-stash-and-recall`.
    - `composer.sendAlternate`, `session.steerQueuedMessage` and `session.editQueuedMessage`: see `steer-follow-ups`.
@@ -106,8 +107,7 @@ mouse: moving between Sessions, opening the model picker, sending the queue's ol
    - `session.previousTurn` and `.nextTurn` scroll to the previous or next prompt, as the conversation map does.
    - `session.copyReference` copies the open pull request's address, else the Session's link;
      `pullRequest.copyNumber` copies `#n`. The Session header's Copy menu also has Copy link and Copy ID.
-   - `session.settle` and `session.pin` toggle; `session.popOut` opens the Session in a window of its own;
-     `session.regenerateTitle` writes the open Session's title again (`text-generation-model`).
+   - `session.settle` and `session.pin` toggle; `session.popOut` opens the Session in a window of its own.
    - `view.reopenClosed` reopens the last closed right-panel surface or browser tab, newest first, up to 20.
    - `rightPanel.close` closes the active browser tab, else the right panel. A browser keeps `mod+w` and
      `mod+Shift+t` for its own tabs; the desktop app hands them to the page.
@@ -116,7 +116,7 @@ mouse: moving between Sessions, opening the model picker, sending the queue's ol
      efforts without opening it. With the popover open, `mod+Shift+Up/Down` change the agent and `mod+1` to `mod+9`
      pick the listed models.
    - `composer.branch` opens the Session panel's branch list; `editor.openFavorite` opens the Session's folder in the
-     editor; `usage.open` opens the Usage page.
+     editor; `usage.open` opens the Usage page; `issues.open` opens the Issues page ([issues](issues.md)).
 10. **Tips.** A button whose action has a shortcut names it in its tip, from the rule in force.
 11. **Desktop quit.** In the desktop app Cmd+Q (macOS) or Ctrl+Q holds by default: hold 1.2 seconds to quit, and a
     pill over the page says "Hold ⌘Q to quit". Settings › General › Confirmations › Quit shortcut picks Hold, Double
@@ -143,7 +143,7 @@ mouse: moving between Sessions, opening the model picker, sending the queue's ol
 - **Commands other changes build**: `commandPalette.toggle` (`command-palette`), `filePicker.toggle` and
   `projectSearch.toggle` (`command-palette`), `theme.select` and `themeEditor.toggle` (`themes-and-appearance`),
   `composer.dictation` (`voice-input-and-read-aloud`), `usage.cost`, `.tokens`, `.limits` and `usage.period.*`
-  (`usage-page-v2`), `composer.host` and `composer.cycleHost` (`linked-machines`, `ssh-remote-hosts`),
+  (`usage-page-v2`), `composer.host` and `composer.cycleHost` (`environments`),
   `terminal.splitVertical` (`terminal-splits-and-scrollback`), `browser.zoomIn`, `.zoomOut`, `.resetZoom`
   (`browser-profiles-and-picker`), `chat.citeSelection`
   (`context-chips`). Each adds its command and rule to the registry with its feature.

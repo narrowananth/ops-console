@@ -341,3 +341,63 @@ export const BookmarkIcon = () => (
     <path d="M17 3H7a2 2 0 0 0-2 2v16l7-4 7 4V5a2 2 0 0 0-2-2Z" />
   </Icon>
 );
+
+/** A cloud with an arrow down, for Pull. */
+export const PullIcon = () => (
+  <Icon>
+    <path d="M7 17.5H6a4 4 0 0 1-.6-7.96A6 6 0 0 1 17 8.5a4.5 4.5 0 0 1 .5 9H17M12 11.5v8M9 17l3 3 3-3" />
+  </Icon>
+);
+
+/** A push pin, for a pinned Repo. */
+export const PinIcon = ({ filled = false }: { filled?: boolean }) => (
+  <Icon fill={filled ? 'currentColor' : 'none'}>
+    <path d="M9 4h6l-1 6 3 3H7l3-3-1-6ZM12 13v7" />
+  </Icon>
+);
+
+/** An eye struck through, for a hidden Repo. */
+export const EyeOffIcon = () => (
+  <Icon>
+    <path d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.1A9.8 9.8 0 0 1 12 5c5 0 9 4.5 10 7a12.6 12.6 0 0 1-3 4.2M6.2 6.2A12.4 12.4 0 0 0 2 12c1 2.5 5 7 10 7a9.6 9.6 0 0 0 4.3-1" />
+  </Icon>
+);
+
+/** Three dots in a row, for a menu of more actions. */
+export const MoreIcon = () => (
+  <Icon weight={2.4}>
+    <path d="M5 12h.01M12 12h.01M19 12h.01" />
+  </Icon>
+);
+
+/** A camera, for a screenshot of the page. */
+export const CameraIcon = () => (
+  <Icon>
+    <path d="M4 8a2 2 0 0 1 2-2h1.5l1.5-2h6l1.5 2H18a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z" />
+    <circle cx="12" cy="12.5" r="3.5" />
+  </Icon>
+);
+
+/** A dot in a ring, for recording; solid while it records. */
+export const RecordIcon = ({ solid = false }: { solid?: boolean }) => (
+  <Icon>
+    <circle cx="12" cy="12" r="8.5" />
+    <circle cx="12" cy="12" r="4" fill={solid ? 'currentColor' : 'none'} />
+  </Icon>
+);
+
+/** A small window in the corner of a larger one, for picture in picture. */
+export const PictureInPictureIcon = () => (
+  <Icon>
+    <rect x="3" y="5" width="18" height="14" rx="2" />
+    <rect x="12" y="11" width="7" height="6" rx="1" fill="currentColor" />
+  </Icon>
+);
+
+/** A person, for the browser's cookie profile. */
+export const PersonIcon = () => (
+  <Icon>
+    <circle cx="12" cy="8" r="4" />
+    <path d="M4 21c0-4 4-6 8-6s8 2 8 6" />
+  </Icon>
+);

@@ -591,3 +591,225 @@ test('the chips filter by agent: All agents, then each agent with accounts, narr
   await expect(table.getByRole('row')).toHaveText([/Account/, /ops@example\.comCodex/, /All accounts/]);
   await expect(page.getByRole('region', { name: 'Agent runs', exact: true })).toContainText('5');
 });
+
+const usagePage = (page: Page, query = '') => page.goto(`${daemon.url}/usage${query}#token=${daemon.token}`);
+const viewButton = (page: Page, name: string) =>
+  page.getByRole('group', { name: 'View' }).getByRole('button', { name, exact: true });
+
+test('C, T and L pick Cost, Tokens and Limits, and the address keeps the view', async ({ page }) => {
+  await mock(page, () => ({ json: { data: REPORT } }));
+  await usagePage(page);
+  await expect(page.getByRole('group', { name: 'Cost per day' })).toBeVisible();
+  await expect(viewButton(page, 'Cost')).toHaveAttribute('aria-pressed', 'true');
+
+  await page.keyboard.press('t');
+  await expect(viewButton(page, 'Tokens')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page).toHaveURL(/view=tokens/);
+  const chart = page.getByRole('group', { name: 'Tokens per day' });
+  await expect(chart).toContainText('8.9MFri 6');
+  await expect(page.getByText('in this range', { exact: true }).locator('..')).toContainText('32.7M');
+  await expect(page.getByRole('group', { name: 'Cost per day' })).toHaveCount(0);
+
+  await page.keyboard.press('l');
+  await expect(viewButton(page, 'Limits')).toHaveAttribute('aria-pressed', 'true');
+  const limits = page.getByRole('list', { name: 'Account limits' });
+  await expect(limits.getByRole('listitem')).toHaveCount(3);
+  await expect(limits.getByRole('listitem', { name: 'dev@example.com' })).toContainText('Weekly');
+  await expect(limits.getByRole('listitem', { name: 'ops@example.com' })).toContainText('5-hour');
+
+  await page.reload();
+  await expect(viewButton(page, 'Limits')).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('c');
+  await expect(viewButton(page, 'Cost')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page).not.toHaveURL(/view=/);
+});
+
+test('the view keys wait while typing, and the period keys pick Today to 90 days', async ({ page }) => {
+  const asked = await mock(page, () => ({ json: { data: REPORT } }));
+  await usagePage(page);
+  await expect(page.getByRole('group', { name: 'Cost per day' })).toBeVisible();
+  const mac = await page.evaluate(() => /mac/i.test(navigator.platform));
+  const range = (name: string) => page.getByRole('group', { name: 'Range' }).getByRole('button', { name });
+
+  await page.keyboard.press('ControlOrMeta+Shift+1');
+  await expect(range('Today')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => asked).toContain('today|null');
+  await page.keyboard.press(mac ? 'Meta+Alt+3' : 'Control+Shift+3');
+  await expect(range('30 days')).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press(mac ? 'Meta+Alt+4' : 'Control+Shift+4');
+  await expect(range('90 days')).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('ControlOrMeta+Shift+2');
+  await expect(range('7 days')).toHaveAttribute('aria-pressed', 'true');
+
+  // Typing a letter in a field is typing: the view stays.
+  await page.evaluate(() => {
+    const field = document.createElement('input');
+    field.setAttribute('aria-label', 'Scratch');
+    document.body.append(field);
+  });
+  await page.getByLabel('Scratch').fill('');
+  await page.getByLabel('Scratch').press('t');
+  await expect(viewButton(page, 'Cost')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('Limits says so when no account reports limits, and shows a failed read per account', async ({ page }) => {
+  const none = { five_hour_pct: null, weekly_pct: null, five_hour_resets_at: null, weekly_resets_at: null };
+  await mock(page, () => ({ json: { data: REPORT } }), [
+    account('a1', 'ops@example.com', { ...none, is_active: true }),
+  ]);
+  await usagePage(page, '?view=limits');
+  await expect(page.getByText('No Agent account reports limits')).toBeVisible();
+
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  await mock(page, () => ({ json: { data: REPORT } }), [
+    account('a1', 'ops@example.com', { is_active: true }),
+    account('a2', 'sam@example.com', {
+      ...none,
+      usage_error: { message: 'signed out', reason: 'auth', at: NOW },
+    }),
+  ]);
+  await page.reload();
+  const limits = page.getByRole('list', { name: 'Account limits' });
+  await expect(limits.getByRole('listitem', { name: 'sam@example.com' }).getByRole('alert')).toContainText(
+    'Could not read its limits: signed out',
+  );
+  await expect(limits.getByRole('listitem', { name: 'ops@example.com' })).toContainText('Weekly');
+});
+
+const MODELS = {
+  ...REPORT,
+  days: REPORT.days.map((one, index) => ({
+    ...one,
+    by_model:
+      index === 6
+        ? [
+            { model: 'claude-opus-4-6', cost_usd: 120, tokens: 4_000_000 },
+            { model: 'gateway/fast', cost_usd: 29, tokens: 2_000_000 },
+          ]
+        : [],
+  })),
+  models: [
+    {
+      model: 'claude-opus-4-6',
+      tokens: { input: 3_000_000, output: 800_000, cache_read: 20_000_000, cache_write: 900_000 },
+      total_tokens: 24_700_000,
+      cost_usd: 420.5,
+      cost_by_type: { input: 45, output: 60, cache_read: 30, cache_write: 16.9 },
+      cache_savings_usd: 270,
+      price: 'list',
+      priced_as: null,
+    },
+    {
+      model: 'gateway/fast',
+      tokens: { input: 3_100_000, output: 600_000, cache_read: 4_000_000, cache_write: 300_000 },
+      total_tokens: 8_000_000,
+      cost_usd: 115.95,
+      cost_by_type: { input: 40, output: 50, cache_read: 12, cache_write: 13.95 },
+      cache_savings_usd: 36,
+      price: 'estimate',
+      priced_as: null,
+    },
+  ],
+  cost_by_type: { input: 85, output: 110, cache_read: 42, cache_write: 30.85, other: 268.6 },
+  cache_savings_usd: 306,
+  unpriced_tokens: 1_200_000,
+};
+
+test('Usage splits cost by kind of token and by model, says what the cache saved, and a model opens its detail', async ({
+  page,
+}) => {
+  await mock(page, () => ({ json: { data: MODELS } }));
+  await open(page);
+
+  const kinds = page.getByRole('region', { name: 'By kind of token' });
+  await expect(kinds.getByRole('list', { name: 'Cost by kind of token legend' })).toContainText('Output$110');
+  await expect(kinds).toContainText('Cache savings $306');
+  await expect(kinds).toContainText('1.2M tokens (4%) are not priced');
+
+  const models = page.getByRole('region', { name: 'By model' }).getByRole('table');
+  await expect(models.getByRole('row').nth(1)).toContainText('claude-opus-4-6list price78%');
+  await expect(models.getByRole('row', { name: /gateway\/fast estimate/ })).toContainText('$116');
+
+  await models.getByRole('button', { name: 'claude-opus-4-6' }).click();
+  const detail = page.getByRole('dialog', { name: 'claude-opus-4-6' });
+  await expect(detail.getByRole('row', { name: /Cache read/ })).toContainText('20.0M$30.00');
+  await expect(detail).toContainText('Cache savings $270');
+  await expect(detail.getByRole('group', { name: 'claude-opus-4-6 per day' })).toBeVisible();
+  await detail.getByRole('button', { name: 'Close' }).click();
+  await expect(detail).toHaveCount(0);
+});
+
+test('Prices sets a price for a model and a Model alias, saves both, and reads usage again', async ({ page }) => {
+  const asked = await mock(page, () => ({ json: { data: MODELS } }));
+  const saved: unknown[] = [];
+  await page.route('**/api/settings', (route) => {
+    if (route.request().method() === 'PATCH') {
+      saved.push(route.request().postDataJSON());
+      return route.fulfill({ json: { data: {} } });
+    }
+    return route.fulfill({
+      json: { data: { usage_prices: [], usage_model_aliases: [{ alias: 'old/', model: 'claude-sonnet-4' }] } },
+    });
+  });
+  await open(page);
+
+  await page.getByRole('region', { name: 'By model' }).getByRole('button', { name: 'gateway/fast' }).click();
+  await page.getByRole('button', { name: 'Set a price for this model' }).click();
+  const prices = page.getByRole('dialog', { name: 'Prices' });
+  await expect(prices.getByLabel('Model 1', { exact: true })).toHaveValue('gateway/fast');
+  await expect(prices.getByRole('button', { name: 'Save prices' })).toBeDisabled();
+  await prices.getByLabel('Input price 1').fill('1');
+  await prices.getByLabel('Output price 1').fill('5');
+  await prices.getByLabel('Cache read price 1').fill('0.1');
+  await prices.getByLabel('Cache write price 1').fill('1.25');
+  await expect(prices.getByLabel('Alias 1', { exact: true })).toHaveValue('old/');
+  await prices.getByRole('button', { name: 'Remove alias 1' }).click();
+  await prices.getByRole('button', { name: 'Add alias' }).click();
+  await prices.getByLabel('Alias 1', { exact: true }).fill('my-gateway/opus');
+  await prices.getByLabel('Priced as 1', { exact: true }).fill('claude-opus-4');
+  const before = asked.length;
+  await prices.getByRole('button', { name: 'Save prices' }).click();
+  await expect(prices).toHaveCount(0);
+  expect(saved).toEqual([
+    {
+      usage_prices: [{ model: 'gateway/fast', input: 1, output: 5, cache_read: 0.1, cache_write: 1.25 }],
+      usage_model_aliases: [{ alias: 'my-gateway/opus', model: 'claude-opus-4' }],
+    },
+  ]);
+  await expect.poll(() => asked.length).toBeGreaterThan(before);
+});
+
+test('Today charts cost per hour; the window names its days, and Refresh reads again', async ({ page }) => {
+  const at = (hour: number) => new Date(2026, 10, 6, hour).toISOString();
+  const today = {
+    ...REPORT,
+    range: 'today',
+    from: '2026-11-06',
+    to: '2026-11-06',
+    days: [REPORT.days[6]],
+    hours: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((hour) => ({
+      at: at(hour),
+      cost_usd: hour === 9 ? 42 : hour === 8 ? 12 : 0,
+      tokens: hour >= 8 ? 900_000 : 0,
+      runs: hour >= 8 ? 2 : 0,
+      by_account: hour >= 8 ? [{ account_id: 'a1', cost_usd: hour === 9 ? 42 : 12 }] : [],
+    })),
+  };
+  const asked = await mock(page, (url) => ({
+    json: { data: url.searchParams.get('range') === 'today' ? today : REPORT },
+  }));
+  await open(page, '&range=today');
+
+  const chart = page.getByRole('region', { name: 'Cost per hour' });
+  await expect(chart).toContainText('$54.00');
+  await expect(chart).toContainText('peak, 09:00');
+  await expect(page.getByRole('region', { name: 'Cost per day' })).toHaveCount(0);
+  await expect(page.getByTitle('The days this covers')).toHaveText('6 Nov');
+
+  const before = asked.length;
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await expect.poll(() => asked.length).toBeGreaterThan(before);
+
+  await page.getByRole('button', { name: '7 days' }).click();
+  await expect(page.getByTitle('The days this covers')).toHaveText('31 Oct – 6 Nov');
+});

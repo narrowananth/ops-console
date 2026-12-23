@@ -63,16 +63,24 @@ const listed = (number: number, extra: Record<string, unknown> = {}) => ({
 });
 
 type Served = unknown[] | 'down';
-type Setup = { session?: Record<string, unknown>; list?: Served; merged?: Served; closed?: Served };
+type Setup = {
+  session?: Record<string, unknown>;
+  repo?: Record<string, unknown>;
+  list?: Served;
+  merged?: Served;
+  closed?: Served;
+};
 
 /**
  * One Session of the Repo; the Git host list answers per state, or fails. Returns the states the page asked for, in
  * order.
  */
-async function open(page: Page, { session = {}, list = [], merged = [], closed = [] }: Setup) {
+async function open(page: Page, { session = {}, repo = {}, list = [], merged = [], closed = [] }: Setup) {
   const asked: string[] = [];
   const served: Record<string, Served> = { open: list, merged, closed };
-  await page.route('**/api/repos', (route) => route.fulfill({ json: { data: [REPO], meta: { next_cursor: null } } }));
+  await page.route('**/api/repos', (route) =>
+    route.fulfill({ json: { data: [{ ...REPO, ...repo }], meta: { next_cursor: null } } }),
+  );
   await page.route(/\/api\/sessions(\?.*)?$/, (route) => {
     const kind = new URL(route.request().url()).searchParams.get('kind');
     return route.fulfill({
@@ -232,4 +240,20 @@ test('the merged and closed lists are not read while every pull request is open'
   await page.waitForLoadState('networkidle');
   expect(asked).not.toContain('merged');
   expect(asked).not.toContain('closed');
+});
+
+test('a GitLab Session says merge request in its rows', async ({ page }) => {
+  const mr = (number: number) => `https://gitlab.com/acme/orders-api/-/merge_requests/${number}`;
+  await open(page, {
+    repo: { host: 'gitlab' },
+    session: { pull_request: null, pull_requests: [{ number: 4, url: mr(4), branch: 'fix/retry-4' }] },
+    list: 'down',
+  });
+  const card = panel(page);
+  await expect(card.getByText('Merge request #4')).toBeVisible();
+  await expect(card.getByRole('link', { name: /#4 on host/ })).toHaveAttribute(
+    'title',
+    'Open merge request #4 on the Git host',
+  );
+  await expect(card.getByText(/pull request/i)).toHaveCount(0);
 });

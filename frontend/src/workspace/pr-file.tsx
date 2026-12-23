@@ -1,53 +1,41 @@
-import { GitHost, type PrFile, type PullRequestDetail } from '@ops-console/shared';
-import { memo, useEffect, useRef, useState } from 'react';
+import { GitHost, PrCapability, type PrFile, type PullRequestDetail } from '@ops-console/shared';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { z } from 'zod';
 import { MenuButton, MenuItem } from '../browser/menu-button';
-import { DiffLines, DiffStat, FullFileDiff, type LineComments, SplitDiff } from '../components/ui/diff';
+import { Checkbox } from '../components/ui/checkbox';
+import {
+  DiffLines,
+  DiffStat,
+  FullFileDiff,
+  type LineComments,
+  SplitDiff,
+  withoutWhitespaceChanges,
+} from '../components/ui/diff';
 import { item } from '../components/ui/item';
+import { useSetViewed } from '../lib/pr-host-queries';
 import { usePostComment, usePrFile } from '../lib/queries';
 import { useStored } from '../lib/remember';
+import { DIFF_SETTINGS, useDiffSetting, useIgnoreWhitespace } from './diff-settings';
+import { PendingCommentCard, usePendingReview } from './pr-pending';
 import { CommentComposer, Thread } from './pr-thread';
 import { newSideLines } from './pr-threads';
 
-const VIEWED_KEY = 'ops-console-pr-viewed';
-
-/** A short fingerprint of a file's patch: a file marked viewed reads unviewed again once its change changes. */
-function patchHash(file: PrFile): string {
-  let hash = 5381;
-  for (const line of file.lines) {
-    const text = `${line.sign}${line.text}\n`;
-    for (let index = 0; index < text.length; index++) hash = ((hash << 5) + hash + text.charCodeAt(index)) | 0;
-  }
-  return (hash >>> 0).toString(36);
-}
-
-type Viewed = Record<string, Record<string, string>>;
-
-function readViewed(): Viewed {
-  try {
-    const value: unknown = JSON.parse(localStorage.getItem(VIEWED_KEY) ?? '{}');
-    return value !== null && typeof value === 'object' ? (value as Viewed) : {};
-  } catch {
-    return {};
-  }
-}
-
-/** The files of one pull request the operator marked viewed, kept across reloads in this browser. */
+/**
+ * The files of one pull request the operator ticked Viewed. They are kept on the host where it keeps them (GitHub
+ * clears a tick when the file changes), else by the console, so every browser and the host's own page agree.
+ */
 export function useViewed(pr: PullRequestDetail) {
-  const key = `${pr.repo_id}#${pr.number}`;
-  const [all, setAll] = useState(readViewed);
-  const marks = all[key] ?? {};
-  const isViewed = (file: PrFile) => marks[file.name] === patchHash(file);
-  const set = (file: PrFile, viewed: boolean) => {
-    const next = { ...readViewed() };
-    const files = { ...(next[key] ?? {}) };
-    if (viewed) files[file.name] = patchHash(file);
-    else delete files[file.name];
-    next[key] = files;
-    localStorage.setItem(VIEWED_KEY, JSON.stringify(next));
-    setAll(next);
+  const write = useSetViewed(pr.repo_id, pr.number);
+  const ticked = new Set(pr.viewed_files);
+  const isViewed = (file: PrFile) => ticked.has(file.name);
+  const set = (file: PrFile, viewed: boolean) => write.mutate({ path: file.name, viewed });
+  return {
+    isViewed,
+    set,
+    count: pr.files.filter(isViewed).length,
+    onHost: pr.capabilities.includes(PrCapability.ViewedOnHost),
+    error: write.error,
   };
-  return { isViewed, set, count: pr.files.filter(isViewed).length };
 }
 
 const encodePath = (path: string) => path.split('/').map(encodeURIComponent).join('/');
@@ -184,6 +172,10 @@ function ChangedFile({
   // A jump draws the lines at once, so the thread it names exists to scroll to.
   const [jump, setJump] = useState<string | null>(null);
   const near = useNearScreen(section, file.lines.length < LAZY_LINES) || jump !== null;
+  // Settings › Diffs: stacked or side by side, and Hide whitespace changes. A pull request's files start open, as a
+  // review reads them all; Viewed folds one.
+  const [layout] = useDiffSetting(DIFF_SETTINGS.layout);
+  const [ignoreWhitespace] = useIgnoreWhitespace();
   const [open, setOpen] = useStored(`workspace.pr-file-open.${at}`, z.boolean(), !viewed);
   useEffect(() => {
     if (bulk) setOpen(bulk.open);
@@ -204,13 +196,18 @@ function ChangedFile({
     section.current?.querySelector(`[data-thread="${CSS.escape(jump)}"]`)?.scrollIntoView({ block: 'center' });
     setJump(null);
   }, [jump, open]);
-  const [split, setSplit] = useStored(`workspace.pr-file-split.${at}`, z.boolean(), false);
+  const [split, setSplit] = useStored(`workspace.pr-file-split.${at}`, z.boolean(), layout === 'split');
+  const lines = useMemo(
+    () => (ignoreWhitespace ? withoutWhitespaceChanges(file.lines) : file.lines),
+    [file.lines, ignoreWhitespace],
+  );
   const [full, setFull] = useStored(`workspace.pr-file-full.${at}`, z.boolean(), false);
   const whole = usePrFile(pr.repo_id, pr.number, file.name, pr.head_sha, full);
   const post = usePostComment(pr.repo_id, pr.number);
   /** The new-side line with an open comment box, if any. */
   const [drafting, setDrafting] = useStored(`workspace.pr-drafting.${at}`, z.number().int().nullable(), null);
   const roots = pr.comments.filter((comment) => comment.parent_id === null && comment.file_path === file.name);
+  const pending = usePendingReview(pr);
   const onLines = newSideLines(file);
   // A thread on a line the diff no longer holds, or on the whole file, sits under the diff.
   const loose = roots.filter((root) => root.line === null || !onLines.has(root.line));
@@ -221,11 +218,17 @@ function ChangedFile({
     },
     below: (line) => {
       const here = roots.filter((root) => root.line === line);
-      if (here.length === 0 && drafting !== line) return null;
+      const waiting = pending.comments
+        .map((comment, index) => ({ comment, index }))
+        .filter(({ comment }) => comment.file_path === file.name && comment.line === line);
+      if (here.length === 0 && waiting.length === 0 && drafting !== line) return null;
       return (
         <>
           {here.map((root) => (
             <Thread key={root.id} pr={pr} root={root} showCode={false} />
+          ))}
+          {waiting.map(({ comment, index }) => (
+            <PendingCommentCard key={index} comment={comment} onRemove={() => pending.remove(index)} />
           ))}
           {drafting === line && (
             <CommentComposer
@@ -237,6 +240,20 @@ function ChangedFile({
               error={post.error}
               autoFocus
               onCancel={() => setDrafting(null)}
+              // A host that takes no line comments with a review gets each comment posted alone.
+              secondary={
+                pr.capabilities.includes(PrCapability.BatchReview)
+                  ? {
+                      label: pending.comments.length > 0 ? 'Add to review' : 'Start a review',
+                      title: 'Keep this comment with your review, and send them all together',
+                      onSubmit: (body, done) => {
+                        pending.add({ body: body.trim(), file_path: file.name, line });
+                        done();
+                        setDrafting(null);
+                      },
+                    }
+                  : undefined
+              }
               onSubmit={(body, done) =>
                 post.mutate(
                   { body, file_path: file.name, line },
@@ -307,15 +324,10 @@ function ChangedFile({
         )}
         <DiffStat additions={file.additions} deletions={file.deletions} />
         <label
-          title="Tick when you have read this file. It folds, and stays ticked in this browser until its change changes."
+          title="Tick when you have read this file. It folds, and the tick is kept with the pull request on the host, or by the console."
           className={`flex flex-none cursor-pointer items-center gap-1.5 rounded-md border px-2 py-0.5 font-body text-xs ${viewed ? 'border-ok/40 bg-ok/10 text-ok' : 'border-divider bg-card text-neutral-700 hover:text-text'}`}
         >
-          <input
-            type="checkbox"
-            checked={viewed}
-            onChange={(event) => mark(event.target.checked)}
-            className="m-0 size-3.5 cursor-pointer accent-[var(--color-ok)]"
-          />
+          <Checkbox tone="ok" checked={viewed} onChange={mark} />
           Viewed
         </label>
         <FileMenu
@@ -350,12 +362,12 @@ function ChangedFile({
           ) : whole.data.text === null ? (
             <div className="px-3 py-2 text-xs text-neutral-700">The file is deleted at this commit.</div>
           ) : (
-            <FullFileDiff lines={file.lines} text={whole.data.text} />
+            <FullFileDiff lines={lines} text={whole.data.text} />
           )
         ) : split ? (
-          <SplitDiff lines={file.lines} />
+          <SplitDiff lines={lines} path={file.name} />
         ) : (
-          <DiffLines lines={file.lines} comments={lineComments} />
+          <DiffLines lines={lines} comments={lineComments} path={file.name} />
         ))}
       {open && loose.length > 0 && (
         <div className="flex flex-col gap-2 border-t border-divider bg-surface px-3 py-2.5">

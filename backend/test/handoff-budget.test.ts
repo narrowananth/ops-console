@@ -50,7 +50,7 @@ describe('a message larger than the model can take', () => {
     expect(refused.status).toBe(422);
     expect(refused.body.error).toEqual({
       code: 'message_too_large',
-      message: 'This message is larger than Claude Opus 5.5 can take. Shorten it or pick a model with a larger window.',
+      message: 'This message is larger than Claude Opus 5.6 can take. Shorten it or pick a model with a larger window.',
     });
     expect(daemon.sdk.calls).toHaveLength(0);
     daemon.sdk.script({ text: 'ok' });

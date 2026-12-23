@@ -1,10 +1,6 @@
-import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
 import { fakeSession } from './fixtures';
-import { DAEMON_FILE } from './global-setup';
 import { open, routeInbox, rowOf, section } from './inbox-fixture';
-
-const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 
 const menu = async (page: Page, title: string) => {
   await rowOf(page, title).hover();
@@ -28,20 +24,9 @@ test('Pin moves a Session to Pinned; Unpin puts it back with an Undo that mod+z 
   await expect(section(page, 'Pinned')).toContainText('Fix the cart');
 });
 
-test('Snooze hides a Session in Snoozed with its wake time; Wake brings it back; Archive takes it out with Undo', async ({
-  page,
-}) => {
+test('Archive takes a Session out of the inbox with Undo', async ({ page }) => {
   const state = await routeInbox(page, [fakeSession({ id: 's1', title: 'Fix the cart' })]);
   await open(page);
-  await menu(page, 'Fix the cart');
-  await page.getByRole('menuitem', { name: 'Indefinitely' }).click();
-  const snoozed = section(page, 'Snoozed');
-  await expect(snoozed).toContainText('∞');
-
-  await menu(page, 'Fix the cart');
-  await page.getByRole('menuitem', { name: 'Wake' }).click();
-  await expect(section(page, 'Active')).toContainText('Fix the cart');
-
   await menu(page, 'Fix the cart');
   await page.getByRole('menuitem', { name: 'Archive' }).click();
   await expect(rowOf(page, 'Fix the cart')).toHaveCount(0);
@@ -50,15 +35,64 @@ test('Snooze hides a Session in Snoozed with its wake time; Wake brings it back;
   await expect(rowOf(page, 'Fix the cart')).toBeVisible();
 });
 
-test('Settings › Sessions holds the auto-settle rules, the snooze presets, the Working section and Session groups', async ({
+test('Settled lists 10 at a time with Show more', async ({ page }) => {
+  const settled = Array.from({ length: 25 }, (_, index) =>
+    fakeSession({
+      id: `s${index + 1}`,
+      title: `Done ${index + 1}`,
+      settled_at: new Date(Date.now() - index * 60_000).toISOString(),
+      settled_by: 'operator',
+    }),
+  );
+  await routeInbox(page, settled);
+  await open(page);
+  const done = section(page, 'Settled');
+  await done.getByRole('button', { name: 'Fold Settled' }).click();
+  await expect(done.locator('li[data-row-id]')).toHaveCount(10);
+  await done.getByRole('button', { name: 'Show more (15)' }).click();
+  await expect(done.locator('li[data-row-id]')).toHaveCount(20);
+  await done.getByRole('button', { name: 'Show more (5)' }).click();
+  await expect(done.locator('li[data-row-id]')).toHaveCount(25);
+  await expect(done.getByRole('button', { name: /Show more/ })).toHaveCount(0);
+});
+
+test('dragging down from a row’s Settle button settles the run of rows it passes, with one Undo; Escape cancels', async ({
   page,
 }) => {
-  await page.goto(`${daemon.url}/settings?tab=sessions#token=${daemon.token}`);
-  await expect(page.getByRole('switch', { name: 'Working section' })).toBeVisible();
-  const groups = page.getByRole('switch', { name: 'Session groups' });
-  await expect(groups).toHaveAttribute('aria-checked', 'true');
-  await groups.click();
-  await expect(groups).toHaveAttribute('aria-checked', 'false');
-  await groups.click();
-  await expect(groups).toHaveAttribute('aria-checked', 'true');
+  const state = await routeInbox(
+    page,
+    ['One', 'Two', 'Three', 'Four'].map((title, index) =>
+      fakeSession({ id: `s${index + 1}`, title, last_active_at: new Date(Date.now() - index * 60_000).toISOString() }),
+    ),
+  );
+  await open(page);
+  const settle = async (title: string) => {
+    await rowOf(page, title).hover();
+    return page.getByRole('button', { name: `Settle ${title}` }).boundingBox();
+  };
+  const from = await settle('One');
+  const to = (await rowOf(page, 'Three').boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
+  if (!from) throw new Error('no Settle button');
+  // Escape cancels a drag: nothing settles.
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(from.x + from.width / 2, to.y + to.height / 2, { steps: 6 });
+  await expect(page.locator('li[data-row-id].ring-1')).toHaveCount(3);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  expect(state.calls.filter((call) => call.path.endsWith('/settle'))).toEqual([]);
+
+  const again = await settle('One');
+  if (!again) throw new Error('no Settle button');
+  await page.mouse.move(again.x + again.width / 2, again.y + again.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(again.x + again.width / 2, to.y + to.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await expect
+    .poll(() => state.calls.filter((call) => call.path.endsWith('/settle')).map((call) => call.path))
+    .toEqual(['/sessions/s1/settle', '/sessions/s2/settle', '/sessions/s3/settle']);
+  const toast = page.getByRole('status').filter({ hasText: 'Settled: 3 Sessions' });
+  await expect(toast).toBeVisible();
+  await toast.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(() => state.calls.filter((call) => call.path.endsWith('/unsettle')).length).toBe(3);
 });

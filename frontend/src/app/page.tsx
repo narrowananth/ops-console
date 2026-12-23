@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { ManagedSetting } from '../settings/managed-setting';
 
 type Width = 'full' | 'narrow' | 'wide' | 'xwide';
 
@@ -24,7 +25,7 @@ export function Page({
   children: ReactNode;
 }) {
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <div data-slot="page" className="flex min-h-0 min-w-0 flex-1 flex-col">
       {actions ? (
         <header className="h-10 flex-none border-b border-line">
           <div className={`mx-auto flex h-full w-full items-center gap-2 px-8 ${WIDTH[width]}`}>
@@ -67,9 +68,12 @@ export function Section({
   aside,
   level = 2,
   icon,
+  setting,
   children,
 }: {
   title: string;
+  /** The Settings key or dot path the rows set: locked, they show Managed by and take no changes. */
+  setting?: string;
   /** A small mark before the title, such as an agent's. */
   icon?: ReactNode;
   sub?: ReactNode;
@@ -95,7 +99,15 @@ export function Section({
         </div>
         {aside}
       </div>
-      <div className="overflow-hidden rounded-xl border border-line bg-card shadow-sm">{children}</div>
+      <div className="overflow-hidden rounded-xl border border-line bg-card shadow-sm">
+        {setting ? (
+          <ManagedSetting path={setting} block>
+            {children}
+          </ManagedSetting>
+        ) : (
+          children
+        )}
+      </div>
     </section>
   );
 }

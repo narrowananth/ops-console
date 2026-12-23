@@ -1,8 +1,10 @@
 import { existsSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { chromeCandidates } from '@ops-console/shared';
 import { findOnPath, openExternal } from '../common/platform';
 import { commandLines } from '../processes/process-tree';
+import type { CookieImportOptions } from './cookie-import';
 
 export const BROWSER_OPTIONS = Symbol('BROWSER_OPTIONS');
 
@@ -15,6 +17,8 @@ export type BrowserOptions = {
   idleMs?: number;
   /** The command lines of the processes running on this machine; default `ps`, or CIM on Windows. */
   processes?: () => Promise<string[]>;
+  /** Where cookie import looks for the operator's browsers, and how it reads their keys; tests point it at fixtures. */
+  cookieImport?: CookieImportOptions;
 };
 
 /**
@@ -72,16 +76,7 @@ export async function runningProcesses(): Promise<string[]> {
 export const missingLibrary = (message: string, platform: string = process.platform): boolean =>
   platform === 'darwin' && /Library not loaded|Library missing/.test(message);
 
-const MAC_CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-/** The names Chrome and Chromium install under on Linux, Google's first. */
-const LINUX_CHROMES = ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser'];
 export const DEFAULT_IDLE_MS = 10 * 60_000;
-
-/** Where Chrome's installer puts it on Windows: for every user, either Program Files, else for the user alone. */
-function windowsChromes(env: NodeJS.ProcessEnv): string[] {
-  const roots = [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA].filter((root): root is string => !!root);
-  return roots.map((root) => path.join(root, 'Google', 'Chrome', 'Application', 'chrome.exe'));
-}
 
 /**
  * The Chrome to run, or null when none is installed: `OPS_CONSOLE_CHROME_PATH`, else Google Chrome where the OS keeps
@@ -94,15 +89,12 @@ export function findChrome(
 ): string | null {
   const chosen = configured ?? env.OPS_CONSOLE_CHROME_PATH;
   if (chosen !== undefined) return existsSync(chosen) ? chosen : null;
-  if (platform === 'linux') {
-    for (const name of LINUX_CHROMES) {
-      const found = findOnPath(name, platform, env);
-      if (found !== null) return found;
-    }
-    return null;
+  const { paths, onPath } = chromeCandidates(platform, env, path.join);
+  for (const name of onPath) {
+    const found = findOnPath(name, platform, env);
+    if (found !== null) return found;
   }
-  const candidates = platform === 'win32' ? windowsChromes(env) : [MAC_CHROME];
-  return candidates.find((candidate) => existsSync(candidate)) ?? null;
+  return paths.find((candidate) => existsSync(candidate)) ?? null;
 }
 
 export async function openInDefaultBrowser(url: string): Promise<void> {

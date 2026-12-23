@@ -1,17 +1,10 @@
 import { Controller, Get, Inject, Injectable, Query } from '@nestjs/common';
-import {
-  type Message,
-  type MessageMatch,
-  type MessageSearch,
-  messageSearchQuerySchema,
-  Scope,
-} from '@ops-console/shared';
+import { type Message, type MessageMatch, type MessageSearch, messageSearchQuerySchema } from '@ops-console/shared';
 import { desc, isNull } from 'drizzle-orm';
 import { parseInput } from '../common/errors';
 import { mapLimit } from '../common/map-limit';
 import { sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
-import { RequiresScope } from '../remote/route-scope';
 import { AgentRuntime } from './runtime';
 
 /** The most recently active Sessions whose transcripts a search reads. */
@@ -87,7 +80,6 @@ export class MessageSearchService {
   }
 }
 
-@RequiresScope(Scope.Sessions)
 @Controller('message-search')
 export class MessageSearchController {
   constructor(@Inject(MessageSearchService) private readonly messages: MessageSearchService) {}

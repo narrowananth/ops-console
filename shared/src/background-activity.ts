@@ -15,40 +15,49 @@ export const backgroundKnobsSchema = z.object({
   pause_when_locked: z.boolean(),
   pause_on_low_power: z.boolean(),
   pause_on_battery: z.boolean(),
+  /** Leases from a browser that says it is low on battery do not count, so its tabs fetch nothing. */
+  pause_on_client_low_power: z.boolean(),
   /** Seconds between background fetches of a Repo open in a visible tab; 0 turns them off. */
   git_fetch_interval_seconds: z.number().int().min(0).max(3600),
-  /** Minutes between checks of the agents' sign-ins and usage. */
-  provider_check_minutes: z.number().int().min(1).max(120),
+  /** Minutes between checks of the agents' sign-ins and usage; 0 turns the timed checks off. */
+  provider_check_minutes: z.number().int().min(0).max(120),
+  /** Seconds between readings of the machine's lock, power and battery while it is in use. */
+  power_active_seconds: z.number().int().min(10).max(3600),
+  /** Seconds between those readings while the machine is locked. */
+  power_idle_seconds: z.number().int().min(30).max(7200),
 });
 export type BackgroundKnobs = z.infer<typeof backgroundKnobsSchema>;
 
-/** Seconds between readings of the machine's lock, power and battery: while in use, and while locked. */
-export type PowerPoll = { active_seconds: number; idle_seconds: number };
-
-export const BACKGROUND_PROFILES: Record<BackgroundProfile, BackgroundKnobs & { poll: PowerPoll }> = {
+export const BACKGROUND_PROFILES: Record<BackgroundProfile, BackgroundKnobs> = {
   [BackgroundProfile.Performance]: {
     pause_when_locked: true,
     pause_on_low_power: false,
     pause_on_battery: false,
+    pause_on_client_low_power: false,
     git_fetch_interval_seconds: 15,
     provider_check_minutes: 1,
-    poll: { active_seconds: 30, idle_seconds: 120 },
+    power_active_seconds: 30,
+    power_idle_seconds: 120,
   },
   [BackgroundProfile.Balanced]: {
     pause_when_locked: true,
     pause_on_low_power: true,
     pause_on_battery: false,
+    pause_on_client_low_power: true,
     git_fetch_interval_seconds: 30,
     provider_check_minutes: 5,
-    poll: { active_seconds: 30, idle_seconds: 300 },
+    power_active_seconds: 30,
+    power_idle_seconds: 300,
   },
   [BackgroundProfile.BatterySaver]: {
     pause_when_locked: true,
     pause_on_low_power: true,
     pause_on_battery: true,
+    pause_on_client_low_power: true,
     git_fetch_interval_seconds: 0,
     provider_check_minutes: 15,
-    poll: { active_seconds: 60, idle_seconds: 600 },
+    power_active_seconds: 60,
+    power_idle_seconds: 600,
   },
 };
 
@@ -69,7 +78,7 @@ export const BACKGROUND_ACTIVITY_DEFAULT: BackgroundActivitySetting = {
 const KNOBS = Object.keys(backgroundKnobsSchema.shape) as (keyof BackgroundKnobs)[];
 
 /** The knobs in force: the profile's, with each override that differs from it. */
-export function resolveBackground(setting: BackgroundActivitySetting): BackgroundKnobs & { poll: PowerPoll } {
+export function resolveBackground(setting: BackgroundActivitySetting): BackgroundKnobs {
   return { ...BACKGROUND_PROFILES[setting.profile], ...setting.overrides };
 }
 
@@ -140,6 +149,8 @@ export const backgroundLeaseSchema = z.object({
   repo_ids: z.array(z.string().min(1)).max(LEASE_MAX_SCOPES),
   /** The tab is visible and was focused or used in the last minute. */
   foreground: z.boolean(),
+  /** The browser runs on battery at 20% or less, as its Battery API tells. */
+  low_power: z.boolean().optional(),
   ttl_ms: z.number().int().min(1000).max(LEASE_MAX_TTL_MS).optional(),
 });
 export type BackgroundLease = z.infer<typeof backgroundLeaseSchema>;

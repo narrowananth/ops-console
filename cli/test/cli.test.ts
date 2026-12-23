@@ -189,7 +189,7 @@ describe.runIf(onMac)('ops-console service', () => {
 });
 
 describe.runIf(onMac)('ops-console open', () => {
-  it('opens the console URL with the token from the runtime file', async () => {
+  it('opens the console URL with the session token in its fragment, never printing it', async () => {
     const m = await installed();
     await opsConsole(m, 'start');
     const { token } = JSON.parse(await readFile(path.join(m.dataDir, 'runtime.json'), 'utf8'));

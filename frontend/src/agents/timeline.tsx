@@ -1,8 +1,8 @@
 import type { Message, OutputFile } from '@ops-console/shared';
-import { useVirtualizer, type Virtualizer } from '@tanstack/react-virtual';
-import { type ReactNode, useEffect, useMemo, useRef } from 'react';
+import { defaultRangeExtractor, type Range, useVirtualizer, type Virtualizer } from '@tanstack/react-virtual';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CodeActions } from '../components/ui/fenced-block';
-import type { Placement } from './timeline-context';
+import { type Placement, TimelinePagesContext } from './timeline-context';
 import { MessageView } from './transcript';
 
 /**
@@ -54,14 +54,13 @@ function visibleIds(virtualizer: Virtualizer<HTMLElement, Element>, messages: Me
 /**
  * A Session's conversation as t3code's timeline draws it: a virtual list, so only the messages near the screen are in
  * the page and a long conversation scrolls as fast as a short one. `renderMessage` may draw a message its own way (an
- * open edit); `readOnly` leaves out every action that changes the Session, as t3code's `ReadOnlyThreadTimeline`.
+ * open edit).
  */
 export function Timeline({
   messages,
   scroller,
   sessionId,
   files,
-  readOnly = false,
   editableId = null,
   onEdit,
   onDelete,
@@ -71,12 +70,13 @@ export function Timeline({
   renderMessage,
   onHandle,
   footer,
+  awaitingUser = false,
+  newSince = null,
 }: {
   messages: Message[];
   scroller: HTMLElement | null;
   sessionId: string;
   files?: ReadonlyMap<string, OutputFile[]>;
-  readOnly?: boolean;
   /** The operator's message that has Edit and Delete, when one has. */
   editableId?: string | null;
   onEdit?: (message: Message) => void;
@@ -89,7 +89,35 @@ export function Timeline({
   onHandle?: (handle: TimelineHandle) => void;
   /** Drawn after the last message, outside the virtual list. */
   footer?: ReactNode;
+  /** The Session waits on the operator: an app open full screen goes back inline so the question shows. */
+  awaitingUser?: boolean;
+  /** The message "New since your last visit" goes above (the visit watermark); null for none. */
+  newSince?: string | null;
 }) {
+  // A message whose page or app is open full screen stays drawn wherever the list scrolls, or its frame would reload.
+  const [pinned, setPinned] = useState<ReadonlySet<string>>(NO_PINS);
+  const pin = useCallback((id: string, on: boolean) => {
+    setPinned((now) => {
+      if (now.has(id) === on) return now;
+      const next = new Set(now);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+  const pages = useMemo(() => ({ awaitingUser, pin }), [awaitingUser, pin]);
+  const pinnedIndexes = useMemo(
+    () => (pinned.size === 0 ? [] : messages.flatMap((message, index) => (pinned.has(message.id) ? [index] : []))),
+    [messages, pinned],
+  );
+  const rangeExtractor = useCallback(
+    (range: Range) => {
+      const drawn = defaultRangeExtractor(range);
+      if (pinnedIndexes.length === 0) return drawn;
+      return [...new Set([...drawn, ...pinnedIndexes])].sort((a, b) => a - b);
+    },
+    [pinnedIndexes],
+  );
   const virtualizer = useVirtualizer<HTMLElement, Element>({
     count: messages.length,
     getScrollElement: () => scroller,
@@ -99,6 +127,7 @@ export function Timeline({
     paddingEnd: EDGE,
     getItemKey: (index) => messages[index]?.id ?? index,
     measureElement: measureWithMargins,
+    rangeExtractor,
   });
 
   // The handle reads the latest list and virtualizer through refs: it is made once, so the find bar and the map that
@@ -139,54 +168,42 @@ export function Timeline({
   const none = () => undefined;
   const items = virtualizer.getVirtualItems();
   return (
-    <CodeActions.Provider value={{ runShell: readOnly ? null : runShell }}>
-      <ul
-        data-timeline=""
-        aria-label="Messages"
-        className="relative m-0 list-none p-0"
-        style={{ height: virtualizer.getTotalSize() }}
-      >
-        {items.map((item) => {
-          const message = messages[item.index];
-          if (!message) return null;
-          const placement: Placement = { index: item.index, start: item.start, measure: virtualizer.measureElement };
-          const own = renderMessage?.(message, placement);
-          if (own) return own;
-          return (
-            <MessageView
-              key={message.id}
-              message={message}
-              sessionId={sessionId}
-              files={files?.get(message.id) ?? NO_FILES}
-              editable={!readOnly && message.id === editableId}
-              readOnly={readOnly}
-              placement={placement}
-              onEdit={onEdit ?? none}
-              onDelete={onDelete ?? none}
-              onFork={readOnly ? undefined : onFork}
-              onRewind={readOnly ? undefined : onRewind}
-            />
-          );
-        })}
-      </ul>
-      {footer && <ul className="m-0 list-none p-0">{footer}</ul>}
-    </CodeActions.Provider>
+    <TimelinePagesContext.Provider value={pages}>
+      <CodeActions.Provider value={{ runShell }}>
+        <ul
+          data-timeline=""
+          aria-label="Messages"
+          className="relative m-0 list-none p-0"
+          style={{ height: virtualizer.getTotalSize() }}
+        >
+          {items.map((item) => {
+            const message = messages[item.index];
+            if (!message) return null;
+            const placement: Placement = { index: item.index, start: item.start, measure: virtualizer.measureElement };
+            const own = renderMessage?.(message, placement);
+            if (own) return own;
+            return (
+              <MessageView
+                key={message.id}
+                message={message}
+                sessionId={sessionId}
+                files={files?.get(message.id) ?? NO_FILES}
+                editable={message.id === editableId}
+                newSince={message.id === newSince}
+                placement={placement}
+                onEdit={onEdit ?? none}
+                onDelete={onDelete ?? none}
+                onFork={onFork}
+                onRewind={onRewind}
+              />
+            );
+          })}
+        </ul>
+        {footer && <ul className="m-0 list-none p-0">{footer}</ul>}
+      </CodeActions.Provider>
+    </TimelinePagesContext.Provider>
   );
 }
 
 const NO_FILES: OutputFile[] = [];
-
-/**
- * A conversation to read only (t3code `ReadOnlyThreadTimeline`): the same timeline with no Edit, Delete, Fork,
- * Rewind, plan approval or Run in terminal, for a device paired without the Sessions scope.
- */
-export function ReadOnlyTimeline(props: {
-  messages: Message[];
-  scroller: HTMLElement | null;
-  sessionId: string;
-  files?: ReadonlyMap<string, OutputFile[]>;
-  onHandle?: (handle: TimelineHandle) => void;
-  footer?: ReactNode;
-}) {
-  return <Timeline {...props} readOnly />;
-}
+const NO_PINS: ReadonlySet<string> = new Set();

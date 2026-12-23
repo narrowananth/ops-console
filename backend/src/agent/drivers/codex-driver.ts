@@ -46,7 +46,7 @@ import { type McpSources, runMcpServers } from '../run-mcp-servers';
 import { RunStepsLog } from '../run-steps';
 import { type GoalControl, isOperatorChat, type Run, RunRegistry } from '../runs';
 import { SessionKinds } from '../session-kinds';
-import { type SessionRow, SessionsService } from '../sessions.service';
+import { modelOptionsOf, type SessionRow, SessionsService } from '../sessions.service';
 import { SETUP_INSTRUCTIONS } from '../setup-tools';
 import {
   defaultSkillsFolder,
@@ -70,6 +70,7 @@ import {
   mcpToolName,
   threadMessages,
   threadReadSchema,
+  todosOfPlan,
 } from './codex-items';
 import { codexAppHost } from './codex-mcp-apps';
 import { CATALOG_WAIT_MS, type CodexModel, CodexModels, nearestEffort, readCatalog, within } from './codex-models';
@@ -145,7 +146,7 @@ const turnHolderSchema = z.object({ turn: turnSchema });
 const itemNoteSchema = z.object({ item: z.unknown() });
 const deltaSchema = z.object({ itemId: z.string(), delta: z.string() });
 const windowSchema = z.object({ usedPercent: z.number(), resetsAt: z.number().nullable() }).nullable().optional();
-const rateLimitsSchema = z.object({ rateLimits: z.object({ primary: windowSchema, secondary: windowSchema }) });
+export const rateLimitsSchema = z.object({ rateLimits: z.object({ primary: windowSchema, secondary: windowSchema }) });
 const breakdownSchema = z.object({
   inputTokens: z.number(),
   cachedInputTokens: z.number(),
@@ -212,7 +213,7 @@ type Attempt = {
 /** Seconds since the epoch, as Codex sends a reset, in ISO. */
 const isoOf = (seconds: number) => new Date(seconds * 1000).toISOString();
 
-const usageWindow = (window: Window): UsageReading['fiveHour'] =>
+export const usageWindow = (window: Window): UsageReading['fiveHour'] =>
   window ? { pct: window.usedPercent, resetsAt: window.resetsAt === null ? null : isoOf(window.resetsAt) } : null;
 
 /** Writes `value` as a TOML value for a `-c` override: strings, numbers, lists and tables of them. */
@@ -592,6 +593,8 @@ export class CodexDriver implements AgentDriver {
             input: [{ type: 'text', text: prompt, text_elements: [] }],
             model: model.id,
             effort,
+            // Fast mode: Codex's fast service tier, for a Codex model on the Session's own ChatGPT account.
+            ...(modelOptionsOf(session).fast && agent === Agent.Codex ? { serviceTier: 'fast' } : {}),
             // Codex keeps its own plan-mode instructions; every turn names its mode, so a `default` turn leaves plan.
             collaborationMode: { mode: run.interactionMode, settings: { model: model.id, reasoning_effort: effort } },
           }),
@@ -859,6 +862,18 @@ export class CodexDriver implements AgentDriver {
       case 'item/completed': {
         const item = itemOf(itemNoteSchema.safeParse(params).data?.item);
         if (item) this.itemCompleted(run, state, item);
+        return;
+      }
+      case 'turn/plan/updated': {
+        // One list per turn, redrawn in place as Codex ticks its steps off.
+        const todos = todosOfPlan(params);
+        if (!todos) return;
+        const index = run.parts.findLastIndex((part) => part.kind === 'todos');
+        if (index < 0) this.addPart(run, todos);
+        else {
+          run.parts[index] = todos;
+          this.host.output(run, index);
+        }
         return;
       }
       case 'item/agentMessage/delta': {

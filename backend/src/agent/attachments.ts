@@ -1,15 +1,32 @@
-import { createReadStream, createWriteStream, existsSync, type ReadStream, statSync } from 'node:fs';
-import { mkdir, rm, stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { closeSync, createReadStream, createWriteStream, existsSync, openSync, readSync, statSync } from 'node:fs';
+import { cp, mkdir, readdir, rename, rm, stat, statfs, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { Readable } from 'node:stream';
+import { type Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { Inject, Injectable } from '@nestjs/common';
-import { type Attachment, ErrorCode } from '@ops-console/shared';
+import { Inject, Injectable, type OnModuleInit } from '@nestjs/common';
+import { ATTACHMENT_MAX_BYTES, type Attachment, ErrorCode } from '@ops-console/shared';
 import { DATA_DIR } from '../common/data-dir';
 import { ApiError } from '../common/errors';
+import { imageTypeOf } from '../common/image-type';
+import type { ServedFile } from '../common/serve-file';
+import { DOCUMENT_EXTENSIONS, documentText } from './document-text';
 
-/** A saved file's name: the id it was saved under and the operator's extension. */
-const SAVED = /^[0-9a-f-]{36}(\.[A-Za-z0-9]{1,16})?$/;
+/**
+ * A saved file's name: the SHA-256 of its bytes (a uuid for files saved before) and the operator's extension. The same
+ * file attached twice to one Session is kept once.
+ */
+const SAVED = /^(?:[0-9a-f]{64}|[0-9a-f-]{36})(\.[A-Za-z0-9]{1,16})?$/;
+/** An upload still coming in: a hidden name the read route never serves. */
+const PENDING = '.part';
+/** An upload left half-written by a daemon that stopped goes after this long. */
+const PENDING_TTL_MS = 60 * 60 * 1000;
+/** Free disk an upload must leave behind, so attaching a video never fills the disk the database lives on. */
+export const ATTACHMENT_DISK_HEADROOM = 512 * 1024 * 1024;
+
+/** What a save may take: the file's most bytes and the free disk it must leave. Tests set small ones. */
+export type SaveLimits = { maxBytes: number; headroom: number };
+const LIMITS: SaveLimits = { maxBytes: ATTACHMENT_MAX_BYTES, headroom: ATTACHMENT_DISK_HEADROOM };
 
 /** How the console shows a file: images, PDFs, video and audio as themselves, text as text, the rest as bytes. */
 const TYPES: Record<string, string> = {
@@ -77,7 +94,12 @@ const MEDIA_TYPES: Record<string, string> = {
   '.m4v': 'video/x-m4v',
   '.md': 'text/markdown',
   '.mkv': 'video/x-matroska',
+  '.epub': 'application/epub+zip',
+  '.ipynb': 'application/x-ipynb+json',
   '.numbers': 'application/vnd.apple.numbers',
+  '.odp': 'application/vnd.oasis.opendocument.presentation',
+  '.ods': 'application/vnd.oasis.opendocument.spreadsheet',
+  '.odt': 'application/vnd.oasis.opendocument.text',
   '.pages': 'application/vnd.apple.pages',
   '.ppt': 'application/vnd.ms-powerpoint',
   '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
@@ -102,13 +124,108 @@ export function fileType(name: string): string {
   return TYPES[ext] ?? (TEXT.has(ext) ? 'text/plain; charset=utf-8' : 'application/octet-stream');
 }
 
+/** The first bytes of a file, enough to tell an image's type. */
+function headOf(file: string): Buffer {
+  const fd = openSync(file, 'r');
+  try {
+    const head = Buffer.alloc(16);
+    return head.subarray(0, readSync(fd, head, 0, head.length, 0));
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * The type a saved file is served with. An image's type comes from its bytes: a `.png` holding a JPEG is served as
+ * one, and a file named as an image that holds none is served as bytes.
+ */
+function servedType(file: string): string {
+  const named = fileType(file);
+  if (!named.startsWith('image/')) return named;
+  return imageTypeOf(headOf(file)) ?? 'application/octet-stream';
+}
+
+/** The extension a saved file keeps: the operator's, when it is a plain one. */
+const keptExtension = (name: string) => {
+  const ext = path.extname(name);
+  return /^\.[A-Za-z0-9]{1,16}$/.test(ext) ? ext : '';
+};
+
+const tooLarge = (name: string, max: number) =>
+  new ApiError(
+    413,
+    ErrorCode.ValidationFailed,
+    `${name} is larger than ${Math.round(max / 1024 / 1024)} MB: attach a smaller file`,
+  );
+
+/**
+ * Saves `body` as `name` in `folder` under the hash of its bytes. Refused when it is empty, larger than the limit, or
+ * would leave less free disk than the headroom; nothing is left behind then. `declared` is the size the sender gave,
+ * checked before a byte is read.
+ */
+export async function saveAttachment(
+  folder: string,
+  name: string,
+  body: Readable,
+  declared: number | null,
+  limits: SaveLimits = LIMITS,
+): Promise<Attachment> {
+  const shown = path.basename(name);
+  if (declared !== null && declared > limits.maxBytes) throw tooLarge(shown, limits.maxBytes);
+  await mkdir(folder, { recursive: true });
+  const disk = await statfs(folder);
+  if (disk.bavail * disk.bsize - (declared ?? 0) < limits.headroom) {
+    throw new ApiError(
+      507,
+      ErrorCode.InvalidState,
+      `Not enough free disk to attach ${shown}: free some space on the disk holding the console's data folder`,
+    );
+  }
+  const pending = path.join(folder, `.${crypto.randomUUID()}${PENDING}`);
+  const hash = createHash('sha256');
+  let size = 0;
+  const count = new Transform({
+    transform(chunk: Buffer, _encoding, done) {
+      size += chunk.length;
+      if (size > limits.maxBytes) return done(tooLarge(shown, limits.maxBytes));
+      hash.update(chunk);
+      done(null, chunk);
+    },
+  });
+  try {
+    await pipeline(body, count, createWriteStream(pending));
+    if (size === 0) throw new ApiError(400, ErrorCode.ValidationFailed, `${shown} is empty: nothing to attach`);
+  } catch (error) {
+    await rm(pending, { force: true });
+    throw error;
+  }
+  const file = path.join(folder, `${hash.digest('hex')}${keptExtension(shown)}`);
+  // The same bytes under the same extension are one file already: keep the one there.
+  if (existsSync(file)) await rm(pending, { force: true });
+  else await rename(pending, file);
+  const saved: Attachment = { name: shown, path: file, size, type: imageTypeOf(headOf(file)) ?? mediaType(shown) };
+  if (!DOCUMENT_EXTENSIONS.has(path.extname(file).toLowerCase())) return saved;
+  // An agent reads text and pictures, not Office's zips: the document's words go in a file beside it.
+  const text = await documentText(file);
+  if (text === null) return saved;
+  const textPath = `${file.slice(0, -path.extname(file).length)}.txt`;
+  await writeFile(textPath, text);
+  return { ...saved, text_path: textPath };
+}
+
 /**
  * Files the operator attaches to a Session's messages, one folder per Session under the data folder. The agent reads
- * them by path; each is saved under a new name, so the operator's file name never picks where it goes.
+ * them by path; each is saved under the hash of its bytes, so the operator's file name never picks where it goes and the
+ * same file attached twice is kept once.
  */
 @Injectable()
-export class Attachments {
+export class Attachments implements OnModuleInit {
   constructor(@Inject(DATA_DIR) private readonly dataDir: string) {}
+
+  /** Clears uploads a daemon that stopped left half-written. */
+  async onModuleInit(): Promise<void> {
+    await this.sweepPending(Date.now() - PENDING_TTL_MS);
+  }
 
   folder(sessionId: string): string {
     return path.join(this.dataDir, 'attachments', sessionId);
@@ -120,18 +237,25 @@ export class Attachments {
     return existsSync(folder) ? folder : null;
   }
 
-  async save(sessionId: string, name: string, body: Readable): Promise<Attachment> {
-    const folder = this.folder(sessionId);
-    await mkdir(folder, { recursive: true });
-    const shown = path.basename(name);
-    const file = path.join(folder, `${crypto.randomUUID()}${path.extname(shown)}`);
-    await pipeline(body, createWriteStream(file));
+  /** Saves an upload; `declared` is its Content-Length when the sender gave one. */
+  save(sessionId: string, name: string, body: Readable, declared: number | null = null): Promise<Attachment> {
+    return saveAttachment(this.folder(sessionId), name, body, declared);
+  }
+
+  /** Attaches a file already on this machine to the Session, as an upload of it would, under `name`. */
+  async adopt(sessionId: string, file: string, name = path.basename(file)): Promise<Attachment> {
     const { size } = await stat(file);
-    if (size === 0) {
-      await rm(file);
-      throw new ApiError(400, ErrorCode.ValidationFailed, `${shown} is empty: nothing to attach`);
-    }
-    return { name: shown, path: file, size, type: mediaType(shown) };
+    return saveAttachment(this.folder(sessionId), name, createReadStream(file), size);
+  }
+
+  /** Copies every file of one Session to another, as a fork does: the fork's messages name its own copies. */
+  async copy(fromSessionId: string, toSessionId: string): Promise<void> {
+    const from = this.folder(fromSessionId);
+    if (!existsSync(from)) return;
+    await cp(from, this.folder(toSessionId), {
+      recursive: true,
+      filter: (source) => !source.endsWith(PENDING),
+    });
   }
 
   /** Deletes the Session's attached files with the Session, so nothing is left behind in the data folder. */
@@ -139,10 +263,30 @@ export class Attachments {
     await rm(this.folder(sessionId), { recursive: true, force: true });
   }
 
+  /** Removes uploads still pending that were last written before `before` (epoch ms). */
+  async sweepPending(before: number): Promise<void> {
+    const root = path.join(this.dataDir, 'attachments');
+    for (const session of await readdir(root).catch(() => [] as string[])) {
+      const folder = path.join(root, session);
+      for (const name of await readdir(folder).catch(() => [] as string[])) {
+        if (!name.endsWith(PENDING)) continue;
+        const file = path.join(folder, name);
+        const info = await stat(file).catch(() => null);
+        if (info && info.mtimeMs < before) await rm(file, { force: true });
+      }
+    }
+  }
+
   /** A saved file of the Session's, to show the operator; a name not saved here is `not_found`. */
-  read(sessionId: string, file: string): { stream: ReadStream; type: string; size: number } {
+  read(sessionId: string, file: string): ServedFile {
     const full = path.join(this.folder(sessionId), file);
     if (!SAVED.test(file) || !existsSync(full)) throw new ApiError(404, ErrorCode.NotFound, 'No such attached file');
-    return { stream: createReadStream(full), type: fileType(file), size: statSync(full).size };
+    const info = statSync(full);
+    return {
+      type: servedType(full),
+      size: info.size,
+      modifiedMs: info.mtimeMs,
+      read: (range) => createReadStream(full, range),
+    };
   }
 }

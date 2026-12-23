@@ -34,6 +34,8 @@ await mkdir(stage, { recursive: true });
 
 // Chrome's DevTools for the Inspector window land in frontend/public, which the UI build copies.
 sh('node', ['scripts/devtools-frontend.mjs']);
+// The UI is built as the daemon's version, so a page and a daemon that differ can say so.
+process.env.OPS_CONSOLE_VERSION = version;
 sh('pnpm', ['-r', 'build']);
 
 await writeFile(path.join(stage, 'VERSION'), `${version}\n`);

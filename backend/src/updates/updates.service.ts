@@ -10,7 +10,6 @@ import {
   isNightlyVersion,
   managedNightlyDeniedMessage,
   PlannedRestartReason,
-  type Release,
   ReleaseChannel,
   rolledBackMessage,
   SessionState,

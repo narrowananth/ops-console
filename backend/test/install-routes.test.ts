@@ -356,6 +356,7 @@ describe('AWS CLI v2', () => {
       {
         file: 'install',
         args: ['-i', '/home/op/.local/aws-cli', '-b', '/home/op/.local/bin', '--update'],
+        // Windows keeps no execute bit, and Node there reads X_OK as the file being there.
         executable: true,
       },
     ]);

@@ -34,6 +34,20 @@ export type CodexTokens = {
 export type AuthEndpoints = { authBase: string; callbackPort: number };
 
 export const OPENAI_AUTH: AuthEndpoints = { authBase: 'https://auth.openai.com', callbackPort: 1455 };
+/** The second callback port OpenAI's client allows, for when 1455 is taken. */
+const FALLBACK_CALLBACK_PORT = 1457;
+
+/** Listens for the callback on the first of `ports` that is free; the last one's PortBusyError when none is. */
+async function listenOnFirstFree(ports: number[], state: string) {
+  for (const [at, port] of ports.entries()) {
+    try {
+      return { callback: await listenForCallback(port, state), port };
+    } catch (error) {
+      if (!(error instanceof PortBusyError) || at === ports.length - 1) throw error;
+    }
+  }
+  throw new PortBusyError(ports[0] ?? FALLBACK_CALLBACK_PORT);
+}
 
 export class SignInExpiredError extends AnyExpired {
   constructor(message = 'The ChatGPT sign-in expired; start it again') {
@@ -131,21 +145,28 @@ export async function startBrowserSignIn(
   const now = options.now ?? Date.now;
   const verifier = randomBytes(96).toString('base64url');
   const state = randomBytes(32).toString('base64url');
-  const redirectUri = `http://localhost:${endpoints.callbackPort}/auth/callback`;
+  // OpenAI's client allows 127.0.0.1 on 1455, or 1457 when 1455 is taken, as the Codex CLI does.
+  const { callback, port } = await listenOnFirstFree(
+    endpoints.authBase === OPENAI_AUTH.authBase
+      ? [endpoints.callbackPort, FALLBACK_CALLBACK_PORT]
+      : [endpoints.callbackPort],
+    state,
+  );
+  const redirectUri = `http://127.0.0.1:${port}/auth/callback`;
   const url = `${endpoints.authBase}/oauth/authorize?${new URLSearchParams({
     client_id: CODEX_CLIENT_ID,
     response_type: 'code',
     redirect_uri: redirectUri,
-    scope: 'openid email profile offline_access',
+    scope: 'openid profile email offline_access',
     state,
     code_challenge: createHash('sha256').update(verifier).digest('base64url'),
     code_challenge_method: 'S256',
     prompt: 'login',
     id_token_add_organizations: 'true',
     codex_cli_simplified_flow: 'true',
+    originator: 'codex_cli_rs',
   })}`;
 
-  const callback = await listenForCallback(endpoints.callbackPort, state);
   const stop = new AbortController();
   const timer = setTimeout(() => stop.abort(new SignInExpiredError()), options.timeoutMs ?? BROWSER_TIMEOUT_MS);
   const done = (async () => {

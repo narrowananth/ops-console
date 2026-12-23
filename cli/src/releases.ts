@@ -1,33 +1,22 @@
-import { readFileSync } from 'node:fs';
 import {
   feedFileName,
   feedVersion,
   isNightlyVersion,
-  managedPolicyPath,
   NIGHTLY_POINTER_URL,
   RELEASE_REPO,
   ReleaseChannel,
-  UNMANAGED_UPDATE_POLICY,
   type UpdatePolicy,
-  unusablePolicy,
   updatePolicyFrom,
 } from '@ops-console/shared';
 import { z } from 'zod';
 import { PLATFORM } from './paths';
+import { policyIo } from './policy-io';
 
 const TIMEOUT_MS = 30_000;
 
-/** The Managed policy's `limits.updates`; `OPS_CONSOLE_POLICY_FILE` names another file, for tests. */
+/** The Managed policy's `limits.updates`; a policy that cannot be used turns updates off. */
 export function readUpdatePolicy(env: NodeJS.ProcessEnv = process.env): UpdatePolicy {
-  const file = env.OPS_CONSOLE_POLICY_FILE?.trim() || managedPolicyPath(PLATFORM);
-  let text: string;
-  try {
-    text = readFileSync(file, 'utf8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return UNMANAGED_UPDATE_POLICY;
-    return unusablePolicy(file, 'the file cannot be read');
-  }
-  return updatePolicyFrom(text, file);
+  return updatePolicyFrom(policyIo(env));
 }
 
 const ua = { 'user-agent': 'ops-console' };

@@ -540,6 +540,7 @@ export class HtmlRenders {
       await rm(file, { force: true });
       throw error;
     }
+    this.store.emit('agent_page.published', { session_id: sessionId, call_id: callId, kind: 'html_render' });
     return this.get(sessionId, callId);
   }
 

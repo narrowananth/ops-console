@@ -1,10 +1,10 @@
-import { CONNECTOR_SERVERS, HealthArea, HealthStatus, isFailing, RemoteAccessMode } from '@ops-console/shared';
-import { type ReactNode, useRef, useState } from 'react';
+import { CONNECTOR_SERVERS, HealthArea, HealthStatus, isFailing } from '@ops-console/shared';
+import { type ReactNode, useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { item } from '../components/ui/item';
+import { useEnvironmentStage } from '../appearance/environment';
+import { useAppearance } from '../appearance/settings';
 import { useCommand, useShortcutLabel } from '../keybindings/commands';
 import {
-  useAgentAccounts,
   useAlertSummary,
   useConnectors,
   useHealthWatch,
@@ -13,11 +13,9 @@ import {
   useRepos,
 } from '../lib/queries';
 import { writeStored } from '../lib/remember';
-import { useRemoteAccess } from '../lib/remote-queries';
-import { remoteOrigin } from '../lib/session';
 import { accountsToSignIn } from '../mcp/sign-in-section';
 import { openPalette } from '../palette/palette-store';
-import { settingsTabPath, TAB_GROUPS, tabOf } from '../settings/tabs';
+import { useHiddenPagesValue } from '../settings/general-preferences';
 import { useSessionNavigation } from '../workspace/session-navigation';
 import { lastAddress } from './last-address';
 import { ResourceNotice } from './resource-notice';
@@ -26,6 +24,40 @@ import { SidebarUsage } from './sidebar-usage';
 import { useNarrow, useUi } from './ui-store';
 import { UpdateEverythingButton } from './update-everything-button';
 import { UpdateCard, VersionLine } from './updates';
+
+/**
+ * The sidebar's logo and name, marked when the console is a dev build or a nightly: a striped band behind them, or a
+ * pill beside the name, as Settings › Appearance › Environment marker picks.
+ */
+function Brand({ collapsed }: { collapsed: boolean }) {
+  const stage = useEnvironmentStage();
+  const marker = useAppearance((state) => state.settings.environmentMarker);
+  const band = stage !== null && marker === 'band';
+  return (
+    <div
+      data-environment-marker={stage !== null && marker !== 'none' ? marker : undefined}
+      title={stage !== null ? `${stage === 'Dev' ? 'Dev build' : 'Nightly'} of Ops Console` : undefined}
+      className={`relative flex h-14 flex-none items-center gap-2.5 ${collapsed ? 'justify-center' : 'px-5'} ${
+        band
+          ? 'bg-[repeating-linear-gradient(135deg,var(--color-accent-100)_0_10px,transparent_10px_20px)] border-b border-accent-200'
+          : ''
+      }`}
+    >
+      <Logo />
+      {!collapsed && <div className="font-brand text-[17px] font-extrabold tracking-[-0.02em]">Ops Console</div>}
+      {stage !== null && marker === 'pill' && (
+        <span
+          className={`flex-none rounded-full bg-accent-100 px-1.5 text-[11px] font-semibold text-accent-700 ${
+            collapsed ? 'absolute right-1 bottom-1' : ''
+          }`}
+        >
+          {stage}
+        </span>
+      )}
+      {band && <span className="sr-only">{stage}</span>}
+    </div>
+  );
+}
 
 function Logo({ size = 28 }: { size?: number }) {
   return (
@@ -175,6 +207,7 @@ function NavItem({
   return (
     <NavLink
       to={to}
+      data-slot="sidebar-row"
       aria-label={badge ? `${label}, ${badge.tip}` : label}
       onMouseEnter={show}
       onFocus={show}
@@ -228,84 +261,6 @@ function SideTip({ tip }: { tip: Tip | null }) {
       {tip.label}
       {tip.count && <small className="font-mono text-[11px] opacity-70">{tip.count}</small>}
     </div>
-  );
-}
-
-/** Settings at the foot of the sidebar. Collapsed, hovering it opens a menu of every tab. */
-function SettingsItem({ collapsed, onTip }: { collapsed: boolean; onTip: (tip: Tip | null) => void }) {
-  const [menu, setMenu] = useState(false);
-  const { pathname, search } = useLocation();
-  const here = pathname === SETTINGS.path ? tabOf(new URLSearchParams(search).get('tab')) : null;
-  const accounts = useAgentAccounts().data?.data.length;
-  const hide = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const open = () => {
-    if (!collapsed) return;
-    clearTimeout(hide.current);
-    setMenu(true);
-  };
-  const close = () => {
-    hide.current = setTimeout(() => setMenu(false), 160);
-  };
-  return (
-    <fieldset
-      aria-label="Settings"
-      className="relative m-0 min-w-0 border-0 p-0"
-      onMouseEnter={open}
-      onMouseLeave={close}
-      onFocus={open}
-      onBlur={close}
-    >
-      <NavItem
-        to={lastAddress(SETTINGS.path)}
-        label={SETTINGS.label}
-        icon={SETTINGS.icon}
-        badge={undefined}
-        collapsed={collapsed}
-        onTip={(tip) => onTip(collapsed ? null : tip)}
-      />
-      {menu && (
-        <div
-          role="menu"
-          aria-label="Settings"
-          // Placed as the runs and accounts popovers are: past the sidebar's edge by 8px, its foot on the button's.
-          className="absolute bottom-0 left-full z-50 ml-5 max-h-[80vh] w-66 overflow-y-auto rounded-2xl border border-line bg-popover p-1.5 shadow-lg"
-        >
-          <div className="mb-1 flex items-center gap-2 border-b border-line px-2.5 pt-1 pb-2">
-            <span className="text-accent-700">{SETTINGS.icon}</span>
-            <span className="text-[13px] font-bold">Settings</span>
-          </div>
-          {TAB_GROUPS.map(({ group, tabs }) => (
-            <div key={group.name} className={group.heading ? '' : 'pb-1'}>
-              {group.heading && (
-                <div className="px-2.5 pt-1.5 pb-0.5 text-[10.5px] font-semibold tracking-[0.06em] text-neutral-600 uppercase">
-                  {group.name}
-                </div>
-              )}
-              {tabs.map((one) => {
-                const on = here === one.id;
-                return (
-                  <NavLink
-                    key={one.id}
-                    role="menuitem"
-                    to={settingsTabPath(one.id)}
-                    aria-current={on ? 'page' : undefined}
-                    title={one.sub}
-                    onClick={() => setMenu(false)}
-                    className={`flex items-center gap-2.5 px-2.5 py-1.75 text-[13px] no-underline ${item(on)}`}
-                  >
-                    <span className={`flex-none ${on ? 'text-accent-700' : 'text-neutral-700'}`}>{one.icon}</span>
-                    <span className={`min-w-0 flex-1 truncate ${on ? 'font-semibold' : ''}`}>{one.label}</span>
-                    {one.id === 'accounts' && accounts !== undefined && (
-                      <span className="flex-none font-mono text-[11px] text-neutral-600">{accounts}</span>
-                    )}
-                  </NavLink>
-                );
-              })}
-            </div>
-          ))}
-        </div>
-      )}
-    </fieldset>
   );
 }
 
@@ -382,7 +337,10 @@ export function Sidebar() {
   const collapsed = chosen || narrow;
   const badges = useBadges();
   const [tip, setTip] = useState<Tip | null>(null);
-  const groups = [...new Set(PAGES.map((page) => page.group))];
+  // Pages this browser hid in Settings › General; their addresses and the palette still reach them.
+  const hidden = useHiddenPagesValue();
+  const shown = PAGES.filter((page) => !(hidden as string[]).includes(page.path));
+  const groups = [...new Set(shown.map((page) => page.group))];
   // Each link goes back to its page's last address; moving re-reads them.
   useLocation();
   const sidebarKey = useShortcutLabel('sidebar.toggle');
@@ -401,14 +359,12 @@ export function Sidebar() {
   return (
     <aside
       data-focus-area="sidebar"
-      className={`flex min-h-0 flex-none font-brand flex-col border-r border-line bg-surface transition-[width] duration-200 ${
+      data-slot="sidebar"
+      className={`flex min-h-0 flex-none font-brand flex-col border-r border-line bg-surface transition-[width] duration-(--panel-animation-ms) ${
         collapsed ? 'w-17' : 'w-62'
       }`}
     >
-      <div className={`flex h-14 flex-none items-center gap-2.5 ${collapsed ? 'justify-center' : 'px-5'}`}>
-        <Logo />
-        {!collapsed && <div className="font-brand text-[17px] font-extrabold tracking-[-0.02em]">Ops Console</div>}
-      </div>
+      <Brand collapsed={collapsed} />
       <TopActions collapsed={collapsed} />
       <nav aria-label="Ops Console" className="min-h-0 flex-1 overflow-auto px-3 pb-3" onScroll={() => setTip(null)}>
         {groups.map((group) => (
@@ -420,17 +376,19 @@ export function Sidebar() {
                 {group}
               </div>
             )}
-            {PAGES.filter((page) => page.group === group).map((page) => (
-              <NavItem
-                key={page.path}
-                to={lastAddress(page.path)}
-                label={page.label}
-                icon={page.icon}
-                badge={badges[page.path]}
-                collapsed={collapsed}
-                onTip={setTip}
-              />
-            ))}
+            {shown
+              .filter((page) => page.group === group)
+              .map((page) => (
+                <NavItem
+                  key={page.path}
+                  to={lastAddress(page.path)}
+                  label={page.label}
+                  icon={page.icon}
+                  badge={badges[page.path]}
+                  collapsed={collapsed}
+                  onTip={setTip}
+                />
+              ))}
           </div>
         ))}
       </nav>
@@ -438,11 +396,17 @@ export function Sidebar() {
         <ResourceNotice collapsed={collapsed} />
         {!collapsed && <UpdateEverythingButton />}
         {!collapsed && <UpdateCard />}
-        <RemoteChip collapsed={collapsed} />
         <RunningTasks collapsed={collapsed} />
         <SidebarUsage collapsed={collapsed} />
         <div className="-mx-0.5 border-t border-line pt-1.5">
-          <SettingsItem collapsed={collapsed} onTip={setTip} />
+          <NavItem
+            to={lastAddress(SETTINGS.path)}
+            label={SETTINGS.label}
+            icon={SETTINGS.icon}
+            badge={undefined}
+            collapsed={collapsed}
+            onTip={setTip}
+          />
         </div>
         <div className={`flex gap-2 ${collapsed ? 'flex-col' : ''}`}>
           <button
@@ -491,39 +455,6 @@ export function Sidebar() {
       </div>
       <SideTip tip={tip} />
     </aside>
-  );
-}
-
-/**
- * Remote access at a glance, opening its Settings tab: on this machine while it is on, "Remote access on · 2 devices · 1 waiting";
- * on a Paired device, the machine it reaches with a Remote chip.
- */
-function RemoteChip({ collapsed }: { collapsed: boolean }) {
-  const access = useRemoteAccess().data;
-  const remote = remoteOrigin();
-  if (!access || (!remote && access.mode === RemoteAccessMode.Off)) return null;
-  const devices = access.active_devices ?? 0;
-  const waiting = access.pending_devices ?? 0;
-  const text = remote
-    ? access.machine
-    : `Remote access on · ${devices} ${devices === 1 ? 'device' : 'devices'}${waiting > 0 ? ` · ${waiting} waiting` : ''}`;
-  return (
-    <NavLink
-      to={settingsTabPath('remote')}
-      title={remote ? `This device reaches ${access.machine} remotely` : text}
-      aria-label={remote ? `${access.machine}, remote` : text}
-      className={`flex min-w-0 items-center gap-2 rounded-md border border-line bg-card px-2.5 py-1.5 text-xs text-text hover:bg-neutral-200 ${
-        collapsed ? 'justify-center' : ''
-      }`}
-    >
-      <span aria-hidden className="size-2 flex-none rounded-full bg-accent" />
-      {!collapsed && <span className="min-w-0 flex-1 truncate">{text}</span>}
-      {!collapsed && remote && (
-        <span className="flex-none rounded-full bg-accent/15 px-1.5 text-[10.5px] font-semibold text-accent-700">
-          Remote
-        </span>
-      )}
-    </NavLink>
   );
 }
 

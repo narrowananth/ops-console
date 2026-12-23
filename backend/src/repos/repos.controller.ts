@@ -25,31 +25,27 @@ import {
   type IssueTracker,
   importFolderSchema,
   importRepoSchema,
-  LayoutCommandKind,
-  layoutApprovalBodySchema,
   type NewRepoResult,
   newRepoSchema,
   PROJECT_FILE_NAME,
   pickFolderSchema,
+  publishRepoSchema,
   type Repo,
   removeRepoQuerySchema,
   renameRepoSchema,
   repoActionsBodySchema,
-  Scope,
 } from '@ops-console/shared';
 import type { Response } from 'express';
 import { z } from 'zod';
 import { ApiError, parseInput } from '../common/errors';
-import { RequiresScope } from '../remote/route-scope';
 import { FOLDER_PICKER, type FolderPicker } from './folder-picker';
 import { OPEN_PR_BRANCHES, type OpenPrBranches } from './open-pr-branches';
 import { checkActionNames, ProjectFileService } from './project-file.service';
 import { ReposService } from './repos.service';
 
 const idParams = z.object({ id: z.string().min(1) });
-const layoutParams = z.object({ id: z.string().min(1), kind: z.enum(LayoutCommandKind) });
+const cloneParams = z.object({ clone_id: z.string().min(1) });
 
-@RequiresScope(Scope.Settings)
 @Controller('repos')
 export class ReposController {
   constructor(
@@ -84,6 +80,22 @@ export class ReposController {
       if (!res.writableFinished) stop.abort();
     });
     return { data: await this.repos.clone(input, stop.signal) };
+  }
+
+  /** Stops a clone the Repos page started with this id. */
+  @Delete('clones/:clone_id')
+  @HttpCode(204)
+  cancelClone(@Param() params: unknown): void {
+    const { clone_id } = parseInput(cloneParams, params, 'params');
+    if (!this.repos.cancelClone(clone_id)) throw new ApiError(404, ErrorCode.NotFound, 'no clone of that id runs');
+  }
+
+  /** Publishes a Repo with no `origin` as a private GitHub repository and pushes it. */
+  @Post(':id/publish')
+  @HttpCode(200)
+  async publish(@Param() params: unknown, @Body() body: unknown): Promise<{ data: Repo }> {
+    const { id } = parseInput(idParams, params, 'params');
+    return { data: await this.repos.publish(id, parseInput(publishRepoSchema, body, 'body').name) };
   }
 
   @Post()
@@ -152,23 +164,6 @@ export class ReposController {
     const text = await readFile(path.join(repo.path, PROJECT_FILE_NAME), 'utf8').catch(() => null);
     if (text === null) throw new ApiError(404, ErrorCode.NotFound, `${repo.name} has no ${PROJECT_FILE_NAME}`);
     return { data: { name: PROJECT_FILE_NAME, text } };
-  }
-
-  /** The operator approves the exact text of a Worktree layout command they read. */
-  @Post(':id/layout-approvals')
-  @HttpCode(204)
-  async approveLayout(@Param() params: unknown, @Body() body: unknown): Promise<void> {
-    const { id } = parseInput(idParams, params, 'params');
-    const { kind, command } = parseInput(layoutApprovalBodySchema, body, 'body');
-    await this.projectFile.approve(this.repos.rowOf(id), kind, command);
-  }
-
-  @Delete(':id/layout-approvals/:kind')
-  @HttpCode(204)
-  revokeLayout(@Param() params: unknown): void {
-    const { id, kind } = parseInput(layoutParams, params, 'params');
-    this.repos.rowOf(id);
-    this.projectFile.revoke(id, kind);
   }
 
   /** The Repo's icon: the Project file's `iconPath`, then the usual places; 404 when it has none. */

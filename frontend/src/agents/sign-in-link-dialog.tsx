@@ -97,6 +97,7 @@ export function SignInLinkDialog({
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: Escape closes a modal dialog natively; the click is the backdrop
     <dialog
+      data-slot="dialog"
       ref={dialog}
       aria-labelledby="sign-in-link-title"
       onCancel={(event) => {

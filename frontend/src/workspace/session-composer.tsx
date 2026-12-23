@@ -1,6 +1,8 @@
 import type { Repo } from '@ops-console/shared';
 import {
+  DEFAULT_KEYBINDINGS,
   type EditedMessage,
+  ErrorCode,
   FollowUpBehavior,
   type Message,
   type QueuedMessage,
@@ -10,7 +12,8 @@ import {
   type SkillRef,
   sideChatCommand,
 } from '@ops-console/shared';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { z } from 'zod';
 import { ApprovalPrompts } from '../agents/approval-prompts';
 import { ConnectionTrouble } from '../agents/connection-trouble';
@@ -20,15 +23,29 @@ import { SecretRequestCards } from '../agents/secret-request-card';
 import { StopRun } from '../agents/stop-run';
 import { responseAction } from '../agents/transcript';
 import { PaperClip } from '../components/ui/attachment-viewer';
+import { buttonClasses } from '../components/ui/button';
 import { ClockIcon, PauseCircleIcon, PencilIcon, SendIcon } from '../components/ui/icons';
 import { runCommand, useCommand, useShortcutLabel } from '../keybindings/commands';
+import { compileRules, isMacPlatform, matchesShortcut } from '../keybindings/match';
+import { useActiveShortcuts, useModifierHeld } from '../keybindings/modifier-hint';
+import { ApiError } from '../lib/api';
+import { sendHint, sendKeys, useSendShortcut } from '../lib/composer-settings';
 import { useFollowUpBehavior } from '../lib/follow-up';
 import { modelShortName } from '../lib/model-names';
-import { useFanOut, useQuestions, useRunQueue, useSendMessage, useStartSideChat, warmSession } from '../lib/queries';
+import {
+  useFanOut,
+  useKeybindings,
+  useQuestions,
+  useRunQueue,
+  useSendMessage,
+  useStartSideChat,
+  warmSession,
+} from '../lib/queries';
 import { useStored } from '../lib/remember';
 import { useAttachments } from './attachments';
 import { CiteChips } from './cite-chips';
 import { addCites, clearCites, useCites, withCites } from './cites';
+import { ComposerContextStrip } from './composer-context';
 import type { ComposerCommand } from './composer-menus';
 import { ComposerSettings } from './composer-settings';
 import { type ComposerNote, StashBadge, StashMenu, useComposerStash } from './composer-stash';
@@ -37,6 +54,7 @@ import { sessionDraftKey } from './links';
 import { CHIP_CLASS, describeMention } from './mentions';
 import { listedAsSaved, MessageBox, type MessageDraft, outgoing } from './message-box';
 import type { MessageEditorHandle } from './message-editor';
+import { overBy } from './message-length';
 import { takesSeveralModels, useModelSelection } from './model-selection';
 import { draftPicksKey, useElementPicks } from './picked-elements';
 import { type RecallPosition, recallEntries, stepRecall } from './prompt-recall';
@@ -52,10 +70,35 @@ import {
   useReviewComments,
   withReviewComments,
 } from './review-comments';
+import { useSessionNavigation } from './session-navigation';
+import { noteFocus, noteSent, noteTyped } from './typing-guard';
 
 /** Whether the focus is in a place the operator types into. */
 const inField = (element: Element | null) =>
   element instanceof HTMLElement && (element.isContentEditable || element.matches('input, textarea, select'));
+
+/** Places whose keys are their own: a terminal, the right panel, the lists, a menu or a dialog. */
+const OWN_KEYS =
+  '[data-focus-area="terminals"], [data-focus-area="panel"], [data-focus-area="list"], [data-focus-area="sidebar"], dialog, [role="dialog"], [role="menu"], [role="listbox"], .xterm';
+
+/**
+ * Whether a key or a paste with the focus on `element` is stray, so it goes to the composer (t3code's focus
+ * redirect): nothing that takes text has the focus, no dialog is open, and the focus is in no place with keys of its own.
+ */
+export function strayFocus(element: Element | null): boolean {
+  if (document.querySelector('dialog[open]')) return false;
+  if (element === null || element === document.body) return true;
+  return !inField(element) && element.closest(OWN_KEYS) === null;
+}
+
+/** A key that types a character, with no modifier but Shift; Space stays the page's, which scrolls. */
+export const typesCharacter = (event: KeyboardEvent) =>
+  event.key.length === 1 &&
+  event.key !== ' ' &&
+  !event.ctrlKey &&
+  !event.metaKey &&
+  !event.altKey &&
+  !event.isComposing;
 
 /**
  * What the last edit, delete or Edit from here (`rewound`) did to the files, until the operator closes it or sends
@@ -148,6 +191,51 @@ export function SessionComposer({
   useEffect(() => {
     if (!inField(document.activeElement)) editor.current?.focusEnd();
   }, []);
+  // The typing guard watches the box: an Approval that comes in mid-word waits for a pause.
+  useEffect(() => {
+    const box = frame.current;
+    if (!box) return;
+    const typed = (event: Event) => event.target instanceof HTMLElement && event.target.isContentEditable;
+    const onKey = (event: KeyboardEvent) => typed(event) && noteTyped(id);
+    const onIn = (event: FocusEvent) => typed(event) && noteFocus(id, true);
+    const onOut = (event: FocusEvent) => typed(event) && noteFocus(id, false);
+    box.addEventListener('keydown', onKey, true);
+    box.addEventListener('focusin', onIn);
+    box.addEventListener('focusout', onOut);
+    return () => {
+      box.removeEventListener('keydown', onKey, true);
+      box.removeEventListener('focusin', onIn);
+      box.removeEventListener('focusout', onOut);
+    };
+  }, [id]);
+  // A key typed or a paste made with the focus on nothing that takes it goes into the box (type-to-focus and
+  // paste-to-focus). A side chat's composer leaves them to the page's own.
+  // A key a shortcut is bound to stays the shortcut's, even a bare letter the operator bound in Settings › Keybindings.
+  const rules = useKeybindings().data?.data.rules ?? DEFAULT_KEYBINDINGS;
+  const compiled = useMemo(() => compileRules(rules), [rules]);
+  const bound = useRef(compiled);
+  bound.current = compiled;
+  useEffect(() => {
+    if (secondary) return;
+    const mac = isMacPlatform();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || !typesCharacter(event) || !strayFocus(document.activeElement)) return;
+      if (bound.current.some((rule) => matchesShortcut(event, rule.shortcut, mac))) return;
+      // The key itself lands in the box: the focus moves before the browser types it.
+      editor.current?.focusEnd();
+    };
+    const onPaste = (event: ClipboardEvent) => {
+      if (event.defaultPrevented || !event.clipboardData || !strayFocus(document.activeElement)) return;
+      event.preventDefault();
+      editor.current?.paste(event.clipboardData);
+    };
+    window.addEventListener('keydown', onKey);
+    document.addEventListener('paste', onPaste);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('paste', onPaste);
+    };
+  }, [secondary]);
   // A run waiting on an Agent question is still going: its question is answered in the panel, and a message queues.
   const running =
     session.state === SessionState.Working ||
@@ -155,12 +243,18 @@ export function SessionComposer({
     session.state === SessionState.WaitingInput;
   const queued = session.queued_messages;
   const held = queued.length > 0 && !running;
+  // No turn yet: Mod+Enter starts it in the background.
+  const unstarted = messages.length === 0 && !running;
   const [followUp] = useFollowUpBehavior();
+  const sendShortcut = useSendShortcut();
   const message = outgoing(active);
   const { uploading } = message;
   // Review comments from the Diff panel go with the message, after the operator's words (T3 Code's comment chips).
   // Cited passages go too, before the operator's words (t3code's Cite).
   const empty = message.empty && comments.length === 0 && (edit !== null || cites.length === 0);
+  // What the daemon counts against its cap: the words with their files, and the Cites and comments that go with them.
+  const sendLength = (edit ? message.text : withReviewComments(withCites(message.text, cites), comments)).trim().length;
+  const tooLong = overBy(sendLength) > 0;
   const [question] = useQuestions(id).data ?? [];
   // Why a steer went to the queue, what the stash did: under the box until the next send.
   const [note, setNote] = useState<ComposerNote | null>(null);
@@ -222,6 +316,7 @@ export function SessionComposer({
   const submit = (alternate = false): boolean => {
     // Steer or Queue: Enter does the browser's Follow-up behaviour, mod+Enter the other (t3code's composer).
     const steer = (followUp === FollowUpBehavior.Steer) !== alternate;
+    if (tooLong) return false;
     if (edit) {
       if (empty || uploading) return false;
       const messageId = edit.message_id;
@@ -246,6 +341,7 @@ export function SessionComposer({
       return true;
     }
     if (empty || uploading) return false;
+    noteSent(id);
     // `/side <question>` and `/btw <question>` ask in a side chat, also while the agent works (t3code).
     const sideQuestion = sideChats ? sideChatCommand(text) : null;
     if (sideQuestion !== null && attachments.items.length === 0 && elements.picks.length === 0) {
@@ -389,6 +485,11 @@ export function SessionComposer({
     if (secondary || running || edit || !ownsKeys() || !submit()) return false;
     runCommand('session.next');
   });
+  // The first message of a Session with no turn yet: it runs on, and New Session opens in the same Repo.
+  useCommand('composer.sendBackground', () => {
+    if (secondary || edit || !unstarted || !ownsKeys() || !submit()) return false;
+    useSessionNavigation.getState().requestNew(session.repo_id ?? 'none');
+  });
   useCommand('composer.sendAndNewSession', () => {
     if (secondary || edit || !ownsKeys() || !submit()) return false;
     runCommand('session.new');
@@ -423,26 +524,70 @@ export function SessionComposer({
       : resumable
         ? 'Resume'
         : 'Send';
-  const otherKey = alternateKey ?? 'mod+Enter';
-  const sendTitle = edit
-    ? 'Enter saves the edit; the message keeps its place in the queue.'
-    : running
+  const mac = isMacPlatform();
+  // The hints name the key Settings › Chat › Send shortcut sends with.
+  const { send: sendKey } = sendKeys(sendShortcut, text, mac);
+  // With mod+Enter as the send key, the other action has no key of its own.
+  const otherKey = sendKey === 'Enter' ? (alternateKey ?? 'mod+Enter') : null;
+  const otherPart = (does: string) => (otherKey ? `; ${otherKey} ${does}` : '');
+  // Held Mod names what Mod+Enter does here (docs/specs/cli-and-keys.md 22).
+  const modHeld = useModifierHeld();
+  const modEnterCommand = running
+    ? 'composer.sendAlternate'
+    : unstarted
+      ? 'composer.sendBackground'
+      : 'composer.sendAndNextSession';
+  const [modEnterKey] = useActiveShortcuts([modEnterCommand], modHeld && !secondary && !edit, {
+    composerFocus: true,
+    turnRunning: running,
+    sessionUnstarted: unstarted,
+  });
+  const modEnterWords =
+    modEnterCommand === 'composer.sendAlternate'
       ? followUp === FollowUpBehavior.Steer
-        ? `The agent is working. Enter steers this into the running turn; ${otherKey} queues it.`
-        : `The agent is working. Enter queues this for when the turn ends; ${otherKey} steers it in.`
-      : resumable
-        ? 'Resume: the oldest queued message starts. Enter in the empty box does the same.'
-        : uploading
-          ? 'Waiting for the attached files to upload'
-          : 'Enter sends. Shift+Enter adds a new line.';
+        ? 'Queue'
+        : 'Steer'
+      : modEnterCommand === 'composer.sendBackground'
+        ? 'Start in background'
+        : 'Send and next';
+  const sendTitle = tooLong
+    ? 'The message is over the 120,000-character limit. Shorten it, or attach the long part as a file.'
+    : edit
+      ? `${sendKey} saves the edit; the message keeps its place in the queue.`
+      : running
+        ? followUp === FollowUpBehavior.Steer
+          ? `The agent is working. ${sendKey} steers this into the running turn${otherPart('queues it')}.`
+          : `The agent is working. ${sendKey} queues this for when the turn ends${otherPart('steers it in')}.`
+        : resumable
+          ? `Resume: the oldest queued message starts. ${sendKey} in the empty box does the same.`
+          : uploading
+            ? 'Waiting for the attached files to upload'
+            : sendHint(sendShortcut, text, mac);
+
+  // Retry on a failed turn sends the operator's last message again, its skill with it (t3code's error banner).
+  const lastPrompt = messages.findLast((one) => one.role === 'user' && one.parts.some((part) => 'text' in part));
+  const retry = () => {
+    if (!lastPrompt) return;
+    setNote(null);
+    const said = lastPrompt.parts.map((part) => ('text' in part ? part.text : '')).join('\n');
+    send.mutate({
+      text: said,
+      ...(lastPrompt.skill ? { skill: { kind: lastPrompt.skill.kind, name: lastPrompt.skill.name } } : {}),
+    });
+  };
+
+  // The Session's agent has no account to run on: an alert with the way to Settings › Accounts, not a status line.
+  const noAccount =
+    send.error instanceof ApiError && send.error.code === ErrorCode.NoAccount ? send.error.message : null;
 
   return (
     <div
       ref={frame}
       data-focus-area="composer"
+      data-slot="composer"
       data-composer
       data-empty={empty}
-      className="flex flex-col gap-2 px-6 pb-4"
+      className="mx-auto flex w-full max-w-(--chat-max-width) flex-col gap-2 px-6 pb-4"
     >
       <ApprovalPrompts sessionId={id} />
       <SecretRequestCards sessionId={id} />
@@ -451,9 +596,34 @@ export function SessionComposer({
       {session.state === SessionState.Failed && session.last_error && (
         <div
           role="alert"
-          className="rounded-lg border border-accent-300 bg-accent-100 px-3 py-2 text-accent-900 text-xs"
+          className="flex items-center gap-3 rounded-lg border border-accent-300 bg-accent-100 px-3 py-2 text-accent-900 text-xs"
         >
-          {session.last_error}
+          <span className="min-w-0 flex-1">{session.last_error}</span>
+          {lastPrompt && (
+            <button
+              type="button"
+              disabled={send.isPending}
+              title="Send your last message again"
+              onClick={retry}
+              className={buttonClasses({ className: 'flex-none px-3 py-1.25 text-xs text-text' })}
+            >
+              Retry
+            </button>
+          )}
+        </div>
+      )}
+      {noAccount && (
+        <div
+          role="alert"
+          className="flex items-center gap-3 rounded-lg border border-accent-300 bg-accent-100 px-3 py-2 text-accent-900 text-xs"
+        >
+          <span className="min-w-0 flex-1">{noAccount}</span>
+          <Link
+            to="/settings?tab=accounts"
+            className={buttonClasses({ className: 'flex-none px-3 py-1.25 text-xs no-underline text-text' })}
+          >
+            Open Accounts
+          </Link>
         </div>
       )}
       {reverted && <RevertNote reverted={reverted} onClose={onRevertedClose} />}
@@ -507,6 +677,7 @@ export function SessionComposer({
           label={edit ? 'Edit queued message' : 'Message'}
           handle={editor}
           takesPicks={takesPicks}
+          length={sendLength}
           above={
             stash.open && (
               <StashMenu
@@ -524,15 +695,15 @@ export function SessionComposer({
           }
           placeholder={
             edit
-              ? 'Edit the queued message. Enter saves it in its place.'
+              ? `Edit the queued message. ${sendKey} saves it in its place.`
               : question
                 ? 'Answer the question above. A message typed here waits in the queue.'
                 : running
                   ? followUp === FollowUpBehavior.Steer
-                    ? 'The agent is working. Enter steers this into the running turn.'
-                    : 'The agent is working. Enter queues this for when the turn ends.'
+                    ? `The agent is working. ${sendKey} steers this into the running turn.`
+                    : `The agent is working. ${sendKey} queues this for when the turn ends.`
                   : held
-                    ? 'The queue is on hold. Enter in the empty box resumes it; a new message joins it and resumes it.'
+                    ? `The queue is on hold. ${sendKey} in the empty box resumes it; a new message joins it and resumes it.`
                     : secondary
                       ? 'Ask a side question. The Session keeps working.'
                       : 'Ask anything. @ files, $ skills, / commands, & repos'
@@ -542,7 +713,8 @@ export function SessionComposer({
           onSubmit={() => void submit()}
           onKey={onKey}
           status={
-            send.isError && (
+            send.isError &&
+            noAccount === null && (
               <span role="alert" className="text-xs text-accent-700">
                 {send.error.message}
               </span>
@@ -565,12 +737,20 @@ export function SessionComposer({
                   Cancel
                 </button>
               )}
+              {modEnterKey && (
+                <kbd
+                  data-send-hint
+                  className="flex-none rounded-sm border border-line bg-card px-1.5 py-0.5 font-mono text-[11px] text-neutral-800 shadow-sm"
+                >
+                  {modEnterKey} {modEnterWords}
+                </kbd>
+              )}
               {(!running || !empty || edit) && (
                 <button
                   type="button"
                   aria-label={sendLabel}
                   title={sendTitle}
-                  disabled={(empty && !resumable) || uploading || busy}
+                  disabled={(empty && !resumable) || uploading || busy || tooLong}
                   onClick={() => void submit()}
                   className="flex size-10 flex-none cursor-pointer items-center justify-center rounded-full border-0 bg-accent text-on-fill shadow-sm transition-colors hover:bg-accent-600 disabled:cursor-not-allowed disabled:bg-neutral-300 disabled:text-neutral-600 disabled:shadow-none"
                 >
@@ -593,6 +773,7 @@ export function SessionComposer({
           }
         />
       </div>
+      {!secondary && <ComposerContextStrip session={session} repos={repos} started={messages.length > 0} />}
       {note && (
         <p
           role="status"
@@ -914,7 +1095,8 @@ function RevertNote({
                 ? 'Prompt deleted. No files to put back.'
                 : 'No files to put back. The edited message runs again.'
             : `Put back ${reverted.files.length} ${reverted.files.length === 1 ? 'file' : 'files'} (+${reverted.insertions} −${reverted.deletions}): ${reverted.files.join(', ')}`}
-        {result.unrestored.length > 0 && ` Not put back, no checkpoint holds them: ${result.unrestored.join(', ')}.`}
+        {result.unrestored.length > 0 &&
+          ` Not put back, with no checkpoint at that turn or another Session working in them: ${result.unrestored.join(', ')}.`}
       </span>
       <button
         type="button"

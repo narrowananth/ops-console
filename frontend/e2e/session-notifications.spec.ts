@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test, type WebSocketRoute } from '@playwright/test';
+import { dropdown, pick } from './dropdown';
 import { fakeSession } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
@@ -8,12 +9,6 @@ const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FI
 const NOW = new Date().toISOString();
 const OPEN = fakeSession({ id: 's1', title: 'Fix the cart', branch: 'fix/cart', created_at: NOW, last_active_at: NOW });
 const OTHER = fakeSession({ id: 's2', title: 'Tidy the logs', branch: 'tidy', created_at: NOW, last_active_at: NOW });
-const SNOOZED = fakeSession({
-  id: 's3',
-  title: 'Later',
-  snoozed_at: NOW,
-  snoozed_until: new Date(Date.now() + 3_600_000).toISOString(),
-});
 const ARCHIVED = fakeSession({ id: 's4', title: 'Old work', archived_at: NOW });
 
 type Recorded = {
@@ -116,7 +111,7 @@ async function prepare(page: Page, options: { focused: boolean; storage: Record<
       },
     }),
   );
-  const sessions = { list: [OPEN, OTHER, SNOOZED, ARCHIVED] };
+  const sessions = { list: [OPEN, OTHER, ARCHIVED] };
   let listed = 0;
   await page.route(/\/api\/sessions\?/, async (route) => {
     const kind = new URL(route.request().url()).searchParams.get('kind');
@@ -166,7 +161,7 @@ test('with the page behind, each Session event shows one system notification, an
   });
   await page.goto(`${daemon.url}/settings?tab=notifications#token=${daemon.token}`);
   const ws = await socket();
-  await expect(page.getByLabel('Session notifications')).toHaveValue('notifications');
+  await expect(dropdown(page, 'Session notifications')).toHaveText('Notifications only');
 
   send(ws, 'approval.requested', { approval_id: 'a1', session_id: 's1', kind: 'command', summary: 'rm -rf build' });
   // The same request again, as a reconnect could send it, stays quiet.
@@ -175,10 +170,9 @@ test('with the page behind, each Session event shows one system notification, an
   send(ws, 'session.finished', finished('s1', 'm1', 'rate_limited'));
   send(ws, 'session.finished', finished('s2', 'm2', 'failed'));
   send(ws, 'session.finished', finished('s1', 'm3', 'done'));
-  // A stopped run, a job's run, a snoozed Session's turn and anything of an archived Session stay quiet.
+  // A stopped run, a job's run and anything of an archived Session stay quiet.
   send(ws, 'session.finished', finished('s2', 'm4', 'stopped'));
   send(ws, 'session.finished', finished('s2', 'm5', 'done', 'console'));
-  send(ws, 'session.finished', finished('s3', 'm6', 'done'));
   send(ws, 'approval.requested', { approval_id: 'a2', session_id: 's4', kind: 'command', summary: 'ls' });
   await expect
     .poll(() => shown(page))
@@ -196,10 +190,6 @@ test('with the page behind, each Session event shows one system notification, an
   // Two Sessions have unread notifications: the tab's icon carries the count.
   await expect(badge(page)).toHaveCount(1);
   await expect(page.locator('link[data-notification-badge="own"]')).toHaveAttribute('rel', 'x-unbadged-icon');
-
-  // A failure needs the operator even while the Session is snoozed.
-  send(ws, 'session.finished', finished('s3', 'm7', 'failed'));
-  await expect.poll(async () => (await shown(page)).length).toBe(6);
 
   const clicked = await page.evaluate(() => {
     const stubbed = window as unknown as Recorded;
@@ -289,7 +279,7 @@ test('sound plays per event: a chime when a turn completes, a repeated note when
   await page.waitForTimeout(100);
   expect(await played(page)).toHaveLength(4);
 
-  await page.getByLabel('Session notifications').selectOption('off');
+  await pick(dropdown(page, 'Session notifications'), 'Off');
   send(ws, 'session.finished', finished('s2', 'm3', 'done'));
   await page.waitForTimeout(700);
   expect(await played(page)).toHaveLength(4);
@@ -317,8 +307,7 @@ test('screen readers hear other Sessions in the background, and the open Session
   await expect(background).toHaveText('Failed: Tidy the logs');
   send(ws, 'session.finished', finished('s2', 'm2', 'stopped'));
   await expect(background).toHaveText('Stopped: Tidy the logs');
-  // The open Session and a snoozed one say nothing in the background.
-  send(ws, 'session.finished', finished('s3', 'm3', 'done'));
+  // The open Session says nothing in the background.
   send(ws, 'session.finished', finished('s1', 'm4', 'done'));
   await page.waitForTimeout(200);
   await expect(background).toHaveText('Stopped: Tidy the logs');
@@ -355,7 +344,7 @@ test('screen readers hear other Sessions in the background, and the open Session
   await expect(detail).toHaveText('');
 
   await page.goto(`${daemon.url}/settings?tab=notifications`);
-  await page.getByLabel('Screen reader announcements').selectOption('everything');
+  await pick(dropdown(page, 'Screen reader announcements'), 'Everything');
   await page.goto(`${daemon.url}/sessions?session=s1`);
   const next = await socket(2);
   await expect(page.getByRole('main')).toContainText('Tidy the logs');
@@ -404,16 +393,44 @@ test('a browser that used the console keeps its chime and alerts in the mode; a 
       for (const [key, value] of Object.entries(entries)) localStorage.setItem(key, value);
     }, storage);
     await page.goto(`${daemon.url}/settings?tab=notifications#token=${daemon.token}`);
-    const value = await page.getByLabel('Session notifications').inputValue();
+    const value = await dropdown(page, 'Session notifications').textContent();
     await context.close();
     return value;
   };
   // The chime was on unless turned off.
-  expect(await mode({ 'ops-console:workspace.list.folded': '[]' })).toBe('sound');
+  expect(await mode({ 'ops-console:workspace.list.folded': '[]' })).toBe('Sound only');
   expect(await mode({ 'ops-console:notify.sound': 'false', 'ops-console:agent-runs.alert-ends': 'true' })).toBe(
-    'notifications',
+    'Notifications only',
   );
-  expect(await mode({ 'ops-console:agent-runs.alert-needs-you': 'true' })).toBe('notifications-and-sound');
-  expect(await mode({ 'ops-console:notify.sound': 'false' })).toBe('off');
-  expect(await mode({})).toBe('off');
+  expect(await mode({ 'ops-console:agent-runs.alert-needs-you': 'true' })).toBe('Notifications with sound');
+  expect(await mode({ 'ops-console:notify.sound': 'false' })).toBe('Off');
+  expect(await mode({})).toBe('Off');
+});
+
+test('Only when a Session needs you skips finished turns and keeps the ones that need the operator', async ({
+  page,
+}) => {
+  const { socket } = await prepare(page, {
+    focused: false,
+    storage: { 'ops-console:notify.mode': '"notifications-and-sound"' },
+  });
+  await page.goto(`${daemon.url}/settings?tab=notifications#token=${daemon.token}`);
+  const ws = await socket();
+  const needsYou = page.getByRole('switch', { name: 'Only when a Session needs you' });
+  await expect(needsYou).not.toBeChecked();
+  await needsYou.click();
+  await expect(needsYou).toBeChecked();
+
+  send(ws, 'session.finished', finished('s1', 'm1', 'done'));
+  send(ws, 'approval.requested', { approval_id: 'a1', session_id: 's2', kind: 'command', summary: 'ls' });
+  send(ws, 'session.finished', finished('s1', 'm2', 'failed'));
+  await expect
+    .poll(() => shown(page))
+    .toEqual([
+      ['Approval needed', 'Tidy the logs'],
+      ['Session failed', 'Fix the cart'],
+    ]);
+  // No completion chime either: only the notes for a Session that needs the operator.
+  await expect.poll(async () => (await played(page)).includes(987.8)).toBe(true);
+  expect(await played(page)).not.toContain(784);
 });

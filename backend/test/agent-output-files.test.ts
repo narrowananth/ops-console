@@ -59,7 +59,7 @@ describe('Output files (agent-output-files)', () => {
     ]);
   });
 
-  it('serves a file with the viewer’s type: PDF as itself, HTML and SVG as a download type', async () => {
+  it('serves a file with the viewer’s type: PDF as itself, HTML and SVG as a sandboxed download', async () => {
     const ctx = await start();
     await mkdir(ctx.folder, { recursive: true });
     await writeFile(path.join(ctx.folder, 'a.pdf'), 'pdf');
@@ -68,10 +68,14 @@ describe('Output files (agent-output-files)', () => {
     const pdf = await ctx.http.get(`/sessions/${ctx.id}/outputs/a.pdf`);
     expect(pdf.headers['content-type']).toContain('application/pdf');
     expect(pdf.body.toString()).toBe('pdf');
-    for (const name of ['page.html', 'pic.svg'])
-      expect((await ctx.http.get(`/sessions/${ctx.id}/outputs/${name}`)).headers['content-type']).toContain(
-        'application/octet-stream',
-      );
+    for (const name of ['page.html', 'pic.svg']) {
+      const served = await ctx.http.get(`/sessions/${ctx.id}/outputs/${name}`);
+      expect(served.headers['content-type']).toContain('application/octet-stream');
+      expect(served.headers['content-disposition']).toBe('attachment');
+      // Opened by itself, its script would run in an opaque origin, never as the console.
+      expect(served.headers['content-security-policy']).toMatch(/^sandbox; default-src 'none'/);
+      expect(served.headers['x-content-type-options']).toBe('nosniff');
+    }
   });
 
   it('serves nothing outside the folder: a path, a symlink, a dot file, a missing file, another Session', async () => {

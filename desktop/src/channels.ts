@@ -32,3 +32,16 @@ export const NOTIFICATION_BADGE_CHANNEL = 'ops-console:notification-badge';
 export const WINDOW_BAR_THEME_CHANNEL = 'ops-console:window-bar-theme';
 /** The OS's preferred interface languages and its regional locale (sync): the page's System default language and times. */
 export const SYSTEM_LOCALES_CHANNEL = 'ops-console:system-locales';
+/** Settings › General › SnapShot: its state, the switch, a take (Take without text), System Settings (invoke). */
+export const SNAPSHOT_CHANNEL = 'ops-console:snapshot';
+/** A SnapShot's capture, missing permission or failure, to the main window's page. */
+export const SNAPSHOT_EVENT_CHANNEL = 'ops-console:snapshot-event';
+/** The facts of a right click, to the page that draws the text-field menu; and the action it picked, back. */
+export const TEXT_MENU_CHANNEL = 'ops-console:text-menu';
+export const TEXT_MENU_ACTION_CHANNEL = 'ops-console:text-menu-action';
+/** A file row dragged out of the page: the app starts the OS drag with that file. */
+export const DRAG_OUT_CHANNEL = 'ops-console:drag-out';
+/** The console's interface language: the app's menus, dialogs and spelling follow it. */
+export const LANGUAGE_CHANNEL = 'ops-console:language';
+/** Whether a middle click pastes the primary selection, as the Linux desktop sets it (sync). */
+export const PRIMARY_PASTE_CHANNEL = 'ops-console:primary-paste';

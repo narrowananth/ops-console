@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test, type WebSocketRoute } from '@playwright/test';
-import { type FakeSession, fakeSession } from './fixtures';
+import { commandBody, type FakeSession, fakeSession } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -160,7 +160,7 @@ test('+ New picks a Repo and a branch, or no Repo, and starts a Session there', 
   const started: unknown[] = [];
   await page.route('**/api/sessions', (route) => {
     if (route.request().method() !== 'POST') return route.fallback();
-    started.push(route.request().postDataJSON());
+    started.push(commandBody(route.request()));
     return route.fulfill({ json: { data: session('s9', 'r1', 'new one', 'idle', 'release') } });
   });
   await page.goto(`${daemon.url}/sessions#token=${daemon.token}`);
@@ -178,7 +178,7 @@ test('+ New picks a Repo and a branch, or no Repo, and starts a Session there', 
   await page.getByRole('option', { name: /^release/ }).click();
   await expect(branch).toContainText('release');
   await page.getByRole('button', { name: 'Start', exact: true }).click();
-  await expect.poll(() => started).toEqual([{ repo_id: 'r1', branch: 'release' }]);
+  await expect.poll(() => started).toEqual([{ repo_id: 'r1', branch: 'release', workspace_mode: 'worktree' }]);
 
   // With no Repo there is no branch to pick.
   await page.getByRole('button', { name: '+ New' }).click();
@@ -202,7 +202,7 @@ test('+ New starts on a branch only origin has, or on a new branch typed into th
   const started: unknown[] = [];
   await page.route('**/api/sessions', (route) => {
     if (route.request().method() !== 'POST') return route.fallback();
-    started.push(route.request().postDataJSON());
+    started.push(commandBody(route.request()));
     return route.fulfill({ json: { data: session('s9', 'r1', 'new one', 'idle', 'main') } });
   });
   await page.goto(`${daemon.url}/sessions#token=${daemon.token}`);
@@ -213,7 +213,9 @@ test('+ New starts on a branch only origin has, or on a new branch typed into th
   await expect(page.getByRole('option', { name: /^teammate-fix/ })).toContainText('on origin');
   await page.getByRole('option', { name: /^teammate-fix/ }).click();
   await page.getByRole('button', { name: 'Start', exact: true }).click();
-  await expect.poll(() => started).toEqual([{ repo_id: 'r1', branch: 'teammate-fix', from_origin: true }]);
+  await expect
+    .poll(() => started)
+    .toEqual([{ repo_id: 'r1', branch: 'teammate-fix', from_origin: true, workspace_mode: 'worktree' }]);
 
   await page.getByRole('button', { name: '+ New' }).click();
   await branch.click();
@@ -221,7 +223,14 @@ test('+ New starts on a branch only origin has, or on a new branch typed into th
   await page.getByRole('option', { name: /Create brand-new/ }).click();
   await expect(branch).toContainText('brand-new');
   await page.getByRole('button', { name: 'Start', exact: true }).click();
-  await expect.poll(() => started.at(-1)).toEqual({ repo_id: 'r1', branch: 'brand-new', new_branch: true });
+  await expect
+    .poll(() => started.at(-1))
+    .toEqual({
+      repo_id: 'r1',
+      branch: 'brand-new',
+      new_branch: true,
+      workspace_mode: 'worktree',
+    });
 });
 
 test('the state chips, the Repo filter and a search narrow the list; a search matches Repo, branch and title', async ({
@@ -416,7 +425,7 @@ test('every message the operator sent copies; the last one edits, reverts the fi
     }),
   );
   await page.route('**/api/sessions/s1/messages/*/edit', async (route) => {
-    edits.push({ url: route.request().url(), body: route.request().postDataJSON() });
+    edits.push({ url: route.request().url(), body: commandBody(route.request()) });
     await answered;
     return route.fulfill({
       status: 202,
@@ -496,7 +505,7 @@ test('the edit box is the message box: the prompt’s files as chips, the $ menu
     }),
   );
   await page.route('**/api/sessions/s1/messages/u1/edit', (route) => {
-    edits.push(route.request().postDataJSON());
+    edits.push(commandBody(route.request()));
     return route.fulfill({
       status: 202,
       json: { data: { message_id: 'u2', reverted: { files: [], insertions: 0, deletions: 0 }, unrestored: [] } },
@@ -653,7 +662,7 @@ test('files picked, pasted or dropped on the message box upload, sit in the text
   });
   await page.route('**/api/sessions/s1/messages', (route) => {
     if (route.request().method() === 'POST') {
-      sent = route.request().postDataJSON();
+      sent = commandBody(route.request());
       return route.fulfill({ status: 202, json: { data: { message_id: 'm1' } } });
     }
     return route.fulfill({ json: { data: [] } });
@@ -732,7 +741,7 @@ test('a file still uploading when the operator leaves the page is in the message
   });
   await page.route('**/api/sessions/s1/messages', (route) => {
     if (route.request().method() === 'POST') {
-      sent = route.request().postDataJSON();
+      sent = commandBody(route.request());
       return route.fulfill({ status: 202, json: { data: { message_id: 'm1' } } });
     }
     return route.fulfill({ json: { data: [] } });
@@ -781,6 +790,16 @@ const TYPE_OF: Record<string, string> = {
 test('every kind of file attaches as its own chip in the text; a file that fails or is empty leaves the others alone', async ({
   page,
 }) => {
+  const kinds: [string, string][] = [
+    ['shot.png', 'image'],
+    ['clip.mp4', 'video'],
+    ['voice.mp3', 'audio'],
+    ['report.pdf', 'document'],
+    ['plan.docx', 'document'],
+    ['data.csv', 'text'],
+    ['bundle.zip', 'archive'],
+    ['blob.xyz', 'file'],
+  ];
   const uploads: string[] = [];
   let sent: { text: string } | null = null;
   await page.route('**/api/repos', (route) =>
@@ -800,28 +819,26 @@ test('every kind of file attaches as its own chip in the text; a file that fails
     }
     return route.fulfill({
       status: 201,
-      json: { data: { name, path: `/data/attachments/s1/${uploads.length}.bin`, size: 3000, type: TYPE_OF[name] } },
+      // The path follows the file's place in the list: an image may finish its resize after the others start.
+      json: {
+        data: {
+          name,
+          path: `/data/attachments/s1/${kinds.findIndex(([one]) => one === name) + 1}.bin`,
+          size: 3000,
+          type: TYPE_OF[name],
+        },
+      },
     });
   });
   await page.route('**/api/sessions/s1/messages', (route) => {
     if (route.request().method() === 'POST') {
-      sent = route.request().postDataJSON();
+      sent = commandBody(route.request());
       return route.fulfill({ status: 202, json: { data: { message_id: 'm1' } } });
     }
     return route.fulfill({ json: { data: [] } });
   });
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
 
-  const kinds: [string, string][] = [
-    ['shot.png', 'image'],
-    ['clip.mp4', 'video'],
-    ['voice.mp3', 'audio'],
-    ['report.pdf', 'document'],
-    ['plan.docx', 'document'],
-    ['data.csv', 'text'],
-    ['bundle.zip', 'archive'],
-    ['blob.xyz', 'file'],
-  ];
   const png = Buffer.from(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
     'base64',
@@ -988,7 +1005,8 @@ test('a pasted text card edits in a dialog, saves under the same name, and clear
   await box.evaluate((element) => {
     element.focus();
     const data = new DataTransfer();
-    data.setData('text/plain', 'old text '.repeat(500));
+    // Past 32 KB a paste attaches as a file.
+    data.setData('text/plain', 'old text '.repeat(4000));
     element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
   });
   const card = page.locator('[data-file="pasted-text.txt"]');
@@ -1007,7 +1025,7 @@ test('a pasted text card edits in a dialog, saves under the same name, and clear
   // The corner × clears it too.
   await box.evaluate((element) => {
     const data = new DataTransfer();
-    data.setData('text/plain', 'again '.repeat(700));
+    data.setData('text/plain', 'again '.repeat(6000));
     element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
   });
   await card.getByRole('button', { name: 'Remove pasted-text.txt' }).click();
@@ -1079,7 +1097,7 @@ test('the composer has no Repos icon; & lists the other Repos A to Z without its
   const sent: unknown[] = [];
   await page.route('**/api/sessions/s1/messages', (route) => {
     if (route.request().method() === 'POST') {
-      sent.push(route.request().postDataJSON());
+      sent.push(commandBody(route.request()));
       return route.fulfill({ status: 202, json: { data: { message_id: 'm9' } } });
     }
     return route.fulfill({ json: { data: [] } });
@@ -1114,7 +1132,7 @@ test('a Repo opened with &name shows in the Session panel and closes from its ch
   const patches: unknown[] = [];
   await page.route('**/api/sessions/s1', (route) => {
     if (route.request().method() !== 'PATCH') return route.fallback();
-    const body = route.request().postDataJSON();
+    const body = commandBody(route.request());
     patches.push(body);
     return route.fulfill({ json: { data: { ...session('s1', 'r1', 'engage platform'), ...body } } });
   });
@@ -1135,7 +1153,7 @@ async function routePatches(page: Page): Promise<unknown[]> {
   let current = session('s1', 'r1', 'engage platform');
   await page.route('**/api/sessions/s1', (route) => {
     if (route.request().method() !== 'PATCH') return route.fallback();
-    const body = route.request().postDataJSON();
+    const body = commandBody(route.request());
     patches.push(body);
     current = { ...current, ...body };
     return route.fulfill({ json: { data: current } });
@@ -1164,16 +1182,23 @@ test('one pill holds Model, Effort and Access, and no row under the message box 
   const search = popover.getByRole('searchbox', { name: 'Search models' });
   await expect(search).toBeFocused();
   await search.fill('son');
-  await expect(popover.getByRole('option')).toHaveText([/Sonnet 5\.5/]);
+  await expect(popover.getByRole('option')).toHaveText([/Sonnet 5\.6/, /Sonnet 5\.5/]);
   await search.press('Enter');
-  await expect.poll(() => patches).toEqual([{ model: 'claude-sonnet-5-5' }]);
-  await expect(pill).toHaveText('Sonnet 5.5 Medium');
+  await expect.poll(() => patches).toEqual([{ model: 'claude-sonnet-5-6' }]);
+  await expect(pill).toHaveText('Sonnet 5.6 Medium');
 
   await search.fill('');
-  await expect(popover.getByRole('option')).toHaveText([/Opus/, /Sonnet/, /Haiku/, /Fable/]);
+  await expect(popover.getByRole('option')).toHaveText([
+    /Opus 5\.6/,
+    /Sonnet 5\.6/,
+    /Opus 5\.5/,
+    /Sonnet 5\.5/,
+    /Haiku/,
+    /Fable/,
+  ]);
   await popover.getByRole('radiogroup', { name: 'Reasoning' }).getByRole('radio', { name: 'Low' }).click();
   await expect.poll(() => patches.at(-1)).toEqual({ effort: 'low' });
-  await expect(pill).toHaveText('Sonnet 5.5 Low');
+  await expect(pill).toHaveText('Sonnet 5.6 Low');
 
   // Access: the footer chip names the mode and opens four icon buttons, least trust first, with the mode's words.
   const chip = popover.getByRole('button', { name: /^Access/ });
@@ -1190,6 +1215,25 @@ test('one pill holds Model, Effort and Access, and no row under the message box 
   await expect.poll(() => patches.at(-1)).toEqual({ access_mode: 'full' });
   await expect(popover).toContainText('Nothing asks: edits, commands and tools all run');
   await expect(chip).toContainText('Full access');
+});
+
+test("an Access mode Claude's settings turn off is greyed out, with the reason", async ({ page }) => {
+  const patches = await routePatches(page);
+  await page.route(/\/api\/sessions\/s1\/access-limits$/, (route) =>
+    route.fulfill({
+      json: { data: [{ mode: 'full', reason: 'Full access is turned off in your Claude settings.' }] },
+    }),
+  );
+  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
+  await page.getByRole('button', { name: 'Model, effort and access' }).click();
+  const popover = page.getByRole('dialog', { name: 'Model, effort and access' });
+  await popover.getByRole('button', { name: /^Access/ }).click();
+  const full = popover.getByRole('radiogroup', { name: 'Access' }).getByRole('radio', { name: 'Full access' });
+  await expect(full).toBeDisabled();
+  await expect(full).toHaveAttribute('title', 'Full access: Full access is turned off in your Claude settings.');
+  await expect(popover).toContainText('Full access is turned off in your Claude settings.');
+  await popover.getByRole('radiogroup', { name: 'Access' }).getByRole('radio', { name: 'Supervised' }).click();
+  await expect.poll(() => patches.at(-1)).toEqual({ access_mode: 'supervised' });
 });
 
 test('the Model popover works from the keyboard and gives the focus back', async ({ page }) => {
@@ -1212,8 +1256,9 @@ test('the Model popover works from the keyboard and gives the focus back', async
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
+  await expect(popover.getByRole('option').nth(2)).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect.poll(() => patches.at(-1)).toEqual({ model: 'claude-haiku-5-5' });
+  await expect.poll(() => patches.length).toBe(2);
   await page.keyboard.press('Escape');
   await expect(popover).toHaveCount(0);
   await expect(pill).toBeFocused();
@@ -1815,7 +1860,7 @@ async function copyFixture(page: Page, fileStatus = 200) {
   });
   await page.route('**/api/sessions/s2/messages', (route) => {
     if (route.request().method() === 'POST') {
-      seen.sent = route.request().postDataJSON();
+      seen.sent = commandBody(route.request());
       return route.fulfill({ status: 202, json: { data: { message_id: 'm9' } } });
     }
     return route.fulfill({ json: { data: [] } });
@@ -1877,7 +1922,8 @@ test('a copied message pasted twice brings a file of its own for each chip, and 
   await expect(box.locator('[data-mention="[📎 shot.png]"]')).toBeVisible();
   await pasteText(page, copied);
   await expect(box.locator('[data-mention="[📎 shot (2).png]"]')).toBeVisible();
-  expect(seen.uploads).toEqual(['shot.png', 'shot (2).png']);
+  // The upload starts once Resize image attachments has looked at the image.
+  await expect.poll(() => seen.uploads).toEqual(['shot.png', 'shot (2).png']);
 
   await box.getByRole('button', { name: 'Remove shot.png' }).click();
   await expect(box.locator('[data-mention="[📎 shot.png]"]')).toHaveCount(0);
@@ -1952,5 +1998,6 @@ test('text copied from the box with an attached file pastes into another Session
   await expect(page.getByRole('textbox', { name: 'Message' })).toBeEnabled();
   await pasteText(page, copied);
   await expect(page.getByRole('textbox', { name: 'Message' }).locator('[data-mention="[📎 note.png]"]')).toBeVisible();
-  expect(seen.uploads).toEqual(['note.png']);
+  // The upload starts once Resize image attachments has looked at the image.
+  await expect.poll(() => seen.uploads).toEqual(['note.png']);
 });

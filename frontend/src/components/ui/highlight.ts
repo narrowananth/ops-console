@@ -6,6 +6,8 @@ export type TokenLine = Pick<ThemedToken, 'content' | 'color' | 'fontStyle'>[];
 
 /** Code blocks sit on the dark code fill in both themes, so one dark theme colours them. */
 const THEME = 'github-dark-default';
+/** Diffs sit on the page's own fill, so they take the light theme's colours too and swap with the page. */
+const LIGHT_THEME = 'github-light-default';
 /** Longer code shows plain: tokenizing it would hold the page's one thread. */
 const MAX_CHARS = 200_000;
 const CACHE_ENTRIES = 300;
@@ -17,7 +19,7 @@ function load() {
   loading ??= (async () => {
     const shiki = await import('shiki');
     const highlighter = await shiki.createHighlighter({
-      themes: [THEME],
+      themes: [THEME, LIGHT_THEME],
       langs: [],
       // Plain JavaScript regexes: no WebAssembly to fetch.
       engine: shiki.createJavaScriptRegexEngine({ forgiving: true }),
@@ -54,6 +56,65 @@ export async function tokenize(code: string, lang: string): Promise<TokenLine[] 
   }
   cache.set(key, lines);
   if (cache.size > CACHE_ENTRIES) cache.delete(cache.keys().next().value ?? '');
+  return lines;
+}
+
+/** One token of code drawn on the page's fill: its colour in the light theme and in the dark one. */
+export type DualToken = { content: string; light: string | undefined; dark: string | undefined; italic: boolean };
+
+const dualCache = new Map<string, DualToken[][] | null>();
+
+/** The code's lines as tokens coloured for both page themes; null when Shiki has no grammar or the code is too long. */
+export async function tokenizeDual(code: string, lang: string): Promise<DualToken[][] | null> {
+  if (lang === '' || code.length > MAX_CHARS) return null;
+  const key = `${lang}\0${code}`;
+  const kept = dualCache.get(key);
+  if (kept !== undefined) return kept;
+  const { highlighter, known } = await load();
+  const id = known(lang);
+  let lines: DualToken[][] | null = null;
+  if (id !== null) {
+    await highlighter.loadLanguage(id);
+    lines = highlighter
+      .codeToTokensWithThemes(code, { lang: id, themes: { light: LIGHT_THEME, dark: THEME } })
+      .map((line) =>
+        line.map((token) => ({
+          content: token.content,
+          light: token.variants.light?.color,
+          dark: token.variants.dark?.color,
+          // Shiki's FontStyle: 1 is italic.
+          italic: ((token.variants.light?.fontStyle ?? 0) & 1) === 1,
+        })),
+      );
+  }
+  dualCache.set(key, lines);
+  if (dualCache.size > CACHE_ENTRIES) dualCache.delete(dualCache.keys().next().value ?? '');
+  return lines;
+}
+
+/** `tokenizeDual` once ready; null until then, and for code that stays plain. */
+export function useDualHighlighted(code: string, lang: string | null): DualToken[][] | null {
+  const [lines, setLines] = useState<DualToken[][] | null>(() =>
+    lang === null ? null : (dualCache.get(`${lang}\0${code}`) ?? null),
+  );
+  useEffect(() => {
+    if (lang === null) {
+      setLines(null);
+      return;
+    }
+    let live = true;
+    tokenizeDual(code, lang).then(
+      (found) => {
+        if (live) setLines(found);
+      },
+      () => {
+        if (live) setLines(null);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [code, lang]);
   return lines;
 }
 

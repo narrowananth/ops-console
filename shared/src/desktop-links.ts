@@ -32,8 +32,8 @@ export function pullRequestPagePath(repoId: string, number: number): string {
   return `/pull-requests?${new URLSearchParams({ pr: `${repoId}/${number}` })}`;
 }
 
-/** What a desktop link asks for: a page of the console on this machine, or pairing with another machine's console. */
-export type DesktopLink = { kind: 'page'; path: string } | { kind: 'pair'; url: string };
+/** What a desktop link asks for: a page of the console on this machine. */
+export type DesktopLink = { kind: 'page'; path: string };
 
 export const desktopSessionLink = (sessionId: string) =>
   `${DESKTOP_SCHEME}://sessions/${encodeURIComponent(sessionId)}`;
@@ -41,16 +41,12 @@ export const desktopSessionLink = (sessionId: string) =>
 export const desktopPullRequestLink = (repoId: string, number: number) =>
   `${DESKTOP_SCHEME}://pull-requests/${encodeURIComponent(repoId)}/${number}`;
 
-/** A pairing link (`<remote address>/pair#code=…`) the desktop app opens after the operator confirms its address. */
-export const desktopPairingLink = (pairingUrl: string) =>
-  `${DESKTOP_SCHEME}://pair?${new URLSearchParams({ url: pairingUrl })}`;
-
 /** Session, Repo and message ids: what the daemon makes, and nothing that could break out of a query value. */
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 
 /**
- * Reads an `ops-console://` link the OS handed the desktop app. Anything else, an unknown page, an id the daemon would
- * never make or a pairing link that is not a Pair page over HTTP or HTTPS, reads as `null` and opens nothing.
+ * Reads an `ops-console://` link the OS handed the desktop app. Anything else, an unknown page or an id the daemon
+ * would never make, reads as `null` and opens nothing.
  */
 export function readDesktopLink(value: string): DesktopLink | null {
   let url: URL;
@@ -77,19 +73,6 @@ export function readDesktopLink(value: string): DesktopLink | null {
     const [repoId = '', number = ''] = segments;
     if (!ID.test(repoId) || !/^[1-9]\d{0,9}$/.test(number)) return null;
     return { kind: 'page', path: pullRequestPagePath(repoId, Number(number)) };
-  }
-  if (url.host === 'pair' && segments.length === 0) {
-    const pairing = url.searchParams.get('url')?.trim();
-    if (!pairing) return null;
-    let target: URL;
-    try {
-      target = new URL(pairing);
-    } catch {
-      return null;
-    }
-    if ((target.protocol !== 'http:' && target.protocol !== 'https:') || target.pathname !== '/pair') return null;
-    if (target.username !== '' || target.password !== '') return null;
-    return { kind: 'pair', url: target.href };
   }
   return null;
 }

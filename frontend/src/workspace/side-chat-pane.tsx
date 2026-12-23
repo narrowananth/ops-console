@@ -2,6 +2,7 @@ import type { Message, Repo, Session } from '@ops-console/shared';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Timeline } from '../agents/timeline';
+import { WorkFolder } from '../agents/timeline-context';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { Empty } from '../components/ui/empty';
 import { CloseIcon, MaximizeIcon, TrashIcon } from '../components/ui/icons';
@@ -128,7 +129,9 @@ export function SideChatPane({
             ) : messages.data.length === 0 ? (
               <Empty>Ask a side question. {parent.title} keeps working and its history stays as it is.</Empty>
             ) : (
-              <Timeline messages={messages.data} scroller={latest.scroller} sessionId={chat.id} />
+              <WorkFolder.Provider value={chat.folder}>
+                <Timeline messages={messages.data} scroller={latest.scroller} sessionId={chat.id} />
+              </WorkFolder.Provider>
             )}
           </div>
         </div>

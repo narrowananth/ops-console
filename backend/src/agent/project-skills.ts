@@ -78,8 +78,12 @@ export function readProjectSkills(folder: string): ProjectSkill[] {
 }
 
 /** `readProjectSkills` without holding the daemon's thread on the disk. */
-export async function readProjectSkillsAsync(folder: string): Promise<ProjectSkill[]> {
-  const root = path.join(folder, '.claude', 'skills');
+export function readProjectSkillsAsync(folder: string): Promise<ProjectSkill[]> {
+  return readSkillFolder(path.join(folder, '.claude', 'skills'));
+}
+
+/** The skills in `root`, one `<folder>/SKILL.md` each, A to Z; a missing root has none. */
+export async function readSkillFolder(root: string): Promise<ProjectSkill[]> {
   const entries = await readdir(root).catch(() => []);
   const read = async (entry: string): Promise<ProjectSkill | null> => {
     const file = path.join(root, entry, 'SKILL.md');

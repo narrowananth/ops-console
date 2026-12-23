@@ -8,12 +8,10 @@ import {
   mcpAppModelContextBodySchema,
   mcpAppReadResourceBodySchema,
   mcpAppToolInfoBodySchema,
-  Scope,
 } from '@ops-console/shared';
 import type { Response } from 'express';
 import { z } from 'zod';
 import { parseInput } from '../common/errors';
-import { RequiresScope } from '../remote/route-scope';
 import { HtmlRenders } from './html-renders';
 import { McpApps } from './mcp-apps';
 import { SessionsService } from './sessions.service';
@@ -43,7 +41,6 @@ function sendDocument(response: Response, html: string): void {
  * Session's running agent, or the console's own client of the server while none runs.
  */
 @Controller('sessions')
-@RequiresScope(Scope.Sessions)
 export class AgentPagesController {
   constructor(
     @Inject(SessionsService) private readonly sessions: SessionsService,

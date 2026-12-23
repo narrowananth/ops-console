@@ -8,7 +8,6 @@ import {
   type KeyboardEvent,
   type MutableRefObject,
   type ReactNode,
-  type RefObject,
   useEffect,
   useId,
   useMemo,
@@ -23,7 +22,6 @@ import { isMacPlatform } from '../keybindings/match';
 import { type ProjectSearchOptions, useMessageSearch, useProjectSearch } from '../lib/palette-queries';
 import { useFileMenu, useOpenFile, useRepoSessions, useRepos } from '../lib/queries';
 import { messageLink } from '../workspace/links';
-import { CustomSnoozeDialog, GroupDialog, useLifecycleAct } from '../workspace/session-lifecycle';
 import { CHANGE_THEME, FORWARDED_PORTS, NEW_SESSION_IN, useActiveSessionId, usePaletteSources } from './palette-items';
 import {
   buildNestedSearchItems,
@@ -47,7 +45,6 @@ import { PALETTE_MESSAGE_LIMIT, type SearchRange } from './palette-search';
 import {
   backToCommands,
   closePalette,
-  openPaletteDialog,
   type PaletteIntent,
   returnFocus,
   setTypedQuery,
@@ -55,19 +52,16 @@ import {
   toggleSearch,
   typedQuery,
   usePalette,
-  usePaletteDialog,
 } from './palette-store';
 
 /**
  * The command palette (t3code's `CommandPalette`), on every page: `mod+k` opens its commands, `mod+p` Go to file and
  * `mod+shift+f` Search the Repo's files. A command that opens another view keeps it open; any other closes it and
- * gives focus back. The dialogs a Session's menu opens (Add to group, a custom Snooze) show once it has closed.
+ * gives focus back.
  */
 export function CommandPalette() {
   const open = usePalette((state) => state.open);
   const mode = usePalette((state) => state.mode);
-  const dialog = usePaletteDialog((state) => state.dialog);
-  const act = useLifecycleAct();
   useCommand('commandPalette.toggle', togglePalette);
   useCommand('filePicker.toggle', () => toggleSearch('files', typedQuery()));
   useCommand('projectSearch.toggle', () => toggleSearch('content', typedQuery()));
@@ -75,17 +69,6 @@ export function CommandPalette() {
     <>
       {open && <PaletteWindow mode={mode} />}
       <PaletteNotice />
-      {dialog?.kind === 'group' && <GroupDialog sessions={[dialog.session]} onClose={() => openPaletteDialog(null)} />}
-      {dialog?.kind === 'snooze' && (
-        <CustomSnoozeDialog
-          title={dialog.session.title}
-          onCancel={() => openPaletteDialog(null)}
-          onSnooze={(until) => {
-            openPaletteDialog(null);
-            void act(dialog.session, { action: 'snooze', until });
-          }}
-        />
-      )}
     </>
   );
 }
@@ -123,6 +106,7 @@ function PaletteWindow({ mode }: { mode: 'command' | 'files' | 'content' }) {
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: Escape is handled on the dialog's keydown; the click is the backdrop
     <dialog
+      data-slot="dialog"
       ref={box}
       aria-label={LABELS[mode]}
       {...{ [COMMAND_PALETTE_ATTR]: 'true' }}
@@ -174,6 +158,7 @@ function PaletteInput({
     <div className="flex items-center gap-2 border-b border-line px-3">
       {before}
       <input
+        data-compact
         // biome-ignore lint/a11y/noAutofocus: the palette opens to type in
         autoFocus
         role="combobox"
@@ -769,7 +754,10 @@ function ContentView() {
   const open = (match: ProjectSearchMatch | undefined) => {
     if (!match || search.isFetching) return;
     closePalette();
-    openFile.mutate({ path: match.path, repoId: null }, { onError: (error) => showPaletteNotice(error.message, true) });
+    openFile.mutate(
+      { path: match.path, repoId: null, line: match.line },
+      { onError: (error) => showPaletteNotice(error.message, true) },
+    );
   };
   useEffect(() => {
     list.current?.querySelector(`[data-index="${selected}"]`)?.scrollIntoView({ block: 'nearest' });

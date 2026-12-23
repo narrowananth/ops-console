@@ -3,6 +3,7 @@ import type { IncomingHttpHeaders, ServerResponse } from 'node:http';
 import { Readable } from 'node:stream';
 import type { ReadableStream as WebStream } from 'node:stream/web';
 import { AGENT_MODELS, AGENT_NAME, Agent } from '@ops-console/shared';
+import { openEventStream } from '../../common/event-stream';
 import type { AccountsService } from '../accounts.service';
 import { type AnthropicEvent, isRecord, type Json, parseJson, str } from './anthropic';
 import { backendWindows, type ChatgptRoute, classifyBackend } from './chatgpt-route';
@@ -47,7 +48,7 @@ export class ResponsesDoor {
         : await this.harness.serve(key, messages, signal);
     if (!served.ok) return refuse(response, served);
     const translator = new MessagesToResponses(model, shapes);
-    response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+    openEventStream(response, true);
     const write = async (events: Json[]) => {
       for (const event of events) {
         if (!response.write(responsesFrame(event))) await once(response, 'drain', { signal });
@@ -120,7 +121,8 @@ export class ResponsesDoor {
       const windows = backendWindows(answer.headers);
       if (windows) this.accounts.recordWindows(account.id, windows);
       key.served.set(account.id, (key.served.get(account.id) ?? 0) + 1);
-      response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+      // Piped as the upstream sends it: no pings, which could land inside an event.
+      openEventStream(response, false);
       // An upstream failure ends the answer, and an answer that ends early closes the upstream.
       await new Promise<void>((resolve) => {
         const stream = Readable.fromWeb(answer.body as WebStream<Uint8Array>);

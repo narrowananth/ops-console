@@ -194,6 +194,18 @@ describe('a Stop on the run', () => {
       evaluate: never,
       consoleEntries: never,
       networkEntries: never,
+      waitFor: never,
+      // These two answer at once in the service; here they wait, so every tool shows the Stop.
+      tabStatus: never as unknown as BrowserTools['tabStatus'],
+      tabs: never as unknown as BrowserTools['tabs'],
+      closeTab: never,
+      dialog: never,
+      resize: never,
+      setAppearance: never,
+      select: never,
+      saveScreenshot: never,
+      startRecording: never,
+      stopRecording: never,
     };
   };
   const handlers = (signal?: AbortSignal, processes: ProcessTools | null = null) =>

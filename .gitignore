@@ -16,3 +16,6 @@ out/
 # The DevTools frontend scripts/devtools-frontend.mjs builds
 frontend/public/devtools-frontend/
 .cache/
+
+# The renamed Electron bundle desktop/scripts/electron-runtime.mjs makes for a run from source
+.electron-runtime/

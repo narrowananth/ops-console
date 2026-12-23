@@ -4,9 +4,6 @@
  */
 export const SERVICE_ENV_FILE = 'service.env';
 
-/** `true` listens on the network at start (Remote access `lan`); `false` keeps a `lan` console on this machine only. */
-export const LAN_ENV = 'OPS_CONSOLE_LAN';
-
 /** What `service.env` cannot set: the search path and the variables the console sets for itself. */
 export const SERVICE_ENV_FORBIDDEN = ['PATH', 'OPS_CONSOLE_DATA_DIR', 'NODE_COMPILE_CACHE', 'UV_THREADPOOL_SIZE'];
 
@@ -63,40 +60,4 @@ export function parseServiceEnv(text: string): ServiceEnv {
     values[name] = value;
   }
   return { values, ignored };
-}
-
-/**
- * Sets `key` to `value` in the file's text: the first line that sets it is replaced, later ones dropped, comments and
- * other lines kept as written. A new key goes at the end.
- */
-export function upsertServiceEnv(text: string, key: string, value: string): string {
-  const lines = text.replace(/\s+$/, '').split(/\r?\n/);
-  const out: string[] = [];
-  let set = false;
-  for (let at = 0; at < lines.length; at++) {
-    const line = lines[at] ?? '';
-    const match = /^\s*(#|$)/.test(line) ? null : ASSIGNMENT.exec(line);
-    if (!match) {
-      out.push(line);
-      continue;
-    }
-    const { used } = readValue(match[2] ?? '', lines.slice(at + 1));
-    if ((match[1] ?? '') === key) {
-      if (!set) out.push(`${key}=${value}`);
-      set = true;
-    } else {
-      out.push(...lines.slice(at, at + used + 1));
-    }
-    at += used;
-  }
-  if (!set) out.push(`${key}=${value}`);
-  return `${out.filter((line, at) => !(at === 0 && line === '' && out.length > 1)).join('\n')}\n`;
-}
-
-/** `OPS_CONSOLE_LAN` as a boolean; null when unset or not one of true, false, 1, 0, yes, no. */
-export function lanFromEnv(value: string | undefined): boolean | null {
-  const text = value?.trim().toLowerCase();
-  if (text === 'true' || text === '1' || text === 'yes') return true;
-  if (text === 'false' || text === '0' || text === 'no') return false;
-  return null;
 }

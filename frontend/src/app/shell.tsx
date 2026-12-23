@@ -1,23 +1,28 @@
+import type { Session } from '@ops-console/shared';
+import { useQueryClient } from '@tanstack/react-query';
 import { type ComponentType, lazy, type ReactNode, Suspense } from 'react';
 import { Navigate, Route, Routes, useNavigate, useSearchParams } from 'react-router-dom';
 import { useHealthAlerts } from '../agent-runs/alerts';
+import { ThemeEditorHost } from '../appearance/theme-editor-panel';
+import { useThemeSync } from '../appearance/theme-sync';
 import { Empty } from '../components/ui/empty';
 import { useCommand, useKeybindingDispatch } from '../keybindings/commands';
 import { cycleFocusArea, useRememberAreaFocus } from '../keybindings/focus-areas';
 import { useBackgroundLease } from '../lib/background-lease';
 import { useLiveEvents } from '../lib/live';
-import { useCreateAnonymousSession, usePrefetchPullRequests } from '../lib/queries';
+import { queryKeys, useCreateAnonymousSession, usePrefetchPullRequests } from '../lib/queries';
 import { BackgroundSessionAnnouncer } from '../notifications/background-announcer';
-import { useSessionNotifications } from '../notifications/coordinator';
+import { openSessionId, useSessionNotifications } from '../notifications/coordinator';
 import { NotificationToasts } from '../notifications/toasts';
 import { useWindowTitle } from '../notifications/window-title';
 import { CommandPalette } from '../palette/command-palette';
-import { DeviceRequests, usePairingAlerts } from '../remote/device-approval';
+import { openPalette } from '../palette/palette-store';
 import { OldAccountsAddress, OldAgentRunsAddress } from '../settings/old-addresses';
 import { sessionPath } from '../workspace/links';
 import { RecentSessionSwitcher } from '../workspace/recent-sessions';
 import { useSessionNavigation } from '../workspace/session-navigation';
 import { AdminAccessBanner } from './admin-access';
+import { useFirstRun } from './first-run';
 import { KeychainWaitBanner } from './keychain-wait';
 import { lastPage, useKeepAddress } from './last-address';
 import { useOpenRequests } from './open-requests';
@@ -25,6 +30,7 @@ import { Page } from './page';
 import { Sidebar } from './sidebar';
 import { useUi } from './ui-store';
 import { UpdateNotice } from './updates';
+import { VersionSkewNotice } from './version-skew';
 import { useWebLinks } from './web-links';
 
 /**
@@ -45,6 +51,8 @@ const SkillsView = load(() => import('../skills/skills-view'), 'SkillsView');
 const PullRequestsPage = load(() => import('../workspace/pull-requests-page'), 'PullRequestsPage');
 const SessionsPage = load(() => import('../workspace/sessions-page'), 'SessionsPage');
 const SettingsPage = load(() => import('../settings/settings-page'), 'SettingsPage');
+const WelcomePage = load(() => import('../welcome/welcome-page'), 'WelcomePage');
+const HistoryImportPage = load(() => import('../welcome/history-import-page'), 'HistoryImportPage');
 
 /** A page's body while its code loads; the header's own buttons simply appear when theirs does. */
 function Loading({ children }: { children: ReactNode }) {
@@ -68,24 +76,34 @@ export function Shell() {
   useSessionNotifications();
   useWindowTitle();
   useHealthAlerts();
-  usePairingAlerts();
   useKeybindingDispatch();
   useRememberAreaFocus();
   useOpenRequests();
   useWebLinks();
+  useThemeSync();
+  useFirstRun();
   const navigate = useNavigate();
-  const toggleTheme = useUi((state) => state.toggleTheme);
+  const cycleThemeChoice = useUi((state) => state.cycleThemeChoice);
   useCommand('workspace.focusNext', () => cycleFocusArea(1));
   useCommand('workspace.focusPrevious', () => cycleFocusArea(-1));
   useCommand('navigation.back', () => navigate(-1));
   useCommand('navigation.forward', () => navigate(1));
-  useCommand('appearance.cycle', toggleTheme);
+  useCommand('appearance.cycle', cycleThemeChoice);
+  useCommand('theme.select', () => openPalette({ kind: 'change-theme' }));
   useCommand('usage.open', () => navigate('/usage'));
   // A new Session from any page: the Sessions inbox opens its New Session form.
   const requestNew = useSessionNavigation((state) => state.requestNew);
   useCommand('session.new', () => {
     if (window.location.pathname !== '/sessions') navigate('/sessions');
     requestNew();
+  });
+  // New Session in the open Session's Repo; with none open, or one in no Repo, the form as `session.new` opens it.
+  const client = useQueryClient();
+  useCommand('session.newInRepo', () => {
+    const open = openSessionId();
+    const repoId = client.getQueryData<Session[]>(queryKeys.sessions)?.find((one) => one.id === open)?.repo_id ?? null;
+    if (window.location.pathname !== '/sessions') navigate('/sessions');
+    requestNew(repoId);
   });
   const anonymous = useCreateAnonymousSession();
   useCommand('session.newWithoutRepo', () => {
@@ -97,10 +115,11 @@ export function Shell() {
       <CommandPalette />
       <UpdateNotice />
       <RecentSessionSwitcher />
-      <DeviceRequests />
       <NotificationToasts />
+      <ThemeEditorHost />
       <BackgroundSessionAnnouncer />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <VersionSkewNotice />
         <KeychainWaitBanner />
         <AdminAccessBanner />
         <main className="flex min-h-0 min-w-0 flex-1">
@@ -162,7 +181,7 @@ export function Shell() {
               element={
                 <Page
                   title="Settings"
-                  sub="How the console looks and behaves, the agents' accounts and defaults, worktrees, remote access and storage"
+                  sub="How the console looks and behaves, the agents' accounts and defaults, worktrees and storage"
                   width="full"
                 >
                   <Loading>
@@ -171,6 +190,7 @@ export function Shell() {
                 </Page>
               }
             />
+            <Route path="/settings/archived" element={<Navigate to="/settings?tab=archive" replace />} />
             <Route path="/devtools" element={<Navigate to="/sessions" replace />} />
             <Route
               path="/integrations"
@@ -197,7 +217,30 @@ export function Shell() {
                 </Page>
               }
             />
-            <Route path="/setup" element={<Navigate to="/sessions" replace />} />
+            <Route
+              path="/welcome"
+              element={
+                <Page title="Welcome" sub="Sign in to an agent and bring in your projects and past work">
+                  <Loading>
+                    <WelcomePage />
+                  </Loading>
+                </Page>
+              }
+            />
+            <Route
+              path="/import-history"
+              element={
+                <Page
+                  title="Import history"
+                  sub="Past Claude Code and Codex conversations on this machine, as Sessions"
+                >
+                  <Loading>
+                    <HistoryImportPage />
+                  </Loading>
+                </Page>
+              }
+            />
+            <Route path="/setup" element={<Navigate to="/welcome" replace />} />
             <Route path="/permissions" element={<Navigate to="/sessions" replace />} />
             <Route path="/agents" element={<OldAccountsAddress />} />
             <Route

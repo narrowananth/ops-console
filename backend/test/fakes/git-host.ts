@@ -1,9 +1,15 @@
 import {
   ErrorCode,
   GitHost,
+  type PendingComment,
+  type PrArtifact,
+  PrCapability,
+  type PrCheck,
   PrChecks,
   type PrCommit,
   type PrFile,
+  PrMergeMethod,
+  type PrReaction,
   type PrReviewEvent,
   PrReviewState,
   PrState,
@@ -14,9 +20,11 @@ import type {
   GitHosts,
   HostComment,
   HostPullRequest,
+  MergeOptions,
   NewHostComment,
   NewPullRequest,
   OwnedPullRequest,
+  PullRequestEdit,
 } from '../../src/workspace/git-host';
 
 export function hostPr(number: number, overrides: Partial<HostPullRequest> = {}): HostPullRequest {
@@ -60,8 +68,29 @@ export class FakeGitHost implements GitHostAdapter, GitHosts {
   commits: PrCommit[] = [];
   readonly calls = { list: 0, get: 0 };
   readonly posted: (NewHostComment & { id: string; number: number })[] = [];
-  readonly reviews: { number: number; event: PrReviewEvent; body: string }[] = [];
+  readonly reviews: {
+    number: number;
+    event: PrReviewEvent;
+    body: string;
+    comments: PendingComment[];
+    head_sha: string | null;
+  }[] = [];
   readonly merged: number[] = [];
+  /** The options of each merge, in order. */
+  readonly mergeOptions: (MergeOptions | undefined)[] = [];
+  /** What the host lets the console do; every action unless a test takes some away. */
+  capabilities: PrCapability[] = Object.values(PrCapability);
+  methods: PrMergeMethod[] = [PrMergeMethod.Squash, PrMergeMethod.Merge, PrMergeMethod.Rebase];
+  readonly edits: { number: number; edit: PullRequestEdit }[] = [];
+  readonly deletedBranches: string[] = [];
+  readonly updatedBranches: number[] = [];
+  readonly approvedRuns: string[][] = [];
+  labelNames: { name: string; color: string | null }[] = [{ name: 'bug', color: '#d73a4a' }];
+  peopleNames: string[] = ['reviewer', 'colleague'];
+  checkList: PrCheck[] = [];
+  artifactList: PrArtifact[] = [];
+  viewed = new Map<number, Set<string>>();
+  starredRepos = new Set<string>();
   /** Every pull request the console opened, in order. */
   readonly opened: NewPullRequest[] = [];
   /** Opening fails like this while set. */
@@ -196,9 +225,15 @@ export class FakeGitHost implements GitHostAdapter, GitHosts {
     for (const comment of this.comments.get(number) ?? []) if (comment.id === commentId) comment.resolved = resolved;
   }
 
-  async review(_slug: string, number: number, event: PrReviewEvent, body: string): Promise<void> {
+  async review(
+    _slug: string,
+    number: number,
+    event: PrReviewEvent,
+    body: string,
+    extra: { comments?: PendingComment[]; head_sha?: string } = {},
+  ): Promise<void> {
     this.check();
-    this.reviews.push({ number, event, body });
+    this.reviews.push({ number, event, body, comments: extra.comments ?? [], head_sha: extra.head_sha ?? null });
     const pr = this.pr(number);
     if (event === 'approve') {
       pr.review_state = PrReviewState.Approved;
@@ -226,10 +261,111 @@ export class FakeGitHost implements GitHostAdapter, GitHosts {
     return { number, url };
   }
 
-  async merge(_slug: string, number: number): Promise<void> {
+  async merge(_slug: string, number: number, options?: MergeOptions): Promise<void> {
     this.check();
     if (this.rejectMerge) throw new ApiError(502, ErrorCode.UpstreamFailed, 'merge refused');
     this.pr(number).state = PrState.Merged;
+    this.pr(number).merge_commit_sha = `merge-${number}`;
     this.merged.push(number);
+    this.mergeOptions.push(options);
+  }
+
+  async mergeMethods(): Promise<PrMergeMethod[]> {
+    this.check();
+    return this.methods;
+  }
+
+  async edit(_slug: string, number: number, edit: PullRequestEdit): Promise<void> {
+    this.check();
+    const pr = this.pr(number);
+    this.edits.push({ number, edit });
+    if (edit.title !== undefined) pr.title = edit.title;
+    if (edit.body !== undefined) pr.body = edit.body;
+    if (edit.draft !== undefined) pr.draft = edit.draft;
+    if (edit.state !== undefined) pr.state = edit.state === 'closed' ? PrState.Closed : PrState.Open;
+  }
+
+  async setReviewers(_slug: string, number: number, reviewers: string[]): Promise<void> {
+    this.check();
+    this.pr(number).reviewers = reviewers;
+  }
+
+  async setLabels(_slug: string, number: number, labels: string[]): Promise<void> {
+    this.check();
+    this.pr(number).labels = labels;
+  }
+
+  async labels(): Promise<{ name: string; color: string | null }[]> {
+    return this.labelNames;
+  }
+
+  async people(): Promise<string[]> {
+    return this.peopleNames;
+  }
+
+  async deleteBranch(_slug: string, branch: string): Promise<void> {
+    this.check();
+    this.deletedBranches.push(branch);
+  }
+
+  async updateBranch(_slug: string, number: number): Promise<void> {
+    this.check();
+    this.updatedBranches.push(number);
+  }
+
+  async setAutoMerge(_slug: string, number: number, method: PrMergeMethod | null): Promise<void> {
+    this.check();
+    this.pr(number).auto_merge = method;
+  }
+
+  async editComment(_slug: string, number: number, commentId: string, body: string): Promise<void> {
+    this.check();
+    for (const comment of this.comments.get(number) ?? []) if (comment.id === commentId) comment.body = body;
+  }
+
+  async react(_slug: string, number: number, commentId: string, reaction: PrReaction, on: boolean): Promise<void> {
+    this.check();
+    const comment = (this.comments.get(number) ?? []).find((one) => one.id === commentId);
+    if (!comment) throw new ApiError(404, ErrorCode.NotFound, 'no such comment');
+    const rest = (comment.reactions ?? []).filter((one) => one.reaction !== reaction);
+    const had = (comment.reactions ?? []).find((one) => one.reaction === reaction);
+    const count = (had?.count ?? 0) - (had?.mine ? 1 : 0) + (on ? 1 : 0);
+    comment.reactions = count > 0 ? [...rest, { reaction, count, mine: on }] : rest;
+  }
+
+  async viewedFiles(_slug: string, number: number): Promise<string[]> {
+    return [...(this.viewed.get(number) ?? [])];
+  }
+
+  async setViewed(_slug: string, number: number, path: string, viewed: boolean): Promise<void> {
+    this.check();
+    const set = this.viewed.get(number) ?? new Set<string>();
+    if (viewed) set.add(path);
+    else set.delete(path);
+    this.viewed.set(number, set);
+  }
+
+  async checks(): Promise<PrCheck[]> {
+    this.check();
+    return this.checkList;
+  }
+
+  async approveRuns(_slug: string, runIds: string[]): Promise<void> {
+    this.check();
+    this.approvedRuns.push(runIds);
+  }
+
+  async artifacts(): Promise<PrArtifact[]> {
+    this.check();
+    return this.artifactList;
+  }
+
+  async starred(slug: string): Promise<boolean> {
+    return this.starredRepos.has(slug);
+  }
+
+  async star(slug: string, on: boolean): Promise<void> {
+    if (on) this.starredRepos.add(slug);
+    else this.starredRepos.delete(slug);
   }
 }

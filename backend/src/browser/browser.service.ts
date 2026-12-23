@@ -3,17 +3,27 @@ import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import {
+  addressOrSearch,
   type BrowserClientMessage,
+  type BrowserProfile,
   type BrowserState,
   ChromeState,
+  type CookieSource,
   ErrorCode,
+  type FindBody,
+  type FindResult,
+  type ImportCookiesBody,
+  INCOGNITO_PROFILE,
+  type OutputFile,
   type PatchTabBody,
+  SESSION_PROFILE,
   SessionKind,
   type StagedFile,
   TabOpener,
 } from '@ops-console/shared';
-import type { BrowserContext, Page } from 'playwright-core';
+import type { BrowserContext, Cookie, Page } from 'playwright-core';
 import type { WebSocket } from 'ws';
+import { OutputFiles } from '../agent/output-files';
 import { SessionsService } from '../agent/sessions.service';
 import { DATA_DIR } from '../common/data-dir';
 import { ApiError } from '../common/errors';
@@ -30,17 +40,41 @@ import {
   runningChromeVersions,
   runningProcesses,
 } from './browser-options';
+import { BrowserProfiles, cookieKey } from './browser-profiles';
 import { BrowserTab, type TabHooks } from './browser-tab';
+import { CookieImporter, type ImportedCookie } from './cookie-import';
 import { killOrphanChromes } from './orphans';
+import { findInPage } from './page-find';
+import { SELECT_BINDING, SELECT_MENU_SCRIPT, selectRequestSchema } from './select-menus';
 
 const TITLE_POLL_MS = 2000;
+/** A Chrome on a named profile hands its cookie changes to the profile's jar this often, and when it closes. */
+const JAR_SYNC_MS = 15_000;
+
+/** A cookie as a jar keeps it. */
+const jarCookie = (cookie: Cookie): ImportedCookie => ({
+  name: cookie.name,
+  value: cookie.value,
+  domain: cookie.domain,
+  path: cookie.path,
+  expires: cookie.expires,
+  httpOnly: cookie.httpOnly,
+  secure: cookie.secure,
+  sameSite: cookie.sameSite,
+});
+
+/** A file name stamped with the time, as `recording-2026-12-22-14-05-09.webm`. */
+const stamped = (prefix: string, extension: string, at = new Date()): string =>
+  `${prefix}-${at.toISOString().slice(0, 19).replace(/[T:]/g, '-')}.${extension}`;
 /** Inspector windows one tab takes at once. */
 const MAX_INSPECTORS = 3;
-/** Chrome with nothing the console shows: no extensions, updates, sync or background requests. */
+/**
+ * Chrome with nothing the console shows: no updates, sync or background requests. Extensions stay on: Chrome's PDF
+ * viewer is one, and without it a PDF link showed nothing.
+ */
 const LAUNCH_ARGS = [
   '--no-first-run',
   '--no-default-browser-check',
-  '--disable-extensions',
   '--disable-component-update',
   '--disable-background-networking',
   '--disable-sync',
@@ -55,12 +89,20 @@ const UPDATE_WAITING = 'Google Chrome has an update waiting. Relaunch Chrome, th
 
 type Slot = {
   sessionId: string;
+  /** Chrome's profile folder. */
   profile: string;
+  /** The cookie jar: `session`, `incognito` or a named profile's id, as it was when the slot was made. */
+  choice: string;
+  /** What the jar of a named profile was last told, by cookie key; and the timer that tells it more. */
+  seen: Map<string, string>;
+  jarSync: NodeJS.Timeout | undefined;
   /** The launch in flight or done; null when no Chrome runs. */
   context: Promise<BrowserContext> | null;
   /** The page Chrome opens with, kept for the first tab. */
   spare: Page | undefined;
   tabs: BrowserTab[];
+  /** Tabs being opened: not in `tabs` yet, and Chrome must not idle out under them. */
+  opening: number;
   idle: NodeJS.Timeout | undefined;
   titles: NodeJS.Timeout | undefined;
   /** Set while the daemon closes this Chrome; the slot leaves the map when it is done. */
@@ -77,18 +119,25 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
   private readonly idleMs: number;
   /** The Chrome processes running when a launch died for a missing library: none is tried again until they change. */
   private refusedWith: string | null = null;
+  private readonly importer: CookieImporter;
 
   constructor(
     @Inject(STORE) private readonly store: Store,
     @Inject(DATA_DIR) private readonly dataDir: string,
     @Inject(BROWSER_OPTIONS) private readonly options: BrowserOptions,
     @Inject(SessionsService) private readonly sessions: SessionsService,
+    @Inject(BrowserProfiles) readonly profiles: BrowserProfiles,
+    @Inject(OutputFiles) private readonly outputs: OutputFiles,
   ) {
+    this.importer = new CookieImporter(options.cookieImport);
     this.idleMs = options.idleMs ?? DEFAULT_IDLE_MS;
   }
 
   async onModuleInit(): Promise<void> {
-    this.sessions.onRemoved((id) => this.dropSession(id));
+    this.sessions.onRemoved((id) => {
+      this.profiles.forget(id);
+      return this.dropSession(id);
+    });
     await killOrphanChromes(this.dataDir);
   }
 
@@ -101,14 +150,21 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** The Session kinds that have a browser. */
+  /** The agent's browser tools: a Session with a browser, Chrome installed, and Settings › Browser letting the agent in. */
   offers(sessionId: string): boolean {
-    const { kind } = this.sessions.get(sessionId);
-    return (kind === SessionKind.Repo || kind === SessionKind.Anonymous) && this.chrome() === ChromeState.Ready;
+    const session = this.sessions.get(sessionId);
+    const kind = session.kind;
+    if (kind !== SessionKind.Repo && kind !== SessionKind.Anonymous) return false;
+    return this.chrome() === ChromeState.Ready && this.profiles.agentAccess(session.repoId ?? null);
   }
 
   state(sessionId: string): BrowserState {
     this.requireKind(sessionId);
-    return { chrome: this.chrome(), tabs: (this.slots.get(sessionId)?.tabs ?? []).map((tab) => tab.snapshot()) };
+    return {
+      chrome: this.chrome(),
+      tabs: (this.slots.get(sessionId)?.tabs ?? []).map((tab) => tab.snapshot()),
+      profile: this.profiles.choiceOf(sessionId),
+    };
   }
 
   private requireKind(sessionId: string): void {
@@ -148,12 +204,16 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
     return slot;
   }
 
-  /** The tab as the operator's address field would open it: any http or https address. */
+  /** What the address field typed, as an address: an http or https one, else a search with the picked engine. */
+  private address(input: string): string {
+    const address = normalizeAddress(addressOrSearch(input, this.profiles.setting()));
+    if (address === null) throw new ApiError(422, ErrorCode.UrlNotAllowed, 'Only http and https addresses open here');
+    return address;
+  }
+
+  /** The tab as the operator's address field would open it: any http or https address, or a search. */
   async openAddress(sessionId: string, input: string | undefined): Promise<BrowserTab> {
-    const address = input === undefined ? null : normalizeAddress(input);
-    if (input !== undefined && address === null) {
-      throw new ApiError(422, ErrorCode.UrlNotAllowed, 'Only http and https addresses open here');
-    }
+    const address = input === undefined ? null : this.address(input);
     const tab = await this.openTab(sessionId, TabOpener.Operator);
     if (address) void tab.load(address);
     return tab;
@@ -171,11 +231,16 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
     }
     const slot = await this.slotFor(sessionId);
     if (!slot.context) await this.refuseWhileUpdateWaits();
-    slot.context ??= this.launch(slot);
-    const context = await slot.context;
-    const page = slot.spare ?? (await context.newPage());
-    slot.spare = undefined;
-    return this.adopt(slot, context, page, openedBy);
+    slot.opening += 1;
+    try {
+      slot.context ??= this.launch(slot);
+      const context = await slot.context;
+      const page = slot.spare ?? (await context.newPage());
+      slot.spare = undefined;
+      return await this.adopt(slot, context, page, openedBy);
+    } finally {
+      slot.opening -= 1;
+    }
   }
 
   private async slotFor(sessionId: string): Promise<Slot> {
@@ -186,12 +251,18 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
       slot = this.slots.get(sessionId);
     }
     if (slot) return slot;
+    const choice = this.profiles.choiceOf(sessionId);
     const fresh: Slot = {
       sessionId,
-      profile: path.join(this.dataDir, 'browser', sessionId),
+      // Incognito keeps nothing: its folder is made for the launch and deleted when Chrome closes.
+      profile: path.join(this.dataDir, 'browser', choice === INCOGNITO_PROFILE ? `incognito-${sessionId}` : sessionId),
+      choice,
+      seen: new Map(),
+      jarSync: undefined,
       context: null,
       spare: undefined,
       tabs: [],
+      opening: 0,
       idle: undefined,
       titles: undefined,
       stopping: null,
@@ -230,8 +301,9 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
 
   /** Playwright loads with the first tab: its code takes over 100 ms of the daemon's thread to read. */
   private launch(slot: Slot): Promise<BrowserContext> {
-    return import('playwright-core')
-      .then(({ chromium }) =>
+    const fresh = slot.choice === INCOGNITO_PROFILE ? rm(slot.profile, { recursive: true, force: true }) : null;
+    return Promise.all([import('playwright-core'), fresh])
+      .then(([{ chromium }]) =>
         chromium.launchPersistentContext(slot.profile, {
           executablePath: findChrome(this.options.chromePath) ?? undefined,
           headless: true,
@@ -240,10 +312,11 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
           args: LAUNCH_ARGS,
         }),
       )
-      .then((context) => {
+      .then(async (context) => {
         slot.crashed = false;
         slot.spare = context.pages()[0];
         context.on('close', () => this.onChromeExit(slot));
+        await this.prepare(slot, context);
         return context;
       })
       .catch(async (error: unknown) => {
@@ -260,9 +333,53 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
       });
   }
 
+  /** What every page of the Session's Chrome gets: the select menus, and a named profile's cookies. */
+  private async prepare(slot: Slot, context: BrowserContext): Promise<void> {
+    await context.exposeBinding(SELECT_BINDING, async ({ page }, raw: unknown) => {
+      const tab = slot.tabs.find((one) => one.page === page);
+      const request = selectRequestSchema.safeParse(raw);
+      return tab && request.success ? tab.selectMenu(request.data) : -1;
+    });
+    await context.addInitScript(SELECT_MENU_SCRIPT);
+    if (slot.choice === SESSION_PROFILE || slot.choice === INCOGNITO_PROFILE) return;
+    // A named profile's jar is the truth: what the Session's own folder kept from before is dropped.
+    await context.clearCookies();
+    const jar = await this.profiles.readJar(slot.choice);
+    if (jar.length > 0) await context.addCookies(jar).catch(() => {});
+    slot.seen = new Map(
+      (await context.cookies()).map((cookie) => [cookieKey(cookie), JSON.stringify(jarCookie(cookie))]),
+    );
+    slot.jarSync = setInterval(() => void this.syncJar(slot).catch(() => {}), JAR_SYNC_MS);
+    slot.jarSync.unref();
+  }
+
+  /** Hands the jar what this Chrome changed since it last looked, and takes what other Sessions put there meanwhile. */
+  private async syncJar(slot: Slot): Promise<void> {
+    if (slot.choice === SESSION_PROFILE || slot.choice === INCOGNITO_PROFILE) return;
+    const context = await slot.context?.catch(() => null);
+    if (!context) return;
+    const now = (await context.cookies()).map(jarCookie);
+    const keyed = new Map(now.map((cookie) => [cookieKey(cookie), JSON.stringify(cookie)]));
+    const removed = [...slot.seen.keys()].filter((key) => !keyed.has(key));
+    const changed = now.filter((cookie) => slot.seen.get(cookieKey(cookie)) !== keyed.get(cookieKey(cookie)));
+    if (removed.length > 0 || changed.length > 0) await this.profiles.changeJar(slot.choice, removed, changed);
+    const others = (await this.profiles.readJar(slot.choice)).filter(
+      (cookie) => keyed.get(cookieKey(cookie)) !== JSON.stringify(cookie),
+    );
+    if (others.length > 0) await context.addCookies(others).catch(() => {});
+    slot.seen = new Map(
+      [...keyed, ...others.map((cookie) => [cookieKey(cookie), JSON.stringify(cookie)] as const)].map(([k, v]) => [
+        k,
+        v,
+      ]),
+    );
+  }
+
   private readonly hooks: TabHooks = {
     changed: (sessionId) => this.store.emit('browser.tabs_changed', { session_id: sessionId }),
     closed: (tab, requested) => {
+      // A recording ends with its tab: what it has is saved.
+      if (tab.recording) void this.finishRecording(tab, 'The tab closed').catch(() => {});
       // Chrome announces its pages closing, then itself; wait for the second to tell a crash from `window.close()`.
       if (requested) this.remove(tab);
       else
@@ -280,6 +397,12 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
 
   private async adopt(slot: Slot, context: BrowserContext, page: Page, openedBy: TabOpener): Promise<BrowserTab> {
     const tab = await BrowserTab.open(context, page, slot.sessionId, openedBy, this.hooks);
+    // A new tab starts at Settings › Browser's size, zoom and color scheme.
+    const setting = this.profiles.setting();
+    const { preset, width } = setting.default_viewport;
+    if (preset !== null || width !== null) await tab.setViewport(setting.default_viewport).catch(() => {});
+    if (setting.default_zoom !== 1) await tab.setZoom(setting.default_zoom).catch(() => {});
+    if (setting.default_appearance !== 'system') await tab.setAppearance(setting.default_appearance).catch(() => {});
     slot.tabs.push(tab);
     this.byId.set(tab.id, tab);
     this.touch(slot);
@@ -330,13 +453,18 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
     slot.stopping ??= (async () => {
       clearTimeout(slot.idle);
       clearInterval(slot.titles);
+      clearInterval(slot.jarSync);
       for (const tab of slot.tabs) tab.closing = true;
       try {
+        for (const tab of slot.tabs)
+          if (tab.recording) await this.finishRecording(tab, 'Chrome closed').catch(() => {});
+        await this.syncJar(slot).catch(() => {});
         const context = await slot.context?.catch(() => null);
         await context?.close().catch(() => {});
       } finally {
         for (const tab of [...slot.tabs]) this.remove(tab);
         this.slots.delete(slot.sessionId);
+        if (slot.choice === INCOGNITO_PROFILE) await rm(slot.profile, { recursive: true, force: true }).catch(() => {});
       }
     })();
     return slot.stopping;
@@ -346,7 +474,9 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
   private touch(slot: Slot): void {
     clearTimeout(slot.idle);
     slot.idle = setTimeout(() => {
-      const watched = slot.tabs.some((tab) => tab.viewers.size > 0 || tab.inspectorCount > 0 || tab.agentBusy);
+      const watched =
+        slot.opening > 0 ||
+        slot.tabs.some((tab) => tab.viewers.size > 0 || tab.inspectorCount > 0 || tab.agentBusy || tab.recording);
       if (watched) this.touch(slot);
       else void this.stop(slot);
     }, this.idleMs);
@@ -363,14 +493,125 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
 
   async patch(tabId: string, body: PatchTabBody): Promise<BrowserTab> {
     const tab = this.live(tabId);
+    if (body.dialog) await tab.answerDialog(body.dialog.accept, body.dialog.prompt_text);
+    if (body.take_control !== undefined) tab.takeControl(body.take_control);
     if (body.viewport) await tab.setViewport(body.viewport);
-    if (body.url !== undefined) {
-      const address = normalizeAddress(body.url);
-      if (!address) throw new ApiError(422, ErrorCode.UrlNotAllowed, 'Only http and https addresses open here');
-      void tab.load(address);
-    }
+    if (body.zoom !== undefined) await tab.setZoom(body.zoom);
+    if (body.appearance) await tab.setAppearance(body.appearance);
+    if (body.url !== undefined) void tab.load(this.address(body.url));
     if (body.action) await tab.act(body.action);
     return tab;
+  }
+
+  /** Finds text in the page and marks each match; null clears the marks. */
+  async find(tabId: string, body: FindBody | null): Promise<FindResult> {
+    const tab = this.live(tabId);
+    if (tab.state.dialog) throw new ApiError(409, ErrorCode.DialogOpen, 'Answer the page’s dialog first');
+    return findInPage(tab.page, body);
+  }
+
+  /** The page as a JPEG at its CSS size, as the agent sees it. */
+  async screenshot(tabId: string): Promise<Buffer> {
+    const tab = this.live(tabId);
+    return Buffer.from(await tab.capture(), 'base64');
+  }
+
+  /** Keeps a picture of the page, as given or as the page is now, in the Session's Output files. */
+  async saveScreenshot(tabId: string, image?: { bytes: Buffer; type: 'png' | 'jpeg' }): Promise<OutputFile> {
+    const tab = this.live(tabId);
+    const bytes = image?.bytes ?? Buffer.from(await tab.capture(), 'base64');
+    const name = stamped('screenshot', image?.type === 'png' ? 'png' : 'jpg');
+    return this.saveFile(tab.state.session_id, name, bytes);
+  }
+
+  private async saveFile(sessionId: string, name: string, bytes: Uint8Array): Promise<OutputFile> {
+    const file = await this.outputs.write(sessionId, name, bytes);
+    this.store.emit('browser.file_saved', { session_id: sessionId, name });
+    return file;
+  }
+
+  async startRecording(tabId: string): Promise<void> {
+    const tab = this.live(tabId);
+    const setting = this.profiles.setting();
+    await tab.startRecording({ fps: setting.recording_fps, showInput: setting.recording_show_input }, () => {
+      void this.finishRecording(tab, 'The recording reached 50 MB').catch(() => {});
+    });
+  }
+
+  /** Ends the tab's recording and keeps it in the Session's Output files. */
+  async stopRecording(tabId: string): Promise<OutputFile> {
+    return this.finishRecording(this.tab(tabId), null);
+  }
+
+  /** `reason` is set when the recording ended on its own; the viewers are told where it went. */
+  private async finishRecording(tab: BrowserTab, reason: string | null): Promise<OutputFile> {
+    const startedAt = tab.state.recording?.started_at;
+    const bytes = await tab.stopRecording();
+    const file = await this.saveFile(
+      tab.state.session_id,
+      stamped('recording', 'webm', startedAt ? new Date(startedAt) : new Date()),
+      bytes,
+    );
+    if (reason) tab.announce({ type: 'recording_saved', name: file.name, size: file.size, reason });
+    return file;
+  }
+
+  // Cookie profiles
+
+  /**
+   * Moves the Session to another cookie jar. Its Chrome closes with its tabs, so the next tab starts on the new jar;
+   * a recording running then is saved first.
+   */
+  async chooseProfile(sessionId: string, choice: string): Promise<void> {
+    this.requireKind(sessionId);
+    if (this.profiles.choiceOf(sessionId) === choice) return;
+    this.profiles.choose(sessionId, choice);
+    const slot = this.slots.get(sessionId);
+    if (slot) await this.stop(slot);
+    this.store.emit('browser.tabs_changed', { session_id: sessionId });
+  }
+
+  listProfiles(): Promise<BrowserProfile[]> {
+    return this.profiles.list();
+  }
+
+  /** Deletes a named profile: the Sessions on it close their Chrome and go back to their own cookies. */
+  async removeProfile(profileId: string): Promise<void> {
+    const moved = await this.profiles.remove(profileId);
+    for (const sessionId of moved) {
+      const slot = this.slots.get(sessionId);
+      if (slot) await this.stop(slot);
+      this.store.emit('browser.tabs_changed', { session_id: sessionId });
+    }
+  }
+
+  /** Empties a named profile's jar, and the Chromes that use it now. */
+  async clearProfile(profileId: string): Promise<void> {
+    this.profiles.require(profileId);
+    for (const slot of this.slots.values()) {
+      if (slot.choice !== profileId) continue;
+      const context = await slot.context?.catch(() => null);
+      await context?.clearCookies().catch(() => {});
+      slot.seen = new Map();
+    }
+    await this.profiles.saveJar(profileId, []);
+  }
+
+  cookieSources(): Promise<CookieSource[]> {
+    return this.importer.sources();
+  }
+
+  /** Copies a browser's cookies on this machine into a named profile, and into the Chromes that use it now. */
+  async importCookies(profileId: string, body: ImportCookiesBody): Promise<{ imported: number }> {
+    this.profiles.require(profileId);
+    const cookies = await this.importer.read(body.source, body.domains);
+    await this.profiles.addToJar(profileId, cookies);
+    for (const slot of this.slots.values()) {
+      if (slot.choice !== profileId) continue;
+      const context = await slot.context?.catch(() => null);
+      await context?.addCookies(cookies).catch(() => {});
+    }
+    return { imported: cookies.length };
   }
 
   async stageFile(tabId: string, name: string, body: Readable): Promise<StagedFile> {
@@ -396,16 +637,19 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
     await (this.options.openExternal ?? openInDefaultBrowser)(url);
   }
 
-  /** Closes the Session's Chrome and deletes its cookies and storage. */
+  /** Closes the Session's Chrome and deletes its cookies and storage, and empties the named profile it uses. */
   async clear(sessionId: string): Promise<void> {
     this.requireKind(sessionId);
+    const choice = this.profiles.choiceOf(sessionId);
     await this.dropSession(sessionId);
+    if (choice !== SESSION_PROFILE && choice !== INCOGNITO_PROFILE) await this.clearProfile(choice);
   }
 
   private async dropSession(sessionId: string): Promise<void> {
     const slot = this.slots.get(sessionId);
     if (slot) await this.stop(slot);
     await rm(path.join(this.dataDir, 'browser', sessionId), { recursive: true, force: true });
+    await rm(path.join(this.dataDir, 'browser', `incognito-${sessionId}`), { recursive: true, force: true });
   }
 
   // Stream

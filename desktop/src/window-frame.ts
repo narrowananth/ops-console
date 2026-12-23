@@ -44,3 +44,23 @@ export function windowBarOf(argv: readonly string[]): 'darwin' | 'win32' | 'linu
   const value = argv.find((arg) => arg.startsWith(WINDOW_BAR_ARG))?.slice(WINDOW_BAR_ARG.length);
   return value === 'darwin' || value === 'win32' || value === 'linux' ? value : null;
 }
+
+/** How long a page has, once loaded, to say it draws the bar before the app draws room for one itself. */
+export const BAR_GRACE_MS = 2500;
+
+/**
+ * What the app adds to a page that draws no bar, such as an older console's: the page moves down by the strip's
+ * height (it fills `html` by percent) and the strip drags the window, so nothing clickable sits under the buttons or
+ * the system's title bar area, where clicks never reach the page. `zoom` is the page's own on `html` (its Display
+ * size), which scales these lengths too, so they are divided by it to stay the strip's height in window pixels.
+ */
+export function missingBarCss(zoom: number): string {
+  const height = WINDOW_BAR_HEIGHT / (zoom > 0 ? zoom : 1);
+  return `
+html { padding-top: ${height}px !important; box-sizing: border-box !important; }
+html::before {
+  content: ''; position: fixed; top: 0; left: 0; right: 0; height: ${height}px; z-index: 2147483647;
+  -webkit-app-region: drag; background: var(--color-surface, Canvas); border-bottom: 1px solid var(--color-line, transparent);
+}
+`;
+}

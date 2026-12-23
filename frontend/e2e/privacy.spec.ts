@@ -129,7 +129,7 @@ const panel = (page: Page) => page.getByRole('region', { name: 'Storage & privac
 const tab = (page: Page, name: string) =>
   page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: new RegExp(`^${name}\\b`) });
 
-test('Storage & privacy sits in More after Remote access, is reached by the arrow keys, and shows what the Mac keeps', async ({
+test('Storage & privacy opens More after Browser, is reached by the arrow keys, and shows what the Mac keeps', async ({
   page,
 }) => {
   await open(page);
@@ -137,23 +137,24 @@ test('Storage & privacy sits in More after Remote access, is reached by the arro
   await expect(storage).toHaveAttribute('aria-current', 'page');
   await expect(page).toHaveURL(/tab=storage/);
   // The arrow keys move from the open tab; Home and End go to the first and last, and the ends wrap.
-  const remote = tab(page, 'Remote access');
-  await remote.click();
+  const browser = tab(page, 'Browser');
+  await browser.click();
   // The keys move from the open tab, so wait until the click has opened this one.
-  await expect(remote).toHaveAttribute('aria-current', 'page');
-  await remote.press('ArrowDown');
+  await expect(browser).toHaveAttribute('aria-current', 'page');
+  await browser.press('ArrowDown');
   await expect(storage).toHaveAttribute('aria-current', 'page');
   await storage.press('ArrowDown');
   await expect(tab(page, 'Diagnostics')).toHaveAttribute('aria-current', 'page');
   await tab(page, 'Diagnostics').press('Home');
   await expect(tab(page, 'General')).toHaveAttribute('aria-current', 'page');
+  const about = tab(page, 'About');
   await tab(page, 'General').press('ArrowUp');
-  await expect(tab(page, 'About')).toHaveAttribute('aria-current', 'page');
-  await tab(page, 'About').press('ArrowDown');
+  await expect(about).toHaveAttribute('aria-current', 'page');
+  await about.press('ArrowDown');
   await expect(tab(page, 'General')).toHaveAttribute('aria-current', 'page');
   await tab(page, 'General').press('End');
-  await expect(tab(page, 'About')).toHaveAttribute('aria-current', 'page');
-  await tab(page, 'About').press('ArrowUp');
+  await expect(about).toHaveAttribute('aria-current', 'page');
+  await about.press('ArrowUp');
   await expect(tab(page, 'Archive')).toHaveAttribute('aria-current', 'page');
   await tab(page, 'Archive').press('ArrowUp');
   await expect(tab(page, 'Diagnostics')).toHaveAttribute('aria-current', 'page');

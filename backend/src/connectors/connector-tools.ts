@@ -17,8 +17,11 @@ const BITBUCKET_USER_KEPT_MS = 10 * 60_000;
 /** What a browser sign-in printed for the operator: the page to open and, for a device sign-in, the code to enter. */
 export type SignInPrompt = { code: string | null; url: string | null };
 
-/** `gh` prints "One-time code (ABCD-1234) copied to clipboard", or "First copy your one-time code: ABCD-1234". */
-const ONE_TIME_CODE = /(?:one-time code|enter the code)\W+([A-Z0-9]{4}-[A-Z0-9]{4})/i;
+/**
+ * `gh` prints "One-time code (ABCD-1234) copied to clipboard", or "First copy your one-time code: ABCD-1234"; `az login
+ * --use-device-code` prints "enter the code ABCDEFGHI".
+ */
+const ONE_TIME_CODE = /(?:one-time code|enter the code)\W+([A-Z0-9]{4}-[A-Z0-9]{4}|[A-Z0-9]{8,9})\b/i;
 const SIGN_IN_URL = /https:\/\/[^\s"'<>]+/;
 
 export const CONNECTOR_TOOLS = Symbol('CONNECTOR_TOOLS');
@@ -405,7 +408,7 @@ export class CliConnectorTools implements ConnectorTools {
 }
 
 /** Calls `onPrompt` each time the output names a new sign-in page or code. */
-function watchPrompt(child: ChildProcess, onPrompt: (prompt: SignInPrompt) => void): void {
+export function watchPrompt(child: ChildProcess, onPrompt: (prompt: SignInPrompt) => void): void {
   let output = '';
   let last: SignInPrompt = { code: null, url: null };
   const read = (chunk: unknown) => {

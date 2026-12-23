@@ -387,7 +387,7 @@ test('a prompt has Copy prompt link; the link carries no #, and opening it shows
   // The transcript draws only what is near the screen: the conversation map brings message 8 in.
   await page.getByRole('navigation', { name: 'Conversation map' }).getByRole('button').nth(8).click();
   const prompt = page.getByRole('listitem', { name: 'Your message' }).filter({ hasText: 'question 8' });
-  await prompt.scrollIntoViewIfNeeded();
+  await expect(prompt).toBeInViewport();
   await prompt.hover();
   await expect(prompt.getByRole('button', { name: 'Copy prompt link' })).toHaveAttribute('title', 'Copy prompt link');
   await prompt.getByRole('button', { name: 'Copy prompt link' }).click();

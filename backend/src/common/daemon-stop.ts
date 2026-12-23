@@ -3,7 +3,6 @@ import path from 'node:path';
 import { Controller, HttpCode, Inject, Post } from '@nestjs/common';
 import { ActionActor, ActionKind, ActionOutcome } from '@ops-console/shared';
 import { ActionLogService } from '../action-log/action-log.service';
-import { LOOPBACK_ONLY, RequiresScope } from '../remote/route-scope';
 import { DATA_DIR } from './data-dir';
 
 /** The file a stop the daemon was asked for leaves in the data folder; the CLI deletes it before the next start. */
@@ -29,7 +28,6 @@ export class DaemonStop {
  * `ops-console stop` on Windows, where ending the elevated task needs UAC: the daemon is asked through its own API and
  * stops itself. The stop runs after the answer is sent.
  */
-@RequiresScope(LOOPBACK_ONLY)
 @Controller('daemon')
 export class DaemonStopController {
   constructor(

@@ -3,13 +3,13 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { WsEvent } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
-import { KEYCHAIN } from '../src/keychain/keychain';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { McpServersService } from '../src/mcp/mcp-servers.service';
+import { onDemandPlaces, readStartList } from '../src/mcp/on-demand';
 import { type AgentDaemon, api, converse, listen, signIn, startAgentDaemon, until } from './agent-fixtures';
 import { FakeKeychain } from './fakes/keychain';
 import { FakeProbe } from './fakes/probe';
-import { tempDir } from './helpers';
+import { launched, tempDir } from './helpers';
 
 const LAUNCHER = '/opt/ops-console/bin/ops-console';
 
@@ -35,7 +35,7 @@ async function start(): Promise<Ctx> {
   const second = path.join(daemon.dataDir, 'accounts', added.body.data.account.id);
   await signIn(second, 'second@example.com', 'pro');
   await api(daemon).post(`/agent-accounts/${added.body.data.account.id}/checks`);
-  return { daemon, probe, keychain: daemon.app.get<FakeKeychain>(KEYCHAIN), record, dirs: [daemon.home, second] };
+  return { daemon, probe, keychain: daemon.keychain as FakeKeychain, record, dirs: [daemon.home, second] };
 }
 
 const list = async (ctx: Ctx): Promise<{ data: Server[]; meta: Record<string, unknown> }> =>
@@ -609,7 +609,7 @@ describe('authenticating and reconnecting', () => {
     expect((await registered(ctx.dirs[1] ?? '')).tools).toBeUndefined();
     const reconnected = await api(ctx.daemon).post('/mcp-servers/tools/checks');
     expect(reconnected.status).toBe(200);
-    expect((await registered(ctx.dirs[1] ?? '')).tools).toMatchObject({ command: 'node', args: ['a.js'] });
+    expect((await registered(ctx.dirs[1] ?? '')).tools).toMatchObject(launched(LAUNCHER, 'tools', 'node', 'a.js'));
   });
 });
 
@@ -728,5 +728,47 @@ describe('removing', () => {
     );
     expect(await find(ctx, 'tools')).toMatchObject({ registered: true });
     expect((await list(ctx)).data.filter((server) => server.name === 'tools')).toHaveLength(1);
+  });
+});
+
+describe('Start with every Session', () => {
+  const startList = (ctx: Ctx) => readStartList(onDemandPlaces(ctx.daemon.dataDir).startList);
+
+  it('lets a stdio server the launcher starts wait for its first call, or start with every Session', async () => {
+    const ctx = await start();
+    await api(ctx.daemon).post('/mcp-servers', {
+      name: 'tools',
+      transport: 'stdio',
+      target: 'node a.js',
+      scope: 'user',
+    });
+    expect(await find(ctx, 'tools')).toMatchObject({ on_demand: true, start_with_session: false });
+
+    const on = await api(ctx.daemon).patch('/mcp-servers/tools', { start_with_session: true });
+    expect([on.status, on.body.data.start_with_session]).toEqual([200, true]);
+    expect(await startList(ctx)).toEqual(['tools']);
+
+    const off = await api(ctx.daemon).patch('/mcp-servers/tools', { start_with_session: false });
+    expect(off.body.data.start_with_session).toBe(false);
+    expect(await startList(ctx)).toEqual([]);
+
+    await api(ctx.daemon).patch('/mcp-servers/tools', { start_with_session: true });
+    await api(ctx.daemon).delete('/mcp-servers/tools');
+    await settled(ctx);
+    expect(await startList(ctx)).toEqual([]);
+  });
+
+  it('refuses the switch for a server that always starts with every Session', async () => {
+    const ctx = await start();
+    await api(ctx.daemon).post('/mcp-servers', {
+      name: 'sentry',
+      transport: 'http',
+      target: 'https://mcp.example.com/mcp',
+      scope: 'user',
+    });
+    expect(await find(ctx, 'sentry')).toMatchObject({ on_demand: false, start_with_session: true });
+    const refused = await api(ctx.daemon).patch('/mcp-servers/sentry', { start_with_session: false });
+    expect([refused.status, refused.body.error.code]).toEqual([400, 'validation_failed']);
+    expect(await startList(ctx)).toEqual([]);
   });
 });

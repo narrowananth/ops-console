@@ -1,4 +1,3 @@
-import type { Session } from '@ops-console/shared';
 import { create } from 'zustand';
 import type { PaletteMode } from './palette-logic';
 
@@ -93,15 +92,6 @@ export function returnFocus(): void {
   const { element } = kept;
   if (element?.isConnected && !element.matches(':disabled')) element.focus();
   else document.querySelector<HTMLElement>('[data-composer] [contenteditable], [data-composer] textarea')?.focus();
-}
-
-/** A dialog a palette command opens once the palette has closed: Add to group, or a custom Snooze. */
-export type PaletteDialog = { kind: 'group' | 'snooze'; session: Session };
-
-export const usePaletteDialog = create<{ dialog: PaletteDialog | null }>(() => ({ dialog: null }));
-
-export function openPaletteDialog(dialog: PaletteDialog | null): void {
-  usePaletteDialog.setState({ dialog });
 }
 
 /** The command query typed now, so Go to file and Search the Repo's files opened by a shortcut can give it back. */

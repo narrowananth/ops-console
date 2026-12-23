@@ -216,6 +216,66 @@ describe('The / menu (Behavior 8 to 12)', () => {
     const pr = await match('pr');
     expect(pr.slice(0, 2)).toEqual(['project:pr', 'project:improve-architecture']);
     expect(await match('zzz-nothing')).toEqual([]);
+    // Letters in order find a name with gaps between them, after every closer match.
+    expect(await match('cvcm')).toEqual(['project:caveman-commit', 'builtin:caveman-commit']);
+    // A word nearer the start of a name ranks first.
+    expect((await match('review')).slice(0, 2)).toEqual(['project:code-review', 'builtin:caveman-review']);
+  });
+});
+
+describe('Agent skills', () => {
+  it("lists the agent's own skills once, beside the console's, and runs one picked as the agent takes it", async () => {
+    const { daemon, http } = await start();
+    await projectSkill('code-review', 'Review the changes.');
+    daemon.sdk.commands = [
+      { name: 'compact', description: 'Compact the conversation', argumentHint: '', builtin: true },
+      { name: 'code-review', description: 'Review the changes.', argumentHint: '' },
+      { name: 'release-notes', description: 'Write release notes from the tags.', argumentHint: '<tag>' },
+      { name: 'figma:implement', description: 'Implement a Figma frame.', argumentHint: '' },
+    ];
+    const session = daemon.createSession();
+    const items = (await http.get(`/skill-menu?session_id=${session}`)).body.data.items as {
+      kind: string;
+      name: string;
+      pack: string | null;
+    }[];
+    const agent = items.filter((item) => item.kind === 'agent');
+    expect(agent).toEqual([
+      expect.objectContaining({ name: 'figma:implement', pack: 'Claude Code' }),
+      expect.objectContaining({ name: 'release-notes', pack: 'Claude Code' }),
+    ]);
+    expect(items.filter((item) => item.name === 'code-review').map((item) => item.kind)).toEqual(['project']);
+    // Claude Code read the Repo's own folder.
+    expect(daemon.sdk.commandReads[0]?.cwd).toBe(WORKING_DIR);
+
+    await http.post(`/sessions/${session}/messages`, {
+      text: '$release-notes v2.1',
+      skill: { kind: 'agent', name: 'release-notes' },
+    });
+    await until(
+      () => daemon.sdk.calls.length,
+      (count) => count === 1,
+      'the run',
+    );
+    expect(daemon.sdk.calls.at(-1)?.prompt).toBe('/release-notes v2.1');
+    await until(
+      async () => (await http.get(`/sessions/${session}`)).body.data.state,
+      (state) => state === 'idle',
+      'the run to end',
+    );
+    const gone = await http.post(`/sessions/${session}/messages`, {
+      text: 'go',
+      skill: { kind: 'agent', name: 'not-listed' },
+    });
+    expect([gone.status, gone.body.error.code]).toEqual([404, 'skill_not_found']);
+  });
+
+  it('lists none when Claude Code cannot start, and the menu still answers', async () => {
+    const { daemon, http } = await start();
+    daemon.sdk.commands = null;
+    const session = daemon.createSession();
+    const items = (await http.get(`/skill-menu?session_id=${session}`)).body.data.items as { kind: string }[];
+    expect(items.some((item) => item.kind === 'agent')).toBe(false);
   });
 });
 

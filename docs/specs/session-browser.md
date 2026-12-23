@@ -29,7 +29,7 @@ adds the same to a Session.
    the agent opened carries an `agent` tag.
 3. The toolbar has back, forward, reload (stop while loading), an address field, a device menu, then one icon button per
    action, each named by its tooltip and its accessible name: "Open in a window" (35), "Pick an element" (45), "Inspect"
-   (39), "Open in your browser" (an arrow leaving a box) and "Clear this Session's cookies" (a cookie with a small x). There is no "..."
+   (39), "Open in your browser" (an arrow leaving a box) and the cookie profile menu (a person; see `browser-preview.md`). There is no "..."
    menu and no word beside a button. In a narrow panel the address field shrinks first, to 128 px, and then the buttons move
    together to a second row; none is hidden. The device button drops its label below 576 px. Each tab has its own close. The
    tab shows the page's title and favicon when it has them.
@@ -39,7 +39,7 @@ adds the same to a Session.
    same in any browser the console is open in. With no page loaded it is disabled.
 6. The page is a normal Chrome page and nothing is stripped from it: all CSS, JavaScript, fonts, images, frames,
    WebSockets (hot reload included), service workers, cookies and requests to any host work as in the operator's own Chrome.
-   The page takes the operator's mouse, keys, scroll, paste and drag as a person's. A dialog the page raises shows as a line in the panel (an alert is accepted, a confirm or prompt is declined);
+   The page takes the operator's mouse, keys, scroll, paste and drag as a person's. A dialog the page raises waits over the page for the operator or the agent to answer it (`browser-preview.md`);
    a download is refused and says so. A file picker the page opens shows as a bar over the page with "Choose from this computer"
    and Cancel; the chosen files go to the page by their own names, and the page cannot read any other file.
 7. Device menu: Fill (the panel's size, default), phone, tablet and desktop presets, a custom width and height, and rotate.
@@ -48,7 +48,7 @@ adds the same to a Session.
 8. A tab with no server on its port says "Nothing is listening on :5173" with Reload. A page that fails or crashes shows
    the error and Reload; the other tabs go on.
 9. Each Session has its own cookies, local storage and cache, kept for as long as the Session exists and gone when it is
-   deleted, or when the operator presses "Clear this Session's cookies" and confirms. Two Sessions never share a login.
+   deleted, or when the operator clears them from the cookie profile menu and confirms. A named cookie profile is shared by the Sessions that pick it (`browser-preview.md`). Two Sessions on their own jars never share a login.
 10. The panel lists the outside hosts the page called ("Called: fonts.example.com, api.example.com") for the operator to
     read. It blocks nothing.
 

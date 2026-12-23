@@ -6,12 +6,12 @@ import {
   normalizeBackground,
   PauseReason,
 } from '@ops-console/shared';
-import { useState } from 'react';
-import { FoldTitle } from '../components/ui/fold';
+import { Dropdown } from '../components/ui/dropdown';
 import { Segmented } from '../components/ui/segmented';
 import { Toggle } from '../components/ui/toggle';
 import { useBackgroundActivity, useCleanupSettings, usePatchCleanupSettings } from '../lib/storage-cleanup-queries';
-import { RuleRow } from './cleanup-rules';
+import { ManagedSetting } from './managed-setting';
+import { SettingRow, SettingsFold } from './setting-row';
 
 const PROFILES: { value: BackgroundProfile; label: string; title: string }[] = [
   {
@@ -51,9 +51,23 @@ const FETCH_OPTIONS = [
   { value: 300, label: '5 min' },
 ];
 const PROVIDER_OPTIONS = [
+  { value: 0, label: 'Off' },
   { value: 1, label: '1 min' },
   { value: 5, label: '5 min' },
   { value: 15, label: '15 min' },
+];
+
+const POWER_ACTIVE_OPTIONS = [
+  { value: 15, label: '15 s' },
+  { value: 30, label: '30 s' },
+  { value: 60, label: '1 min' },
+  { value: 300, label: '5 min' },
+];
+const POWER_IDLE_OPTIONS = [
+  { value: 120, label: '2 min' },
+  { value: 300, label: '5 min' },
+  { value: 600, label: '10 min' },
+  { value: 1800, label: '30 min' },
 ];
 
 const repos = (count: number) => (count === 1 ? '1 Repo' : `${count} Repos`);
@@ -90,18 +104,13 @@ function Choice({
     ? options
     : [...options, { value, label: String(value) }];
   return (
-    <select
-      aria-label={label}
-      value={value}
-      onChange={(event) => onChange(Number(event.target.value))}
-      className="rounded-md border border-line bg-surface px-2 py-1 text-xs text-text"
-    >
-      {all.map((option) => (
-        <option key={option.value} value={option.value}>
-          {option.label}
-        </option>
-      ))}
-    </select>
+    <Dropdown
+      label={label}
+      className="min-w-40"
+      value={String(value)}
+      onChange={(picked) => onChange(Number(picked))}
+      options={all.map((option) => ({ value: String(option.value), label: option.label }))}
+    />
   );
 }
 
@@ -113,7 +122,6 @@ export function BackgroundActivityRows() {
   const settings = useCleanupSettings();
   const activity = useBackgroundActivity();
   const patch = usePatchCleanupSettings();
-  const [advanced, setAdvanced] = useState(false);
   const setting = settings.data?.background_activity;
   const data = activity.data;
   const knobs = data?.knobs;
@@ -124,7 +132,11 @@ export function BackgroundActivityRows() {
   };
   const custom = setting ? Object.keys(normalizeBackground(setting).overrides).length > 0 : false;
   const notReported = 'This OS doesn’t report it';
-  const pauseRow = (title: string, knob: 'pause_when_locked' | 'pause_on_low_power' | 'pause_on_battery') => {
+  const pauseRow = (
+    title: string,
+    knob: 'pause_when_locked' | 'pause_on_low_power' | 'pause_on_battery',
+    id: string,
+  ) => {
     const detects =
       knob === 'pause_when_locked'
         ? data?.detects.locked
@@ -132,7 +144,11 @@ export function BackgroundActivityRows() {
           ? data?.detects.low_power
           : data?.detects.on_battery;
     return (
-      <RuleRow title={title} text={detects === false ? notReported : 'Background fetch and agent checks wait.'}>
+      <SettingRow
+        setting={id}
+        title={title}
+        text={detects === false ? notReported : 'Background fetch and agent checks wait.'}
+      >
         <Toggle
           label={title}
           checked={knobs?.[knob] ?? false}
@@ -140,12 +156,13 @@ export function BackgroundActivityRows() {
           title={detects === false ? notReported : undefined}
           onChange={(on) => override({ [knob]: on })}
         />
-      </RuleRow>
+      </SettingRow>
     );
   };
   return (
-    <>
-      <RuleRow
+    <ManagedSetting path="background_activity" block>
+      <SettingRow
+        setting="background-activity"
         title="Background activity"
         text={
           <>
@@ -185,18 +202,29 @@ export function BackgroundActivityRows() {
             </span>
           )}
         </div>
-      </RuleRow>
-      <div className="px-5 py-3">
-        <FoldTitle label="Background activity advanced" folded={!advanced} onToggle={() => setAdvanced((now) => !now)}>
-          <span className="text-xs font-semibold">Advanced</span>
-        </FoldTitle>
-      </div>
-      {advanced && (
-        <>
-          {pauseRow('Pause when this machine is locked', 'pause_when_locked')}
-          {pauseRow('Pause in Low Power Mode', 'pause_on_low_power')}
-          {pauseRow('Pause on battery', 'pause_on_battery')}
-          <RuleRow title="Git fetch interval" text="How often a Repo open in a visible tab is fetched from origin.">
+      </SettingRow>
+      <SettingsFold label="Background activity advanced">
+        <div className="divide-y divide-line border-t border-line">
+          {pauseRow('Pause when this machine is locked', 'pause_when_locked', 'pause-locked')}
+          {pauseRow('Pause in Low Power Mode', 'pause_on_low_power', 'pause-low-power')}
+          {pauseRow('Pause on battery', 'pause_on_battery', 'pause-battery')}
+          <SettingRow
+            setting="pause-client-low-power"
+            title="Pause for a browser low on battery"
+            text="A tab in a browser running on battery at 20% or less fetches nothing in the background. Browsers without a battery reading never count as low."
+          >
+            <Toggle
+              label="Pause for a browser low on battery"
+              checked={knobs?.pause_on_client_low_power ?? false}
+              disabled={!knobs}
+              onChange={(pause_on_client_low_power) => override({ pause_on_client_low_power })}
+            />
+          </SettingRow>
+          <SettingRow
+            setting="git-fetch-interval"
+            title="Git fetch interval"
+            text="How often a Repo open in a visible tab is fetched from origin."
+          >
             {knobs && (
               <Choice
                 label="Git fetch interval"
@@ -205,8 +233,12 @@ export function BackgroundActivityRows() {
                 onChange={(git_fetch_interval_seconds) => override({ git_fetch_interval_seconds })}
               />
             )}
-          </RuleRow>
-          <RuleRow title="Agent check interval" text="How often the agents' sign-ins and usage are read.">
+          </SettingRow>
+          <SettingRow
+            setting="agent-check-interval"
+            title="Agent check interval"
+            text="How often the agents' sign-ins and usage are read. Off reads them only at sign-in and while a run goes."
+          >
             {knobs && (
               <Choice
                 label="Agent check interval"
@@ -215,9 +247,37 @@ export function BackgroundActivityRows() {
                 onChange={(provider_check_minutes) => override({ provider_check_minutes })}
               />
             )}
-          </RuleRow>
-        </>
-      )}
-    </>
+          </SettingRow>
+          <SettingRow
+            setting="power-active-interval"
+            title="Power reading interval"
+            text="How often the machine's lock, Low Power Mode and battery are read while it is in use."
+          >
+            {knobs && (
+              <Choice
+                label="Power reading interval"
+                value={knobs.power_active_seconds}
+                options={POWER_ACTIVE_OPTIONS}
+                onChange={(power_active_seconds) => override({ power_active_seconds })}
+              />
+            )}
+          </SettingRow>
+          <SettingRow
+            setting="power-idle-interval"
+            title="Power reading interval while locked"
+            text="How often they are read while the machine is locked."
+          >
+            {knobs && (
+              <Choice
+                label="Power reading interval while locked"
+                value={knobs.power_idle_seconds}
+                options={POWER_IDLE_OPTIONS}
+                onChange={(power_idle_seconds) => override({ power_idle_seconds })}
+              />
+            )}
+          </SettingRow>
+        </div>
+      </SettingsFold>
+    </ManagedSetting>
   );
 }

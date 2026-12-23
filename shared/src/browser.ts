@@ -11,6 +11,31 @@ export enum ProcessState {
   Stopped = 'stopped',
 }
 
+/** Where Google Chrome lives on macOS. */
+const MAC_CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+/** The names Chrome and Chromium install under on Linux, Google's first. */
+export const LINUX_CHROMES = ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser'];
+
+/**
+ * Where the Browser panel looks for Chrome when `OPS_CONSOLE_CHROME_PATH` names none: full paths on macOS and Windows,
+ * program names on the PATH on Linux. The daemon and `ops-console browser setup` look in the same places.
+ */
+export function chromeCandidates(
+  platform: string,
+  env: Record<string, string | undefined>,
+  join: (...parts: string[]) => string = (...parts) => parts.join(platform === 'win32' ? '\\' : '/'),
+): { paths: string[]; onPath: string[] } {
+  if (platform === 'linux') return { paths: [], onPath: LINUX_CHROMES };
+  if (platform === 'win32') {
+    // For every user, either Program Files, else for the user alone.
+    const roots = [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA].filter(
+      (root): root is string => !!root,
+    );
+    return { paths: roots.map((root) => join(root, 'Google', 'Chrome', 'Application', 'chrome.exe')), onPath: [] };
+  }
+  return { paths: [MAC_CHROME], onPath: [] };
+}
+
 export enum ChromeState {
   Ready = 'ready',
   Missing = 'missing',
@@ -27,7 +52,7 @@ export enum TabAction {
 export const CONSOLE_PORTS = [4545, 4555, 4556] as const;
 
 /** `width` and `height` null means the panel's own size. */
-const viewportSchema = z.object({
+export const viewportSchema = z.object({
   preset: z.string().nullable(),
   width: z.number().int().min(240).max(3840).nullable(),
   height: z.number().int().min(240).max(3840).nullable(),
@@ -48,6 +73,14 @@ export const VIEWPORT_PRESETS: readonly { id: string; label: string; width: numb
     { id: 'desktop-1920x1080', label: 'Desktop 1920×1080', width: 1920, height: 1080, scale: 1 },
   ];
 
+export const pageDialogSchema = z.object({
+  kind: z.enum(['alert', 'confirm', 'prompt', 'beforeunload']),
+  message: z.string(),
+  /** A prompt's text field as the page filled it. */
+  default_value: z.string(),
+});
+export type PageDialog = z.infer<typeof pageDialogSchema>;
+
 export const tabSchema = z.object({
   id: z.string(),
   session_id: z.string(),
@@ -66,10 +99,25 @@ export const tabSchema = z.object({
   agent_active: z.boolean(),
   /** Set while the page waits for the operator to pick a file. */
   file_chooser: z.object({ multiple: z.boolean() }).nullable(),
+  /** The page's zoom: 1 is 100%. */
+  zoom: z.number().default(1),
+  /** The `prefers-color-scheme` the page sees: `system` leaves Chrome's own. */
+  appearance: z.enum(['system', 'light', 'dark']).default('system'),
+  /** A dialog the page raised, waiting for the operator or the agent to answer it. */
+  dialog: pageDialogSchema.nullable().default(null),
+  /** `operator` while the operator took the tab from the agent: the agent's tools leave it alone until handed back. */
+  control: z.enum(['operator']).nullable().default(null),
+  /** Set while the tab is being recorded. */
+  recording: z.object({ started_at: z.string() }).nullable().default(null),
 });
 export type Tab = z.infer<typeof tabSchema>;
 
-export const browserStateSchema = z.object({ chrome: z.enum(ChromeState), tabs: z.array(tabSchema) });
+export const browserStateSchema = z.object({
+  chrome: z.enum(ChromeState),
+  tabs: z.array(tabSchema),
+  /** The cookie jar the Session's Chrome uses: `session`, `incognito` or a named profile's id. */
+  profile: z.string().default('session'),
+});
 export type BrowserState = z.infer<typeof browserStateSchema>;
 
 export const chooseFilesBodySchema = z.object({ ids: z.array(z.string().min(1)).max(50) });
@@ -84,6 +132,12 @@ export const patchTabBodySchema = z.object({
   url: z.string().min(1).max(2048).optional(),
   action: z.enum(TabAction).optional(),
   viewport: viewportSchema.optional(),
+  zoom: z.number().min(0.25).max(5).optional(),
+  appearance: z.enum(['system', 'light', 'dark']).optional(),
+  /** Answers the page's dialog: OK (with a prompt's text) or Cancel. */
+  dialog: z.object({ accept: z.boolean(), prompt_text: z.string().max(10_000).optional() }).optional(),
+  /** True takes the tab from the agent; false hands it back. */
+  take_control: z.boolean().optional(),
 });
 export type PatchTabBody = z.infer<typeof patchTabBodySchema>;
 
@@ -104,6 +158,11 @@ export const sessionProcessSchema = z.object({
   /** Its Action's `previewUrl`, which the Browser panel opens. */
   preview_url: z.string().nullable().default(null),
   stop_on_settle: z.boolean().default(false),
+  /**
+   * The program a terminal's shell is running in front, as `vim` or `pnpm`, while it runs one; null while the shell waits
+   * at its prompt, and for a process that is not running.
+   */
+  busy_with: z.string().nullable().default(null),
 });
 export type SessionProcess = z.infer<typeof sessionProcessSchema>;
 
@@ -152,6 +211,27 @@ export const createProcessBodySchema = z
   })
   .refine((body) => !(body.command && body.script), { message: 'Give a command or a script, not both' });
 export type CreateProcessBody = z.infer<typeof createProcessBodySchema>;
+
+/**
+ * `POST /processes/:id/open-file`: a file a terminal printed, in the order to try. A relative path is read from the
+ * shell's current folder; the first that is a file opens in the editor at its line and column.
+ */
+export const openTerminalFileBodySchema = z.object({
+  candidates: z
+    .array(
+      z.object({
+        path: z.string().min(1).max(4096),
+        line: z.number().int().min(1).optional(),
+        column: z.number().int().min(1).optional(),
+      }),
+    )
+    .min(1)
+    .max(8),
+});
+export type OpenTerminalFileBody = z.infer<typeof openTerminalFileBodySchema>;
+
+/** `POST /processes/:id/open-url`: what a terminal's `$BROWSER` opens in the Session's Browser panel. */
+export const openTerminalUrlBodySchema = z.object({ url: z.string().min(1).max(2048) });
 
 const modifiers = z.number().int().min(0).max(15);
 
@@ -252,6 +332,8 @@ export const browserClientMessageSchema = z.discriminatedUnion('type', [
     x: z.number().default(0),
     y: z.number().default(0),
   }),
+  /** The option the operator chose in a page's `<select>` menu, by index; -1 closes it unchanged. */
+  z.object({ type: z.literal('select_choose'), id: z.string().max(64), index: z.number().int().min(-1) }),
 ]);
 export type BrowserClientMessage = z.infer<typeof browserClientMessageSchema>;
 
@@ -269,6 +351,28 @@ export const browserServerMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('pick_failed'), message: z.string() }),
   /** The page's selection after the viewer's copy or cut, for the viewer to put on the operator's clipboard. */
   z.object({ type: z.literal('clipboard'), text: z.string() }),
+  /** Where the agent acts on the page, in the page's CSS pixels, for the panel to draw its cursor. */
+  z.object({
+    type: z.literal('agent_cursor'),
+    x: z.number(),
+    y: z.number(),
+    action: z.enum(['click', 'type', 'press', 'scroll', 'hover', 'select']),
+  }),
+  /** A `<select>` the operator opened: headless Chrome draws no menu, so the panel draws one and answers `select_choose`. */
+  z.object({
+    type: z.literal('select_menu'),
+    id: z.string(),
+    options: z.array(
+      z.object({ label: z.string(), value: z.string(), disabled: z.boolean(), group: z.string().nullable() }),
+    ),
+    selected: z.number().int(),
+    /** The select's box in the page's CSS pixels. */
+    box: z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }),
+  }),
+  /** The menu `id` closed on its own: the page navigated, or another viewer chose. */
+  z.object({ type: z.literal('select_closed'), id: z.string() }),
+  /** A recording ended on its own, at its size cap or with the tab: the file is in the Session's Output files. */
+  z.object({ type: z.literal('recording_saved'), name: z.string(), size: z.number().int(), reason: z.string() }),
 ]);
 export type BrowserServerMessage = z.infer<typeof browserServerMessageSchema>;
 
@@ -296,7 +400,10 @@ export function readFrameHeader(
   };
 }
 
-/** Process stream, over `/processes/:id`. */
+/**
+ * Process stream, over `/processes/:id`. A socket opened with `?observe` watches only: the daemon drops its input and
+ * resizes.
+ */
 export const processClientMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('input'), data: z.string().max(100_000) }),
   z.object({
@@ -304,10 +411,15 @@ export const processClientMessageSchema = z.discriminatedUnion('type', [
     cols: z.number().int().min(2).max(500),
     rows: z.number().int().min(2).max(300),
   }),
+  /** Clear: the daemon forgets the output it kept and tells every viewer to clear its screen. */
+  z.object({ type: z.literal('clear') }),
 ]);
+export type ProcessClientMessage = z.infer<typeof processClientMessageSchema>;
 
 const processServerMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('output'), data: z.string() }),
   z.object({ type: z.literal('exit'), code: z.number().int().nullable() }),
+  /** Someone cleared the terminal: the viewer clears its screen and scrollback. */
+  z.object({ type: z.literal('clear') }),
 ]);
 export type ProcessServerMessage = z.infer<typeof processServerMessageSchema>;

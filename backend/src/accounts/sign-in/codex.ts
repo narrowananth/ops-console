@@ -3,7 +3,7 @@ import type { PendingSignIn, ProviderSignIn, ProviderTokens, SignInEndpoints } f
 
 const BROWSER_MS = 5 * 60_000;
 
-/** Endpoint keys: `authBase` (https://auth.openai.com) and `callbackPort` (1455, the only one OpenAI's client allows). */
+/** Endpoint keys: `authBase` (https://auth.openai.com) and `callbackPort` (1455; OpenAI's client also allows 1457, tried when 1455 is taken). */
 const endpointsOf = (given?: SignInEndpoints) => ({
   authBase: typeof given?.authBase === 'string' ? given.authBase : OPENAI_AUTH.authBase,
   callbackPort: typeof given?.callbackPort === 'number' ? given.callbackPort : OPENAI_AUTH.callbackPort,

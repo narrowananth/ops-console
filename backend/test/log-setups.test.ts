@@ -193,8 +193,20 @@ describe('the Local and Prod setups of Loki logs', () => {
 
   it('does nothing when the setup asked for is the active one', async () => {
     const { ctx, grafana } = await withGrafana();
+    // The daemon's own start-up reads may still reach Grafana: read and count once they are done.
+    let calls = -1;
+    await until(
+      async () => {
+        const now = grafana.calls().length;
+        const still = now === calls;
+        calls = now;
+        if (!still) await new Promise((resolve) => setTimeout(resolve, 300));
+        return still;
+      },
+      (still) => still,
+      'Grafana calls to settle',
+    );
     const before = await connectorOf(ctx, 'loki_logs');
-    const calls = grafana.calls().length;
     const again = await ctx.http.post('/connectors/loki_logs/setup', { setup: 'prod' });
     expect(again.status).toBe(200);
     expect(again.body.data).toEqual(before);

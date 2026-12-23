@@ -261,6 +261,10 @@ describe('origin urls', () => {
     ['git@ssh.bitbucket.org:acme/api.git', 'bitbucket', 'acme/api'],
     ['ssh://git@altssh.bitbucket.org:443/acme/api.git', 'bitbucket', 'acme/api'],
     ['git@gitlab.com:group/sub/api.git', 'gitlab', 'group/sub/api'],
+    ['https://codeberg.org/acme/api.git', 'forgejo', 'acme/api'],
+    ['https://dev.azure.com/acme/web/_git/api', 'azure_devops', 'acme/web/api'],
+    ['git@ssh.dev.azure.com:v3/acme/web/api', 'azure_devops', 'acme/web/api'],
+    ['https://acme.visualstudio.com/web/_git/api', 'azure_devops', 'acme/web/api'],
     ['https://git.example.com/acme/api.git', 'local', null],
     [null, 'local', null],
   ])('%s', (url, host, slug) => {

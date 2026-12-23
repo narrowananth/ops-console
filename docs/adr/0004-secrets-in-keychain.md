@@ -25,11 +25,19 @@ Connector's `gh` token, the Render and Terraform Connectors' API keys, the Jenki
 `connection:loki_logs_oauth`; the Daemon sign-in of a hosted MCP server, the client the console registered and its tokens, is
 `mcp-sign-in:<name>`, and the launcher's `mcp:<name>` item of its Hosted bridge holds the key the bridge proves itself to the
 daemon with and the address of the daemon's runtime file, never a token ([ADR 0005](0005-claude-code-is-the-integration-layer.md)); the token of a Loki read at its own address is one item for each setup, `connection:loki_logs_token_local` and `connection:loki_logs_token_prod`; the New Relic User API key, when New Relic logs are read through its API, is
-`connection:new_relic_logs` ([ADR 0005](0005-claude-code-is-the-integration-layer.md)); the CLIProxy API key is `cliproxy:api-key`; a Text generator's API key is `text-generator:<id>`; and while Administrator access is on, on Linux and macOS, the operator's
+`connection:new_relic_logs` ([ADR 0005](0005-claude-code-is-the-integration-layer.md)); the CLIProxy API key is `cliproxy:api-key`; and while Administrator access is on, on Linux and macOS, the operator's
 sudo password is `admin:sudo-password`, which the daemon checks with `sudo` before it stores it, and which only the askpass
 helper of the console's `sudo` reads, to hand to `sudo` ([ADR 0015](0015-administrator-access-by-default.md)). It is a
 stored secret like the rest, masked wherever it would show. `state.db` holds only the Connection's non-secret fields. Secrets are read at the moment of use and never reach the database,
 logs, WebSocket payloads or the browser.
+
+Any of these items, or any string inside an item that holds JSON, may be a Secret reference instead of the secret:
+`op://<vault>/<item>/<field>` for 1Password. The item keeps the reference. Every reader of the Keychain (the daemon,
+the MCP launcher and the askpass helper) gets the secret, read through 1Password's `op` CLI at that moment: `op read`
+for one reference, `op inject` for several, so a Connection with three references asks the operator once. A read
+secret is kept in the daemon's memory for five minutes, never written to disk, and masked like a stored secret from
+the moment it is read. The reference is not masked, since it says where a secret is and not what it is. 1Password
+decides who may read; it may ask for Touch ID or the operator's password. `op` reads from 1Password's default account.
 
 The handover below is macOS only. On Linux and Windows an item belongs to the user, not to an app, so a new version
 reads it with no handover and no prompt.
@@ -121,5 +129,8 @@ file, so that file is the one copy that stays current. A run's commands can read
 - **A plain file of secrets where no Secret Service runs on Linux**: lets the console run on a headless machine, but any
   process of the user reads the file and backups carry it, the same reason files lost above. The operator starts GNOME
   Keyring or KWallet instead.
+- **Copying a 1Password secret into the Keychain when it is saved**: no `op` at each use, but the copy goes stale
+  when the secret rotates in 1Password, and the secret then lives in two stores. Reading at each use keeps 1Password
+  the one copy.
 - **One secret store of the console's own on every OS**, such as an encrypted file with a master password: the same
   code everywhere, but a password to type at every start, and a key the console would have to keep somewhere safe anyway.

@@ -1,4 +1,4 @@
-import { isSnoozed, type Session } from '@ops-console/shared';
+import type { Session } from '@ops-console/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { type NavigateFunction, useLocation, useNavigate } from 'react-router-dom';
@@ -27,6 +27,7 @@ import {
   hasDesktopNotifications,
   hasNotificationSound,
   readInAppNotifications,
+  readNeedsYouOnly,
   readNotificationMode,
   useInAppNotifications,
   useNotificationMode,
@@ -160,7 +161,7 @@ export function useSessionNotifications(): void {
     const session = sessionOf(sessionId);
     return {
       archived: session?.archived_at != null,
-      silenced: quiet || (session !== undefined && isSnoozed(session, Date.now())),
+      silenced: quiet,
     };
   };
 
@@ -190,7 +191,8 @@ export function useSessionNotifications(): void {
         const ending = endingOf(event.data.outcome, event.data.status);
         if (ending === null) return;
         if (ending === 'completed') {
-          if (gate.completion(id, messageId, options(id, event.data.started_by === 'console'))) {
+          const quiet = event.data.started_by === 'console' || readNeedsYouOnly();
+          if (gate.completion(id, messageId, options(id, quiet))) {
             present(id, 'completion', 'completed');
           }
           return;

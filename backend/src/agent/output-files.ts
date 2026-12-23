@@ -1,4 +1,4 @@
-import { constants, mkdirSync, type ReadStream } from 'node:fs';
+import { constants, mkdirSync } from 'node:fs';
 import { type FileHandle, lstat, mkdir, open, readdir, realpath, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,6 +8,7 @@ import { ErrorCode, type OutputFile, planFileName } from '@ops-console/shared';
 import { z } from 'zod';
 import { DATA_DIR } from '../common/data-dir';
 import { ApiError } from '../common/errors';
+import type { ServedFile } from '../common/serve-file';
 import { fileType } from './attachments';
 
 export const saveFileInputSchema = z.object({
@@ -80,10 +81,17 @@ export class OutputFiles implements FileSaver {
     return files.sort((a, b) => a.name.localeCompare(b.name));
   }
 
-  async read(sessionId: string, name: string): Promise<{ stream: ReadStream; type: string; size: number }> {
+  async read(sessionId: string, name: string): Promise<ServedFile> {
     const opened = await this.openPlain(sessionId, name);
     if (!opened) throw notFound();
-    return { stream: opened.handle.createReadStream(), type: fileType(name), size: opened.size };
+    const { handle } = opened;
+    return {
+      type: fileType(name),
+      size: opened.size,
+      modifiedMs: opened.modifiedMs,
+      read: (range) => handle.createReadStream(range),
+      close: () => void handle.close(),
+    };
   }
 
   /**
@@ -91,12 +99,17 @@ export class OutputFiles implements FileSaver {
    * folder's reads do, the write never follows a symlink.
    */
   async writePlan(sessionId: string, markdown: string): Promise<OutputFile> {
-    const name = planFileName(markdown);
+    return this.write(sessionId, planFileName(markdown), `${markdown.trimEnd()}\n`);
+  }
+
+  /** Writes a file the console made for the operator, such as a Browser recording, over a file of that name. */
+  async write(sessionId: string, name: string, bytes: string | Uint8Array): Promise<OutputFile> {
+    if (!bare(name)) throw new ApiError(422, ErrorCode.ValidationFailed, 'An output file has a bare name');
     const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW;
     const handle = await open(path.join(this.ensure(sessionId), name), flags).catch(() => null);
     if (!handle) throw new ApiError(409, ErrorCode.InvalidState, `Cannot write ${name} in the output folder`);
     try {
-      await handle.writeFile(`${markdown.trimEnd()}\n`);
+      await handle.writeFile(bytes);
       const info = await handle.stat();
       return { name, size: info.size, modified_at: info.mtime.toISOString() };
     } finally {
@@ -171,7 +184,10 @@ export class OutputFiles implements FileSaver {
    * name for a link between a check and a read. A file with another hard link is refused, since a link to a file
    * outside this folder would read through it.
    */
-  private async openPlain(sessionId: string, name: string): Promise<{ handle: FileHandle; size: number } | null> {
+  private async openPlain(
+    sessionId: string,
+    name: string,
+  ): Promise<{ handle: FileHandle; size: number; modifiedMs: number } | null> {
     if (!bare(name)) return null;
     const handle = await openNoFollow(path.join(this.folder(sessionId), name), constants.O_RDONLY);
     if (!handle) return null;
@@ -180,7 +196,7 @@ export class OutputFiles implements FileSaver {
       await handle.close();
       return null;
     }
-    return { handle, size: info.size };
+    return { handle, size: info.size, modifiedMs: info.mtimeMs };
   }
 
   /** A plain file, or a folder of plain files, never through a link. A link or odd file in a folder refuses it whole. */

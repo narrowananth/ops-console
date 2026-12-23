@@ -27,6 +27,10 @@ export enum ErrorCode {
   ChromeMissing = 'chrome_missing',
   ChromeUpdateWaiting = 'chrome_update_waiting',
   NothingLoaded = 'nothing_loaded',
+  /** The operator took the tab from the agent; the agent's tools leave it alone until handed back. */
+  TabControlled = 'tab_controlled',
+  /** The page shows a dialog that waits for an answer. */
+  DialogOpen = 'dialog_open',
   FolderNotFound = 'folder_not_found',
   ToolMissing = 'tool_missing',
   LogGroupNotFound = 'log_group_not_found',
@@ -37,18 +41,14 @@ export enum ErrorCode {
   PortBusy = 'port_busy',
   /** The agent's sign-in needs its OAuth client secret, entered once per Mac, and none is saved. */
   ClientSecretMissing = 'client_secret_missing',
-  PairingCodeInvalid = 'pairing_code_invalid',
-  /** A Paired device lacks the route's Scope; the message names it. */
-  ScopeMissing = 'scope_missing',
-  /** A Paired device called a route only a Loopback client may call. */
-  LoopbackOnly = 'loopback_only',
-  RemoteAccessOff = 'remote_access_off',
-  /** A Paired device waits for approval on the console's machine and may do nothing else yet. */
-  ApprovalPending = 'approval_pending',
-  PortInUse = 'port_in_use',
-  TailscaleUnavailable = 'tailscale_unavailable',
-  /** A Masked field sent from a Paired device over plain HTTP. */
-  SecretNeedsHttps = 'secret_needs_https',
+  /** A path a client named is one of the daemon's own state files. */
+  ServerInternalFile = 'server_internal_file',
+  /** No Desktop app on the console's machine reported in the last 15 seconds. */
+  DesktopAppAbsent = 'desktop_app_absent',
+  /** A request to the daemon's own port whose `Host` does not name this machine, as after DNS rebinding. */
+  HostNotAllowed = 'host_not_allowed',
+  /** A browser request another site started. */
+  CrossSite = 'cross_site',
   /** An account's Program is not an absolute path to a file that runs, or its agent takes none. */
   InvalidProgram = 'invalid_program',
   /** An account's Environment names a variable the console sets itself. */
@@ -57,14 +57,32 @@ export enum ErrorCode {
   ModelExists = 'model_exists',
   /** A signal to the daemon itself, or to a process the daemon did not start. */
   NotConsoleProcess = 'not_console_process',
-  /** A Repo's `worktreeLayout` command waits for the operator to approve its exact text. */
-  LayoutApprovalRequired = 'layout_approval_required',
   /** A Repo's `ops-console.json` cannot be read; the message names the first error. */
   ProjectFileInvalid = 'project_file_invalid',
   /** An MCP App asked for its server while the Session's agent is not running: a message starts it. */
   AgentNotRunning = 'agent_not_running',
   /** An MCP App asked for a tool its server hides from apps, or does not have. */
   ToolNotCallable = 'tool_not_callable',
+  /** A Git action named the branch it expected and the checkout is on another one. */
+  BranchChanged = 'branch_changed',
+  /** A push would run a `pre-push` hook the operator has not approved as it is now. */
+  PushHooksUnapproved = 'push_hooks_unapproved',
+  /** A pull request write named the head commit the operator read, and the pull request has moved past it. */
+  HeadMoved = 'head_moved',
+  /** The Repo's Git host does not offer this pull request action. */
+  UnsupportedByHost = 'unsupported_by_host',
+  /** A Repo hook, or the package install it needs, refused a Git action; the message holds its last lines. */
+  HookFailed = 'hook_failed',
+  /** The Session's Access mode allows more than the Managed policy's Access ceiling. */
+  AccessModeAboveCeiling = 'access_mode_above_ceiling',
+  /** The Managed policy does not allow this; the message names the organization and what. */
+  PolicyDenied = 'policy_denied',
+  /** A setting or field the Managed policy locks. */
+  SettingLocked = 'setting_locked',
+  /** The Session's agent has no signed-in, enabled account to run on; the message names the agent. */
+  NoAccount = 'no_account',
+  /** A file save named a version the file on disk no longer has: someone, or the agent, changed it since. */
+  FileChanged = 'file_changed',
 }
 
 export const errorBodySchema = z.object({

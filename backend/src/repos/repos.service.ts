@@ -1,9 +1,8 @@
-import { readdir, stat } from 'node:fs/promises';
+import { readdir, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { Inject, Injectable, type OnApplicationBootstrap, Optional } from '@nestjs/common';
 import {
-  applyRepoWorktreeCleanup,
   ErrorCode,
   type FolderBrowse,
   type FolderImport,
@@ -12,21 +11,15 @@ import {
   issueTrackerFromRemote,
   issueTrackerKindOf,
   type NewRepoResult,
+  otherProtocolUrl,
   parseCloneAddress,
   REPOS_SETTING,
   REPOS_SETTING_DEFAULT,
   RemovedRepoSessions,
   type Repo,
-  type RepoWorktreeCleanup,
-  type RepoWorktreeCleanupPatch,
+  type RepoPatch,
   reposSettingSchema,
-  repoWorktreeCleanupSchema,
   SessionState,
-  WORKTREE_CLEANUP_DEFAULT,
-  WORKTREE_CLEANUP_SETTING,
-  type WorktreeCleanupRules,
-  type WorktreeSubmodules,
-  worktreeCleanupRulesSchema,
 } from '@ops-console/shared';
 import { and, count, eq, isNull } from 'drizzle-orm';
 import { SessionsService } from '../agent/sessions.service';
@@ -64,6 +57,8 @@ export class ReposService implements OnApplicationBootstrap {
   /** Each Repo's last read of origin's branches, and the one going now. */
   private readonly branchReads = new Map<string, { at: number; running: Promise<void> | null }>();
   private readonly facts = new Map<string, { at: number; path: string; value: Facts }>();
+  /** Clones running, by the client's id, so Cancel on the Repos page stops one. */
+  private readonly clones = new Map<string, AbortController>();
   private syncedAt = 0;
 
   constructor(
@@ -76,28 +71,6 @@ export class ReposService implements OnApplicationBootstrap {
     @Optional() @Inject(SessionsService) private readonly sessions?: SessionsService,
   ) {
     registry.register({ key: REPOS_SETTING, schema: reposSettingSchema, default: REPOS_SETTING_DEFAULT });
-    registry.register({
-      key: WORKTREE_CLEANUP_SETTING,
-      schema: worktreeCleanupRulesSchema,
-      default: WORKTREE_CLEANUP_DEFAULT,
-      onChange: () => this.cleanupChanged(),
-    });
-  }
-
-  private readonly cleanupListeners: (() => void)[] = [];
-
-  /** Hears a change to the global Worktree cleanup rules or to a Repo's own. */
-  onWorktreeCleanupChange(listener: () => void): void {
-    this.cleanupListeners.push(listener);
-  }
-
-  private cleanupChanged(): void {
-    for (const listener of this.cleanupListeners) listener();
-  }
-
-  /** The global Worktree cleanup rules (Settings › Worktrees). */
-  worktreeCleanupRules(): WorktreeCleanupRules {
-    return this.settings.get(WORKTREE_CLEANUP_SETTING, worktreeCleanupRulesSchema);
   }
 
   /** The pull request list reads the stored host and slug, so they are right before anyone opens the Repos page. */
@@ -110,7 +83,13 @@ export class ReposService implements OnApplicationBootstrap {
   async list(): Promise<{ data: Repo[]; meta: { next_cursor: null } }> {
     this.syncInBackground();
     const rows = this.store.db.select().from(repos).where(isNull(repos.removedAt)).all();
-    rows.sort((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path));
+    // Pinned Repos first, then A to Z.
+    rows.sort(
+      (a, b) =>
+        Number(b.pinnedAt !== null) - Number(a.pinnedAt !== null) ||
+        a.name.localeCompare(b.name) ||
+        a.path.localeCompare(b.path),
+    );
     return { data: await mapLimit(rows, FACTS_PARALLEL, (row) => this.view(row)), meta: { next_cursor: null } };
   }
 
@@ -130,6 +109,46 @@ export class ReposService implements OnApplicationBootstrap {
   }
 
   /**
+   * Publishes a Repo with no `origin` as a private GitHub repository named `name`, through the operator's `gh`: it is
+   * set as `origin` and the current branch pushed. The Repo then follows that `origin`.
+   */
+  async publish(id: string, name: string): Promise<Repo> {
+    const row = this.row(id);
+    if ((await this.git.originUrl(row.path)) !== null) {
+      throw new ApiError(409, ErrorCode.InvalidState, `${row.name} already has an origin`);
+    }
+    try {
+      await this.git.publishToGithub(row.path, name);
+    } catch (error) {
+      const why = error instanceof GitFailed && error.message ? `: ${error.message}` : '';
+      throw new ApiError(502, ErrorCode.UpstreamFailed, `Not published to GitHub${why}`);
+    }
+    const { host, slug } = parseRemote(await this.git.originUrl(row.path));
+    const defaultBranch = (await this.git.branchName(row.path)) ?? row.defaultBranch;
+    this.store.write((tx) => {
+      tx.update(repos).set({ host, remoteSlug: slug, originSlug: slug, defaultBranch }).where(eq(repos.id, id)).run();
+    });
+    return this.get(id);
+  }
+
+  /**
+   * After a background fetch: each Repo with Auto-pull on whose folder sits on its default branch with no changes
+   * moves forward to origin's, when that is a fast-forward. Anything else leaves the folder as it is. Never throws.
+   */
+  async autoPull(folder: string): Promise<void> {
+    const row = this.store.db
+      .select()
+      .from(repos)
+      .where(and(eq(repos.path, folder), isNull(repos.removedAt)))
+      .get();
+    if (!row?.autoPull) return;
+    const status = await this.git.status(row.path).catch(() => null);
+    if (status === null || status.dirty || status.branch !== row.defaultBranch) return;
+    await this.git.fastForwardTo(row.path, `refs/remotes/origin/${row.defaultBranch}`).catch(() => undefined);
+    this.facts.delete(row.id);
+  }
+
+  /**
    * Follows each Repo's `origin` when it changes: a remote moved to another workspace or SSH host takes the stored host
    * and `owner/name` with it. An `origin` that has not changed leaves them alone, so what the Git host said about the
    * Repo stays. A folder that is gone, or an `origin` that names no known host, changes nothing.
@@ -140,7 +159,7 @@ export class ReposService implements OnApplicationBootstrap {
       rows.map(async (row) => {
         if ((await this.git.topFolder(row.path)) === null) return;
         const { host, slug } = parseRemote(await this.git.originUrl(row.path));
-        if (slug === null || slug === row.originSlug) return;
+        if (slug === null || (slug === row.originSlug && host === row.host)) return;
         this.store.write((tx) => {
           tx.update(repos).set({ host, remoteSlug: slug, originSlug: slug }).where(eq(repos.id, row.id)).run();
         });
@@ -215,7 +234,7 @@ export class ReposService implements OnApplicationBootstrap {
    * is checked first (https and ssh only, no password in it). The clone runs with the operator's own git login; an
    * aborted `signal` stops it.
    */
-  async clone(input: { url: string; name?: string }, signal?: AbortSignal): Promise<Repo> {
+  async clone(input: { url: string; name?: string; clone_id?: string }, signal?: AbortSignal): Promise<Repo> {
     const address = parseCloneAddress(input.url);
     if (!address.ok) throw validationFailed(address.reason);
     const { clone_folder: folder } = this.settings.get(REPOS_SETTING, reposSettingSchema);
@@ -226,13 +245,41 @@ export class ReposService implements OnApplicationBootstrap {
     }
     const dir = path.join(path.resolve(folder), name);
     if (await isTaken(dir)) throw new ApiError(409, ErrorCode.Duplicate, `${dir} already exists`);
+    const id = input.clone_id;
+    const stop = new AbortController();
+    if (id !== undefined) this.clones.set(id, stop);
+    signal?.addEventListener('abort', () => stop.abort(), { once: true });
+    const progress =
+      id === undefined
+        ? undefined
+        : (phase: string, percent: number) =>
+            this.store.emit('repo.clone_progressed', { clone_id: id, phase, percent });
     try {
-      await this.git.clone(address.url, dir, signal);
+      try {
+        await this.git.clone(address.url, dir, stop.signal, progress);
+      } catch (error) {
+        // An address over the other protocol may work where this one cannot sign in: ssh without a key, https without a token.
+        const other = otherProtocolUrl(address);
+        if (stop.signal.aborted || other === null) throw error;
+        await rm(dir, { recursive: true, force: true });
+        await this.git.clone(other, dir, stop.signal, progress).catch(() => {
+          throw error;
+        });
+      }
     } catch (error) {
       const why = error instanceof GitFailed && error.message ? `: ${error.message}` : '';
       throw new ApiError(502, ErrorCode.UpstreamFailed, `Could not clone${why}`);
+    } finally {
+      if (id !== undefined) this.clones.delete(id);
     }
     return this.import(dir);
+  }
+
+  /** Stops the clone the client named `cloneId`; false when none of that id runs. */
+  cancelClone(cloneId: string): boolean {
+    const running = this.clones.get(cloneId);
+    running?.abort();
+    return running !== undefined;
   }
 
   /**
@@ -294,35 +341,29 @@ export class ReposService implements OnApplicationBootstrap {
     };
   }
 
-  /** Changes the display name, the Repo's own Worktree cleanup, or both. */
-  async update(
-    id: string,
-    patch: {
-      name?: string;
-      worktree_cleanup?: RepoWorktreeCleanupPatch;
-      worktree_submodules?: WorktreeSubmodules | 'inherit';
-      issue_tracker_url?: string | null;
-    },
-  ): Promise<Repo> {
+  /**
+   * Changes what the operator sets on a Repo: its display name, Issue tracker, its look (colour, icon), pin, hide, Repo
+   * group, Auto-pull and New Session Access mode.
+   */
+  async update(id: string, patch: RepoPatch): Promise<Repo> {
     const row = this.row(id);
-    const cleanup =
-      patch.worktree_cleanup === undefined
-        ? undefined
-        : applyRepoWorktreeCleanup(this.worktreeCleanupRules(), cleanupOf(row), patch.worktree_cleanup);
-    this.store.write((tx) => {
-      tx.update(repos)
-        .set({
-          ...(patch.name === undefined ? {} : { name: patch.name }),
-          ...(cleanup === undefined ? {} : { worktreeCleanup: cleanup === null ? null : JSON.stringify(cleanup) }),
-          ...(patch.issue_tracker_url === undefined ? {} : { issueTrackerUrl: patch.issue_tracker_url || null }),
-          ...(patch.worktree_submodules === undefined
-            ? {}
-            : { worktreeSubmodules: patch.worktree_submodules === 'inherit' ? null : patch.worktree_submodules }),
-        })
-        .where(eq(repos.id, id))
-        .run();
-    });
-    if (cleanup !== undefined) this.cleanupChanged();
+    const now = new Date().toISOString();
+    const columns = {
+      ...(patch.name === undefined ? {} : { name: patch.name }),
+      ...(patch.issue_tracker_url === undefined ? {} : { issueTrackerUrl: patch.issue_tracker_url || null }),
+      ...(patch.color === undefined ? {} : { color: patch.color }),
+      ...(patch.icon === undefined ? {} : { icon: patch.icon }),
+      ...(patch.pinned === undefined ? {} : { pinnedAt: patch.pinned ? (row.pinnedAt ?? now) : null }),
+      ...(patch.hidden === undefined ? {} : { hiddenAt: patch.hidden ? (row.hiddenAt ?? now) : null }),
+      ...(patch.group_name === undefined ? {} : { groupName: patch.group_name || null }),
+      ...(patch.auto_pull === undefined ? {} : { autoPull: patch.auto_pull }),
+      ...(patch.default_access_mode === undefined ? {} : { defaultAccessMode: patch.default_access_mode }),
+    };
+    if (Object.keys(columns).length > 0) {
+      this.store.write((tx) => {
+        tx.update(repos).set(columns).where(eq(repos.id, id)).run();
+      });
+    }
     return this.get(id);
   }
 
@@ -433,11 +474,16 @@ export class ReposService implements OnApplicationBootstrap {
       missing,
       session_count:
         this.store.db.select({ n: count() }).from(sessions).where(eq(sessions.repoId, row.id)).get()?.n ?? 0,
-      worktree_cleanup: cleanupOf(row),
       issue_tracker_url: row.issueTrackerUrl,
       project_file: await this.projectFile.view(row),
       actions: repoActionsOf(row),
-      worktree_submodules: row.worktreeSubmodules ?? null,
+      color: row.color,
+      icon: row.icon,
+      pinned_at: row.pinnedAt,
+      hidden_at: row.hiddenAt,
+      group_name: row.groupName,
+      auto_pull: row.autoPull,
+      default_access_mode: row.defaultAccessMode,
     };
   }
 
@@ -467,19 +513,6 @@ export class ReposService implements OnApplicationBootstrap {
     if (!row) throw new ApiError(404, ErrorCode.NotFound, 'no such Repo');
     return row;
   }
-}
-
-/** A Repo row's own Worktree cleanup; a value that no longer parses inherits. */
-export function cleanupOf(row: { worktreeCleanup: string | null }): RepoWorktreeCleanup {
-  if (row.worktreeCleanup === null) return null;
-  let value: unknown;
-  try {
-    value = JSON.parse(row.worktreeCleanup);
-  } catch {
-    return null;
-  }
-  const parsed = repoWorktreeCleanupSchema.safeParse(value);
-  return parsed.success ? parsed.data : null;
 }
 
 /** A leading `~` is the home folder; a relative path stays relative to the daemon. */

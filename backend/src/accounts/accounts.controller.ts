@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Put } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import {
   AGENT_MODELS,
   Agent,
@@ -11,21 +11,25 @@ import {
   addAccountSchema,
   agentOf,
   type ClaudeAccount,
+  cancelLoginQuerySchema,
+  capabilitiesOf,
+  claimResetCreditSchema,
   Effort,
   HARNESS_AGENTS,
-  Scope,
+  type ResetCreditOutcome,
   signInCodeSchema,
   startLoginSchema,
   type UsageRead,
 } from '@ops-console/shared';
 import { z } from 'zod';
 import { AGENT_DRIVERS_SUPPORTED, AGENT_EFFORTS, modelsOf } from '../agent/drivers/agent-driver';
+import { ClaudeModels } from '../agent/drivers/claude-models';
 import { CodexModels } from '../agent/drivers/codex-models';
 import { HarnessModels } from '../agent/drivers/harness-models';
 import { parseInput } from '../common/errors';
-import { RequiresScope, TakesSecret } from '../remote/route-scope';
 import { AccountSettingsStore } from './account-settings';
 import { AccountsService } from './accounts.service';
+import { ClaudeResetCredits } from './claude-reset-credits';
 import { CliProxyService } from './cliproxy.service';
 
 const idParams = z.object({ id: z.string().min(1) });
@@ -48,15 +52,20 @@ export function proxiedModels(served: { id: string; owner: string }[]): AgentMod
   });
 }
 
-@RequiresScope(Scope.Settings)
+/** Each model with the Model options it takes: what its list said, else the console's own table. */
+const withCapabilities = (models: AgentModel[]): AgentModel[] =>
+  models.map((one) => ({ ...one, capabilities: one.capabilities ?? capabilitiesOf(one.id) }));
+
 @Controller('agent-accounts')
 export class AccountsController {
   constructor(
     @Inject(AccountsService) private readonly accounts: AccountsService,
     @Inject(CodexModels) private readonly codexModels: CodexModels,
+    @Inject(ClaudeModels) private readonly claudeModels: ClaudeModels,
     @Inject(HarnessModels) private readonly harnessModels: HarnessModels,
     @Inject(CliProxyService) private readonly cliProxy: CliProxyService,
     @Inject(AccountSettingsStore) private readonly settings: AccountSettingsStore,
+    @Inject(ClaudeResetCredits) private readonly resetCredits: ClaudeResetCredits,
   ) {}
 
   @Get()
@@ -66,7 +75,8 @@ export class AccountsController {
 
   /**
    * The models a Session may pick now: those of each agent with a signed-in account. Codex's come from its own catalog
-   * for the active ChatGPT account, a harness agent's from its provider's list; Claude Code's from the console's list.
+   * for the active ChatGPT account, a harness agent's from its provider's list; Claude Code's from Claude Code's own list
+   * beside the console's. Each names the Model options it takes.
    */
   @Get('models')
   async models(): Promise<{ data: AgentModel[] }> {
@@ -81,7 +91,7 @@ export class AccountsController {
       });
     // Through CLIProxy, the models its accounts serve, for every agent that runs through it: a Custom model shows only
     // when CLIProxy names it.
-    if (this.cliProxy.enabled()) return { data: marked(proxiedModels(await this.cliProxy.models())) };
+    if (this.cliProxy.enabled()) return { data: withCapabilities(marked(proxiedModels(await this.cliProxy.models()))) };
     const accounts = this.accounts.list().data;
     const signedIn = new Set(accounts.flatMap((one) => (one.signed_in ? [one.agent] : [])));
     const signedInIds = new Set(accounts.flatMap((one) => (one.signed_in ? [one.id] : [])));
@@ -91,7 +101,9 @@ export class AccountsController {
           ? this.codexModels.list()
           : HARNESS_AGENTS.includes(agent)
             ? this.harnessModels.list(agent)
-            : modelsOf(agent),
+            : agent === Agent.Claude
+              ? this.claudeModels.list()
+              : modelsOf(agent),
       ),
     );
     const listed = marked(lists.flat());
@@ -112,13 +124,13 @@ export class AccountsController {
           ],
     );
     const order = (agent: Agent) => AGENT_DRIVERS_SUPPORTED.indexOf(agent);
-    return { data: [...listed, ...added].sort((a, b) => order(a.agent) - order(b.agent)) };
+    return { data: withCapabilities([...listed, ...added].sort((a, b) => order(a.agent) - order(b.agent))) };
   }
 
   @Post()
   async add(@Body() body: unknown) {
-    const { agent } = parseInput(addAccountSchema, body ?? {}, 'body');
-    return { data: await this.accounts.add(agent) };
+    const { agent, display_name } = parseInput(addAccountSchema, body ?? {}, 'body');
+    return { data: await this.accounts.add(agent, display_name) };
   }
 
   @Patch(':id')
@@ -130,7 +142,6 @@ export class AccountsController {
 
   /** Creates or replaces one Environment variable of the account; a secret's value goes to the Keychain. */
   @Put(':id/variables/:name')
-  @TakesSecret(['secret'])
   @HttpCode(200)
   async putVariable(@Param() params: unknown, @Body() body: unknown): Promise<{ data: ClaudeAccount }> {
     const { id, name } = parseInput(variableParams, params, 'params');
@@ -149,7 +160,6 @@ export class AccountsController {
 
   /** Sets the account's Custom endpoint, which its runs reach through the Console relay; a typed key goes to the Keychain. */
   @Put(':id/endpoint')
-  @TakesSecret(['api_key'])
   @HttpCode(200)
   async putEndpoint(@Param() params: unknown, @Body() body: unknown): Promise<{ data: ClaudeAccount }> {
     const { id } = parseInput(idParams, params, 'params');
@@ -173,12 +183,30 @@ export class AccountsController {
     return { data: this.accounts.settingsChanged(id) };
   }
 
+  /** The operator's Check all: every signed-in account's sign-in, Claude Code's usage after it. */
+  @Post('checks')
+  @HttpCode(200)
+  async checkAll(): Promise<{ data: ClaudeAccount[] }> {
+    this.codexModels.forget(null);
+    this.harnessModels.forget(null);
+    void this.claudeModels.refresh();
+    return { data: await this.accounts.checkAll() };
+  }
+
+  /** Reset to defaults: clears every Account setting of the account. */
+  @Delete(':id/settings')
+  @HttpCode(200)
+  async resetSettings(@Param() params: unknown): Promise<{ data: ClaudeAccount }> {
+    return { data: await this.accounts.resetSettings(parseInput(idParams, params, 'params').id) };
+  }
+
   @Post(':id/checks')
   @HttpCode(200)
   async check(@Param() params: unknown): Promise<{ data: ClaudeAccount }> {
     const { id } = parseInput(idParams, params, 'params');
     this.codexModels.forget(id);
     this.harnessModels.forget(id);
+    void this.claudeModels.refresh();
     return { data: await this.accounts.check(id) };
   }
 
@@ -188,6 +216,7 @@ export class AccountsController {
   async readAll(): Promise<{ data: UsageRead }> {
     this.codexModels.forget(null);
     this.harnessModels.forget(null);
+    void this.claudeModels.refresh();
     return { data: await this.accounts.refreshUsage(null) };
   }
 
@@ -200,6 +229,18 @@ export class AccountsController {
     return { data: await this.accounts.refreshUsage(id) };
   }
 
+  /** Claims one of a Claude account's reset credits; the account's usage is read again after a claim. */
+  @Post(':id/reset-credits')
+  @HttpCode(200)
+  async claimResetCredit(
+    @Param() params: unknown,
+    @Body() body: unknown,
+  ): Promise<{ data: { outcome: ResetCreditOutcome } }> {
+    const { id } = parseInput(idParams, params, 'params');
+    const { credit_id } = parseInput(claimResetCreditSchema, body, 'body');
+    return { data: { outcome: await this.resetCredits.claim(id, credit_id) } };
+  }
+
   @Post(':id/logout')
   @HttpCode(200)
   async logout(@Param() params: unknown): Promise<{ data: ClaudeAccount }> {
@@ -207,7 +248,6 @@ export class AccountsController {
   }
 
   @Post(':id/logins')
-  @TakesSecret(['api_key', 'client_secret'])
   @HttpCode(200)
   async login(@Param() params: unknown, @Body() body: unknown): Promise<{ data: ClaudeAccount }> {
     const { via, api_key, client_secret } = parseInput(startLoginSchema, body ?? {}, 'body');
@@ -224,8 +264,9 @@ export class AccountsController {
 
   @Delete(':id/logins')
   @HttpCode(204)
-  async cancelLogin(@Param() params: unknown): Promise<void> {
-    await this.accounts.cancelLogin(parseInput(idParams, params, 'params').id);
+  async cancelLogin(@Param() params: unknown, @Query() query: unknown): Promise<void> {
+    const { keep } = parseInput(cancelLoginQuerySchema, query ?? {}, 'query');
+    await this.accounts.cancelLogin(parseInput(idParams, params, 'params').id, keep === 'true');
   }
 
   @Post(':id/activate')

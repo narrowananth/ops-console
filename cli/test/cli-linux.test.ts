@@ -159,7 +159,7 @@ describe.runIf(onLinux)('on Linux with no systemd user manager', () => {
 });
 
 describe.runIf(onLinux)('ops-console open on Linux', () => {
-  it('opens the console URL with xdg-open, the token never shown', async () => {
+  it('opens the console URL with xdg-open, the token never printed', async () => {
     const m = await installed();
     await opsConsole(m, 'start');
     const { token } = await runtime(m);
@@ -167,7 +167,8 @@ describe.runIf(onLinux)('ops-console open on Linux', () => {
     const result = await opsConsole(m, 'open');
 
     expect(result.code).toBe(0);
-    expect(await m.opened()).toEqual([`http://127.0.0.1:${m.env.OPS_CONSOLE_PORT}/#token=${token}`]);
+    const [opened] = await m.opened();
+    expect(opened).toBe(`http://127.0.0.1:${m.env.OPS_CONSOLE_PORT}/#token=${token}`);
     expect(result.stdout).not.toContain(token);
   });
 

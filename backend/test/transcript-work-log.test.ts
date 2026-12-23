@@ -20,6 +20,34 @@ const result = (id: string, content: unknown, is_error = false) => ({
 });
 
 describe('toMessages for the work log', () => {
+  it("keeps a tool result's images through `keep`, by the name it answers", () => {
+    const kept: string[] = [];
+    const keep = (data: string) => {
+      kept.push(data);
+      return data === 'bad' ? null : `${kept.length}.png`;
+    };
+    const image = (data: string) => ({ type: 'image', source: { type: 'base64', media_type: 'image/png', data } });
+    const messages = toMessages(
+      [
+        entry('user', 'u1', 'look', '2026-12-01T10:00:00.000Z'),
+        entry('assistant', 'a1', [use('t1', 'mcp__browser__screenshot', {})], '2026-12-01T10:00:01.000Z'),
+        entry(
+          'user',
+          'r1',
+          [result('t1', [{ type: 'text', text: 'Took it' }, image('abc='), image('bad')])],
+          '2026-12-01T10:00:02.000Z',
+        ),
+      ],
+      undefined,
+      undefined,
+      keep,
+    );
+    const step = messages[1]?.parts.find((part) => part.kind === 'step' && part.tool);
+    const tool = step?.kind === 'step' ? step.tool : undefined;
+    expect(tool?.images).toEqual(['1.png']);
+    expect(tool?.output).toBe('Took it\n[image]\n[image]');
+  });
+
   it('puts each tool result on the step of its call, and ends the turn at its last entry', () => {
     const messages = toMessages([
       entry('user', 'u1', 'look', '2026-12-01T10:00:00.000Z'),

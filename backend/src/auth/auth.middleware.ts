@@ -1,48 +1,35 @@
 import { Inject, Injectable, type NestMiddleware } from '@nestjs/common';
-import { API_PREFIX, ErrorCode } from '@ops-console/shared';
+import { ErrorCode, MEDIA_TICKET_PARAM } from '@ops-console/shared';
 import type { NextFunction, Request, Response } from 'express';
 import { ApiError } from '../common/errors';
 import { SESSION, type Session } from '../common/session';
-import { PairedDevices } from '../remote/paired-devices';
-import { reachedRemotePort, setPrincipal } from '../remote/principal';
-
-/** The one route the Remote port answers without a credential: swapping a Pairing code for a Device token. */
-const PAIRINGS_PATH = `/${API_PREFIX}/pairings`;
+import { MediaTickets } from './media-tickets';
 
 /**
- * Every `/api` request needs `Authorization: Bearer <credential>` (ADR 0003). On the daemon's own port that is the
- * session token; on the Remote port a Device token, never the session token. A middleware, not a guard, so an unknown
- * path without the credential is refused before routing can answer `not_found`.
+ * Every `/api` request needs `Authorization: Bearer <session token>` (ADR 0003). A GET may carry a Media ticket in
+ * place of the header. A middleware, not a guard, so an unknown path without the token is refused before routing can
+ * answer `not_found`.
  */
 @Injectable()
 export class AuthMiddleware implements NestMiddleware {
   constructor(
     @Inject(SESSION) private readonly session: Session,
-    @Inject(PairedDevices) private readonly devices: PairedDevices,
+    @Inject(MediaTickets) private readonly media: MediaTickets,
   ) {}
 
   use(request: Request, _response: Response, next: NextFunction): void {
     const header = request.headers.authorization;
     const token = header?.startsWith('Bearer ') ? header.slice('Bearer '.length) : undefined;
-    if (!reachedRemotePort(request)) {
-      if (!this.session.accepts(token)) {
-        throw new ApiError(401, ErrorCode.Unauthorized, 'Missing or wrong session token. Run `ops-console open`.');
-      }
-      setPrincipal(request, { kind: 'loopback' });
+    if (this.session.accepts(token) || this.byMediaTicket(request)) {
       next();
       return;
     }
-    const pathname = request.originalUrl.split('?')[0];
-    if (token === undefined && request.method === 'POST' && pathname === PAIRINGS_PATH) {
-      setPrincipal(request, { kind: 'pairing' });
-      next();
-      return;
-    }
-    const found = token === undefined ? null : this.devices.authenticate(token, request.socket.remoteAddress ?? null);
-    if (found === null) {
-      throw new ApiError(401, ErrorCode.Unauthorized, 'This device is not paired, or its access ended. Pair it again.');
-    }
-    setPrincipal(request, { kind: found.pending ? 'pending' : 'device', device: found.device });
-    next();
+    throw new ApiError(401, ErrorCode.Unauthorized, 'Missing or wrong session token. Run `ops-console open`.');
+  }
+
+  private byMediaTicket(request: Request): boolean {
+    const ticket = request.query[MEDIA_TICKET_PARAM];
+    if (request.method !== 'GET' || typeof ticket !== 'string') return false;
+    return this.media.admits(ticket, request.originalUrl.split('?')[0] ?? '');
   }
 }

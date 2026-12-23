@@ -54,6 +54,11 @@ export type Run = {
   parts: Part[];
   /** The text part growing from stream deltas, until its block arrives whole. */
   growing: number | null;
+  /**
+   * Tool calls whose input still streams, by the content block they stream in: the step part each shows as, and the
+   * input's JSON so far. A call whose whole block arrives leaves; one left when the run ends was abandoned.
+   */
+  streamingCalls: { block: number; id: string; name: string; json: string; part: number }[];
   /** Part indexes changed since their last `session.output`; sent together once per `OUTPUT_EVERY_MS`. */
   outputDirty: Set<number>;
   /** Fires the next send of `outputDirty`; null when nothing waits. */
@@ -168,8 +173,6 @@ export type Run = {
   error?: RunError | undefined;
   /** The title the console gave a new Session from its first message; null when the Session was already named. */
   autoTitle: string | null;
-  /** The text generator's title for a new Session, under way or done: true once it named the Session. */
-  titling: Promise<boolean> | null;
   /** The code update that runs while the run starts; no tool starts before it ends. Null when there is none. */
   fetching: Promise<void> | null;
   /** A spare Claude Code process `warm` started for this run; used once, by the first `query`. */

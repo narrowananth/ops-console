@@ -1,32 +1,90 @@
 import { z } from 'zod';
+import { ACCENT_COLOR } from './account-identity';
+import { AccessMode } from './agents';
 import { issueTrackerUrlSchema } from './issue-trackers';
-import { MISSING_PROJECT_FILE, repoActionInputSchema, repoProjectFileSchema, WorktreeSubmodules } from './project-file';
-import { repoWorktreeCleanupPatchSchema, repoWorktreeCleanupSchema } from './storage-cleanup';
+import { MISSING_PROJECT_FILE, repoActionInputSchema, repoProjectFileSchema } from './project-file';
 
 export enum GitHost {
   Github = 'github',
   Bitbucket = 'bitbucket',
   Gitlab = 'gitlab',
+  /** Azure DevOps Repos; its `slug` is `organization/project/repository`. */
+  AzureDevops = 'azure_devops',
+  /** Forgejo and Gitea, Codeberg among them. */
+  Forgejo = 'forgejo',
   Local = 'local',
 }
 
 /** Bitbucket Cloud's website host and its two SSH hosts: `git@ssh.bitbucket.org:owner/name.git` is a Bitbucket remote. */
 const BITBUCKET_HOSTNAMES = ['bitbucket.org', 'ssh.bitbucket.org', 'altssh.bitbucket.org'];
 
-/** The Git host a lowercase hostname belongs to; any other host is `local`. */
+/** Azure DevOps' website and SSH hosts; `<organization>.visualstudio.com` is its older address. */
+const AZURE_HOSTNAMES = ['dev.azure.com', 'ssh.dev.azure.com', 'vs-ssh.visualstudio.com'];
+
+/** The public server of each host, where its Repos live. */
+const PUBLIC_SERVER: Partial<Record<GitHost, string>> = {
+  [GitHost.Github]: 'github.com',
+  [GitHost.Gitlab]: 'gitlab.com',
+  [GitHost.Bitbucket]: 'bitbucket.org',
+  [GitHost.AzureDevops]: 'dev.azure.com',
+  [GitHost.Forgejo]: 'codeberg.org',
+};
+
+/** The Git host a lowercase hostname belongs to; any host but the public ones is `local`. */
 export function gitHostOf(hostname: string): GitHost {
   if (hostname === 'github.com') return GitHost.Github;
   if (hostname === 'gitlab.com') return GitHost.Gitlab;
+  if (hostname === 'codeberg.org') return GitHost.Forgejo;
+  if (AZURE_HOSTNAMES.includes(hostname) || hostname.endsWith('.visualstudio.com')) return GitHost.AzureDevops;
   return BITBUCKET_HOSTNAMES.includes(hostname) ? GitHost.Bitbucket : GitHost.Local;
+}
+
+/** The website of a host's public server. */
+function serverUrl(host: GitHost): string | null {
+  const name = PUBLIC_SERVER[host];
+  return name ? `https://${name}` : null;
 }
 
 /** A commit's page on the Repo's Git host; null for a local Repo. */
 export function commitPageUrl(host: GitHost, slug: string | null, sha: string): string | null {
-  if (slug === null) return null;
-  if (host === GitHost.Github) return `https://github.com/${slug}/commit/${sha}`;
-  if (host === GitHost.Gitlab) return `https://gitlab.com/${slug}/-/commit/${sha}`;
-  if (host === GitHost.Bitbucket) return `https://bitbucket.org/${slug}/commits/${sha}`;
-  return null;
+  const site = serverUrl(host);
+  if (slug === null || site === null) return null;
+  if (host === GitHost.Github || host === GitHost.Forgejo) return `${site}/${slug}/commit/${sha}`;
+  if (host === GitHost.Gitlab) return `${site}/${slug}/-/commit/${sha}`;
+  if (host === GitHost.Bitbucket) return `${site}/${slug}/commits/${sha}`;
+  const [org, project, name] = slug.split('/');
+  return `${site}/${org}/${project}/_git/${name}/commit/${sha}`;
+}
+
+const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** The repository and number a pull request's web address names on a host; null for another address. */
+export function pullRequestInUrl(host: GitHost, url: string): { slug: string; number: number } | null {
+  const site = serverUrl(host);
+  if (site === null) return null;
+  const at = escapeRe(site);
+  const pattern =
+    host === GitHost.Github || host === GitHost.Forgejo
+      ? new RegExp(`^${at}/([^/]+/[^/]+)/pulls?/(\\d+)`, 'i')
+      : host === GitHost.Gitlab
+        ? new RegExp(`^${at}/(.+?)/-/merge_requests/(\\d+)`, 'i')
+        : host === GitHost.Bitbucket
+          ? new RegExp(`^${at}/([^/]+/[^/]+)/pull-requests/(\\d+)`, 'i')
+          : new RegExp(`^${at}/([^/]+)/([^/]+)/_git/([^/]+)/pullrequest/(\\d+)`, 'i');
+  const match = pattern.exec(url);
+  if (!match) return null;
+  if (host === GitHost.AzureDevops) {
+    const [, org, project, name, number] = match as unknown as [string, string, string, string, string];
+    return { slug: [org, project, name].map((part) => decodeURIComponent(part)).join('/'), number: Number(number) };
+  }
+  return { slug: match[1] as string, number: Number(match[2]) };
+}
+
+/** What a host calls a pull request: GitLab says merge request. `title` starts a sentence or a heading. */
+export function changeRequestNoun(host: GitHost): { long: string; short: string; title: string } {
+  return host === GitHost.Gitlab
+    ? { long: 'merge request', short: 'MR', title: 'Merge request' }
+    : { long: 'pull request', short: 'PR', title: 'Pull request' };
 }
 
 export const repoSchema = z.object({
@@ -47,16 +105,26 @@ export const repoSchema = z.object({
   missing: z.boolean(),
   /** Sessions in this Repo; removing it asks whether to keep or delete them. */
   session_count: z.number().int(),
-  /** The Repo's own Worktree cleanup: null inherits Settings › Worktrees. */
-  worktree_cleanup: repoWorktreeCleanupSchema.default(null),
   /** The Repo's Issue tracker address; null works it out from the folder's `origin` remote. */
   issue_tracker_url: z.string().nullable().default(null),
   /** The Repo's `ops-console.json` as its own folder holds it. */
   project_file: repoProjectFileSchema.default(MISSING_PROJECT_FILE),
   /** The Repo's own Actions, kept by the console; the file's follow them. */
   actions: z.array(repoActionInputSchema).default([]),
-  /** The Repo's own Submodules choice: null inherits this machine's, then the file's. */
-  worktree_submodules: z.enum(WorktreeSubmodules).nullable().default(null),
+  /** Its badge's `#RRGGBB` Accent colour; null for the default. */
+  color: z.string().nullable().default(null),
+  /** An emoji or two letters its badge shows instead of the monogram; null for the monogram. */
+  icon: z.string().nullable().default(null),
+  /** Pinned Repos sort first. */
+  pinned_at: z.string().nullable().default(null),
+  /** Hidden Repos stay out of New Session and the Repo filter. */
+  hidden_at: z.string().nullable().default(null),
+  /** The Repo group it lists under; null for none. */
+  group_name: z.string().nullable().default(null),
+  /** Moves the clean folder forward to origin's default branch after each background fetch. */
+  auto_pull: z.boolean().default(false),
+  /** New Session's Access mode for this Repo; null takes the console's. */
+  default_access_mode: z.enum(AccessMode).nullable().default(null),
 });
 
 export type Repo = z.infer<typeof repoSchema>;
@@ -140,7 +208,20 @@ export type NewRepoResult = z.infer<typeof newRepoResultSchema>;
 export const cloneRepoSchema = z.object({
   url: z.string().trim().min(1).max(1000),
   name: z.string().trim().min(1).max(100).optional(),
+  /** The client's own id: `repo.clone_progressed` carries it, and `DELETE /repos/clones/:clone_id` cancels the clone. */
+  clone_id: z.string().trim().min(1).max(100).optional(),
 });
+
+/** WebSocket `repo.clone_progressed`: git's own progress of a running clone. */
+export const cloneProgressSchema = z.object({
+  clone_id: z.string(),
+  /** git's phase, such as `Receiving objects`. */
+  phase: z.string(),
+  /** Of that phase, 0 to 100. */
+  percent: z.number().int().min(0).max(100),
+});
+
+export type CloneProgress = z.infer<typeof cloneProgressSchema>;
 
 export type CloneAddress =
   | { ok: true; url: string; protocol: 'ssh' | 'https'; hostname: string; host: GitHost; name: string }
@@ -207,23 +288,47 @@ export function parseCloneAddress(input: string): CloneAddress {
   return { ok: true, url, protocol, hostname, host: gitHostOf(hostname), name };
 }
 
-/** `PATCH /repos/:id`: a new name, the Repo's Worktree cleanup, its Issue tracker address, or several. */
+/**
+ * The same repository over the other protocol, for a Git host the console knows: `git@host:owner/name.git` for an https
+ * address and `https://host/owner/name.git` for an ssh one. Null for any other host, which may serve only one.
+ */
+export function otherProtocolUrl(address: Extract<CloneAddress, { ok: true }>): string | null {
+  // Azure DevOps names a repository by another path over SSH (`v3/org/project/name`).
+  if (address.host === GitHost.Local || address.host === GitHost.AzureDevops) return null;
+  const match = /^(?:[a-z]+:\/\/(?:[^/@]*@)?[^/]+\/|[^@/\s]+@[^:]+:)(.+?)(?:\.git)?$/i.exec(address.url);
+  const slug = match?.[1];
+  if (!slug) return null;
+  const host = address.host === GitHost.Bitbucket ? 'bitbucket.org' : address.hostname;
+  return address.protocol === 'https' ? `git@${host}:${slug}.git` : `https://${host}/${slug}.git`;
+}
+
+/** `PATCH /repos/:id`: a new name, its Issue tracker address, its look, or several. */
 export const renameRepoSchema = z
   .object({
     name: z.string().trim().min(1).optional(),
-    worktree_cleanup: repoWorktreeCleanupPatchSchema.optional(),
     issue_tracker_url: issueTrackerUrlSchema.optional(),
-    /** `inherit` drops the Repo's own Submodules choice. */
-    worktree_submodules: z.union([z.enum(WorktreeSubmodules), z.literal('inherit')]).optional(),
+    color: z.string().regex(ACCENT_COLOR, 'a #RRGGBB colour').nullable().optional(),
+    /** One emoji or up to two letters. */
+    icon: z.string().trim().min(1).max(8).nullable().optional(),
+    pinned: z.boolean().optional(),
+    hidden: z.boolean().optional(),
+    group_name: z.string().trim().max(60).nullable().optional(),
+    auto_pull: z.boolean().optional(),
+    default_access_mode: z.enum(AccessMode).nullable().optional(),
   })
-  .refine(
-    (body) =>
-      body.name !== undefined ||
-      body.worktree_cleanup !== undefined ||
-      body.worktree_submodules !== undefined ||
-      body.issue_tracker_url !== undefined,
-    'name, worktree_cleanup, worktree_submodules or issue_tracker_url',
-  );
+  .refine((body) => Object.values(body).some((value) => value !== undefined), 'at least one field');
+
+export type RepoPatch = z.infer<typeof renameRepoSchema>;
+
+/** `POST /repos/:id/publish`: a private GitHub repository for a Repo with no `origin`, set as `origin` and pushed. */
+export const publishRepoSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(100)
+    .regex(/^[A-Za-z0-9._-]+$/, 'letters, digits, dots, dashes and underscores'),
+});
 
 /** `POST /repos/folder-imports`: a folder that is no repository, whose repositories are imported. */
 export const importFolderSchema = z.object({ path: z.string().trim().min(1) });

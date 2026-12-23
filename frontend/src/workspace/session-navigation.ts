@@ -9,9 +9,11 @@ type Navigation = {
   newRequested: boolean;
   /** Set by the sidebar's Search; the Sessions inbox focuses its search field and clears it. */
   searchRequested: boolean;
+  /** The Repo the form opens on, `none` for no Repo; null leaves the form's own pick. */
+  newRepo: string | null;
   /** Sessions the operator opened, newest first, for `session.recent.next` and `.previous`. */
   recent: string[];
-  requestNew: () => void;
+  requestNew: (repoId?: string | null) => void;
   takeNewRequest: () => void;
   requestSearch: () => void;
   takeSearchRequest: () => void;
@@ -21,8 +23,9 @@ type Navigation = {
 export const useSessionNavigation = create<Navigation>((set) => ({
   newRequested: false,
   searchRequested: false,
+  newRepo: null,
   recent: [],
-  requestNew: () => set({ newRequested: true }),
+  requestNew: (repoId = null) => set({ newRequested: true, newRepo: repoId }),
   takeNewRequest: () => set({ newRequested: false }),
   requestSearch: () => set({ searchRequested: true }),
   takeSearchRequest: () => set({ searchRequested: false }),

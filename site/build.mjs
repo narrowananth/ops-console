@@ -3,148 +3,15 @@ import { createHash } from 'node:crypto';
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { fill, LOCALES, localeHref, messages } from './i18n.mjs';
+import { DOCS, MOVED } from './pages.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, '..');
 export const ORIGIN = 'https://opsconsole.org';
 export const REPO = 'https://github.com/narrowananth/ops-console';
 
-/** The docs pages, in the order the sidebar lists them, each with its sidebar group and its line on the docs home. */
-export const DOCS = [
-  {
-    slug: 'install',
-    title: 'Install',
-    group: 'Get started',
-    blurb: 'Install on macOS, Linux or Windows, with the installer, Homebrew or Scoop.',
-  },
-  {
-    slug: 'quick-start',
-    title: 'Quick start',
-    group: 'Get started',
-    blurb: 'Your first ten minutes: an agent account, a Repo, a Session and a Connector.',
-  },
-  {
-    slug: 'update',
-    title: 'Update and uninstall',
-    group: 'Get started',
-    blurb: 'Move to a new release, change the port, or remove the console.',
-  },
-  {
-    slug: 'sessions',
-    title: 'Sessions',
-    group: 'Use the console',
-    blurb: 'Work with the agent in a worktree: Access modes, files, other Repos and moving agents.',
-  },
-  {
-    slug: 'monitor',
-    title: 'Monitor and Fix',
-    group: 'Use the console',
-    blurb: 'Scan your logs, verify an Alert, and confirm a Fix that opens a pull request.',
-  },
-  {
-    slug: 'pull-requests',
-    title: 'Pull requests',
-    group: 'Use the console',
-    blurb: 'Review PR, Check replies and Address comments, then merge.',
-  },
-  {
-    slug: 'browser-and-terminals',
-    title: 'Browser panel and Terminals',
-    group: 'Use the console',
-    blurb: 'A Chrome page you and the agent share, DevTools, element pick and the Terminals dock.',
-  },
-  {
-    slug: 'connections',
-    title: 'Connections',
-    group: 'Use the console',
-    blurb: 'Let the agent query your databases, with an Access Level on each.',
-  },
-  {
-    slug: 'connectors',
-    title: 'Connectors',
-    group: 'Use the console',
-    blurb: 'The thirty Connectors, the log sources, MCP Servers, and Disconnect against Delete.',
-  },
-  {
-    slug: 'google',
-    title: 'Google Connectors',
-    group: 'Use the console',
-    blurb: 'Docs, Sheets, Drive and Gmail with one Google sign-in.',
-  },
-  {
-    slug: 'claude-accounts',
-    title: 'Agent accounts',
-    group: 'Use the console',
-    blurb: 'Seven agents, Auto-switch and Smart usage, the Console relay and CLIProxy.',
-  },
-  {
-    slug: 'skills-and-triggers',
-    title: 'Skills and Triggers',
-    group: 'Use the console',
-    blurb: 'The buttons that start the agent, Skill packs, and your own skills.',
-  },
-  {
-    slug: 'agent-runs',
-    title: 'Insights and Agent runs',
-    group: 'Use the console',
-    blurb: 'What each run is doing, what runs cost, and why one failed.',
-  },
-  {
-    slug: 'privacy-and-cleanup',
-    title: 'Privacy and cleanup',
-    group: 'Use the console',
-    blurb: 'See what the console keeps, delete Sessions, and clean up by itself.',
-  },
-  {
-    slug: 'platforms',
-    title: 'Platforms',
-    group: 'Your machine',
-    blurb: 'What differs on macOS, Linux and Windows: start at login, secrets and tool installs.',
-  },
-  {
-    slug: 'desktop',
-    title: 'Desktop app',
-    group: 'Your machine',
-    blurb: 'The console in a window of its own: updates, the ops-console command, Custom frontends and links.',
-  },
-  {
-    slug: 'administrator-access',
-    title: 'Administrator access',
-    group: 'Your machine',
-    blurb: 'Let the agent run admin commands, the risk, and how to turn it off.',
-  },
-  {
-    slug: 'cli',
-    title: 'CLI and files',
-    group: 'Reference',
-    blurb: 'Every ops-console command, environment variable and folder.',
-  },
-  {
-    slug: 'safety',
-    title: 'Safety',
-    group: 'Reference',
-    blurb: 'What a run can reach, what you confirm, and how secrets are masked.',
-  },
-  {
-    slug: 'data-flow',
-    title: 'Data flow',
-    group: 'Reference',
-    blurb: "What moves between your machine, each agent's provider and each Connector.",
-  },
-  { slug: 'glossary', title: 'Glossary', group: 'Reference', blurb: 'The words the console uses, each in a line.' },
-  {
-    slug: 'troubleshooting',
-    title: 'Troubleshooting',
-    group: 'Reference',
-    blurb: 'Common messages by symptom, with the fix.',
-  },
-  {
-    slug: 'develop',
-    title: 'Run from source',
-    group: 'Reference',
-    blurb: 'Build and run the console from the repository.',
-  },
-];
+export { DOCS };
 
 const escapeHtml = (text) =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -398,14 +265,14 @@ const ICON = (paths) =>
 const NAV = [
   {
     href: '/docs/',
-    label: 'Docs',
+    key: 'docs',
     icon: ICON(
       '<path d="M4 19.5V5a2 2 0 0 1 2-2h14v15H6a2 2 0 0 0-2 2zm0 0A2 2 0 0 0 6 21.5h14"/><path d="M9 7.5h7"/>',
     ),
   },
   {
     href: '/releases/',
-    label: 'Releases',
+    key: 'releases',
     icon: ICON('<path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9z"/><circle cx="7.5" cy="7.5" r="1.25"/>'),
   },
   {
@@ -416,11 +283,12 @@ const NAV = [
 ];
 
 const FOOTER = [
-  ['Docs', '/docs/'],
-  ['Releases', '/releases/'],
+  ['docs', '/docs/'],
+  ['download', '/download/'],
+  ['releases', '/releases/'],
   ['GitHub', REPO],
-  ['Privacy', '/privacy/'],
-  ['Terms', '/terms/'],
+  ['privacy', '/privacy/'],
+  ['terms', '/terms/'],
 ];
 
 /** The app's logo. Its colours come from the theme, as in the app's sidebar, so it changes with the theme button. */
@@ -432,29 +300,57 @@ const SUN =
 const MOON =
   '<svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>';
 
-/** One full page around `body`. `url` is the page's path, such as `/docs/install/`. */
+const GLOBE =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>';
+
 /** Each stylesheet and script's content hash, set by `build`, so a changed file is fetched fresh past any cache. */
 const versions = new Map();
 
 /** An asset's address with its content hash, when the build has read it. */
 const asset = (name) => `/assets/${name}${versions.has(name) ? `?v=${versions.get(name)}` : ''}`;
 
-export function layout({ title, description, url, body, bodyClass = '' }) {
-  const full =
-    title === 'Ops Console' ? 'Ops Console: a local console for your coding agents' : `${title} · Ops Console`;
-  const nav = NAV.map(
-    ({ href, label, icon }) =>
-      `<a class="icon-button" href="${href}" title="${label}" aria-label="${label}"${url.startsWith(href) && href !== REPO ? ' aria-current="page"' : ''}>${icon}</a>`,
+/**
+ * The footer's language menu: each language's copy of `page` when the page is built in every language, else each
+ * language's home page. The page's own language is marked.
+ */
+function languageMenu(locale, page, t) {
+  const current = LOCALES.find((entry) => entry.code === locale) ?? LOCALES[0];
+  const items = LOCALES.map(
+    ({ code, lang, name }) =>
+      `<li><a href="${localeHref(code, page ?? '/')}" hreflang="${lang}" lang="${lang}"${code === locale ? ' aria-current="true"' : ''}>${escapeHtml(name)}</a></li>`,
   ).join('');
-  const footLinks = FOOTER.map(([label, href]) => `<a href="${href}">${label}</a>`).join('');
+  return `<details class="lang"><summary>${GLOBE}<span class="sr-only">${escapeHtml(t.language)}: </span>${escapeHtml(current.name)}</summary><ul>${items}</ul></details>`;
+}
+
+/**
+ * One full page around `body`. `url` is the page's path, such as `/docs/install/`. `locale` sets the page's language
+ * and the words of its header and footer. `page`, for a page built in every language, is its English address: the
+ * head then lists each language's copy, and the language menu leads to them.
+ */
+export function layout({ title, description, url, body, bodyClass = '', locale = 'en', page = null }) {
+  const t = messages(locale).layout;
+  const lang = LOCALES.find((entry) => entry.code === locale)?.lang ?? 'en';
+  const full = title.includes('Ops Console') ? title : `${title} · Ops Console`;
+  const nav = NAV.map(({ href, key, label, icon }) => {
+    const name = key ? t[key] : label;
+    return `<a class="icon-button" href="${href}" title="${name}" aria-label="${name}"${url.startsWith(href) && href !== REPO ? ' aria-current="page"' : ''}>${icon}</a>`;
+  }).join('');
+  const footLinks = FOOTER.map(
+    ([key, href]) => `<a href="${href === '/download/' ? localeHref(locale, href) : href}">${t[key] ?? key}</a>`,
+  ).join('');
+  const alternates = page
+    ? `${LOCALES.map(
+        ({ code, lang: tag }) => `\n<link rel="alternate" hreflang="${tag}" href="${ORIGIN}${localeHref(code, page)}">`,
+      ).join('')}\n<link rel="alternate" hreflang="x-default" href="${ORIGIN}${page}">`
+    : '';
   return `<!doctype html>
-<html lang="en">
+<html lang="${lang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(full)}</title>
 <meta name="description" content="${escapeHtml(description)}">
-<link rel="canonical" href="${ORIGIN}${url}">
+<link rel="canonical" href="${ORIGIN}${url}">${alternates}
 <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg" media="(prefers-color-scheme: light)">
 <link rel="icon" type="image/svg+xml" href="/assets/favicon-dark.svg" media="(prefers-color-scheme: dark)">
 <script src="${asset('theme.js')}"></script>
@@ -468,35 +364,36 @@ export function layout({ title, description, url, body, bodyClass = '' }) {
 <script src="${asset('site.js')}" defer></script>
 </head>
 <body${bodyClass ? ` class="${bodyClass}"` : ''}>
-<a class="skip" href="#main">Skip to content</a>
+<a class="skip" href="#main">${t.skip}</a>
 <header class="top">
   <div class="wrap top-row">
-    <a class="brand" href="/">${LOGO}<span>Ops Console</span></a>
+    <a class="brand" href="${localeHref(locale, '/')}">${LOGO}<span>Ops Console</span></a>
     <div class="top-actions">
-      <button class="search-open" type="button" data-search-open hidden title="Search docs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="search-label">Search docs</span><kbd aria-hidden="true">/</kbd></button>
-      <nav class="nav" aria-label="Main">${nav}</nav>
-      <button class="icon-button" type="button" data-theme-toggle aria-pressed="false" aria-label="Dark theme" title="Dark theme">${SUN}${MOON}</button>
-      <a class="button primary small" href="/docs/install/">Install</a>
+      <button class="search-open" type="button" data-search-open hidden title="${t.searchDocs}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="search-label">${t.searchDocs}</span><kbd aria-hidden="true">/</kbd></button>
+      <nav class="nav" aria-label="${t.main}">${nav}</nav>
+      <button class="icon-button" type="button" data-theme-toggle aria-pressed="false" aria-label="${t.darkTheme}" title="${t.darkTheme}">${SUN}${MOON}</button>
+      <a class="button primary small" href="${localeHref(locale, '/download/')}">${t.install}</a>
     </div>
   </div>
 </header>
-<dialog class="search" aria-label="Search the docs" data-search="/search.json">
+<dialog class="search" aria-label="${t.searchTheDocs}" data-search="/search.json">
   <div class="search-box">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-    <input type="text" role="combobox" aria-expanded="false" aria-controls="search-results" aria-autocomplete="list" aria-label="Search the docs" placeholder="Search the docs" autocomplete="off" spellcheck="false">
-    <button type="button" class="search-close" data-search-close><kbd>Esc</kbd><span class="sr-only">Close search</span></button>
+    <input type="text" role="combobox" aria-expanded="false" aria-controls="search-results" aria-autocomplete="list" aria-label="${t.searchTheDocs}" placeholder="${t.searchTheDocs}" autocomplete="off" spellcheck="false">
+    <button type="button" class="search-close" data-search-close><kbd>Esc</kbd><span class="sr-only">${t.closeSearch}</span></button>
   </div>
-  <ul class="search-results" id="search-results" role="listbox" aria-label="Results"></ul>
-  <p class="search-status" aria-live="polite">Type to search every docs page.</p>
+  <ul class="search-results" id="search-results" role="listbox" aria-label="${t.results}"></ul>
+  <p class="search-status" aria-live="polite" data-idle="${t.searchIdle}">${t.searchIdle}</p>
 </dialog>
 <main id="main">
 ${body}
 </main>
 <footer class="foot">
   <div class="wrap foot-row">
-    <a class="brand" href="/">${LOGO}<span>Ops Console</span></a>
-    <nav class="foot-links" aria-label="Footer">${footLinks}</nav>
-    <p class="foot-note">© 2026 Ops Console. Open source under the <a href="${REPO}/blob/main/LICENSE">MIT License</a>. This site sets no cookies and runs no trackers.</p>
+    <a class="brand" href="${localeHref(locale, '/')}">${LOGO}<span>Ops Console</span></a>
+    <nav class="foot-links" aria-label="${t.footer}">${footLinks}</nav>
+    ${languageMenu(locale, page, t)}
+    <p class="foot-note">${t.footNote}${locale === 'en' ? '' : ` ${t.docsInEnglish}`}</p>
   </div>
 </footer>
 </body>
@@ -504,8 +401,11 @@ ${body}
 `;
 }
 
+/** The folder the build in progress writes to. */
+let out = path.join(here, 'dist');
+
 async function write(file, content) {
-  const target = path.join(here, 'dist', file);
+  const target = path.join(out, file);
   await mkdir(path.dirname(target), { recursive: true });
   await writeFile(target, content);
 }
@@ -575,11 +475,63 @@ function pager(slug) {
   return `<nav class="pager" aria-label="Previous and next page">${link(previous, 'prev', 'Previous')}${link(next, 'next', 'Next')}</nav>`;
 }
 
-export async function build() {
-  await rm(path.join(here, 'dist'), { recursive: true, force: true });
-  await cp(path.join(here, 'assets'), path.join(here, 'dist', 'assets'), { recursive: true });
+/** A template's `{{t:group.key}}` tokens in `locale`'s words, each with its `{name}` values filled in. */
+export function translate(template, locale, values = {}) {
+  const all = messages(locale);
+  return template.replace(/\{\{t:(\w+)\.(\w+)\}\}/g, (_match, group, key) => {
+    const text = all[group]?.[key];
+    if (text === undefined) throw new Error(`site build: no message ${group}.${key}`);
+    return fill(text, values);
+  });
+}
+
+/** The site's `llms.txt` (llmstxt.org): what Ops Console is, and its official addresses. */
+export function llms() {
+  return `# Ops Console
+
+> Ops Console is an open-source local console for coding agents: Claude Code, Codex, Cursor and agents that run through Claude Code. It runs on your own macOS, Linux or Windows machine, watches your services' logs, and once you confirm the agent's Report the agent fixes the code and the console opens the pull request. MIT licensed.
+
+The official website is ${ORIGIN}. Official builds come from ${ORIGIN}/download/, the GitHub releases at ${REPO}/releases, and the Homebrew tap and Scoop bucket in that repository. Any other site offering an Ops Console download is not the project's.
+
+## Docs
+
+- [Documentation](${ORIGIN}/docs/): the user guide. Its index for agents is ${ORIGIN}/docs/llms.txt, and every page in one file is ${ORIGIN}/llms-full.txt
+- [Download](${ORIGIN}/download/): the install commands and the desktop app for each OS
+- [Release notes](${ORIGIN}/releases/): what changed in each release
+- [Source code](${REPO}): the MIT-licensed repository
+- [Project file schema](${ORIGIN}/schema/ops-console.json): the JSON Schema of \`ops-console.json\`
+
+## Policies
+
+- [Privacy policy](${ORIGIN}/privacy/)
+- [Terms](${ORIGIN}/terms/)
+`;
+}
+
+/** The docs' own `llms.txt`: every page by sidebar group, each linking its Markdown. */
+export function docsLlms() {
+  const groups = GROUPS.map(
+    ({ group, docs }) =>
+      `## ${group}\n\n${docs.map(({ slug, title, blurb }) => `- [${title}](${ORIGIN}/docs/${slug}.md): ${blurb}`).join('\n')}`,
+  ).join('\n\n');
+  return `# Ops Console documentation
+
+> How to install, use and run Ops Console, a local console for coding agents. Each link is the page's Markdown; the page itself is the same address without \`.md\`, ending in a slash. Every page in one file: ${ORIGIN}/llms-full.txt
+
+${groups}
+`;
+}
+
+/**
+ * Builds the site into `dir`, `site/dist` unless named. A test file that builds names a folder of its own, since
+ * `node --test` runs the files at once and two builds into one folder delete each other's files.
+ */
+export async function build(dir = path.join(here, 'dist')) {
+  out = dir;
+  await rm(out, { recursive: true, force: true });
+  await cp(path.join(here, 'assets'), path.join(out, 'assets'), { recursive: true });
   // The Project file's JSON Schema, at the address its `$schema` names (opsconsole.org/schema/ops-console.json).
-  await cp(path.join(here, 'schema'), path.join(here, 'dist', 'schema'), { recursive: true });
+  await cp(path.join(here, 'schema'), path.join(out, 'schema'), { recursive: true });
   for (const name of ['styles.css', 'theme.js', 'site.js']) {
     const content = await readFile(path.join(here, 'assets', name));
     versions.set(name, createHash('sha256').update(content).digest('hex').slice(0, 10));
@@ -589,21 +541,36 @@ export async function build() {
   const { version } = JSON.parse(await read(path.join(root, 'package.json')));
   const groups = await connectorGroups();
   const connectorCount = groups.reduce((sum, group) => sum + group.connectors.length, 0);
-  const home = (await read(path.join(here, 'content', 'index.html')))
-    .replaceAll('{{version}}', escapeHtml(version))
-    .replaceAll('{{connector-count}}', String(connectorCount));
-  await write(
-    'index.html',
-    layout({
-      title: 'Ops Console',
-      description:
-        'Ops Console is an open-source local console for your coding agents. It watches your services, and once you confirm a Report the agent fixes the code and the console opens the pull request.',
-      url: '/',
-      body: home,
-      bodyClass: 'home',
-    }),
-  );
-  pages.push('/');
+  // The home page and the download page, in every language: English at the root, the rest under their folder.
+  const templates = [
+    { page: '/', file: 'index.html', group: 'home', bodyClass: 'home' },
+    { page: '/download/', file: 'download.html', group: 'download', bodyClass: '' },
+  ];
+  for (const { page, file, group, bodyClass } of templates) {
+    const template = await read(path.join(here, 'content', file));
+    for (const { code } of LOCALES) {
+      const url = localeHref(code, page);
+      const words = messages(code)[group];
+      const values = {
+        version: escapeHtml(version),
+        count: String(connectorCount),
+        download: localeHref(code, '/download/'),
+      };
+      await write(
+        `${url.slice(1)}index.html`,
+        layout({
+          title: words.title,
+          description: words.description,
+          url,
+          body: translate(template.replaceAll('{{version}}', values.version), code, values),
+          bodyClass,
+          locale: code,
+          page,
+        }),
+      );
+      pages.push(url);
+    }
+  }
 
   const index = await read(path.join(here, 'content', 'docs', 'index.md'));
   const indexSummary = summary(index);
@@ -634,11 +601,15 @@ export async function build() {
   pages.push('/docs/');
 
   const search = [];
+  const sources = [];
   for (const { slug, group } of DOCS) {
     const source = await read(path.join(here, 'content', 'docs', `${slug}.md`));
     const { html, headings } = markdown(source, siteHref);
     const { title, description } = summary(source);
     search.push({ title, url: `/docs/${slug}/`, group, sections: sections(html, title) });
+    sources.push({ slug, source });
+    // The page's Markdown beside it, for agents that read `llms.txt`.
+    await write(`docs/${slug}.md`, source);
     await write(
       `docs/${slug}/index.html`,
       layout({
@@ -657,6 +628,15 @@ export async function build() {
   }
 
   await write('search.json', JSON.stringify(search));
+  await write('llms.txt', llms());
+  await write('docs/llms.txt', docsLlms());
+  await write(
+    'llms-full.txt',
+    `# Ops Console documentation\n\nEvery page of ${ORIGIN}/docs/ in one file, in sidebar order.\n\n${sources
+      .map(({ slug, source }) => `<!-- ${ORIGIN}/docs/${slug}/ -->\n\n${source.trim()}\n`)
+      .join('\n---\n\n')}`,
+  );
+  await write('_redirects', `${MOVED.map(([from, to]) => `${from} ${to} 301`).join('\n')}\n`);
 
   for (const [file, slug] of [
     ['PRIVACY.md', 'privacy'],

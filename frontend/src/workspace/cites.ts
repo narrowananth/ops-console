@@ -2,14 +2,21 @@ import { z } from 'zod';
 import { randomId } from '../lib/random-id';
 import { setStored, useStored } from '../lib/remember';
 
+/** The terminal lines a cite came from: the terminal's name and its buffer lines, from 1. */
+const terminalSourceSchema = z.object({ name: z.string(), from: z.number().int(), to: z.number().int() });
+export type TerminalSource = z.infer<typeof terminalSourceSchema>;
+
 /**
- * A passage the operator cited from an agent reply, waiting in the composer as a chip until the message goes, with an
- * optional comment (t3code's Cite, docs/specs/context-chips.md).
+ * A passage the operator cited from an agent reply, or lines added to chat from a terminal, waiting in the composer as
+ * a chip until the message goes, with an optional comment (t3code's Cite and terminal context,
+ * docs/specs/context-chips.md, docs/specs/workspace-wiring.md).
  */
 export const citeSchema = z.object({
   id: z.string(),
-  /** The reply it came from, so the chip can take the operator back to it. */
-  message_id: z.string(),
+  /** The reply it came from, so the chip can take the operator back to it; null for terminal lines. */
+  message_id: z.string().nullable(),
+  /** Set for lines from a terminal. */
+  terminal: terminalSourceSchema.nullable().default(null),
   text: z.string(),
   comment: z.string(),
 });
@@ -24,8 +31,14 @@ export function useCites(sessionId: string): [Cite[], (next: Cite[]) => void] {
   return useStored(keyOf(sessionId), listSchema, NONE);
 }
 
-export function addCite(sessionId: string, cite: Omit<Cite, 'id' | 'comment'> & { comment?: string }): void {
-  setStored(keyOf(sessionId), listSchema, NONE, (now) => [...now, { id: randomId(), comment: '', ...cite }]);
+export function addCite(
+  sessionId: string,
+  cite: Pick<Cite, 'text'> & Partial<Pick<Cite, 'message_id' | 'terminal' | 'comment'>>,
+): void {
+  setStored(keyOf(sessionId), listSchema, NONE, (now) => [
+    ...now,
+    { id: randomId(), comment: '', message_id: null, terminal: null, ...cite },
+  ]);
 }
 
 export function addCites(sessionId: string, cites: Cite[]): void {
@@ -47,24 +60,34 @@ export function clearCites(sessionId: string): void {
   setStored(keyOf(sessionId), listSchema, NONE, NONE);
 }
 
-/** The cited passages before the operator's words: each quoted with `> `, its comment under it. */
+const linesOf = (source: TerminalSource) =>
+  source.from === source.to ? `line ${source.from}` : `lines ${source.from}–${source.to}`;
+
+/** A cite as the agent reads it: a passage quoted with `> `, terminal lines in a block under where they came from. */
+function citeBlock(cite: Cite): string {
+  if (cite.terminal) {
+    const fence = cite.text.includes('```') ? '````' : '```';
+    return `Terminal \`${cite.terminal.name}\`, ${linesOf(cite.terminal)}:\n${fence}text\n${cite.text.trimEnd()}\n${fence}`;
+  }
+  return cite.text
+    .trim()
+    .split('\n')
+    .map((line) => `> ${line}`)
+    .join('\n');
+}
+
+/** The cited passages before the operator's words, each with its comment under it. */
 export function withCites(text: string, cites: Cite[]): string {
   if (cites.length === 0) return text;
   const blocks = cites.map((cite) =>
-    [
-      cite.text
-        .trim()
-        .split('\n')
-        .map((line) => `> ${line}`)
-        .join('\n'),
-      ...(cite.comment.trim() ? [cite.comment.trim()] : []),
-    ].join('\n\n'),
+    [citeBlock(cite), ...(cite.comment.trim() ? [cite.comment.trim()] : [])].join('\n\n'),
   );
   return [...blocks, text.trim()].filter(Boolean).join('\n\n');
 }
 
-/** A chip's name for a cite: its first words. */
+/** A chip's name for a cite: the terminal and its lines, or the passage's first words. */
 export const citeLabel = (cite: Cite) => {
+  if (cite.terminal) return `${cite.terminal.name} ${linesOf(cite.terminal)}`;
   const flat = cite.text.replace(/\s+/g, ' ').trim();
   return flat.length > 40 ? `${flat.slice(0, 40)}…` : flat;
 };

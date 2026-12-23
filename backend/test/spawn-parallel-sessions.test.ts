@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { AccessMode, Effort, Model, SessionKind } from '@ops-console/shared';
+import { AccessMode, Effort, Model, SessionKind, splitAttachments } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runSpawnSessions, SPAWN_SESSIONS_TOOL, spawnSessionsInputSchema } from '../src/agent/pull-request-tool';
 import { AgentRuntime } from '../src/agent/runtime';
@@ -178,6 +178,51 @@ describe('spawn parallel Sessions', () => {
     }
   });
 
+  it('hands a Session the files listed for it, copied into its own folder, and refuses a file not attached or written here', async () => {
+    const ctx = await start();
+    const parent = await ctx.anonymous();
+    const outputs = path.join(ctx.daemon.dataDir, 'outputs', parent);
+    await mkdir(outputs, { recursive: true });
+    const report = path.join(outputs, 'failing-request.log');
+    await writeFile(report, 'GET /cart 500');
+    const stray = path.join(await tempDir('ops-console-stray-'), 'secrets.env');
+    await writeFile(stray, 'TOKEN=x');
+
+    for (const file of [stray, 'failing-request.log', path.join(outputs, 'none.log')]) {
+      await expect(
+        ctx.spawner.spawn(parent, { sessions: [{ repo: 'web', task: 'Fix it.', files: [file] }] }, 'call-1'),
+      ).rejects.toThrow(/not attached to this Session|not an absolute path|does not exist/);
+    }
+    expect((await ctx.http.get('/sessions')).body.data).toHaveLength(1);
+
+    const answer = await runSpawnSessions(
+      ctx.spawner,
+      parent,
+      {
+        sessions: [
+          { repo: 'web', task: 'Fix the cart total.', files: [report] },
+          { repo: 'billing', task: 'Round.' },
+        ],
+      },
+      'call-1',
+    );
+    expect(answer.isError).toBeUndefined();
+    await until(
+      () => ctx.daemon.sdk.calls.length,
+      (count) => count === 2,
+      'the children runs',
+    );
+    const web = ctx.daemon.sdk.calls.find((call) => call.prompt.startsWith('Fix the cart total.'));
+    const listed = splitAttachments(web?.prompt ?? '').attachments;
+    expect(listed).toHaveLength(1);
+    const child = (await ctx.session(parent)).spawned.find((one: { repo_name: string }) => one.repo_name === 'web');
+    expect(path.dirname(listed[0]?.path ?? '')).toBe(path.join(ctx.daemon.dataDir, 'attachments', child.id));
+    expect(listed[0]?.name).toBe('failing-request.log');
+    expect(await readFile(listed[0]?.path ?? '', 'utf8')).toBe('GET /cart 500');
+    const billing = ctx.daemon.sdk.calls.find((call) => call.prompt.startsWith('Round.'));
+    expect(splitAttachments(billing?.prompt ?? '').attachments).toEqual([]);
+  });
+
   it('starts an entry on the model the operator named with @model, the rest on the parent model (context-chips 5)', async () => {
     const ctx = await start();
     const parent = await ctx.anonymous();
@@ -221,7 +266,12 @@ describe('spawn parallel Sessions', () => {
       (state) => state === 'idle',
       'the billing Session to finish',
     );
-    expect(ctx.daemon.sdk.calls).toHaveLength(1);
+    // Billing's result reaches the parent as a message, which starts the parent's turn.
+    await until(
+      () => ctx.daemon.sdk.calls.map((call) => call.prompt),
+      (prompts) => prompts.some((prompt) => prompt.includes(`<session_message from="${billing?.id}"`)),
+      'the report to reach the parent',
+    );
   });
 
   it('shows each child to its parent by call, and the parent to each child, until the parent is deleted (9, 10, 11)', async () => {

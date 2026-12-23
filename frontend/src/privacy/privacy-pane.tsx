@@ -4,7 +4,7 @@ import {
   type PrivacySetting,
   privacySettingSchema,
 } from '@ops-console/shared';
-import { type ReactNode, useState } from 'react';
+import { useState } from 'react';
 import { Section } from '../app/page';
 import { Button, Spinner } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
@@ -18,6 +18,7 @@ import {
   usePatchSettings,
   useStorage,
 } from '../lib/queries';
+import { SettingRow } from '../settings/setting-row';
 
 type Ask = 'leftovers' | 'monitor' | 'ended' | 'all';
 
@@ -46,17 +47,7 @@ const KEEP_SAMPLES = [
   { value: '90', label: 'After 90 days', description: 'Resolved Alerts last seen over 90 days ago.' },
 ];
 
-function Row({ title, text, children }: { title: string; text: ReactNode; children: ReactNode }) {
-  return (
-    <div className="flex items-center gap-4 px-5 py-4">
-      <div className="min-w-0 flex-1">
-        <div className="font-semibold">{title}</div>
-        <div className="text-xs text-neutral-700">{text}</div>
-      </div>
-      {children}
-    </div>
-  );
-}
+const Row = SettingRow;
 
 /** One kind of data: its name, a bar as long as its share of the largest, its size, and what no Session holds. */
 function Usage({
@@ -155,6 +146,7 @@ export function PrivacyPane() {
   return (
     <div className="text-sm">
       <Section
+        setting="privacy"
         title="What this machine keeps"
         sub={
           report
@@ -220,7 +212,11 @@ export function PrivacyPane() {
               Delete ended Sessions
             </Button>
           </Row>
-          <Row title="Delete ended Sessions by itself" text="Checked once a day. Off until you pick an age.">
+          <Row
+            setting="privacy"
+            title="Delete ended Sessions by itself"
+            text="Checked once a day. Off until you pick an age."
+          >
             <Dropdown
               label="Delete ended Sessions automatically"
               value={
@@ -230,7 +226,7 @@ export function PrivacyPane() {
               }
               options={KEEP_SESSIONS}
               onChange={choose('delete_ended_sessions_after_days')}
-              className="w-44"
+              className="min-w-40"
             />
           </Row>
           <Row title="Delete every Session" text="Stops each run that is going first. Asks you to type DELETE.">
@@ -276,7 +272,7 @@ export function PrivacyPane() {
               value={days}
               options={MONITOR_DAYS}
               onChange={setDays}
-              className="w-48"
+              className="min-w-40"
               disabled={sampled.resolved_with_samples === 0}
             />
             <Button
@@ -297,7 +293,7 @@ export function PrivacyPane() {
               }
               options={KEEP_SAMPLES}
               onChange={choose('clear_resolved_alert_samples_after_days')}
-              className="w-44"
+              className="min-w-40"
             />
           </Row>
         </div>

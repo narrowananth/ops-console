@@ -1,5 +1,5 @@
 import type { StartAtLogin } from '@ops-console/shared';
-import { type ReactNode, useState } from 'react';
+import { useState } from 'react';
 import {
   type AlertPermission,
   PERMISSION_ASKED,
@@ -10,28 +10,27 @@ import {
 } from '../agent-runs/alerts';
 import { Section } from '../app/page';
 import { Button } from '../components/ui/button';
+import { Dropdown } from '../components/ui/dropdown';
+import { Slider } from '../components/ui/slider';
 import { Toggle } from '../components/ui/toggle';
 import { DEFAULT_VOLUME, playChime, unlockChime, VOLUME_KEY, volumeSchema } from '../lib/chime';
 import { useStartAtLogin } from '../lib/queries';
 import { useStored } from '../lib/remember';
+import { SettingRow } from '../settings/setting-row';
 import {
   hasDesktopNotifications,
   hasNotificationSound,
   NOTIFICATION_MODE_LABELS,
   NOTIFICATION_MODES,
   type NotificationMode,
-  notificationModeSchema,
   SCREEN_READER_LABELS,
   SCREEN_READER_LEVELS,
-  screenReaderLevelSchema,
   useInAppNotifications,
+  useNeedsYouOnly,
   useNotificationMode,
   useScreenReaderLevel,
   useScreenReaderWindowTitle,
 } from './settings';
-
-const FIELD =
-  'rounded-md border border-divider bg-card px-2 py-1 text-xs text-text outline-none focus:border-accent-400 disabled:opacity-50';
 
 type DaemonOs = StartAtLogin['os'];
 
@@ -77,17 +76,7 @@ function testedText(result: TestAlertResult, os: DaemonOs): string {
 }
 
 /** One row: what it does, and the control that sets it. */
-function Row({ title, text, children }: { title: string; text: ReactNode; children: ReactNode }) {
-  return (
-    <div className="flex items-center gap-4 px-5 py-4">
-      <div className="min-w-0 flex-1">
-        <div className="font-semibold">{title}</div>
-        <div className="text-xs text-neutral-700">{text}</div>
-      </div>
-      {children}
-    </div>
-  );
-}
+const Row = SettingRow;
 
 /** Why the browser cannot show notifications for the mode picked; null when it can. Asks it once when not asked. */
 async function notificationsRefusal(): Promise<string | null> {
@@ -114,6 +103,7 @@ async function notificationsRefusal(): Promise<string | null> {
 export function NotificationsSection() {
   const [mode, setMode] = useNotificationMode();
   const [inApp, setInApp] = useInAppNotifications();
+  const [needsYouOnly, setNeedsYouOnly] = useNeedsYouOnly();
   const [volume, setVolume] = useStored(VOLUME_KEY, volumeSchema, DEFAULT_VOLUME);
   const health = useHealthAlert();
   const permission = useAlertPermission();
@@ -123,10 +113,7 @@ export function NotificationsSection() {
   const [refusal, setRefusal] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const sound = hasNotificationSound(mode);
-  const choose = async (raw: string) => {
-    const value = notificationModeSchema.safeParse(raw);
-    if (!value.success) return;
-    const next: NotificationMode = value.data;
+  const choose = async (next: NotificationMode) => {
     setRefusal(null);
     if (hasNotificationSound(next)) unlockChime();
     if (hasDesktopNotifications(next)) {
@@ -146,56 +133,57 @@ export function NotificationsSection() {
       <Section title="Notifications" sub="What this browser does when a Session finishes, fails, or needs you.">
         <div className="divide-y divide-line">
           <Row
+            setting="notify-mode"
             title="Session notifications"
             text={
               refusal ??
               'System alerts when a Session finishes, fails, or needs input or approval. Applies to this browser while the console is open.'
             }
           >
-            <select
-              aria-label="Session notifications"
+            <Dropdown
+              label="Session notifications"
+              className="min-w-40"
               value={mode}
               disabled={asking}
-              onChange={(event) => void choose(event.target.value)}
-              className={`${FIELD} w-56`}
-            >
-              {NOTIFICATION_MODES.map((one) => (
-                <option key={one} value={one}>
-                  {NOTIFICATION_MODE_LABELS[one]}
-                </option>
-              ))}
-            </select>
+              onChange={(next) => void choose(next)}
+              options={NOTIFICATION_MODES.map((one) => ({ value: one, label: NOTIFICATION_MODE_LABELS[one] }))}
+            />
           </Row>
           <Row
+            title="Only when a Session needs you"
+            text="Skip finished turns: notify, toast and sound only for approvals, questions, usage limits and failures."
+          >
+            <Toggle label="Only when a Session needs you" checked={needsYouOnly} onChange={setNeedsYouOnly} />
+          </Row>
+          <Row
+            setting="notify-in-app"
             title="In-app notifications"
             text="Show a toast when another Session finishes, fails, or needs input or approval while this console has focus."
           >
             <Toggle label="In-app notifications" checked={inApp} onChange={setInApp} />
           </Row>
           <Row
+            setting="notify-volume"
             title="Volume"
             text="How loud the sounds are: a rising chime when a turn completes, a repeated note when a Session needs you. Release the slider to hear it."
           >
             <Button className="px-3 py-1.25 text-xs" title="Hear the sound" onClick={hear}>
               Play
             </Button>
-            <input
-              type="range"
-              min={0}
-              max={100}
+            <Slider
+              label="Volume"
+              className="w-44"
               step={5}
               value={volume}
               disabled={!sound}
-              aria-label="Volume"
               title={sound ? `${volume}%` : 'Choose a mode with sound to set the volume'}
-              onChange={(event) => setVolume(Number(event.target.value))}
-              onPointerUp={hear}
-              onKeyUp={hear}
-              className="w-44 accent-accent disabled:cursor-default disabled:opacity-40"
+              onChange={setVolume}
+              onRelease={hear}
             />
             <span className={`w-10 text-right font-mono text-xs ${sound ? '' : 'opacity-40'}`}>{volume}%</span>
           </Row>
           <Row
+            setting="notify-health"
             title="Alert when a connection or integration breaks"
             text="A desktop alert when a Connection, Connector or MCP server stops working, and when it recovers."
           >
@@ -247,26 +235,20 @@ export function ScreenReaderSection() {
       <Section title="Screen reader" sub="What a screen reader hears from this browser.">
         <div className="divide-y divide-line">
           <Row
+            setting="screen-reader"
             title="Screen reader announcements"
             text="What a screen reader hears from the open Session: a turn starting, needing you, and ending. Status and messages adds what the agent writes before its last message. Everything adds each step."
           >
-            <select
-              aria-label="Screen reader announcements"
+            <Dropdown
+              label="Screen reader announcements"
+              className="min-w-40"
               value={level}
-              onChange={(event) => {
-                const next = screenReaderLevelSchema.safeParse(event.target.value);
-                if (next.success) setLevel(next.data);
-              }}
-              className={`${FIELD} w-48`}
-            >
-              {SCREEN_READER_LEVELS.map((one) => (
-                <option key={one} value={one}>
-                  {SCREEN_READER_LABELS[one]}
-                </option>
-              ))}
-            </select>
+              onChange={setLevel}
+              options={SCREEN_READER_LEVELS.map((one) => ({ value: one, label: SCREEN_READER_LABELS[one] }))}
+            />
           </Row>
           <Row
+            setting="window-title"
             title="Screen reader window title"
             text="Start the window title with the Session's status, like Needs approval, and its name, so screen readers read them first when you switch apps. Taskbars, shared screens and time trackers see it too."
           >

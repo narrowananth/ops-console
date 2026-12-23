@@ -1,70 +1,49 @@
-# Loopback by default, remote access by pairing
+# Local-only server
 
-The daemon listens on `127.0.0.1`, and every API request and socket there carries the session token issued at startup.
+The daemon listens on `127.0.0.1` only, and every API request and socket carries the session token issued at startup.
 The terminal is a real shell on the operator's machine, and the agent holds connections to production data, so reaching
-the server is the same as reaching the machine.
+the server is the same as reaching the machine. No other machine reaches the console. Sharing it with a team means a
+separate deployment with real sign-in, not opening this port.
 
-Other machines reach it only after the operator turns Remote access on from this machine. The daemon then opens a
-second listener, the Remote port: on every interface for `lan`, or on loopback behind `tailscale serve` for `tailscale`.
-The Remote port never accepts the session token. Trust follows the listener a request reached, never its address or a
-header, since Tailscale Serve's proxy connects from loopback. Each other machine pairs once with a one-time code a
-Loopback client made. The code is valid 10 minutes and turns into a Device token, which the daemon keeps as a hash. The
-token is limited to the Scopes picked, expires after 30 days unused, and Revoke ends it at once. Sockets open with
-30-second one-use Socket tickets, so the Device token never rides in a handshake. Only a Loopback client changes Remote
-access, makes codes and revokes other devices. A client never falls back to loopback.
+`ops-console open` opens the page with the session token in the URL fragment, which never reaches the server; the page
+keeps it in local storage and takes it out of the address bar. A `<video>` or `<audio>` element can't send a header, so
+the page asks for a Media ticket, which answers GETs of one path for 5 minutes.
 
-With Require approval for new devices on (off by default, as in t3code), a code alone is not enough. The device that
-pairs is a Pending device: it shows a Verification code made from its token, and may only read whether it got in or
-cancel. Every other route answers 403 `approval_pending`, and it gets no Socket ticket. Someone at the console's machine
-approves it on the Remote access tab, from the card any local page shows, or with `ops-console devices approve <code>`,
-after checking both screens show the same code. A wait not approved in 10 minutes ends, and the device must pair again.
-Only a Loopback client approves or denies.
-
-Sharing the console with a team still means a separate deployment with real sign-in. Remote access serves one operator's
-own devices.
-
-The Claude account hub's CLIProxy address must be a loopback address, since every prompt and file the agent reads goes
-there. The Console relay listens on `127.0.0.1` on a port of its own, and answers only a key made for a run that is still
-going, since it sends each request to Anthropic signed in as one of the operator's Claude accounts
-([ADR 0005](0005-claude-code-is-the-integration-layer.md)). Neither is reachable through the Remote port, and neither
-are the routes the Hosted bridge and the Console tools bridge call.
+The Claude account hub's CLIProxy address must be a loopback address too, since every prompt and file the agent reads
+goes there. The Console relay listens on `127.0.0.1` as well, on a port of its own, and answers only a key made for a
+run that is still going, since it sends each request to Anthropic signed in as one of the operator's Claude accounts
+([ADR 0005](0005-claude-code-is-the-integration-layer.md)).
 
 ## Consequences
 
-With Remote access `off`, nothing changes from a local-only server: no second listener, no tunnel, no `0.0.0.0`, no
-CORS beyond the frontend's own origin. A review flags any change that widens what the Remote port accepts, or that lets
-the daemon's own port listen beyond loopback. Every route names the Scope a Paired device needs, or Loopback only; a
-test fails on a route that names neither.
-
-Scopes narrow the routes a Paired device calls, not the agent: a device that may start Sessions can have the agent run
-any command as the operator. On `lan` the Device token crosses the network unencrypted, so a Masked field typed on a
-Paired device is refused there; Tailscale is the recommended route.
+No second listener, no tunnel, no `0.0.0.0`, no CORS beyond the frontend's own origin. A request whose `Host` or
+`Origin` does not name this machine is refused, so a page whose domain now resolves to `127.0.0.1` gets nothing. A
+review flags any change that widens this.
 
 The token sits in `runtime.json`, mode 600, which the operator's own processes read. An agent run's commands and file
-tools run as the operator and can read it too, then call the console's API as the operator, turning Remote access on or
-making a Pairing code included; nothing asks first ([ADR 0006](0006-agent-runs-are-not-sandboxed.md)). Each such change
-writes an Action Log row and alerts every local browser.
-The CLI reaches the daemon the same way. `ops-console admin`, `remote`, `pair`, `devices` and `uninstall` call the API on
-`127.0.0.1` with the token from `runtime.json`, and on Windows so do `stop` and `update`: `POST /api/daemon/stop` has
+tools run as the operator and can read it too, then call the console's API as the operator; nothing asks first
+([ADR 0006](0006-agent-runs-are-not-sandboxed.md)). Routes that read a file a client names, and the agent's
+`read_local_file`, refuse Server-internal files (`runtime.json`, `service.env`, the database files, `/dev/fd`).
+
+The CLI reaches the daemon the same way: `ops-console admin`, `session`, `repo` and the other work commands call the API
+on `127.0.0.1` with the token from `runtime.json`, and on Windows so do `stop` and `update`: `POST /api/daemon/stop` has
 the daemon stop itself, which needs no UAC prompt when it runs elevated
-([ADR 0015](0015-administrator-access-by-default.md)). The route sits behind the token like every other and is Loopback
-only, so a run that reads the token can stop the daemon too, and a Paired device can't.
+([ADR 0015](0015-administrator-access-by-default.md)). The route sits behind the token like every other, so a run that
+reads the token can stop the daemon too.
+
 A run's relay key reaches its environment, so its commands can read it; the key reaches only the relay and dies with the
 run.
 
 ## Considered Options
 
-- **Local only, no remote access**: the previous design. The backend listened on `127.0.0.1` only, with no tunnel and
-  no `0.0.0.0`, and sharing meant a separate deployment. It lost because the operator runs the daemon on one machine and
-  wants to follow and answer runs from their other devices. Pairing, Scopes and an opt-in setting keep the default as
-  closed as before.
-- **One listener on every interface**: Tailscale Serve's proxy connects from loopback, so trust by address breaks.
-- **Trust by `X-Forwarded-For` or Tailscale's identity headers**: any local process can send those headers.
-- **The session token for remote clients**: it changes at every start, grants everything and lives in a file other
-  machines can't read.
-- **A relay of the console's own**: an account service and a hosted tunnel to run. Tailscale gives an HTTPS route
-  without one.
-- **Self-signed HTTPS on the LAN**: every browser warns until a certificate authority is installed.
-- **Pairing from any device with a management Scope**, as t3code allows: only someone at the machine hands out access.
-- **Approving a Pending device from another paired device**, as t3code allows: the same reason. Approval is one more
-  check by the person at the machine, and a paired device that could approve could let in anyone who saw a code.
+- **Remote access by pairing**: a second listener, the Remote port, on the network or behind Tailscale Serve; devices
+  paired with a one-time code into a Device token limited to Scopes; Sign-in codes, Script tokens, Device keys with DPoP
+  proofs, approval of new devices, Linked environments over SSH, WSL or another console, and Guest links to one Session.
+  It was built and taken out: it is deferred to a later version, to keep the console simple. It brought a second
+  credential for every kind of client, a Scope on every route, and a review burden on anything the Remote port accepts,
+  for one operator who mostly sits at the machine the daemon runs on.
+- **A one-use Sign-in code in place of the token on `ops-console open`'s command line**: any process listing argv could
+  read the token, but those processes run as the operator and can read `runtime.json` anyway.
+- **An MCP endpoint for agents outside the console** (`/mcp`, with its own OAuth sign-in and Client tokens), as t3code
+  serves: each signed-in client starts and messages Sessions as the operator from a token kept outside the console's
+  control, and it adds an OAuth server and a second credential to a console meant to stay simple.

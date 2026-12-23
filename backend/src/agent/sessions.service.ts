@@ -3,34 +3,51 @@ import {
   type AccessMode,
   AGENT_NAME,
   agentOf,
+  applyRepoOverrides,
+  DEFAULT_MODEL_OPTIONS,
   type Effort,
   ErrorCode,
   type Harness,
   harnessesFor,
   harnessOf,
   type ModelId,
+  type ModelOptions,
+  modelOptionsSchema,
   type Page,
   type PrAction,
   type QueuedMessage,
   RunOutcome,
   SESSION_DEFAULTS,
   type Session,
+  type SessionDefaults,
   SessionKind,
   type SessionPatch,
   SessionState,
+  type SpawnRole,
   type Subagent,
   sessionDefaultsSchema,
   type sessionListQuerySchema,
   subagentSchema,
+  type WorkspaceMode,
 } from '@ops-console/shared';
 import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, max, min, or, type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { ApiError, validationFailed } from '../common/errors';
 import { afterCursor, toPage } from '../common/pagination';
-import { clearedConversations, queuedMessages, repos, sessionPullRequests, sessions } from '../db/schema';
+import {
+  clearedConversations,
+  queuedMessages,
+  repoSessionDefaults,
+  repos,
+  sessionPullRequests,
+  sessions,
+} from '../db/schema';
 import { type Emit, STORE, type Store } from '../db/store';
+import { ManagedPolicy } from '../policy/managed-policy';
+import { RepoSettingsService } from '../settings/repo-settings.service';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
+import { refuseAboveCeiling, withinCeiling } from './access-ceiling';
 import { supportsOf } from './drivers/agent-driver';
 import { goalOf } from './goals';
 import { mentionedRepoNames } from './repo-mentions';
@@ -70,10 +87,15 @@ export type NewSession = {
   /** A PR Session: the button its first Round was started from, the pull request's head commit it works at, and what it keeps. */
   prAction?: { action: PrAction; headSha: string; threads: string | null };
   /** The Session whose agent started this one, and the `spawn_sessions` call that did. */
-  spawnedBy?: { sessionId: string; callId: string };
+  spawnedBy?: { sessionId: string; callId: string; role?: SpawnRole };
   /** A side chat: the Session it asks beside. */
   sideChatOf?: string;
+  /** A `repo` Session: its Session worktree (the default) or the Repo folder. */
+  workspaceMode?: WorkspaceMode;
 };
+
+/** How much of a Spawned Session's result its starting Session's batch card shows. */
+const RESULT_PREVIEW = 280;
 
 /** The Sessions a Session links to: the one that spawned it and those it spawned, its side chats' Session and its own. */
 type SessionLinks = Pick<Session, 'spawned_by' | 'spawned' | 'side_chat_of' | 'side_chats'>;
@@ -93,6 +115,7 @@ export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[], qu
     effort: row.effort,
     access_mode: row.accessMode,
     interaction_mode: row.interactionMode,
+    model_options: modelOptionsOf(row),
     account_id: row.accountId,
     agent: row.agent,
     harness: harnessOf(row.harness, row.agent ?? agentOf(row.model)),
@@ -106,6 +129,8 @@ export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[], qu
     pull_requests: pullRequests,
     alert_id: row.alertId,
     extra_repo_ids: extraRepoIds(row),
+    workspace_mode: row.workspaceMode,
+    folder: null,
     state: row.state,
     last_message_preview: row.lastMessagePreview,
     last_error: null,
@@ -121,20 +146,41 @@ export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[], qu
     settled_at: row.settledAt,
     settled_by: row.settledBy,
     reopened_at: row.reopenedAt,
-    snoozed_at: row.snoozedAt,
-    snoozed_until: row.snoozedUntil,
     archived_at: row.archivedAt,
+    unread: unreadOf(row),
+    can_mark_unread: hasReadableTurn(row),
     auto_settle: row.autoSettle,
-    group_id: row.groupId,
-    group_order: row.groupOrder,
     side_chat_of: null,
     side_chats: [],
     goal: goalOf(row.goal),
   };
 }
 
-/** The states that wake a snoozed Session early: a new question, Approval or failure for the operator. */
-const WAKING_STATES: SessionState[] = [SessionState.WaitingInput, SessionState.WaitingApproval, SessionState.Failed];
+/** Whether the Session's last finished turn can read as unread: it ended on its own, not by Stop or Pause. */
+export function hasReadableTurn(row: Pick<SessionRow, 'runFinishedAt' | 'runOutcome' | 'state'>): boolean {
+  return (
+    row.runFinishedAt !== null &&
+    row.state !== SessionState.Working &&
+    row.runOutcome !== RunOutcome.Stopped &&
+    row.runOutcome !== RunOutcome.Paused
+  );
+}
+
+/** A readable turn finished after the operator last saw the Session, or it was marked unread. */
+export function unreadOf(row: Pick<SessionRow, 'runFinishedAt' | 'runOutcome' | 'state' | 'readAt'>): boolean {
+  if (!hasReadableTurn(row)) return false;
+  return row.readAt === null || row.readAt < (row.runFinishedAt ?? '');
+}
+
+/** The Session's Model options as the operator set them; the defaults for a row with none or one that cannot be read. */
+export function modelOptionsOf(row: Pick<SessionRow, 'modelOptions'>): ModelOptions {
+  if (row.modelOptions === null) return DEFAULT_MODEL_OPTIONS;
+  try {
+    return modelOptionsSchema.parse(JSON.parse(row.modelOptions));
+  } catch {
+    return DEFAULT_MODEL_OPTIONS;
+  }
+}
 
 /** Refuses what an archived Session may not take: messages and lifecycle changes. */
 export function refuseArchived(row: SessionRow, what: 'messages' | 'changes'): void {
@@ -203,15 +249,20 @@ export class SessionsService {
   /** Why each Session's last run failed; a restart or the next run clears it. */
   private readonly failures = new Map<string, string>();
   private readonly removedListeners: ((id: string, row: SessionRow, cleared: string[]) => Promise<void> | void)[] = [];
-  /** The model a Session that names none starts on, from the Session defaults' model; Accounts sets it. */
-  private defaultModel: (model: ModelId) => ModelId = (model) => model;
+  /**
+   * The model a Session that names none starts on, from a Repo's own model (`repoOwn`) or the Session defaults' model,
+   * moved to an agent that has an account to run on; Accounts sets it.
+   */
+  private defaultModel: (model: ModelId, repoOwn: boolean) => ModelId = (model) => model;
 
   constructor(
     @Inject(STORE) private readonly store: Store,
+    @Inject(ManagedPolicy) private readonly policy: ManagedPolicy,
     @Inject(SettingsService) private readonly settings: SettingsService,
     @Inject(RunRegistry) private readonly runs: RunRegistry,
     @Inject(SessionKinds) private readonly kinds: SessionKinds,
     @Inject(SettingsRegistry) registry: SettingsRegistry,
+    @Inject(RepoSettingsService) private readonly repoSettings: RepoSettingsService,
   ) {
     registry.register({ key: SESSION_DEFAULTS_KEY, schema: sessionDefaultsSchema, default: SESSION_DEFAULTS });
     kinds.useOwners((id) => this.store.db.select().from(sessions).where(eq(sessions.id, id)).get() ?? null);
@@ -222,8 +273,14 @@ export class SessionsService {
     return this.settings.get(SESSION_DEFAULTS_KEY, sessionDefaultsSchema).model;
   }
 
+  /** The Session defaults with a Repo's own model, effort and access mode over them. */
+  defaultsFor(repoId: string | null): SessionDefaults {
+    const defaults = this.settings.get(SESSION_DEFAULTS_KEY, sessionDefaultsSchema);
+    return applyRepoOverrides(SESSION_DEFAULTS_KEY, defaults, this.repoSettings.overrides(repoId));
+  }
+
   /** `pick` gives the model of a Session that names none: the active account's agent's (Accounts). */
-  useDefaultModel(pick: (model: ModelId) => ModelId): void {
+  useDefaultModel(pick: (model: ModelId, repoOwn: boolean) => ModelId): void {
     this.defaultModel = pick;
   }
 
@@ -233,7 +290,15 @@ export class SessionsService {
    */
   create(input: NewSession): SessionRow {
     checkKindFields(input);
-    const defaults = this.settings.get(SESSION_DEFAULTS_KEY, sessionDefaultsSchema);
+    if (input.access_mode !== undefined) refuseAboveCeiling(this.policy, input.access_mode);
+    if (input.model !== undefined) this.policy.refuseAgent(agentOf(input.model));
+    const repoId = input.repoId ?? null;
+    const defaults = this.defaultsFor(repoId);
+    // A Repo's own default model and effort come before the console's (t3code's project default model).
+    const own =
+      repoId === null
+        ? undefined
+        : this.store.db.select().from(repoSessionDefaults).where(eq(repoSessionDefaults.repoId, repoId)).get();
     return this.store.write((tx) =>
       tx
         .insert(sessions)
@@ -241,9 +306,10 @@ export class SessionsService {
           id: crypto.randomUUID(),
           kind: input.kind,
           title: NEW_SESSION_TITLE,
-          model: input.model ?? this.defaultModel(defaults.model),
-          effort: input.effort ?? defaults.effort,
-          accessMode: input.access_mode ?? defaults.access_mode,
+          model:
+            input.model ?? (own?.model ? this.defaultModel(own.model, true) : this.defaultModel(defaults.model, false)),
+          effort: input.effort ?? own?.effort ?? defaults.effort,
+          accessMode: input.access_mode ?? withinCeiling(this.policy, defaults.access_mode),
           repoId: input.repoId ?? null,
           branch: input.branch ?? null,
           prNumber: input.prNumber ?? null,
@@ -252,7 +318,9 @@ export class SessionsService {
           prActionThreads: input.prAction?.threads ?? null,
           spawnedBySessionId: input.spawnedBy?.sessionId ?? null,
           spawnCallId: input.spawnedBy?.callId ?? null,
+          spawnRole: input.spawnedBy?.role ?? null,
           sideChatOf: input.sideChatOf ?? null,
+          ...(input.workspaceMode ? { workspaceMode: input.workspaceMode } : {}),
         })
         .returning()
         .get(),
@@ -268,7 +336,7 @@ export class SessionsService {
   list(query: z.infer<typeof sessionListQuerySchema>): Page<Session> {
     const filters: (SQL | undefined)[] = [
       query.kind === undefined ? undefined : eq(sessions.kind, query.kind),
-      query.q ? sql`instr(lower(${sessions.title}), lower(${query.q})) > 0` : undefined,
+      query.q ? matching(query.q, query.archived === 'true') : undefined,
       query.archived === 'true' ? isNotNull(sessions.archivedAt) : isNull(sessions.archivedAt),
       // Kept with a removed Repo: they come back when the operator imports it again.
       sql`(${sessions.repoId} is null or ${sessions.repoId} not in (select ${repos.id} from ${repos} where ${repos.removedAt} is not null))`,
@@ -363,7 +431,16 @@ export class SessionsService {
     else this.failures.set(id, message);
   }
 
-  /** The Session with its last error and the Sessions it spawned or was spawned by. */
+  /** Where the Session's agent works; null for a kind with no folder, or one whose Repo is gone. */
+  private folderOf(row: SessionRow): string | null {
+    try {
+      return this.kinds.get(row.kind)?.workingDir(row) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The Session with its folder, its last error and the Sessions it spawned or was spawned by. */
   view(
     row: SessionRow,
     pullRequests: OpenedPullRequest[] = this.pullRequestsFor(row.id),
@@ -372,6 +449,7 @@ export class SessionsService {
   ): Session {
     return {
       ...toSession(row, pullRequests, queued),
+      folder: this.folderOf(row),
       last_error: this.failures.get(row.id) ?? null,
       ...links,
     };
@@ -587,6 +665,9 @@ export class SessionsService {
         state: child.state,
         run_outcome: child.runOutcome,
         pull_request: toSession(child, pulls.get(child.id) ?? []).pull_request,
+        role: child.spawnRole,
+        result_preview: child.spawnResult === null ? null : child.spawnResult.slice(0, RESULT_PREVIEW),
+        delivered: child.spawnResultAt !== null && child.spawnDeliveredAt !== null,
       });
     }
     return links;
@@ -596,6 +677,9 @@ export class SessionsService {
   update(id: string, patch: SessionPatch): SessionRow {
     const row = this.get(id);
     // Every field is checked before any is written.
+    if (patch.access_mode !== undefined) refuseAboveCeiling(this.policy, patch.access_mode);
+    // A move to an agent the Managed policy leaves out is refused; moving away from one is how a Session carries on.
+    if (patch.model !== undefined) this.policy.refuseAgent(agentOf(patch.model));
     const extraRepos =
       patch.extra_repo_ids === undefined ? {} : { extraRepoIds: this.checkedExtraRepos(row, patch.extra_repo_ids) };
     // A run keeps its agent to its end: another agent's model waits for the run to end.
@@ -633,6 +717,9 @@ export class SessionsService {
         ? {}
         : { model: patch.model, ...(row.agent === null ? {} : { agent: agentOf(patch.model) }) }),
       ...(patch.effort === undefined ? {} : { effort: patch.effort }),
+      ...(patch.model_options === undefined
+        ? {}
+        : { modelOptions: JSON.stringify({ ...modelOptionsOf(row), ...patch.model_options }) }),
       ...(patch.access_mode === undefined ? {} : { accessMode: patch.access_mode }),
       ...(patch.auto_settle === undefined ? {} : { autoSettle: patch.auto_settle }),
       ...(patch.interaction_mode === undefined ? {} : { interactionMode: patch.interaction_mode }),
@@ -681,12 +768,10 @@ export class SessionsService {
     return this.write(id, { state });
   }
 
-  /** Writes the row and sends `session.updated`. A move to a state that needs the operator wakes a snoozed Session. */
+  /** Writes the row and sends `session.updated`. */
   write(id: string, values: Partial<Omit<SessionRow, 'id'>>): SessionRow {
-    const wakes = values.state !== undefined && WAKING_STATES.includes(values.state);
-    const set = wakes ? { ...values, snoozedAt: null, snoozedUntil: null } : values;
     return this.store.write((tx, emit) => {
-      const row = tx.update(sessions).set(set).where(eq(sessions.id, id)).returning().get();
+      const row = tx.update(sessions).set(values).where(eq(sessions.id, id)).returning().get();
       if (!row) throw new ApiError(404, ErrorCode.NotFound, 'no such session');
       emitSessionUpdated(emit, row);
       return row;
@@ -743,4 +828,14 @@ function checkKindFields(input: NewSession): void {
           ? !hasRepo && !hasPr
           : !hasRepo && !hasBranch && !hasPr;
   if (!ok) throw validationFailed(`invalid fields for a ${input.kind} session`);
+}
+
+/**
+ * A search of the Session list: the title; in the Archive also the branch and the Repo's name and folder, as Settings › Archive
+ * lists them.
+ */
+function matching(q: string, archived: boolean): SQL {
+  const title = sql`instr(lower(${sessions.title}), lower(${q})) > 0`;
+  if (!archived) return title;
+  return sql`(${title} or instr(lower(coalesce(${sessions.branch}, '')), lower(${q})) > 0 or ${sessions.repoId} in (select ${repos.id} from ${repos} where instr(lower(${repos.name}), lower(${q})) > 0 or instr(lower(${repos.path}), lower(${q})) > 0))`;
 }

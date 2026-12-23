@@ -14,7 +14,7 @@ async function copy(button, text) {
   const idle = button.innerHTML;
   try {
     await navigator.clipboard.writeText(text);
-    button.textContent = 'Copied';
+    button.textContent = button.dataset.copied ?? 'Copied';
     button.classList.add('done');
   } catch {
     button.textContent = 'Press ⌘C';
@@ -283,7 +283,7 @@ if (dialog instanceof HTMLDialogElement && opener) {
     input.removeAttribute('aria-activedescendant');
     if (words.length === 0) {
       input.setAttribute('aria-expanded', 'false');
-      status.textContent = 'Type to search every docs page.';
+      status.textContent = status.dataset.idle ?? 'Type to search every docs page.';
       return;
     }
     let entries;

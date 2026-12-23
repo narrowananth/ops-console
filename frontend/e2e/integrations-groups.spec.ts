@@ -41,6 +41,8 @@ const server = (name: string, usedBy: string | null) => ({
   env_keys: [],
   has_headers: false,
   enabled: true,
+  on_demand: true,
+  start_with_session: false,
   registered: true,
   used_by: usedBy,
 });
@@ -280,4 +282,19 @@ test('on a wide screen the cards fill the width in three or more columns', async
     Math.round,
   );
   expect(tops.filter((top) => top === tops[0]).length).toBeGreaterThanOrEqual(3);
+});
+
+test('a server the console starts waits for its first call until Start with every Session is on', async ({ page }) => {
+  const sent: unknown[] = [];
+  await page.route('**/api/mcp-servers/fetch', (route) => {
+    sent.push(route.request().postDataJSON());
+    return route.fulfill({ json: { data: { ...server('fetch', null), start_with_session: true } } });
+  });
+  const { main } = await openIntegrations(page, {}, []);
+  await main.getByRole('listitem', { name: 'fetch' }).getByRole('button', { name: 'Manage', exact: true }).click();
+
+  const always = page.getByRole('switch', { name: 'Start with every Session' });
+  await expect(always).toHaveAttribute('aria-checked', 'false');
+  await always.click();
+  await expect.poll(() => sent).toEqual([{ start_with_session: true }]);
 });

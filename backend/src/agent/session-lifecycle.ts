@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  applyRepoOverrides,
   ErrorCode,
-  isSnoozed,
   orderBetween,
   SESSION_LIFECYCLE_DEFAULTS,
   type SessionLifecycleSetting,
@@ -13,21 +13,29 @@ import {
   sortSection,
 } from '@ops-console/shared';
 import { and, eq, isNotNull, isNull } from 'drizzle-orm';
-import { ApiError, validationFailed } from '../common/errors';
+import { ApiError } from '../common/errors';
 import { sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
+import { RepoSettingsService } from '../settings/repo-settings.service';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 import { RunRegistry } from './runs';
 import { AgentRuntime } from './runtime';
-import { refuseArchived, type SessionRow, SessionsService, toSession } from './sessions.service';
+import {
+  hasReadableTurn,
+  refuseArchived,
+  type SessionRow,
+  SessionsService,
+  toSession,
+  unreadOf,
+} from './sessions.service';
 
 export const SESSION_LIFECYCLE_KEY = 'session_lifecycle';
 
 const invalid = (message: string) => new ApiError(409, ErrorCode.InvalidState, message);
 
 /**
- * Pin, settle, snooze and archive a Session (docs/specs/session-lifecycle.md). Each change writes the Session's row and
+ * Pin, settle and archive a Session (docs/specs/session-lifecycle.md). Each change writes the Session's row and
  * sends `session.updated`; the inbox works out the section from the columns.
  */
 @Injectable()
@@ -39,6 +47,7 @@ export class SessionLifecycle {
     @Inject(AgentRuntime) private readonly runtime: AgentRuntime,
     @Inject(SettingsService) private readonly settings: SettingsService,
     @Inject(SettingsRegistry) registry: SettingsRegistry,
+    @Inject(RepoSettingsService) private readonly repoSettings: RepoSettingsService,
   ) {
     registry.register({
       key: SESSION_LIFECYCLE_KEY,
@@ -47,11 +56,13 @@ export class SessionLifecycle {
     });
   }
 
-  rules(): SessionLifecycleSetting {
-    return this.settings.get(SESSION_LIFECYCLE_KEY, sessionLifecycleSettingSchema);
+  /** The daemon's rules, or with a Repo's own auto-settle rules over them for its Sessions. */
+  rules(repoId: string | null = null): SessionLifecycleSetting {
+    const rules = this.settings.get(SESSION_LIFECYCLE_KEY, sessionLifecycleSettingSchema);
+    return applyRepoOverrides(SESSION_LIFECYCLE_KEY, rules, this.repoSettings.overrides(repoId));
   }
 
-  /** To the top of Pinned, or to `order` for Undo. A settled Session reopens and a snoozed one wakes. */
+  /** To the top of Pinned, or to `order` for Undo. A settled Session reopens. */
   pin(id: string, order?: number | null): SessionRow {
     const row = this.changeable(id);
     const top = this.sectionRows(SessionSection.Pinned).filter((one) => one.id !== id)[0];
@@ -59,8 +70,6 @@ export class SessionLifecycle {
     return this.sessions.write(id, {
       pinnedAt: row.pinnedAt ?? new Date().toISOString(),
       pinOrder: place,
-      snoozedAt: null,
-      snoozedUntil: null,
       ...(row.settledAt === null ? {} : this.reopened()),
     });
   }
@@ -73,7 +82,7 @@ export class SessionLifecycle {
   /** Moves the Session within Pinned or Active: after `afterId` (null is the top), or to `order`. */
   order(id: string, to: { afterId: string | null } | { order: number }): SessionRow {
     const row = this.changeable(id);
-    const section = sessionSection(toSession(row, []), Date.now(), false);
+    const section = sessionSection(toSession(row, []), false);
     if (section !== SessionSection.Pinned && section !== SessionSection.Active) {
       throw invalid('the Session is not pinned or active and cannot be reordered');
     }
@@ -129,27 +138,6 @@ export class SessionLifecycle {
     return this.sessions.write(id, this.reopened());
   }
 
-  /** Hides the Session until `until`. A settled Session reopens; a pin stays. */
-  snooze(id: string, until: string): SessionRow {
-    const row = this.changeable(id);
-    const now = Date.now();
-    if (Date.parse(until) <= now) throw validationFailed(`the wake time ${until} is not in the future`);
-    if (row.state === SessionState.WaitingApproval) {
-      throw invalid('the Session is waiting on an Approval and cannot be snoozed');
-    }
-    if (this.sessions.queuedFor(id).length > 0) throw invalid('the Session has a queued message and cannot be snoozed');
-    return this.sessions.write(id, {
-      snoozedAt: new Date(now).toISOString(),
-      snoozedUntil: new Date(until).toISOString(),
-      ...(row.settledAt === null ? {} : this.reopened()),
-    });
-  }
-
-  wake(id: string): SessionRow {
-    this.changeable(id);
-    return this.sessions.write(id, { snoozedAt: null, snoozedUntil: null });
-  }
-
   /**
    * Out of the inbox and the search. A run going stops, and a queued message goes. Its side chats are archived with it
    * (docs/specs/side-chats.md).
@@ -179,6 +167,21 @@ export class SessionLifecycle {
     return this.sessions.write(id, { archivedAt: null });
   }
 
+  /** The operator saw the Session: its finished turns read as read. An archived Session reads too. */
+  markRead(id: string): SessionRow {
+    const row = this.sessions.get(id);
+    if (!unreadOf(row)) return row;
+    return this.sessions.write(id, { readAt: new Date().toISOString() });
+  }
+
+  /** Unread again, until the operator next opens it. Refused while no finished turn can read as unread. */
+  markUnread(id: string): SessionRow {
+    const row = this.sessions.get(id);
+    if (!hasReadableTurn(row)) throw invalid('the Session has no finished turn to mark unread');
+    if (unreadOf(row)) return row;
+    return this.sessions.write(id, { readAt: null });
+  }
+
   /**
    * Settles a Session auto-settle picked, if `stillDue` holds for the row as it stands now: a message or a reopen that
    * landed while the job read the Git host wins.
@@ -191,7 +194,7 @@ export class SessionLifecycle {
     return this.announceSettled(this.sessions.write(id, this.settled(due.at, due.by)));
   }
 
-  /** The values a settle writes: out of Pinned, off its Active place, awake. */
+  /** The values a settle writes: out of Pinned, off its Active place. */
   private settled(at: string, by: SettledBy): Partial<SessionRow> {
     return {
       settledAt: at,
@@ -200,8 +203,6 @@ export class SessionLifecycle {
       pinnedAt: null,
       pinOrder: null,
       activeOrder: null,
-      snoozedAt: null,
-      snoozedUntil: null,
     };
   }
 
@@ -217,7 +218,6 @@ export class SessionLifecycle {
 
   /** The unarchived Sessions of Pinned or Active, in that section's order. */
   private sectionRows(section: SessionSection.Pinned | SessionSection.Active): SessionRow[] {
-    const now = Date.now();
     const rows = this.store.db
       .select()
       .from(sessions)
@@ -228,8 +228,7 @@ export class SessionLifecycle {
           section === SessionSection.Pinned ? isNotNull(sessions.pinnedAt) : isNull(sessions.pinnedAt),
         ),
       )
-      .all()
-      .filter((row) => !isSnoozed({ snoozed_until: row.snoozedUntil }, now));
+      .all();
     const byId = new Map(rows.map((row) => [row.id, row]));
     return sortSection(
       section,

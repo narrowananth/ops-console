@@ -1,4 +1,5 @@
 import { type Message, type Part, type ToolCall, ToolCallKind, ToolCallStatus } from '@ops-console/shared';
+import { ToolCallVisibility } from '../lib/chat-choices';
 
 /** A tool step or a file change: one row of the work log. */
 export type WorkPart = Extract<Part, { kind: 'step' | 'diff' }>;
@@ -25,6 +26,25 @@ const foldable = (part: Part) =>
 /** The agent's reply: words and tables, as against work, notices and cards. */
 const replyPart = (part: Part) =>
   part.kind === 'text' || part.kind === 'code' || part.kind === 'result' || part.kind === 'comparison';
+
+/**
+ * The parts Settings › Chat › Tool calls in chat leaves in an agent's message, each at its own index: every one; all but
+ * the steps that succeeded (a running or failed step stays); none of the work; or under Zen, only the reply after the
+ * last work, with the notices and cards. The operator's own messages always show whole.
+ */
+export function shownParts(message: Message, visibility: ToolCallVisibility): Placed[] {
+  const all = message.parts.map((part, at) => ({ at, part }));
+  if (message.role !== 'agent' || visibility === ToolCallVisibility.ShowAll) return all;
+  if (visibility === ToolCallVisibility.HideSuccessful)
+    return all.filter(
+      ({ part }) =>
+        !isWork(part) ||
+        (part.kind === 'step' && part.tool !== undefined && part.tool.status !== ToolCallStatus.Completed),
+    );
+  if (visibility === ToolCallVisibility.HideAll) return all.filter(({ part }) => !isWork(part));
+  const lastWork = all.findLast(({ part }) => isWork(part))?.at ?? -1;
+  return all.filter(({ part, at }) => !foldable(part) || (at > lastWork && replyPart(part)));
+}
 
 /** Runs of work rows grouped, every other part on its own. */
 function grouped(parts: Placed[]): Segment[] {
@@ -77,8 +97,12 @@ export function workedLabel(ms: number | null, stopped: boolean): string {
  * The reply after the last work, Steers, notices and cards (questions, plans, spawned Sessions, renders) stay out of
  * the fold, as do failed turns, whose work the operator needs to see.
  */
-export function messageSegments(message: Message, startedAt?: string): Segment[] {
-  const placed = message.parts.map((part, at) => ({ at, part }));
+export function messageSegments(
+  message: Message,
+  startedAt?: string,
+  visibility: ToolCallVisibility = ToolCallVisibility.ShowAll,
+): Segment[] {
+  const placed = shownParts(message, visibility);
   if (message.role !== 'agent' || message.status !== 'done') return grouped(placed);
   // Stretches split by Steers; the Steer itself stays visible between them.
   const stretches: Placed[][] = [[]];
@@ -182,6 +206,9 @@ const PRIORITY: Record<Action, number> = {
   other: 2,
 };
 
+/** The labels are English, so the list is too. */
+const CLAUSES = new Intl.ListFormat('en', { type: 'conjunction' });
+
 const fileOf = (part: WorkPart) => (part.kind === 'diff' ? part.file : (part.tool?.path ?? null));
 
 /**
@@ -209,8 +236,8 @@ export function summarizeWork(rows: WorkPart[]): { summary: string; failed: bool
   const rest = rows.length - selected.reduce((sum, one) => sum + one.rows, 0);
   if (rest > 0) labels.push(`Performed ${rest} other ${plural(rest, 'action', 'actions')}`);
   const sentence = labels.map((label, index) => (index === 0 ? label : label.charAt(0).toLowerCase() + label.slice(1)));
-  const summary =
-    sentence.length <= 2 ? sentence.join(' and ') : `${sentence.slice(0, -1).join(', ')} and ${sentence.at(-1)}`;
+  // t3code `joinClauses`: two clauses joined by "and", more by the locale's list ("a, b, and c").
+  const summary = sentence.length <= 2 ? sentence.join(' and ') : CLAUSES.format(sentence);
   const failed = rows.some((row) => row.kind === 'step' && row.tool?.status === ToolCallStatus.Failed);
   return { summary, failed };
 }

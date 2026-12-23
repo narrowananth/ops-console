@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process';
-import { readdir, readFile } from 'node:fs/promises';
+import { appendFile, readdir, readFile } from 'node:fs/promises';
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
@@ -11,9 +11,10 @@ import {
   ProcessKind,
   RunOutcome,
   resourceHistorySchema,
-  Scope,
   SessionState,
   summarizeTraceLines,
+  systemFootprintSchema,
+  traceFileStateSchema,
   traceFilesOldestFirst,
   traceSummarySchema,
 } from '@ops-console/shared';
@@ -24,10 +25,8 @@ import { OtlpExporter } from '../src/diagnostics/otlp-exporter';
 import { ResourceMonitor } from '../src/diagnostics/resource-monitor';
 import { TraceFile } from '../src/diagnostics/trace-file';
 import { SpanKind } from '../src/diagnostics/trace-spans';
-import { RequiresScope } from '../src/remote/route-scope';
 import { startTestDaemon, type TestDaemon, tempDir } from './helpers';
 
-@RequiresScope(Scope.Read)
 @Controller('broken')
 class BrokenController {
   @Get()
@@ -45,6 +44,12 @@ const servers: Server[] = [];
 
 async function start(otlpEnv: NodeJS.ProcessEnv = {}): Promise<TestDaemon> {
   const daemon = await startTestDaemon({ modules: [{ module: BrokenModule }], otlpEnv });
+  running.push(daemon);
+  return daemon;
+}
+
+async function startIn(dataDir: string): Promise<TestDaemon> {
+  const daemon = await startTestDaemon({ dataDir });
   running.push(daemon);
   return daemon;
 }
@@ -107,6 +112,27 @@ describe('daemon log', () => {
 
     expect((await get(daemon, '/diagnostics/logs?level=loud')).status).toBe(400);
   });
+
+  it('leaves out lines below the level the operator set, and logs pushed events while asked to', async () => {
+    const daemon = await start();
+    expect((await get(daemon, '/diagnostics/daemon-log')).body.data).toEqual({
+      level: 'info',
+      websocket_events: false,
+    });
+    const put = (body: object) => request(daemon.url).put('/api/diagnostics/daemon-log').set(auth(daemon)).send(body);
+    await put({ level: 'warn', websocket_events: false }).expect(200);
+    const logger = new Logger('diagnostics-test');
+    logger.log('quiet info line');
+    logger.warn('loud warning line');
+    expect(daemon.log.some((line) => line.includes('quiet info line'))).toBe(false);
+    expect(daemon.log.some((line) => line.includes('loud warning line'))).toBe(true);
+
+    await put({ level: 'info', websocket_events: true }).expect(200);
+    // Saving a setting pushes settings.updated, which is now logged by name and size.
+    await put({ level: 'info', websocket_events: true }).expect(200);
+    expect(daemon.log.some((line) => /\[WsHub\] pushed settings\.updated \(\d+ bytes\)/.test(line))).toBe(true);
+    await put({ level: 'loud', websocket_events: true }).expect(400);
+  });
 });
 
 describe('trace spans', () => {
@@ -126,6 +152,42 @@ describe('trace spans', () => {
       expect.objectContaining({ name: 'GET /api/broken', cause: 'internal', count: 1 }),
     ]);
     expect(summary.failure_count).toBe(1);
+  });
+
+  it('keeps the heap growth of each request and the mean per name', async () => {
+    const daemon = await start();
+    await get(daemon, '/settings').expect(200);
+    const summary = traceSummarySchema.parse((await get(daemon, '/diagnostics/traces')).body.data);
+    expect(typeof summary.top_spans.find((span) => span.name === 'GET /api/settings')?.average_heap_delta_bytes).toBe(
+      'number',
+    );
+  });
+
+  it('keeps spans the web client sends as browser spans', async () => {
+    const daemon = await start();
+    const now = Date.now();
+    await request(daemon.url)
+      .post('/api/diagnostics/browser-spans')
+      .set(auth(daemon))
+      .send({
+        spans: [
+          { name: 'view /settings', start_ms: now - 40, end_ms: now, attributes: { 'page.route': '/settings' } },
+          { name: 'fetch GET /api/sessions', start_ms: now - 900, end_ms: now - 10, failure: 'HTTP 500' },
+        ],
+      })
+      .expect(204);
+    const summary = traceSummarySchema.parse((await get(daemon, '/diagnostics/traces')).body.data);
+    expect(summary.top_spans.map((span) => span.name)).toEqual(
+      expect.arrayContaining(['view /settings', 'fetch GET /api/sessions']),
+    );
+    expect(summary.latest_failures).toEqual([
+      expect.objectContaining({ name: 'fetch GET /api/sessions', cause: 'HTTP 500' }),
+    ]);
+    await request(daemon.url)
+      .post('/api/diagnostics/browser-spans')
+      .set(auth(daemon))
+      .send({ spans: [{ name: '', start_ms: 0, end_ms: 1 }] })
+      .expect(400);
   });
 
   it('names a request by its pattern, never its ids', async () => {
@@ -186,6 +248,21 @@ describe('trace files', () => {
         expect.objectContaining({ name: 'GET /api/broken', count: 1, failed: 1 }),
       ]),
     );
+  });
+
+  it('reports the file on disk with the lines that are no span as parse errors', async () => {
+    const dataDir = await tempDir();
+    const daemon = await startIn(dataDir);
+    expect((await get(daemon, '/diagnostics/trace-file')).body.data).toBeNull();
+    await get(daemon, '/settings').expect(200);
+    const first = traceFileStateSchema.parse((await get(daemon, '/diagnostics/trace-file')).body.data);
+    expect(first).toMatchObject({ files: 1, parse_errors: 0 });
+    expect(first.spans).toBeGreaterThanOrEqual(1);
+    expect(first.path).toBe(path.join(dataDir, 'traces', 'daemon.trace.ndjson'));
+    await appendFile(first.path, 'not json\n{"name":"half"}\n');
+    const after = traceFileStateSchema.parse((await get(daemon, '/diagnostics/trace-file')).body.data);
+    expect(after.parse_errors).toBe(2);
+    expect(after.bytes).toBeGreaterThan(first.bytes);
   });
 
   it('rotates at its size: the file moves to .1, older ones up, and the oldest drops off', async () => {
@@ -267,6 +344,24 @@ describe('child processes', () => {
   });
 });
 
+describe('system', () => {
+  it('reports the machine, the daemon, the readings and the logs folder', async () => {
+    const dataDir = await tempDir();
+    const daemon = await startIn(dataDir);
+    const system = systemFootprintSchema.parse((await get(daemon, '/diagnostics/system')).body.data);
+    expect(system.cpus).toBeGreaterThan(0);
+    expect(system.total_memory_bytes).toBeGreaterThan(0);
+    expect(system.data_folder).toBe(dataDir);
+    expect(system.daemon.pid).toBe(process.pid);
+    expect(system.collector.interval_ms).toBeGreaterThan(0);
+    expect(system.logs_folder.length).toBeGreaterThan(0);
+
+    const retried = await request(daemon.url).post('/api/diagnostics/resources/samples').set(auth(daemon));
+    expect(retried.status).toBe(200);
+    expect(retried.body.data.samples).toBeGreaterThanOrEqual(1);
+  });
+});
+
 describe('resources', () => {
   it('draws the readings of the daemon and its children into buckets', async () => {
     const daemon = await start();
@@ -287,6 +382,29 @@ describe('resources', () => {
 });
 
 describe('OTLP export', () => {
+  it('sends nothing and refuses a change when the Managed policy turns export off', async () => {
+    const collector = await receiver();
+    const daemon = await startTestDaemon({
+      modules: [{ module: BrokenModule }],
+      otlpEnv: { OPS_CONSOLE_OTLP_TRACES_URL: `${collector.url}/v1/traces` },
+      policy: { schemaVersion: 1, organization: 'Example Corp', limits: { otlpExport: false } },
+    });
+    running.push(daemon);
+    const state = otlpExportSchema.parse((await get(daemon, '/diagnostics/otlp')).body.data);
+    expect(state.traces).toMatchObject({ url: null, source: 'off' });
+    expect(state.policy_denied).toBe("Example Corp's policy does not allow OTLP export.");
+    const put = await request(daemon.url)
+      .put('/api/diagnostics/otlp')
+      .set(auth(daemon))
+      .send({ traces_url: `${collector.url}/v1/traces`, logs_url: null });
+    expect(put.status).toBe(403);
+    const check = await request(daemon.url)
+      .post('/api/diagnostics/otlp/checks')
+      .set(auth(daemon))
+      .send({ signal: 'traces' });
+    expect(check.status).toBe(403);
+  });
+
   it('sends spans to a saved URL with no headers, and counts what went', async () => {
     const collector = await receiver();
     const daemon = await start({ OPS_CONSOLE_OTLP_HEADERS: 'x-api-key=only-for-env-urls' });
@@ -369,5 +487,44 @@ describe('OTLP export', () => {
     await exporter.flush();
     const state = exporter.state();
     expect([state.traces.source, state.traces.sent, state.logs.source, state.logs.sent]).toEqual(['off', 0, 'off', 0]);
+    expect([state.metrics.source, state.metrics.sent]).toEqual(['off', 0]);
+  });
+
+  it('sends metrics only to the URL the operator saved: memory, the event loop, requests by status class', async () => {
+    const collector = await receiver();
+    const daemon = await start({});
+    const put = (body: object) => request(daemon.url).put('/api/diagnostics/otlp').set(auth(daemon)).send(body);
+    // A setting saved before metrics existed still reads, with metrics off.
+    expect((await put({ traces_url: null, logs_url: null })).body.data.metrics.source).toBe('off');
+    await put({ traces_url: null, logs_url: null, metrics_url: `${collector.url}/v1/metrics` }).expect(200);
+
+    await get(daemon, '/settings').expect(200);
+    await get(daemon, '/no-such-route').expect(404);
+    await daemon.app.get(OtlpExporter).flush();
+
+    const sent = collector.received.at(-1);
+    expect(sent?.path).toBe('/v1/metrics');
+    const body = sent?.body as {
+      resourceMetrics: { scopeMetrics: { metrics: { name: string; sum?: { dataPoints: unknown[] } }[] }[] }[];
+    };
+    const metrics = body.resourceMetrics[0]?.scopeMetrics[0]?.metrics ?? [];
+    const names = metrics.map((metric) => metric.name);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        'process.memory.rss',
+        'process.cpu.utilization',
+        'nodejs.eventloop.utilization',
+        'nodejs.eventloop.delay.p99',
+        'http.server.requests',
+        'ops_console.otlp.export.failures',
+      ]),
+    );
+    const requests = JSON.stringify(metrics.find((metric) => metric.name === 'http.server.requests'));
+    expect(requests).toContain('2xx');
+    expect(requests).toContain('4xx');
+    expect(requests).not.toContain('/api/settings');
+    const state = otlpExportSchema.parse((await get(daemon, '/diagnostics/otlp')).body.data);
+    expect(state.metrics).toMatchObject({ source: 'settings', failed: 0 });
+    expect(state.metrics.sent).toBeGreaterThan(0);
   });
 });

@@ -1,9 +1,12 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import {
   CLI_CHANNEL,
+  DRAG_OUT_CHANNEL,
   FRONTEND_CHANNEL,
+  LANGUAGE_CHANNEL,
   NOTIFICATION_BADGE_CHANNEL,
   OPEN_CHANNEL,
+  PRIMARY_PASTE_CHANNEL,
   QUIT_HINT_CHANNEL,
   QUIT_MODE_GET_CHANNEL,
   QUIT_MODE_SET_CHANNEL,
@@ -12,7 +15,11 @@ import {
   RETRY_CHANNEL,
   REVEAL_CHANNEL,
   SIGN_IN_CHANNEL,
+  SNAPSHOT_CHANNEL,
+  SNAPSHOT_EVENT_CHANNEL,
   SYSTEM_LOCALES_CHANNEL,
+  TEXT_MENU_ACTION_CHANNEL,
+  TEXT_MENU_CHANNEL,
   UPDATES_CHANNEL,
   UPDATES_STATE_CHANNEL,
   WEB_LINK_CHANNEL,
@@ -111,6 +118,27 @@ contextBridge.exposeInMainWorld('opsConsoleDesktop', {
   systemLocales(): unknown {
     return ipcRenderer.sendSync(SYSTEM_LOCALES_CHANNEL);
   },
+  /** Settings › General › SnapShot, a take from the page (Take without text), and System Settings at a permission. */
+  snapshot: {
+    state: () => ipcRenderer.invoke(SNAPSHOT_CHANNEL, 'state'),
+    setEnabled: (enabled: boolean) => ipcRenderer.invoke(SNAPSHOT_CHANNEL, 'enable', enabled),
+    take: (withText: boolean) => ipcRenderer.invoke(SNAPSHOT_CHANNEL, 'take', withText),
+    openSettings: (pane: string) => ipcRenderer.invoke(SNAPSHOT_CHANNEL, 'settings', pane),
+    onEvent: (listener: (event: object) => void) => listen(SNAPSHOT_EVENT_CHANNEL, isObject, listener),
+  },
+  /** The facts of a right click the page draws the text-field menu from, and the action it picked. */
+  onTextMenu: (listener: (facts: object) => void) => listen(TEXT_MENU_CHANNEL, isObject, listener),
+  textMenuAction(action: object): void {
+    ipcRenderer.send(TEXT_MENU_ACTION_CHANNEL, action);
+  },
+  /** Starts the OS drag of a file on disk, from a file row's dragstart. */
+  dragOut(file: string): void {
+    ipcRenderer.send(DRAG_OUT_CHANNEL, file);
+  },
+  /** The console's interface language: the app's menus, dialogs and spelling follow it. */
+  setLanguage(locale: string): void {
+    ipcRenderer.send(LANGUAGE_CHANNEL, locale);
+  },
 });
 
 // The hint is drawn here, so every page of the app has it, the Session pop-outs included.
@@ -120,3 +148,21 @@ ipcRenderer.on(QUIT_HINT_CHANNEL, (_event, hint: unknown) => {
   else if (hint.state === 'down' && 'mode' in hint && (hint.mode === 'hold' || hint.mode === 'double-press'))
     showQuitHint(document, { state: 'down', mode: hint.mode });
 });
+
+// Blink pastes the primary selection on a middle click's mouseup unless it is cancelled; the Linux desktop may turn
+// that off, and Electron does not read its setting.
+let primaryPaste = true;
+try {
+  primaryPaste = ipcRenderer.sendSync(PRIMARY_PASTE_CHANNEL) !== false;
+} catch {
+  primaryPaste = true;
+}
+if (!primaryPaste) {
+  window.addEventListener(
+    'mouseup',
+    (event) => {
+      if (event.button === 1) event.preventDefault();
+    },
+    true,
+  );
+}

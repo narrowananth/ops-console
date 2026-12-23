@@ -25,7 +25,6 @@ import { microsoftTokenEnv } from '../src/connectors/microsoft-365';
 import type { ProgramInstaller } from '../src/connectors/program-installer';
 import { connectors, healthChecks } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
-import { KEYCHAIN } from '../src/keychain/keychain';
 import { type InstallRoute, installRoute } from '../src/machine/package-manager';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { McpServersService } from '../src/mcp/mcp-servers.service';
@@ -41,7 +40,7 @@ import { FakeMicrosoft365 } from './fakes/microsoft-365';
 import { FakeNerdGraph } from './fakes/nerdgraph';
 import { FakeNewRelic } from './fakes/new-relic-logs';
 import { FakeProbe } from './fakes/probe';
-import { registeredNpx } from './helpers';
+import { launched } from './helpers';
 
 const running: AgentDaemon[] = [];
 const googles: FakeGoogle[] = [];
@@ -155,7 +154,7 @@ async function start(
     daemon,
     tools,
     probe,
-    keychain: daemon.app.get<FakeKeychain>(KEYCHAIN),
+    keychain: daemon.keychain as FakeKeychain,
     dirs: [daemon.home, second],
     google,
     claude,
@@ -232,6 +231,9 @@ async function deleted(ctx: Ctx, id: ConnectorId, server: string | null, secrets
   for (const secret of secrets) expect(said).not.toContain(secret);
   return response.body.data;
 }
+
+/** A server the operator added as cloudwatch, which the console keeps as they registered it. */
+const OWN_CLOUDWATCH = launched('/opt/ops-console', 'cloudwatch', 'node', '/opt/mine/cloudwatch.js');
 
 describe('listing', () => {
   it('returns every Connector in the fixed order, off, with their default config', async () => {
@@ -2851,6 +2853,7 @@ describe('Jenkins Connector', () => {
 });
 
 describe('AWS Connector', () => {
+  const UVX = ['mcp-exec', 'aws', '--', 'uvx'];
   const PROXY = ['mcp-proxy-for-aws-cli@latest'];
   const ROLE_ARN = 'arn:aws:sts::123456789012:assumed-role/ShopReadOnly/ops-session';
   const body = { profile: 'ops', server_region: 'us-east-1', region: 'eu-north-1', allow_writes: false };
@@ -2907,8 +2910,9 @@ describe('AWS Connector', () => {
     });
     for (const dir of ctx.dirs) {
       expect(serverIn(dir)).toMatchObject({
-        command: 'uvx',
+        command: '/opt/ops-console',
         args: [
+          ...UVX,
           ...PROXY,
           'https://aws-mcp.us-east-1.api.aws/mcp',
           '--profile',
@@ -2921,7 +2925,8 @@ describe('AWS Connector', () => {
     }
     expect(await mcpServer(ctx, 'aws')).toMatchObject({ transport: 'stdio', used_by: 'aws' });
     expect(ctx.tools.awsLogins).toEqual([]);
-    expect(ctx.keychain.values.size).toBe(0);
+    // Only the command the launcher may start is kept: no AWS key.
+    expect([...ctx.keychain.values.keys()]).toEqual(['mcp-argv:aws']);
   });
 
   it("takes the profile's own region, and the server region from it when it is one of the eight, us-east-1 otherwise", async () => {
@@ -2956,6 +2961,7 @@ describe('AWS Connector', () => {
     });
     for (const dir of ctx.dirs) {
       expect(serverIn(dir).args).toEqual([
+        ...UVX,
         ...PROXY,
         'https://aws-mcp.eu-west-1.api.aws/mcp',
         '--profile',
@@ -3023,7 +3029,7 @@ describe('AWS Connector', () => {
     await connect(ctx, body);
     await settledAs(ctx, 'ok', 'the sign-in');
     expect(await one(ctx, 'aws')).toMatchObject({ account_label: '123456789012', login: 'role ShopReadOnly' });
-    for (const dir of ctx.dirs) expect(serverIn(dir)).toMatchObject({ command: 'uvx' });
+    for (const dir of ctx.dirs) expect(serverIn(dir).args.slice(0, 4)).toEqual(UVX);
   });
 
   it('adds an Identity Center profile that Connect then signs in with aws sso login, and refuses a name taken or a bad field', async () => {
@@ -3122,7 +3128,8 @@ describe('AWS Connector', () => {
     const refused = await connect(ctx, body);
     expect([refused.status, refused.body.error.code]).toEqual([409, ErrorCode.Duplicate]);
     expect(refused.body.error.message).toContain('aws');
-    for (const dir of ctx.dirs) expect(serverIn(dir).args).toEqual(['/opt/mine/aws.js']);
+    for (const dir of ctx.dirs)
+      expect(serverIn(dir)).toMatchObject(launched('/opt/ops-console', 'aws', 'node', '/opt/mine/aws.js'));
   });
 
   it('removes the server and the config on Disconnect, and leaves the profile signed in and CloudWatch logs as it was', async () => {
@@ -3150,6 +3157,7 @@ describe('AWS Connector', () => {
 });
 
 describe('Azure DevOps Connector', () => {
+  const NPX = (...args: string[]) => launched('/opt/ops-console', 'azure-devops', 'npx', ...args);
   const PAT = 'adopat7Qz93kLmWp2xVbN8marker';
   const NEW_PAT = 'adopat4Tj61sDfHq0yCaE5marker';
   const ENV_KEY = 'mcp:azure-devops';
@@ -3240,7 +3248,7 @@ describe('Azure DevOps Connector', () => {
       config: { organization: 'example-org', auth: 'interactive' },
     });
     for (const dir of ctx.dirs) {
-      expect(serverIn(dir)).toMatchObject(registeredNpx('-y', '@azure-devops/mcp', 'example-org'));
+      expect(serverIn(dir)).toMatchObject(NPX('-y', '@azure-devops/mcp', 'example-org'));
     }
     expect(ctx.keychain.values.has(ENV_KEY)).toBe(false);
     expect(await mcpServer(ctx, 'azure-devops')).toMatchObject({
@@ -3326,7 +3334,7 @@ describe('Azure DevOps Connector', () => {
     expect((await connect(ctx, { organization: 'other-org', auth: 'interactive' })).status).toBe(202);
     await until(
       async () => ctx.dirs.map((dir) => serverIn(dir)),
-      (entries) => entries.every((entry) => entry?.command === registeredNpx().command),
+      (entries) => entries.every((entry) => entry?.args?.at(-1) === 'other-org'),
       'the server registered for the Microsoft sign-in',
     );
     const signedIn = await ready(ctx, 'the switch');
@@ -3334,8 +3342,7 @@ describe('Azure DevOps Connector', () => {
       via: 'Azure DevOps MCP',
       config: { organization: 'other-org', auth: 'interactive' },
     });
-    for (const dir of ctx.dirs)
-      expect(serverIn(dir).args).toEqual(registeredNpx('-y', '@azure-devops/mcp', 'other-org').args);
+    for (const dir of ctx.dirs) expect(serverIn(dir)).toMatchObject(NPX('-y', '@azure-devops/mcp', 'other-org'));
     expect(ctx.keychain.values.has(ENV_KEY)).toBe(false);
 
     // The token went with the switch: the token route needs one again.
@@ -4295,10 +4302,10 @@ describe('CloudWatch logs Connector', () => {
     expect((await api(ctx.daemon).post('/mcp-servers', own)).status).toBe(201);
     expect((await connect(ctx, { profile: 'ops', region: 'us-east-1', log_groups: [GROUPS[0]] })).status).toBe(202);
     expect((await one(ctx, 'cloudwatch_logs')).status).toBe('ok');
-    for (const entry of registered(ctx)) expect(entry.args).toEqual(['/opt/mine/cloudwatch.js']);
+    for (const entry of registered(ctx)) expect(entry).toMatchObject(OWN_CLOUDWATCH);
     await api(ctx.daemon).delete('/connectors/cloudwatch_logs/credentials');
     await ctx.daemon.app.get(McpServersService).settled();
-    for (const entry of registered(ctx)) expect(entry.args).toEqual(['/opt/mine/cloudwatch.js']);
+    for (const entry of registered(ctx)) expect(entry).toMatchObject(OWN_CLOUDWATCH);
   });
 
   it('leaves the profile, region and groups on Disconnect, and removes the server an earlier release registered', async () => {
@@ -5190,6 +5197,6 @@ describe('first start after CloudWatch logs had its own MCP server', () => {
     const own = { name: 'cloudwatch', transport: 'stdio', target: 'node /opt/mine/cloudwatch.js', scope: 'user' };
     expect((await api(ctx.daemon).post('/mcp-servers', own)).status).toBe(201);
     await restart(ctx);
-    for (const entry of cloudWatchIn(ctx.dirs)) expect(entry.args).toEqual(['/opt/mine/cloudwatch.js']);
+    for (const entry of cloudWatchIn(ctx.dirs)) expect(entry).toMatchObject(OWN_CLOUDWATCH);
   });
 });

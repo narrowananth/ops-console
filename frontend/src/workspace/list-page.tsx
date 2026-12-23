@@ -21,7 +21,7 @@ export function ListPage({
   rail,
   children,
 }: {
-  page: 'sessions' | 'pull-requests' | 'settings';
+  page: 'sessions' | 'pull-requests' | 'issues' | 'settings';
   title: string;
   tip: string;
   icon: ReactNode;
@@ -128,7 +128,11 @@ export function ListPage({
           <div className="min-h-0 flex-1 overflow-y-auto">{list}</div>
         </aside>
       )}
-      <section data-focus-area="content" className="min-w-0 flex-1 overflow-y-auto">
+      <section
+        data-focus-area="content"
+        data-slot={page === 'settings' ? 'settings-page' : undefined}
+        className="min-w-0 flex-1 overflow-y-auto"
+      >
         {children}
       </section>
     </>

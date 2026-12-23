@@ -93,6 +93,7 @@ async function openRepos(
     patches: [] as unknown[],
     picks: [] as unknown[],
     clones: [] as unknown[],
+    cancels: [] as string[],
   };
   await page.route('**/api/settings', (route) => {
     if (route.request().method() === 'PATCH') {
@@ -114,8 +115,15 @@ async function openRepos(
     state.picks.push(route.request().postDataJSON());
     return route.fulfill({ json: { data: { paths: options.picked ?? [] } } });
   });
+  await page.route('**/api/repos/clones/*', (route) => {
+    state.cancels.push(new URL(route.request().url()).pathname.split('/').pop() ?? '');
+    return route.fulfill({ status: 204 });
+  });
   await page.route('**/api/repos/clone', (route) => {
-    state.clones.push(route.request().postDataJSON());
+    // Each clone carries a fresh id the page follows progress by; the tests check the rest of the body.
+    const { clone_id, ...body } = route.request().postDataJSON() as { clone_id: string };
+    expect(clone_id).toMatch(/\S/);
+    state.clones.push(body);
     return options.clone
       ? options.clone(route)
       : route.fulfill({
@@ -215,7 +223,7 @@ test('Git URL keeps a changed clone folder, and says repos already cloned stay w
 });
 
 test('Cancel ends a clone that is running and gives the button back', async ({ page }) => {
-  await openRepos(page, { folder: '/Users/operator/Code', clone: () => new Promise(() => {}) });
+  const state = await openRepos(page, { folder: '/Users/operator/Code', clone: () => new Promise(() => {}) });
   await urlField(page).fill('git@github.com:acme/orders.git');
   await cloneButton(page).click();
   await expect(page.getByRole('button', { name: 'Cancel' })).toBeVisible();
@@ -225,6 +233,8 @@ test('Cancel ends a clone that is running and gives the button back', async ({ p
   await stopped;
   await expect(cloneButton(page)).toBeEnabled();
   await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect.poll(() => state.cancels.length).toBe(1);
+  expect(state.clones).toHaveLength(1);
 });
 
 /** How many cards sit on the first row of the list, by where each one is on the page. */

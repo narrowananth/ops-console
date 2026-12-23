@@ -1,5 +1,14 @@
 import { z } from 'zod';
 import { AccessMode, Effort, modelIdSchema, PrAction, SessionKind, sessionSchema } from './agents';
+import { editorIdSchema } from './editors';
+import { WorkspaceMode } from './git-actions';
+import {
+  PrCapability,
+  PrMergeMethod,
+  pendingCommentSchema,
+  prReactionCountSchema,
+  prStackEntrySchema,
+} from './pull-request-actions';
 import { GitHost } from './repos';
 import { Trigger } from './triggers';
 
@@ -138,6 +147,8 @@ export const prCommentSchema = z.object({
   hunk: z.string().nullable(),
   created_at: z.string(),
   reply_count: z.number().int(),
+  /** Reactions under it, as the host counts them; empty on a host without reactions. */
+  reactions: z.array(prReactionCountSchema).default([]),
 });
 
 export type PrComment = z.infer<typeof prCommentSchema>;
@@ -178,6 +189,8 @@ const prConflictsSchema = z.object({
   state: z.enum(PrMergeState),
   files: z.array(z.string()),
   checked_at: z.string().nullable(),
+  /** Commits on the base the branch does not have yet; null when not known. */
+  behind_by: z.number().int().nullable().default(null),
 });
 
 export type PrConflicts = z.infer<typeof prConflictsSchema>;
@@ -212,6 +225,13 @@ const pullRequestSchema = z.object({
   /** The `pr_review` Session, or null before the agent first speaks on this pull request. */
   agent_session_id: z.string().nullable(),
   latest_agent_review: prAgentReviewSchema.nullable(),
+  /** Opened as a draft, not ready for review yet. */
+  draft: z.boolean().default(false),
+  labels: z.array(z.string()).default([]),
+  /** People asked to review it who have not yet. */
+  reviewers: z.array(z.string()).default([]),
+  /** Set to merge on its own, by this method, once it may; null when not. */
+  auto_merge: z.enum(PrMergeMethod).nullable().default(null),
 });
 
 export type PullRequest = z.infer<typeof pullRequestSchema>;
@@ -255,6 +275,14 @@ export const pullRequestDetailSchema = pullRequestSchema.extend({
   commits: z.array(prCommitSchema),
   /** Null for a pull request that is not open. */
   conflicts: prConflictsSchema.nullable(),
+  /** What the host lets the console do to it. */
+  capabilities: z.array(z.enum(PrCapability)).default([]),
+  /** The merge methods the repository allows, the host's default first. */
+  merge_methods: z.array(z.enum(PrMergeMethod)).default([]),
+  /** Files the operator ticked Viewed, on the host or kept by the console. */
+  viewed_files: z.array(z.string()).default([]),
+  /** Its stack, bottom first, itself included; empty when no other open pull request stacks with it. */
+  stack: z.array(prStackEntrySchema).default([]),
 });
 
 export type PullRequestDetail = z.infer<typeof pullRequestDetailSchema>;
@@ -276,6 +304,8 @@ export const createRepoSessionSchema = z.strictObject({
   model: modelIdSchema.optional(),
   effort: z.enum(Effort).optional(),
   access_mode: z.enum(AccessMode).optional(),
+  /** Its Session worktree or the Repo folder; the Repo's default when omitted. */
+  workspace_mode: z.enum(WorkspaceMode).optional(),
 });
 
 export type CreateRepoSession = z.infer<typeof createRepoSessionSchema>;
@@ -301,6 +331,16 @@ export const sessionPullRequestSchema = z.object({
   base_branch: z.string().nullable(),
   /** Files with changes not committed yet. The pull request leaves them out. */
   uncommitted_files: z.number().int(),
+  /** The branch the checkout is on; null before it has one. */
+  branch: z.string().nullable().default(null),
+  /** Commits the checkout has that its branch on origin lacks, and the other way, as last fetched. */
+  ahead: z.number().int().default(0),
+  behind: z.number().int().default(0),
+  /** Origin has the branch, as last fetched. */
+  has_upstream: z.boolean().default(false),
+  on_default_branch: z.boolean().default(false),
+  /** The checkout's Repo is on a Git host the console pushes to and opens pull requests on. */
+  host_supported: z.boolean().default(false),
 });
 
 export type SessionPullRequest = z.infer<typeof sessionPullRequestSchema>;
@@ -316,6 +356,9 @@ export const openPullRequestSchema = z.strictObject({
   title: z.string().trim().min(1),
   description: z.string(),
   base_branch: z.string().trim().min(1),
+  /** Opens it as a draft. */
+  draft: z.boolean().optional(),
+  labels: z.array(z.string().trim().min(1)).max(100).optional(),
 });
 
 export type OpenPullRequest = z.infer<typeof openPullRequestSchema>;
@@ -357,6 +400,11 @@ export const openFolderSchema = z.strictObject({
   target: z.enum(FolderTarget),
   path: z.string().trim().min(1).max(4096).optional(),
   repo_id: z.string().optional(),
+  /** The editor to open it in (`GET /editors`); left out, the first one found. Ignored for the file manager. */
+  editor: editorIdSchema.optional(),
+  /** Where the editor puts the cursor in `path`, 1-based. */
+  line: z.number().int().min(1).optional(),
+  column: z.number().int().min(1).optional(),
 });
 
 export const checkoutSchema = z.object({ branch: z.string().trim().min(1), create: z.boolean().default(false) });
@@ -413,8 +461,10 @@ export const sessionDiffSchema = z.object({
   source: z.enum(DiffSource).default(DiffSource.Branch),
   /** The commit shown, for the Commits source. */
   commit: z.object({ sha: z.string(), subject: z.string() }).nullable().default(null),
-  /** The turn shown, for the Turn changes source. */
+  /** The turn shown, for the Turn changes source; the last of a range. */
   turn: z.number().int().nullable().default(null),
+  /** The first turn of a range of turns; null for one turn. */
+  from_turn: z.number().int().nullable().default(null),
   /** Files the patch was cut before; the totals count only the files shown. */
   truncated: z.boolean().default(false),
 });
@@ -423,8 +473,8 @@ export type SessionDiff = z.infer<typeof sessionDiffSchema>;
 
 /**
  * `GET /sessions/:id/diff`: which changes. `repo_id` picks an Opened Repo's folder (the repository picker); left out,
- * the Session's own folder. `base` is the ref Changes compares with, `automatic` when left out. Turn changes read the
- * Session's own folder only.
+ * the Session's own folder. `base` is the ref Changes compares with, `automatic` when left out. Turn changes read
+ * `from_turn` to `turn` (one turn when `from_turn` is left out), from the checkpoint before `from_turn`.
  */
 export const sessionDiffQuerySchema = z.object({
   source: z.enum(DiffSource).default(DiffSource.Branch),
@@ -435,6 +485,7 @@ export const sessionDiffQuerySchema = z.object({
     .regex(/^[0-9a-f]{7,64}$/i)
     .optional(),
   turn: z.coerce.number().int().min(1).optional(),
+  from_turn: z.coerce.number().int().min(1).optional(),
   ignore_whitespace: z.enum(['true', 'false']).optional(),
 });
 export type SessionDiffQuery = z.infer<typeof sessionDiffQuerySchema>;
@@ -502,17 +553,40 @@ export const resolveCommentSchema = z.object({ resolved: z.boolean() });
 export const reviewPullRequestSchema = z.object({
   event: z.enum(PrReviewEvent),
   body: z.string().trim().optional(),
+  /** Line comments posted with the review, as one batch. */
+  comments: z.array(pendingCommentSchema).max(100).optional(),
+  /** The commit the operator reviewed: the review is refused with `head_moved` when the head moved since. */
+  expected_head_sha: z.string().trim().min(7).max(64).optional(),
 });
+
+/**
+ * Settings › Diffs & pull requests › Default merge method: the method Merge starts with when the repository allows it.
+ * Null starts with the repository's own default, the one its host lists first.
+ */
+export const MERGE_METHOD_SETTING = 'merge_method';
+export const mergeMethodSettingSchema = z.enum(PrMergeMethod).nullable();
+export const MERGE_METHOD_DEFAULT: PrMergeMethod | null = null;
 
 export const prRefreshStatus = z.enum(['ok', 'rate_limited', 'failed']);
 
 /** Hosts that serve pull requests; `local` has none. */
-export const PR_HOSTS: GitHost[] = [GitHost.Github, GitHost.Gitlab, GitHost.Bitbucket];
+export const PR_HOSTS: GitHost[] = [
+  GitHost.Github,
+  GitHost.Gitlab,
+  GitHost.Bitbucket,
+  GitHost.AzureDevops,
+  GitHost.Forgejo,
+];
 
 /** The `@` menu above a Session's composer: files whose path matches the text after the `@`. */
 export const fileMenuQuerySchema = z.object({
   session_id: z.string().min(1),
   q: z.string().optional(),
+  /** The Files tab's list: only the Session's own folder, even for an Anonymous Session. */
+  own: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((value) => value === 'true'),
 });
 
 /** A row of the `@` menu. */
@@ -587,3 +661,51 @@ export type MessageMatch = z.infer<typeof messageMatchSchema>;
 export const messageSearchSchema = z.object({ matches: z.array(messageMatchSchema) });
 
 export type MessageSearch = z.infer<typeof messageSearchSchema>;
+
+/**
+ * `GET /sessions/:id/file`: one file of the Session's folder, or of an Opened Repo's, for the File tab and the Diff
+ * panel's hidden lines. The diff source fields name the version: the working tree by default, a commit's, or a turn's.
+ */
+export const sessionFileQuerySchema = z.object({
+  path: z.string().trim().min(1).max(4096),
+  repo_id: z.string().optional(),
+  source: z.enum(DiffSource).default(DiffSource.Uncommitted),
+  commit: z
+    .string()
+    .regex(/^[0-9a-f]{7,64}$/i)
+    .optional(),
+  turn: z.coerce.number().int().min(1).optional(),
+});
+export type SessionFileQuery = z.infer<typeof sessionFileQuerySchema>;
+
+/** A file read past this many bytes is cut, and says so. */
+export const SESSION_FILE_LIMIT = 1024 * 1024;
+
+export const sessionFileSchema = z.object({
+  /** Relative to the folder. */
+  path: z.string(),
+  /** Null for a file that is not there at that version, or one that is binary. */
+  text: z.string().nullable(),
+  binary: z.boolean(),
+  /** Longer than `SESSION_FILE_LIMIT`: `text` holds its start. */
+  truncated: z.boolean(),
+  /**
+   * The working tree's file as read, by its bytes' hash, for a save to name the version it edited; null for a commit's
+   * or a turn's version and for a file that is not there.
+   */
+  version: z.string().nullable().default(null),
+});
+export type SessionFile = z.infer<typeof sessionFileSchema>;
+
+/**
+ * `PUT /sessions/:id/file`: the operator's edit of a file of the Session's folder, or an Opened Repo's. `base_version`
+ * is the version the edit started from, null for a new file; a file changed on disk since is refused unless `force`.
+ */
+export const saveSessionFileBodySchema = z.object({
+  path: z.string().trim().min(1).max(4096),
+  repo_id: z.string().optional(),
+  text: z.string().max(SESSION_FILE_LIMIT),
+  base_version: z.string().nullable(),
+  force: z.boolean().default(false),
+});
+export type SaveSessionFileBody = z.infer<typeof saveSessionFileBodySchema>;

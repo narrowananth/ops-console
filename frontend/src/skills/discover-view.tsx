@@ -97,38 +97,53 @@ function PackView({
   const idOf = (name: string) => `${BUILTIN_ID_PREFIX}${pack.id}/${name}`;
   const row = (id: string) => ({ opened: openSkill === id, onToggle: () => onOpenSkill(openSkill === id ? null : id) });
 
+  const skills = ascending<PackSkill & { trigger?: Trigger }>(
+    [...pack.skills, ...pack.trigger_skills],
+    (skill) => skill.name,
+  );
+
   return (
     <section aria-label={pack.name} className="flex min-w-0 flex-1 flex-col overflow-y-auto">
-      <div className="flex w-full max-w-180 flex-col gap-5 px-7 py-6">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 className="m-0 min-w-0 flex-1 truncate text-lg font-semibold">{pack.name}</h2>
-          <PackState pack={pack} />
-          {pack.installed ? (
-            <Button
-              className="px-2.5 py-1 text-xs text-accent-700"
-              title="Remove this pack's skills from the / menu. Asks first."
-              onClick={() => setAsking(true)}
-            >
-              Uninstall
-            </Button>
-          ) : (
-            <Button
-              variant="primary"
-              className="px-2.5 py-1 text-xs"
-              disabled={install.isPending}
-              title={`Make all ${pack.skills.length} skills available in the / menu`}
-              onClick={() => install.mutate(pack.id)}
-            >
-              {install.isPending && <Spinner />}
-              Install
-            </Button>
+      <div className="flex w-full flex-col gap-5 px-8 py-6">
+        <header className="flex flex-wrap items-start gap-x-6 gap-y-3 rounded-xl border border-line bg-card px-5 py-4">
+          <div className="flex min-w-0 flex-1 basis-96 flex-col gap-1.5">
+            <div className="flex items-center gap-2">
+              <h2 className="m-0 min-w-0 truncate text-lg font-semibold">{pack.name}</h2>
+              <PackState pack={pack} />
+            </div>
+            <p className="m-0 text-[13px] text-neutral-700">{pack.description}</p>
+            <p className="m-0 text-xs text-neutral-600">
+              {pack.skills.length} {pack.skills.length === 1 ? 'skill' : 'skills'} in the / menu
+              {triggerSkills > 0 && ` · ${triggerSkills} run by a button, always on`}
+            </p>
+          </div>
+          <div className="flex flex-none items-center gap-2">
+            {pack.installed ? (
+              <Button
+                className="text-accent-700"
+                title="Remove this pack's skills from the / menu. Asks first."
+                onClick={() => setAsking(true)}
+              >
+                Uninstall
+              </Button>
+            ) : (
+              <Button
+                variant="primary"
+                disabled={install.isPending}
+                title={`Make all ${pack.skills.length} skills available in the / menu`}
+                onClick={() => install.mutate(pack.id)}
+              >
+                {install.isPending && <Spinner />}
+                Install
+              </Button>
+            )}
+          </div>
+          {install.error && (
+            <p role="alert" className="m-0 w-full text-xs text-accent-700">
+              {install.error.message}
+            </p>
           )}
-        </div>
-        {install.error && (
-          <p role="alert" className="m-0 text-xs text-accent-700">
-            {install.error.message}
-          </p>
-        )}
+        </header>
         {asking && (
           <UninstallPackDialog
             packId={pack.id}
@@ -138,16 +153,12 @@ function PackView({
             onDone={() => setAsking(false)}
           />
         )}
-        <p className="m-0 -mt-3 text-[13px] text-neutral-700">{pack.description}</p>
         <ul
           aria-label={`${pack.name} skills`}
-          className="m-0 flex list-none flex-col overflow-hidden rounded-xl border border-line bg-card p-0"
+          className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(19rem,1fr))] gap-3 p-0"
         >
-          {ascending<PackSkill & { trigger?: Trigger }>(
-            [...pack.skills, ...pack.trigger_skills],
-            (skill) => skill.name,
-          ).map((skill) => (
-            <SkillRow
+          {skills.map((skill) => (
+            <SkillCard
               key={skill.name}
               skill={skill}
               tag={skill.trigger && <ButtonTag trigger={skill.trigger} />}
@@ -182,8 +193,11 @@ function ButtonTag({ trigger }: { trigger: Trigger }) {
   );
 }
 
-/** One read-only skill of the pack: its name and description, and its text below when opened. */
-function SkillRow({
+/**
+ * One read-only skill of the pack as a card: its name, its button tag and its description. Opened, it takes the whole
+ * row and shows its text.
+ */
+function SkillCard({
   skill,
   tag,
   opened,
@@ -195,23 +209,29 @@ function SkillRow({
   onToggle: () => void;
 }) {
   return (
-    <li className="border-b border-line last:border-b-0">
+    <li
+      className={`flex flex-col overflow-hidden rounded-xl border bg-card transition-[border-color,box-shadow] ${
+        opened ? 'col-span-full border-accent-300 shadow-sm' : 'border-line hover:border-divider hover:shadow-sm'
+      }`}
+    >
       <button
         type="button"
         aria-expanded={opened}
-        title="Read this skill's text"
+        title={opened ? 'Close this skill' : "Read this skill's text"}
         onClick={onToggle}
-        className="flex w-full cursor-pointer flex-col gap-0.5 border-0 bg-transparent px-3.5 py-2 text-left hover:bg-neutral-200"
+        className="flex w-full flex-1 cursor-pointer flex-col gap-1.5 border-0 bg-transparent px-4 py-3.5 text-left"
       >
-        <span className="flex items-center gap-2">
-          <span className="font-mono text-[13px] font-semibold">{skill.name}</span>
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="min-w-0 truncate font-mono text-[13px] font-semibold">{skill.name}</span>
           {tag}
         </span>
-        <span className="text-xs text-neutral-700">{skill.description}</span>
+        <span className={`text-xs leading-relaxed text-neutral-700 ${opened ? '' : 'line-clamp-3'}`}>
+          {skill.description}
+        </span>
       </button>
       {opened && (
-        <div className="flex flex-col gap-3 px-3.5 pb-3">
-          <pre className="m-0 max-h-[50vh] overflow-auto rounded-lg border border-line bg-surface px-3.5 py-3 font-mono text-xs leading-relaxed whitespace-pre-wrap">
+        <div className="flex flex-col gap-3 border-t border-line px-4 py-3.5">
+          <pre className="m-0 max-h-[60vh] overflow-auto rounded-lg border border-line bg-surface px-3.5 py-3 font-mono text-xs leading-relaxed whitespace-pre-wrap">
             {skill.instructions}
           </pre>
           <p className="m-0 text-xs text-neutral-700">

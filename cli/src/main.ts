@@ -11,13 +11,11 @@ import {
   exactVersionSchema,
   feedReleaseFolder,
   isNightlyVersion,
-  LAN_ENV,
   maintenanceSchema,
   managedNightlyDeniedMessage,
   ReleaseChannel,
-  RemoteAccessMode,
   type Runtime,
-  remoteAccessSchema,
+  readManagedPolicy,
   rolledBackMessage,
   schemaRefused,
   UPDATE_GUARD_MS,
@@ -25,9 +23,20 @@ import {
 } from '@ops-console/shared';
 import { z } from 'zod';
 import { adminCall, hasTerminal, mechanismName, readPassword, readStdin, STATE_LINES, stateOf } from './admin';
-import { installedDesktop, openTarget, rememberBrowser, rememberedBrowser } from './browser';
+import {
+  chromeInstallCommand,
+  findChrome,
+  installedDesktop,
+  onPath,
+  openTarget,
+  rememberBrowser,
+  rememberedBrowser,
+} from './browser';
 import { runningDaemon } from './daemon';
+import { call } from './daemon-call';
+import { daemonSpec } from './daemon-spec';
 import { runDoctor } from './doctor';
+import { feedback, triage } from './feedback';
 import { followLog } from './follow-log';
 import { launchd } from './launchd';
 import {
@@ -41,17 +50,21 @@ import {
   SERVICE_NAME,
   VERSION_ROOT,
 } from './paths';
+import { policyCommand } from './policy';
+import { policyIo } from './policy-io';
 import { powershellEnv } from './powershell';
 import { machineProtectHost, protect, protectedService, unprotect } from './protect';
 import { newestVersion, readUpdatePolicy } from './releases';
-import { call, devices, pair, printRemote, remote } from './remote';
+import { serve } from './serve';
 import type { ServiceManager } from './service';
-import { readServiceEnv, restoreServiceEnv, serviceEnvFile, setServiceEnv } from './service-env';
+import { readServiceEnv } from './service-env';
 import { serviceStatusLines } from './service-status';
 import { systemd } from './systemd';
 import { taskScheduler } from './task-scheduler';
+import { theme } from './theme';
 import { traceSummary } from './trace';
 import { checkBackupSpace, pointCurrent, readsDatabase, settleUpdate, snapshotDatabase } from './update-safety';
+import { repo, session, usage, type WorkContext } from './work';
 
 const manager: ServiceManager = { darwin: launchd, linux: systemd, win32: taskScheduler }[PLATFORM];
 
@@ -82,6 +95,9 @@ const USAGE = `Usage: ops-console <command>
 
   start       Start the daemon and keep it running
   stop        Stop the daemon until the next start
+  serve [--port <n>]
+              Run the daemon in this terminal instead of as a service, for containers, CI or hosts with
+              no service manager. Its log goes to the terminal; Ctrl-C stops it
   status [--json]
               Show whether the daemon runs; --json prints it as one JSON object for scripts
   doctor [--dry-run] [--fix]
@@ -93,9 +109,6 @@ const USAGE = `Usage: ops-console <command>
   service protect [--undo] [--yes]
               Linux: systemd drop-ins so the OOM killer ends agents before the console (asks for sudo;
               optionally protects tailscaled and ssh). --undo removes them. Restart the service after.
-  up [--lan|--no-lan]
-              Start the service if it is not running, and show how other devices reach it. --lan sets
-              OPS_CONSOLE_LAN=true in service.env and listens on this network; --no-lan turns that off.
   trace summary [--since <duration>] [--limit <n>] [--base-dir <dir>]
               The busiest spans in the daemon's trace files: count, rate, p50, p90, longest, interrupted,
               failed. --since 30m keeps spans that ended in the last 30 minutes; --limit defaults to 25.
@@ -106,6 +119,12 @@ const USAGE = `Usage: ops-console <command>
   browser [<name>|default|show]
               Remember the browser open uses (an app name on macOS, a program elsewhere), go back to the
               default one, or show which it uses
+  browser setup [--yes]
+              Check for a Chrome the Browser panel can run. On Linux with none, print the install
+              command; --yes runs it under sudo
+  browser open <url>
+              In a Session's terminal, open the address in that Session's Browser panel; elsewhere in
+              this machine's browser
   logs        Follow the daemon log
   update [<version>] [--channel stable|nightly] [--allow-downgrade] [--yes]
               Install the newest release of the installed version's track, or the version named,
@@ -118,17 +137,30 @@ const USAGE = `Usage: ops-console <command>
               and open ask for it in a terminal while it is waiting. On Windows, admin on and a start
               that finds it waiting ask UAC once. admin off keeps it off across updates.
               admin status exits 0 when on, 3 when off, 4 while waiting or not working.
-  remote [off|lan|tailscale] [--port <n>]
-              Show Remote access, or set it: off (this machine only), lan (this network, plain HTTP)
-              or tailscale (your tailnet, HTTPS through Tailscale Serve).
-  remote approval on|off
-              Require approval for new devices: a device that pairs waits until you approve it here.
-  pair [--scope <scope>]… [--name <label>]
-              Make a Pairing code for another device: a QR code, a link and a code to type, valid 10
-              minutes, once. read is always on; add sessions, connections, terminal or settings.
-  devices [approve|deny|revoke <code-or-id>]
-              List Paired devices with their verification codes. approve lets in the waiting device
-              that shows the code, deny turns it away, revoke ends a device at once.
+  theme show | theme clear
+              Show the Environment theme and mode and the Published themes, or clear the theme
+  theme set <id|file.json> [--id <id>] [--appearance light|dark|system]
+              Set the theme every browser of this console switches to once: a built-in or Published
+              theme's id, or a theme file to publish (under its file name or --id) and set. --appearance
+              sets the mode too, or alone. A browser keeps the operator's own later pick.
+  policy show | check <file> | settings | templates <folder> [--policy <file>]
+              The Managed policy an administrator deployed: show prints it and whether the running
+              daemon loaded it; check validates a draft before deploying it (exit 1 when the daemon
+              would refuse it); settings lists the Settings keys a policy may manage; templates
+              writes the Group Policy ADMX and ADML and a macOS configuration profile
+  session list|start|send|show|configure|archive|unarchive|read|unread …
+              List Sessions, start one, send it a message (--wait prints the reply; exit 0 done,
+              1 failed, 3 waiting on you), show or change one. ops-console session shows each form
+  repo list|add|rename|hide|unhide|remove …
+              List, import, rename, hide or remove Repos, named by id, name or a path inside
+  usage [cost|tokens|limits] [--range today|7d|30d|90d|all] [--json]
+              What the Usage page shows: cost or tokens per day, or each account's limits
+  feedback [--kind bug|confusing|missing|other] [--about <what>] [--expected <text>] <what happened>
+              Keep a report about Ops Console on this machine and print a GitHub issue link filled in
+              with it. Nothing is sent. feedback list shows the kept reports (--json for scripts)
+  triage [<what went wrong>]
+              Start a Triage Session: an agent looks into an Ops Console problem with this install's
+              facts and drafts an issue for you to file
   --version   Print the installed version
 
 service.env in the data folder holds KEY=VALUE lines the daemon reads at each start (not PATH or the
@@ -338,7 +370,6 @@ async function service(): Promise<number> {
       const code = await launch(running?.pid);
       if (code !== 0) return code;
       console.log(`Service installed · ops-console@${version}\nLog: ${LOG_FILE}`);
-      console.log('Run ops-console up --lan to reach it from other devices on this network.');
       await completeAdmin();
       return 0;
     }
@@ -425,61 +456,7 @@ async function serviceProtect(args: string[]): Promise<number> {
   return args.includes('--undo') ? unprotect(host, yes) : protect(host, yes);
 }
 
-/** `up [--lan|--no-lan]`: the service running, and how other devices reach it. */
-async function up(): Promise<number> {
-  const args = process.argv.slice(3);
-  if (
-    args.some((arg) => arg !== '--lan' && arg !== '--no-lan') ||
-    (args.includes('--lan') && args.includes('--no-lan'))
-  ) {
-    console.error('Usage: ops-console up [--lan|--no-lan]');
-    return 2;
-  }
-  const lan = args.includes('--lan') ? true : args.includes('--no-lan') ? false : null;
-  const before = lan === null ? undefined : await setServiceEnv(DATA_DIR, LAN_ENV, String(lan));
-  const undo = async () => {
-    if (before !== undefined) await restoreServiceEnv(DATA_DIR, before);
-  };
-  let running = await runningDaemon(BUSY_MS);
-  if (!running) {
-    const code = await launch();
-    running = code === 0 ? await runningDaemon() : null;
-    if (!running) {
-      await undo();
-      return code || 1;
-    }
-  }
-  const current = await call(running, 'GET', '/remote-access', remoteAccessSchema);
-  if (!current.ok) {
-    await undo();
-    console.error(`Could not read Remote access: ${current.message}`);
-    return 1;
-  }
-  // The daemon applies service.env at its start; one already running takes the change now.
-  const target =
-    lan === true
-      ? RemoteAccessMode.Lan
-      : lan === false && current.data.mode === RemoteAccessMode.Lan
-        ? RemoteAccessMode.Off
-        : null;
-  let view = current.data;
-  if (target !== null && target !== current.data.mode) {
-    const changed = await call(running, 'PUT', '/remote-access', remoteAccessSchema, { mode: target });
-    if (!changed.ok) {
-      await undo();
-      console.error(`Remote access did not change: ${changed.message}`);
-      return 1;
-    }
-    view = changed.data;
-  }
-  if (lan !== null) console.log(`${LAN_ENV}=${lan} in ${serviceEnvFile(DATA_DIR)}`);
-  printRemote(view);
-  console.log('Run ops-console pair to connect another device.');
-  return 0;
-}
-
 async function open(): Promise<number> {
-  const args = process.argv.slice(3);
   const running = await runningDaemon(BUSY_MS);
   if (!running) {
     console.error('The daemon is not running. Run `ops-console start`.');
@@ -487,6 +464,11 @@ async function open(): Promise<number> {
   }
   // Only the password: UAC belongs to start, which may register the task again.
   await completeAdmin(false);
+  return openOn(running, process.argv.slice(3), '/');
+}
+
+/** Opens the console signed in, at `page` in a browser; the desktop app opens where it was. */
+async function openOn(running: Runtime, args: string[], page: string): Promise<number> {
   const target = openTarget({
     named: args.find((arg) => !arg.startsWith('--')) ?? null,
     forceBrowser: args.includes('--browser'),
@@ -501,10 +483,9 @@ async function open(): Promise<number> {
     if (PLATFORM === 'darwin') return spawnSync('open', ['-a', target.app], { stdio: 'inherit' }).status ?? 1;
     return runDetached(target.app, []);
   }
-  const url = `http://127.0.0.1:${running.port}/#token=${running.token}`;
-  // A second browser signs in the same way, by name; the token never shows in the terminal.
+  const url = `http://127.0.0.1:${running.port}${page}#token=${running.token}`;
   const browser = target.browser;
-  console.log(`Opening http://127.0.0.1:${running.port}${browser ? ` in ${browser}` : ''}`);
+  console.log(`Opening http://127.0.0.1:${running.port}${page === '/' ? '' : page}${browser ? ` in ${browser}` : ''}`);
   if (PLATFORM === 'darwin') {
     return spawnSync('open', browser ? ['-a', browser, url] : [url], { stdio: 'inherit' }).status ?? 1;
   }
@@ -539,6 +520,8 @@ function logs(): Promise<number> {
 /** `browser [<name>|default|show]`: the browser `open` uses, kept in the data folder. */
 async function browser(): Promise<number> {
   const [choice, ...extra] = process.argv.slice(3);
+  if (choice === 'setup') return browserSetup(extra);
+  if (choice === 'open') return browserOpen(extra);
   if (extra.length > 0 || choice === '') {
     console.error(USAGE);
     return 2;
@@ -568,6 +551,80 @@ async function browser(): Promise<number> {
   await rememberBrowser(DATA_DIR, choice);
   console.log(`ops-console open uses ${choice}. ops-console browser default goes back.`);
   return 0;
+}
+
+/**
+ * `browser setup [--yes]`: whether the Browser panel has a Chrome to run. On Linux with none, the package manager's
+ * install command, printed first and run under sudo only with `--yes`.
+ */
+async function browserSetup(args: string[]): Promise<number> {
+  const yes = args.includes('--yes');
+  if (args.some((arg) => arg !== '--yes')) {
+    console.error('Usage: ops-console browser setup [--yes]');
+    return 2;
+  }
+  const found = findChrome(PLATFORM, process.env);
+  if (found !== null) {
+    console.log(`The Browser panel runs ${found}.`);
+    return 0;
+  }
+  if (process.env.OPS_CONSOLE_CHROME_PATH !== undefined) {
+    console.error(`OPS_CONSOLE_CHROME_PATH names ${process.env.OPS_CONSOLE_CHROME_PATH}, which is not there.`);
+    return 1;
+  }
+  if (PLATFORM !== 'linux') {
+    console.error(
+      'No Google Chrome found. Install it from https://www.google.com/chrome/ and the Browser panel uses it.',
+    );
+    return 1;
+  }
+  const command = chromeInstallCommand((program) => onPath(program, PLATFORM, process.env) !== null);
+  if (command === null) {
+    console.error(
+      "No Chrome or Chromium found, and no package manager this knows. Install Chromium with your system's.",
+    );
+    return 1;
+  }
+  console.log(`No Chrome or Chromium found. It installs with:\n  ${command.join(' ')}`);
+  if (!yes) {
+    console.log('Run ops-console browser setup --yes to run it.');
+    return 1;
+  }
+  const result = spawnSync(command[0] as string, command.slice(1), { stdio: 'inherit' });
+  if (result.status !== 0) return result.status ?? 1;
+  const installed = findChrome(PLATFORM, process.env);
+  console.log(installed ? `The Browser panel runs ${installed}.` : 'Installed, but no Chromium is on the PATH yet.');
+  return installed ? 0 : 1;
+}
+
+/**
+ * `browser open <url>`: in a Session's terminal, which names its process by OPS_CONSOLE_PROCESS_ID, the address opens in
+ * that Session's Browser panel. Anywhere else it opens in this machine's browser.
+ */
+async function browserOpen(args: string[]): Promise<number> {
+  const [url, ...extra] = args;
+  if (url === undefined || extra.length > 0) {
+    console.error('Usage: ops-console browser open <url>');
+    return 2;
+  }
+  const processId = process.env.OPS_CONSOLE_PROCESS_ID;
+  if (processId) {
+    const running = await runningDaemon(BUSY_MS);
+    if (!running) {
+      console.error('The daemon is not running. Run `ops-console start`.');
+      return 1;
+    }
+    const answer = await call(running, 'POST', `/processes/${encodeURIComponent(processId)}/open-url`, null, { url });
+    if (!answer.ok) {
+      console.error(`Ops Console could not open ${url}: ${answer.message}`);
+      return 1;
+    }
+    console.log(`Opened ${url} in the Session's Browser panel.`);
+    return 0;
+  }
+  if (PLATFORM === 'darwin') return spawnSync('open', [url], { stdio: 'inherit' }).status ?? 1;
+  const [opener, ...openerArgs] = PLATFORM === 'linux' ? ['xdg-open'] : ['rundll32', 'url.dll,FileProtocolHandler'];
+  return spawnSync(opener ?? '', [...openerArgs, url], { stdio: 'inherit' }).status ?? 1;
 }
 
 /** The version the installed command belongs to. */
@@ -939,7 +996,7 @@ async function adminStatus(): Promise<number> {
   return state === 'on' ? 0 : state === 'off' ? 3 : 4;
 }
 
-/** Runs a Remote access command against the running daemon, as a Loopback client. */
+/** Runs a command against the running daemon. */
 function withDaemon(run: (runtime: Runtime, args: string[]) => Promise<number>): () => Promise<number> {
   return async () => {
     const running = await runningDaemon(BUSY_MS);
@@ -951,6 +1008,20 @@ function withDaemon(run: (runtime: Runtime, args: string[]) => Promise<number>):
   };
 }
 
+/** A work command against the running daemon: stdin, this folder, and opening the console at a page. */
+function withWork(
+  run: (runtime: Runtime, args: string[], context: WorkContext) => Promise<number>,
+): () => Promise<number> {
+  return withDaemon((runtime, args) =>
+    run(runtime, args, {
+      readStdin,
+      cwd: process.cwd(),
+      dataDir: DATA_DIR,
+      openPage: (page) => openOn(runtime, [], page),
+    }),
+  );
+}
+
 function version(): number {
   console.log(installedVersion());
   return 0;
@@ -959,6 +1030,13 @@ function version(): number {
 const commands: Record<string, () => Promise<number> | number> = {
   start,
   stop,
+  serve: () =>
+    serve(process.argv.slice(3), {
+      spec: daemonSpec(),
+      running: () => runningDaemon(),
+      out: (text) => console.log(text),
+      err: (text) => console.error(text),
+    }),
   status,
   doctor,
   open,
@@ -969,7 +1047,6 @@ const commands: Record<string, () => Promise<number> | number> = {
   uninstall,
   admin,
   service,
-  up,
   trace: () =>
     traceSummary(
       process.argv.slice(3),
@@ -979,9 +1056,33 @@ const commands: Record<string, () => Promise<number> | number> = {
       (text) => console.log(text),
       (text) => console.error(text),
     ),
-  remote: withDaemon(remote),
-  pair: withDaemon(pair),
-  devices: withDaemon(devices),
+  theme: withDaemon(theme),
+  policy: () =>
+    policyCommand(process.argv.slice(3), {
+      installed: () => readManagedPolicy(policyIo()),
+      daemon: () => runningDaemon(BUSY_MS),
+      log: (text) => console.log(text),
+      error: (text) => console.error(text),
+    }),
+  session: withWork(session),
+  repo: withWork(repo),
+  usage: withDaemon(usage),
+  feedback: withDaemon((running, args) =>
+    feedback(
+      running,
+      args,
+      (text) => console.log(text),
+      (text) => console.error(text),
+    ),
+  ),
+  triage: withDaemon((running, args) =>
+    triage(
+      running,
+      args,
+      (text) => console.log(text),
+      (text) => console.error(text),
+    ),
+  ),
   '--version': version,
 };
 

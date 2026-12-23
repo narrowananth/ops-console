@@ -23,15 +23,6 @@ export enum ScriptIcon {
   Debug = 'debug',
 }
 
-/** How a new Session worktree fills git submodules. */
-export enum WorktreeSubmodules {
-  Recursive = 'recursive',
-  TopLevel = 'top-level',
-  None = 'none',
-}
-
-export const BUILT_IN_WORKTREE_SUBMODULES = WorktreeSubmodules.Recursive;
-
 const trimmed = (max?: number) => {
   const text = z.string().trim().min(1);
   return max === undefined ? text : text.max(max);
@@ -67,31 +58,11 @@ export const projectFileScriptSchema = z
   .describe('An Action every teammate gets in Ops Console.');
 export type ProjectFileScript = z.infer<typeof projectFileScriptSchema>;
 
-export const worktreeLayoutSchema = z
-  .object({
-    create: trimmed(COMMAND_MAX).describe(
-      'Shell command that makes the Session worktree in place of the console: it runs in the Repo folder with OPS_CONSOLE_PROJECT_ROOT, OPS_CONSOLE_WORKTREE_ROOT, OPS_CONSOLE_WORKTREE_PROJECT_PATH, OPS_CONSOLE_WORKTREE_BRANCH, OPS_CONSOLE_WORKTREE_BASE and OPS_CONSOLE_WORKTREE_REPOSITORIES set, and must leave a git worktree of the Repo on the branch at OPS_CONSOLE_WORKTREE_PROJECT_PATH. Ten minutes; runs only once the operator approves its exact text.',
-    ),
-    remove: trimmed(COMMAND_MAX)
-      .optional()
-      .describe(
-        'Shell command run before the console removes the worktree, with the same variables. It must cope with a folder that is partly gone.',
-      ),
-  })
-  .describe("Lets the Repo make and remove a Session's worktree itself.");
-export type WorktreeLayout = z.infer<typeof worktreeLayoutSchema>;
-
 export const projectFileSchema = z.object({
   $schema: z.string().optional().describe(`URL of this file's JSON Schema, ${PROJECT_FILE_SCHEMA_URL}.`),
   iconPath: trimmed(PATH_MAX)
     .optional()
     .describe("Repo-relative path of the Repo's icon (svg, png, ico), checked before the usual icon files."),
-  worktreeSubmodules: z
-    .enum(WorktreeSubmodules)
-    .optional()
-    .describe(
-      'How a new Session worktree fills submodules: "recursive" (the default), "top-level" or "none". The Repo\'s own choice and this machine\'s in Ops Console win over it.',
-    ),
   worktreeSparsePatternsPath: trimmed(PATH_MAX)
     .optional()
     .describe(
@@ -101,7 +72,13 @@ export const projectFileSchema = z.object({
     .array(z.string())
     .optional()
     .describe('Repositories inside this folder, as relative paths, that an import of the folder leaves out.'),
-  worktreeLayout: worktreeLayoutSchema.optional(),
+  worktreeCopy: z
+    .array(trimmed(PATH_MAX))
+    .max(50)
+    .optional()
+    .describe(
+      'Repo-relative files git ignores, such as ".env", copied from the Repo folder into each new Session worktree. A missing one is skipped.',
+    ),
   scripts: z
     .array(projectFileScriptSchema)
     .max(MAX_PROJECT_SCRIPTS)
@@ -296,19 +273,6 @@ export enum ProjectFileStatus {
   Invalid = 'invalid',
 }
 
-export enum LayoutCommandKind {
-  Create = 'create',
-  Remove = 'remove',
-}
-
-export const layoutCommandSchema = z.object({
-  kind: z.enum(LayoutCommandKind),
-  command: z.string(),
-  /** The operator approved this exact text on this machine. */
-  approved: z.boolean(),
-});
-export type LayoutCommand = z.infer<typeof layoutCommandSchema>;
-
 /** What the Repos page and the Session panel show of a Repo's Project file, read from the Repo's own folder. */
 export const repoProjectFileSchema = z.object({
   status: z.enum(ProjectFileStatus),
@@ -319,10 +283,10 @@ export const repoProjectFileSchema = z.object({
   /** The file's scripts as it writes them, for the Repo's Actions list. */
   scripts: z.array(projectFileScriptSchema),
   icon_path: z.string().nullable(),
-  worktree_submodules: z.enum(WorktreeSubmodules).nullable(),
   sparse_patterns_path: z.string().nullable(),
   ignore_repositories: z.array(z.string()),
-  layout: z.array(layoutCommandSchema),
+  /** Ignored files copied into each new Session worktree. */
+  worktree_copy: z.array(z.string()).default([]),
 });
 export type RepoProjectFile = z.infer<typeof repoProjectFileSchema>;
 
@@ -333,51 +297,16 @@ export const MISSING_PROJECT_FILE: RepoProjectFile = {
   script_count: 0,
   scripts: [],
   icon_path: null,
-  worktree_submodules: null,
   sparse_patterns_path: null,
   ignore_repositories: [],
-  layout: [],
+  worktree_copy: [],
 };
-
-/** `PATCH /settings` key `worktree_submodules`: the machine's choice; null inherits each Repo's file. */
-export const WORKTREE_SUBMODULES_SETTING = 'worktree_submodules';
-export const worktreeSubmodulesSettingSchema = z.enum(WorktreeSubmodules).nullable();
-
-/** Where a resolved setting came from, first that holds a value: the Repo's override, this machine, the file, built in. */
-export enum SettingTier {
-  Repo = 'repo',
-  Machine = 'machine',
-  File = 'file',
-  BuiltIn = 'built_in',
-}
-
-export function resolveWorktreeSubmodules(
-  repo: WorktreeSubmodules | null,
-  machine: WorktreeSubmodules | null,
-  file: WorktreeSubmodules | null,
-): { value: WorktreeSubmodules; from: SettingTier } {
-  if (repo !== null) return { value: repo, from: SettingTier.Repo };
-  if (machine !== null) return { value: machine, from: SettingTier.Machine };
-  if (file !== null) return { value: file, from: SettingTier.File };
-  return { value: BUILT_IN_WORKTREE_SUBMODULES, from: SettingTier.BuiltIn };
-}
-
-/** `POST /repos/:id/layout-approvals`: the exact text the operator read and approved. */
-export const layoutApprovalBodySchema = z.object({
-  kind: z.enum(LayoutCommandKind),
-  command: z.string().min(1).max(COMMAND_MAX),
-});
 
 /** The env a Project file command gets, beside the Session process's own. */
 export const PROJECT_ENV = {
   repoRoot: 'OPS_CONSOLE_PROJECT_ROOT',
   worktree: 'OPS_CONSOLE_WORKTREE_PATH',
   sessionId: 'OPS_CONSOLE_SESSION_ID',
-  layoutRoot: 'OPS_CONSOLE_WORKTREE_ROOT',
-  layoutProjectPath: 'OPS_CONSOLE_WORKTREE_PROJECT_PATH',
-  layoutBranch: 'OPS_CONSOLE_WORKTREE_BRANCH',
-  layoutBase: 'OPS_CONSOLE_WORKTREE_BASE',
-  layoutRepositories: 'OPS_CONSOLE_WORKTREE_REPOSITORIES',
 } as const;
 
 /**

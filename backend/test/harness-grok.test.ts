@@ -421,6 +421,13 @@ describe('Grok through the Claude Code harness', () => {
 
     await api(daemon).post(`/agent-accounts/${claudeId}/activate`);
     expect(daemon.app.get(AccountsService).newSessionModel(Model.Sonnet)).toBe(Model.Sonnet);
+
+    // A Repo's own Claude Code model stays while Claude Code has an account; with it turned off, the Session goes on
+    // the agent that has one rather than on Claude Code, which could not run it.
+    await api(daemon).post(`/agent-accounts/${id}/activate`);
+    expect(daemon.app.get(AccountsService).newSessionModel(Model.Sonnet, true)).toBe(Model.Sonnet);
+    expect((await api(daemon).patch(`/agent-accounts/${claudeId}`, { enabled: false })).status).toBe(200);
+    expect(daemon.app.get(AccountsService).newSessionModel(Model.Sonnet, true)).toBe(Model.Grok47);
   });
 });
 

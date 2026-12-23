@@ -1,4 +1,6 @@
 import { memo, type ReactNode, useCallback, useMemo, useRef } from 'react';
+import { TokenText, useDiffTokens } from './diff-tokens';
+import type { DualToken } from './highlight';
 
 type DiffLine = { sign: '+' | '-' | ' '; text: string };
 
@@ -9,25 +11,55 @@ export type LineComments = {
   onAdd: (line: number) => void;
 };
 
-/** `at`: the new-side line a removed line sits before. */
-type Row = DiffLine & { hunk: boolean; old: number | null; new: number | null; at: number };
+/** `at`: the new-side line a removed line sits before; `position`: its place in the diff's lines. */
+type Row = DiffLine & { hunk: boolean; old: number | null; new: number | null; at: number; position: number };
 
 const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
+
+const isHunk = (line: DiffLine) => line.sign === ' ' && HUNK.test(line.text);
+
+/**
+ * The diff with each change that only moved spaces drawn as an unchanged line (`git diff -w` for a diff the Git host
+ * sent): a run of removed lines whose added run says the same once spaces are dropped.
+ */
+export function withoutWhitespaceChanges(lines: DiffLine[]): DiffLine[] {
+  const out: DiffLine[] = [];
+  const bare = (text: string) => text.replace(/\s+/g, '');
+  let at = 0;
+  while (at < lines.length) {
+    const line = lines[at] as DiffLine;
+    if (line.sign !== '-') {
+      out.push(line);
+      at++;
+      continue;
+    }
+    const removed: DiffLine[] = [];
+    while (lines[at]?.sign === '-') removed.push(lines[at++] as DiffLine);
+    const added: DiffLine[] = [];
+    while (lines[at]?.sign === '+') added.push(lines[at++] as DiffLine);
+    const same =
+      removed.length === added.length &&
+      removed.every((one, index) => bare(one.text) === bare(added[index]?.text ?? ''));
+    if (same) out.push(...added.map((one) => ({ sign: ' ' as const, text: one.text })));
+    else out.push(...removed, ...added);
+  }
+  return out;
+}
 
 /** Numbers each line from the hunk header above it: old side for removed lines, new side for added ones. */
 function numbered(lines: DiffLine[]): Row[] {
   let old = 0;
   let next = 0;
-  return lines.map((line) => {
+  return lines.map((line, position) => {
     const hunk = line.sign === ' ' ? HUNK.exec(line.text) : null;
     if (hunk) {
       old = Number(hunk[1]);
       next = Number(hunk[2]);
-      return { ...line, hunk: true, old: null, new: null, at: next };
+      return { ...line, position, hunk: true, old: null, new: null, at: next };
     }
-    if (line.sign === '+') return { ...line, hunk: false, old: null, new: next++, at: next };
-    if (line.sign === '-') return { ...line, hunk: false, old: old++, new: null, at: next };
-    return { ...line, hunk: false, old: old++, new: next++, at: next };
+    if (line.sign === '+') return { ...line, position, hunk: false, old: null, new: next++, at: next };
+    if (line.sign === '-') return { ...line, position, hunk: false, old: old++, new: null, at: next };
+    return { ...line, position, hunk: false, old: old++, new: next++, at: next };
   });
 }
 
@@ -71,6 +103,7 @@ function HunkRow({ text, span }: { text: string; span: number }) {
 /** One line of a unified diff. Memoized: a thousand-line file does not redraw its lines when one comment box opens. */
 const UnifiedRow = memo(function UnifiedRow({
   row,
+  tokens,
   numbers,
   commentable,
   onAdd,
@@ -78,6 +111,8 @@ const UnifiedRow = memo(function UnifiedRow({
   span,
 }: {
   row: Row;
+  /** The line's highlighted tokens, once read. */
+  tokens: DualToken[] | undefined;
   numbers: boolean;
   commentable: boolean;
   onAdd: (line: number) => void;
@@ -108,7 +143,7 @@ const UnifiedRow = memo(function UnifiedRow({
             </button>
           )}
         </td>
-        <td className="pr-4 whitespace-pre">{row.text}</td>
+        <td className="pr-4 whitespace-pre">{tokens ? <TokenText tokens={tokens} /> : row.text}</td>
       </tr>
       <Below span={span} node={below} />
     </>
@@ -119,8 +154,18 @@ const UnifiedRow = memo(function UnifiedRow({
  * A unified diff: green added lines, red removed ones, blue hunk headers, with line numbers when hunks give them. With
  * `comments`, hovering an added or unchanged line shows a `+` that opens a comment on it, and threads sit under lines.
  */
-export const DiffLines = memo(function DiffLines({ lines, comments }: { lines: DiffLine[]; comments?: LineComments }) {
+export const DiffLines = memo(function DiffLines({
+  lines,
+  comments,
+  path = '',
+}: {
+  lines: DiffLine[];
+  comments?: LineComments;
+  /** The file's name, whose language colours its lines. */
+  path?: string;
+}) {
   const rows = useMemo(() => numbered(lines), [lines]);
+  const tokens = useDiffTokens(lines, path, isHunk);
   const numbers = rows.some((row) => row.hunk);
   const span = numbers ? 4 : 2;
   // The rows get one function that always calls the latest `onAdd`, so a new comments object redraws none of them.
@@ -140,6 +185,7 @@ export const DiffLines = memo(function DiffLines({ lines, comments }: { lines: D
                 // biome-ignore lint/suspicious/noArrayIndexKey: diff lines have no id
                 key={index}
                 row={row}
+                tokens={tokens(index)}
                 numbers={numbers}
                 commentable={comments !== undefined}
                 onAdd={onAdd}
@@ -181,21 +227,33 @@ function paired(rows: Row[]): Pair[] {
   return out;
 }
 
-function Half({ row, side }: { row: Row | null; side: 'old' | 'new' }) {
+function Half({
+  row,
+  side,
+  tokens,
+}: {
+  row: Row | null;
+  side: 'old' | 'new';
+  tokens: (position: number) => DualToken[] | undefined;
+}) {
   if (!row) return <td colSpan={3} className="bg-neutral-200/60" />;
   const look = LOOK[row.sign];
+  const line = tokens(row.position);
   return (
     <>
       <td className={`${GUTTER} ${look.gutter}`}>{side === 'old' ? row.old : row.new}</td>
       <td className={`w-px select-none pr-1 pl-1.5 align-top ${look.row} ${look.sign}`}>{SIGN[row.sign]}</td>
-      <td className={`w-1/2 pr-3 whitespace-pre-wrap break-all ${look.row}`}>{row.text}</td>
+      <td className={`w-1/2 pr-3 whitespace-pre-wrap break-all ${look.row}`}>
+        {line ? <TokenText tokens={line} /> : row.text}
+      </td>
     </>
   );
 }
 
 /** The old file on the left, the new on the right, line against line. */
-export const SplitDiff = memo(function SplitDiff({ lines }: { lines: DiffLine[] }) {
+export const SplitDiff = memo(function SplitDiff({ lines, path = '' }: { lines: DiffLine[]; path?: string }) {
   const pairs = useMemo(() => paired(numbered(lines)), [lines]);
+  const tokens = useDiffTokens(lines, path, isHunk);
   return (
     <div className="overflow-x-auto">
       <table className={`${TABLE} table-fixed`}>
@@ -215,8 +273,8 @@ export const SplitDiff = memo(function SplitDiff({ lines }: { lines: DiffLine[] 
             ) : (
               // biome-ignore lint/suspicious/noArrayIndexKey: diff lines have no id
               <tr key={index} className="border-line">
-                <Half row={pair.left} side="old" />
-                <Half row={pair.right} side="new" />
+                <Half row={pair.left} side="old" tokens={tokens} />
+                <Half row={pair.right} side="new" tokens={tokens} />
               </tr>
             ),
           )}

@@ -1,11 +1,48 @@
-import { RemovedRepoSessions, type Repo } from '@ops-console/shared';
-import { useState } from 'react';
+import { GitHost, RemovedRepoSessions, type Repo } from '@ops-console/shared';
+import { useRef, useState } from 'react';
 import { Button } from '../components/ui/button';
+import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { BranchIcon, TrashIcon } from '../components/ui/icons';
+import { usePublishRepo } from '../lib/git-queries';
 import { useRemoveRepo } from '../lib/queries';
-import { RepoIssueTracker } from './issue-tracker';
-import { ProjectFileLine, RepoAvatar } from './project-file-panel';
+import { RepoAvatar } from './project-file-panel';
 import { tidyPath } from './tidy-path';
+
+/** A local Repo with no Git host may be published to GitHub; one with an origin elsewhere is refused with why. */
+const publishable = (repo: Repo) => repo.host === GitHost.Local && repo.remote_slug === null && !repo.missing;
+
+/** Publish: a private GitHub repository through the operator's CLI, named as typed, set as origin and pushed. */
+function PublishDialog({ repo, onClose }: { repo: Repo; onClose: () => void }) {
+  const publish = usePublishRepo();
+  const [name, setName] = useState(repo.name);
+  const field = useRef<HTMLInputElement>(null);
+  return (
+    <ConfirmDialog
+      title={`Publish ${repo.name} to GitHub`}
+      action="Publish"
+      pending={publish.isPending}
+      disabled={!/^[A-Za-z0-9._-]+$/.test(name.trim())}
+      error={publish.error?.message ?? null}
+      initialFocus={field}
+      onConfirm={() => publish.mutate({ id: repo.id, name: name.trim() }, { onSuccess: onClose })}
+      onCancel={onClose}
+    >
+      <p className="m-0 mb-2">
+        Makes a private repository on your GitHub account with the GitHub CLI, sets it as origin and pushes the current
+        branch.
+      </p>
+      <label className="flex flex-col gap-1 text-xs">
+        Repository name
+        <input
+          ref={field}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          className="rounded-md border border-divider bg-card px-2.5 py-1.5 font-mono text-[13px] text-text outline-none focus:border-accent-400"
+        />
+      </label>
+    </ConfirmDialog>
+  );
+}
 
 const sessionsOf = (count: number) => (count === 0 ? 'No Sessions' : count === 1 ? '1 Session' : `${count} Sessions`);
 
@@ -13,6 +50,7 @@ const sessionsOf = (count: number) => (count === 0 ? 'No Sessions' : count === 1
 export function RepoCard({ repo }: { repo: Repo }) {
   const remove = useRemoveRepo();
   const [confirming, setConfirming] = useState(false);
+  const [publishing, setPublishing] = useState(false);
   return (
     <li
       aria-label={repo.name}
@@ -95,8 +133,18 @@ export function RepoCard({ repo }: { repo: Repo }) {
             <span className="ml-auto flex-none text-neutral-700">{sessionsOf(repo.session_count)}</span>
           </div>
         )}
-        {!confirming && <RepoIssueTracker repo={repo} />}
-        {!repo.missing && !confirming && <ProjectFileLine repo={repo} />}
+        {!confirming && publishable(repo) && (
+          <div className="flex items-center gap-2 text-xs">
+            <span className="text-neutral-700">No Git host yet.</span>
+            <button
+              type="button"
+              className="cursor-pointer border-0 bg-transparent p-0 text-xs text-accent underline-offset-2 hover:underline"
+              onClick={() => setPublishing(true)}
+            >
+              Publish to GitHub
+            </button>
+          </div>
+        )}
         {repo.missing && !confirming && (
           <div className="text-xs text-accent-700">This folder is gone from the machine.</div>
         )}
@@ -112,6 +160,7 @@ export function RepoCard({ repo }: { repo: Repo }) {
           </div>
         )}
       </div>
+      {publishing && <PublishDialog repo={repo} onClose={() => setPublishing(false)} />}
       {!confirming && (
         <button
           type="button"

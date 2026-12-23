@@ -125,8 +125,18 @@ class DevServer {
           'text/html',
           '<title>start</title><script>alert("hi"); document.title = confirm("sure?") ? "yes" : "no";</script>',
         );
+      case '/prompt':
+        return send(
+          'text/html',
+          '<title>start</title><script>document.title = prompt("name?", "ada") ?? "none";</script>',
+        );
       case '/download':
         return send('text/html', '<title>Download</title><script>location = "/file.bin";</script>');
+      case '/later':
+        return send(
+          'text/html',
+          '<title>Later</title><select id="s" aria-label="Size"><option value="s">Small</option><option value="l">Large</option></select><script>setTimeout(() => { const p = document.createElement("p"); p.id = "late"; p.textContent = "arrived"; document.body.append(p); }, 600);</script>',
+        );
       case '/file.bin':
         return send('application/octet-stream', 'bytes', { 'content-disposition': 'attachment; filename="file.bin"' });
       default:
@@ -974,13 +984,36 @@ describe.skipIf(!chromePath)('Session browser in a real Chrome', () => {
       expect(status).toBe(404);
     });
 
-    it('reports a dialog, declines a confirm and refuses a download', async () => {
+    it('holds the page on a dialog until it is answered, and refuses a download', async () => {
       const created = await openTab(h, session);
       const viewer = await watch(h.daemon, created.id);
+      const dialogOf = async () => (await state(h, session)).tabs.find((t) => t.id === created.id)?.dialog ?? null;
       await h.http.patch(`/browser/tabs/${created.id}`, { url: `${dev.url}/dialogs` });
-      await settled(h, session, created.id, (t) => t.title === 'no');
+      expect(await until(dialogOf, (d) => d !== null, 'the alert')).toMatchObject({ kind: 'alert', message: 'hi' });
+      // The page's script waits: nothing past the alert has run.
+      expect((await state(h, session)).tabs[0]?.title).not.toBe('yes');
+      await h.http.patch(`/browser/tabs/${created.id}`, { dialog: { accept: true } });
+      expect(await until(dialogOf, (d) => d?.kind === 'confirm', 'the confirm')).toMatchObject({ message: 'sure?' });
+      await h.http.patch(`/browser/tabs/${created.id}`, { dialog: { accept: true } });
+      expect(await settled(h, session, created.id, (t) => t.title === 'yes')).toMatchObject({ dialog: null });
+      const none = await h.http.patch(`/browser/tabs/${created.id}`, { dialog: { accept: true } });
+      expect(none.status).toBe(409);
+
+      await h.http.patch(`/browser/tabs/${created.id}`, { url: `${dev.url}/prompt` });
+      expect(await until(dialogOf, (d) => d !== null, 'the prompt')).toMatchObject({
+        kind: 'prompt',
+        default_value: 'ada',
+      });
+      await h.http.patch(`/browser/tabs/${created.id}`, { dialog: { accept: true, prompt_text: 'grace' } });
+      await settled(h, session, created.id, (t) => t.title === 'grace');
+
+      // A navigation drops the dialog it would wait on.
+      await h.http.patch(`/browser/tabs/${created.id}`, { url: `${dev.url}/dialogs` });
+      await until(dialogOf, (d) => d !== null, 'the next alert');
+      await h.http.patch(`/browser/tabs/${created.id}`, { url: `${dev.url}/blank` });
+      expect(await settled(h, session, created.id, (t) => t.title === 'Blank')).toMatchObject({ dialog: null });
+
       const kinds = () => viewer.messages.flatMap((m) => (m.type === 'dialog' ? [m.kind] : []));
-      expect(kinds()).toEqual(['alert', 'confirm']);
       await h.http.patch(`/browser/tabs/${created.id}`, { url: `${dev.url}/download` });
       await until(kinds, (all) => all.includes('download'), 'the download notice');
       const notice = viewer.messages.find((m) => m.type === 'dialog' && m.kind === 'download');
@@ -1176,6 +1209,58 @@ describe.skipIf(!chromePath)('Session browser in a real Chrome', () => {
       expect(network).toContainEqual({ method: 'GET', url: `${dev.url}/app.js`, status: 200 });
       expect(network).toContainEqual({ method: 'GET', url: 'http://example.invalid/data', status: null });
       expect(await h.tools.consoleEntries(session, 1, tabId)).toHaveLength(1);
+    });
+
+    it('wait for text, list and size tabs, answer a dialog, pick a select option, and close a tab', async () => {
+      const { tab_id: tabId } = await h.tools.open(session, `${dev.url}/later`);
+      const waited = await h.tools.waitFor(session, { text: 'arrived' }, tabId);
+      expect(waited.url).toBe(`${dev.url}/later`);
+      await h.tools.waitFor(session, { selector: '#late' }, tabId);
+      const late = await rejection(h.tools.waitFor(session, { text: 'never here', timeout_ms: 300 }, tabId));
+      expect(late.status).toBe(408);
+
+      const { snapshot } = await h.tools.snapshot(session, tabId);
+      const ref = /combobox "Size"[^\n]*\[ref=(\w+)\]/.exec(snapshot)?.[1] as string;
+      expect((await h.tools.select(session, ref, ['Large'], tabId)).selected).toEqual(['l']);
+
+      expect(h.tools.tabs(session)).toMatchObject([{ tab_id: tabId, opened_by: 'agent', operator_control: false }]);
+      const sized = await h.tools.resize(session, { preset: 'iphone-se' }, tabId);
+      expect(sized.viewport).toMatchObject({ preset: 'iphone-se' });
+      const dark = await h.tools.setAppearance(session, 'dark', tabId);
+      expect(dark.appearance).toBe('dark');
+      expect(await read(h, session, tabId, `matchMedia('(prefers-color-scheme: dark)').matches`)).toBe(true);
+      expect((await rejection(h.tools.resize(session, { preset: 'nope' }, tabId))).status).toBe(400);
+
+      const shown = await h.tools.open(session, `${dev.url}/dialogs`, tabId);
+      expect(shown.dialog).toMatchObject({ kind: 'alert', message: 'hi' });
+      const blocked = await rejection(h.tools.snapshot(session, tabId));
+      expect(blocked.code).toBe(ErrorCode.DialogOpen);
+      await h.tools.dialog(session, true, undefined, tabId);
+      await until(
+        async () => h.tools.tabStatus(session, tabId).dialog,
+        (dialog) => dialog?.kind === 'confirm',
+        'the confirm',
+      );
+      await h.tools.dialog(session, false, undefined, tabId);
+      await settled(h, session, tabId, (t) => t.title === 'no');
+      expect((await rejection(h.tools.dialog(session, true, undefined, tabId))).status).toBe(409);
+
+      expect(await h.tools.closeTab(session, tabId)).toEqual({ closed: tabId });
+      expect(h.tools.tabs(session)).toEqual([]);
+    });
+
+    it('keep a screenshot and a recording in the Output files', async () => {
+      const { tab_id: tabId } = await h.tools.open(session, `${dev.url}/`);
+      const shot = await h.tools.saveScreenshot(session, tabId);
+      expect(shot.name).toMatch(/\.(png|jpe?g)$/);
+      expect(shot.size).toBeGreaterThan(0);
+      await h.tools.startRecording(session, tabId);
+      expect(h.tools.tabStatus(session, tabId).recording).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      const video = await h.tools.stopRecording(session);
+      expect(video.size).toBeGreaterThan(0);
+      expect(h.tools.tabStatus(session, tabId).recording).toBe(false);
+      expect((await rejection(h.tools.stopRecording(session))).status).toBe(409);
     });
 
     it('show the operator the tab is in use while a call runs', async () => {

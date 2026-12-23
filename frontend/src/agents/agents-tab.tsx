@@ -5,7 +5,7 @@ import {
   agentOf,
   type ClaudeAccount,
   Effort,
-  HARNESS_AGENTS,
+  MANAGE_USAGE_URL,
   Model,
   RUNNABLE_AGENTS,
   type SessionDefaults,
@@ -13,6 +13,7 @@ import {
   type SmartPick,
   siblingInitials,
   THRESHOLD_RULE,
+  usageWindows,
 } from '@ops-console/shared';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Section } from '../app/page';
@@ -39,9 +40,10 @@ import {
   useRemoveAccount,
   useStartLogin,
 } from '../lib/queries';
-import { useScopes } from '../lib/remote-queries';
 import { ascending } from '../lib/sort';
-import { ICON_BUTTON, Icon, RefreshAll, RefreshIcon, UseIcon } from './account-actions';
+import { settingAnchor } from '../settings/setting-row';
+import { SettingTools } from '../settings/settings-scope';
+import { CheckAll, ICON_BUTTON, Icon, RefreshAll, RefreshIcon, UseIcon } from './account-actions';
 import { AccountSettingsPanel } from './account-settings-panel';
 import { AccountSwitch, AllDisabledBanner, allDisabled, successorOf } from './account-switch';
 import {
@@ -52,7 +54,9 @@ import {
   useBeginSignIn,
 } from './agent-sign-in';
 import { CliProxyHub } from './cliproxy-hub';
+import { ModelPreferencesSection } from './model-preferences-section';
 import { ACCESS_MODES, AGENTS, EFFORTS, MODELS, NO_WINDOWS, useModelOptions } from './options';
+import { ResetCredits } from './reset-credits';
 import { SignInLinkDialog } from './sign-in-link-dialog';
 import { ago, FIVE_HOUR_HOT, UsageBar, WEEKLY_HOT } from './usage-bar';
 
@@ -153,10 +157,9 @@ function AccountRow({
   const [removing, setRemoving] = useState(false);
   const [configuring, setConfiguring] = useState(false);
   const claude = account.agent === Agent.Claude;
-  // Other agents' sign-ins return to a loopback address, so they finish only in a browser on the console's machine.
-  const { remote, machine } = useScopes();
   const runnable = RUNNABLE_AGENTS.includes(account.agent);
   const name = AGENT_NAME[account.agent];
+  const windows = usageWindows(account.agent);
   // Claude Code's Refresh reads its usage; another agent's checks its sign-in.
   const refresh = claude ? readUsage : check;
   const error = login.error ?? cancel.error ?? logout.error ?? remove.error ?? refresh.error ?? activate.error;
@@ -231,28 +234,33 @@ function AccountRow({
                   ? 'Finish signing in with Anthropic in your browser.'
                   : 'Not signed in.'}
           </div>
-        ) : runnable && HARNESS_AGENTS.includes(account.agent) ? (
+        ) : runnable && windows.short === null && windows.long === null ? (
           <div className="text-xs text-neutral-700">{NO_WINDOWS(name)}</div>
         ) : runnable ? (
           <>
-            <UsageBar
-              label="5-hour"
-              tip="How much of this account's 5-hour usage window is used. It empties again at the reset."
-              pct={account.five_hour_pct}
-              resetsAt={account.five_hour_resets_at}
-              accentAt={FIVE_HOUR_HOT}
-            />
-            <UsageBar
-              label="Weekly"
-              tip="How much of this account's weekly usage is used. It empties again at the weekly reset."
-              pct={account.weekly_pct}
-              resetsAt={account.weekly_resets_at}
-              accentAt={WEEKLY_HOT}
-            />
+            {windows.short !== null && (
+              <UsageBar
+                label={windows.short}
+                tip="How much of this account's 5-hour usage window is used. It empties again at the reset."
+                pct={account.five_hour_pct}
+                resetsAt={account.five_hour_resets_at}
+                accentAt={FIVE_HOUR_HOT}
+              />
+            )}
+            {windows.long !== null && (
+              <UsageBar
+                label={windows.long}
+                tip={`How much of this account's ${windows.long.toLowerCase()} usage is used. It empties again at the ${windows.long.toLowerCase()} reset.`}
+                pct={account.weekly_pct}
+                resetsAt={account.weekly_resets_at}
+                accentAt={WEEKLY_HOT}
+              />
+            )}
           </>
         ) : (
           <div className="text-xs text-neutral-700">Signed in. Sessions on {name} arrive with its agent driver.</div>
         )}
+        {claude && account.signed_in && <ResetCredits account={account} />}
         {error && (
           <div role="alert" className="text-xs text-accent-700">
             {error.message}
@@ -270,13 +278,34 @@ function AccountRow({
             · {ago(account.usage_error.at)}
           </div>
         )}
-        {account.signed_in && (runnable || !account.enabled) && (
-          <div className="text-xs text-neutral-700">
-            {account.enabled
-              ? [account.smart_note, account.usage_seen_at && `usage seen ${ago(account.usage_seen_at)}`]
-                  .filter(Boolean)
-                  .join(' · ')
-              : 'Disabled: skipped by Use, Smart pick and failover. Runs going on it finish.'}
+        {account.signed_in && (
+          <div className="flex flex-wrap items-center gap-x-1 text-xs text-neutral-700">
+            <span>
+              {!account.enabled
+                ? 'Disabled: skipped by Use, Smart pick and failover. Runs going on it finish.'
+                : [
+                    runnable && account.smart_note,
+                    claude && !account.read_usage && 'usage reading off',
+                    runnable && account.usage_seen_at && `usage seen ${ago(account.usage_seen_at)}`,
+                    account.last_checked_at && `checked ${ago(account.last_checked_at)}`,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+            </span>
+            {MANAGE_USAGE_URL[account.agent] && (
+              <>
+                <span aria-hidden>·</span>
+                <a
+                  href={MANAGE_USAGE_URL[account.agent]}
+                  target="_blank"
+                  rel="noreferrer"
+                  title={`Open ${name}'s own usage page for this plan`}
+                  className="text-accent-700 underline-offset-2 hover:underline"
+                >
+                  Manage usage
+                </a>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -305,6 +334,16 @@ function AccountRow({
                   Sign in again
                 </Button>
               )}
+              {!account.signed_in && (
+                <Button
+                  className={ROW_BUTTON}
+                  title="Stop this sign-in and keep the account, not signed in, to sign in later"
+                  disabled={cancel.isPending}
+                  onClick={() => cancel.mutate({ id: account.id, keep: true })}
+                >
+                  Skip for now
+                </Button>
+              )}
               <Button
                 className={ROW_BUTTON}
                 title="Stop this sign-in. A new account that never signed in is removed."
@@ -325,14 +364,6 @@ function AccountRow({
                   onClick={startLogin}
                 >
                   {account.signed_in ? 'Sign in again' : 'Sign in'}
-                </Button>
-              ) : remote ? (
-                <Button
-                  className={ROW_BUTTON}
-                  disabled
-                  title="This sign-in returns to the console’s own machine: open the console there to finish it"
-                >
-                  Sign in on {machine ?? 'its machine'}
                 </Button>
               ) : (
                 <SignInMenu
@@ -471,9 +502,12 @@ function Switches({
   };
   return (
     <>
-      <div className="flex items-center gap-4 px-5 py-4">
+      <div id={settingAnchor('auto-switch')} className="flex scroll-mt-6 items-center gap-4 px-5 py-4">
         <div className="flex-1">
-          <div className="font-semibold">Auto-switch accounts</div>
+          <div className="flex flex-wrap items-center gap-x-2 font-semibold">
+            Auto-switch accounts
+            <SettingTools setting="auto-switch" />
+          </div>
           <div className="text-xs text-neutral-700">
             When the active account reaches {setting.threshold}% of its 5-hour window, the session moves to the next
             account with room. Once every account is past {setting.threshold}%, each is used to 100%, most room first.
@@ -529,9 +563,15 @@ function Switches({
           onChange={(auto_switch) => save({ auto_switch })}
         />
       </div>
-      <div className="flex items-center gap-4 border-t border-line px-5 py-4">
+      <div
+        id={settingAnchor('smart-usage')}
+        className="flex scroll-mt-6 items-center gap-4 border-t border-line px-5 py-4"
+      >
         <div className="flex-1">
-          <div className="font-semibold">Smart usage</div>
+          <div className="flex flex-wrap items-center gap-x-2 font-semibold">
+            Smart usage
+            <SettingTools setting="smart-usage" />
+          </div>
           <div className="text-xs text-neutral-700">
             Uses the account whose weekly quota would otherwise go unused first: weekly % left ÷ days until weekly
             reset. Accounts past the threshold are skipped until every one is; a run stopped by limits carries on when
@@ -718,18 +758,21 @@ function SwitchingSection({
 
 /** One row of the defaults: its icon, what it sets, and the control. */
 function DefaultRow({
+  setting,
   icon,
   label,
   description,
   children,
 }: {
+  /** The row's id in Settings' registry: its search anchor, Reset and Repo marks. */
+  setting: string;
   icon: ReactNode;
   label: string;
   description: string;
   children: ReactNode;
 }) {
   return (
-    <div className="flex items-center gap-4 px-5 py-4">
+    <div id={settingAnchor(setting)} className="flex scroll-mt-6 items-center gap-4 px-5 py-4">
       <span className="flex size-9 flex-none items-center justify-center rounded-lg bg-accent-100 text-accent-700">
         <svg
           width="17"
@@ -745,7 +788,10 @@ function DefaultRow({
         </svg>
       </span>
       <div className="min-w-0 flex-1">
-        <div className="font-semibold">{label}</div>
+        <div className="flex flex-wrap items-center gap-x-2 font-semibold">
+          {label}
+          <SettingTools setting={setting} />
+        </div>
         <div className="text-xs text-neutral-700">{description}</div>
       </div>
       {children}
@@ -822,7 +868,12 @@ function DefaultsSection({
       sub="Every agent the console starts begins with these: Sessions, Monitor Verify and Fix, and Agent Review. Change them for one session from its Model, Effort and Access chips."
     >
       <div className="divide-y divide-line">
-        <DefaultRow icon={DEFAULT_ICONS.agent} label="Default agent" description="The agent new sessions run on.">
+        <DefaultRow
+          setting="default-agent"
+          icon={DEFAULT_ICONS.agent}
+          label="Default agent"
+          description="The agent new sessions run on."
+        >
           <Dropdown
             label="Default agent"
             value={agent}
@@ -840,6 +891,7 @@ function DefaultsSection({
           />
         </DefaultRow>
         <DefaultRow
+          setting="default-model"
           icon={DEFAULT_ICONS.model}
           label="Default model"
           description={
@@ -857,6 +909,7 @@ function DefaultsSection({
           />
         </DefaultRow>
         <DefaultRow
+          setting="default-effort"
           icon={DEFAULT_ICONS.effort}
           label="Default effort"
           description="How much the agent thinks before acting."
@@ -870,6 +923,7 @@ function DefaultsSection({
           />
         </DefaultRow>
         <DefaultRow
+          setting="default-access"
           icon={DEFAULT_ICONS.access_mode}
           label="Default access"
           description="What the agent may do without asking. Full access asks about nothing."
@@ -949,11 +1003,14 @@ export function AccountsPane() {
         </div>
       )}
       <section aria-label="Agent accounts" className="mb-8">
-        <div className="mb-4 px-1">
-          <h2 className="m-0 text-[15px]">Agent accounts</h2>
-          <p className="mt-1 mb-0 text-xs text-neutral-700">
-            Each agent runs on its own accounts. Add one below; it joins its agent's group.
-          </p>
+        <div className="mb-4 flex flex-wrap items-start gap-3 px-1">
+          <div className="min-w-0 flex-1">
+            <h2 className="m-0 text-[15px]">Agent accounts</h2>
+            <p className="mt-1 mb-0 text-xs text-neutral-700">
+              Each agent runs on its own accounts. Add one below; it joins its agent's group.
+            </p>
+          </div>
+          {list.some((account) => account.signed_in) && !proxied && <CheckAll list={list} />}
         </div>
         <AddAccountGrid list={list} proxied={proxied} onClaudeLink={setLinkFor} onDialog={setSignIn} />
         {AGENTS.map((agent) => {
@@ -994,6 +1051,7 @@ export function AccountsPane() {
             />
           </Paused>
           <DefaultsSection defaults={settings.data.data.session_defaults} accounts={list} pick={meta.smart_pick} />
+          <ModelPreferencesSection />
         </>
       )}
     </div>

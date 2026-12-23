@@ -109,6 +109,9 @@ describe('what the rows add up to', () => {
         .slice(0, 4)
         .reduce((total, one) => total + (one.lines ? one.lines.reduce((s, l) => s + sumTokens(l), 0) : 777), 0),
     );
+    // The Tokens view stacks each day by account: the parts add up to the day.
+    for (const day of all.days) expect(sum(day.by_account.map((one) => one.tokens))).toBe(day.tokens);
+    expect(sum(all.days.map((day) => day.tokens))).toBe(all.totals.total_tokens);
   });
 
   it('stacks a day by what its runs were for, and a run from before purposes by its Session’s kind', () => {
@@ -287,7 +290,20 @@ describe('account usage from real runs', () => {
     const second = report.accounts.find((one: { label: string }) => one.label === 'personal@example.com');
     expect(first).toMatchObject({ runs: 1, subagents: 1 });
     expect(second).toMatchObject({ runs: 1, subagents: 0 });
-    expect(Object.keys(report).sort()).toEqual(['account_id', 'accounts', 'days', 'from', 'range', 'to', 'totals']);
+    expect(Object.keys(report).sort()).toEqual([
+      'account_id',
+      'accounts',
+      'cache_savings_usd',
+      'cost_by_type',
+      'days',
+      'from',
+      'hours',
+      'models',
+      'range',
+      'to',
+      'totals',
+      'unpriced_tokens',
+    ]);
     const today = (await api(daemon).get('/agent-runs/usage')).body.data;
     expect(report.totals.cost_usd).toBeCloseTo(today.cost_usd, 8);
     expect(report.totals.total_tokens).toBe(today.tokens);

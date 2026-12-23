@@ -9,23 +9,18 @@ import {
 } from '@ops-console/shared';
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { z } from 'zod';
+import { contextMenuHandlers } from '../components/ui/context-menu';
 import { DiffStat } from '../components/ui/diff';
 import { Dropdown, type DropdownOption } from '../components/ui/dropdown';
 import { CopyIcon } from '../components/ui/icons';
 import { useCopy } from '../lib/clipboard';
-import {
-  type DiffRequest,
-  useCheckpoints,
-  useDiffCommits,
-  useDiffRefs,
-  useOpenFile,
-  useSessionDiff,
-} from '../lib/queries';
+import { type FileOpener, type FileTarget, fileMenuEntries, useFileOpener, useSessionFile } from '../lib/editors';
+import { type DiffRequest, useCheckpoints, useDiffCommits, useDiffRefs, useSessionDiff } from '../lib/queries';
 import { randomId } from '../lib/random-id';
 import { setStored, useStored } from '../lib/remember';
 import { ago, when } from '../monitor/scan-scope';
 import { DiffFileTree } from './diff-file-tree';
-import { DiffFileView } from './diff-file-view';
+import { DiffFileView, type FileContext } from './diff-file-view';
 import { DIFF_SETTINGS, useDiffSetting, useIgnoreWhitespace } from './diff-settings';
 import { addReviewComment, removeReviewComment, useReviewComments } from './review-comments';
 import { isTestFile } from './test-files';
@@ -35,13 +30,19 @@ export const DIFF_PANEL = { key: 'workspace.session-diff-width', initial: 560, n
 
 /**
  * What the panel shows (T3 Code's diff sources): Changes, the branch against its base; Uncommitted, the working tree
- * against HEAD; one turn, or the latest; one commit of the branch. `repo_id` picks an Opened Repo for the git sources.
+ * against HEAD; one turn, a range of turns `from` to `turn`, or the latest; one commit of the branch. `repo_id` picks an
+ * Opened Repo, its git or its Turn checkpoints.
  */
 const selectionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('branch'), base: z.string().nullable(), repo_id: z.string().nullable() }),
   z.object({ kind: z.literal('uncommitted'), repo_id: z.string().nullable() }),
-  z.object({ kind: z.literal('latest') }),
-  z.object({ kind: z.literal('turn'), turn: z.number().int() }),
+  z.object({ kind: z.literal('latest'), repo_id: z.string().nullable().default(null) }),
+  z.object({
+    kind: z.literal('turn'),
+    turn: z.number().int(),
+    from: z.number().int().nullable().default(null),
+    repo_id: z.string().nullable().default(null),
+  }),
   z.object({
     kind: z.literal('commit'),
     sha: z.string(),
@@ -58,13 +59,13 @@ const BRANCH: DiffSelection = { kind: 'branch', base: null, repo_id: null };
 
 function defaultSelection(source: 'branch' | 'uncommitted' | 'latest'): DiffSelection {
   if (source === 'uncommitted') return { kind: 'uncommitted', repo_id: null };
-  if (source === 'latest') return { kind: 'latest' };
+  if (source === 'latest') return { kind: 'latest', repo_id: null };
   return BRANCH;
 }
 
 /** Points the Session's panel at its latest turn, as a turn that changed enough does when it ends. */
 export function showLatestTurn(sessionId: string): void {
-  setStored(selectionKey(sessionId), selectionSchema, BRANCH, { kind: 'latest' });
+  setStored(selectionKey(sessionId), selectionSchema, BRANCH, { kind: 'latest', repo_id: null });
 }
 
 const AUTOMATIC = '__automatic__';
@@ -83,7 +84,18 @@ const STATUS: Record<SessionDiffStatus, { letter: string; tone: string; word: st
  * whitespace, hide test files, the file tree and Find (mod+f). Picking lines in a file leaves a comment for the agent in
  * the composer.
  */
-export function DiffPanel({ session, repos, onClose }: { session: Session; repos: Repo[]; onClose: () => void }) {
+export function DiffPanel({
+  session,
+  repos,
+  onClose,
+  onPreview,
+}: {
+  session: Session;
+  repos: Repo[];
+  onClose: () => void;
+  /** Shows a file in the right panel's File tab. */
+  onPreview?: (target: FileTarget) => void;
+}) {
   const id = session.id;
   const [defaultSource, setDefaultSource] = useStored(DEFAULT_SOURCE.key, DEFAULT_SOURCE.schema, 'branch');
   const [selection, setSelection] = useStored(selectionKey(id), selectionSchema, defaultSelection(defaultSource));
@@ -97,10 +109,19 @@ export function DiffPanel({ session, repos, onClose }: { session: Session; repos
   const [hideTests, setHideTests] = useDiffSetting(DIFF_SETTINGS.hideTests);
   const [comments] = useReviewComments(id);
 
+  // An Opened Repo closed since is no longer read: the Session's own folder is.
+  const pickedRepoId = 'repo_id' in selection ? selection.repo_id : null;
+  const repoId = pickedRepoId && session.extra_repo_ids.includes(pickedRepoId) ? pickedRepoId : null;
+
   const checkpoints = useCheckpoints(id, true);
+  // The turns, each as the picked folder's checkpoint holds it: the Session's own, or an Opened Repo's.
   const turns = useMemo(
-    () => (checkpoints.data?.data ?? []).filter((row) => row.ordinal > 0).sort((a, b) => b.ordinal - a.ordinal),
-    [checkpoints.data],
+    () =>
+      (checkpoints.data?.data ?? [])
+        .filter((row) => row.ordinal > 0)
+        .map((row) => turnIn(row, repoId))
+        .sort((a, b) => b.ordinal - a.ordinal),
+    [checkpoints.data, repoId],
   );
   const latest = turns[0];
   const isTurn = selection.kind === 'latest' || selection.kind === 'turn';
@@ -110,19 +131,21 @@ export function DiffPanel({ session, repos, onClose }: { session: Session; repos
       : selection.kind === 'turn'
         ? (turns.find((row) => row.ordinal === selection.turn)?.ordinal ?? latest?.ordinal ?? null)
         : null;
+  // The range's first turn; null for one turn. A first turn after the last one shown is dropped.
+  const from =
+    selection.kind === 'turn' && selection.from !== null && turn !== null && selection.from < turn
+      ? selection.from
+      : null;
   // A turn a rewind took away falls back to the latest one (T3 Code's reconcileTurnSelection).
   useEffect(() => {
     if (selection.kind === 'turn' && checkpoints.isSuccess && !turns.some((row) => row.ordinal === selection.turn)) {
-      setSelection({ kind: 'latest' });
+      setSelection({ kind: 'latest', repo_id: selection.repo_id });
     }
   }, [selection, turns, checkpoints.isSuccess, setSelection]);
 
-  // An Opened Repo closed since is no longer read: the Session's own folder is.
-  const pickedRepoId = 'repo_id' in selection ? selection.repo_id : null;
-  const repoId = pickedRepoId && session.extra_repo_ids.includes(pickedRepoId) ? pickedRepoId : null;
   const base = selection.kind === 'branch' || selection.kind === 'commit' ? selection.base : null;
   const request: DiffRequest = isTurn
-    ? { source: DiffSource.Turn, turn, ignore_whitespace: ignoreWhitespace }
+    ? { source: DiffSource.Turn, turn, from_turn: from, repo_id: repoId, ignore_whitespace: ignoreWhitespace }
     : selection.kind === 'uncommitted'
       ? { source: DiffSource.Uncommitted, repo_id: repoId, ignore_whitespace: ignoreWhitespace }
       : selection.kind === 'commit'
@@ -142,12 +165,12 @@ export function DiffPanel({ session, repos, onClose }: { session: Session; repos
   const commitRow = selection.kind === 'commit' ? commits.data?.commits.find((one) => one.sha === selection.sha) : null;
   // A turn's number comes back after a rewind: its time keeps a dropped turn's comments off the new one.
   const section = isTurn
-    ? `turn:${turn}:${turns.find((row) => row.ordinal === turn)?.created_at ?? ''}`
+    ? `turn:${from ?? turn}-${turn}:${repoId ?? ''}:${turns.find((row) => row.ordinal === turn)?.created_at ?? ''}`
     : selection.kind === 'commit'
       ? `commit:${selection.sha}`
       : `${selection.kind}:${repoId ?? ''}`;
   const sectionTitle = isTurn
-    ? `Turn ${turn ?? '?'}`
+    ? `${from === null ? `Turn ${turn ?? '?'}` : `Turns ${from} to ${turn}`}${repoId === null ? '' : ` in ${pickedRepo?.name ?? 'the Opened Repo'}`}`
     : selection.kind === 'commit'
       ? (diff.data?.commit?.subject ?? commitRow?.subject ?? `Commit ${selection.sha.slice(0, 7)}`)
       : selection.kind === 'uncommitted'
@@ -219,10 +242,10 @@ export function DiffPanel({ session, repos, onClose }: { session: Session; repos
       setSelection({ kind: 'uncommitted', repo_id: repoId });
       setDefaultSource('uncommitted');
     } else if (value === 'latest') {
-      setSelection({ kind: 'latest' });
+      setSelection({ kind: 'latest', repo_id: repoId });
       setDefaultSource('latest');
     } else if (value.startsWith('turn:')) {
-      setSelection({ kind: 'turn', turn: Number(value.slice(5)) });
+      setSelection({ kind: 'turn', turn: Number(value.slice(5)), from: null, repo_id: repoId });
     } else if (value.startsWith('commit:')) {
       const sha = value.slice(7);
       // Picking the commit shown again goes back to Changes.
@@ -233,13 +256,34 @@ export function DiffPanel({ session, repos, onClose }: { session: Session; repos
   const pickRepo = (value: string) => {
     const next = value === SESSION_FOLDER ? null : value;
     if (next === repoId) return;
-    // A commit or base of the Repo left behind means nothing in the next one.
+    // A commit or base of the Repo left behind means nothing in the next one; a turn is the same turn in it.
     setSelection(
       selection.kind === 'uncommitted'
         ? { kind: 'uncommitted', repo_id: next }
-        : { kind: 'branch', base: null, repo_id: next },
+        : selection.kind === 'latest'
+          ? { kind: 'latest', repo_id: next }
+          : selection.kind === 'turn'
+            ? { ...selection, repo_id: next }
+            : { kind: 'branch', base: null, repo_id: next },
     );
   };
+  const pickFrom = (value: string) => {
+    if (turn === null) return;
+    const first = Number(value);
+    setSelection({ kind: 'turn', turn, from: first < turn ? first : null, repo_id: repoId });
+  };
+  // The turns a range can start from: the shown turn and the ones before it that hold a checkpoint.
+  const fromOptions: DropdownOption<string>[] =
+    turn === null
+      ? []
+      : turns
+          .filter((row) => row.ordinal <= turn)
+          .map((row) => ({
+            value: String(row.ordinal),
+            label: row.ordinal === turn ? `Turn ${turn} only` : `From turn ${row.ordinal}`,
+            description: row.ordinal === turn ? 'This turn’s changes' : `Turns ${row.ordinal} to ${turn} together`,
+            disabled: row.status === 'missing',
+          }));
 
   const sourceValue = isTurn
     ? turn !== null && turn === latest?.ordinal
@@ -293,7 +337,7 @@ export function DiffPanel({ session, repos, onClose }: { session: Session; repos
   ];
   if (base && !baseOptions.some((one) => one.value === base)) baseOptions.push({ value: base, label: base });
 
-  const openFile = useOpenFile(id);
+  const opener = useFileOpener(id);
   const notGit = diff.error?.message.includes('not a git repository') ?? false;
   const waiting = diff.isPending && diff.fetchStatus !== 'idle';
 
@@ -338,7 +382,19 @@ export function DiffPanel({ session, repos, onClose }: { session: Session; repos
           ) : (
             <span className="font-mono text-xs text-neutral-700">{shownSha.slice(0, 7)}</span>
           ))}
-        {!isTurn && opened.length > 0 && (
+        {isTurn && fromOptions.length > 1 && (
+          <Dropdown
+            label="Turn range"
+            caption=""
+            value={String(from ?? turn)}
+            options={fromOptions}
+            onChange={pickFrom}
+            compact
+            align="left"
+            title="Show this turn alone, or several turns up to it together"
+          />
+        )}
+        {opened.length > 0 && (
           <Dropdown
             label="Repository"
             caption=""
@@ -541,9 +597,10 @@ export function DiffPanel({ session, repos, onClose }: { session: Session; repos
             </p>
           ) : (
             <ul aria-label="Changed files" className="m-0 flex list-none flex-col gap-2 p-0">
-              {shown.map((file) => (
+              {shown.map((file, index) => (
                 <FileItem
                   key={file.name}
+                  eager={index < EAGER_FILES}
                   file={file}
                   collapsed={isCollapsed(file)}
                   layout={layout}
@@ -551,22 +608,42 @@ export function DiffPanel({ session, repos, onClose }: { session: Session; repos
                   comments={comments.filter((one) => one.section === section && one.file === file.name)}
                   find={{ query: query.trim(), current: current?.file === file.name ? current.index : null }}
                   onToggle={() => setFold([file.name], !isCollapsed(file))}
-                  onOpen={() => openFile.mutate({ path: file.name, repoId: isTurn ? null : repoId })}
+                  sessionId={id}
+                  request={request}
+                  opener={opener}
+                  folder={repoId === null ? session.folder : (pickedRepo?.path ?? null)}
+                  repoId={repoId}
+                  onPreview={onPreview}
                   onComment={(comment) => addReviewComment(id, { ...comment, id: randomId(), section, sectionTitle })}
                   onRemoveComment={(comment) => removeReviewComment(id, comment)}
                 />
               ))}
             </ul>
           )}
-          {openFile.isError && (
+          {opener.error && (
             <p role="alert" className="m-0 mt-2 px-1 text-xs text-accent-700">
-              {openFile.error.message}
+              {opener.error}
             </p>
           )}
         </div>
         {treeOpen && shown.length > 0 && (
           <div className="flex w-[40%] max-w-72 min-w-40 flex-none flex-col">
-            <DiffFileTree files={shown} selected={revealed} label={`${sectionTitle} files`} onSelect={reveal} />
+            <DiffFileTree
+              files={shown}
+              selected={revealed}
+              label={`${sectionTitle} files`}
+              onSelect={reveal}
+              menu={(name) =>
+                fileMenuEntries(
+                  opener,
+                  { path: name, repoId },
+                  {
+                    absolute: session.folder ? `${session.folder}/${name}` : null,
+                    preview: onPreview ? () => onPreview({ path: name, repoId }) : undefined,
+                  },
+                )
+              }
+            />
           </div>
         )}
       </div>
@@ -574,10 +651,25 @@ export function DiffPanel({ session, repos, onClose }: { session: Session; repos
   );
 }
 
-function turnDescription(row: SessionCheckpoint): string {
-  if (row.status === 'missing') return 'No checkpoint: not a git repository, or git refused the save';
+/**
+ * The turn as the picked folder's checkpoint holds it: the Session's own, or with `repoId` the Opened Repo's at the same
+ * ordinal, `missing` when it has none there (the Repo was opened later). The own folder's turn counts the files the
+ * Opened Repos' checkpoints changed in `elsewhere`.
+ */
+function turnIn(row: SessionCheckpoint, repoId: string | null): SessionCheckpoint & { elsewhere: number } {
+  if (repoId === null) {
+    return { ...row, elsewhere: row.repos.reduce((total, one) => total + one.files.length, 0) };
+  }
+  const own = row.repos.find((one) => one.repo_id === repoId);
+  if (own === undefined) return { ...row, status: 'missing', files: [], additions: 0, deletions: 0, elsewhere: 0 };
+  return { ...row, ...own, elsewhere: 0 };
+}
+
+function turnDescription(row: SessionCheckpoint & { elsewhere: number }): string {
+  if (row.status === 'missing') return 'No checkpoint: not a git repository, opened later, or git refused the save';
   const files = row.files.length;
-  return `${when(row.created_at)} · ${files} ${files === 1 ? 'file' : 'files'} +${row.additions} −${row.deletions}`;
+  const elsewhere = row.elsewhere > 0 ? ` · ${row.elsewhere} more in Opened Repos` : '';
+  return `${when(row.created_at)} · ${files} ${files === 1 ? 'file' : 'files'} +${row.additions} −${row.deletions}${elsewhere}`;
 }
 
 function commitOptions(
@@ -613,10 +705,16 @@ function FileItem({
   wrap,
   comments,
   find,
+  sessionId,
+  request,
+  opener,
+  folder,
+  repoId,
   onToggle,
-  onOpen,
+  onPreview,
   onComment,
   onRemoveComment,
+  eager,
 }: {
   file: SessionDiffFile;
   collapsed: boolean;
@@ -624,20 +722,85 @@ function FileItem({
   wrap: boolean;
   comments: Parameters<typeof DiffFileView>[0]['comments'];
   find: { query: string; current: number | null };
+  sessionId: string;
+  /** The diff shown, whose new side the hidden lines come from. */
+  request: DiffRequest;
+  opener: FileOpener;
+  /** The folder the file is in, on the console's machine. */
+  folder: string | null;
+  repoId: string | null;
   onToggle: () => void;
-  onOpen: () => void;
+  onPreview?: (target: FileTarget) => void;
   onComment: Parameters<typeof DiffFileView>[0]['onComment'];
   onRemoveComment: (id: string) => void;
+  /** Drawn at once, not when a scroll reaches it: the first few files. */
+  eager: boolean;
 }) {
+  // The body draws once a scroll brings it near; until then a box of about its height holds its place, so a long diff
+  // opens at once and a fast scroll draws only the files it stops on.
+  const item = useRef<HTMLLIElement>(null);
+  const [near, setNear] = useState(eager);
+  useEffect(() => {
+    const node = item.current;
+    if (near || !node) return;
+    const seen = new IntersectionObserver((entries) => entries.some((entry) => entry.isIntersecting) && setNear(true), {
+      rootMargin: '800px 0px',
+    });
+    seen.observe(node);
+    return () => seen.disconnect();
+  }, [near]);
+  const drawn = near || find.current !== null || comments.length > 0;
+  const [wantText, setWantText] = useState(false);
+  const fileText = useSessionFile(
+    sessionId,
+    {
+      path: file.name,
+      repoId,
+      source: request.source,
+      commit: request.source === DiffSource.Commit ? request.commit : null,
+      turn: request.source === DiffSource.Turn ? request.turn : null,
+    },
+    wantText && file.status !== SessionDiffStatus.Deleted,
+  );
+  const context: FileContext | undefined =
+    file.status === SessionDiffStatus.Deleted || file.binary
+      ? undefined
+      : {
+          lines: fileText.data?.text == null ? null : fileText.data.text.split('\n'),
+          pending: fileText.isFetching,
+          error: fileText.isError
+            ? fileText.error.message
+            : fileText.data && fileText.data.text === null
+              ? 'the file is not there at this version'
+              : null,
+          load: () => setWantText(true),
+        };
+  const target: FileTarget = { path: file.name, repoId };
+  const menu = contextMenuHandlers(`File ${file.name}`, () =>
+    fileMenuEntries(opener, target, {
+      absolute: folder ? `${folder}/${file.name}` : null,
+      preview: onPreview && file.status !== SessionDiffStatus.Deleted ? () => onPreview(target) : undefined,
+    }),
+  );
+  const onOpen = () => {
+    const first = file.lines.find((line) => /^@@ /.test(line.text));
+    const line = first ? Number(/\+(\d+)/.exec(first.text)?.[1] ?? '') || undefined : undefined;
+    opener.openIn({ ...target, ...(line ? { line } : {}) });
+  };
   const status = STATUS[file.status];
   const slash = file.name.lastIndexOf('/');
-  const folder = slash === -1 ? '' : file.name.slice(0, slash + 1);
+  const dirName = slash === -1 ? '' : file.name.slice(0, slash + 1);
   const baseName = file.name.slice(slash + 1);
   const changed = file.lines.some((line) => line.sign !== ' ');
   const [copied, copy] = useCopy();
   return (
-    <li data-diff-file={file.name} className="overflow-hidden rounded-md border border-line bg-card">
-      <div className="sticky top-0 z-10 flex w-full items-center gap-2 bg-card px-2.5 py-1.5">
+    <li ref={item} data-diff-file={file.name} className="overflow-hidden rounded-md border border-line bg-card">
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: the header's buttons take the keys; this adds their right-click menu */}
+      <div
+        className="sticky top-0 z-10 flex w-full items-center gap-2 bg-card px-2.5 py-1.5"
+        onContextMenu={menu.onContextMenu}
+        onKeyDown={menu.onKeyDown}
+      >
         <button
           type="button"
           aria-expanded={!collapsed}
@@ -668,7 +831,7 @@ function FileItem({
           onClick={onOpen}
           className="flex min-w-16 flex-1 cursor-pointer truncate border-0 bg-transparent p-0 text-left font-mono text-xs hover:underline"
         >
-          <span className="truncate text-neutral-700">{folder}</span>
+          <span className="truncate text-neutral-700">{dirName}</span>
           <span className="flex-none text-text">{baseName}</span>
         </button>
         <button
@@ -694,6 +857,10 @@ function FileItem({
                   ? 'Too big to show.'
                   : 'Empty file.'}
             </Note>
+          ) : !drawn ? (
+            <div aria-busy="true" data-diff-pending="" style={{ height: Math.min(file.lines.length, 400) * 20 }}>
+              <span className="sr-only">The changes show when a scroll reaches them.</span>
+            </div>
           ) : (
             <DiffFileView
               file={file}
@@ -701,6 +868,7 @@ function FileItem({
               wrap={wrap}
               comments={comments}
               find={find}
+              context={context}
               onComment={onComment}
               onRemoveComment={onRemoveComment}
             />
@@ -713,6 +881,9 @@ function FileItem({
     </li>
   );
 }
+
+/** Files drawn as the panel opens; the rest draw as a scroll reaches them. */
+const EAGER_FILES = 8;
 
 function Note({ children }: { children: string }) {
   return <p className="m-0 px-3 py-2 text-xs text-neutral-700">{children}</p>;

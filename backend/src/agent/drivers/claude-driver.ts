@@ -26,7 +26,9 @@ import {
   ApprovalStatus,
   CONNECTOR_SERVERS,
   ConnectorId,
+  DEFAULT_MODEL_OPTIONS,
   Effort,
+  effectiveOptions,
   HealthStatus,
   InteractionMode,
   type LogSource,
@@ -37,6 +39,8 @@ import {
   type SkillCopy,
   type Subagent,
   SubagentStatus,
+  ultrathinkInPrompt,
+  withUltrathink,
 } from '@ops-console/shared';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { type AccountRow, AccountsService, rateLimitInfoSchema } from '../../accounts/accounts.service';
@@ -55,6 +59,7 @@ import { lokiLogsConfig } from '../../monitor/log-source-config';
 import { TriggersService } from '../../triggers/triggers.service';
 import { AGENT_CONFIG, type AgentConfig } from '../agent-config';
 import { Attachments } from '../attachments';
+import { ClaudeTasks } from '../claude-tasks';
 import { ConnectionLookup } from '../connection-lookup';
 import { goalOf, goalRow, isGoalAcknowledgement, nextClaudeGoal } from '../goals';
 import { HandoffSettings } from '../handoff-settings';
@@ -62,13 +67,17 @@ import { LocalToolsNote } from '../local-tools-note';
 import { McpApps } from '../mcp-apps';
 import { mcpScope } from '../mcp-scope';
 import { OutputFiles } from '../output-files';
+import { partialObject } from '../partial-json';
 import {
+  abandonedStep,
   attachResult,
   blockParts,
   contentSchema,
   EDIT_TOOLS,
   questionInputSchema,
+  resultText,
   stepText,
+  streamingStep,
   toolResults,
 } from '../parts';
 import { mergeLines, type UsageLine } from '../pricing';
@@ -80,7 +89,7 @@ import { saidIn } from '../run-failure';
 import { RunStepsLog } from '../run-steps';
 import { isOperatorChat, isTriggerRun, type Run, RunRegistry } from '../runs';
 import { SessionKinds } from '../session-kinds';
-import { extraRepoIds, type SessionRow, SessionsService } from '../sessions.service';
+import { extraRepoIds, modelOptionsOf, type SessionRow, SessionsService } from '../sessions.service';
 import { SETUP_INSTRUCTIONS } from '../setup-tools';
 import {
   bundledSkillDenials,
@@ -94,6 +103,7 @@ import {
 } from '../skill-plugin';
 import { CONSOLE_SUBAGENTS } from '../subagents';
 import { CLASSED_SERVERS, callSummary, isClassedTool, toolNote } from '../tool-classes';
+import { ToolImages } from '../tool-images';
 import { Transcripts } from '../transcripts';
 import { type AgentDriver, type AttemptResult, modelsOf, SUPPORTS } from './agent-driver';
 import {
@@ -104,6 +114,7 @@ import {
   claudeAppHost,
   claudeSupportsMcpApps,
 } from './claude-mcp-apps';
+import { ClaudeModels } from './claude-models';
 import { ConsoleTools } from './console-tools';
 import { OperatorWaits } from './operator-waits';
 import { RunHost } from './run-host';
@@ -115,6 +126,9 @@ import { SteerInput } from './steer-input';
  * wait for the servers they start, up to this long; a run that starts none waits for nothing.
  */
 const MCP_STARTUP_WAIT_MS = '10000';
+
+/** Past this many characters a streaming call's input is read again only until its step can name what it works on. */
+const STREAMED_INPUT_REREAD = 16_000;
 
 /** A spare process nobody used is closed after this long. */
 const WARM_TTL_MS = 60_000;
@@ -217,6 +231,8 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
   /** Each run's query, once its Claude Code process said it serves MCP Apps. */
   private readonly appQueries = new WeakMap<Run, ClaudeAppQuery>();
   private closing = false;
+  /** Background shells and workflows of the runs under way. */
+  private readonly tasks = new ClaudeTasks<Run>((run, index) => this.host.output(run, index));
 
   constructor(
     @Inject(STORE) private readonly store: Store,
@@ -230,6 +246,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     @Inject(SessionKinds) private readonly kinds: SessionKinds,
     @Inject(Transcripts) private readonly transcripts: Transcripts,
     @Inject(Attachments) private readonly attachments: Attachments,
+    @Inject(ToolImages) private readonly images: ToolImages,
     @Inject(OutputFiles) private readonly outputs: OutputFiles,
     @Inject(ConnectionLookup) private readonly connections: ConnectionLookup,
     @Inject(ReachableConnections) private readonly reachable: ReachableConnections,
@@ -242,6 +259,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     @Inject(OperatorWaits) private readonly waits: OperatorWaits,
     @Inject(HandoffSettings) private readonly handoff: HandoffSettings,
     @Inject(McpApps) private readonly mcpApps: McpApps,
+    @Inject(ClaudeModels) private readonly claudeModels: ClaudeModels,
     @Optional() @Inject(SIGN_IN_CHECKS) private readonly signInChecks?: SignInChecks,
   ) {}
 
@@ -341,19 +359,18 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
 
   /**
    * Rewinds the Session's transcript to just before the prompt `messageId`: the Session goes on from a copy cut there,
-   * or anew when nothing comes before it.
+   * or anew when nothing comes before it. The auto-memory writes of the rewound turns are undone.
    */
   async rewind(session: SessionRow, messageId: string): Promise<void> {
     const kind = this.kinds.get(session.kind);
     if (session.sdkSessionId === null || session.accountId === null || !kind) {
       throw new Error('the Session has no Claude Code conversation to rewind');
     }
-    const cut = await this.transcripts.cutBefore(
-      session.sdkSessionId,
-      kind.workingDir(session),
-      this.relay.runDir(session.accountId),
-      messageId,
-    );
+    const workingDir = kind.workingDir(session);
+    const configDir = this.relay.runDir(session.accountId);
+    // Notes the rewound turns wrote to Claude's auto-memory go too, as t3code's rollback does.
+    await this.transcripts.undoAutoMemory(session.sdkSessionId, workingDir, configDir, messageId);
+    const cut = await this.transcripts.cutBefore(session.sdkSessionId, workingDir, configDir, messageId);
     this.sessions.write(session.id, { sdkSessionId: cut });
   }
 
@@ -388,7 +405,12 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
         .all()
         .map((repo) => [repo.id, repo.path]),
     );
-    return ids.flatMap((id) => folders.get(id) ?? []).filter((folder) => folder !== workingDir);
+    return ids
+      .flatMap((id) => {
+        const folder = folders.get(id);
+        return folder === undefined ? [] : [this.kinds.openedRepoFolder(session, id, folder)];
+      })
+      .filter((folder) => folder !== workingDir);
   }
 
   /** The MCP servers of the Connectors that are connected. */
@@ -402,7 +424,8 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
   }
 
   attempt(run: Run, text: string, account: AccountRow): Promise<AttemptResult> {
-    return this.attemptAs(run, text, account, null);
+    const session = this.sessions.get(run.sessionId);
+    return this.attemptAs(run, withUltrathink(text, session.model, session.effort), account, null);
   }
 
   /**
@@ -588,6 +611,8 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     } finally {
       unwatch();
       detachApps();
+      this.abandonCalls(run);
+      this.tasks.stop(run);
       this.appQueries.delete(run);
       // A reply that needed no tool never waited for the code update: the run still ends after it.
       await run.fetching;
@@ -711,6 +736,12 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     }
     // The account's Launch arguments as Claude Code flags; a bare word has no flag to go with and is left out.
     const launchFlags = parseCliArgs(account.launchArgs ?? '').flags;
+    // The Model options the Session's model takes (a harness agent's model takes none), and the 1M window as its id.
+    const chosen =
+      harness === null
+        ? effectiveOptions(modelOptionsOf(session), this.claudeModels.capabilities(session.model))
+        : DEFAULT_MODEL_OPTIONS;
+    const runModel = chosen.context_1m ? `${session.model}[1m]` : session.model;
     const options: Options = {
       cwd: run.workingDir,
       ...(account.program === null ? {} : { pathToClaudeCodeExecutable: account.program }),
@@ -728,8 +759,10 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
               .map((folder) => ({ type: 'local' as const, path: folder, skipMcpDiscovery: true })),
           }),
       ...(skillList === null ? {} : { skills: skillList }),
-      model: harness !== null && this.cliProxy.enabled() ? viaCliProxy(session.model) : session.model,
-      effort: SDK_EFFORT[session.effort],
+      model: harness !== null && this.cliProxy.enabled() ? viaCliProxy(runModel) : runModel,
+      // Ultrathink goes in the prompt as a keyword on the models that take it there, with no effort beside it.
+      ...(ultrathinkInPrompt(session.model, session.effort) ? {} : { effort: SDK_EFFORT[session.effort] }),
+      ...(chosen.thinking ? {} : { thinking: { type: 'disabled' as const } }),
       // Plan mode reads and proposes; Claude Code asks the permission callback for every write, in any Access mode.
       ...(run.interactionMode === InteractionMode.Plan
         ? { permissionMode: 'plan' as const }
@@ -779,7 +812,12 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
           this.localTools.text(isOperatorChat(run)),
         ),
       },
-      settings: { deniedMcpServers: deniedServers.map((name) => ({ serverName: name })) },
+      settings: {
+        deniedMcpServers: deniedServers.map((name) => ({ serverName: name })),
+        ...(chosen.fast ? { fastMode: true } : {}),
+        ...(chosen.thinking ? {} : { alwaysThinkingEnabled: false }),
+        ...(chosen.ultracode ? { ultracode: true } : {}),
+      },
       hooks: {
         PreToolUse: [{ hooks: [this.beforeTool(run)] }],
         PostToolUse: [{ hooks: [this.afterTool(run)] }],
@@ -908,6 +946,12 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     }
     if (message.type === 'system' && (message.subtype === 'task_started' || message.subtype === 'task_notification')) {
       this.trackSubagent(run, message);
+      if (message.subtype === 'task_started') this.tasks.started(run, message);
+      else void this.tasks.ended(run, message);
+      return;
+    }
+    if (message.type === 'system' && message.subtype === 'task_progress') {
+      this.tasks.progress(run, message);
       return;
     }
     if (message.type === 'system' && message.subtype === 'background_tasks_changed') {
@@ -932,6 +976,14 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
           part.text += event.delta.text;
           this.host.output(run, run.growing);
         }
+      } else if (event.type === 'content_block_start' && event.content_block.type === 'tool_use') {
+        const { id, name } = event.content_block;
+        const part = run.parts.push(streamingStep(name, {}, id, run.serverLabel)) - 1;
+        run.streamingCalls.push({ block: event.index, id, name, json: '', part });
+        this.host.output(run, part);
+      } else if (event.type === 'content_block_delta' && event.delta.type === 'input_json_delta') {
+        const call = run.streamingCalls.findLast((each) => each.block === event.index);
+        if (call) this.growInput(run, call, event.delta.partial_json);
       }
       return;
     }
@@ -947,19 +999,67 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
         typeof content === 'string'
           ? blockParts({ type: 'text', text: content })
           : content.flatMap((block) => blockParts(block, run.serverLabel));
-      const from = run.growing ?? run.parts.length;
-      run.parts.splice(from, run.growing === null ? 0 : 1, ...parts);
-      run.growing = null;
-      for (let index = from; index < from + parts.length; index++) this.host.output(run, index);
+      const ids = new Set(
+        typeof content === 'string' ? [] : content.flatMap((block) => ('id' in block ? [block.id] : [])),
+      );
+      this.placeBlock(run, parts, ids);
       for (const part of parts) run.onPart?.(part);
       return;
     }
     // A tool's result goes on the step of its call, for the work log to show.
     if (message.type === 'user' && message.parent_tool_use_id === null) {
       for (const result of toolResults(contentSchema.safeParse(message.message.content).data ?? [])) {
-        const index = attachResult(run.parts, result.id, result.content, result.failed);
+        const index = attachResult(run.parts, result.id, result.content, result.failed, this.images.keep);
         if (index >= 0) this.host.output(run, index);
+        this.tasks.toolResult(run, result.id, resultText(result.content));
       }
+    }
+  }
+
+  /** Input JSON streams onto its call's step. A long input is read again only while the step has nothing to name. */
+  private growInput(run: Run, call: Run['streamingCalls'][number], delta: string): void {
+    call.json += delta;
+    const shown = run.parts[call.part];
+    if (call.json.length > STREAMED_INPUT_REREAD && shown?.kind === 'step' && shown.text !== call.name) return;
+    const input = partialObject(call.json);
+    if (!input) return;
+    run.parts[call.part] = streamingStep(call.name, input, call.id, run.serverLabel);
+    this.host.output(run, call.part);
+  }
+
+  /**
+   * A whole assistant message's parts take the places of what streamed for it: its growing text and the steps of its
+   * calls whose input streamed. With nothing streamed they go at the end.
+   */
+  private placeBlock(run: Run, parts: Part[], callIds: ReadonlySet<string>): void {
+    const replaced = run.streamingCalls.filter((call) => callIds.has(call.id)).map((call) => call.part);
+    if (run.growing !== null) replaced.push(run.growing);
+    run.growing = null;
+    run.streamingCalls = run.streamingCalls.filter((call) => !callIds.has(call.id));
+    if (replaced.length === 0) {
+      const from = run.parts.length;
+      run.parts.push(...parts);
+      for (let index = from; index < run.parts.length; index++) this.host.output(run, index);
+      return;
+    }
+    replaced.sort((a, b) => b - a);
+    for (const index of replaced) run.parts.splice(index, 1);
+    const from = replaced[replaced.length - 1] as number;
+    run.parts.splice(from, 0, ...parts);
+    for (const call of run.streamingCalls) {
+      if (call.part < from) continue;
+      call.part += parts.length - replaced.filter((index) => index < call.part).length;
+    }
+    for (let index = from; index < run.parts.length; index++) this.host.output(run, index);
+  }
+
+  /** Calls whose input never arrived whole by the run's end did not run: their steps say so. */
+  private abandonCalls(run: Run): void {
+    for (const call of run.streamingCalls.splice(0)) {
+      const part = run.parts[call.part];
+      if (!part) continue;
+      run.parts[call.part] = abandonedStep(part);
+      this.host.output(run, call.part);
     }
   }
 

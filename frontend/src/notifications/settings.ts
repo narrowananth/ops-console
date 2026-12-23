@@ -56,6 +56,12 @@ export function migrateNotificationMode(): void {
   writeStored(MODE_KEY, mode, 'off');
 }
 
+/** Only when a Session needs you: a completed turn stays quiet. Off by default. */
+export const NEEDS_YOU_ONLY_KEY = 'notify.needs-you-only';
+
+export const readNeedsYouOnly = () => readStored(NEEDS_YOU_ONLY_KEY, flag, false);
+export const useNeedsYouOnly = () => useStored(NEEDS_YOU_ONLY_KEY, flag, false);
+
 export const readNotificationMode = () => readStored(MODE_KEY, notificationModeSchema, 'off');
 export const readInAppNotifications = () => readStored(IN_APP_KEY, flag, false);
 

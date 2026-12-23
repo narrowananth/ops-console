@@ -1,6 +1,6 @@
 # Insights and Agent runs
 
-See what each run is doing, what runs cost, and why one failed. All of it is in Settings, under Agents.
+See what each run is doing, what runs cost, and why one failed. All of it is on the Activity page, under Activity in the sidebar.
 
 ## Watch the runs going now
 
@@ -18,7 +18,7 @@ Activity › Failed runs lists failed runs and subagents, newest first, for Toda
 
 ## Usage per account
 
-the Usage page shows tokens, estimated cost and runs for each account, by day and by kind of run.
+The Usage page shows tokens, estimated cost and runs for each account, by day and by kind of run.
 
 ## How long it is kept
 

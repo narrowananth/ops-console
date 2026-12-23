@@ -1,32 +1,34 @@
 import {
-  ErrorCode,
-  isIndefiniteSnooze,
   PrState,
   type Repo,
   SESSION_JUMP_COMMANDS,
   type Session,
-  type SessionGroup,
   SessionKind,
+  type SessionRowItem,
+  type SessionRowLayout,
   SessionSection,
   SessionState,
   SettledBy,
   SubagentStatus,
   sessionSection,
-  snoozeWakeLabel,
   sortSection,
+  WorkspaceMode,
 } from '@ops-console/shared';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { modelName } from '../agent-runs/run-look';
 import { StopIcon } from '../agents/stop-run';
+import { useAppearance } from '../appearance/settings';
 import { Button, Spinner } from '../components/ui/button';
+import { type ContextMenuEntry, contextMenuHandlers } from '../components/ui/context-menu';
 import { Dropdown } from '../components/ui/dropdown';
 import { useNow } from '../components/ui/elapsed';
 import { Empty } from '../components/ui/empty';
 import { BranchIcon, PullRequestIcon } from '../components/ui/icons';
 import { item } from '../components/ui/item';
-import { useCommand } from '../keybindings/commands';
-import { ApiError } from '../lib/api';
+import { useCommand, useShortcutLabel } from '../keybindings/commands';
+import { isMacPlatform } from '../keybindings/match';
+import { useActiveShortcuts, useModifierHeld } from '../keybindings/modifier-hint';
 import { useSetSessionModel } from '../lib/palette-queries';
 import {
   useAgentRuns,
@@ -38,18 +40,17 @@ import {
   useStopSession,
 } from '../lib/queries';
 import { setStored, useStored, useStoredValue } from '../lib/remember';
-import { useSessionGroupActions, useSessionGroups } from '../lib/session-groups-queries';
 import { type LifecycleCall, useSessionLifecycleSetting } from '../lib/session-lifecycle-queries';
 import { ascending } from '../lib/sort';
 import { ago } from '../monitor/scan-scope';
 import { showPaletteNotice } from '../palette/palette-notice';
 import { takePendingPrompt } from '../palette/prompt-links';
-import { LayoutApprovalDialog } from '../repos/layout-approval-dialog';
+import { RepoBadge } from '../repos/repo-badge';
+import { groupHeading, inRepoOrder, shownRepos } from '../repos/repo-order';
 import { attachToDraft, filesIn } from './attachments';
 import { sessionDraftKey } from './links';
 import { FilterTabs, ListGroup, SearchField, useFolded } from './list-parts';
 import { setSessionDrag } from './mentions';
-import { GroupBlock } from './session-group-block';
 import {
   HoverCard,
   PULL_COLOUR,
@@ -59,21 +60,22 @@ import {
   useSessionPulls,
 } from './session-hover-card';
 import {
+  heldUnread,
   LifecycleNotice,
+  ROW_BUTTON,
+  readCall,
   SessionMenu,
   settleBlocker,
   showNotice,
+  unreadBlocker,
   useLifecycleAct,
   useLifecycleBatch,
+  useSessionActions,
 } from './session-lifecycle';
 import { useSessionNavigation } from './session-navigation';
 
 /** A page of Settled Sessions: Show more adds another. A search, or the open Session, lifts the limit. */
 const SETTLED_PAGE = 10;
-/** Each Session group's fold, per section, kept in this browser. */
-const GROUP_FOLDS_KEY = 'workspace.session-group-folds';
-/** The Working section switch, kept in this browser; Settings › Sessions sets it. */
-export const WORKING_SECTION_KEY = 'workspace.working-section';
 const ANY = 'any';
 const NO_REPO = 'none';
 
@@ -120,11 +122,12 @@ function RowStop({ session }: { session: Session }) {
 /** Branch and Start for a new Session in one Repo: a local branch, one only origin has, or a new one typed in. */
 function RepoStart({
   repo,
-  groupId,
+  previous,
   onCreated,
 }: {
   repo: Repo;
-  groupId: string | null;
+  /** The branch of the newest Session in this Repo, for Use previous branch; null when it has none. */
+  previous: string | null;
   onCreated: (id: string) => void;
 }) {
   const branches = useBranches(repo.id);
@@ -132,18 +135,26 @@ function RepoStart({
   const [branch, setBranch] = useStored(`workspace.new-branch.${repo.id}`, z.string().nullable(), null);
   // A name typed into the list that no branch has: made at the newest default branch when the Session starts.
   const [fresh, setFresh] = useState<string | null>(null);
-  // The Repo's file lays out worktrees with commands the operator has not approved yet.
-  const [approving, setApproving] = useState(false);
   const known = branches.data ?? [];
   const chosen = fresh ?? branch ?? known.find((b) => b.current)?.name ?? known[0]?.name ?? '';
   const picked = known.find((b) => b.name === chosen);
   const isNew = fresh !== null && picked === undefined;
   const label = isNew ? `new branch from ${repo.default_branch}` : picked?.remote ? 'on origin' : '';
+  const [workspace, setWorkspace] = useState(WorkspaceMode.Worktree);
   const choose = (name: string) => {
     create.reset();
     setFresh(null);
     setBranch(name);
   };
+  const [note, setNote] = useState<string | null>(null);
+  const takePrevious = () => {
+    if (previous === null) return setNote(`No earlier Session in ${repo.name} to take a branch from`);
+    setNote(null);
+    if (known.some((b) => b.name === previous)) choose(previous);
+    else setNote(`${previous}, the previous Session's branch, is gone from ${repo.name}`);
+  };
+  useCommand('composer.previousWorktree', takePrevious);
+  const previousKey = useShortcutLabel('composer.previousWorktree');
   return (
     <>
       <div className="flex gap-1.5">
@@ -189,7 +200,7 @@ function RepoStart({
                 repo_id: repo.id,
                 branch: chosen,
                 ...(isNew ? { new_branch: true } : picked?.remote ? { from_origin: true } : {}),
-                ...(groupId === null ? {} : { group_id: groupId }),
+                workspace_mode: workspace,
               },
               { onSuccess: (s) => onCreated(s.id) },
             )
@@ -198,38 +209,61 @@ function RepoStart({
           Start
         </Button>
       </div>
+      <div className="flex items-center gap-1.5 text-xs text-neutral-700">
+        <span>Works in</span>
+        <Dropdown<WorkspaceMode>
+          label={`Workspace for a new Session in ${repo.name}`}
+          caption=""
+          compact
+          value={workspace}
+          options={[
+            {
+              value: WorkspaceMode.Worktree,
+              label: 'Worktree',
+              description: 'A Session worktree of its own; your folder stays as it is',
+            },
+            {
+              value: WorkspaceMode.Folder,
+              label: 'Repo folder',
+              description: `${repo.path}, checking the branch out there`,
+            },
+          ]}
+          onChange={(next) => {
+            create.reset();
+            setWorkspace(next);
+          }}
+          align="left"
+          className="min-w-32"
+          listClassName="w-max max-w-md"
+        />
+      </div>
+      <div className="flex items-center gap-2 text-xs text-neutral-700">
+        <button
+          type="button"
+          onClick={takePrevious}
+          disabled={previous === null}
+          title={
+            previous === null
+              ? `No earlier Session in ${repo.name}`
+              : `Work on ${previous}, the branch of the newest Session in ${repo.name}${previousKey ? ` (${previousKey})` : ''}`
+          }
+          className="cursor-pointer border-0 bg-transparent p-0 text-xs text-accent-700 underline disabled:cursor-default disabled:text-neutral-600 disabled:no-underline"
+        >
+          Use previous branch
+        </button>
+        {note && <span role="status">{note}</span>}
+      </div>
       {create.isError && (
         <div role="alert" className="text-xs text-accent-700">
           {create.error.message}
-          {create.error instanceof ApiError && create.error.code === ErrorCode.LayoutApprovalRequired && (
-            <>
-              {' '}
-              <button
-                type="button"
-                className="cursor-pointer border-0 bg-transparent p-0 text-xs text-accent underline"
-                onClick={() => setApproving(true)}
-              >
-                Review the commands
-              </button>
-            </>
-          )}
         </div>
-      )}
-      {approving && (
-        <LayoutApprovalDialog
-          repo={repo}
-          onClose={() => {
-            setApproving(false);
-            create.reset();
-          }}
-        />
       )}
     </>
   );
 }
 
 /** Start with no Repo: the Session works in a folder of its own and the agent may clone a repository there. */
-function AnonymousStart({ groupId, onCreated }: { groupId: string | null; onCreated: (id: string) => void }) {
+function AnonymousStart({ onCreated }: { onCreated: (id: string) => void }) {
   const create = useCreateAnonymousSession();
   return (
     <>
@@ -243,9 +277,12 @@ function AnonymousStart({ groupId, onCreated }: { groupId: string | null; onCrea
           disabled={create.isPending}
           title="New anonymous Session: no Repo, a folder of its own"
           onClick={() =>
-            create.mutate(groupId === null ? {} : { group_id: groupId }, {
-              onSuccess: (session) => onCreated(session.id),
-            })
+            create.mutate(
+              {},
+              {
+                onSuccess: (session) => onCreated(session.id),
+              },
+            )
           }
         >
           Start
@@ -263,31 +300,39 @@ function AnonymousStart({ groupId, onCreated }: { groupId: string | null; onCrea
 /** The one place a Session starts: pick a Repo (or none), then a branch. */
 function NewSession({
   repos,
+  sessions,
+  requested,
   repoFilter,
-  group,
+  onPick,
   onCreated,
 }: {
   repos: Repo[];
+  /** Every Session of the inbox, for the previous branch in a Repo. */
+  sessions: Session[];
+  /** The Repo a key asked for (`session.newInRepo`, Start in background); null for none. */
+  requested: string | null;
   repoFilter: string;
-  /** New Session in group: the group it joins when it starts; null for none. */
-  group: SessionGroup | null;
+  /** The operator picked a Repo: a Repo a key asked for gives way. */
+  onPick: () => void;
   onCreated: (id: string) => void;
 }) {
-  const usable = ascending(
-    repos.filter((repo) => !repo.missing),
-    (repo) => repo.name,
-  );
+  // Hidden Repos stay out; Repo groups head the list, pinned Repos first in each.
+  const usable = inRepoOrder(shownRepos(repos.filter((repo) => !repo.missing)));
   const [stored, setStored] = useStored('workspace.new-repo', z.string(), '');
   const known = (id: string) => id === NO_REPO || usable.some((repo) => repo.id === id);
-  const choice = [repoFilter, stored].find((id) => id !== '' && id !== ANY && known(id)) ?? usable[0]?.id ?? NO_REPO;
+  const choice =
+    [requested ?? '', repoFilter, stored].find((id) => id !== '' && id !== ANY && known(id)) ??
+    usable[0]?.id ??
+    NO_REPO;
   const repo = usable.find((candidate) => candidate.id === choice);
+  const previous =
+    repo === undefined
+      ? null
+      : (sessions
+          .filter((one) => one.repo_id === repo.id && one.kind === SessionKind.Repo && one.branch !== null)
+          .sort((a, b) => b.created_at.localeCompare(a.created_at))[0]?.branch ?? null);
   return (
     <div className="flex flex-col gap-1.5 rounded-lg border border-line bg-card p-2 shadow-sm">
-      {group && (
-        <div className="text-xs text-neutral-700">
-          Joins the group <strong className="text-text">{group.name}</strong> when it starts.
-        </div>
-      )}
       <Dropdown
         label="Repo for a new Session"
         title="Where the new Session works"
@@ -298,9 +343,13 @@ function NewSession({
             value: candidate.id,
             label: candidate.name,
             description: candidate.branch ?? undefined,
+            group: groupHeading(candidate, usable),
           })),
         ]}
-        onChange={setStored}
+        onChange={(id) => {
+          onPick();
+          setStored(id);
+        }}
         align="left"
         heading="Start in"
         searchable
@@ -308,9 +357,9 @@ function NewSession({
         listClassName="w-max min-w-60 max-w-md"
       />
       {repo ? (
-        <RepoStart key={repo.id} repo={repo} groupId={group?.id ?? null} onCreated={onCreated} />
+        <RepoStart key={repo.id} repo={repo} previous={previous} onCreated={onCreated} />
       ) : (
-        <AnonymousStart groupId={group?.id ?? null} onCreated={onCreated} />
+        <AnonymousStart onCreated={onCreated} />
       )}
     </div>
   );
@@ -330,25 +379,6 @@ const STATE_DOT: Record<SessionState, string> = {
   [SessionState.WaitingApproval]: 'bg-accent',
   [SessionState.Failed]: 'bg-accent-700',
 };
-
-/** `RepoName` as two capitals for the badge: `ops-console` is OC, `apis` is AP. */
-const initials = (name: string) => {
-  const words = name.split(/[^A-Za-z0-9]+/).filter(Boolean);
-  const letters = words.length > 1 ? words.map((word) => word[0]).join('') : (words[0] ?? '').slice(0, 2);
-  return letters.slice(0, 2).toUpperCase();
-};
-
-/** The Repo's two capitals, or `··` for a Session with no Repo. */
-function RepoBadge({ repo }: { repo: Repo | null }) {
-  return (
-    <span
-      aria-hidden
-      className={`flex size-4.5 flex-none items-center justify-center rounded-sm font-mono text-[9px] font-semibold ${repo ? 'bg-accent-100 text-accent-700' : 'bg-neutral-200 text-neutral-700'}`}
-    >
-      {repo ? initials(repo.name) : '··'}
-    </span>
-  );
-}
 
 /** Seconds under a minute, then whole minutes, then hours and minutes: `42s`, `36m`, `1h 05m`. */
 const elapsed = (ms: number) => {
@@ -412,19 +442,16 @@ function settledTip(session: Session, pulls: SessionPull[], days: number | null)
   return `Settled ${new Date(session.settled_at).toLocaleString()}`;
 }
 
-/**
- * Where a dragged row is dropped: onto a row of a section, placed before it, or onto the section's end. `groupId` is the
- * group of the row or heading it fell on: the row joins it, or leaves its own when it falls among ungrouped rows.
- */
-type DropTarget = { section: SessionSection; beforeId: string | null; groupId?: string | null };
+/** Where a dragged row is dropped: onto a row of a section, placed before it, or onto the section's end. */
+type DropTarget = { section: SessionSection; beforeId: string | null };
 
-/** What the hover button of a row does in its section: Wake a snoozed row, Reopen a settled one, else Settle. */
-type QuickAction = 'settle' | 'unsettle' | 'wake';
+/** What the hover button of a row does in its section: Reopen a settled row, else Settle. */
+type QuickAction = 'settle' | 'unsettle';
 
 const quickActionOf = (section: SessionSection): QuickAction =>
-  section === SessionSection.Snoozed ? 'wake' : section === SessionSection.Settled ? 'unsettle' : 'settle';
+  section === SessionSection.Settled ? 'unsettle' : 'settle';
 
-const QUICK_LABEL: Record<QuickAction, string> = { settle: 'Settle', unsettle: 'Reopen', wake: 'Wake' };
+const QUICK_LABEL: Record<QuickAction, string> = { settle: 'Settle', unsettle: 'Reopen' };
 
 type QuickHandlers = {
   /** A press with the pointer: a click acts on the row, a drag acts on every row it passes over. */
@@ -434,7 +461,7 @@ type QuickHandlers = {
 };
 
 /**
- * Settle, Reopen or Wake on hover (t3code's row controls). Press and drag down or up from it to act on a run of rows in
+ * Settle or Reopen on hover (t3code's row controls). Press and drag down or up from it to act on a run of rows in
  * the same section; Escape cancels.
  */
 function QuickAction({
@@ -465,7 +492,7 @@ function QuickAction({
         // A pointer press already acted on pointer up; a key press arrives as a click with no pointer.
         if (event.detail === 0) handlers.keyboard(session, action);
       }}
-      className="absolute top-1/2 right-9 -translate-y-1/2 cursor-pointer touch-none rounded-md border border-line bg-card px-1.5 py-0.5 text-[11px] text-neutral-800 opacity-0 shadow-sm group-hover:opacity-100 group-focus-within:opacity-100 hover:border-accent-400 focus-visible:opacity-100 disabled:cursor-not-allowed disabled:opacity-0 group-hover:disabled:opacity-50"
+      className={`absolute top-1/2 right-10 -translate-y-1/2 touch-none px-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 disabled:cursor-not-allowed disabled:opacity-0 group-hover:disabled:opacity-50 ${ROW_BUTTON}`}
     >
       {QUICK_LABEL[action]}
     </button>
@@ -473,48 +500,179 @@ function QuickAction({
 }
 
 /**
- * Three lines: the Repo's badge and name, with the state word and time; the title; then the branch, the pull requests
- * and the model. A snoozed row shows its wake time where the time since active was.
+ * A row's lines as the saved Session row layout places its pieces. The default is three lines: the Repo's badge and
+ * name, with the state word and time; the title; then the branch, the pull requests and the model.
  */
+/** The default row's spacing: the bottom line sits under the title, past the state dot. */
+const LINE_LOOK = { top: 'gap-1.5', middle: 'gap-2', bottom: 'gap-2 pl-4' } as const;
+
+function RowLines({
+  session,
+  repo,
+  runStart,
+  selected,
+  layout,
+}: {
+  session: Session;
+  repo: Repo | null;
+  runStart: string | null;
+  selected: boolean;
+  layout: SessionRowLayout;
+}) {
+  // On a busy row the Stop button takes the top right corner while the pointer is on the row or Stop has focus.
+  const underStop = isBusy(session)
+    ? "group-hover:invisible group-has-[[aria-label^='Stop']:focus-visible]:invisible"
+    : '';
+  const piece = (one: SessionRowItem, key: string): React.ReactNode => {
+    switch (one) {
+      case 'repoIcon':
+        return <RepoBadge key={key} repo={repo} />;
+      case 'repoName':
+        return (
+          <span
+            key={key}
+            className={`min-w-0 truncate text-xs ${repo ? 'text-neutral-800' : 'text-neutral-600 italic'}`}
+          >
+            {repo ? repo.name : 'No Repo'}
+          </span>
+        );
+      case 'status':
+        return (
+          <span key={key} className={`flex flex-none items-center gap-1.5 ${underStop}`}>
+            {session.state === SessionState.Working && (
+              <RunChip
+                since={runStart}
+                waiting={session.subagents.some((sub) => sub.status === SubagentStatus.Working)}
+              />
+            )}
+            {!selected && <DraftBadge sessionId={session.id} />}
+            {STATE_WORD[session.state] && (
+              <span className="flex-none rounded-sm bg-accent-100 px-1.25 text-[11px] leading-4 font-medium text-accent-700">
+                {STATE_WORD[session.state]}
+              </span>
+            )}
+          </span>
+        );
+      case 'time':
+        return session.state === SessionState.Working ? null : (
+          <span
+            key={key}
+            className={`flex-none text-[11px] text-neutral-600 tabular-nums ${underStop}`}
+            title={`Started ${new Date(session.created_at).toLocaleString()}, last active ${new Date(session.last_active_at).toLocaleString()}`}
+          >
+            {ago(session.last_active_at).replace(/ ago$/, '')}
+          </span>
+        );
+      case 'stateDot':
+        return (
+          <span
+            key={key}
+            aria-hidden
+            className={`size-2 flex-none rounded-full ${STATE_DOT[session.state]} ${session.state === SessionState.Working ? 'animate-pulse' : ''}`}
+          />
+        );
+      case 'title':
+        return (
+          <span key={key} className="flex min-w-0 items-center gap-2">
+            {session.unread && (
+              <span
+                role="img"
+                aria-label="Unread"
+                title="A turn finished since you last looked"
+                className="size-1.5 flex-none rounded-full bg-accent"
+              />
+            )}
+            <span className={`min-w-0 truncate ${session.unread ? 'font-bold' : 'font-medium'}`}>{session.title}</span>
+          </span>
+        );
+      case 'branch':
+        return session.branch ? (
+          <span key={key} className="flex min-w-0 items-center gap-1 font-mono text-[11px] text-neutral-600">
+            <span aria-hidden className="size-3.5 flex-none [&>svg]:size-3.5">
+              <BranchIcon />
+            </span>
+            <span className="min-w-0 truncate">{session.branch}</span>
+          </span>
+        ) : null;
+      case 'pullRequest':
+        return (
+          <span key={key} className="flex-none font-mono text-[11px] text-neutral-600">
+            <PullRequestChip session={session} />
+          </span>
+        );
+      case 'model':
+        return (
+          <span key={key} className="flex-none font-mono text-[11px] text-neutral-600">
+            {modelName(session.model)}
+          </span>
+        );
+      case 'spacer':
+        return <span key={key} aria-hidden className="flex-1" />;
+    }
+  };
+  return (['top', 'middle', 'bottom'] as const).map((line) =>
+    layout[line].length === 0 ? null : (
+      <span key={line} data-row-line={line} className={`flex min-w-0 items-center ${LINE_LOOK[line]}`}>
+        {layout[line].map((one, index) => piece(one, `${one}-${index}`))}
+      </span>
+    ),
+  );
+}
+
 function SessionRow({
   session,
   section,
   repo,
   runStart,
   selected,
-  now,
   autoSettleDays,
   onSelect,
   onDragStart,
   onDrop,
   inRange,
   onQuick,
+  picked,
+  bulk,
+  jumpHint,
 }: {
   session: Session;
   section: SessionSection;
   repo: Repo | null;
   runStart: string | null;
   selected: boolean;
-  now: number;
   autoSettleDays: number | null;
-  onSelect: () => void;
+  /** A click: plain opens the row; with Mod or Shift it picks rows, which the list decides. */
+  onSelect: (event?: React.MouseEvent) => void;
   onDragStart: () => void;
   onDrop: (target: DropTarget) => void;
-  /** A drag down or up from a Settle, Reopen or Wake button covers this row. */
+  /** A drag down or up from a Settle or Reopen button covers this row. */
   inRange: boolean;
-  /** Settle, Reopen or Wake on this row: a press, or the start of a drag over a range of rows. */
+  /** Settle or Reopen on this row: a press, or the start of a drag over a range of rows. */
   onQuick: QuickHandlers;
+  /** In the Selection. */
+  picked: boolean;
+  /** The Selection's actions, when this row is one of several picked: its right-click menu acts on them all. */
+  bulk: (() => ContextMenuEntry[]) | null;
+  /** The `session.jump.N` shortcut shown while the modifier is held; null while it is not. */
+  jumpHint: (() => string | null) | null;
 }) {
   const pulls = useSessionPulls(session, session.settled_by === SettledBy.PullRequest);
+  const actions = useSessionActions(session);
+  const menu = contextMenuHandlers(`Actions for ${session.title}`, bulk ?? actions.entries);
+  const hint = jumpHint?.() ?? null;
   const tip = settledTip(session, pulls, autoSettleDays);
-  const wake = section === SessionSection.Snoozed ? session.snoozed_until : null;
   // Files dragged from the computer are over the row: dropped, they open the Session in its composer (t3code).
   const [filesOver, setFilesOver] = useState(false);
+  const rowLayout = useAppearance((state) => state.rowLayout);
   return (
     <li
-      className={`group relative ${inRange || filesOver ? 'rounded-md bg-accent-100 ring-1 ring-accent-300' : ''}`}
+      className={`group relative ${inRange || filesOver || picked ? 'rounded-md bg-accent-100 ring-1 ring-accent-300' : ''}`}
       data-row-id={session.id}
       data-section={section}
+      data-picked={picked || undefined}
+      data-unread={session.unread || undefined}
+      onContextMenu={menu.onContextMenu}
+      onKeyDown={menu.onKeyDown}
       draggable
       onDragStart={(event) => {
         event.dataTransfer.effectAllowed = 'copyMove';
@@ -540,7 +698,7 @@ function SessionRow({
           onSelect();
           return;
         }
-        onDrop({ section, beforeId: session.id, groupId: session.group_id });
+        onDrop({ section, beforeId: session.id });
       }}
     >
       <HoverCard
@@ -558,81 +716,24 @@ function SessionRow({
           data-session-row
           aria-current={selected}
           title={tip ?? undefined}
-          onClick={onSelect}
+          onClick={(event) => onSelect(event)}
           className={`flex w-full flex-col gap-0.5 px-2.5 py-1.75 text-[13px] ${item(selected)}`}
         >
-          <span className="flex items-center gap-1.5">
-            <RepoBadge repo={repo} />
-            <span
-              className={`min-w-0 flex-1 truncate text-xs ${repo ? 'text-neutral-800' : 'text-neutral-600 italic'}`}
-            >
-              {repo ? repo.name : 'No Repo'}
-            </span>
-            {/* On a busy row the Stop button takes this corner while the pointer is on the row or Stop has focus. */}
-            <span
-              className={`flex flex-none items-center gap-1.5 ${
-                isBusy(session) ? "group-hover:invisible group-has-[[aria-label^='Stop']:focus-visible]:invisible" : ''
-              }`}
-            >
-              {session.state === SessionState.Working && (
-                <RunChip
-                  since={runStart}
-                  waiting={session.subagents.some((one) => one.status === SubagentStatus.Working)}
-                />
-              )}
-              {!selected && <DraftBadge sessionId={session.id} />}
-              {STATE_WORD[session.state] && (
-                <span className="flex-none rounded-sm bg-accent-100 px-1.25 text-[11px] leading-4 font-medium text-accent-700">
-                  {STATE_WORD[session.state]}
-                </span>
-              )}
-              {wake !== null ? (
-                <span
-                  className="flex-none text-[11px] text-neutral-600 tabular-nums"
-                  title={
-                    isIndefiniteSnooze(wake) ? 'Snoozed until you wake it' : `Wakes ${new Date(wake).toLocaleString()}`
-                  }
-                >
-                  {snoozeWakeLabel(wake, now)}
-                </span>
-              ) : (
-                session.state !== SessionState.Working && (
-                  <span
-                    className="flex-none text-[11px] text-neutral-600 tabular-nums"
-                    title={`Started ${new Date(session.created_at).toLocaleString()}, last active ${new Date(session.last_active_at).toLocaleString()}`}
-                  >
-                    {ago(session.last_active_at).replace(/ ago$/, '')}
-                  </span>
-                )
-              )}
-            </span>
-          </span>
-          <span className="flex items-center gap-2">
-            <span
-              aria-hidden
-              className={`size-2 flex-none rounded-full ${STATE_DOT[session.state]} ${session.state === SessionState.Working ? 'animate-pulse' : ''}`}
-            />
-            <span className="min-w-0 flex-1 truncate font-medium">{session.title}</span>
-          </span>
-          <span className="flex min-w-0 items-center gap-2 pl-4 font-mono text-[11px] text-neutral-600">
-            {session.branch ? (
-              <span className="flex min-w-0 flex-1 items-center gap-1">
-                <span aria-hidden className="size-3.5 flex-none [&>svg]:size-3.5">
-                  <BranchIcon />
-                </span>
-                <span className="min-w-0 truncate">{session.branch}</span>
-              </span>
-            ) : (
-              <span className="flex-1" />
-            )}
-            <PullRequestChip session={session} />
-            <span className="flex-none">{modelName(session.model)}</span>
-          </span>
+          <RowLines session={session} repo={repo} runStart={runStart} selected={selected} layout={rowLayout} />
         </button>
       </HoverCard>
       <QuickAction session={session} section={section} handlers={onQuick} />
-      <SessionMenu session={session} snoozed={wake !== null} />
+      <SessionMenu session={session} actions={bulk ?? actions.entries} />
       {isBusy(session) && <RowStop session={session} />}
+      {hint && (
+        <kbd
+          data-jump-hint
+          className="pointer-events-none absolute top-1.5 right-2 rounded-sm border border-line bg-card px-1 font-mono text-[11px] text-neutral-800 shadow-sm"
+        >
+          {hint}
+        </kbd>
+      )}
+      {actions.dialog}
     </li>
   );
 }
@@ -647,8 +748,8 @@ const matcher =
 
 /**
  * Keyboard browsing of the inbox, as t3code's thread list: Up and Down move between rows without opening them, Enter
- * opens (the row is a button), Right and Left unfold and fold a section from its header, and Shift+F10 or the Context
- * Menu key opens the focused row's menu.
+ * opens (the row is a button), and Right and Left unfold and fold a section from its header. Shift+F10 or the Context
+ * Menu key opens the focused row's menu, which the row handles.
  */
 function browseByKeyboard(event: React.KeyboardEvent<HTMLElement>) {
   const target = event.target instanceof HTMLElement ? event.target : null;
@@ -659,11 +760,6 @@ function browseByKeyboard(event: React.KeyboardEvent<HTMLElement>) {
     const next = rows[rows.indexOf(row) + (event.key === 'ArrowDown' ? 1 : -1)];
     event.preventDefault();
     next?.focus();
-    return;
-  }
-  if (row && (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey))) {
-    event.preventDefault();
-    row.closest('li')?.querySelector<HTMLElement>('button[aria-label^="Actions for"]')?.click();
     return;
   }
   const fold = target.closest<HTMLElement>('button[aria-label^="Fold "]');
@@ -679,7 +775,6 @@ const SECTIONS: { section: SessionSection; label: string; dot: string }[] = [
   { section: SessionSection.Pinned, label: 'Pinned', dot: 'bg-accent' },
   { section: SessionSection.Active, label: 'Active', dot: 'bg-neutral-400' },
   { section: SessionSection.Working, label: 'Working', dot: 'bg-ok' },
-  { section: SessionSection.Snoozed, label: 'Snoozed', dot: 'bg-info' },
   { section: SessionSection.Settled, label: 'Settled', dot: 'bg-neutral-300' },
 ];
 
@@ -690,9 +785,36 @@ function crossCall(from: SessionSection, to: SessionSection): LifecycleCall | nu
   if (to !== SessionSection.Active && to !== SessionSection.Working) return null;
   if (from === SessionSection.Pinned) return { action: 'unpin' };
   if (from === SessionSection.Settled) return { action: 'unsettle' };
-  if (from === SessionSection.Snoozed) return { action: 'wake' };
   return null;
 }
+
+/** The Selection's bar and right-click menu: what can be done to every picked row at once. */
+function bulkEntries(picked: Session[], run: (call: LifecycleCall) => void): ContextMenuEntry[] {
+  const settleable = picked.filter((one) => one.settled_at === null && settleBlocker(one) === null);
+  const markable = picked.filter((one) => unreadBlocker(one) === null);
+  return [
+    { heading: `${picked.length} Sessions` },
+    {
+      label: 'Settle',
+      disabled: settleable.length === 0,
+      title: settleable.length === 0 ? 'None of them can settle now' : undefined,
+      onSelect: () => run({ action: 'settle' }),
+    },
+    { label: 'Pin', onSelect: () => run({ action: 'pin' }) },
+    { label: 'Mark read', onSelect: () => run({ action: 'read' }) },
+    {
+      label: 'Mark unread',
+      disabled: markable.length === 0,
+      title: markable.length === 0 ? 'No turn has finished in any of them' : undefined,
+      onSelect: () => run({ action: 'unread' }),
+    },
+    { separator: true },
+    { label: 'Archive', onSelect: () => run({ action: 'archive' }) },
+  ];
+}
+
+/** The Mod key of a click: Cmd on macOS, Ctrl elsewhere. */
+const modClick = (event: React.MouseEvent) => (isMacPlatform() ? event.metaKey : event.ctrlKey);
 
 export function SessionsPane({ selected, onSelect }: { selected: string | null; onSelect: (id: string) => void }) {
   const repos = useRepos();
@@ -703,34 +825,45 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
   const [q, setQ] = useStored('workspace.session-search', z.string(), '');
   const [state, setState] = useStored('workspace.session-state', z.enum(['all', 'needs', 'running']), 'all');
   const [repoFilter, setRepoFilter] = useStored('workspace.session-repo', z.string(), ANY);
-  const [workingOn] = useStored(WORKING_SECTION_KEY, z.boolean(), true);
   const [starting, setStarting] = useState(false);
   const [isFolded, toggleFold] = useFolded('session');
   const setModel = useSetSessionModel();
-  const [dragged, setDragged] = useState<
-    { kind: 'session'; session: Session; from: SessionSection } | { kind: 'group'; groupId: string } | null
-  >(null);
-  // A drag down or up from a row's Settle, Reopen or Wake button: the rows it covers.
+  const [dragged, setDragged] = useState<{ session: Session; from: SessionSection } | null>(null);
+  // A drag down or up from a row's Settle or Reopen button: the rows it covers.
   const [range, setRange] = useState<{ section: SessionSection; ids: Set<string> } | null>(null);
-  // Settled pages: how many rows each Settled list shows, by section or section and group.
+  // Settled pages: how many rows each Settled list shows, by section.
   const [settledShown, setSettledShown] = useState<Record<string, number>>({});
-  // Each group's fold, by section, as this browser left it (t3code: each device remembers).
-  const [groupFolds, setGroupFolds] = useStored(GROUP_FOLDS_KEY, z.record(z.string(), z.boolean()), {});
-  // New Session in group: the group the form starts the Session in.
-  const [newGroup, setNewGroup] = useState<SessionGroup | null>(null);
-  const groupsQuery = useSessionGroups();
-  const groupActions = useSessionGroupActions();
+  // The Selection: rows picked with Mod+click or Shift+click, kept in this window only.
+  const [picked, setPicked] = useState<Set<string>>(() => new Set());
+  const anchor = useRef<string | null>(null);
+  const modifierHeld = useModifierHeld();
+  const jumpKeys = useActiveShortcuts(SESSION_JUMP_COMMANDS, modifierHeld);
+  // The Repo `session.newInRepo` or Start in background asked the form to open on.
+  const [requestedRepo, setRequestedRepo] = useState<string | null>(null);
   const batch = useLifecycleBatch();
-  const groupsOn = groupsQuery.data?.enabled ?? false;
-  const groupList = groupsQuery.data?.groups ?? [];
   // `session.new` from any page opens the form here.
   const newRequested = useSessionNavigation((nav) => nav.newRequested);
   const takeNewRequest = useSessionNavigation((nav) => nav.takeNewRequest);
+  const newRepo = useSessionNavigation((nav) => nav.newRepo);
   useEffect(() => {
     if (!newRequested) return;
+    setRequestedRepo(newRepo);
     setStarting(true);
     takeNewRequest();
-  }, [newRequested, takeNewRequest]);
+  }, [newRequested, newRepo, takeNewRequest]);
+  // Escape clears the Selection before anything else takes it, such as Stop.
+  useEffect(() => {
+    if (picked.size === 0) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"]'))
+        return;
+      event.preventDefault();
+      event.stopPropagation();
+      setPicked(new Set());
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [picked.size]);
   // The sidebar's Search lands in the search field.
   const searchRequested = useSessionNavigation((nav) => nav.searchRequested);
   const takeSearchRequest = useSessionNavigation((nav) => nav.takeSearchRequest);
@@ -739,9 +872,6 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
     document.querySelector<HTMLInputElement>('input[aria-label="Search Sessions"]')?.focus();
     takeSearchRequest();
   }, [searchRequested, takeSearchRequest]);
-  const anySnoozed = (sessions.data ?? []).some((session) => session.snoozed_until !== null);
-  // A wake time that passes moves its row back without a reload.
-  const now = useNow(anySnoozed, 30_000);
   // The inbox in its order, as it shows: the sections top to bottom, a folded one left out (t3code thread order).
   const order: string[] = [];
   const step = (by: 1 | -1) => {
@@ -760,6 +890,20 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
       onSelect(target);
     });
   }
+  // Mark read or unread: the picked rows, else the open Session (t3code thread.toggleRead).
+  useCommand('session.toggleRead', () => {
+    const all = sessions.data ?? [];
+    const targets =
+      picked.size > 0 ? all.filter((one) => picked.has(one.id)) : all.filter((one) => one.id === selected);
+    if (targets.length === 0) return false;
+    const call: LifecycleCall = targets.some((one) => one.unread) ? { action: 'read' } : { action: 'unread' };
+    const able = call.action === 'unread' ? targets.filter((one) => unreadBlocker(one) === null) : targets;
+    if (able.length === 0)
+      return void showNotice('No turn has finished yet, so there is nothing to mark unread', null, true);
+    for (const one of able) if (call.action === 'unread' && one.id === selected) heldUnread.add(one.id);
+    if (able.length === 1 && able[0]) void act(able[0], readCall(able[0]));
+    else void batch(able, call);
+  });
   if (repos.isPending || sessions.isPending) return <Empty>Reading Sessions…</Empty>;
   if (repos.isError || sessions.isError) return <Empty>Could not read Sessions.</Empty>;
 
@@ -770,16 +914,18 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
   const matches = matcher(q);
   const withRepo = new Set(sessions.data.map((session) => session.repo_id).filter((id) => id !== null));
   const hasAnonymous = sessions.data.some(noRepo);
+  const filterRepos = inRepoOrder(
+    repos.data.data.filter((repo) => withRepo.has(repo.id) && (repo.hidden_at === null || repo.id === repoFilter)),
+  );
   const repoOptions = [
     { value: ANY, label: 'All Repos', description: `${sessions.data.length} Sessions` },
     ...(hasAnonymous ? [{ value: NO_REPO, label: 'No Repo', description: 'anonymous' }] : []),
-    ...ascending(
-      repos.data.data.filter((repo) => withRepo.has(repo.id)),
-      (repo) => repo.name,
-    ).map((repo) => ({
+    // Hidden Repos stay out of the filter, unless it is the one picked.
+    ...filterRepos.map((repo) => ({
       value: repo.id,
       label: repo.name,
       description: `${sessions.data.filter((session) => session.repo_id === repo.id).length} Sessions`,
+      group: groupHeading(repo, filterRepos),
     })),
   ];
   const repoPicked = repoOptions.some((option) => option.value === repoFilter) ? repoFilter : ANY;
@@ -802,31 +948,18 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
   const listed = found.filter(
     (session) => state === 'all' || (state === 'needs' ? needsYou(session) : working(session)),
   );
-  // A grouped Session stays with its group while it runs: it does not move to Working (t3code's group order).
-  const sectionOf = (session: Session) => {
-    const section = sessionSection(session, now, workingOn);
-    return groupsOn && session.group_id !== null && section === SessionSection.Working
-      ? SessionSection.Active
-      : section;
-  };
+  const sectionOf = (session: Session) => sessionSection(session, true);
   const rowsOf = (section: SessionSection) =>
     sortSection(
       section,
       listed.filter((session) => sectionOf(session) === section),
     );
-  const groupOf = (id: string | null) => (id === null ? null : (groupList.find((one) => one.id === id) ?? null));
-  /** A group's Sessions of a section in the group's order, the first one first. */
-  const inGroup = (rows: Session[], groupId: string) =>
-    rows.filter((session) => session.group_id === groupId).sort((a, b) => (a.group_order ?? 0) - (b.group_order ?? 0));
 
-  /**
-   * Drops a dragged row: the section's action when it comes from another one; then into the group it fell in, out of
-   * its own when it fell among ungrouped rows, and its place.
-   */
+  /** Drops a dragged row: the section's action when it comes from another one, then its place. */
   const drop = async (target: DropTarget) => {
     const moving = dragged;
     setDragged(null);
-    if (moving === null || moving.kind !== 'session' || moving.session.id === target.beforeId) return;
+    if (moving === null || moving.session.id === target.beforeId) return;
     let session: Session | null = moving.session;
     if (moving.from !== target.section) {
       const call = crossCall(moving.from, target.section);
@@ -834,41 +967,13 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
       session = await act(session, call);
       if (session === null) return;
     }
-    if (groupsOn && target.groupId !== undefined) {
-      if (target.groupId === null) {
-        if (session.group_id !== null) session = await groupActions.leave.mutateAsync(session.id).catch(() => null);
-      } else {
-        const members = inGroup(rowsOf(target.section), target.groupId).filter((one) => one.id !== moving.session.id);
-        const at = target.beforeId === null ? -1 : members.findIndex((one) => one.id === target.beforeId);
-        // Before a row of the group: after the one above it. On the heading or the group's end: last.
-        const afterId = at === -1 ? (members.at(-1)?.id ?? null) : at === 0 ? null : (members[at - 1]?.id ?? null);
-        await groupActions.join
-          .mutateAsync({ sessionId: session.id, to: { group_id: target.groupId, after_id: afterId } })
-          .catch((error: Error) => showNotice(error.message, null, true));
-        return;
-      }
-      if (session === null) return;
-    }
     const placed = sectionOf(session);
     if (placed !== target.section || (placed !== SessionSection.Pinned && placed !== SessionSection.Active)) return;
     const movedId = session.id;
-    const others = rowsOf(placed).filter((one) => one.id !== movedId && one.group_id === null);
+    const others = rowsOf(placed).filter((one) => one.id !== movedId);
     const at = target.beforeId === null ? others.length : others.findIndex((one) => one.id === target.beforeId);
     if (at === -1) return;
     await act(session, { action: 'order', after_id: at === 0 ? null : (others[at - 1]?.id ?? null) });
-  };
-
-  /** A group's heading dropped on another's: it moves to just after it, or first when that one is first. */
-  const dropGroup = (onto: string) => {
-    const moving = dragged;
-    setDragged(null);
-    if (moving === null || moving.kind !== 'group' || moving.groupId === onto) return;
-    const others = groupList.filter((one) => one.id !== moving.groupId);
-    const at = others.findIndex((one) => one.id === onto);
-    groupActions.update.mutate(
-      { id: moving.groupId, change: { after_id: at <= 0 ? null : (others[at - 1]?.id ?? null) } },
-      { onError: (error) => showNotice(error.message, null, true) },
-    );
   };
 
   // Rows in the order they show, by section, for a drag over a run of Settle buttons.
@@ -919,6 +1024,50 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
     },
   };
 
+  /** A plain click opens the row and clears the Selection; Mod+click toggles a row; Shift+click picks a run of rows. */
+  const click = (id: string, event?: React.MouseEvent) => {
+    const mod = event !== undefined && modClick(event);
+    const shift = event?.shiftKey === true;
+    if (!mod && !shift) {
+      setPicked(new Set());
+      anchor.current = id;
+      onSelect(id);
+      return;
+    }
+    const next = new Set(picked);
+    // The first pick starts from the open Session.
+    if (next.size === 0 && selected !== null && selected !== id && sessionById.has(selected)) next.add(selected);
+    if (shift) {
+      const from = anchor.current !== null && order.includes(anchor.current) ? anchor.current : selected;
+      const a = from === null ? -1 : order.indexOf(from);
+      const b = order.indexOf(id);
+      if (a === -1 || b === -1) next.add(id);
+      else for (const one of order.slice(Math.min(a, b), Math.max(a, b) + 1)) next.add(one);
+    } else if (next.has(id)) next.delete(id);
+    else next.add(id);
+    anchor.current = id;
+    setPicked(next);
+  };
+  const pickedSessions = sessions.data.filter((one) => picked.has(one.id));
+  /** Runs one call on every picked row; those it refuses stay, and one toast counts the rest. */
+  const runOnPicked = (call: LifecycleCall) => {
+    const targets =
+      call.action === 'settle'
+        ? pickedSessions.filter((one) => one.settled_at === null)
+        : call.action === 'pin'
+          ? pickedSessions.filter((one) => one.pinned_at === null)
+          : call.action === 'read'
+            ? pickedSessions.filter((one) => one.unread)
+            : call.action === 'unread'
+              ? pickedSessions.filter((one) => !one.unread)
+              : pickedSessions;
+    setPicked(new Set());
+    if (targets.length === 0) return void showNotice('Nothing to change', null);
+    if (call.action === 'unread' && selected !== null && picked.has(selected)) heldUnread.add(selected);
+    void batch(targets, call);
+  };
+  const bulkMenu = () => bulkEntries(pickedSessions, runOnPicked);
+
   const row = (session: Session, section: SessionSection) => (
     <SessionRow
       key={session.id}
@@ -927,10 +1076,13 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
       repo={repoOf(session)}
       runStart={runStartOf(session)}
       selected={selected === session.id}
-      now={now}
       autoSettleDays={lifecycle.data?.auto_settle_after_days ?? null}
-      onSelect={() => onSelect(session.id)}
-      onDragStart={() => setDragged({ kind: 'session', session, from: section })}
+      onSelect={(event) => click(session.id, event)}
+      picked={picked.has(session.id)}
+      bulk={picked.has(session.id) && picked.size > 1 ? () => bulkMenu() : null}
+      // Read when the row draws, once the whole order is known.
+      jumpHint={modifierHeld ? () => jumpKeys[order.indexOf(session.id)] ?? null : null}
+      onDragStart={() => setDragged({ session, from: section })}
       onDrop={(target) => void drop(target)}
       inRange={range?.section === section && range.ids.has(session.id)}
       onQuick={quick}
@@ -961,53 +1113,16 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
       </li>
     );
 
-  const group = ({ section, label, dot }: (typeof SECTIONS)[number]) => {
+  const sectionBlock = ({ section, label, dot }: (typeof SECTIONS)[number]) => {
     const rows = rowsOf(section);
     // While a row is dragged, an empty Pinned, Active or Settled shows, to be dropped onto.
-    const target = dragged !== null && section !== SessionSection.Working && section !== SessionSection.Snoozed;
+    const target = dragged !== null && section !== SessionSection.Working;
     if (rows.length === 0 && !target) return null;
     // Settled starts folded: its stored key records an unfold.
     const settled = section === SessionSection.Settled;
     const folded = settled ? !isFolded('settled:open') : isFolded(section);
-    const groupsHere = groupsOn ? groupList.filter((one) => rows.some((session) => session.group_id === one.id)) : [];
-    const ungrouped = groupsOn ? rows.filter((session) => groupOf(session.group_id) === null) : rows;
-    const loose = paged(section, settled, ungrouped);
-    const visible: string[] = [];
-    const blocks = groupsHere.map((one) => {
-      const members = inGroup(rows, one.id);
-      const key = `${section}:${one.id}`;
-      // Snoozed and Settled groups start folded; the browser remembers each opened or closed group.
-      const closed = groupFolds[key] ?? (section === SessionSection.Snoozed || settled);
-      const page = paged(key, settled, members);
-      const showing = closed ? page.shown.filter((session) => session.id === selected) : page.shown;
-      visible.push(...showing.map((session) => session.id));
-      return (
-        <GroupBlock
-          key={one.id}
-          group={one}
-          section={section}
-          members={members}
-          folded={closed}
-          countLabel={settled && page.hidden > 0 ? `${page.shown.length}+` : String(members.length)}
-          onToggle={() => setGroupFolds((now) => ({ ...now, [key]: !closed }))}
-          onNewSession={() => {
-            setNewGroup(one);
-            setStarting(true);
-          }}
-          onDragStart={() => setDragged({ kind: 'group', groupId: one.id })}
-          onDrop={() => {
-            if (dragged?.kind === 'group') dropGroup(one.id);
-            else void drop({ section, beforeId: null, groupId: one.id });
-          }}
-          batch={batch}
-          allSessions={sessions.data}
-        >
-          {showing.map((session) => row(session, section))}
-          {!closed && moreButton(key, page.hidden)}
-        </GroupBlock>
-      );
-    });
-    visible.push(...loose.shown.map((session) => session.id));
+    const page = paged(section, settled, rows);
+    const visible = page.shown.map((session) => session.id);
     shownIn.set(section, visible);
     if (!folded) order.push(...visible);
     return (
@@ -1017,7 +1132,7 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
         onDragOver={(event) => event.preventDefault()}
         onDrop={(event) => {
           event.preventDefault();
-          void drop({ section, beforeId: null, ...(groupsOn ? { groupId: null } : {}) });
+          void drop({ section, beforeId: null });
         }}
       >
         <ListGroup
@@ -1027,9 +1142,8 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
           folded={folded}
           onToggle={() => toggleFold(settled ? 'settled:open' : section)}
         >
-          {blocks}
-          {loose.shown.map((session) => row(session, section))}
-          {moreButton(section, loose.hidden)}
+          {page.shown.map((session) => row(session, section))}
+          {moreButton(section, page.hidden)}
         </ListGroup>
       </div>
     );
@@ -1037,7 +1151,7 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: arrow keys move between the rows' own buttons (t3code keyboard focus)
-    <div className="pb-3" onKeyDown={browseByKeyboard}>
+    <div className="flex min-h-full flex-col pb-3" onKeyDown={browseByKeyboard}>
       <div className="sticky top-0 z-10 flex flex-col gap-2 border-b border-divider bg-bg px-3 pt-0.5 pb-2">
         <div className="flex items-center gap-1.5">
           <SearchField
@@ -1053,7 +1167,7 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
             aria-expanded={starting}
             title="New Session: pick a Repo and a branch, or none, and talk to the agent"
             onClick={() => {
-              setNewGroup(null);
+              setRequestedRepo(null);
               setStarting(!starting);
             }}
           >
@@ -1063,8 +1177,10 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
         {starting && (
           <NewSession
             repos={repos.data.data}
+            sessions={sessions.data}
+            requested={requestedRepo}
+            onPick={() => setRequestedRepo(null)}
             repoFilter={repoPicked}
-            group={newGroup}
             onCreated={(id) => {
               setStarting(false);
               // A prompt link that opened the form hands its prompt and model to the Session it made.
@@ -1080,7 +1196,6 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
                     },
                   );
               }
-              setNewGroup(null);
               onSelect(id);
             }}
           />
@@ -1110,8 +1225,11 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
             listClassName="w-max min-w-52 max-w-sm"
           />
         </div>
+        {picked.size > 0 && (
+          <SelectionBar count={picked.size} entries={bulkMenu()} onClear={() => setPicked(new Set())} />
+        )}
       </div>
-      {SECTIONS.filter((one) => workingOn || one.section !== SessionSection.Working).map(group)}
+      {SECTIONS.filter((one) => one.section !== SessionSection.Settled).map(sectionBlock)}
       {listed.length === 0 && (
         <Empty>
           {searching
@@ -1125,6 +1243,58 @@ export function SessionsPane({ selected, onSelect }: { selected: string | null; 
         <p className="m-0 px-4 pt-2 pb-3 text-xs text-neutral-700">Import a Repo in Repos to work on its branches.</p>
       )}
       <LifecycleNotice />
+      {/* Settled sits at the foot of the list, however short the rest is; a long one scrolls in its own space. */}
+      <div
+        data-settled-dock
+        className="sticky bottom-0 mt-auto max-h-[40vh] overflow-y-auto border-t border-divider bg-bg empty:hidden"
+      >
+        {SECTIONS.filter((one) => one.section === SessionSection.Settled).map(sectionBlock)}
+      </div>
+    </div>
+  );
+}
+
+/** Over the list while rows are picked: how many, and what can be done to them all. */
+function SelectionBar({
+  count,
+  entries,
+  onClear,
+}: {
+  count: number;
+  entries: ContextMenuEntry[];
+  onClear: () => void;
+}) {
+  return (
+    <div
+      role="toolbar"
+      aria-label="Selected Sessions"
+      className="flex flex-wrap items-center gap-1 rounded-lg border border-accent-300 bg-accent-100 px-2 py-1.5 text-xs"
+    >
+      <span className="mr-1 font-semibold">{count} selected</span>
+      {entries.flatMap((entry) =>
+        'onSelect' in entry
+          ? [
+              <button
+                key={entry.label}
+                type="button"
+                disabled={entry.disabled}
+                title={entry.title}
+                onClick={entry.onSelect}
+                className="cursor-pointer rounded-md border border-line bg-card px-2 py-0.5 text-xs text-text hover:border-accent-400 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {entry.label}
+              </button>,
+            ]
+          : [],
+      )}
+      <button
+        type="button"
+        onClick={onClear}
+        title="Clear the selection (Escape)"
+        className="ml-auto cursor-pointer border-0 bg-transparent px-1 text-xs text-neutral-700 hover:text-text hover:underline"
+      >
+        Clear
+      </button>
     </div>
   );
 }

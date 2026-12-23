@@ -2,20 +2,21 @@ import { Body, Controller, Get, Inject, Param, Post, Query } from '@nestjs/commo
 import {
   type ActionLogRow,
   type Approval,
+  ApprovalStatus,
   actionLogQuerySchema,
   approvalDecisionSchema,
   approvalListQuerySchema,
   type Page,
-  Scope,
 } from '@ops-console/shared';
 import { z } from 'zod';
+import { CommandReceipts } from '../agent/command-receipts';
+import { RunRegistry } from '../agent/runs';
+import { AgentRuntime } from '../agent/runtime';
 import { parseInput } from '../common/errors';
-import { RequiresScope } from '../remote/route-scope';
 import { ActionLogService } from './action-log.service';
 import { ApprovalsService } from './approvals.service';
 
 /** Read only: no route updates or deletes an Action Log row (Behavior 16). */
-@RequiresScope(Scope.Read)
 @Controller('action-log')
 export class ActionLogController {
   constructor(@Inject(ActionLogService) private readonly actionLog: ActionLogService) {}
@@ -26,20 +27,29 @@ export class ActionLogController {
   }
 }
 
-@RequiresScope(Scope.Sessions)
 @Controller('approvals')
 export class ApprovalsController {
-  constructor(@Inject(ApprovalsService) private readonly approvals: ApprovalsService) {}
+  constructor(
+    @Inject(ApprovalsService) private readonly approvals: ApprovalsService,
+    @Inject(CommandReceipts) private readonly receipts: CommandReceipts,
+    @Inject(AgentRuntime) private readonly runtime: AgentRuntime,
+    @Inject(RunRegistry) private readonly runs: RunRegistry,
+  ) {}
 
   @Get()
   list(@Query() query: unknown): Page<Approval> {
     return this.approvals.list(parseInput(approvalListQuerySchema, query, 'query'));
   }
 
+  /** Yes or no; a no with `cancel` stops the agent's turn too. */
   @Post(':id/decision')
-  decide(@Param() params: unknown, @Body() body: unknown): { data: Approval } {
+  async decide(@Param() params: unknown, @Body() body: unknown): Promise<{ data: Approval }> {
     const { id } = parseInput(z.object({ id: z.string().min(1) }), params, 'params');
-    const { decision } = parseInput(approvalDecisionSchema, body, 'body');
-    return { data: this.approvals.decide(id, decision) };
+    const { decision, cancel, command_id } = parseInput(approvalDecisionSchema, body, 'body');
+    const decided = await this.receipts.once(command_id, `approval ${id}`, () => this.approvals.decide(id, decision));
+    if (cancel && decided.status === ApprovalStatus.Denied && decided.session_id !== null) {
+      if (this.runs.get(decided.session_id)) this.runtime.stop(decided.session_id);
+    }
+    return { data: decided };
   }
 }

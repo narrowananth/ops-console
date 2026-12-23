@@ -4,18 +4,23 @@ import {
   AGENT_NAME,
   AGENT_ORDER,
   Agent,
+  agentDeniedBy,
+  capabilitiesOf,
   Effort,
   Model,
+  type ModelCapabilities,
   RUNNABLE_AGENTS,
 } from '@ops-console/shared';
 import type { DropdownOption } from '../components/ui/dropdown';
 import { modelFullName } from '../lib/model-names';
-import { useAgentAccounts, useAgentModels } from '../lib/queries';
+import { useAgentAccounts, useAgentModels, usePolicy } from '../lib/queries';
 
 /** What each model is for, under its name in the pickers. */
 const MODEL_USE: Partial<Record<string, string>> = {
   [Model.Opus]: 'Most capable for complex, multi-step work',
   [Model.Sonnet]: 'Balanced speed and capability for everyday coding',
+  [Model.Opus55]: 'The previous Opus',
+  [Model.Sonnet55]: 'The previous Sonnet',
   [Model.Haiku]: 'Fastest, for quick edits and lookups',
   [Model.Fable]: 'Mythos-tier model, for the hardest problems',
 };
@@ -43,9 +48,18 @@ export type ModelOption = DropdownOption<string> & {
   disabled?: boolean;
   /** A Custom model an Agent account lists: the ids of the accounts that list it, which alone run a Session on it. */
   custom?: string[];
+  /** The Model options it takes. */
+  capabilities: ModelCapabilities;
 };
 
-type Served = { id: string; agent: Agent; name: string; efforts?: readonly Effort[]; account_ids?: string[] | null };
+type Served = {
+  id: string;
+  agent: Agent;
+  name: string;
+  efforts?: readonly Effort[];
+  account_ids?: string[] | null;
+  capabilities?: ModelCapabilities;
+};
 
 const option = (model: Served): ModelOption => ({
   value: model.id,
@@ -55,6 +69,7 @@ const option = (model: Served): ModelOption => ({
   agent: model.agent,
   group: AGENT_NAME[model.agent],
   efforts: model.efforts && model.efforts.length > 0 ? model.efforts : FALLBACK_EFFORTS[model.agent],
+  capabilities: model.capabilities ?? capabilitiesOf(model.id),
   ...(model.account_ids ? { custom: model.account_ids } : {}),
 });
 
@@ -84,6 +99,7 @@ const waitingRow = (agent: Agent): ModelOption => {
     agent,
     group: AGENT_NAME[agent],
     efforts: [],
+    capabilities: capabilitiesOf(''),
     disabled: true,
     value: `${agent}:waiting`,
     label: why,
@@ -101,6 +117,7 @@ const waitingRow = (agent: Agent): ModelOption => {
 export function useModelOptions(agent: Agent | null = null, withWaiting = true): ModelOption[] {
   const models = useAgentModels();
   const accounts = useAgentAccounts().data?.data ?? [];
+  const policy = usePolicy().data;
   // A Custom model says in its tip which accounts list it.
   const served = models.isSuccess
     ? models.data.data.map((model) => {
@@ -110,6 +127,14 @@ export function useModelOptions(agent: Agent | null = null, withWaiting = true):
     : null;
   const signedIn = (one: Agent) => accounts.some((account) => account.agent === one && account.signed_in);
   return AGENTS.filter((one) => agent === null || one === agent).flatMap((one) => {
+    // An agent the Managed policy leaves out shows its models greyed, with the reason.
+    const denied = agentDeniedBy(policy, one);
+    return denied === null
+      ? offeredOf(one)
+      : offeredOf(one).map((model) => ({ ...model, disabled: true, description: denied }));
+  });
+
+  function offeredOf(one: Agent): ModelOption[] {
     if (!RUNNABLE_AGENTS.includes(one)) return withWaiting && (signedIn(one) || one === agent) ? [waitingRow(one)] : [];
     const listed = served?.filter((model) => model.agent === one) ?? [];
     // Claude Code keeps every model it has always listed, under the endpoint's names where it gives them.
@@ -122,7 +147,7 @@ export function useModelOptions(agent: Agent | null = null, withWaiting = true):
     if (listed.length > 0) return listed;
     // Another agent's models wait for a signed-in account, and for its plan's list once that has come.
     return served === null && signedIn(one) ? MODELS.filter((model) => model.agent === one) : [];
-  });
+  }
 }
 
 export const EFFORTS: DropdownOption<Effort>[] = [

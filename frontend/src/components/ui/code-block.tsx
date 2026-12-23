@@ -34,7 +34,7 @@ export function CodeBlock({
 }) {
   const [state, copy] = useCopy();
   return (
-    <div className={`group/code relative min-w-0 ${wrapperClassName}`}>
+    <div data-slot="code-block" className={`group/code relative min-w-0 ${wrapperClassName}`}>
       <pre className={`${className} ${text === '' ? '' : onExpand ? 'pr-[4.5rem]' : 'pr-10'}`}>
         {text}
         {note}

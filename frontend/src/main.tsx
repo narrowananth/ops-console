@@ -5,12 +5,12 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import { App } from './app/app';
 import { applyDisplaySize, useUi } from './app/ui-store';
+import { startAppearance } from './appearance/apply';
 import { startI18n, whenLocaleReady } from './i18n/runtime';
-import { takeTokenFromUrl } from './lib/session';
+import { takeCredentialFromUrl } from './lib/session';
 import { migrateNotificationMode } from './notifications/settings';
 import { APP_NAME } from './notifications/window-title';
 
-takeTokenFromUrl();
 // Before anything else stores a choice, so a browser new to the console reads as new.
 migrateNotificationMode();
 // `pnpm dev` runs beside the installed app: its tab says which one it is.
@@ -21,6 +21,8 @@ useUi.subscribe((state, before) => {
   if (state.displaySize !== before.displaySize) applyDisplaySize(state.displaySize);
 });
 
+// The theme's colours, CSS and fonts; `index.html` drew the saved ones already, this keeps them current.
+startAppearance();
 startI18n();
 
 const root = document.getElementById('root');
@@ -34,6 +36,8 @@ const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 15_000, refetchOnWindowFocus: false, retry: 1 } },
 });
 
+// Before the first request, so it already carries the token the link brought.
+takeCredentialFromUrl();
 // The picked language's catalog loads before the first paint, so the console never draws in English and then switches.
 void whenLocaleReady().then(() =>
   createRoot(root).render(

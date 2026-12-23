@@ -1,21 +1,21 @@
-import { ErrorCode, PairedDeviceState, UpdateStatus } from '@ops-console/shared';
+import { ErrorCode, UpdateStatus } from '@ops-console/shared';
 import { lazy, Suspense, useEffect, useRef } from 'react';
 import { matchPath, useLocation, useMatch, useNavigate } from 'react-router-dom';
-import { Button } from '../components/ui/button';
+import { AskFirstLayer } from '../components/ui/ask-first';
+import { ContextMenuLayer } from '../components/ui/context-menu';
 import { Empty } from '../components/ui/empty';
 import { TipLayer } from '../components/ui/tip';
 import { ApiError } from '../lib/api';
+import { flushBrowserSpans, recordPageView } from '../lib/browser-spans';
 import { desktopBridge, openMessage } from '../lib/desktop';
 import { useHealth, useUpdates } from '../lib/queries';
-import { useRemoteAccess } from '../lib/remote-queries';
-import { forgetToken, machineName, remoteOrigin, sessionToken } from '../lib/session';
-import { pageIcon } from '../notifications/badge';
-import { WaitingForApproval } from '../remote/device-approval';
-import { PairPage } from '../remote/pair-page';
+import { forgetToken, sessionToken } from '../lib/session';
 import { useDiffColors } from '../workspace/diff-settings';
 import { CrashBoundary } from './crash-screen';
+import { DesktopNative } from './desktop-native';
+import { followThemeInFavicon } from './favicon';
 import { Shell } from './shell';
-import { type Theme, useUi, watchSystemTheme } from './ui-store';
+import { watchSystemTheme } from './ui-store';
 import { WindowBar } from './window-bar';
 
 const BrowserWindow = lazy(async () => ({ default: (await import('../browser/browser-window')).BrowserWindow }));
@@ -68,34 +68,18 @@ function Gate() {
   const updates = useUpdates().data?.data;
   const restarting = updates?.status === UpdateStatus.Updating;
   const health = useHealth(restarting);
-  const pairing = useMatch('/pair');
   const sessionWindow = useMatch(SESSION_WINDOW);
   const sendingAway = useSendAwayFromSessionWindow();
-  const remote = useRemoteAccess();
   useReloadOnNewVersion(health.data?.data.version);
-  // A page from the Remote port without a Device token pairs; it never signs in with the session token (ADR 0003).
-  if (remoteOrigin() && (pairing || sessionToken() === null)) return <PairPage />;
+  usePageTimings();
   if (sessionToken() === null) {
     return <SignIn />;
   }
   if (health.isPending) return <Empty>Connecting to the daemon…</Empty>;
   if (health.error instanceof ApiError && health.error.code === ErrorCode.Unauthorized) {
-    // A reinstall made a new token, or this device's access was revoked or expired; the kept one will not work again.
+    // A reinstall made a new token; the kept one will not work again.
     forgetToken();
-    return remoteOrigin() ? <PairPage /> : <SignIn />;
-  }
-  if (health.isError && remoteOrigin()) {
-    // Never 127.0.0.1: on this device that names the device itself.
-    return (
-      <Panel>
-        <div className="flex items-center gap-4">
-          <span>Can't reach {machineName()}.</span>
-          <Button className="px-3 py-1.25 text-xs" onClick={() => void health.refetch()}>
-            Retry
-          </Button>
-        </div>
-      </Panel>
-    );
+    return <SignIn />;
   }
   if (health.isError && restarting) {
     return <Panel>Ops Console is restarting on v{updates?.latest?.version}. This page reloads by itself.</Panel>;
@@ -106,11 +90,6 @@ function Gate() {
         The console daemon is not running. Run <code>ops-console start</code>.
       </Panel>
     );
-  }
-  // A device that paired while approval is required waits here, and calls nothing else until it is let in.
-  if (remote.isPending && remoteOrigin()) return <Empty>Connecting to {machineName()}…</Empty>;
-  if (remoteOrigin() && remote.data?.device?.state === PairedDeviceState.Pending) {
-    return <WaitingForApproval access={remote.data} error={remote.error} />;
   }
   if (browserWindow?.params.sessionId && browserWindow.params.tabId) {
     return (
@@ -131,6 +110,23 @@ function Gate() {
 }
 
 /** The daemon serves this page: once it answers on a new version, the page loads that version's UI. */
+/** Times each page from the address changing to the next painted frame, and sends held timings when the tab hides. */
+function usePageTimings() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    const startMs = Date.now();
+    const frame = requestAnimationFrame(() => recordPageView(pathname, startMs));
+    return () => cancelAnimationFrame(frame);
+  }, [pathname]);
+  useEffect(() => {
+    const hidden = () => {
+      if (document.visibilityState === 'hidden') void flushBrowserSpans();
+    };
+    document.addEventListener('visibilitychange', hidden);
+    return () => document.removeEventListener('visibilitychange', hidden);
+  }, []);
+}
+
 function useReloadOnNewVersion(version: string | undefined) {
   const first = useRef<string | null>(null);
   useEffect(() => {
@@ -150,17 +146,10 @@ function SignIn() {
   );
 }
 
-/** The tab's icon in each theme, drawn like the sidebar logo in that theme. */
-const FAVICON: Record<Theme, string> = { light: '/favicon.svg', dark: '/favicon-dark.svg' };
-
 export function App() {
-  const theme = useUi((state) => state.theme);
   useDiffColors();
   useEffect(watchSystemTheme, []);
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    pageIcon()?.setAttribute('href', FAVICON[theme]);
-  }, [theme]);
+  useEffect(followThemeInFavicon, []);
   return (
     <div className="theme-anim flex h-full min-h-160 flex-col bg-bg font-body text-text">
       <WindowBar />
@@ -168,6 +157,9 @@ export function App() {
         <Gate />
       </CrashBoundary>
       <TipLayer />
+      <ContextMenuLayer />
+      <DesktopNative />
+      <AskFirstLayer />
     </div>
   );
 }

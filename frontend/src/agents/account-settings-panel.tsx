@@ -18,9 +18,12 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { AccountBadge, accountName } from '../components/ui/account-badge';
 import { AgentBadge } from '../components/ui/agent-badge';
 import { Button, Spinner } from '../components/ui/button';
+import { ConfirmDialog } from '../components/ui/confirm-dialog';
+import { Dropdown } from '../components/ui/dropdown';
 import { CloseIcon } from '../components/ui/icons';
+import { ManagedNote } from '../components/ui/managed-note';
 import { Toggle } from '../components/ui/toggle';
-import { useAccountSettings } from '../lib/queries';
+import { useAccountSettings, usePolicy } from '../lib/queries';
 import { EFFORTS, FALLBACK_EFFORTS } from './options';
 
 const SMALL = 'px-3 py-1.25 text-xs';
@@ -32,21 +35,37 @@ const MASKED = '••••••';
 
 type Settings = ReturnType<typeof useAccountSettings>;
 
+/**
+ * The organization whose Managed policy locks `field` (`program`, `launch_args`, `variables.<NAME>`) on the account's
+ * agent; null when the operator sets it.
+ */
+function useLockedBy(account: ClaudeAccount, field: string): string | null {
+  const policy = usePolicy().data;
+  const locked = policy?.limits.locked_account_fields[account.agent] ?? [];
+  return policy?.organization && locked.includes(field) ? policy.organization : null;
+}
+
 /** A section of the panel: its title, what it does, its body, and its own save error beside it. */
 function Part({
   title,
   sub,
   error,
+  managedBy = null,
   children,
 }: {
   title: string;
   sub: string;
   error: Error | null;
+  /** The organization whose Managed policy locks the section. */
+  managedBy?: string | null;
   children: ReactNode;
 }) {
   return (
     <section aria-label={title} className="flex flex-col gap-2 border-b border-line px-5 py-4">
-      <h3 className="m-0 text-[13px] font-semibold">{title}</h3>
+      <div className="flex items-center gap-2">
+        <h3 className="m-0 flex-1 text-[13px] font-semibold">{title}</h3>
+        {managedBy !== null && <ManagedNote organization={managedBy} />}
+      </div>
       <p className="m-0 text-xs text-neutral-700">{sub}</p>
       {children}
       {error && (
@@ -64,16 +83,19 @@ function ProgramPart({ account, settings }: { account: ClaudeAccount; settings: 
   const [program, setProgram] = useState(saved ?? '');
   const save = settings.program;
   const typed = program.trim();
+  const lockedBy = useLockedBy(account, 'program');
   return (
     <Part
       title="Program"
       sub={`The ${AGENT_NAME[account.agent]} CLI this account runs, by its absolute path. Empty runs ${PROGRAM_REPLACES[account.agent] ?? 'the Claude Code the console ships, which harness agents run on'}.`}
       error={save.error}
+      managedBy={lockedBy}
     >
       <div className="flex gap-2">
         <input
           aria-label="Program"
-          className={`${FIELD} flex-1 font-mono`}
+          disabled={lockedBy !== null}
+          className={`${FIELD} flex-1 font-mono disabled:opacity-60`}
           spellCheck={false}
           placeholder={`/usr/local/bin/${account.agent === Agent.Cursor ? 'cursor-agent' : account.agent === Agent.Codex ? 'codex' : 'claude'}`}
           value={program}
@@ -82,13 +104,13 @@ function ProgramPart({ account, settings }: { account: ClaudeAccount; settings: 
         <Button
           variant="primary"
           className={SMALL}
-          disabled={save.isPending || typed === (saved ?? '')}
+          disabled={lockedBy !== null || save.isPending || typed === (saved ?? '')}
           onClick={() => save.mutate(typed === '' ? null : typed)}
         >
           {save.isPending && <Spinner />}
           Save
         </Button>
-        {saved !== null && (
+        {saved !== null && lockedBy === null && (
           <Button
             className={SMALL}
             disabled={save.isPending}
@@ -206,16 +228,19 @@ function LaunchArgsPart({ account, settings }: { account: ClaudeAccount; setting
   const [args, setArgs] = useState(saved ?? '');
   const save = settings.identity;
   const typed = args.trim();
+  const lockedBy = useLockedBy(account, 'launch_args');
   return (
     <Part
       title="Launch arguments"
       sub={`Added to ${AGENT_NAME[account.agent]}'s CLI at every run, split as a shell splits them. Flags the console sets itself are refused.`}
       error={save.error}
+      managedBy={lockedBy}
     >
       <div className="flex gap-2">
         <input
           aria-label="Launch arguments"
-          className={`${FIELD} flex-1 font-mono`}
+          disabled={lockedBy !== null}
+          className={`${FIELD} flex-1 font-mono disabled:opacity-60`}
           spellCheck={false}
           placeholder={LAUNCH_ARGS_HINT[account.agent] ?? '--flag value'}
           value={args}
@@ -224,13 +249,13 @@ function LaunchArgsPart({ account, settings }: { account: ClaudeAccount; setting
         <Button
           variant="primary"
           className={SMALL}
-          disabled={save.isPending || typed === (saved ?? '')}
+          disabled={lockedBy !== null || save.isPending || typed === (saved ?? '')}
           onClick={() => save.mutate({ launch_args: typed === '' ? null : typed })}
         >
           {save.isPending && <Spinner />}
           Save
         </Button>
-        {saved !== null && (
+        {saved !== null && lockedBy === null && (
           <Button
             className={SMALL}
             disabled={save.isPending}
@@ -272,15 +297,16 @@ function EndpointPart({ account, settings }: { account: ClaudeAccount; settings:
         onChange={(event) => setBase(event.target.value)}
       />
       <div className="flex flex-wrap items-center gap-2">
-        <select
-          aria-label="How the endpoint takes its key"
-          className={FIELD}
+        <Dropdown
+          label="How the endpoint takes its key"
+          className="w-52"
           value={auth}
-          onChange={(event) => setAuth(event.target.value as EndpointAuth)}
-        >
-          <option value={EndpointAuth.ApiKey}>x-api-key header</option>
-          <option value={EndpointAuth.Bearer}>Authorization: Bearer</option>
-        </select>
+          onChange={setAuth}
+          options={[
+            { value: EndpointAuth.ApiKey, label: 'x-api-key header' },
+            { value: EndpointAuth.Bearer, label: 'Authorization: Bearer' },
+          ]}
+        />
         <input
           aria-label="Endpoint key"
           type="password"
@@ -516,13 +542,22 @@ type Variable = ClaudeAccount['settings']['variables'][number];
  * One Environment variable. A plain value shows as typed and saves in place. A secret's never comes back: it shows
  * masked, with Replace. Turning a secret plain asks for a new value, since the old one stays in the Keychain.
  */
-function VariableRow({ variable, settings }: { variable: Variable; settings: Settings }) {
+function VariableRow({
+  account,
+  variable,
+  settings,
+}: {
+  account: ClaudeAccount;
+  variable: Variable;
+  settings: Settings;
+}) {
+  const lockedBy = useLockedBy(account, `variables.${variable.name}`);
   const [value, setValue] = useState(variable.value ?? '');
   // Replacing: the value is typed again, to keep secret (`true`) or to make plain (`false`).
   const [replacing, setReplacing] = useState<boolean | null>(null);
   const put = settings.variable;
   const remove = settings.deleteVariable;
-  const busy = put.isPending || remove.isPending;
+  const busy = lockedBy !== null || put.isPending || remove.isPending;
   const send = (secret: boolean) =>
     put.mutate({ name: variable.name, value, secret }, { onSuccess: () => setReplacing(null) });
   useEffect(() => {
@@ -584,9 +619,13 @@ function VariableRow({ variable, settings }: { variable: Variable; settings: Set
             Save
           </Button>
         )}
-        <Button className={SMALL} disabled={busy} onClick={() => remove.mutate(variable.name)}>
-          Delete
-        </Button>
+        {lockedBy === null ? (
+          <Button className={SMALL} disabled={busy} onClick={() => remove.mutate(variable.name)}>
+            Delete
+          </Button>
+        ) : (
+          <ManagedNote organization={lockedBy} />
+        )}
       </div>
     </li>
   );
@@ -613,7 +652,7 @@ function EnvironmentPart({ account, settings }: { account: ClaudeAccount; settin
       ) : (
         <ul className="m-0 flex list-none flex-col gap-2 p-0">
           {variables.map((variable) => (
-            <VariableRow key={variable.name} variable={variable} settings={settings} />
+            <VariableRow key={variable.name} account={account} variable={variable} settings={settings} />
           ))}
         </ul>
       )}
@@ -666,6 +705,76 @@ function EnvironmentPart({ account, settings }: { account: ClaudeAccount; settin
   );
 }
 
+/** Read usage: off, the console never asks Anthropic for this account's usage; its runs still report theirs. */
+function UsagePart({ account, settings }: { account: ClaudeAccount; settings: Settings }) {
+  const save = settings.readUsage;
+  const on = save.isPending ? save.variables : account.read_usage;
+  return (
+    <Part
+      title="Usage"
+      sub="The console reads this account's 5-hour and weekly usage from Anthropic every few minutes, for the bars, Auto-switch and Smart usage. Off, it never asks; the numbers then come only from the account's own runs."
+      error={save.error}
+    >
+      <div className="flex items-center gap-2 text-[13px]">
+        <Toggle label="Read usage from Anthropic" checked={on} onChange={(next) => save.mutate(next)} />
+        <span>Read usage from Anthropic</span>
+      </div>
+    </Part>
+  );
+}
+
+/** Reset to defaults: every setting in the panel back to none, after asking. The sign-in stays. */
+function ResetPart({
+  account,
+  settings,
+  onReset,
+}: {
+  account: ClaudeAccount;
+  settings: Settings;
+  /** The parts above drop what was typed in them, to show the cleared settings. */
+  onReset: () => void;
+}) {
+  const reset = settings.reset;
+  const [asking, setAsking] = useState(false);
+  const saved = account.settings;
+  const anything =
+    saved.display_name !== null ||
+    saved.accent_color !== null ||
+    saved.program !== null ||
+    saved.launch_args !== null ||
+    saved.endpoint !== null ||
+    saved.check_timeout_s !== null ||
+    saved.variables.length > 0 ||
+    saved.models.length > 0;
+  return (
+    <Part
+      title="Reset to defaults"
+      sub="Clears every setting above: name and colour, Custom endpoint, Program, Launch arguments, Check timeout, Custom models and Environment. The sign-in stays."
+      error={reset.error}
+    >
+      <Button className={`${SMALL} self-start`} disabled={!anything || reset.isPending} onClick={() => setAsking(true)}>
+        Reset to defaults
+      </Button>
+      {asking && (
+        <ConfirmDialog
+          title={`Reset ${accountName(account)} to defaults?`}
+          action="Reset"
+          pending={reset.isPending}
+          onCancel={() => setAsking(false)}
+          onConfirm={() =>
+            reset.mutate(undefined, {
+              onSuccess: onReset,
+              onSettled: () => setAsking(false),
+            })
+          }
+        >
+          Every setting of this account goes back to none. Secret values and the endpoint key leave the Keychain.
+        </ConfirmDialog>
+      )}
+    </Part>
+  );
+}
+
 /**
  * An Agent account's Account settings, in a sheet over Settings › Accounts: Name and colour, Custom endpoint (for
  * agents whose API it can stand in for), Program, Launch arguments, Check timeout, Custom models and Environment. Each section saves on its own. Escape, Close and the dimmed page close it.
@@ -673,6 +782,7 @@ function EnvironmentPart({ account, settings }: { account: ClaudeAccount; settin
 export function AccountSettingsPanel({ account, onClose }: { account: ClaudeAccount; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const settings = useAccountSettings(account.id);
+  const [generation, setGeneration] = useState(0);
   useEffect(() => {
     const box = dialog.current;
     if (!box || box.open) return;
@@ -682,6 +792,7 @@ export function AccountSettingsPanel({ account, onClose }: { account: ClaudeAcco
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: Escape closes a modal dialog natively; the click is the backdrop
     <dialog
+      data-slot="dialog"
       ref={dialog}
       aria-labelledby="account-settings-title"
       onCancel={(event) => {
@@ -708,13 +819,17 @@ export function AccountSettingsPanel({ account, onClose }: { account: ClaudeAcco
           <CloseIcon />
         </Button>
       </header>
-      <IdentityPart account={account} settings={settings} />
-      {ENDPOINT_AGENTS.includes(account.agent) && <EndpointPart account={account} settings={settings} />}
-      {PROGRAM_AGENTS.includes(account.agent) && <ProgramPart account={account} settings={settings} />}
-      <LaunchArgsPart account={account} settings={settings} />
-      <TimeoutPart account={account} settings={settings} />
-      <ModelsPart account={account} settings={settings} />
-      <EnvironmentPart account={account} settings={settings} />
+      <div key={generation} className="contents">
+        <IdentityPart account={account} settings={settings} />
+        {ENDPOINT_AGENTS.includes(account.agent) && <EndpointPart account={account} settings={settings} />}
+        {PROGRAM_AGENTS.includes(account.agent) && <ProgramPart account={account} settings={settings} />}
+        <LaunchArgsPart account={account} settings={settings} />
+        <TimeoutPart account={account} settings={settings} />
+        <ModelsPart account={account} settings={settings} />
+        <EnvironmentPart account={account} settings={settings} />
+        {account.agent === Agent.Claude && <UsagePart account={account} settings={settings} />}
+      </div>
+      <ResetPart account={account} settings={settings} onReset={() => setGeneration((now) => now + 1)} />
       <p className="m-0 px-5 py-4 text-xs text-neutral-700">
         A change applies from the account's next run, sign-in or check: one going now keeps what it started with.
       </p>

@@ -32,7 +32,7 @@ function resolveTimestampLocale(tag: string | null | undefined): string | undefi
 let cachedTimestampLocale: { value: string | undefined } | null = null;
 
 /** The host's regional locale: the OS's in the desktop app, the browser's otherwise (undefined). */
-function timestampLocale(): string | undefined {
+export function timestampLocale(): string | undefined {
   cachedTimestampLocale ??= { value: resolveTimestampLocale(systemLocales().locale) };
   return cachedTimestampLocale.value;
 }

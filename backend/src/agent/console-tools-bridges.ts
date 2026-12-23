@@ -8,7 +8,6 @@ import { ErrorCode } from '@ops-console/shared';
 import type { Response } from 'express';
 import { z } from 'zod';
 import { ApiError, parseInput } from '../common/errors';
-import { LOOPBACK_ONLY, RequiresScope } from '../remote/route-scope';
 
 /** A call may run as long as the agent lets it; this only ends one the tool never answers. */
 const CALL_TIMEOUT_MS = 60 * 60_000;
@@ -79,7 +78,6 @@ const keyBody = z.object({ key: z.string().min(1) });
 const callBody = keyBody.extend({ name: z.string().min(1), arguments: z.record(z.string(), z.unknown()).default({}) });
 
 /** Where the Console tools bridge reaches a run's tools, on 127.0.0.1 with the session token and the run's key. */
-@RequiresScope(LOOPBACK_ONLY)
 @Controller('console-tools')
 export class ConsoleToolsBridgeController {
   constructor(@Inject(ConsoleToolsBridges) private readonly bridges: ConsoleToolsBridges) {}

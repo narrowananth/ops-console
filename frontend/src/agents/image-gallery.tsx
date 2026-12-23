@@ -32,8 +32,8 @@ export function ImageGallery({
 
   if (image === undefined) return null;
   return (
-    // biome-ignore lint/a11y/useKeyWithClickEvents: Escape closes a modal dialog natively; the click is the backdrop
     <dialog
+      data-slot="dialog"
       ref={dialog}
       aria-label={image.name}
       onCancel={(event) => {

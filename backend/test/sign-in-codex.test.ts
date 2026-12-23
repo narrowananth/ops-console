@@ -125,12 +125,13 @@ describe('browser sign-in', () => {
     challenge = authorize.searchParams.get('code_challenge') ?? '';
     expect(authorize.origin + authorize.pathname).toBe(`${openai.endpoints.authBase}/oauth/authorize`);
     expect(authorize.searchParams.get('client_id')).toBe(CODEX_CLIENT_ID);
+    // The address OpenAI's client allows, as the Codex CLI sends it.
     expect(authorize.searchParams.get('redirect_uri')).toBe(
-      `http://localhost:${openai.endpoints.callbackPort}/auth/callback`,
+      `http://127.0.0.1:${openai.endpoints.callbackPort}/auth/callback`,
     );
 
     const page = await fetch(
-      `http://localhost:${openai.endpoints.callbackPort}/auth/callback?code=code-1&state=${authorize.searchParams.get('state')}`,
+      `http://127.0.0.1:${openai.endpoints.callbackPort}/auth/callback?code=code-1&state=${authorize.searchParams.get('state')}`,
     );
     expect(page.status).toBe(200);
     expect(await page.text()).toContain('close this tab');

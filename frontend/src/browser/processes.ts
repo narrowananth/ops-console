@@ -10,9 +10,10 @@ export function bySource(scripts: Script[]): [string, Script[]][] {
 
 export const isRunning = (process: SessionProcess): boolean => process.state === ProcessState.Running;
 
-/** `running`, `exited 1` or `stopped`. */
+/** `running`, `running vim` while a terminal's shell runs a program, `exited 1` or `stopped`. */
 export function stateLabel(process: SessionProcess): string {
   if (process.state === ProcessState.Exited) return `exited ${process.exit_code ?? '?'}`;
+  if (process.state === ProcessState.Running && process.busy_with) return `running ${process.busy_with}`;
   return process.state;
 }
 
@@ -34,9 +35,12 @@ function ago(ms: number): string {
   return hours < 24 ? `${hours}h ago` : `${Math.floor(hours / 24)}d ago`;
 }
 
-/** The selected process in a sentence: `Running · started 2m ago`, `Exited with code 1`, `Stopped`. */
+/** The selected process in a sentence: `Running vim · started 2m ago`, `Exited with code 1`, `Stopped`. */
 export function stateSentence(process: SessionProcess, now: number): string {
-  if (process.state === ProcessState.Running) return `Running · started ${ago(now - Date.parse(process.started_at))}`;
+  if (process.state === ProcessState.Running) {
+    const busy = process.busy_with ? ` ${process.busy_with}` : '';
+    return `Running${busy} · started ${ago(now - Date.parse(process.started_at))}`;
+  }
   if (process.state === ProcessState.Exited) return `Exited with code ${process.exit_code ?? '?'}`;
   return 'Stopped';
 }

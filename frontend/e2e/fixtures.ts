@@ -1,4 +1,5 @@
 import type { Session } from '@ops-console/shared';
+import { expect, type Request } from '@playwright/test';
 
 /**
  * A type as it crosses the wire: each string enum as its values, so a spec writes `state: 'idle'` where the type says
@@ -27,7 +28,7 @@ const AT = '2026-01-01T00:00:00.000Z';
 
 /**
  * A Session as `GET /sessions` answers it: an idle `repo` Session in Repo `r1` on `main`, run by Claude, with nothing
- * pinned, settled, snoozed or archived. Typed against the shared Session, so a field the API gains fails here at
+ * pinned, settled or archived. Typed against the shared Session, so a field the API gains fails here at
  * typecheck rather than in a page that reads it.
  */
 export function fakeSession(change: SessionChange = {}): FakeSession {
@@ -39,6 +40,7 @@ export function fakeSession(change: SessionChange = {}): FakeSession {
     effort: 'medium',
     access_mode: 'auto',
     interaction_mode: 'default',
+    model_options: { fast: false, thinking: true, context_1m: false, ultracode: false },
     account_id: null,
     agent: 'claude',
     harness: 'claude',
@@ -52,6 +54,8 @@ export function fakeSession(change: SessionChange = {}): FakeSession {
     pull_requests: [],
     alert_id: null,
     extra_repo_ids: [],
+    workspace_mode: 'worktree',
+    folder: null,
     state: 'idle',
     last_message_preview: null,
     last_error: null,
@@ -67,15 +71,28 @@ export function fakeSession(change: SessionChange = {}): FakeSession {
     settled_at: null,
     settled_by: null,
     reopened_at: null,
-    snoozed_at: null,
-    snoozed_until: null,
     archived_at: null,
+    unread: false,
+    can_mark_unread: false,
     auto_settle: true,
-    group_id: null,
-    group_order: null,
     side_chat_of: null,
     side_chats: [],
     goal: null,
     ...change,
   };
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * A request's JSON body without its `command_id`: a fresh id each command carries so the daemon runs a retried send
+ * once. The id must be there and well formed; the rest is what a spec compares.
+ */
+// biome-ignore lint/suspicious/noExplicitAny: typed like postDataJSON, which it stands in for.
+export function commandBody(request: Request): any {
+  const body = request.postDataJSON() as unknown;
+  if (body === null || typeof body !== 'object' || !('command_id' in body)) return body;
+  const { command_id, ...rest } = body as Record<string, unknown>;
+  expect(command_id).toMatch(UUID);
+  return rest;
 }

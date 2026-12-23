@@ -3,18 +3,22 @@ import {
   type Message,
   type Part,
   TOOL_OUTPUT_LIMIT,
+  TodoStatus,
   type ToolCall,
   ToolCallKind,
   ToolCallStatus,
   withoutMcpAppNotes,
+  withoutUltrathink,
 } from '@ops-console/shared';
 import { z } from 'zod';
 import { mcpTool } from '../action-log/classify';
 import { redact } from '../action-log/redact';
+import { backgroundStartOf, taskNotificationOf } from './claude-tasks';
 import { isGoalAcknowledgement } from './goals';
 import { HTML_RENDER_TOOL_NAME } from './html-render-tool';
 import { SPAWN_SESSIONS_TOOL, spawnSessionsInputSchema } from './pull-request-tool';
 import { skillNameOf } from './skill-plugin';
+import type { KeepImage } from './tool-images';
 
 const blockSchema = z.union([
   z.object({ type: z.literal('text'), text: z.string() }),
@@ -202,8 +206,15 @@ export function toolCallOf(name: string, input: Record<string, unknown>, id: str
 
 const REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
 
-/** A tool result's text: its text blocks joined, an image named, Claude Code's reminders to the model left out. */
-function resultText(content: unknown): string {
+/** Most images one tool result keeps for the work log. */
+const RESULT_IMAGES = 8;
+
+/**
+ * A tool result's text and images: its text blocks joined, an image named in the text and, with `keep`, saved for the
+ * work log to show; Claude Code's reminders to the model left out.
+ */
+function resultOf(content: unknown, keep?: KeepImage): { text: string; images: string[] } {
+  const images: string[] = [];
   const text =
     typeof content === 'string'
       ? content
@@ -211,13 +222,22 @@ function resultText(content: unknown): string {
         ? content
             .map((block: unknown) => {
               if (typeof block !== 'object' || block === null) return '';
-              const { type, text: said } = block as { type?: unknown; text?: unknown };
+              const { type, text: said, source } = block as { type?: unknown; text?: unknown; source?: unknown };
               if (type === 'text' && typeof said === 'string') return said;
-              return type === 'image' ? '[image]' : '';
+              if (type !== 'image') return '';
+              const data = (source as { type?: unknown; data?: unknown } | undefined)?.data;
+              const kept = keep && images.length < RESULT_IMAGES && typeof data === 'string' ? keep(data) : null;
+              if (kept !== null) images.push(kept);
+              return '[image]';
             })
             .join('\n')
         : '';
-  return text.replace(REMINDER, '').replace(/\s+$/, '');
+  return { text: text.replace(REMINDER, '').replace(/\s+$/, ''), images };
+}
+
+/** A tool result's text: its text blocks joined, an image named, Claude Code's reminders to the model left out. */
+export function resultText(content: unknown): string {
+  return resultOf(content).text;
 }
 
 /** `output` cut to `TOOL_OUTPUT_LIMIT`: a command keeps its end, where the result and the error are. */
@@ -232,11 +252,11 @@ export function keptOutput(kind: ToolCallKind, output: string): { output: string
  * Puts a tool's result on the step of its call, in `parts`: its output, whether it failed and, for a command, its exit
  * code. The index of the step, or -1 when no step has the call.
  */
-export function attachResult(parts: Part[], id: string, content: unknown, failed: boolean): number {
+export function attachResult(parts: Part[], id: string, content: unknown, failed: boolean, keep?: KeepImage): number {
   const index = parts.findIndex((part) => part.kind === 'step' && part.tool?.id === id);
   const part = parts[index];
   if (part?.kind !== 'step' || !part.tool) return -1;
-  const text = resultText(content);
+  const { text, images } = resultOf(content, keep);
   const exit = /^Exit code (\d+)/.exec(text);
   const kept = keptOutput(part.tool.kind, exit ? text.slice(exit[0].length).replace(/^\n/, '') : text);
   parts[index] = {
@@ -244,6 +264,7 @@ export function attachResult(parts: Part[], id: string, content: unknown, failed
     tool: {
       ...part.tool,
       ...kept,
+      ...(images.length > 0 ? { images } : {}),
       status: failed ? ToolCallStatus.Failed : ToolCallStatus.Completed,
       ...(part.tool.kind === ToolCallKind.Command ? { exit_code: exit ? Number(exit[1]) : failed ? null : 0 } : {}),
     },
@@ -263,11 +284,40 @@ export function toolResults(content: z.infer<typeof contentSchema>) {
 
 const planInputSchema = z.object({ plan: z.string().trim().min(1) });
 
+const todoInputSchema = z.object({
+  todos: z.array(z.object({ content: z.string(), status: z.enum(TodoStatus).catch(TodoStatus.Pending) })),
+});
+
+/**
+ * A Bash step whose result says the command went to the background, as a background part; it ran until a task
+ * notification says otherwise.
+ */
+function backgroundPart(parts: Part[], callId: string, content: unknown): void {
+  const started = backgroundStartOf(resultText(content));
+  if (started === null) return;
+  const index = parts.findIndex((part) => part.kind === 'step' && part.tool?.id === callId);
+  const step = parts[index];
+  if (step?.kind !== 'step') return;
+  parts[index] = {
+    kind: 'background',
+    task_id: started.taskId,
+    command: step.tool?.command ?? step.text.replace(/^\$ /, ''),
+    output: '',
+    status: 'running',
+  };
+}
+
 function toolParts(name: string, input: Record<string, unknown>, label?: ServerLabel | null, id = ''): Part[] {
   // Claude Code's plan mode ends with the plan as `ExitPlanMode`'s input.
   if (name === 'ExitPlanMode') {
     const parsed = planInputSchema.safeParse(input);
     if (parsed.success) return [{ kind: 'plan', text: parsed.data.plan }];
+  }
+  if (name === 'TodoWrite') {
+    const parsed = todoInputSchema.safeParse(input);
+    if (parsed.success) {
+      return [{ kind: 'todos', items: parsed.data.todos.map((todo) => ({ text: todo.content, status: todo.status })) }];
+    }
   }
   if (name === 'AskUserQuestion') {
     const parsed = questionInputSchema.safeParse(input);
@@ -309,6 +359,25 @@ function toolParts(name: string, input: Record<string, unknown>, label?: ServerL
   ];
 }
 
+/**
+ * The step of a tool call whose input still streams: its path, command or URL as far as the input holds them. The
+ * call's whole block replaces it.
+ */
+export function streamingStep(
+  name: string,
+  input: Record<string, unknown>,
+  id: string,
+  label?: ServerLabel | null,
+): Part {
+  return { kind: 'step', text: stepText(name, input, label), tool: toolCallOf(name, input, id) };
+}
+
+/** The step of a call whose input stopped streaming and never arrived whole: it did not run. */
+export function abandonedStep(part: Part): Part {
+  if (part.kind !== 'step' || !part.tool) return part;
+  return { ...part, tool: { ...part.tool, status: ToolCallStatus.Failed, output: 'The call stopped before it ran.' } };
+}
+
 /** Parts for one assistant content block: text, tool calls, file edits, code blocks and questions. */
 export function blockParts(block: ContentBlock, label?: ServerLabel | null): Part[] {
   if (block.type === 'text' && 'text' in block) return textParts(block.text);
@@ -344,7 +413,19 @@ function operatorText(entry: z.infer<typeof entrySchema>): string | null {
   const text = entryText(entry);
   if (!text.trim() || /^\s*<(command-|local-command-)/.test(text) || NOTIFICATION.test(text)) return null;
   // The notes MCP Apps left for the agent went before the operator's words; the page shows the words.
-  return withoutMcpAppNotes(text);
+  return withoutUltrathink(withoutMcpAppNotes(text));
+}
+
+type BackgroundPart = Extract<Part, { kind: 'background' }>;
+
+/** The background part of task `taskId` in `messages`, newest first; null when none has it. */
+function backgroundOf(messages: Message[], taskId: string): { parts: Part[]; index: number } | null {
+  for (let at = messages.length - 1; at >= 0; at--) {
+    const parts = messages[at]?.parts ?? [];
+    const index = parts.findIndex((part) => part.kind === 'background' && part.task_id === taskId);
+    if (index >= 0) return { parts, index };
+  }
+  return null;
 }
 
 /**
@@ -356,6 +437,7 @@ export function toMessages(
   raw: unknown[],
   skip: ReadonlySet<string> = new Set(),
   label?: ServerLabel | null,
+  keep?: KeepImage,
 ): Message[] {
   const messages: Message[] = [];
   // Notifications and Steers that arrived before the agent's next entry; they open that message.
@@ -373,7 +455,10 @@ export function toMessages(
       const results = toolResults(entry.message.content);
       if (results.length > 0) {
         if (last?.role === 'agent') {
-          for (const result of results) attachResult(last.parts, result.id, result.content, result.failed);
+          for (const result of results) {
+            attachResult(last.parts, result.id, result.content, result.failed, keep);
+            backgroundPart(last.parts, result.id, result.content);
+          }
           last.ended_at = createdAt;
         }
         continue;
@@ -391,6 +476,13 @@ export function toMessages(
         const step: Part = { kind: 'step', text: 'Compacted the conversation' };
         if (last?.role === 'agent') last.parts.push(step);
         else notices.push(step);
+        continue;
+      }
+      // A background shell's end shows on its part, wherever its turn was.
+      const ended = taskNotificationOf(entryText(entry));
+      const shell = ended === null ? null : backgroundOf(messages, ended.taskId);
+      if (ended !== null && shell !== null) {
+        shell.parts[shell.index] = { ...(shell.parts[shell.index] as BackgroundPart), status: ended.status };
         continue;
       }
       const notice = notificationStep(entryText(entry));

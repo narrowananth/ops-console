@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import {
   ActionOutcome,
   type Approval,
-  ApprovalKind,
+  type ApprovalKind,
   ApprovalStatus,
   type approvalListQuerySchema,
   ErrorCode,

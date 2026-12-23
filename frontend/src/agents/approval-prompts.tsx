@@ -3,6 +3,7 @@ import { Button } from '../components/ui/button';
 import { CodeBlock } from '../components/ui/code-block';
 import { Empty } from '../components/ui/empty';
 import { useDecideApproval, usePendingApprovals } from '../lib/queries';
+import { useHeldApprovals } from '../workspace/typing-guard';
 
 const EDIT_ICON = 'M10.5 2.5l3 3L6 13l-3.5.5L3 10l7.5-7.5Z';
 const COMMAND_ICON = 'M3 4.5l3.5 3.5L3 11.5M8 12h5';
@@ -15,21 +16,35 @@ function KindIcon({ path }: { path: string }) {
   );
 }
 
-/** Claude Code's own prompt: a file edit, or a command. A stored row of any other kind reads as a command. */
+/** The operator's answer to one Approval: yes or no, and whether a no stops the turn. */
+type Answer = {
+  decision: ApprovalStatus.Approved | ApprovalStatus.Denied;
+  cancel?: boolean;
+};
+
+/**
+ * Claude Code's own prompt: a file edit, or a command. A stored row of any other kind reads as a command. Besides
+ * Approve and Deny: Stop turn.
+ */
 function ApprovalCard({
   approval,
-  busy,
+  busy: deciding,
+  held,
   onDecide,
 }: {
   approval: Approval;
   busy: boolean;
-  onDecide: (d: ApprovalStatus.Approved | ApprovalStatus.Denied) => void;
+  /** Came in while the operator typed: its buttons wait for a pause (the typing guard). */
+  held: boolean;
+  onDecide: (a: Answer) => void;
 }) {
+  const busy = deciding || held;
   const edit = approval.kind === ApprovalKind.Edit;
   return (
     <li
       aria-label={`Approval needed: ${approval.summary}`}
       data-approval-id={approval.id}
+      data-held={held ? '' : undefined}
       tabIndex={-1}
       className="overflow-hidden rounded-xl border border-divider bg-card shadow-sm"
     >
@@ -60,13 +75,18 @@ function ApprovalCard({
           )}
         </div>
       </div>
-      <div className="flex items-center gap-2 border-t border-line bg-surface/60 px-4 py-2.5">
+      {held && (
+        <p role="status" className="m-0 border-t border-line px-4 py-2 text-xs text-neutral-700">
+          Held while you type, so a key meant for your message does not answer it. It unlocks when you pause.
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-2 border-t border-line bg-surface/60 px-4 py-2.5">
         <Button
           variant="primary"
           className="px-3.5 py-1.5 text-[13px]"
           disabled={busy}
           title="Let the agent run this once"
-          onClick={() => onDecide(ApprovalStatus.Approved)}
+          onClick={() => onDecide({ decision: ApprovalStatus.Approved })}
         >
           <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden>
             <path
@@ -84,11 +104,19 @@ function ApprovalCard({
           className="px-3.5 py-1.5 text-[13px]"
           disabled={busy}
           title="Refuse it. The agent is told no."
-          onClick={() => onDecide(ApprovalStatus.Denied)}
+          onClick={() => onDecide({ decision: ApprovalStatus.Denied })}
         >
           Deny
         </Button>
-        <span className="ml-auto text-xs text-neutral-700">Approving lets the agent run this once.</span>
+        <Button
+          variant="plain"
+          className="ml-auto px-2.5 py-1.5 text-[13px]"
+          disabled={busy}
+          title="Refuse it and stop the agent's turn"
+          onClick={() => onDecide({ decision: ApprovalStatus.Denied, cancel: true })}
+        >
+          Stop turn
+        </Button>
       </div>
     </li>
   );
@@ -98,6 +126,10 @@ function ApprovalCard({
 export function ApprovalPrompts({ sessionId }: { sessionId?: string }) {
   const approvals = usePendingApprovals();
   const decide = useDecideApproval();
+  const ids = (approvals.data ?? [])
+    .filter((approval) => sessionId === undefined || approval.session_id === sessionId)
+    .map((approval) => approval.id);
+  const held = useHeldApprovals(sessionId, ids);
   if (approvals.isPending) return <Empty>Loading approvals…</Empty>;
   if (approvals.isError) return <Empty>Could not load approvals.</Empty>;
   const pending = approvals.data.filter((approval) => sessionId === undefined || approval.session_id === sessionId);
@@ -109,7 +141,8 @@ export function ApprovalPrompts({ sessionId }: { sessionId?: string }) {
           key={approval.id}
           approval={approval}
           busy={decide.isPending}
-          onDecide={(decision) => decide.mutate({ id: approval.id, decision })}
+          held={held.has(approval.id)}
+          onDecide={(answer) => decide.mutate({ id: approval.id, ...answer })}
         />
       ))}
     </ul>

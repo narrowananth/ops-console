@@ -29,6 +29,7 @@ export function SearchField({
         <path d="M10.5 10.5 14 14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
       </svg>
       <input
+        data-compact
         type="search"
         aria-label={label}
         title={title}
@@ -97,7 +98,7 @@ export function useFolded(list: string): [(group: string) => boolean, (group: st
   ];
 }
 
-/** A group of rows under a header that folds it; the header keeps its count while folded. */
+/** A group of rows under a header that folds it; the header keeps its count, when it has one, while folded. */
 export function ListGroup({
   label,
   count,
@@ -107,7 +108,8 @@ export function ListGroup({
   children,
 }: {
   label: string;
-  count: number;
+  /** How many rows it holds; none for a fixed list such as Settings' tabs. */
+  count?: number;
   /** The tint of the header's dot, a `bg-*` class. */
   dot: string;
   folded: boolean;
@@ -143,7 +145,9 @@ export function ListGroup({
           </svg>
           <span aria-hidden className={`size-1.5 flex-none rounded-full ${dot}`} />
           {label}
-          <span className="ml-auto font-mono text-[11px] font-medium tracking-normal text-neutral-600">{count}</span>
+          {count !== undefined && (
+            <span className="ml-auto font-mono text-[11px] font-medium tracking-normal text-neutral-600">{count}</span>
+          )}
         </button>
       </h3>
       {!folded && <ul className="m-0 flex list-none flex-col gap-px p-0 pb-1">{children}</ul>}

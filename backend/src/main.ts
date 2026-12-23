@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-import { lanFromEnv, PlannedRestartReason, parseServiceEnv, SERVICE_ENV_FILE } from '@ops-console/shared';
+import { ManagedPolicyError, PlannedRestartReason, parseServiceEnv, SERVICE_ENV_FILE } from '@ops-console/shared';
 import { z } from 'zod';
 import { SdkUsageSource } from './accounts/usage-source';
 import { AgentModule } from './agent/agent.module';
@@ -9,7 +9,9 @@ import { ClaudeAgentSdk } from './agent/agent-sdk';
 import { quietShadowedPrompt } from './agent/sdk-warnings';
 import { BrowserModule } from './browser/browser.module';
 import { DaemonStop } from './common/daemon-stop';
+import { configureOutboundHttp } from './common/outbound-http';
 import { machinePaths } from './common/platform';
+import { trustSystemCertificates } from './common/system-certificates';
 import { McpConnectionTester } from './connections/connection-tester';
 import { ConnectionsModule } from './connections/connections.module';
 import { systemClaudeCredentials } from './connectors/claude-credentials';
@@ -19,6 +21,7 @@ import { LoopbackGoogleAuth } from './connectors/google-auth';
 import { readGoogleClient } from './connectors/google-client';
 import { startDaemon } from './daemon';
 import { DevtoolsModule } from './devtools/devtools.module';
+import { FeedbackModule } from './feedback/feedback.module';
 import { HealthWatchModule } from './health-watch/health-watch.module';
 import { KeybindingsModule } from './keybindings/keybindings.module';
 import { adoptKeychainItems, HandoverRefused, otherVersionApps } from './keychain/handover';
@@ -38,10 +41,12 @@ import { ProcessesModule } from './processes/processes.module';
 import { ReposModule } from './repos/repos.module';
 import { RestartContinuation } from './settings/restart-continuation';
 import { SetupToolsModule } from './setup-tools/setup-tools.module';
+import { ThemesModule } from './themes/themes.module';
 import { ScriptInstaller } from './updates/installer';
 import { GithubReleases } from './updates/releases';
 import { FileUpdateSafety } from './updates/update-safety';
 import { UpdatesModule } from './updates/updates.module';
+import { WelcomeModule } from './welcome/welcome.module';
 import { WorkspaceModule } from './workspace/workspace.module';
 
 quietShadowedPrompt();
@@ -71,6 +76,8 @@ function loadServiceEnv(): string[] {
   return ignored;
 }
 const ignoredServiceEnv = loadServiceEnv();
+trustSystemCertificates();
+configureOutboundHttp();
 
 const env = z
   .object({
@@ -182,7 +189,7 @@ const daemon = await startDaemon({
   // The page's first requests come before the probes, polls and catch-up scans of a start.
   startup: { delayMs: 3000, gapMs: 1000 },
   writeLog: (line) => process.stdout.write(`${line}\n`),
-  lan: lanFromEnv(process.env.OPS_CONSOLE_LAN),
+  logFile: process.env.OPS_CONSOLE_LOG_FILE || null,
   ignoredServiceEnv,
   modules: [
     AgentModule.forRoot({
@@ -196,7 +203,10 @@ const daemon = await startDaemon({
     DevtoolsModule.forRoot(),
     MachineModule.forRoot(),
     PrivacyModule.forRoot(),
+    WelcomeModule.forRoot(),
+    FeedbackModule.forRoot(),
     KeybindingsModule.forRoot(),
+    ThemesModule.forRoot(),
     SetupToolsModule.forRoot(),
     BrowserModule.forRoot(),
     ProcessesModule.forRoot(),
@@ -216,7 +226,8 @@ const daemon = await startDaemon({
       claudeCredentials: systemClaudeCredentials(),
     }),
   ],
-}).catch(() => process.exit(1));
+  // A policy the daemon cannot enforce exits with EX_CONFIG, so a service manager's log shows a configuration fault.
+}).catch((error: unknown) => process.exit(error instanceof ManagedPolicyError ? 78 : 1));
 
 /** A stop that takes longer than this ends the process: an update must not leave the console down for minutes. */
 const STOP_DEADLINE_MS = 20_000;

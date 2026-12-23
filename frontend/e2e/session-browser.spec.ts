@@ -77,6 +77,10 @@ async function newSession(request: APIRequestContext): Promise<string> {
 // The row carries a `:port` badge while a server of the Session listens, and the badge is part of the button's name.
 const browserButton = (page: Page) => page.getByRole('button', { name: /^Browser( :\d+)?$/ });
 
+// A shell takes about 11s to start on a loaded machine, against 5s for an expect. Waits on a shell's first output or a
+// split's second shell use this; the tests that start shells get the slow test timeout.
+const shellStarts = { timeout: 30_000 };
+
 const openSession = async (page: Page, id: string) => {
   await page.goto(`${daemon.url}/sessions?session=${id}#token=${daemon.token}`);
   await browserButton(page).waitFor();
@@ -92,8 +96,8 @@ test('a Session shows the page the operator opens, takes input on it, and lists 
   const panel = page.getByRole('complementary', { name: 'Browser' });
   await expect(panel.getByText('No server is running for this Session')).toBeVisible();
 
-  await panel.getByRole('textbox', { name: 'Address' }).fill(origin);
-  await panel.getByRole('textbox', { name: 'Address' }).press('Enter');
+  await panel.getByRole('combobox', { name: 'Address' }).fill(origin);
+  await panel.getByRole('combobox', { name: 'Address' }).press('Enter');
   // The first page waits on a cold Chrome start, slow on a CI runner.
   await expect(panel.getByRole('tab', { name: /Dev shop/ })).toBeVisible({ timeout: 30_000 });
 
@@ -128,8 +132,8 @@ test('a dropped page stream says so while the last frame stays, and the notice g
   await openSession(page, await newSession(request));
   await browserButton(page).click();
   const panel = page.getByRole('complementary', { name: 'Browser' });
-  await panel.getByRole('textbox', { name: 'Address' }).fill(origin);
-  await panel.getByRole('textbox', { name: 'Address' }).press('Enter');
+  await panel.getByRole('combobox', { name: 'Address' }).fill(origin);
+  await panel.getByRole('combobox', { name: 'Address' }).press('Enter');
   await expect(panel.getByRole('tab', { name: /Dev shop/ })).toBeVisible({ timeout: 30_000 });
   const lost = panel.getByRole('status').filter({ hasText: 'Reconnecting' });
   await expect(lost).toHaveCount(0);
@@ -160,8 +164,8 @@ test.describe('on a Retina screen', () => {
     await openSession(page, await newSession(request));
     await browserButton(page).click();
     const panel = page.getByRole('complementary', { name: 'Browser' });
-    await panel.getByRole('textbox', { name: 'Address' }).fill(`${origin}/corners`);
-    await panel.getByRole('textbox', { name: 'Address' }).press('Enter');
+    await panel.getByRole('combobox', { name: 'Address' }).fill(`${origin}/corners`);
+    await panel.getByRole('combobox', { name: 'Address' }).press('Enter');
     await expect(panel.getByRole('tab', { name: /Corners/ })).toBeVisible({ timeout: 30_000 });
 
     const canvas = panel.locator('canvas');
@@ -214,8 +218,8 @@ test('a port with no server says so (8)', async ({ page, request }) => {
       probe.close(() => resolve(port));
     });
   })) as number;
-  await panel.getByRole('textbox', { name: 'Address' }).fill(String(unused));
-  await panel.getByRole('textbox', { name: 'Address' }).press('Enter');
+  await panel.getByRole('combobox', { name: 'Address' }).fill(String(unused));
+  await panel.getByRole('combobox', { name: 'Address' }).press('Enter');
   await expect(panel.getByText(`Nothing is listening on :${unused}`)).toBeVisible();
 });
 
@@ -223,6 +227,7 @@ test('the Terminals dock explains itself when empty, runs a shell the operator t
   page,
   request,
 }) => {
+  test.slow();
   const id = await newSession(request);
   await openSession(page, id);
   await page.getByRole('button', { name: 'Terminals' }).click();
@@ -235,20 +240,20 @@ test('the Terminals dock explains itself when empty, runs a shell the operator t
 
   // The empty state's own button and the header's both make a terminal.
   await dock.getByRole('button', { name: 'New terminal' }).last().click();
-  await expect(dock.getByText('shell', { exact: true })).toBeVisible();
-  await expect(dock.getByTitle(/^Running · started/)).toBeVisible();
+  await expect(dock.getByText('shell', { exact: true })).toBeVisible(shellStarts);
+  await expect(dock.getByTitle(/^Running · started/)).toBeVisible(shellStarts);
   // One terminal has no list beside it.
   await expect(dock.getByRole('tab')).toHaveCount(0);
   await expect(dock.getByRole('heading', { name: 'No terminals yet' })).toHaveCount(0);
   await dock.locator('.xterm-helper-textarea').focus();
   await page.keyboard.type('echo dock-says-$((20 + 22))\n');
-  await expect(dock.locator('.xterm-rows:visible')).toContainText('dock-says-42');
+  await expect(dock.locator('.xterm-rows:visible')).toContainText('dock-says-42', shellStarts);
 
   // A second terminal comes in front; the first keeps its screen, mounted behind it.
   await dock.getByRole('button', { name: 'New terminal' }).first().click();
-  await expect(dock.getByRole('tab', { name: /shell-2/ })).toBeVisible();
+  await expect(dock.getByRole('tab', { name: /shell-2/ })).toBeVisible(shellStarts);
   await expect(dock.locator('.xterm-rows:visible')).not.toContainText('dock-says-42');
-  await expect(dock.locator('.xterm')).toHaveCount(2);
+  await expect(dock.locator('.xterm')).toHaveCount(2, shellStarts);
   await dock.getByRole('tab', { name: /shell(?!-2)/ }).click();
   await expect(dock.locator('.xterm-rows:visible')).toContainText('dock-says-42');
 
@@ -258,12 +263,15 @@ test('the Terminals dock explains itself when empty, runs a shell the operator t
   expect((await processesOf(request, id)).map((p) => p.state)).toEqual(['running', 'running']);
   await page.getByRole('button', { name: 'Terminals' }).click();
 
-  // Delete is the one way to end a terminal: a running one is stopped and taken off the list in one step.
+  // Delete is the one way to end a terminal: a running one asks first, then is stopped and taken off the list.
   await expect(dock.getByRole('button', { name: 'Stop' })).toHaveCount(0);
+  const ask = page.getByRole('alertdialog');
   await dock.getByRole('button', { name: 'Delete terminal' }).click();
-  await expect.poll(async () => (await processesOf(request, id)).map((p) => p.name)).toEqual(['shell-2']);
+  await ask.getByRole('button', { name: 'Delete' }).click();
+  await expect.poll(async () => (await processesOf(request, id)).map((p) => p.name), shellStarts).toEqual(['shell-2']);
   await dock.getByRole('button', { name: 'Delete terminal' }).click();
-  await expect.poll(async () => (await processesOf(request, id)).length).toBe(0);
+  await ask.getByRole('button', { name: 'Delete' }).click();
+  await expect.poll(async () => (await processesOf(request, id)).length, shellStarts).toBe(0);
   await expect(dock.getByRole('heading', { name: 'No terminals yet' })).toBeVisible();
 });
 
@@ -271,22 +279,23 @@ test('Split puts a new shell beside the selected one, the list joins them, and M
   page,
   request,
 }) => {
+  test.slow();
   const id = await newSession(request);
   await openSession(page, id);
   await page.getByRole('button', { name: 'Terminals' }).click();
   const dock = page.getByRole('region', { name: 'Terminals' });
   await dock.getByRole('button', { name: 'New terminal' }).last().click();
-  await expect(dock.locator('.xterm-rows:visible')).toHaveCount(1);
+  await expect(dock.locator('.xterm-rows:visible')).toHaveCount(1, shellStarts);
 
-  await dock.getByRole('button', { name: 'Split terminal' }).click();
-  await expect(dock.locator('.xterm-rows:visible')).toHaveCount(2);
+  await dock.getByRole('button', { name: 'Split terminal', exact: true }).click();
+  await expect(dock.locator('.xterm-rows:visible')).toHaveCount(2, shellStarts);
   const list = dock.getByRole('tablist', { name: 'Processes' });
-  await expect(list.getByRole('tab')).toHaveCount(2);
+  await expect(list.getByRole('tab')).toHaveCount(2, shellStarts);
   await expect(list.getByRole('tab', { name: /shell-2/ })).toHaveAttribute('aria-selected', 'true');
 
   // A terminal of its own leaves the split on the list and shows alone.
   await dock.getByRole('button', { name: 'New terminal' }).first().click();
-  await expect(list.getByRole('tab')).toHaveCount(3);
+  await expect(list.getByRole('tab')).toHaveCount(3, shellStarts);
   await expect(dock.locator('.xterm-rows:visible')).toHaveCount(1);
   await list.getByRole('tab', { name: /shell-2/ }).click();
   await expect(dock.locator('.xterm-rows:visible')).toHaveCount(2);
@@ -302,18 +311,19 @@ test('an exited process shows its code, can be restarted or deleted, and the emp
   page,
   request,
 }) => {
+  test.slow();
   const id = await newSession(request);
   const failing = await request.post(api(`/sessions/${id}/processes`), {
     headers: auth,
     data: { name: 'build', command: 'echo build-failed; exit 3' },
   });
   expect(failing.status()).toBe(201);
-  await expect.poll(async () => (await processesOf(request, id))[0]?.state).toBe('exited');
+  await expect.poll(async () => (await processesOf(request, id))[0]?.state, shellStarts).toBe('exited');
 
   await openSession(page, id);
   await page.getByRole('button', { name: 'Terminals' }).click();
   const dock = page.getByRole('region', { name: 'Terminals' });
-  await expect(dock.getByTitle(/^Exited with code 3/)).toBeVisible();
+  await expect(dock.getByTitle(/^Exited with code 3/)).toBeVisible(shellStarts);
   await expect(dock.getByText('exited 3')).toBeVisible();
   await expect(dock.locator('.xterm-rows:visible')).toContainText('build-failed');
   await expect(dock.getByRole('button', { name: 'Stop' })).toHaveCount(0);
@@ -332,8 +342,8 @@ test('a file the page asks for is chosen in the panel and handed to the page by 
   await openSession(page, await newSession(request));
   await browserButton(page).click();
   const panel = page.getByRole('complementary', { name: 'Browser' });
-  await panel.getByRole('textbox', { name: 'Address' }).fill(`${origin}/upload`);
-  await panel.getByRole('textbox', { name: 'Address' }).press('Enter');
+  await panel.getByRole('combobox', { name: 'Address' }).fill(`${origin}/upload`);
+  await panel.getByRole('combobox', { name: 'Address' }).press('Enter');
   await expect(panel.getByRole('tab', { name: /Upload/ })).toBeVisible();
   const box = await panel.locator('canvas').boundingBox();
   if (!box) throw new Error('the page is not drawn');
@@ -361,6 +371,7 @@ test("Run lists the folder's package.json scripts and starts one; Restart runs i
   page,
   request,
 }) => {
+  test.slow();
   const id = await newSession(request);
   // The Session's own folder gets a package.json, written by a process the way the operator would from a shell.
   const writer = await request.post(api(`/sessions/${id}/processes`), {
@@ -371,7 +382,7 @@ test("Run lists the folder's package.json scripts and starts one; Restart runs i
     },
   });
   expect(writer.status()).toBe(201);
-  await expect.poll(async () => (await processesOf(request, id))[0]?.state).toBe('exited');
+  await expect.poll(async () => (await processesOf(request, id))[0]?.state, shellStarts).toBe('exited');
 
   await openSession(page, id);
   await page.getByRole('button', { name: 'Terminals' }).click();
@@ -380,20 +391,21 @@ test("Run lists the folder's package.json scripts and starts one; Restart runs i
   await expect(page.getByRole('menuitem', { name: /hello/ })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: /quick/ })).toBeVisible();
   await page.getByRole('menuitem', { name: /hello/ }).click();
-  await expect(dock.locator('.xterm-rows:visible')).toContainText('hello-from-script');
+  await expect(dock.locator('.xterm-rows:visible')).toContainText('hello-from-script', shellStarts);
 
   const first = (await processesOf(request, id)).find((p) => p.name === 'hello');
   expect(first?.state).toBe('running');
 
   await dock.getByRole('button', { name: 'Restart' }).click();
   await expect
-    .poll(async () => (await processesOf(request, id)).find((p) => p.name === 'hello')?.started_at)
+    .poll(async () => (await processesOf(request, id)).find((p) => p.name === 'hello')?.started_at, shellStarts)
     .not.toBe(first?.started_at);
-  await expect(dock.locator('.xterm-rows:visible')).toContainText('hello-from-script');
+  await expect(dock.locator('.xterm-rows:visible')).toContainText('hello-from-script', shellStarts);
   expect((await processesOf(request, id)).find((p) => p.name === 'hello')?.state).toBe('running');
 
-  // Deleting a running script ends it and takes it off the list.
+  // Deleting a running script asks, then ends it and takes it off the list.
   await dock.getByRole('button', { name: 'Delete terminal' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
   await expect.poll(async () => (await processesOf(request, id)).some((p) => p.name === 'hello')).toBe(false);
 });
 

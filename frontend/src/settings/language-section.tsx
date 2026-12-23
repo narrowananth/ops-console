@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useState } from 'react';
 import { Section } from '../app/page';
+import { Dropdown } from '../components/ui/dropdown';
 import {
   DEFAULT_LOCALE,
   isSupportedLocale,
@@ -17,8 +18,7 @@ import {
 } from '../i18n/settings';
 import { formatShortTimestamp } from '../i18n/time';
 import { useT } from '../i18n/use-t';
-
-const FIELD = 'w-44 rounded-md border border-line bg-surface px-2 py-1 text-xs text-text';
+import { settingAnchor } from './setting-row';
 
 /** Settings › General › Language and time: the interface language and the clock, kept by this browser. */
 export function LanguageSection() {
@@ -45,27 +45,26 @@ export function LanguageSection() {
       >
         <div className="divide-y divide-line">
           <Row
+            anchor="language"
             title={t('language.language')}
             text={t('language.languageHint')}
             reset={language === DEFAULT_LANGUAGE ? null : () => setLanguage(DEFAULT_LANGUAGE)}
             resetLabel={t('language.resetLanguage')}
             resetText={t('language.reset')}
           >
-            <select
-              aria-label={t('language.language')}
+            <Dropdown
+              label={t('language.language')}
+              className="min-w-40"
               value={languageValue}
-              onChange={(event) => setLanguage(event.target.value)}
-              className={FIELD}
-            >
-              <option value={SYSTEM_LANGUAGE}>{t('language.systemDefault')}</option>
-              {SUPPORTED_LOCALES.map((locale) => (
-                <option key={locale} value={locale} lang={locale}>
-                  {nativeLanguageName(locale)}
-                </option>
-              ))}
-            </select>
+              onChange={setLanguage}
+              options={[
+                { value: SYSTEM_LANGUAGE, label: t('language.systemDefault') },
+                ...SUPPORTED_LOCALES.map((locale) => ({ value: locale, label: nativeLanguageName(locale) })),
+              ]}
+            />
           </Row>
           <Row
+            anchor="time-format"
             title={t('language.timeFormat')}
             text={t('language.timeFormatHint')}
             reset={format === DEFAULT_TIMESTAMP_FORMAT ? null : () => setFormat(DEFAULT_TIMESTAMP_FORMAT)}
@@ -73,18 +72,13 @@ export function LanguageSection() {
             resetText={t('language.reset')}
             note={t('language.preview', { time: formatShortTimestamp(now, format) })}
           >
-            <select
-              aria-label={t('language.timeFormat')}
+            <Dropdown
+              label={t('language.timeFormat')}
+              className="min-w-40"
               value={format}
-              onChange={(event) => setFormat(timestampFormatSchema.parse(event.target.value))}
-              className={FIELD}
-            >
-              {timestampFormatSchema.options.map((option) => (
-                <option key={option} value={option}>
-                  {formatLabels[option]}
-                </option>
-              ))}
-            </select>
+              onChange={setFormat}
+              options={timestampFormatSchema.options.map((option) => ({ value: option, label: formatLabels[option] }))}
+            />
           </Row>
         </div>
       </Section>
@@ -103,6 +97,7 @@ function useMinute(): string {
 }
 
 function Row({
+  anchor,
   title,
   text,
   note,
@@ -111,6 +106,8 @@ function Row({
   resetText,
   children,
 }: {
+  /** The setting's id in `registry.ts`, for search. */
+  anchor: string;
   title: string;
   text: string;
   note?: string;
@@ -120,7 +117,7 @@ function Row({
   children: ReactNode;
 }) {
   return (
-    <div className="flex items-center gap-4 px-5 py-4">
+    <div id={settingAnchor(anchor)} className="flex scroll-mt-6 items-center gap-4 px-5 py-4">
       <div className="min-w-0 flex-1">
         <div className="font-semibold">{title}</div>
         <div className="text-xs text-neutral-700">{text}</div>

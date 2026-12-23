@@ -19,7 +19,6 @@ import {
   type Review,
   reviewAlertSchema,
   type Scan,
-  Scope,
   type Service,
   type StatusCodeCount,
   scansQuerySchema,
@@ -28,7 +27,6 @@ import {
 } from '@ops-console/shared';
 import { z } from 'zod';
 import { parseInput } from '../common/errors';
-import { RequiresScope } from '../remote/route-scope';
 import { AlertsService } from './alerts.service';
 import { CodeFinder } from './code-finder';
 import { FixesService } from './fixes.service';
@@ -40,7 +38,6 @@ import { VerificationsService } from './verifications.service';
 const idParams = z.object({ id: z.string().min(1) });
 const list = <T>(data: T[]) => ({ data, meta: { next_cursor: null } });
 
-@RequiresScope(Scope.Sessions)
 @Controller()
 export class MonitorController {
   constructor(

@@ -6,7 +6,7 @@ import {
   sessionLifecycleSettingSchema,
   sessionSchema,
 } from '@ops-console/shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { apiGet, apiSend } from './api';
 import { queryKeys } from './queries';
@@ -18,10 +18,10 @@ const LIFECYCLE_SETTING = [...queryKeys.settings, 'session-lifecycle'] as const;
 /** One lifecycle route and its body (docs/specs/session-lifecycle.md). */
 export type LifecycleCall =
   | { action: 'pin'; order?: number | null }
-  | { action: 'unpin' | 'settle' | 'unsettle' | 'wake' | 'archive' | 'unarchive' }
+  | { action: 'unpin' | 'settle' | 'unsettle' | 'archive' | 'unarchive' }
+  | { action: 'read' | 'unread' }
   | { action: 'order'; after_id: string | null }
   | { action: 'order'; order: number }
-  | { action: 'snooze'; until: string }
   | { action: 'auto_settle'; on: boolean };
 
 const sessionBody = z.object({ data: sessionSchema });
@@ -33,7 +33,7 @@ export function sendLifecycle(id: string, call: LifecycleCall): Promise<Session>
     const patch: SessionPatch = { auto_settle: (call as { on: boolean }).on };
     return apiSend('PATCH', `/sessions/${id}`, patch, sessionBody).then((body) => body.data);
   }
-  const body = action === 'pin' || action === 'order' || action === 'snooze' ? rest : undefined;
+  const body = action === 'pin' || action === 'order' ? rest : undefined;
   return apiSend('POST', `/sessions/${id}/${action}`, body, sessionBody).then((answer) => answer.data);
 }
 
@@ -62,22 +62,32 @@ export function useLifecycle() {
   });
 }
 
-/** Settings › Archive: the archived Sessions, newest archived first. */
-export function useArchivedSessions() {
-  return useQuery({
-    queryKey: ARCHIVED,
-    queryFn: async () => {
-      const read = (kind: string) =>
-        apiGet(`/sessions?kind=${kind}&archived=true&limit=100`, z.object({ data: z.array(sessionSchema) })).then(
-          (body) => body.data,
-        );
-      const kinds = await Promise.all([read('repo'), read('anonymous'), read('devtools')]);
-      return kinds.flat().sort((a, b) => (b.archived_at ?? '').localeCompare(a.archived_at ?? ''));
+/** How many archived Sessions one read of the Archive brings. */
+export const ARCHIVE_PAGE = 100;
+
+/**
+ * Settings › Archive: every archived Session of every kind, newest archived first, a page at a time. `q` searches the
+ * title, the branch and the Repo's name on the daemon, so a match past the first page is found too.
+ */
+export function useArchivedSessions(q: string) {
+  return useInfiniteQuery({
+    queryKey: [...ARCHIVED, q],
+    queryFn: ({ pageParam }) => {
+      const query = new URLSearchParams({ archived: 'true', limit: String(ARCHIVE_PAGE) });
+      if (q) query.set('q', q);
+      if (pageParam !== null) query.set('cursor', pageParam);
+      return apiGet(
+        `/sessions?${query}`,
+        z.object({ data: z.array(sessionSchema), meta: z.object({ next_cursor: z.string().nullable() }) }),
+      );
     },
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.meta.next_cursor,
+    placeholderData: keepPreviousData,
   });
 }
 
-/** The auto-settle rules and snooze presets; the defaults until the daemon answers, or when it sends none. */
+/** The auto-settle rules; the defaults until the daemon answers, or when it sends none. */
 export function useSessionLifecycleSetting() {
   return useQuery({
     queryKey: LIFECYCLE_SETTING,

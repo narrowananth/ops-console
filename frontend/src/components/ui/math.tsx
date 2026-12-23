@@ -37,7 +37,7 @@ function render(katex: Katex, tex: string, display: boolean): string | null {
 }
 
 /**
- * A TeX formula typeset by KaTeX. Until KaTeX loads, and when the TeX does not read, the source shows as written.
+ * A TeX formula typeset by KaTeX, whose MathML is what a screen reader reads (one `math` per formula). Until KaTeX loads, and when the TeX does not read, the source shows as written.
  * `data-tex` keeps the source for a copy (t3code: copying a formula keeps its TeX).
  */
 export function MathFormula({ tex, display }: { tex: string; display: boolean }) {
@@ -66,8 +66,6 @@ export function MathFormula({ tex, display }: { tex: string; display: boolean })
   return (
     <Tag
       data-tex={source}
-      role="math"
-      aria-label={tex}
       className={display ? 'block max-w-full overflow-x-auto overflow-y-hidden py-1' : 'inline'}
       // KaTeX's own markup from TeX, with `trust: false`: it writes no link, script or handler.
       // biome-ignore lint/security/noDangerouslySetInnerHtml: KaTeX output for a formula, trust off

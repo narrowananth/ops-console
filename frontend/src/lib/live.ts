@@ -1,9 +1,10 @@
 import { WS_PATH, WS_PROTOCOL, wsEventSchema } from '@ops-console/shared';
 import { type QueryKey, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
+import { agentPageKeys } from './agent-pages-queries';
 import { type Listener, listeners } from './live-bus';
 import { patchLocalTool, patchTranscript, queryKeys } from './queries';
-import { sessionToken, socketCredential } from './session';
+import { sessionToken, socketUrl } from './session';
 
 /** Runs `listener` for every event the console's one socket brings, for as long as the caller is mounted. */
 export function useLiveEvent(listener: Listener): void {
@@ -72,7 +73,7 @@ export function useLiveEvents(): void {
         for (const key of keys) void client.invalidateQueries({ queryKey: key });
       }, BATCH_MS);
     };
-    const url = `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}${WS_PATH}`;
+    const url = socketUrl(WS_PATH);
     let socket: WebSocket | null = null;
     let reopen: ReturnType<typeof setTimeout> | null = null;
     let wait = RECONNECT_MIN_MS;
@@ -86,17 +87,17 @@ export function useLiveEvents(): void {
         refetch(queryKeys.settings);
         refetch(queryKeys.cliProxy);
       }
+      // A Repo's own value shows in Settings and on its card; `repos` holds each Repo's session defaults too.
+      if (event.event === 'repo_settings.updated') {
+        refetch(['repo-overrides']);
+        refetch(queryKeys.repos);
+      }
       if (event.event === 'keybindings.changed') refetch(queryKeys.keybindings);
       if (event.event === 'maintenance.changed') client.setQueryData(queryKeys.maintenance, event.data);
       if (event.event === 'background_activity.changed') {
         client.setQueryData(queryKeys.backgroundActivity, event.data);
       }
-      if (event.event === 'storage_cleanup.finished') refetch(queryKeys.storageCleanup);
-      if (event.event === 'remote_access.changed') refetch(queryKeys.remoteAccess);
-      if (event.event === 'paired_device.changed') {
-        refetch(queryKeys.remoteAccess);
-        refetch(queryKeys.pairedDevices);
-      }
+      if (event.event === 'desktop_app.changed') client.setQueryData(queryKeys.desktopApp, event.data.app);
       if (event.event === 'keychain.wait_changed') refetch(queryKeys.keychainWait);
       if (event.event === 'keychain.handover_refused') refetch(queryKeys.keychainHandover);
       if (event.event === 'secret.requested' || event.event === 'secret.settled') {
@@ -130,16 +131,20 @@ export function useLiveEvents(): void {
       if (event.event === 'approval.requested' || event.event === 'approval.decided') {
         refetch(queryKeys.approvals);
       }
-      if (event.event === 'session_group.changed') refetch(queryKeys.sessionGroups);
       if (event.event === 'session.updated') {
         refetchEvery(queryKeys.sessions, SESSION_MS);
-        refetchEvery(queryKeys.sessionGroups, SESSION_MS);
         refetchEvery(queryKeys.sessionDiff(event.data.session_id), SESSION_MS);
       }
       if (event.event === 'local_tool.changed') patchLocalTool(client, event.data.tool);
       if (event.event === 'repo.branches_changed') refetch(queryKeys.branches(event.data.repo_id));
+      // A Git action, a run's end or a background fetch moved the checkout: its counts and changes read again.
+      if (event.event === 'session.git_changed') {
+        refetch(queryKeys.sessionPullRequest(event.data.session_id));
+        refetchEvery(queryKeys.sessionDiff(event.data.session_id), SESSION_MS);
+      }
       if (event.event === 'browser.tabs_changed') refetch(queryKeys.browser(event.data.session_id));
       if (event.event === 'browser.servers_changed') refetch(queryKeys.localServers(event.data.session_id));
+      if (event.event === 'browser.file_saved') refetch(queryKeys.outputs(event.data.session_id));
       if (event.event === 'process.changed' || event.event === 'process.removed') {
         refetch(queryKeys.processes(event.data.session_id));
       }
@@ -149,8 +154,16 @@ export function useLiveEvents(): void {
         // A tool step or an edit is what moves the run list and the Session's diff; neither has an event of its own.
         if (part.kind === 'step' || part.kind === 'diff') {
           refetchEvery(queryKeys.sessionDiff(session_id), DIFF_MS);
+          // An open File tab reads its file again, so an edit open over it learns the file changed on disk.
+          refetchEvery(['session-file', session_id], DIFF_MS);
           refetchEvery(queryKeys.agentRuns, RUNS_MS);
         }
+      }
+      if (event.event === 'agent_page.published') {
+        const { session_id, call_id, kind } = event.data;
+        refetch(
+          kind === 'html_render' ? agentPageKeys.htmlRender(session_id, call_id) : agentPageKeys.mcpApps(session_id),
+        );
       }
       if (event.event === 'session.finished') refetch(queryKeys.messages(event.data.session_id));
       if (event.event === 'session.finished') {
@@ -187,15 +200,8 @@ export function useLiveEvents(): void {
       }
     };
     const connect = async () => {
-      // A Paired device asks for a new Socket ticket each time; a ticket opens one socket.
-      const current = await socketCredential();
-      if (closed) return;
-      if (current === null) {
-        if (sessionToken() === null) return;
-        reopen = setTimeout(() => void connect(), wait);
-        wait = Math.min(wait * 2, RECONNECT_MAX_MS);
-        return;
-      }
+      const current = sessionToken();
+      if (closed || current === null) return;
       const next = new WebSocket(url, [WS_PROTOCOL, current]);
       socket = next;
       next.addEventListener('open', () => {

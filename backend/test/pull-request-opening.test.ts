@@ -116,6 +116,12 @@ describe('Pull request opening', () => {
       pull_request: null,
       base_branch: 'main',
       uncommitted_files: 0,
+      branch: 'work',
+      ahead: 0,
+      behind: 0,
+      has_upstream: false,
+      on_default_branch: false,
+      host_supported: true,
     });
     // Changes not committed are left out, and counted so the form can say so.
     await writeFile(path.join(worktree(ctx, id), 'draft.txt'), 'wip\n');
@@ -181,6 +187,23 @@ describe('Pull request opening', () => {
     expect((await ctx.http.get(`/sessions/${id}`)).body.data.pull_request).toBeNull();
     await ctx.http.post(`/sessions/${id}/checkout`, { branch: 'work' });
     expect((await ctx.http.get(`/sessions/${id}`)).body.data.pull_request).toEqual(link);
+  });
+
+  it('opens it as a draft with labels when the operator asks', async () => {
+    const ctx = await start();
+    const id = await session(ctx);
+    const opened = await ctx.http.post(`/sessions/${id}/pull-request`, { ...BODY, draft: true, labels: ['bug'] });
+    expect(opened.status).toBe(201);
+    expect(ctx.host.opened).toEqual([
+      {
+        title: 'Fix the total',
+        body: 'Defaults it to zero.',
+        head: 'work',
+        base: 'main',
+        draft: true,
+        labels: ['bug'],
+      },
+    ]);
   });
 
   describe('Session pull requests', () => {

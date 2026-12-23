@@ -12,6 +12,7 @@ import {
 import { AgentRuntime } from '../agent/runtime';
 import { SessionsService } from '../agent/sessions.service';
 import { type SetupCall, type SetupTools, type ToolPlan } from '../agent/setup-tools';
+import { DATA_DIR } from '../common/data-dir';
 import { ApiError, parseInput, validationFailed } from '../common/errors';
 import { ConnectionsService } from '../connections/connections.service';
 import { ConnectorsService } from '../connectors/connectors.service';
@@ -103,16 +104,17 @@ export class SetupToolsService implements SetupTools {
 
   constructor(
     @Inject(STORE) private readonly store: Store,
-    @Inject(SessionsService) sessions: SessionsService,
+    @Inject(SessionsService) private readonly sessions: SessionsService,
     @Inject(ConnectionsService) private readonly connections: ConnectionsService,
     @Inject(ConnectorsService) private readonly connectors: ConnectorsService,
     @Inject(McpServersService) private readonly mcp: McpServersService,
     @Inject(LOCAL_KEYCHAIN) private readonly keychain: LocalKeychain,
     @Inject(AgentRuntime) runtime: AgentRuntime,
+    @Inject(DATA_DIR) private readonly dataDir: string,
     @Optional() @Inject(LocalDatabasesService) private readonly localDatabases: LocalDatabasesService | null = null,
   ) {
     runtime.setSetupTools(this);
-    sessions.onRemoved((id) => this.forget(id));
+    this.sessions.onRemoved((id) => this.forget(id));
   }
 
   /** Every Session's chat: the operator sets up and looks after Connections by asking the agent. */
@@ -289,7 +291,7 @@ export class SetupToolsService implements SetupTools {
       case 'list_mcp_servers':
         return this.mcp.registeredServers();
       case 'read_local_file':
-        return readLocalFile(call.input.path, keep, call.input.pick);
+        return readLocalFile(call.input.path, keep, call.input.pick, this.dataDir);
       case 'list_local_folder':
         return listLocalDir(call.input.path);
       case 'fetch_url':
@@ -336,6 +338,12 @@ export class SetupToolsService implements SetupTools {
     this.requests.delete(requestId);
     request.resolve(this.keepSecret(sessionId, value));
     this.store.emit('secret.settled', { session_id: sessionId, request_id: requestId });
+  }
+
+  /** A secret the operator pasted into the Session's composer: kept like a masked field's, its placeholder returned. */
+  keepPasted(sessionId: string, value: string): string {
+    this.sessions.get(sessionId);
+    return this.keepSecret(sessionId, value);
   }
 
   keepSecret(sessionId: string, value: string): string {

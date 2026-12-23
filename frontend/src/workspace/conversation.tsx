@@ -109,8 +109,9 @@ const Mark = memo(function Mark({
       onClick={() => onGo(id)}
       className="group flex max-h-2.5 min-h-px flex-1 cursor-pointer items-center border-0 bg-transparent p-0"
     >
+      {/* Taller than a button on a long conversation's rail: it takes no pointer, so each click lands on its own mark. */}
       <span
-        className={`block h-0.5 rounded-full transition-colors group-hover:bg-accent ${yours ? 'w-3.5' : 'w-2'} ${
+        className={`pointer-events-none block h-0.5 rounded-full transition-colors group-hover:bg-accent ${yours ? 'w-3.5' : 'w-2'} ${
           seen ? 'bg-accent-400' : yours ? 'bg-text/55' : 'bg-text/20'
         }`}
       />

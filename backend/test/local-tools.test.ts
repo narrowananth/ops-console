@@ -646,10 +646,10 @@ describe('Local tools on this Mac', () => {
       expect(none.brewed).toEqual([]);
     });
 
-    it('takes only known ids, one to nineteen of them', async () => {
+    it('takes only known ids, one to twenty of them', async () => {
       const { host, brewed } = await mac({}, ['brew']);
       const daemon = await start(host);
-      const tooMany = { ids: new Array(20).fill('helm') };
+      const tooMany = { ids: new Array(21).fill('helm') };
       for (const body of [
         { ids: [] },
         { ids: ['rm -rf /'] },
@@ -672,7 +672,7 @@ describe('Connector programs on this Mac', () => {
     (await api(daemon).get('/machine/local-tools')).body.data;
   const row = (list: LocalTool[], id: string) => list.find((tool) => tool.id === id);
 
-  it('lists the ten after the nine tools, each with its version and the Connectors that use it', async () => {
+  it('lists the eleven after the nine tools, each with its version and the Connectors that use it', async () => {
     const { host } = await mac(PROGRAM_ANSWERS, PROGRAMS);
     const daemon = await start(host);
     const list = await listOf(daemon);

@@ -1,11 +1,14 @@
 import { realpath, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import {
   ActionRole,
   type CreateProcessBody,
   ErrorCode,
+  FolderTarget,
   type LocalServer,
+  type OpenTerminalFileBody,
   type ProcessServerMessage,
   ProcessState,
   type Scripts,
@@ -22,17 +25,26 @@ import { AgentRuntime } from '../agent/runtime';
 import { SessionKinds } from '../agent/session-kinds';
 import { extraRepoIds, type SessionRow, SessionsService } from '../agent/sessions.service';
 import { adminBin, withAdminPath } from '../common/admin-path';
+import { DATA_DIR, RUNTIME_FILE } from '../common/data-dir';
 import { ApiError } from '../common/errors';
 import { defaultShell } from '../common/platform';
 import { loadPty } from '../common/pty';
 import { repos, sessionProcesses, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { maskSecrets, SecretStream } from '../secrets/secret-values';
+import type { FolderOpener } from '../workspace/folder-opener';
 import { LOCAL_SERVER_SCANNER, type LocalServerScanner } from './local-servers';
 import { baseEnv, type Env, LoginEnv } from './login-env';
 import { descendantsOf, familyOf, isAlive, processTable, signal } from './process-tree';
 import { readScripts } from './scripts';
 import { SessionProcessPids } from './session-process-pids';
+import { currentFolder } from './shell-cwd';
+import { offersBrowserVar, PROCESS_ID_VAR, writeBrowserScript } from './terminal-browser';
+import { TerminalHistory } from './terminal-history';
+import { queueQueries, splitQueries } from './terminal-queries';
+
+/** Opens a file a terminal printed in the operator's editor; tests pass a fake. */
+export const TERMINAL_FILE_OPENER = Symbol('TERMINAL_FILE_OPENER');
 
 const REPLAY_CHARS = 256 * 1024;
 const STOP_GRACE_MS = 1500;
@@ -57,6 +69,12 @@ const MAX_BUFFERED = 1_000_000;
 const DRAIN_CHECK_MS = 50;
 /** Folders whose login environment is read at start-up. */
 const WARM_FOLDERS = 3;
+/** Kept output reaches its file at most this often. */
+const HISTORY_SAVE_MS = 1000;
+/** How often a terminal's shell is asked what it runs in front. */
+const BUSY_POLL_MS = 1000;
+/** Form feed, the shell's Ctrl+L: it clears the screen and draws the prompt again. */
+const CLEAR_SCREEN = '\f';
 
 type ProcessRow = typeof sessionProcesses.$inferSelect;
 
@@ -77,6 +95,16 @@ type Live = {
   flushing: NodeJS.Timeout | undefined;
   /** Set while the pty is paused for a slow viewer. */
   draining: NodeJS.Timeout | undefined;
+  /** A shell the operator types in, with no command of its own. */
+  interactive: boolean;
+  /** The shell's program name, which node-pty reports while nothing else runs in front. */
+  shellName: string;
+  /** What the shell runs in front; null at its prompt. */
+  busyWith: string | null;
+  /** Queries the program sent while no viewer watched, for the next viewer to answer. */
+  queries: string[];
+  /** The replay changed since its file was written. */
+  dirty: boolean;
 };
 
 export type StartInput = Pick<CreateProcessBody, 'name' | 'folder'> & {
@@ -165,6 +193,11 @@ const waitUntil = async (done: () => boolean, ms: number): Promise<boolean> => {
 export class ProcessesService implements OnModuleInit, OnModuleDestroy {
   private readonly live = new Map<string, Live>();
   private readonly sockets = new Map<string, Set<WebSocket>>();
+  private readonly history: TerminalHistory;
+  /** The program terminals get as `$BROWSER`; null where they get none. */
+  private browserScript: string | null = null;
+  private saving: NodeJS.Timeout | undefined;
+  private watchingBusy: NodeJS.Timeout | undefined;
   private stopped = false;
   /** When a Session's servers last changed: a read never reuses a scan older than this. */
   private changedAt = 0;
@@ -178,22 +211,42 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
     @Inject(LoginEnv) private readonly loginEnv: LoginEnv,
     @Inject(AgentRuntime) runtime: AgentRuntime,
     @Inject(SessionProcessPids) private readonly pids: SessionProcessPids,
+    @Inject(DATA_DIR) private readonly dataDir: string,
+    @Inject(TERMINAL_FILE_OPENER) private readonly opener: FolderOpener,
   ) {
+    this.history = new TerminalHistory(dataDir);
     sessions.onRemoved((id) => this.release(id));
     runtime.setProcessTools(this);
   }
 
-  /** Reads the login environment of the folders that had processes, in the background: Restart then skips the shell's start-up. */
-  onModuleInit(): void {
-    const rows = this.store.db.select({ folder: sessionProcesses.folder }).from(sessionProcesses).all();
+  /**
+   * Reads the login environment of the folders that had processes, in the background: Restart then skips the shell's
+   * start-up. Drops the kept output of processes that are gone, and writes the `$BROWSER` program where terminals get it.
+   */
+  async onModuleInit(): Promise<void> {
+    const rows = this.store.db
+      .select({ id: sessionProcesses.id, folder: sessionProcesses.folder })
+      .from(sessionProcesses)
+      .all();
     for (const folder of [...new Set(rows.map((row) => row.folder))].slice(0, WARM_FOLDERS)) {
       this.loginEnv.warm(this.shell(), folder);
     }
+    await this.history.keepOnly(new Set(rows.map((row) => row.id)));
+    if (offersBrowserVar()) {
+      this.browserScript = await writeBrowserScript(this.dataDir, path.join(this.dataDir, RUNTIME_FILE)).catch(
+        () => null,
+      );
+    }
+    this.saving = setInterval(() => void this.saveHistories(), HISTORY_SAVE_MS).unref();
+    this.watchingBusy = setInterval(() => this.watchBusy(), BUSY_POLL_MS).unref();
   }
 
   async onModuleDestroy(): Promise<void> {
     this.stopped = true;
+    clearInterval(this.saving);
+    clearInterval(this.watchingBusy);
     await Promise.all([...this.live.values()].map((live) => this.terminate(live)));
+    await this.saveHistories();
   }
 
   /** Whether the Session has a Browser and Terminals: kinds `repo` and `anonymous`. */
@@ -288,6 +341,7 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
     this.live.delete(id);
     for (const socket of this.sockets.get(id) ?? []) socket.close();
     this.sockets.delete(id);
+    await this.history.remove(id);
     this.store.write((tx, emit) => {
       tx.delete(sessionProcesses).where(eq(sessionProcesses.id, id)).run();
       emit('process.removed', { session_id: row.sessionId, process_id: id });
@@ -305,18 +359,92 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
     );
   }
 
-  /** Sends the replay buffer, then what the process prints. */
+  /**
+   * Sends the replay buffer, then what the process prints. A process that has not run since the daemon started sends
+   * the output it kept from before. The first viewer after a time with none also gets the queries the program sent
+   * meanwhile, so a program that asked its terminal something hears back.
+   */
   attach(id: string, socket: WebSocket): void {
     const set = this.sockets.get(id) ?? new Set<WebSocket>();
     this.sockets.set(id, set);
     set.add(socket);
     socket.on('close', () => set.delete(socket));
     const live = this.live.get(id);
-    if (!live) return;
+    if (!live) {
+      void this.history.read(id).then((kept) => {
+        if (kept && !this.live.has(id)) this.sendTo(socket, { type: 'output', data: maskSecrets(kept) });
+      });
+      return;
+    }
     this.flush(id, live);
     // A secret first masked after the output came is masked here too.
     if (live.replay) this.sendTo(socket, { type: 'output', data: maskSecrets(live.replay) });
     if (live.state !== ProcessState.Running) this.sendTo(socket, { type: 'exit', code: live.exitCode });
+    else if (live.queries.length > 0) {
+      this.sendTo(socket, { type: 'output', data: live.queries.join('') });
+      live.queries = [];
+    }
+  }
+
+  /**
+   * Forgets the output kept for the process and tells every viewer to clear its screen. A shell waiting at its prompt
+   * draws the prompt again, so the next viewer sees it.
+   */
+  clear(id: string): void {
+    const live = this.live.get(id);
+    if (live) {
+      this.flush(id, live, true);
+      live.replay = '';
+      live.dirty = false;
+    }
+    void this.history.remove(id);
+    this.broadcast(id, { type: 'clear' });
+    if (live?.state === ProcessState.Running && live.interactive && live.busyWith === null) {
+      live.pty.write(CLEAR_SCREEN);
+    }
+  }
+
+  /**
+   * Opens the first of `candidates` that is a file in the operator's editor, at its line. A relative path is read from
+   * the folder the process works in now, as the shell is after `cd`; `~` is the home folder. Any file the operator can
+   * read opens: the terminal could open it anyway.
+   */
+  async openFile(id: string, candidates: OpenTerminalFileBody['candidates']): Promise<void> {
+    const row = this.row(id);
+    const live = this.live.get(id);
+    const cwd = (live?.state === ProcessState.Running ? await currentFolder(live.pid) : null) ?? row.folder;
+    const session = this.supported(row.sessionId);
+    const dir = this.handler(session).workingDir(session);
+    // As the filesystem names them: `lsof` gives macOS's /private/var where the Session's folder may say /var.
+    const workingDir = await realpath(dir).catch(() => dir);
+    for (const candidate of candidates) {
+      const named = path.resolve(cwd, candidate.path.replace(/^~(?=$|[\\/])/, homedir()));
+      const file = await realpath(named).catch(() => null);
+      const isFile =
+        file !== null &&
+        (await stat(file).then(
+          (info) => info.isFile(),
+          () => false,
+        ));
+      if (file === null || !isFile) continue;
+      const folder = inside(file, workingDir) ? workingDir : path.dirname(file);
+      const at = candidate.line === undefined ? undefined : { line: candidate.line, column: candidate.column };
+      await this.opener(folder, FolderTarget.Editor, file, at).catch(() => {
+        throw new ApiError(502, ErrorCode.UpstreamFailed, 'Could not open the editor on this machine');
+      });
+      return;
+    }
+    throw new ApiError(404, ErrorCode.NotFound, `No such file: ${candidates[0]?.path ?? ''}`);
+  }
+
+  /** A program in the terminal asked `$BROWSER` to open `url`: the Session's pages open it in their Browser panel. */
+  openUrl(id: string, url: string): void {
+    const row = this.row(id);
+    const parsed = URL.parse(url);
+    if (parsed === null || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
+      throw new ApiError(422, ErrorCode.UrlNotAllowed, 'Only http and https addresses open here');
+    }
+    this.store.emit('process.url_opened', { session_id: row.sessionId, process_id: id, url: parsed.href });
   }
 
   write(id: string, data: string): void {
@@ -442,12 +570,16 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
     return this.start(sessionId, input, TabOpener.Agent);
   }
 
-  /** The last `lines` lines (up to 500) of a process's output, without terminal control codes. */
-  outputOf(sessionId: string, name: string, lines: number): string {
+  /**
+   * The last `lines` lines (up to 500) of a process's output, without terminal control codes: the output kept from
+   * before the daemon restarted while it has not run since.
+   */
+  async outputOf(sessionId: string, name: string, lines: number): Promise<string> {
     const row = this.byName(sessionId, name);
     const live = this.live.get(row.id);
     if (live) this.flush(row.id, live, true);
-    const text = (live?.replay ?? '').replace(ANSI, '').replaceAll('\r\n', '\n').trimEnd();
+    const output = live ? live.replay : maskSecrets(await this.history.read(row.id));
+    const text = output.replace(ANSI, '').replaceAll('\r\n', '\n').trimEnd();
     const kept = text.split('\n').map((line) => line.split('\r').pop() ?? '');
     return kept.slice(-Math.min(Math.max(Math.trunc(lines), 1), MAX_OUTPUT_LINES)).join('\n');
   }
@@ -511,7 +643,28 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
       role: row.role,
       preview_url: row.previewUrl,
       stop_on_settle: row.stopOnSettle,
+      busy_with: live?.state === ProcessState.Running ? live.busyWith : null,
     };
+  }
+
+  /** Writes the kept output of each process that printed since the last write. */
+  private async saveHistories(): Promise<void> {
+    const due = [...this.live.entries()].filter(([, live]) => live.dirty);
+    for (const [, live] of due) live.dirty = false;
+    await Promise.all(due.map(([id, live]) => this.history.write(id, live.replay).catch(() => {})));
+  }
+
+  /** Tells the panels when a terminal's shell starts or ends a program in front, such as `vim` or a test run. */
+  private watchBusy(): void {
+    for (const [id, live] of this.live) {
+      if (!live.interactive || live.state !== ProcessState.Running) continue;
+      const front = path.basename(live.pty.process);
+      const busyWith = front && front !== live.shellName ? front : null;
+      if (busyWith === live.busyWith) continue;
+      live.busyWith = busyWith;
+      const row = this.store.db.select().from(sessionProcesses).where(eq(sessionProcesses.id, id)).get();
+      if (row) this.store.emit('process.changed', { session_id: row.sessionId, process: this.view(row) });
+    }
   }
 
   /** Tells the panels the process changed, and again when a server it started listens. */
@@ -574,11 +727,11 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
     const ids = extraRepoIds(session);
     if (ids.length === 0) return [];
     const found = this.store.db
-      .select({ path: repos.path })
+      .select({ id: repos.id, path: repos.path })
       .from(repos)
       .where(and(inArray(repos.id, ids), isNull(repos.removedAt)))
       .all();
-    return found.map((repo) => repo.path);
+    return found.map((repo) => this.kinds.openedRepoFolder(session, repo.id, repo.path));
   }
 
   /** `folder` when it is the working folder or an Opened Repo's; the working folder without one. */
@@ -627,9 +780,13 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
         cols: 120,
         rows: 30,
         cwd: row.folder,
-        env: ready
-          ? { ...ready, SHELL: shell, TERM: 'xterm-256color', COLORTERM: 'truecolor', ...extra }
-          : { ...baseEnv(shell), ...extra },
+        env: {
+          ...(ready ? { ...ready, SHELL: shell, TERM: 'xterm-256color', COLORTERM: 'truecolor' } : baseEnv(shell)),
+          // Every OS: `ops-console browser open` finds its Session's Browser panel by it. `$BROWSER` is Linux's alone.
+          [PROCESS_ID_VAR]: row.id,
+          ...(this.browserScript === null ? {} : { BROWSER: this.browserScript }),
+          ...extra,
+        },
       },
     );
     let finished: () => void = () => {};
@@ -649,7 +806,14 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
       masking: new SecretStream(),
       flushing: undefined,
       draining: undefined,
+      interactive: row.command === '',
+      shellName: path.basename(shell),
+      busyWith: null,
+      queries: [],
+      dirty: false,
     };
+    // A new run starts on an empty screen: the output kept from before goes.
+    void this.history.remove(row.id);
     this.live.set(row.id, live);
     this.pids.mark(pty.pid, row.name);
     pty.onData((data) => {
@@ -660,6 +824,7 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
       this.pids.forget(pty.pid);
       this.flush(row.id, live, true);
       clearInterval(live.draining);
+      live.busyWith = null;
       live.state = live.stopRequested ? ProcessState.Stopped : ProcessState.Exited;
       live.exitCode = live.stopRequested ? null : killedBy ? 128 + killedBy : exitCode;
       this.broadcast(row.id, { type: 'exit', code: live.exitCode });
@@ -682,9 +847,12 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
     live.pending = '';
     if (live.masking.holding) live.flushing = setTimeout(() => this.flush(id, live, live.pending === ''), HOLD_MS);
     if (!data) return;
-    live.replay += data;
+    const { kept, queries } = splitQueries(data);
+    live.replay += kept;
+    live.dirty = true;
     // Trim in batches: slicing on every chunk copies the whole buffer for a process that prints a lot.
     if (live.replay.length > REPLAY_CHARS * 2) live.replay = live.replay.slice(-REPLAY_CHARS);
+    if (queries.length > 0 && !this.sockets.get(id)?.size) live.queries = queueQueries(live.queries, queries);
     this.broadcast(id, { type: 'output', data });
     this.holdForSlowViewer(id, live);
   }
@@ -734,6 +902,7 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
       this.live.delete(id);
       for (const socket of this.sockets.get(id) ?? []) socket.close();
       this.sockets.delete(id);
+      void this.history.remove(id);
     }
     await Promise.all(mine.map(([, live]) => this.terminate(live)));
     this.serversChanged(sessionId);
