@@ -367,8 +367,10 @@ optional window onto that daemon.
 93. `desktop-macos-preview.yml`, run by hand on a branch, builds the macOS dmgs and keeps them 14 days as an artifact.
 94. `pnpm check` runs lint, typecheck and tests in every package, never downloading Electron. `pnpm install` sets up a
     husky pre-push hook that runs it on the machine that pushes, and a failure stops the push. A push that changed only
-    the site and docs runs `pnpm check:site`: lint and the site's tests. Files that passed once with nothing uncommitted
-    are not checked again, and a push that only deletes branches checks nothing. No check runs on GitHub by itself;
+    the site and docs runs `pnpm check:site`: lint and the site's tests. The hook refuses a commit that
+    is not the one checked out, and a folder with uncommitted changes. Files that passed once are not checked again,
+    and a push that only deletes branches checks nothing. The install also sets git's `core.sshCommand`, when the
+    checkout has none, to send keepalives: GitHub closes an SSH connection that is silent while the checks run. No check runs on GitHub by itself;
     `ci.yml`, run by hand, runs them on macOS, Linux and Windows.
 
 ## Settled

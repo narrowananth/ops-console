@@ -11,17 +11,33 @@ const REMEMBERED = 50;
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 
 // Git gives a hook one line per ref: <local ref> <local sha> <remote ref> <remote sha>. A deleted ref's sha is zeros.
-const refs = readFileSync(0, 'utf8').split('\n').filter(Boolean);
-if (refs.length > 0 && refs.every((ref) => /^0+$/.test(ref.split(' ')[1] ?? ''))) process.exit(0);
+const pushed = readFileSync(0, 'utf8')
+  .split('\n')
+  .map((ref) => ref.split(' ')[1] ?? '')
+  .filter((sha) => /[^0]/.test(sha));
+if (pushed.length === 0) process.exit(0);
 
 const passedFile = path.join(git('rev-parse', '--path-format=absolute', '--git-common-dir'), 'pre-push-passed');
 const passed = existsSync(passedFile) ? readFileSync(passedFile, 'utf8').split('\n').filter(Boolean) : [];
 const tree = git('rev-parse', 'HEAD^{tree}');
-const clean = () => git('status', '--porcelain') === '';
-if (clean() && passed.includes(tree)) {
+const trees = pushed.map((sha) => git('rev-parse', `${sha}^{tree}`));
+if (trees.every((each) => passed.includes(each))) {
   console.log('pre-push: these files passed every check already.');
   process.exit(0);
 }
+
+// The checks read the files in this folder, so they must be the files that go out.
+const refuse = (why) => {
+  console.error(`pre-push: ${why}, so nothing was pushed.`);
+  process.exit(1);
+};
+const clean = () => git('status', '--porcelain') === '';
+if (trees.some((each) => each !== tree))
+  refuse('the checks run on the commit checked out here, and this push sends another: check it out first');
+if (!clean())
+  refuse(
+    'this folder has changes that are not committed, and the checks would count them: commit or remove them first',
+  );
 
 let files = [];
 try {
