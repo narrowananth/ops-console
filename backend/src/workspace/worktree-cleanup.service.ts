@@ -249,7 +249,8 @@ export class WorktreeCleanup {
       judged.push({
         found: one,
         entry: {
-          path: one.path,
+          // Git names a Windows worktree with forward slashes; the resolved path matches the machine's own form.
+          path: one.real,
           kind: one.kind,
           repo_id: one.repo.id,
           branch: one.branch,

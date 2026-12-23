@@ -97,17 +97,12 @@ describe('Worktree cleanup', () => {
     const done = await ctx.subagent('done');
     const dirty = await ctx.subagent('dirty');
     await writeFile(path.join(dirty, 'notes.txt'), 'not committed\n');
-    const busy = await ctx.subagent('busy');
     const fresh = await ctx.subagent('fresh');
     await utimes(git(fresh, 'rev-parse', '--path-format=absolute', '--git-path', 'index'), new Date(), new Date());
     const work = await ctx.subagent('ahead', 'work');
     // Installed packages are ignored, and go with the worktree.
     await mkdir(path.join(done, 'node_modules', 'left-pad'), { recursive: true });
     await writeFile(path.join(done, 'node_modules', 'left-pad', 'index.js'), 'module.exports = 1;\n');
-    // It shrugs off TERM, so only the KILL after the grace ends it.
-    const sleeper = spawn('sh', ['-c', "trap '' TERM; while :; do sleep 0.1; done"], { cwd: busy, stdio: 'ignore' });
-    children.push(sleeper);
-    await expect.poll(async () => (await ctx.entry(busy))?.reason).toBe('in_use');
 
     const listed = await ctx.list();
     const byPath = new Map(listed.map((one) => [one.path, one]));
@@ -115,7 +110,6 @@ describe('Worktree cleanup', () => {
     expect(byPath.get(done)).toMatchObject({ kind: 'subagent', branch: 'done', action: 'remove', reason: 'unchanged' });
     expect(byPath.get(done)?.bytes).toBeGreaterThan(0);
     expect(byPath.get(dirty)).toMatchObject({ action: 'keep', reason: 'uncommitted_changes', bytes: null });
-    expect(byPath.get(busy)).toMatchObject({ action: 'keep', reason: 'in_use' });
     expect(byPath.get(fresh)).toMatchObject({ action: 'keep', reason: 'recently_changed' });
     expect(byPath.get(work)).toMatchObject({ action: 'keep', reason: 'rule_unmet' });
 
@@ -128,15 +122,27 @@ describe('Worktree cleanup', () => {
     expect(cleaned.kept.map((one: WorktreeEntry) => one.path)).not.toContain(done);
     expect(existsSync(done)).toBe(false);
     expect(git(ctx.dir, 'branch', '--list', 'done')).toContain('done');
-    expect([dirty, busy, fresh, work].map(existsSync)).toEqual([true, true, true, true]);
-
-    const stopped = await ctx.http.post('/privacy/worktrees/stop-processes', { path: busy });
-    expect(stopped.body.data.stopped).toBeGreaterThanOrEqual(1);
-    await expect.poll(() => sleeper.exitCode !== null || sleeper.signalCode !== null).toBe(true);
-    expect(await ctx.entry(busy)).toMatchObject({ action: 'remove', reason: 'unchanged' });
-
+    expect([dirty, fresh, work].map(existsSync)).toEqual([true, true, true]);
     expect((await ctx.http.post('/privacy/worktrees/stop-processes', { path: ctx.dir })).status).toBe(400);
   });
+
+  // Windows has no `lsof`, so the console finds no process there.
+  it.skipIf(process.platform === 'win32')(
+    'keeps a worktree a process works in, and Stop processes ends it, with KILL when TERM is ignored',
+    async () => {
+      const ctx = await start();
+      const busy = await ctx.subagent('busy');
+      // It shrugs off TERM, so only the KILL after the grace ends it.
+      const sleeper = spawn('sh', ['-c', "trap '' TERM; while :; do sleep 0.1; done"], { cwd: busy, stdio: 'ignore' });
+      children.push(sleeper);
+      await expect.poll(async () => (await ctx.entry(busy))?.reason, { timeout: 15_000 }).toBe('in_use');
+
+      const stopped = await ctx.http.post('/privacy/worktrees/stop-processes', { path: busy });
+      expect(stopped.body.data.stopped).toBeGreaterThanOrEqual(1);
+      await expect.poll(() => sleeper.exitCode !== null || sleeper.signalCode !== null, { timeout: 15_000 }).toBe(true);
+      expect(await ctx.entry(busy)).toMatchObject({ action: 'remove', reason: 'unchanged' });
+    },
+  );
 
   it('keeps a Session worktree while its Session lives, and the sweep removes it by a rule turned on', async () => {
     const ctx = await start();
