@@ -205,8 +205,12 @@ export function XtermView({
       terminal.loadAddon(search);
       terminal.open(node);
       // xterm 6 paints its screen on another element and leaves this one black behind it, below the last whole row.
+      // Cleared at once: the app's theme fade would show the black strip for a moment.
       const viewport = node.querySelector<HTMLElement>('.xterm-viewport');
-      if (viewport) viewport.style.backgroundColor = 'transparent';
+      if (viewport) {
+        viewport.style.transition = 'none';
+        viewport.style.backgroundColor = 'transparent';
+      }
       // Copy and paste first, then the console's terminal shortcuts (Find, split, close…): xterm would send Ctrl+F and
       // the rest to the shell as control characters off macOS.
       terminal.attachCustomKeyEventHandler((event) => {

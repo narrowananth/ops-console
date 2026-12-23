@@ -126,7 +126,8 @@ describe('importing cookies from Safari', () => {
     ]);
   });
 
-  it('asks for Full Disk Access when macOS refuses the file', async () => {
+  // Windows ignores a chmod, so the file stays readable there; Safari only runs on macOS anyway.
+  it.skipIf(process.platform === 'win32')('asks for Full Disk Access when macOS refuses the file', async () => {
     const dir = home();
     const file = writeSafari(dir, binarycookies([[]]));
     chmodSync(file, 0);

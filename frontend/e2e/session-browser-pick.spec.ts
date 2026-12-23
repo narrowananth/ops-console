@@ -595,6 +595,8 @@ test.describe('the streamed page after picks, on a Retina screen', () => {
   }) => {
     needsChrome();
     needsDevtools();
+    // Tall enough that the page above docked DevTools still shows the password field the second pick takes.
+    await page.setViewportSize({ width: 1280, height: 900 });
     await watchCanvasSizes(page);
     const { panel } = await openPanel(page, request);
     const canvas = panel.locator('canvas');
