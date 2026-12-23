@@ -111,7 +111,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: darwin, arch: arm64, runner: "${{ vars.MAC_RUNNER || 'macos-latest' }}", artifact: ops-console-darwin-arm64.tar.gz }
+          - {
+              os: darwin,
+              arch: arm64,
+              runner: "${{ vars.MAC_RUNNER || 'macos-latest' }}",
+              artifact: ops-console-darwin-arm64.tar.gz,
+            }
           - { os: darwin, arch: x64, runner: macos-15-intel, artifact: ops-console-darwin-x64.tar.gz }
           - { os: linux, arch: x64, runner: ubuntu-22.04, artifact: ops-console-linux-x64.tar.gz }
           - { os: linux, arch: arm64, runner: ubuntu-22.04-arm, artifact: ops-console-linux-arm64.tar.gz }
