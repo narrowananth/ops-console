@@ -345,7 +345,8 @@ optional window onto that daemon.
     `ops-console-win32-x64.zip` and `-win32-arm64.zip` with one `checksums.txt`, installs and starts each on its own OS's
     runner, and only then publishes. The Desktop installers (dmg and zip per Mac architecture, NSIS for Windows x64 and
     arm64, AppImage for Linux x64 and arm64) and electron-updater's feed join the same release; signing comes from the
-    environment, else macOS is signed ad hoc.
+    environment, else macOS is signed ad hoc. When the only failed jobs of a tag's run are ones GitHub found no runner
+    for, `release-retry.yml` re-runs them, up to the run's fifth attempt; a nightly is not retried.
 90. Before publishing, each Windows installer is checked for its architecture, feed size and sha512 (and signature when
     signed), installed silently, run 15 seconds and uninstalled.
 91. After publishing, the job renders the formula (four tarballs), the Desktop cask and both Scoop manifests, installs
