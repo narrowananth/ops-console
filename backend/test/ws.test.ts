@@ -1,3 +1,4 @@
+import { connect } from 'node:net';
 import { RunOutcome, SessionState, WS_PROTOCOL, type WsEvent } from '@ops-console/shared';
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -50,6 +51,33 @@ describe('WebSocket', () => {
     const daemon = await start();
     expect(await refusal(wsUrl(daemon), [WS_PROTOCOL])).toBe(401);
     expect(await refusal(wsUrl(daemon), [WS_PROTOCOL, 'wrong-token'])).toBe(401);
+  });
+
+  it('keeps running when a client resets the connection it is being refused', async () => {
+    const daemon = await start();
+    const broken: unknown[] = [];
+    const onBroken = (cause: unknown) => broken.push(cause);
+    process.on('uncaughtException', onBroken);
+    try {
+      const { hostname, port } = new URL(daemon.url);
+      for (let i = 0; i < 20; i++) {
+        await new Promise<void>((resolve) => {
+          const socket = connect(Number(port), hostname, () => {
+            socket.write(
+              `GET /ws HTTP/1.1\r\nHost: ${hostname}:${port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`,
+              () => socket.resetAndDestroy(),
+            );
+          });
+          socket.on('error', () => {});
+          socket.once('close', () => resolve());
+        });
+      }
+      await settle();
+    } finally {
+      process.off('uncaughtException', onBroken);
+    }
+
+    expect(broken).toEqual([]);
   });
 
   it('sends settings.updated after a settings change commits', async () => {
