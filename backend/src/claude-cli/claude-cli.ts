@@ -56,7 +56,7 @@ export const LOGIN_TIMEOUT_MS = 5 * 60_000;
 
 /**
  * What an Agent account adds to a `claude` it runs as: its Environment, set over the daemon's and under the config
- * dir, and its Check timeout for `auth status` (docs/specs/agent-instances.md).
+ * dir, and its Check timeout for `auth status` (docs/specs/agents-and-accounts.md).
  */
 export type AccountRun = { env?: Record<string, string>; timeoutMs?: number };
 

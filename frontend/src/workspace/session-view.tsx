@@ -1203,7 +1203,7 @@ function DeleteFiles({
 
 /**
  * Opening a Session reads it, and a turn that finishes while it is open reads too, once the window has focus. One the
- * operator marked unread here stays unread until it is opened again (docs/specs/cli-and-keys.md 16, 17).
+ * operator marked unread here stays unread until it is opened again (docs/specs/sessions.md).
  */
 function useMarkRead(id: string, unread: boolean): void {
   const { mutate } = useLifecycle();

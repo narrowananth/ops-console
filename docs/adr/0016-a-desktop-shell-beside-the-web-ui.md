@@ -3,13 +3,17 @@
 The Desktop app (`desktop/`) is an Electron shell around the console the daemon serves. It holds no daemon of its own.
 At launch it reads the runtime file, attaches to the daemon that answers, and loads the daemon's UI signed in with the
 Session token, as `ops-console open` does. With no daemon answering, it runs the installed `ops-console start` with the
-operator's login PATH. The Service manager then owns the daemon, which keeps running after the app quits. The web UI
+operator's login PATH. The Service manager then owns the daemon, which keeps running after the app quits. While the app
+runs it also watches the daemon: it reads health every 5 seconds and runs `ops-console start` again when the daemon stops
+answering, backing off from half a second to ten seconds and never giving up, with a recovery window from the third
+failure (`desktop/src/supervisor.ts`). The web UI
 stays the one UI. It works in a plain browser as before, and the Desktop app adds only what a browser can't: Desktop
 links (`ops-console://`), native menus, app windows for a Session and for another machine's console, and its own
 updates.
 
 The Desktop app updates itself from this repository's GitHub Releases with electron-updater, apart from the daemon's
-update. Each step waits for the operator. The release builds a dmg and zip for macOS, NSIS for Windows and an AppImage
+update. It downloads an update in the background unless the connection is metered, and installs it only when the
+operator restarts the app. The release builds a dmg and zip for macOS, NSIS for Windows and an AppImage
 for Linux, and signs them only when the environment holds the identities. An unsigned macOS build can't replace itself,
 so it sends the operator to the releases page instead.
 
@@ -18,6 +22,11 @@ The Desktop app depends on the daemon's UI and API at the version installed, so 
 daemon may miss a bridge call; the bridge stays small (show a page, sign in again, try again) to keep that rare. Moving
 the daemon into the app would change where the Service manager points and how the console installs, so this is hard to
 reverse once operators use the app.
+
+The app may load its UI from a Custom frontend instead of the daemon's: a development server on this machine, the LAN or
+the tailnet that proves the Vite plugin's key, or a build folder. The API stays the daemon's. This is for developing the
+UI, and it breaks the rule that the daemon serves the UI that matches it, so a mismatched frontend is the developer's to
+avoid.
 
 ## Considered Options
 

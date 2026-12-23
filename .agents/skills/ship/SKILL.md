@@ -33,8 +33,12 @@ root.
 6. **Review.** `code-review` against `origin/main`, with `docs/specs/<slug>.md` as the spec. Fix the
    findings the user accepts in one pass. Done when both axes report clean or the user waives what
    is left.
-7. **Commit.** Set the spec's Status to `shipped`. `commit-message`, then `git push -u origin HEAD`.
-   Done when the push succeeds and `git status --short` lists none of this change's files.
+7. **Commit.** Fold the change spec into the area specs it touches (`docs/specs/system.md` maps
+   them): its Behavior, Settled, Not required, Safety, Database, API, UI, Seams and Rejected items
+   join the area spec's sections as current behavior, renumbered, with no history. Then delete
+   `docs/specs/<slug>.md`. `commit-message`, then `git push -u origin HEAD`. Done when the push
+   succeeds, the change spec is gone, the area specs say what the code now does, and
+   `git status --short` lists none of this change's files.
 8. **PR.** `pr` writes the body to a file outside the repo; the evidence is the red-then-green test
    from step 3 and the run from step 4, and `merge-danger.md` fills Merge Danger. Risk high: show
    the user the gaps and wait for a go. `gh pr create --base main --title "<title>" --body-file

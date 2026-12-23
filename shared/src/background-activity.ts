@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /**
- * Background activity (docs/specs/service-health-and-doctor.md): how often the daemon fetches Git and checks agent
+ * Background activity (docs/specs/diagnostics-and-health.md): how often the daemon fetches Git and checks agent
  * providers, and when it pauses that work for the machine's sake.
  */
 export enum BackgroundProfile {

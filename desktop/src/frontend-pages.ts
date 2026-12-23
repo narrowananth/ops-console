@@ -2,7 +2,7 @@ import { type DesktopStrings, desktopStrings } from './strings';
 
 /** The picker's own address: its form goes here and the app catches the navigation. The page runs no script. */
 export const PICKER_ORIGIN = 'https://frontend-picker.invalid';
-export const GUIDE_URL = 'https://opsconsole.org/docs/desktop/#custom-frontend';
+export const GUIDE_URL = 'https://opsconsole.org/docs/install/#custom-frontend';
 
 const escapeHtml = (text: string) =>
   text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c);

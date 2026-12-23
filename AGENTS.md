@@ -19,30 +19,31 @@ flows come from `design/ops-console.html`; the layout (left sidebar, rounded con
 - `install.sh`: `curl … | sh` installer. Release tarballs from `.github/workflows/release.yml`.
 - `site/`: opsconsole.org: static docs site, built by `node site/build.mjs` into `site/dist`; Privacy and Terms come from the root `PRIVACY.md` and `TERMS.md`. Cloudflare Workers Builds deploys it from `main` using `wrangler.jsonc`.
 - `design/`: Claude Design export. Source of truth for screens; open the HTML in a browser.
-- `docs/specs/`: one spec per change, written by `/spec`, built by `/ship`.
-- `docs/adr/`, `docs/architecture.md`, `GLOSSARY.md`: domain docs.
+- `docs/specs/`: one current-state spec per area (`system.md` maps them), plus a change spec while `/spec` and `/ship` work on it.
+- `docs/adr/`, `GLOSSARY.md`: domain docs. `docs/` holds only ADRs and specs: no diagrams.
 
 ## Workflow
 
-`/spec <description>` writes `docs/specs/<slug>.md`. `/ship <slug>` in a fresh session builds it
-to an open GitHub PR. No Jira: the spec file is the record. The user merges; never run
-`gh pr merge`.
+`/spec <description>` writes a change spec, `docs/specs/<slug>.md`. `/ship <slug>` in a fresh session
+builds it to an open GitHub PR, folds it into the area specs it touches and deletes it. No Jira: the
+area specs and ADRs are the record. The user merges; never run `gh pr merge`.
 
 ## Skills to reach for
 
-Module shape: `codebase-design`. Architecture sweep: `improve-codebase-architecture`. Diagram:
-`diagram-design`. Hard bug: `diagnosing-bugs`. Datadog: `dd-pup`, `dd-logs`.
+Module shape: `codebase-design`. Architecture sweep: `improve-codebase-architecture`. Hard bug:
+`diagnosing-bugs`. Datadog: `dd-pup`, `dd-logs`.
 
 ## Domain docs
 
-Before design or code, read `GLOSSARY.md` and ADRs in `docs/adr/` touching the area.
-`docs/architecture.md` maps modules and data flow.
+Before design or code, read `GLOSSARY.md`, the area spec in `docs/specs/` and the ADRs in `docs/adr/`
+touching the area. `docs/specs/system.md` maps modules to their area specs.
 
 - Use glossary terms exactly. Term missing or fuzzy: settle it, add it to `GLOSSARY.md`.
 - Change contradicting an ADR: flag it, stop, ask. Approved, rewrite the ADR in place: the replaced
   design joins Considered Options with why it lost; git keeps the old text.
 - New ADR only when decision is hard to reverse, surprising, and a real trade-off.
 - Docs state current intent. No history; that goes in commit message.
+- A change that alters behavior updates its area spec in the same PR, so the specs always say what the code does.
 
 ## Invented requirements
 

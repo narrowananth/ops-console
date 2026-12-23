@@ -49,7 +49,7 @@ const RUNNING: SessionState[] = [SessionState.Working, SessionState.WaitingAppro
  * Sessions that run in a Repo. Each has a git worktree of its own under the data folder, so Sessions on different
  * branches work at once and nothing is checked out in the operator's own folder. The worktree starts from the newest
  * commit of the Repo's default branch, fetched from origin. A Session in Repo folder mode works in the Repo's own folder
- * instead (docs/specs/git-actions.md).
+ * instead (docs/specs/git-and-diffs.md).
  */
 @Injectable()
 export class WorkspaceSessionsService {

@@ -6,13 +6,16 @@ disable-model-invocation: true
 
 # Spec
 
-`/spec <description>`. One change per run. No ticket: the spec file is the record. It lands as
-`docs/specs/<slug>.md`, where `/ship <slug>` picks it up in a fresh session. Apart from that one
-file the repo stays untouched: every settled term and decision goes in the spec, and `/ship` writes
-it to the docs.
+`/spec <description>`. One change per run. No ticket: the change spec is the record until it ships.
+It lands as `docs/specs/<slug>.md`, where `/ship <slug>` picks it up in a fresh session. Apart from
+that one file the repo stays untouched: every settled term and decision goes in the spec, and
+`/ship` writes it into the area specs, `GLOSSARY.md` and `docs/adr/`.
 
-A step that names a skill (`grilling`, `domain-modeling`, `codebase-design`, `diagnosing-bugs`,
-`diagram-design`) runs it by calling the Skill tool with that name.
+Read the area spec the change touches first (`docs/specs/system.md` maps the areas): it says what
+the code does today, and the change spec states only what changes against it.
+
+A step that names a skill (`grilling`, `domain-modeling`, `codebase-design`, `diagnosing-bugs`)
+runs it by calling the Skill tool with that name.
 
 ## Steps
 
@@ -38,8 +41,8 @@ A step that names a skill (`grilling`, `domain-modeling`, `codebase-design`, `di
 ## Spec template
 
 Glossary terms throughout. No file paths or code beyond the Database schema, the API shapes and
-the WebSocket events; a state machine may go in, trimmed to the decision, as may a diagram from
-`diagram-design` where a flow reads better drawn than listed. Identifiers go in backticks. Drop any
+the WebSocket events; a state machine may go in as a list, trimmed to the decision. No diagrams or
+flowcharts: state the flow as numbered items. Identifiers go in backticks. Drop any
 section the change leaves alone.
 
 ```markdown

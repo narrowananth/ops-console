@@ -14,7 +14,7 @@ import { MessagesToResponses, responsesFrame, responsesToMessages } from './resp
 export type AnthropicServe = (key: RelayKey, request: Json, signal: AbortSignal) => Promise<Served>;
 
 /**
- * The Console relay's Responses door (docs/specs/relay-shared-accounts.md): a Codex run's app-server sends its model
+ * The Console relay's Responses door (docs/specs/agents-and-accounts.md): a Codex run's app-server sends its model
  * requests here, with the run's key, as to any Responses API. A ChatGPT account's request goes to ChatGPT's Codex
  * backend as the Codex CLI would send it, on the account the relay picks per request; any other account's request
  * becomes a Messages request on that agent's route, and its answer comes back as Responses events.

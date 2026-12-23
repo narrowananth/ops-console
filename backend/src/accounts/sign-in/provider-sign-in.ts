@@ -20,7 +20,7 @@ export type SignInEndpoints = Record<string, string | number>;
 
 /**
  * What an Agent account adds to the provider's own CLI a sign-in runs (Cursor's): its Program, its Environment and
- * its Check timeout for the status check (docs/specs/agent-instances.md).
+ * its Check timeout for the status check (docs/specs/agents-and-accounts.md).
  */
 export type AccountCli = { program?: string | null; env?: Record<string, string>; timeoutMs?: number };
 

@@ -15,7 +15,7 @@ import { queryKeys } from './queries';
 const ARCHIVED = [...queryKeys.sessions, 'archived'] as const;
 const LIFECYCLE_SETTING = [...queryKeys.settings, 'session-lifecycle'] as const;
 
-/** One lifecycle route and its body (docs/specs/session-lifecycle.md). */
+/** One lifecycle route and its body (docs/specs/sessions.md). */
 export type LifecycleCall =
   | { action: 'pin'; order?: number | null }
   | { action: 'unpin' | 'settle' | 'unsettle' | 'archive' | 'unarchive' }

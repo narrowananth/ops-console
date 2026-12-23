@@ -96,7 +96,7 @@ function characters(value: unknown): number {
 /**
  * What opens the signature of each thinking block a harness agent writes. Anthropic signs its own thinking and refuses
  * any other, so the Console relay drops thinking that carries this mark, or no signature, before a request reaches
- * Anthropic (docs/specs/cross-agent-sessions.md).
+ * Anthropic (docs/specs/composer-and-conversation.md).
  */
 export const HARNESS_SIGNATURE = 'ops-console-harness:';
 

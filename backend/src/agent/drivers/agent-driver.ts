@@ -95,7 +95,7 @@ export const SUPPORTS: Record<Agent, DriverSupport> = {
 
 /**
  * What a Session offers on `harness` with `agent`'s model: Codex and Cursor as on their own agent, Claude Code as for
- * Claude, but the warm start and plan mode only with a Claude model (docs/specs/relay-shared-accounts.md).
+ * Claude, but the warm start and plan mode only with a Claude model (docs/specs/agents-and-accounts.md).
  */
 export function supportsOf(harness: Harness, agent: Agent): DriverSupport {
   if (harness === Agent.Codex) return SUPPORTS[Agent.Codex];

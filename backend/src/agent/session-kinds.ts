@@ -37,7 +37,7 @@ export type SessionKindHandler = {
 /**
  * Each kind's spec registers its handler; a kind with none cannot run. A side chat works in its Session's folder, so its
  * folder, preparation, refresh and after-run read that Session's row, and deleting it takes nothing of the folder away
- * (docs/specs/side-chats.md).
+ * (docs/specs/composer-and-conversation.md).
  */
 export class SessionKinds {
   private readonly handlers = new Map<SessionKind, SessionKindHandler>();

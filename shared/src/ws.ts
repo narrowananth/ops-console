@@ -82,7 +82,7 @@ export const wsEventSchema = z.discriminatedUnion('event', [
       outcome: z.enum(RunOutcome).nullable().default(null),
     }),
   ),
-  /** A Git action's step, hook or install line, end or failure (docs/specs/git-actions.md). */
+  /** A Git action's step, hook or install line, end or failure (docs/specs/git-and-diffs.md). */
   event('git_action.progressed', gitActionProgressSchema),
   /** A Session's checkout may have new commits, a new branch or new counts against origin: read its status again. */
   event('session.git_changed', z.object({ session_id: z.string() })),

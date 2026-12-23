@@ -342,7 +342,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    */
   forRun(agent: Agent = Agent.Claude, model?: string): AccountRow {
     // Through CLIProxy every agent's run goes on CLIProxy's accounts; the folder only keeps the conversation
-    // (docs/specs/cliproxy-every-agent.md). DeepSeek and Cursor have no CLIProxy sign-in, so they wait for it to be off.
+    // (docs/specs/agents-and-accounts.md). DeepSeek and Cursor have no CLIProxy sign-in, so they wait for it to be off.
     if (this.cliProxy.enabled()) {
       if (agent === Agent.DeepSeek || agent === Agent.Cursor) {
         throw new ApiError(
@@ -1294,7 +1294,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   /**
    * After a run of `leaving` found no account of its agent with room: the best account of any other agent with a
    * driver, ranked as the one active account is, made active with reason `rate_limited`; the run carries on there
-   * (docs/specs/cross-agent-sessions.md). Null when Auto-switch and Smart usage are off or no other agent has room.
+   * (docs/specs/composer-and-conversation.md). Null when Auto-switch and Smart usage are off or no other agent has room.
    */
   async switchAcross(tried: ReadonlySet<string>, leaving: Agent): Promise<AccountRow | null> {
     if (!this.switching() || this.cliProxy.enabled()) return null;
@@ -1312,7 +1312,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    * account of `agent` can take a run (each is used up, at its limit, signed out, off, or `refused` by its provider now),
    * the active account if it is
    * another agent's with room, else the best account of another agent; null when `agent` can run or none can take it.
-   * Nothing is made active (docs/specs/cross-agent-sessions.md).
+   * Nothing is made active (docs/specs/composer-and-conversation.md).
    */
   carrierFor(agent: Agent, given: ReadonlySet<string> = new Set(), model?: string): AccountRow | null {
     if (!this.switching() || this.cliProxy.enabled()) return null;

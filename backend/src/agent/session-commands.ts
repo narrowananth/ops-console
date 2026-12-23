@@ -25,7 +25,7 @@ const CLAUDE_KEEPS_GOAL =
   'Claude Code cannot pause or resume a goal: Stop ends the turn and keeps the goal for your next message, and /goal clear removes it.';
 
 /**
- * The console's conversation commands (docs/specs/goals-and-compact.md), t3code's: `/goal`, `/compact` and `/clear`.
+ * The console's conversation commands (docs/specs/composer-and-conversation.md), t3code's: `/goal`, `/compact` and `/clear`.
  * Claude Code takes `/goal` and `/compact` as prompts of its own; Codex takes them through its app-server; `/clear`
  * is the console's own for every agent.
  */

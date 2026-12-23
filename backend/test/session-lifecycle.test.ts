@@ -427,7 +427,7 @@ describe('sections and undo', () => {
   });
 });
 
-describe('read and unread (docs/specs/cli-and-keys.md)', () => {
+describe('read and unread (docs/specs/sessions.md)', () => {
   it('reads as unread once a turn finishes, as read once marked, and unread again on asking (15, 17)', async () => {
     const daemon = await start();
     const id = daemon.createSession();
@@ -464,7 +464,7 @@ describe('read and unread (docs/specs/cli-and-keys.md)', () => {
   });
 });
 
-describe('list_sessions (docs/specs/cli-and-keys.md)', () => {
+describe('list_sessions (docs/specs/sessions.md)', () => {
   it('lists the inbox newest first, archived ones on asking, narrowed by query (28)', async () => {
     const daemon = await start();
     const [a, b] = [daemon.createSession(), daemon.createSession()];

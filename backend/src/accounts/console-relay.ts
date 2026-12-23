@@ -156,7 +156,7 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
 
   /**
    * The relay listens from the daemon's start, whatever the Claude hub: harness agents' and Codex runs reach every
-   * account through it (docs/specs/relay-shared-accounts.md). Anthropic's upstream is needed only for Claude accounts.
+   * account through it (docs/specs/agents-and-accounts.md). Anthropic's upstream is needed only for Claude accounts.
    */
   async onApplicationBootstrap(): Promise<void> {
     await this.listen(0);
@@ -254,7 +254,7 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     return account.agent === Agent.Claude ? this.accounts.configDir(account) : this.home;
   }
 
-  /** The accounts the relay skips now: their provider refused them within the cool-off (docs/specs/cross-agent-sessions.md). */
+  /** The accounts the relay skips now: their provider refused them within the cool-off (docs/specs/composer-and-conversation.md). */
   refusedNow(): ReadonlySet<string> {
     return this.skipped();
   }
@@ -579,7 +579,7 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   /**
-   * A Codex run's request on a Claude account, as a Messages request (docs/specs/relay-shared-accounts.md): on the
+   * A Codex run's request on a Claude account, as a Messages request (docs/specs/agents-and-accounts.md): on the
    * account the switching rules hold, moved to the next with room on a usage limit and past a refused sign-in, as a
    * Claude Code request is. Anthropic's streamed events, or why no account would serve it.
    */
@@ -988,7 +988,7 @@ function countOf(body: Buffer, text: string): number {
 /**
  * The request with each thinking block Anthropic did not sign taken out: one a harness agent wrote (its signature opens
  * with `HARNESS_SIGNATURE`) or one with no signature. A Session that moved from a harness agent to Claude Code has
- * that thinking in its transcript, and Anthropic refuses it (docs/specs/cross-agent-sessions.md). A turn left with
+ * that thinking in its transcript, and Anthropic refuses it (docs/specs/composer-and-conversation.md). A turn left with
  * nothing keeps a placeholder text. The body is read only when such a block may be in it; else it goes as it came.
  */
 export function withoutUnsignedThinking(body: Buffer): Buffer {

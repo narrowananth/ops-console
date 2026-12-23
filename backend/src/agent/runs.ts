@@ -149,7 +149,7 @@ export type Run = {
   handedOver: boolean;
   /**
    * A command the agent's own API runs in place of a prompt (Codex): set or resume a goal, or compact the thread. The
-   * turn the agent starts for it is the run's (docs/specs/goals-and-compact.md).
+   * turn the agent starts for it is the run's (docs/specs/composer-and-conversation.md).
    */
   nativeCommand: NativeCommand | null;
   /** While a Codex turn runs: pauses, clears or reads the Session's goal through the run's own app-server. */

@@ -234,7 +234,7 @@ export class SessionsController {
 
   /**
    * A side chat of the Session, with its conversation, folder, model and Access mode; `text`, when given, is sent to it
-   * (docs/specs/side-chats.md).
+   * (docs/specs/composer-and-conversation.md).
    */
   @Post(':id/side-chats')
   @HttpCode(201)
@@ -624,7 +624,7 @@ export class SessionsController {
 
   /**
    * Restart agent session: the next message starts a new agent process, which reads skills, plugins and MCP servers
-   * again (docs/specs/goals-and-compact.md). 409 `session_busy` while a run goes.
+   * again (docs/specs/composer-and-conversation.md). 409 `session_busy` while a run goes.
    */
   @Post(':id/agent/restart')
   @HttpCode(204)

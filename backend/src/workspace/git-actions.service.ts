@@ -33,7 +33,7 @@ import { type Checkout, WorkspaceSessionsService } from './workspace-sessions.se
 const BRANCH_PREFIX = 'ops/';
 
 /**
- * Git actions (docs/specs/git-actions.md): commit, push, Pull request opening and pull for a Session's checkout, alone or
+ * Git actions (docs/specs/git-and-diffs.md): commit, push, Pull request opening and pull for a Session's checkout, alone or
  * chained, run in the daemon as the operator. Commits and approved pushes run the Repo's own hooks, and each step's
  * progress and the hooks' output go to the Session's page as `git_action.progressed`.
  */

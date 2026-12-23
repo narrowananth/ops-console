@@ -12,7 +12,7 @@ import { pastedKind } from './pasted-secrets';
 const MENTION = /(^|\s)(\$[a-z][a-z0-9:_-]*|@"[^"\n]+"|@(?!model:)(?=[^\s"]*[/.])[^\s"]+)/g;
 
 /**
- * Context chips the agent reads as links (docs/specs/context-chips.md): a Session `[@title](session:<id>)`, a pull
+ * Context chips the agent reads as links (docs/specs/composer-and-conversation.md): a Session `[@title](session:<id>)`, a pull
  * request `[#12 title](https://…)` and a model `@model:<id>`.
  */
 const SESSION_LINK = /\[@([^\]\n]+)\]\(session:([A-Za-z0-9-]+)\)/g;

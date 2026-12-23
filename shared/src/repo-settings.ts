@@ -3,7 +3,7 @@ import { AccessMode, Effort, modelIdSchema } from './agents';
 import { MAX_AUTO_SETTLE_DAYS, MIN_AUTO_SETTLE_DAYS } from './session-lifecycle';
 
 /**
- * Repo overrides (docs/specs/settings-scopes.md): the daemon settings a Repo can set for itself, as t3code's
+ * Repo overrides (docs/specs/settings-and-appearance.md): the daemon settings a Repo can set for itself, as t3code's
  * project-scoped server settings. A Repo setting names a daemon setting and, for an object setting, one of its fields;
  * a Repo with no override for it inherits the daemon's value, and a daemon with no stored value has the default.
  */

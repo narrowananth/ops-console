@@ -90,7 +90,7 @@ async function signedInAs(cli: CursorCommand, home: string, account: AccountCli)
 /**
  * A Cursor account: `cursor-agent login` in the account's own folder, its page printed rather than opened, so the
  * console opens it in this browser (browser) or shows it to open anywhere (link). Cursor's CLI keeps the sign-in in a
- * file in that folder (docs/specs/cursor-agent.md).
+ * file in that folder (docs/specs/agents-and-accounts.md).
  */
 export const CURSOR_SIGN_IN: ProviderSignIn = {
   modes: ['browser', 'link'],

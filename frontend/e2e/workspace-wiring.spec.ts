@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { DAEMON_FILE } from './global-setup';
 
-// docs/specs/workspace-wiring.md, items 1–9 and 12–15, against the real daemon: a Session's own folder, its files and
+// docs/specs/composer-and-conversation.md, against the real daemon: a Session's own folder, its files and
 // its shells. Only the conversation is answered in the page, since no agent runs here.
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));

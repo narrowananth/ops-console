@@ -54,7 +54,7 @@ export type WorktreePlan = {
 };
 
 /**
- * A Repo's Project file, `ops-console.json` (docs/specs/repo-project-file.md): read on each need and never watched, its
+ * A Repo's Project file, `ops-console.json` (docs/specs/repos-and-worktrees.md): read on each need and never watched, its
  * Actions with the Repo's own, and the Repo's icon.
  */
 @Injectable()

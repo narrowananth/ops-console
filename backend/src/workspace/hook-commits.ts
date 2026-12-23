@@ -29,7 +29,7 @@ export type GitRun = {
 export type Logged = <T>(command: string, work: () => Promise<T>) => Promise<T>;
 
 /**
- * The console's commits with the Repo's own hooks (docs/specs/git-actions.md): the operator's login environment, the
+ * The console's commits with the Repo's own hooks (docs/specs/git-and-diffs.md): the operator's login environment, the
  * packages the hooks need installed first, and every line they print sent to the Session's page as
  * `git_action.progressed`. Git actions and a PR Session's Address comments commit both commit through it.
  */

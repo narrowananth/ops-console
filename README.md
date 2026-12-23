@@ -5,8 +5,8 @@ lets a Claude agent work on your code and tools. The agent reproduces a failing 
 it. Only after you confirm does the agent fix the code and open a pull request. It is for developers who own services
 in production and want an agent to investigate failures and fix them.
 
-Website and user docs: [opsconsole.org](https://opsconsole.org), built from `site/`. Stack, modules and
-diagrams: [docs/architecture.md](docs/architecture.md), with the drawings in [docs/diagrams](docs/diagrams). Decisions:
+Website and user docs: [opsconsole.org](https://opsconsole.org), built from `site/`. How the system works today, one
+spec per area: [docs/specs](docs/specs), starting at [docs/specs/system.md](docs/specs/system.md). Decisions:
 [docs/adr](docs/adr). Terms: [GLOSSARY.md](GLOSSARY.md). The screens come from
 [design/ops-console.html](design/ops-console.html) and the layout from
 [design/ops-console-sidebar.html](design/ops-console-sidebar.html); open them in a browser.
@@ -79,8 +79,8 @@ ops-console open
 ```
 
 Homebrew, Scoop, Administrator access, updates and every command are in the user docs:
-[Install](https://opsconsole.org/docs/install/), [CLI and files](https://opsconsole.org/docs/cli/) and
-[Platforms](https://opsconsole.org/docs/platforms/).
+[Install](https://opsconsole.org/docs/install/), [CLI and files](https://opsconsole.org/docs/install/#commands) and
+[Platforms](https://opsconsole.org/docs/install/#platform-notes).
 
 ## Layout
 
@@ -95,7 +95,7 @@ Homebrew, Scoop, Administrator access, updates and every command are in the user
 | `scripts/` | `pnpm dev:open`, `pnpm package`, the Homebrew formula and Scoop manifest renders, and the DevTools build |
 | `site/` | The opsconsole.org docs site, built by `pnpm site` into `site/dist` |
 | `design/` | Claude Design export |
-| `docs/` | Architecture, ADRs, diagrams, specs |
+| `docs/` | ADRs and specs |
 | `GLOSSARY.md` | Domain terms |
 
 ## Develop

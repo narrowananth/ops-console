@@ -17,7 +17,7 @@ class FeedbackTool implements OnModuleInit {
   }
 }
 
-/** Feedback reports and Triage Sessions (docs/specs/server-remaining.md). Nothing in it sends anything anywhere. */
+/** Feedback reports and Triage Sessions (docs/specs/app-and-install.md). Nothing in it sends anything anywhere. */
 @Module({})
 export class FeedbackModule {
   static forRoot(): DynamicModule {

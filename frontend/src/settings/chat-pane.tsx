@@ -239,7 +239,7 @@ const FIELD =
 
 /**
  * Handoff size: how much of the earlier conversation a Session carries when it moves to another agent program
- * (docs/specs/handoff-token-budget.md). The daemon keeps it.
+ * (docs/specs/composer-and-conversation.md). The daemon keeps it.
  */
 function HandoffSection() {
   const settings = useAgentSettings();

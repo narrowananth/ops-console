@@ -259,7 +259,7 @@ export function siteHref(target) {
   return known[target] ?? target;
 }
 
-/** The header's icon links, right of the wordmark: each an icon with its name as tooltip and accessible name. */
+/** The header's links, right of the wordmark: Docs and Releases by name, GitHub by its mark with its name as tooltip. */
 const ICON = (paths) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${paths}</svg>`;
 const NAV = [
@@ -291,14 +291,9 @@ const FOOTER = [
   ['terms', '/terms/'],
 ];
 
-/** The app's logo. Its colours come from the theme, as in the app's sidebar, so it changes with the theme button. */
+/** The app's logo, in the colours of the app's dark sidebar. */
 const LOGO =
   '<svg class="logo" width="28" height="28" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect class="logo-tile" width="32" height="32" rx="7"/><path class="logo-chevron" d="M8 9.5l7 6.5-7 6.5"/><rect class="logo-mark" x="17" y="20" width="8" height="3.2"/><rect class="logo-mark" x="25" y="4" width="3" height="3"/></svg>';
-
-const SUN =
-  '<svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
-const MOON =
-  '<svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>';
 
 const GLOBE =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>';
@@ -332,8 +327,10 @@ export function layout({ title, description, url, body, bodyClass = '', locale =
   const lang = LOCALES.find((entry) => entry.code === locale)?.lang ?? 'en';
   const full = title.includes('Ops Console') ? title : `${title} · Ops Console`;
   const nav = NAV.map(({ href, key, label, icon }) => {
-    const name = key ? t[key] : label;
-    return `<a class="icon-button" href="${href}" title="${name}" aria-label="${name}"${url.startsWith(href) && href !== REPO ? ' aria-current="page"' : ''}>${icon}</a>`;
+    const current = url.startsWith(href) && href !== REPO ? ' aria-current="page"' : '';
+    return key
+      ? `<a class="nav-link" href="${href}"${current}>${t[key]}</a>`
+      : `<a class="icon-button" href="${href}" title="${label}" aria-label="${label}">${icon}</a>`;
   }).join('');
   const footLinks = FOOTER.map(
     ([key, href]) => `<a href="${href === '/download/' ? localeHref(locale, href) : href}">${t[key] ?? key}</a>`,
@@ -353,7 +350,8 @@ export function layout({ title, description, url, body, bodyClass = '', locale =
 <link rel="canonical" href="${ORIGIN}${url}">${alternates}
 <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg" media="(prefers-color-scheme: light)">
 <link rel="icon" type="image/svg+xml" href="/assets/favicon-dark.svg" media="(prefers-color-scheme: dark)">
-<script src="${asset('theme.js')}"></script>
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0c0b0b">
 <link rel="preload" href="/assets/fonts/archivo-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="${asset('styles.css')}">
 <meta property="og:title" content="${escapeHtml(full)}">
@@ -371,7 +369,6 @@ export function layout({ title, description, url, body, bodyClass = '', locale =
     <div class="top-actions">
       <button class="search-open" type="button" data-search-open hidden title="${t.searchDocs}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="search-label">${t.searchDocs}</span><kbd aria-hidden="true">/</kbd></button>
       <nav class="nav" aria-label="${t.main}">${nav}</nav>
-      <button class="icon-button" type="button" data-theme-toggle aria-pressed="false" aria-label="${t.darkTheme}" title="${t.darkTheme}">${SUN}${MOON}</button>
       <a class="button primary small" href="${localeHref(locale, '/download/')}">${t.install}</a>
     </div>
   </div>
@@ -393,8 +390,8 @@ ${body}
     <a class="brand" href="${localeHref(locale, '/')}">${LOGO}<span>Ops Console</span></a>
     <nav class="foot-links" aria-label="${t.footer}">${footLinks}</nav>
     ${languageMenu(locale, page, t)}
-    <p class="foot-note">${t.footNote}${locale === 'en' ? '' : ` ${t.docsInEnglish}`}</p>
   </div>
+  <div class="wrap"><p class="foot-note">${t.footNote}${locale === 'en' ? '' : ` ${t.docsInEnglish}`}</p></div>
 </footer>
 </body>
 </html>
@@ -532,7 +529,7 @@ export async function build(dir = path.join(here, 'dist')) {
   await cp(path.join(here, 'assets'), path.join(out, 'assets'), { recursive: true });
   // The Project file's JSON Schema, at the address its `$schema` names (opsconsole.org/schema/ops-console.json).
   await cp(path.join(here, 'schema'), path.join(out, 'schema'), { recursive: true });
-  for (const name of ['styles.css', 'theme.js', 'site.js']) {
+  for (const name of ['styles.css', 'site.js']) {
     const content = await readFile(path.join(here, 'assets', name));
     versions.set(name, createHash('sha256').update(content).digest('hex').slice(0, 10));
   }
@@ -636,7 +633,9 @@ export async function build(dir = path.join(here, 'dist')) {
       .map(({ slug, source }) => `<!-- ${ORIGIN}/docs/${slug}/ -->\n\n${source.trim()}\n`)
       .join('\n---\n\n')}`,
   );
-  await write('_redirects', `${MOVED.map(([from, to]) => `${from} ${to} 301`).join('\n')}\n`);
+  // Each old address with and without its trailing slash, since a link from before may have either.
+  const redirects = MOVED.flatMap(([from, to]) => [`${from} ${to} 301`, `${from.replace(/\/$/, '')} ${to} 301`]);
+  await write('_redirects', `${redirects.join('\n')}\n`);
 
   for (const [file, slug] of [
     ['PRIVACY.md', 'privacy'],

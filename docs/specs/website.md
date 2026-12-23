@@ -1,40 +1,43 @@
 # Website
 
-**Status:** shipped
-**Design:** none: a static site in the app's colours, with the layout of a docs site (header, docs sidebar, footer in columns).
+**Status:** current
 
-## Problem
-
-The project has no public home. Google's consent screen needs a home page, a privacy policy and terms on a domain the project owns, and users have nowhere to read how to install, use and trust Ops Console outside the repo.
+opsconsole.org is the project's public home. A visitor learns what Ops Console does, installs it, and reads how to use it. Google's consent screen also needs its home page, privacy policy and terms.
 
 ## Behavior
 
-1. `site/` builds opsconsole.org with `node site/build.mjs` into `site/dist`: no dependencies, no framework.
-2. Pages: the home page; docs (`/docs/` and eleven pages in four sidebar groups: Get started, Use the console, Safety and data, Help); release notes (`/releases/`); `/privacy/` and `/terms/`; a 404 page; `sitemap.xml` and `robots.txt`.
-3. The home page names the app, says what it does, shows the install command with a copy button, and links the Homebrew route on the install page. Every page has a header with Docs, Releases and GitHub, and a footer in three columns (Product, Resources, Legal) that links the privacy policy and terms.
-4. Docs are Markdown in `site/content/docs/`. Privacy and terms are built from the root `PRIVACY.md` and `TERMS.md`, so the repo and the site hold one text. A link in them to `PRIVACY.md`, `TERMS.md`, `LICENSE` or `NOTICE` goes to the site page or to GitHub.
-5. Release notes load in the visitor's browser from GitHub's releases API, so a new release shows without a site build. Without JavaScript, or when GitHub does not answer, the page links the releases on GitHub.
-6. The site loads nothing from a third party: its own copies of the Archivo and JetBrains Mono fonts, no analytics, no cookies. The build writes a response header policy (`_headers`) that allows scripts, styles and images from the site only, and the one outside request, GitHub's API.
-7. The site follows the visitor's system theme until they pick light or dark with the button in the header, and the choice persists. The favicon follows the theme, and a page without JavaScript picks one by colour scheme. A narrow screen stacks the layout.
-8. Every page links its stylesheet and scripts with their content hash, so a deploy is never read from a stale cache.
+1. `node site/build.mjs` builds the site from `site/` into `site/dist` with no dependencies and no framework. Cloudflare Workers Builds deploys `site/dist` from `main` with `wrangler.jsonc`, and answers a missing page with `404.html`.
+2. The pages are the home page, the download page (`/download/`), the docs (`/docs/` and one page per entry in `site/pages.mjs`), the release notes (`/releases/`), `/privacy/`, `/terms/` and a 404 page. The build also writes `sitemap.xml`, `robots.txt`, `_headers` and `_redirects`.
+3. The site is dark only and has no theme switch. Colours come from the app's dark tokens. Body text keeps WCAG AA contrast, every control shows a focus ring, and motion stops under `prefers-reduced-motion`. The tab shows the light or dark favicon by the OS colour scheme.
+4. The home page shows, in order: a version pill linking the release notes, one headline, a short lead, the install box, and links to the Quick start and the docs. Below them sit a drawn product window, six feature tiles each with an inline SVG icon, and three platform cards. The install box has tabs for macOS and Linux, Windows, Homebrew and Scoop. Copy copies the tab in view, and every command it copies also appears on the Install docs page.
+5. The product window is HTML and CSS: the app's sidebar (Work, Set up, the running and usage cards) beside a Session where the agent fixes a bug. It carries one translated accessible name, and its contents are hidden from screen readers.
+6. The Connectors tile counts the Connectors in `shared/src/connectors.ts`, so the number follows the app.
+7. The home and download pages are built in the console's eleven languages: English at the root, the others under their own folder (`/de/`, `/pt-br/`, `/zh/` and so on). Their words live in `site/i18n/<code>.json`. English is the source and the other ten are machine translated. Every language file holds exactly English's keys, with the same tags and placeholders. The docs, release notes and legal pages are in English.
+8. Each page's footer has a language menu. On a page built in every language it leads to that page's copy in each language; elsewhere, to each language's home page. Localized pages list every copy with `hreflang` and name the English page as `x-default`. The site never sends a visitor elsewhere by browser language.
+9. The download page gives the install command for each OS, the Homebrew and Scoop routes, and the desktop app's installers for each OS, with the current version.
+10. The docs are nine Markdown files in `site/content/docs/`: `index.md` and eight pages in three sidebar groups. Get started has Install and Quick start. Use the console has Sessions, Repos and pull requests, Monitor and Fix, and Connections and integrations. Settings and help has Settings and privacy, and Troubleshooting. `site/pages.mjs` lists them in sidebar order, each with its group and the one-line blurb the docs home and `llms.txt` show.
+11. Each docs page tells a user what to do and nothing more. The docs hold no diagram, Mermaid block, image of a diagram or em dash.
+12. Troubleshooting lists messages by area (install, start, secrets, Administrator access, macOS folder access, Connectors), each with its fix. Then it says how to report a problem, and ends with a short FAQ.
+13. Each docs page has a sidebar marking itself, previous and next links, an On this page list with each h3 under its h2, an Edit this page link on GitHub, an anchor on each heading and a Copy button on each code block. OS tabs in a page pick the reader's OS first and keep one choice across the page. Below 900px the sidebar folds behind a Menu button.
+14. The header search reads `search.json`, which indexes every docs page by h2 and h3 section, with anchors that exist on the page.
+15. The build writes `llms.txt`, `docs/llms.txt` (every docs page by group, each linking its Markdown), `llms-full.txt` (every page in one file, in sidebar order), and each page's Markdown at `docs/<slug>.md`.
+16. Every old docs address in `MOVED` (`site/pages.mjs`) gets a 301 in `_redirects`, with and without its trailing slash, to a page that is built or to the repository on GitHub. A browser keeps the old link's `#section`, so a target keeps the anchors outside links use, such as `#custom-frontend`, which the desktop app opens. Every `opsconsole.org/docs/` link in `PRIVACY.md`, `README.md` and the desktop app lands on a page or a redirect.
+17. Release notes load in the visitor's browser from GitHub's releases API, newest first on a timeline, with a filter. Without JavaScript, or when GitHub does not answer, the page links the releases on GitHub.
+18. Privacy and terms are built from the root `PRIVACY.md` and `TERMS.md`, so the repo and the site hold one text. A link in them to `PRIVACY.md`, `TERMS.md`, `LICENSE` or `NOTICE` goes to the site page or to GitHub.
+19. The site loads nothing from a third party: its own copies of the Archivo and JetBrains Mono fonts, no analytics and no cookies. `_headers` allows scripts, styles and images from the site only, plus one outside request, GitHub's API.
+20. Every page links its stylesheet and script with their content hash, so a deploy is never read from a stale cache.
 
 ## Settled
 
-- **Host**: Cloudflare, where the domain is registered. Workers Builds deploys `main` with `wrangler.jsonc`, which serves `site/dist` as static assets and answers a missing page with `404.html`.
-- **Domain**: `opsconsole.org`.
-- **Colours**: the app's tokens (`frontend/src/styles/theme.css`), light and dark.
-- **Check**: `pnpm check` runs `site/build.test.mjs`: the Markdown converter, every page built, each page linking privacy and terms, every internal link landing on a page, no third-party asset, the docs sidebar groups, the theme and favicon, and the content hashes.
+- **Host and domain**: Cloudflare, where `opsconsole.org` is registered.
+- **Dark only**: one palette is easier to keep polished than two, and it suits a product site. The app keeps its own light and dark themes.
+- **A drawn product window**: the screenshots in `design/screens/` are light and show retired screens. A drawn window follows the current sidebar and needs no image.
+- **Which pages are translated**: the home and download pages only. The docs change with every release, and a stale translation of a how-to does more harm than English.
+- **Docs size**: one page per area a user works in. Reference detail that only a developer needs stays in the repository's `README.md` and `docs/`.
+- **Builds name their folder**: `build(dir)` writes into the folder it is given, `site/dist` by default, so test files that `node --test` runs at once don't delete each other's output.
 
-## Not required
+## Tests
 
-- Search, a blog, a docs version picker and translations.
-- Analytics. Cloudflare's Web Analytics stays off, and the privacy policy says so.
-
-## Out of scope
-
-- Google's brand verification and app verification: the site only supplies the pages they need.
-
-## Seams
-
-- **Node test** (`site/build.test.mjs`): 1 to 4, 6, the theme and favicon of 7, and 8.
-- **Browser** (Playwright screenshots by hand): 5 and the narrow layout of 7.
+- `site/build.test.mjs`: the Markdown converter; every page built and dark, with the privacy and terms links; the nine docs pages, their groups, and no diagrams or em dashes; every redirect, with and without its slash, landing on a built page; outside docs links landing; the troubleshooting sections and FAQ; no third-party asset and no dead internal link; the Connectors table matching the app; the Monitor, Sessions and privacy sections; favicons; content hashes; the docs home, sidebar and pager; `search.json`; On this page; the home page's headline, install tabs, product window, six tiles and three platforms; the download and release pages; and every language file.
+- `site/links.test.mjs`: every internal link, asset and anchor on the built site resolves, and every external link is https.
+- By hand: Playwright screenshots of the home page at 1440px and 390px, a docs page and the release notes.

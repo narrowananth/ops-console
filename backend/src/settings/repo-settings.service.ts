@@ -19,7 +19,7 @@ import { SettingsService } from './settings.service';
 type Row = typeof repoSettingOverrides.$inferSelect;
 
 /**
- * Repo overrides (docs/specs/settings-scopes.md): the daemon settings a Repo sets for itself. A value resolves as the
+ * Repo overrides (docs/specs/settings-and-appearance.md): the daemon settings a Repo sets for itself. A value resolves as the
  * Repo's override, else the daemon's stored value, else the default, as t3code's project settings do.
  */
 @Injectable()

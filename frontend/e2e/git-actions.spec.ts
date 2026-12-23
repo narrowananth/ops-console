@@ -3,7 +3,7 @@ import { expect, type Page, test, type WebSocketRoute } from '@playwright/test';
 import { fakeSession, type SessionChange } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
-// docs/specs/git-actions.md, Browser seam: 2, 3, 7, 8, 12, 15, 17, 21, 22, 26, 29.
+// docs/specs/git-and-diffs.md.
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 const NOW = '2026-12-01T09:00:00.000Z';
 

@@ -61,7 +61,7 @@ const subscribe = (listener: () => void) => {
   };
 };
 
-/** True while the shortcut modifier has been held alone for 300 ms (docs/specs/cli-and-keys.md 22). */
+/** True while the shortcut modifier has been held alone for 300 ms (docs/specs/settings-and-appearance.md). */
 export function useModifierHeld(): boolean {
   return useSyncExternalStore(subscribe, () => held);
 }

@@ -9,7 +9,7 @@ import { PullRequestsService } from './pull-requests.service';
 
 /**
  * Auto-settle: every 5 minutes, settles Sessions inactive past the rule's days, or whose pull request merged or closed
- * after their last message (docs/specs/session-lifecycle.md, Behavior 20 to 26).
+ * after their last message (docs/specs/sessions.md).
  */
 @Injectable()
 export class SessionAutoSettle {

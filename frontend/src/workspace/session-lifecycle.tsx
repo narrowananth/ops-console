@@ -225,7 +225,7 @@ export const unreadBlocker = (session: Session): string | null =>
 /** Mark read or unread, by where the Session stands now. */
 export const readCall = (session: Session): LifecycleCall => ({ action: session.unread ? 'read' : 'unread' });
 
-/** Sessions marked unread in this window while open: opening one again is what reads it (docs/specs/cli-and-keys.md 17). */
+/** Sessions marked unread in this window while open: opening one again is what reads it (docs/specs/sessions.md). */
 export const heldUnread = new Set<string>();
 
 /** A Session's actions: Pin, Settle, Copy link, Copy ID and Archive. The row's `⋯` button and its right-click menu list them. */

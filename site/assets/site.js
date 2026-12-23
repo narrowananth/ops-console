@@ -1,6 +1,4 @@
-// Everything here enhances a page that reads in full without it. theme.js runs the theme button.
-const root = document.documentElement;
-const still = window.matchMedia('(prefers-reduced-motion: reduce)');
+// Everything here enhances a page that reads in full without it.
 
 const node = (tag, text, attrs = {}) => {
   const el = document.createElement(tag);
@@ -24,17 +22,6 @@ async function copy(button, text) {
     button.classList.remove('done');
   }, 1600);
 }
-
-// A smooth change of colours when the visitor switches theme. Capture runs before theme.js's own click handler.
-document.addEventListener(
-  'click',
-  (event) => {
-    if (!(event.target instanceof Element) || !event.target.closest('[data-theme-toggle]') || still.matches) return;
-    root.classList.add('theme-fade');
-    setTimeout(() => root.classList.remove('theme-fade'), 450);
-  },
-  true,
-);
 
 /**
  * Tabs: a `[role=tablist]` and the panels its tabs control. Arrow keys, Home and End move between tabs. Returns a

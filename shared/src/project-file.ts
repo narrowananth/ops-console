@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /**
- * The Project file (docs/specs/repo-project-file.md): a Repo's checked-in `ops-console.json`, t3code's `t3.json` under the
+ * The Project file (docs/specs/repos-and-worktrees.md): a Repo's checked-in `ops-console.json`, t3code's `t3.json` under the
  * console's name, with the same keys.
  */
 export const PROJECT_FILE_NAME = 'ops-console.json';

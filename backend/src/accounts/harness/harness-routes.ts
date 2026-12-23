@@ -18,7 +18,7 @@ const ROUTES: Partial<Record<Agent, (endpoints: SignInEndpoints | undefined) => 
   [Agent.Grok]: grokRoute,
   [Agent.DeepSeek]: deepSeekRoute,
   [Agent.Antigravity]: antigravityRoute,
-  // Codex's models on Claude Code: a ChatGPT account through the Codex backend (docs/specs/relay-shared-accounts.md).
+  // Codex's models on Claude Code: a ChatGPT account through the Codex backend (docs/specs/agents-and-accounts.md).
   [Agent.Codex]: chatgptRoute,
 };
 

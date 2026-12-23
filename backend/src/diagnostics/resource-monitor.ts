@@ -94,7 +94,7 @@ const SCRIPT = /^(?:[A-Za-z]:)?[\\/]?(?:[^\s\\/]+[\\/])*[\w.@-]+\.(?:m?[jt]s|cjs
 
 /**
  * The command line's shape, safe to show: the program's file name, each flag's name, and the file name of a script it
- * runs. Every value is `…`, since arguments can hold tokens (docs/specs/diagnostics-page.md). Quoting is not parsed: a
+ * runs. Every value is `…`, since arguments can hold tokens (docs/specs/diagnostics-and-health.md). Quoting is not parsed: a
  * quoted value with spaces reads as several values, each hidden.
  */
 export function commandShape(command: string): string {

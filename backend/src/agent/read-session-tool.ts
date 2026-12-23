@@ -3,8 +3,8 @@ import { z } from 'zod';
 import type { ReadSessionAnswer, ReadSessionInput } from './handoff';
 
 /**
- * The console's tool that reads a Session's conversation: the run's own (docs/specs/handoff-token-budget.md), or another
- * the operator linked in a message, such as a side chat (docs/specs/side-chats.md).
+ * The console's tool that reads a Session's conversation: the run's own (docs/specs/composer-and-conversation.md), or another
+ * the operator linked in a message, such as a side chat (docs/specs/composer-and-conversation.md).
  */
 export const READ_SESSION_TOOL = 'read_session';
 

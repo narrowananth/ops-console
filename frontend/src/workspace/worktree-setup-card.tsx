@@ -14,7 +14,7 @@ const HEADLINE: Record<WorktreeSetupState, string> = {
 };
 
 /**
- * The Setup card above the composer (docs/specs/git-actions.md 29): the making of the Session worktree, then its Setup
+ * The Setup card above the composer (docs/specs/git-and-diffs.md): the making of the Session worktree, then its Setup
  * script with its last lines and a Cancel that stops it. A finished setup shows nothing; a failed or cancelled one stays
  * until closed.
  */

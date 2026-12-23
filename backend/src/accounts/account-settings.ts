@@ -131,7 +131,7 @@ export type CustomModel = { id: string; agent: Agent; name: string; efforts: Eff
 
 /**
  * Each Agent account's Account settings: its Program, Check timeout, Environment and Custom models
- * (docs/specs/agent-instances.md). A secret variable's value lives in the Keychain and is read when a process starts.
+ * (docs/specs/agents-and-accounts.md). A secret variable's value lives in the Keychain and is read when a process starts.
  */
 @Injectable()
 export class AccountSettingsStore {

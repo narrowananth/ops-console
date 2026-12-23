@@ -304,7 +304,7 @@ export function MessageBox({
   useIncomingPicks(id, elements.add, takesPicks);
   // So does a screenshot marked up there.
   useIncomingFiles(id, addFiles, takesPicks);
-  // Side chats ask beside a Session that works in a folder of its own (docs/specs/side-chats.md).
+  // Side chats ask beside a Session that works in a folder of its own (docs/specs/composer-and-conversation.md).
   const sideChats =
     (session.kind === SessionKind.Repo || session.kind === SessionKind.Anonymous) && session.pr_action === null;
   const commands: ComposerCommand[] = [
