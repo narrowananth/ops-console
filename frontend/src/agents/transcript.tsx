@@ -179,6 +179,16 @@ function SkillChip({ skill }: { skill: NonNullable<Message['skill']> }) {
   );
 }
 
+/** What an agent's message says, for Copy response: its words, plans, code and questions, without its tool steps. */
+function replyText(message: Message): string {
+  return message.parts
+    .flatMap((part) => {
+      if (part.kind === 'code') return [`\`\`\`${part.lang}\n${part.text}\n\`\`\``];
+      return part.kind === 'text' || part.kind === 'plan' || part.kind === 'question' ? [part.text] : [];
+    })
+    .join('\n\n');
+}
+
 const sameFiles = (a: OutputFile[], b: OutputFile[]) =>
   a === b || (a.length === b.length && a.every((file, at) => file === b[at]));
 
@@ -339,7 +349,7 @@ function MessageItem({
                 type="button"
                 aria-label={copyLabel(copied, 'Copy response')}
                 title={copied === 'failed' ? COPY_FAILED : 'Copy this response'}
-                onClick={() => copy(text)}
+                onClick={() => copy(replyText(message))}
                 className={responseAction}
               >
                 <CopyIcon />
@@ -640,6 +650,7 @@ function WorkFold({
     <div data-work-fold={segment.label} className="flex flex-col gap-1.5">
       <button
         type="button"
+        data-tool-work=""
         aria-expanded={open}
         aria-controls={open ? panel : undefined}
         aria-label={segment.failed ? `${segment.label}, a tool call failed` : segment.label}

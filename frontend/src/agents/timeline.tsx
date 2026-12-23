@@ -3,6 +3,7 @@ import { defaultRangeExtractor, type Range, useVirtualizer, type Virtualizer } f
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { consoleRect } from '../app/ui-store';
 import { CodeActions } from '../components/ui/fenced-block';
+import { copyConversation } from '../components/ui/markdown-copy';
 import { type Placement, TimelinePagesContext } from './timeline-context';
 import { MessageView } from './transcript';
 
@@ -179,6 +180,7 @@ export function Timeline({
         <ul
           data-timeline=""
           aria-label="Messages"
+          onCopy={copyConversation}
           className="relative m-0 list-none p-0"
           style={{ height: virtualizer.getTotalSize() }}
         >

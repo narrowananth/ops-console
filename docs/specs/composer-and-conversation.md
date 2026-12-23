@@ -15,7 +15,7 @@ operator rewind any prompt, with the files, from Turn checkpoints.
 
 1. The composer holds Attach on the left, and on the right the settings pill, Play (only while a paused or stopped run
    can carry on), Stop while a run goes, and Send. The send button reads Steer or Queue while a run goes, Resume on a held
-   queue with an empty box, and Update while a queued message is edited.
+   queue with an empty box, and Update while a queued message is edited, when Cancel stands in Stop's place.
 2. The placeholder names what Enter does: "Ask anything. @ files, $ skills, / commands, & repos" when idle; a steer,
    queue or held-queue line naming the send key while the agent works; "Answer the question above. A message typed here
    waits in the queue." while an Agent question is open; "Ask a side question. The Session keeps working." in a side chat.
@@ -173,7 +173,8 @@ operator rewind any prompt, with the files, from Turn checkpoints.
     limit, Goal reached its token budget, Goal complete), its usage (tokens and budget, time, checks), the objective and
     what the last check found missing, with Clear and, on an agent that pauses goals, Resume.
 49. `/compact` goes to Claude Code as the prompt and shows "Compacted the conversation"; on Codex it calls
-    `thread/compact/start`; Cursor refuses it.
+    `thread/compact/start`; Cursor refuses it. The messages before a compaction, typed or Claude Code's own, stay in the
+    conversation.
 50. `/clear` with no run going starts a fresh agent conversation in the same Session with no handoff; the goal goes, and
     what was said stays above a New session line. While a run goes it waits in the queue.
 51. Restart agent session (`/restart`, `session.restartAgent`) closes the spare agent process so the next message reads
@@ -245,7 +246,9 @@ operator rewind any prompt, with the files, from Turn checkpoints.
     since your last visit", sits above the first agent message newer than the last one seen in this browser.
 69. Each run of tool steps folds to one line with the count and latest step; open, one short line per step. A written or
     edited file is a File change row: type, name, Wrote or Edited, `+N −M`, its diff drawn only when opened.
-70. Each sent message has Copy and Copy prompt link (a link that opens the Session with that message in view).
+70. Each sent message has Copy and Copy prompt link (a link that opens the Session with that message in view). Copy
+    response takes the reply's words, plans, code and questions. It and a selection across the conversation leave out
+    tool steps and file changes; a selection inside one step copies that step.
 71. Every preformatted block is a Code block with a copy icon in its corner, on hover, focus or touch: a fenced block,
     an Approval's command, a raw error, a step's output, a request, a text file. A click copies the whole text as drawn
     and shows a check for 1.5 seconds, or a cross with how to copy by hand. A terminal has none.
@@ -434,16 +437,16 @@ not draw and Could not open.
 ## Tests
 
 - `backend/test/agent-sessions.test.ts`: 40, 42 to 45, 63, 66. `backend/test/agent-guards.test.ts`: 56 to 59.
-- `backend/test/goals-and-compact.test.ts`: 47, 49 to 51. `backend/test/turn-checkpoints.test.ts`,
+- `backend/test/goals-and-compact.test.ts`: 47, 49 to 51. `transcripts-compaction.test.ts`: 49. `backend/test/turn-checkpoints.test.ts`,
   `checkpoint-git.test.ts`: 60 to 65. `backend/test/side-chats.test.ts`: 85 to 87, 97.
 - `backend/test/skill-kinds.test.ts`: 9, 63 (skill). `backend/test/workspace.test.ts`: 10. `codex-driver` and
   `cursor-driver` tests: 42, 47, 54, 65.
-- `frontend/e2e/composer-keys.spec.ts`: 35 to 39, 41 to 44. `composer-rich.spec.ts`: 16 to 24.
+- `frontend/e2e/composer-keys.spec.ts`: 1, 35 to 39, 41 to 44. `composer-rich.spec.ts`: 16 to 24.
   `context-chips.spec.ts`: 10 to 14, 32, 33. `skill-kinds.spec.ts`: 8, 9, 11. `question-panel.spec.ts`: 57 to 59.
   `plan-mode.spec.ts`: 55. `goals-and-compact.spec.ts`: 48, 50 to 52. `side-chats.spec.ts`: 85, 86.
   `output-viewer.spec.ts`, `code-blocks-and-outputs.spec.ts`, `viewer-parsers.spec.ts`: 71, 72, 82, 89 to 93.
   `workspace.spec.ts`: 1, 3, 26, 30, 63, 68 to 70. `workspace-wiring.spec.ts`: 73, 83, 88.
-  `session-subagents.spec.ts`: 79, 80. `secret-request.spec.ts`: 58. `transcript-timeline.spec.ts`: 69.
+  `session-subagents.spec.ts`: 79, 80. `secret-request.spec.ts`: 58. `transcript-timeline.spec.ts`: 69, 70.
 
 ## Rejected
 

@@ -275,11 +275,18 @@ test('Edit opens a queued message in the composer, keeps the draft aside, and En
   const edit = page.getByRole('textbox', { name: 'Edit queued message' });
   await expect(edit).toHaveText('check the totals');
   await expect(queueCard(page)).toContainText('Editing in the composer');
+  // Cancel takes Stop's place, as tall as the save button beside it.
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
+  const cancel = await page.getByRole('button', { name: 'Cancel', exact: true }).boundingBox();
+  const save = await page.getByRole('button', { name: 'Update queued message' }).boundingBox();
+  expect(cancel?.height).toBe(save?.height);
+  expect(cancel?.y).toBe(save?.y);
   await edit.fill('check the totals and the tax');
   await edit.press('Enter');
   await expect.poll(() => daemonState.queued[0]?.text).toBe('check the totals and the tax');
   await expect(box(page)).toHaveText('my half-typed draft');
   await expect(queueCard(page)).not.toContainText('Editing in the composer');
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
 });
 
 test('Alt+Up at the start of the box edits the newest queued message; mod+Shift+Enter sends the oldest now', async ({

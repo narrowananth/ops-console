@@ -29,6 +29,8 @@ function block(node: Node, indent: string): string {
   if (!(node instanceof Element)) return '';
   if (node.hasAttribute('data-find-ignore') || node.getAttribute('aria-hidden') === 'true') return '';
   const tag = node.localName;
+  // A message of the conversation is a list item of the page, not of the text.
+  if (node.hasAttribute('data-message-id')) return `\n\n${tidy(blocks(node, ''))}\n\n`;
   const fence = node.getAttribute('data-code-block');
   if (fence !== null) {
     const code = node.querySelector('pre code')?.textContent ?? node.querySelector('pre')?.textContent ?? '';
@@ -118,6 +120,19 @@ function wrap(marker: string, text: string): string {
   return `${before}${marker}${body}${marker}${after}`;
 }
 
+/** The agent's tool steps and file changes, which a selection across them leaves out, and what a closed fold hides. */
+const TOOL_WORK = '[data-tool-work], [hidden]';
+
+/**
+ * On copy of a selection across the conversation: when it runs over tool steps, only what was said is copied. A
+ * selection inside one step, or with none in it, copies as the page would.
+ */
+export function copyConversation(event: React.ClipboardEvent<HTMLElement>): void {
+  const selection = window.getSelection();
+  if (event.isDefaultPrevented() || !selection || selection.rangeCount === 0) return;
+  if (selection.getRangeAt(0).cloneContents().querySelector(TOOL_WORK) !== null) copyAsMarkdown(event);
+}
+
 /**
  * On copy inside drawn Markdown: the selection goes to the clipboard as Markdown, beside its HTML. A selection inside
  * one formula copies that formula's TeX.
@@ -136,6 +151,7 @@ export function copyAsMarkdown(event: React.ClipboardEvent<HTMLElement>): void {
   // A selection that starts inside a list item or a code block is cloned with that item or block around it.
   const holder = document.createElement('div');
   holder.append(fragment);
+  for (const work of holder.querySelectorAll(TOOL_WORK)) work.remove();
   const markdown = markdownOf(holder);
   if (markdown === '') return;
   event.clipboardData.setData('text/plain', markdown);

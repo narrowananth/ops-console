@@ -727,12 +727,12 @@ export function SessionComposer({
                 several={takesSeveralModels(session) ? { selected: several, onChange: setSeveral } : undefined}
               />
               <PlayRun sessionId={id} />
-              {running && <StopRun sessionId={id} round />}
+              {running && !edit && <StopRun sessionId={id} round />}
               {edit && (
                 <button
                   type="button"
                   onClick={cancelEdit}
-                  className="cursor-pointer rounded-full border border-line bg-card px-3 py-1.5 text-xs text-text hover:bg-neutral-200"
+                  className="cursor-pointer h-10 flex-none rounded-full border border-line bg-card px-4 text-sm text-text hover:bg-neutral-200"
                 >
                   Cancel
                 </button>
