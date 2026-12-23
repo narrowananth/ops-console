@@ -57,6 +57,16 @@ test('the theme editor opens from its shortcut, and Save keeps the new theme in 
   await expect(editor).toBeHidden();
 });
 
+test('every theme card has Edit; a built-in opens the editor on a copy of it', async ({ page }) => {
+  await openAppearance(page);
+  for (const name of ['Ops Console', 'Orchid', 'Grove', 'Ocean', 'Ember', 'Iris'])
+    await expect(page.getByRole('button', { name: `Edit ${name}` })).toBeVisible();
+  await page.getByRole('button', { name: 'Edit Orchid' }).click();
+  const editor = page.getByRole('dialog', { name: 'Theme editor' });
+  await expect(editor).toBeVisible();
+  await expect(editor.getByRole('textbox', { name: /Name/ })).toHaveValue('Orchid copy');
+});
+
 test('custom CSS in the editor styles the page, and CSS that fetches is left out with a warning', async ({ page }) => {
   await openAppearance(page);
   await page.getByRole('button', { name: 'Create theme' }).click();

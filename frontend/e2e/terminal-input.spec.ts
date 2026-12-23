@@ -155,8 +155,8 @@ test('the copy key copies the selection and the paste key types into the shell',
   await expect(row(first, 'pasted-8')).toHaveCount(1, shellStarts);
 });
 
-for (const theme of ['ops-console', 'ocean']) {
-  test(`a terminal draws one surface, with no frame of another colour, under the ${theme} theme`, async ({
+for (const theme of ['ops-console', 'orchid', 'grove', 'ocean', 'ember', 'iris']) {
+  test(`a terminal draws one dark surface, with no frame of another colour, under the ${theme} theme in light mode`, async ({
     page,
     request,
   }) => {
@@ -164,6 +164,7 @@ for (const theme of ['ops-console', 'ocean']) {
     await page.addInitScript((id) => {
       localStorage.setItem('ops-console-theme-picks', JSON.stringify({ light: id, dark: id }));
     }, theme);
+    await page.emulateMedia({ colorScheme: 'light' });
     const dock = await dockWithShell(page, request);
     const terminal = terminalAt(dock, 0);
     const background = (selector: string) =>
@@ -174,5 +175,8 @@ for (const theme of ['ops-console', 'ocean']) {
     expect(await background('.xterm-viewport')).toMatch(
       new RegExp(`^(${screen.replace(/[()]/g, '\\$&')}|rgba\\(0, 0, 0, 0\\))$`),
     );
+    // Dark in light mode too: a terminal is never a light screen.
+    const [r = 255, g = 255, b = 255] = (screen.match(/\d+/g) ?? []).map(Number);
+    expect((0.2126 * r + 0.7152 * g + 0.0722 * b) / 255).toBeLessThan(0.3);
   });
 }

@@ -228,8 +228,17 @@ function ThemeLibrary({ themes }: { themes: ThemeDefinition[] }) {
                 <CardButton label={`Use ${theme.label}`} onClick={() => putThemeOn(theme.id)}>
                   Use
                 </CardButton>
-                {(source === 'custom' || source === 'published') && (
+                {source === 'custom' || source === 'published' ? (
                   <CardButton label={`Edit ${theme.label}`} onClick={() => editTheme(theme.id)}>
+                    Edit
+                  </CardButton>
+                ) : (
+                  // A built-in stays as it ships: Edit opens the editor on a copy of it, yours to change.
+                  <CardButton
+                    label={`Edit ${theme.label}`}
+                    title="Opens the editor on your own copy; the built-in theme stays as it is"
+                    onClick={() => duplicateTheme(theme.id)}
+                  >
                     Edit
                   </CardButton>
                 )}
