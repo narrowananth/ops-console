@@ -1,6 +1,7 @@
 import type { Message } from '@ops-console/shared';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { TimelineHandle } from '../agents/timeline';
+import { consolePx } from '../app/ui-store';
 
 /** The longest query the bar takes, as t3code's. */
 const MAX_QUERY = 200;
@@ -179,7 +180,7 @@ export function FindBar({
       const box = range.getBoundingClientRect();
       const view = scroller.getBoundingClientRect();
       if (box.top < view.top || box.bottom > view.bottom)
-        scroller.scrollTop += box.top - view.top - scroller.clientHeight / 3;
+        scroller.scrollTop += consolePx(box.top - view.top) - scroller.clientHeight / 3;
     };
     frame = requestAnimationFrame(settle);
     return () => cancelAnimationFrame(frame);

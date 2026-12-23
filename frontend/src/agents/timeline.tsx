@@ -1,6 +1,7 @@
 import type { Message, OutputFile } from '@ops-console/shared';
 import { defaultRangeExtractor, type Range, useVirtualizer, type Virtualizer } from '@tanstack/react-virtual';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { consoleRect } from '../app/ui-store';
 import { CodeActions } from '../components/ui/fenced-block';
 import { type Placement, TimelinePagesContext } from './timeline-context';
 import { MessageView } from './transcript';
@@ -32,11 +33,16 @@ const OVERSCAN = 6;
 /** The space above the first row and below the last. */
 const EDGE = 8;
 
-/** A row's height with its vertical margins: an absolutely placed row's margins do not collapse into its neighbour's. */
+/**
+ * A row's height with its vertical margins, in console pixels, as the list places rows: an absolutely placed row's
+ * margins do not collapse into its neighbour's.
+ */
 function measureWithMargins(element: Element): number {
   const style = getComputedStyle(element);
   return (
-    element.getBoundingClientRect().height + Number.parseFloat(style.marginTop) + Number.parseFloat(style.marginBottom)
+    consoleRect(element.getBoundingClientRect()).height +
+    Number.parseFloat(style.marginTop) +
+    Number.parseFloat(style.marginBottom)
   );
 }
 
