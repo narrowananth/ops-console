@@ -258,7 +258,13 @@ export function XtermView({
       // The terminal fills its box, and the program redraws at the new size whenever the box changes.
       const resized = new ResizeObserver(() => {
         const before = `${terminal.cols}x${terminal.rows}`;
+        const cols = terminal.cols;
+        const range = terminal.getSelectionPosition();
+        const length = terminal.getSelection().length;
         fit.fit();
+        // xterm drops the selection when its rows change, as when the find bar opens: find steps on from it.
+        if (range && terminal.cols === cols && !terminal.hasSelection() && range.start.y === range.end.y)
+          terminal.select(range.start.x, range.start.y, length);
         if (`${terminal.cols}x${terminal.rows}` !== before) sendSize();
       });
       resized.observe(node);
