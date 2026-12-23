@@ -121,8 +121,8 @@ jobs:
     # Ubuntu 22.04, so they link against glibc 2.35 and run there and on anything newer. The MAC_RUNNER repository
     # variable names a self-hosted Apple silicon runner's label for the arm64 build and the macOS desktop job, which
     # GitHub's own macOS arm64 runners leave unacquired when short of capacity; unset, they run on macos-latest. That
-    # runner belongs to a macOS user of its own, logged in, with OPS_CONSOLE_PORT set so the smoke's daemon keeps off
-    # the port of a console the machine's owner runs.
+    # runner belongs to a macOS user of its own that never logs in, with OPS_CONSOLE_PORT set so the smoke's daemon
+    # keeps off the port of a console the machine's owner runs.
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
@@ -154,7 +154,7 @@ jobs:
       # Each smoke installs the artifact with its own installer from a local release folder, starts it through the OS's
       # service manager, and drives the running daemon end to end with the installed Node (scripts/smoke/e2e.mjs).
       - name: Install the built tarball, run it under launchd and drive it end to end
-        if: matrix.os == 'darwin'
+        if: matrix.os == 'darwin' && runner.environment == 'github-hosted'
         run: |
           set -eu
           mkdir release
@@ -176,6 +176,25 @@ jobs:
           ops-console stop
           code=0; ops-console status || code=$?
           test "$code" = 3
+      # The self-hosted Mac runs its runner as a macOS user that never logs in at the screen, so launchd gives it no GUI
+      # domain and `ops-console start` cannot load the agent. There the installed daemon is started directly, driven end
+      # to end and stopped, as on a Windows runner without a logon session; launchd and admin access are proven on the
+      # Intel build.
+      - name: Install the built tarball, run it and drive it end to end
+        if: matrix.os == 'darwin' && runner.environment == 'self-hosted'
+        run: |
+          set -eu
+          mkdir -p release
+          cp "out/ops-console-darwin-${{ matrix.arch }}.tar.gz" release/
+          (cd release && shasum -a 256 ops-console-darwin-*.tar.gz > checksums.txt)
+          OPS_CONSOLE_RELEASE_URL="file://$PWD/release" sh install.sh
+          export PATH="$HOME/.local/bin:$PATH"
+          test "$(ops-console --version)" = "$VERSION"
+          current="$HOME/.ops-console/current"
+          "$current/node/bin/node" "$current/app/main.js" > "$RUNNER_TEMP/daemon.log" 2>&1 &
+          daemon=$!
+          trap 'kill "$daemon" 2>/dev/null || true' EXIT
+          "$current/node/bin/node" scripts/smoke/e2e.mjs --version "$VERSION" || { cat "$RUNNER_TEMP/daemon.log"; exit 1; }
       # The Secret Service needs a D-Bus session with an unlocked keyring, which a runner has no desktop login to give:
       # linux-session.sh makes one, and the daemon and the smoke run inside it. A runner job has no login session either,
       # so `systemctl --user` usually reaches no user manager and `start` takes the detached path, as in a container;
