@@ -565,6 +565,23 @@ describe('a terminal', () => {
     feed.close();
   });
 
+  it.skipIf(WINDOWS)(
+    'reads nothing in front of a shell whose program has no name, as when it just exited',
+    async () => {
+      const { daemon, sessionId } = await start();
+      const started = await startProcess(daemon, sessionId, { name: 'shell' });
+      const service = daemon.app.get(ProcessesService) as unknown as {
+        live: Map<string, { pty: object }>;
+        watchBusy(): void;
+      };
+      const live = service.live.get(started.id);
+      if (!live) throw new Error('the shell is not live');
+      Object.defineProperty(live.pty, 'process', { get: () => undefined, configurable: true });
+      expect(() => service.watchBusy()).not.toThrow();
+      expect((await listProcesses(daemon, sessionId))[0]?.busy_with).toBeNull();
+    },
+  );
+
   it.runIf(WINDOWS)('says nothing runs in front of a Windows shell, which has no way to tell', async () => {
     const { daemon, sessionId } = await start();
     const started = await startProcess(daemon, sessionId, { name: 'shell' });

@@ -650,7 +650,9 @@ export class ProcessesService implements OnModuleInit, OnModuleDestroy {
   private watchBusy(): void {
     for (const [id, live] of this.live) {
       if (!live.interactive || live.state !== ProcessState.Running) continue;
-      const front = path.basename(live.pty.process);
+      // node-pty types this as a string, but on macOS it is undefined once the shell is gone and its exit not yet read.
+      const title = live.pty.process as string | undefined;
+      const front = title ? path.basename(title) : '';
       const busyWith = front && front !== live.shellName ? front : null;
       if (busyWith === live.busyWith) continue;
       live.busyWith = busyWith;
