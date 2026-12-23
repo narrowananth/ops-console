@@ -33,6 +33,8 @@ type Parsed = {
   partial: boolean;
   /** The SDK's chained entries for this file; empty of meaning while `partial`. */
   chained: unknown[] | null;
+  /** The entries before the last compaction, which a file that only grew keeps. */
+  earlier: { boundary: string; entries: unknown[] } | null;
   /** `toMessages` of `chained` for one `skip` and `label`. */
   messages: { entries: unknown[]; skipped: number; label: ServerLabel | null; value: Message[] } | null;
 };
@@ -57,6 +59,28 @@ function entryOf(line: string): Record<string, unknown> | null {
 /** The entry an entry follows: its parent, or across a compaction the one before the summary. */
 function parentOf(entry: Record<string, unknown> | null | undefined): unknown {
   return entry?.parentUuid ?? entry?.logicalParentUuid;
+}
+
+/**
+ * Where the compaction the conversation goes on from sits in `lines`: the boundary the last of `entries` leads back to.
+ * -1 when it leads to the conversation's start. A parent is always written before the entry that follows it.
+ */
+function boundaryBefore(lines: SessionStoreEntry[], entries: unknown[]): number {
+  let wanted = (entries.at(-1) as { uuid?: unknown } | undefined)?.uuid;
+  for (let at = lines.length - 1; at >= 0 && typeof wanted === 'string'; at--) {
+    const line = lines[at] as Record<string, unknown>;
+    if (line.uuid !== wanted) continue;
+    if (line.type === 'system' && line.subtype === 'compact_boundary') return at;
+    wanted = line.parentUuid;
+  }
+  return -1;
+}
+
+/** `earlier` then `later`. A message a compaction kept is in both, and stays where it was said. */
+function joined(earlier: unknown[], later: unknown[]): unknown[] {
+  const idOf = (entry: unknown) => (entry as { uuid?: unknown }).uuid;
+  const said = new Set(earlier.map(idOf));
+  return [...earlier, ...later.filter((entry) => !said.has(idOf(entry)))];
 }
 
 /**
@@ -114,7 +138,10 @@ export class Transcripts {
     this.logger.warn(`${what} of session ${sdkSessionId} took ${ms} ms${size}`);
   }
 
-  /** Entries from the transcript in `configDir`, chained by the SDK; empty when the transcript is gone. */
+  /**
+   * Entries from the transcript in `configDir`, chained by the SDK, from the conversation's start; empty when the
+   * transcript is gone. The SDK gives only what follows the last compaction, so each part before one is read too.
+   */
   async read(sdkSessionId: string, workingDir: string, configDir: string): Promise<unknown[]> {
     const started = performance.now();
     const cacheKey = `${configDir}\0${sdkSessionId}`;
@@ -132,20 +159,48 @@ export class Transcripts {
     // A store reading `configDir` keeps the read on this account: the SDK's own reader uses this process's
     // `CLAUDE_CONFIG_DIR`, which is the same for every account. It finds the file by session id, so a working
     // directory reached through a symlink still finds its transcript.
+    let lines: SessionStoreEntry[] = [];
     const store: SessionStore = {
       append: async () => {},
       load: async (key) => {
         const projectKey = await this.find(key.sessionId, configDir, workingDir);
         if (projectKey === null) return null;
-        return this.lines(cacheKey, path.join(configDir, 'projects', projectKey, `${key.sessionId}.jsonl`));
+        lines = await this.lines(cacheKey, path.join(configDir, 'projects', projectKey, `${key.sessionId}.jsonl`));
+        return lines;
       },
     };
     // Whole read, file I/O included; the SDK also chains the parsed entries on this thread.
-    const entries = await getSessionMessages(sdkSessionId, { dir: workingDir, sessionStore: store });
+    const recent = await getSessionMessages(sdkSessionId, { dir: workingDir, sessionStore: store });
     const now = this.parsed.get(cacheKey);
+    const at = boundaryBefore(lines, recent);
+    let entries: unknown[] = recent;
+    if (at >= 0) {
+      const boundary = String(lines[at]?.uuid);
+      const kept = now?.earlier?.boundary === boundary ? now.earlier : null;
+      const earlier = kept?.entries ?? (await this.beforeCompaction(sdkSessionId, workingDir, lines.slice(0, at)));
+      if (now) now.earlier = { boundary, entries: earlier };
+      entries = joined(earlier, recent);
+    }
     if (now && !now.partial) now.chained = entries;
     this.warnSlow('reading the transcript', sdkSessionId, started);
     return entries;
+  }
+
+  /** The entries of `lines`, the part of a transcript before a compaction, and of each part before an earlier one. */
+  private async beforeCompaction(
+    sdkSessionId: string,
+    workingDir: string,
+    lines: SessionStoreEntry[],
+  ): Promise<unknown[]> {
+    const parts: unknown[][] = [];
+    for (let left = lines; left.length > 0; ) {
+      const part = left;
+      const store: SessionStore = { append: async () => {}, load: async () => part };
+      const entries = await getSessionMessages(sdkSessionId, { dir: workingDir, sessionStore: store });
+      parts.unshift(entries);
+      left = part.slice(0, Math.max(0, boundaryBefore(part, entries)));
+    }
+    return parts.reduce(joined, []);
   }
 
   /**
@@ -208,6 +263,7 @@ export class Transcripts {
         lines,
         partial: rest !== '',
         chained: null,
+        earlier: cached?.earlier ?? null,
         messages: null,
       });
       this.warnSlow('parsing the transcript', cacheKey.split('\0')[1] ?? '', started, bytesRead);
