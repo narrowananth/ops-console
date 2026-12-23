@@ -54,7 +54,8 @@ The Running tray in the sidebar follows every run that is going or ended unfinis
     title (bold while unread); the branch, the pull request mark and the model. The Appearance setting may lay it out
     otherwise.
 17. The run chip shows a spinner, "Working" and the time since the run started (`42s`, `36m`, `1h 05m`), or "Waiting"
-    while subagents work. Hovering a busy row puts Stop over its state and time.
+    while subagents work. Hovering a busy row hides its state and time and shows Stop beside `⋯`,
+    where other rows have Settle.
 18. The pull request mark is the newest pull request's number, or `+N` for several, coloured by its state; hovering it
     lists each with state, number and title. Hovering the rest of the row opens the Session card: title, Repo and host,
     folder, branch, a warning when the Repo's checkout is on another branch, the state and what it means, model, effort,
@@ -94,8 +95,8 @@ The Running tray in the sidebar follows every run that is going or ended unfinis
     `after_id` not in the section is `not_found`.
 30. Dragging a row within Pinned or Active places it. Dragging between sections acts: onto Pinned pins, onto Settled
     settles, from Pinned onto Active or Working unpins, from Settled onto them reopens; the drop then places it.
-31. Each row has Settle on hover, Reopen in Settled. A click acts on the row; pressing and dragging down or up acts on
-    every row it passes in that section, Escape cancels, and one toast offers Undo for all.
+31. Each row that can settle has Settle on hover, Reopen in Settled. A click acts on the row; pressing and dragging down
+    or up acts on every row it passes in that section, Escape cancels, and one toast offers Undo for all.
 32. Settle moves a Session to Settled and out of Pinned and its Active place. It is refused with `invalid_state` while the
     run goes ("the Session is still running. Stop it before settling."), waits on the operator ("…is waiting on an
     Approval or a question. Answer it before settling."), or holds a Queued message ("…has a queued message. Send it or

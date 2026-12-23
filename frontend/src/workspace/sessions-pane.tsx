@@ -101,7 +101,7 @@ const needsYou = (session: Session) => NEEDS_YOU.includes(session.state);
 const noRepo = (session: Session) => session.kind === SessionKind.Anonymous || session.kind === SessionKind.Devtools;
 const working = (session: Session) => session.state === SessionState.Working;
 
-/** Stop on a busy row, in the corner of its state and time on hover or focus (they hide); a button may not sit inside the row's button. */
+/** Stop on a busy row, in Settle's place beside `⋯` on hover or focus; a button may not sit inside the row's button. */
 function RowStop({ session }: { session: Session }) {
   const stop = useStopSession(session.id);
   return (
@@ -111,10 +111,10 @@ function RowStop({ session }: { session: Session }) {
       title={stop.isError ? stop.error.message : 'Stop the agent where it is. The conversation stays.'}
       disabled={stop.isPending}
       onClick={() => stop.mutate()}
-      className="absolute top-1.5 right-2 flex cursor-pointer items-center gap-1 rounded-full border border-line bg-card px-2 py-0.5 font-mono text-xs text-accent-700 opacity-0 shadow-sm group-hover:opacity-100 focus-visible:opacity-100 hover:border-accent-400 disabled:cursor-wait"
+      className={`absolute top-1/2 right-10 -translate-y-1/2 gap-1 px-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 disabled:cursor-wait ${ROW_BUTTON}`}
     >
       <StopIcon />
-      stop
+      Stop
     </button>
   );
 }
@@ -474,15 +474,13 @@ function QuickAction({
   handlers: QuickHandlers;
 }) {
   const action = quickActionOf(section);
-  const blocked = action === 'settle' ? settleBlocker(session) : null;
+  // `⋯` still lists Settle, with why it can't now.
+  if (action === 'settle' && settleBlocker(session) !== null) return null;
   return (
     <button
       type="button"
       aria-label={`${QUICK_LABEL[action]} ${session.title}`}
-      disabled={blocked !== null}
-      title={
-        blocked ?? `${QUICK_LABEL[action]}. Drag down or up to ${QUICK_LABEL[action].toLowerCase()} the rows it passes.`
-      }
+      title={`${QUICK_LABEL[action]}. Drag down or up to ${QUICK_LABEL[action].toLowerCase()} the rows it passes.`}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         event.preventDefault();
@@ -492,7 +490,7 @@ function QuickAction({
         // A pointer press already acted on pointer up; a key press arrives as a click with no pointer.
         if (event.detail === 0) handlers.keyboard(session, action);
       }}
-      className={`absolute top-1/2 right-10 -translate-y-1/2 touch-none px-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 disabled:cursor-not-allowed disabled:opacity-0 group-hover:disabled:opacity-50 ${ROW_BUTTON}`}
+      className={`absolute top-1/2 right-10 -translate-y-1/2 touch-none px-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 ${ROW_BUTTON}`}
     >
       {QUICK_LABEL[action]}
     </button>
@@ -519,10 +517,8 @@ function RowLines({
   selected: boolean;
   layout: SessionRowLayout;
 }) {
-  // On a busy row the Stop button takes the top right corner while the pointer is on the row or Stop has focus.
-  const underStop = isBusy(session)
-    ? "group-hover:invisible group-has-[[aria-label^='Stop']:focus-visible]:invisible"
-    : '';
+  // On a busy row the state and time would stick out behind the Stop button.
+  const underStop = isBusy(session) ? 'group-hover:invisible group-focus-within:invisible' : '';
   const piece = (one: SessionRowItem, key: string): React.ReactNode => {
     switch (one) {
       case 'repoIcon':

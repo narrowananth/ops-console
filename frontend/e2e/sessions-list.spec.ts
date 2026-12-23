@@ -372,6 +372,28 @@ test('a working row shows a blue spinner with seconds, then minutes; waiting on 
   await expect(row(page, 'Session s5').getByTitle(/^Started /)).toHaveText('2d');
 });
 
+test('a working row shows Stop and ⋯ side by side on hover, and no Settle over its title', async ({ page }) => {
+  await routeList(page, [
+    session('s1', { state: 'working', title: 'Fix the tap job timeout in the release workflow' }),
+    session('s2'),
+  ]);
+  await open(page);
+
+  const busy = row(page, 'Fix the tap job');
+  await busy.locator('[data-session-row]').hover();
+  const stop = busy.getByRole('button', { name: /^Stop / });
+  const more = busy.getByRole('button', { name: /^Actions for / });
+  await expect(stop).toHaveCSS('opacity', '1');
+  await expect(busy.getByRole('button', { name: /^Settle / })).toHaveCount(0);
+  const [left, right] = [await stop.boundingBox(), await more.boundingBox()];
+  if (!left || !right) throw new Error('a row button is missing');
+  expect(left.x + left.width).toBeLessThanOrEqual(right.x);
+  expect(left.y).toBeCloseTo(right.y, 0);
+
+  await row(page, 'Session s2').locator('[data-session-row]').hover();
+  await expect(page.getByRole('button', { name: 'Settle Session s2' })).toHaveCSS('opacity', '1');
+});
+
 test('a prompt has Copy prompt link; the link carries no #, and opening it shows that message', async ({
   page,
   context,
