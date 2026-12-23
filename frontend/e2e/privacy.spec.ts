@@ -15,6 +15,7 @@ const item = (id: string, label: string, bytes: number, leftover: number | null)
 const REPORT = {
   items: [
     item('session_worktrees', 'Session worktrees', 3300 * MB, null),
+    item('subagent_worktrees', 'Subagent worktrees', 2200 * MB, null),
     item('transcripts', 'Agent transcripts', 1500 * MB, null),
     item('attachments', 'Attached files', 388 * MB, 339 * MB),
     item('anonymous', 'Sessions without a Repo', 46 * MB, 42 * MB),
@@ -23,9 +24,35 @@ const REPORT = {
     item('browser', 'Browser data', 31 * MB, null),
     item('packages', 'MCP packages', 622 * MB, null),
   ],
-  total_bytes: 6120 * MB,
+  total_bytes: 8320 * MB,
   sessions: { total: 34, running: 2 },
   alerts: { resolved_with_samples: 4642, resolved_sample_bytes: 33 * MB },
+};
+
+const worktree = (name: string, patch: Record<string, unknown>) => ({
+  path: `/Users/example/repo/.claude/worktrees/${name}`,
+  kind: 'subagent',
+  repo_id: 'r1',
+  branch: `worktree-${name}`,
+  action: 'keep',
+  reason: 'rule_unmet',
+  processes: 0,
+  bytes: null,
+  detail: null,
+  ...patch,
+});
+
+const WORKTREES = {
+  worktrees: [
+    worktree('agent-a1', { action: 'remove', reason: 'unchanged', bytes: 2200 * MB }),
+    worktree('agent-a2', { action: 'remove', reason: 'merged', bytes: 1100 * MB }),
+    worktree('agent-b1', { reason: 'in_use', processes: 2 }),
+    worktree('agent-b2', { reason: 'uncommitted_changes', branch: null }),
+    {
+      ...worktree('s-live', { reason: 'session_exists', kind: 'session' }),
+      path: '/Users/example/ops-console/session-worktrees/s-live',
+    },
+  ],
 };
 
 const account = {
@@ -50,8 +77,10 @@ const account = {
 };
 
 /** Settings › Storage & privacy with its daemon calls faked; every write the tab makes is kept. */
-async function open(page: Page, report: unknown = REPORT) {
+async function open(page: Page, report: unknown = REPORT, worktrees: unknown = WORKTREES) {
   const state = {
+    worktreeCleans: 0,
+    stops: [] as unknown[],
     deletes: [] as unknown[],
     cleans: 0,
     compacts: [] as unknown[],
@@ -109,6 +138,15 @@ async function open(page: Page, report: unknown = REPORT) {
     });
   });
   await page.route('**/api/privacy/storage', (route) => route.fulfill({ json: { data: report } }));
+  await page.route('**/api/privacy/worktrees', (route) => route.fulfill({ json: { data: worktrees } }));
+  await page.route('**/api/privacy/worktrees/clean', (route) => {
+    state.worktreeCleans++;
+    return route.fulfill({ json: { data: { removed: 2, freed_bytes: 3300 * MB, kept: [] } } });
+  });
+  await page.route('**/api/privacy/worktrees/stop-processes', (route) => {
+    state.stops.push(route.request().postDataJSON());
+    return route.fulfill({ json: { data: { stopped: 2 } } });
+  });
   await page.route('**/api/privacy/sessions/delete', (route) => {
     state.deletes.push(route.request().postDataJSON());
     return route.fulfill({ json: { data: { deleted: 32, skipped: 0, freed_bytes: 1200 * MB } } });
@@ -163,9 +201,10 @@ test('Storage & privacy opens More after Browser, is reached by the arrow keys, 
   await expect(page).toHaveURL(/tab=storage/);
 
   const list = panel(page).getByRole('list', { name: 'What the console keeps' });
-  await expect(panel(page)).toContainText('5.98 GB in all, for 34 Sessions, 2 with a run going.');
-  await expect(list.getByRole('listitem')).toHaveCount(8);
+  await expect(panel(page)).toContainText('8.13 GB in all, for 34 Sessions, 2 with a run going.');
+  await expect(list.getByRole('listitem')).toHaveCount(9);
   await expect(list.getByRole('listitem', { name: 'Session worktrees' })).toContainText('3.22 GB');
+  await expect(list.getByRole('listitem', { name: 'Subagent worktrees' })).toContainText('2.15 GB');
   await expect(list.getByRole('listitem', { name: 'Attached files' })).toContainText('388 MB');
   await expect(list.getByRole('listitem', { name: 'Attached files' })).toContainText('339 MB belong to no Session');
   await expect(list.getByRole('listitem', { name: 'Database' })).not.toContainText('belong to no Session');
@@ -289,4 +328,66 @@ test('Deleting by itself starts off, and each choice is saved as the privacy set
     .toEqual({
       privacy: { delete_ended_sessions_after_days: null, clear_resolved_alert_samples_after_days: 7 },
     });
+});
+
+const worktrees = (page: Page) => panel(page).getByRole('region', { name: 'Worktrees' });
+
+test('Remove worktrees nothing needs names the count and size, asks first, then says what it removed', async ({
+  page,
+}) => {
+  const state = await open(page);
+  await expect(worktrees(page)).toContainText('2 worktrees hold 3.22 GB.');
+  await expect(worktrees(page)).toContainText('Removing may free less, because copied packages share disk blocks.');
+  await worktrees(page).getByRole('button', { name: 'Remove', exact: true }).click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText('Their branches and commits stay in the Repo.');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  expect(state.worktreeCleans).toBe(0);
+
+  await worktrees(page).getByRole('button', { name: 'Remove', exact: true }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(panel(page).getByRole('status')).toHaveText('Removed 2 worktrees, up to 3.22 GB.');
+  expect(state.worktreeCleans).toBe(1);
+});
+
+test('the kept worktrees say why they stay, leave out live Sessions, and Stop processes asks first', async ({
+  page,
+}) => {
+  const state = await open(page);
+  const kept = worktrees(page).getByRole('list', { name: 'Kept worktrees' });
+  await expect(kept.getByRole('listitem')).toHaveCount(2);
+  await expect(kept.getByRole('listitem', { name: 'agent-b1' })).toContainText('worktree-agent-b1');
+  await expect(kept.getByRole('listitem', { name: 'agent-b1' })).toContainText('Used by 2 processes.');
+  await expect(kept.getByRole('listitem', { name: 'agent-b2' })).toContainText('detached');
+  await expect(kept.getByRole('listitem', { name: 'agent-b2' })).toContainText('changes that are not committed');
+  await expect(kept.getByRole('listitem', { name: 'agent-b2' }).getByRole('button')).toHaveCount(0);
+  await expect(worktrees(page)).not.toContainText('s-live');
+
+  await kept.getByRole('button', { name: 'Stop processes' }).click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText('Stops the 2 processes working inside this worktree');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  expect(state.stops).toEqual([]);
+
+  await kept.getByRole('button', { name: 'Stop processes' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Stop processes' }).click();
+  await expect(panel(page).getByRole('status')).toHaveText('Stopped 2 processes in agent-b1.');
+  expect(state.stops).toEqual([{ path: '/Users/example/repo/.claude/worktrees/agent-b1' }]);
+});
+
+test('with no worktree to remove, Remove is off and says so', async ({ page }) => {
+  await open(page, REPORT, { worktrees: [] });
+  await expect(worktrees(page)).toContainText('No worktree is ready to remove.');
+  await expect(worktrees(page).getByRole('button', { name: 'Remove', exact: true })).toBeDisabled();
+  await expect(worktrees(page).getByRole('list', { name: 'Kept worktrees' })).toHaveCount(0);
+});
+
+test('a worktree list the daemon cannot read shows its message', async ({ page }) => {
+  await open(page);
+  // Added last, so it answers before the list `open` serves.
+  await page.route('**/api/privacy/worktrees', (route) =>
+    route.fulfill({ status: 500, json: { error: { code: 'internal', message: 'git worktree list failed' } } }),
+  );
+  await page.reload();
+  await expect(worktrees(page).getByRole('alert')).toContainText('git worktree list failed');
 });

@@ -41,6 +41,7 @@ import {
   checkoutResultSchema,
   claudeAccountSchema,
   cleanedLeftoversSchema,
+  cleanedWorktreesSchema,
   cliProxySchema,
   committedSessionSchema,
   compactedMonitorSchema,
@@ -148,6 +149,7 @@ import {
   type SkillPatch,
   type SkillRef,
   type StartPrAction,
+  type StopWorktreeProcesses,
   scanSchema,
   scriptsSchema,
   secretRequestSchema,
@@ -166,6 +168,7 @@ import {
   stagedFileSchema,
   startAtLoginSchema,
   statusCodeCountSchema,
+  stoppedWorktreeProcessesSchema,
   storageReportSchema,
   type Tab,
   tabSchema,
@@ -174,6 +177,7 @@ import {
   updateStateSchema,
   usageReadSchema,
   type WorkspaceMode,
+  worktreeListSchema,
 } from '@ops-console/shared';
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
@@ -211,6 +215,7 @@ export const queryKeys = {
   sessions: ['sessions'] as const,
   agentRuns: ['sessions', 'runs'] as const,
   privacyStorage: ['privacy', 'storage'] as const,
+  privacyWorktrees: ['privacy', 'worktrees'] as const,
   branches: (repoId: string) => ['branches', repoId] as const,
   pulls: ['pull-requests'] as const,
   pullRequest: (repoId: string, number: number) => ['pull-requests', 'detail', repoId, number] as const,
@@ -3018,6 +3023,51 @@ export function useCompactMonitor() {
       apiSend('POST', '/privacy/monitor/compact', body, z.object({ data: compactedMonitorSchema })).then(
         (result) => result.data,
       ),
+    onSuccess: after,
+  });
+}
+
+/** Each Session and Subagent worktree with what Clean up now would do with it: remove it, or keep it and why. */
+export function useWorktrees() {
+  return useQuery({
+    queryKey: queryKeys.privacyWorktrees,
+    queryFn: () => apiGet('/privacy/worktrees', z.object({ data: worktreeListSchema })).then((body) => body.data),
+    staleTime: 0,
+  });
+}
+
+/** After a worktree cleanup the list and the sizes change. */
+function useAfterWorktrees() {
+  const client = useQueryClient();
+  return () => {
+    void client.invalidateQueries({ queryKey: queryKeys.privacyWorktrees });
+    void client.invalidateQueries({ queryKey: queryKeys.privacyStorage });
+  };
+}
+
+/** Removes the worktrees nothing needs: those production holds and those of merged pull requests. */
+export function useCleanWorktrees() {
+  const after = useAfterWorktrees();
+  return useMutation({
+    mutationFn: () =>
+      apiSend('POST', '/privacy/worktrees/clean', undefined, z.object({ data: cleanedWorktreesSchema })).then(
+        (result) => result.data,
+      ),
+    onSuccess: after,
+  });
+}
+
+/** Stops the processes working inside a worktree, so a later cleanup can remove it. */
+export function useStopWorktreeProcesses() {
+  const after = useAfterWorktrees();
+  return useMutation({
+    mutationFn: (body: StopWorktreeProcesses) =>
+      apiSend(
+        'POST',
+        '/privacy/worktrees/stop-processes',
+        body,
+        z.object({ data: stoppedWorktreeProcessesSchema }),
+      ).then((result) => result.data),
     onSuccess: after,
   });
 }

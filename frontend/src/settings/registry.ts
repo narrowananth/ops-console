@@ -481,7 +481,7 @@ export const SETTINGS: SettingEntry[] = [
     tab: 'storage',
     section: 'Cleanup rules',
     label: 'Delete old rotated logs',
-    keywords: 'cleanup',
+    keywords: 'cleanup worktrees',
     store: daemon(STORAGE_CLEANUP_SETTING),
   },
   { id: 'database', tab: 'storage', section: 'Database', label: 'Database file', keywords: 'reclaim', store: NONE },

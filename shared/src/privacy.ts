@@ -4,6 +4,7 @@ import { z } from 'zod';
 const STORAGE_KINDS = [
   'database',
   'session_worktrees',
+  'subagent_worktrees',
   'transcripts',
   'attachments',
   'anonymous',
@@ -78,3 +79,65 @@ export const PRIVACY_SETTING_DEFAULT: PrivacySetting = {
   delete_ended_sessions_after_days: null,
   clear_resolved_alert_samples_after_days: null,
 };
+
+/** A Session worktree (`session-worktrees/<id>`) or a Subagent worktree (`.claude/worktrees/agent-*`). */
+export const WORKTREE_KINDS = ['session', 'subagent'] as const;
+
+/** Why a worktree goes: the rule it meets. */
+export const WORKTREE_REMOVE_REASONS = ['unchanged', 'merged', 'idle'] as const;
+
+/** Why a worktree stays. */
+export const WORKTREE_KEEP_REASONS = [
+  'session_exists',
+  'run_going',
+  'uncommitted_changes',
+  'in_use',
+  'unique_commits',
+  'recently_changed',
+  'rule_unmet',
+  'git_refused',
+  /** Another worktree inside it stays, and removing this one would take it too. */
+  'holds_kept_worktree',
+] as const;
+
+export type WorktreeKeepReason = (typeof WORKTREE_KEEP_REASONS)[number];
+export type WorktreeRemoveReason = (typeof WORKTREE_REMOVE_REASONS)[number];
+
+export const worktreeEntrySchema = z.object({
+  path: z.string(),
+  kind: z.enum(WORKTREE_KINDS),
+  repo_id: z.string(),
+  /** Null on a detached HEAD. */
+  branch: z.string().nullable(),
+  action: z.enum(['remove', 'keep']),
+  reason: z.enum([...WORKTREE_REMOVE_REASONS, ...WORKTREE_KEEP_REASONS]),
+  /** Processes whose working folder is inside it. */
+  processes: z.number().int().nonnegative(),
+  /** `du` bytes of a worktree to remove; null for one kept. */
+  bytes: z.number().int().nonnegative().nullable(),
+  /** Git's first line when it refused the removal. */
+  detail: z.string().nullable(),
+});
+
+export type WorktreeEntry = z.infer<typeof worktreeEntrySchema>;
+
+/** `GET /privacy/worktrees`: what Clean up now would do with each worktree, removals first. */
+export const worktreeListSchema = z.object({ worktrees: z.array(worktreeEntrySchema) });
+
+export type WorktreeList = z.infer<typeof worktreeListSchema>;
+
+export const cleanedWorktreesSchema = z.object({
+  removed: z.number().int(),
+  freed_bytes: z.number().int(),
+  kept: z.array(worktreeEntrySchema),
+});
+
+export type CleanedWorktrees = z.infer<typeof cleanedWorktreesSchema>;
+
+export const stopWorktreeProcessesSchema = z.object({ path: z.string().min(1) });
+
+export type StopWorktreeProcesses = z.infer<typeof stopWorktreeProcessesSchema>;
+
+export const stoppedWorktreeProcessesSchema = z.object({ stopped: z.number().int() });
+
+export type StoppedWorktreeProcesses = z.infer<typeof stoppedWorktreeProcessesSchema>;

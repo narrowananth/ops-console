@@ -1,8 +1,6 @@
-import { execFile } from 'node:child_process';
 import { lstat, readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { promisify } from 'node:util';
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
   AlertStatus,
   type CleanedLeftovers,
@@ -24,13 +22,13 @@ import { RunRegistry } from '../agent/runs';
 import { AgentRuntime } from '../agent/runtime';
 import { SessionsService } from '../agent/sessions.service';
 import { DATA_DIR } from '../common/data-dir';
+import { diskUse } from '../common/disk-use';
 import { alerts, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { everyMinutes, Scheduler } from '../scheduler/scheduler';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
-
-const run = promisify(execFile);
+import { WorktreeCleanup } from '../workspace/worktree-cleanup.service';
 
 const DAY_MS = 86_400_000;
 /** The folders the console keeps one of per Session, by the Session's id. */
@@ -47,6 +45,7 @@ const ALERT_BATCH = 200;
 const LABELS: Record<StorageKind, string> = {
   database: 'Database',
   session_worktrees: 'Session worktrees',
+  subagent_worktrees: 'Subagent worktrees',
   transcripts: 'Agent transcripts',
   attachments: 'Attached files',
   anonymous: 'Sessions without a Repo',
@@ -56,28 +55,6 @@ const LABELS: Record<StorageKind, string> = {
 };
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-/** The sizes of the files under a path, added up, for Windows, which has no `du`; links are not followed. */
-async function fileSizes(target: string): Promise<number> {
-  const info = await lstat(target).catch(() => null);
-  if (info === null) return 0;
-  if (!info.isDirectory()) return info.size;
-  const entries = await readdir(target).catch(() => []);
-  let total = 0;
-  for (const entry of entries) total += await fileSizes(path.join(target, entry));
-  return total;
-}
-
-/** The bytes a path holds, as `du` counts them; 0 when it is not there. */
-async function diskUse(target: string): Promise<number> {
-  if (process.platform === 'win32') return fileSizes(target);
-  try {
-    const { stdout } = await run('du', ['-sk', target], { timeout: 60_000 });
-    return Number(stdout.split(/\s/, 1)[0]) * 1024 || 0;
-  } catch {
-    return 0;
-  }
-}
 
 const fileBytes = (file: string) =>
   stat(file).then(
@@ -106,6 +83,8 @@ export class PrivacyService {
     @Inject(SettingsService) private readonly settings: SettingsService,
     @Inject(SettingsRegistry) settingsRegistry: SettingsRegistry,
     @Inject(Scheduler) scheduler: Scheduler,
+    // The workspace module brings it; a daemon without Repos has no Subagent worktree to count.
+    @Optional() @Inject(WorktreeCleanup) private readonly worktrees?: WorktreeCleanup,
   ) {
     settingsRegistry.register({
       key: PRIVACY_SETTING,
@@ -164,16 +143,18 @@ export class PrivacyService {
       const sizes = await Promise.all((await this.leftovers(kind)).map(({ folder }) => diskUse(folder)));
       return sizes.reduce((sum, bytes) => sum + bytes, 0);
     };
-    const [database, worktrees, transcripts, attached, anonymous, outputs, browser, packages] = await Promise.all([
-      databaseBytes(),
-      diskUse(this.folder('session-worktrees')),
-      transcriptBytes(),
-      diskUse(this.folder('attachments')),
-      diskUse(this.folder('anonymous')),
-      diskUse(this.folder('outputs')),
-      diskUse(this.folder('browser')),
-      diskUse(this.folder('mcp-packages')),
-    ]);
+    const [database, worktrees, subagents, transcripts, attached, anonymous, outputs, browser, packages] =
+      await Promise.all([
+        databaseBytes(),
+        diskUse(this.folder('session-worktrees')),
+        this.worktrees?.subagentBytes() ?? 0,
+        transcriptBytes(),
+        diskUse(this.folder('attachments')),
+        diskUse(this.folder('anonymous')),
+        diskUse(this.folder('outputs')),
+        diskUse(this.folder('browser')),
+        diskUse(this.folder('mcp-packages')),
+      ]);
     const [attachedLeft, anonymousLeft, outputsLeft] = await Promise.all([
       perSession('attachments'),
       perSession('anonymous'),
@@ -187,6 +168,7 @@ export class PrivacyService {
     });
     const items = [
       item('session_worktrees', worktrees, null),
+      item('subagent_worktrees', subagents, null),
       item('transcripts', transcripts, null),
       item('attachments', attached, attachedLeft),
       item('anonymous', anonymous, anonymousLeft),

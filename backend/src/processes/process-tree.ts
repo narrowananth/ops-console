@@ -119,6 +119,16 @@ export function descendantsOf(table: ProcessEntry[], root: number): Set<number> 
   return found;
 }
 
+/** Polls `done` until it holds or `ms` pass; false when time ran out. */
+export const waitUntil = async (done: () => boolean, ms: number): Promise<boolean> => {
+  const deadline = Date.now() + ms;
+  while (!done()) {
+    if (Date.now() > deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  return true;
+};
+
 export function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);

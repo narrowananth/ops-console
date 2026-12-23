@@ -26,6 +26,8 @@ import { SessionSpawnService } from './session-spawn.service';
 import { StorageCleanupService } from './storage-cleanup.service';
 import { PullRequestsController, WorkspaceSessionsController } from './workspace.controller';
 import { WorkspaceSessionsService } from './workspace-sessions.service';
+import { WorktreeCleanupController } from './worktree-cleanup.controller';
+import { WorktreeCleanup } from './worktree-cleanup.service';
 import { WorktreeSetups } from './worktree-setups';
 
 /** Workspace: Sessions in a Repo or a folder of their own, their branches, and the pull requests on the Git host. */
@@ -42,6 +44,7 @@ export class WorkspaceModule {
         EditorsController,
         ProjectSearchController,
         PrHostActionsController,
+        WorktreeCleanupController,
       ],
       providers: [
         { provide: GIT_HOSTS, useValue: config.hosts ?? new CliGitHosts() },
@@ -66,6 +69,7 @@ export class WorkspaceModule {
         SessionAutoSettle,
         SessionDiffs,
         StorageCleanupService,
+        WorktreeCleanup,
         { provide: OPEN_PR_BRANCHES, useExisting: PullRequestsService },
       ],
       exports: [
@@ -74,6 +78,7 @@ export class WorkspaceModule {
         GitActionsService,
         WorkspaceSessionsService,
         AnonymousSessionsService,
+        WorktreeCleanup,
         OPEN_PR_BRANCHES,
         FOLDER_OPENER,
       ],

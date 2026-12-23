@@ -15,6 +15,8 @@ import {
   type Session,
   SessionKind,
   SessionState,
+  STORAGE_CLEANUP_SETTING,
+  storageCleanupSettingSchema,
   WorkspaceMode,
 } from '@ops-console/shared';
 import { and, eq, isNull } from 'drizzle-orm';
@@ -29,6 +31,7 @@ import { repos, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { GIT, Git, GitFailed } from '../repos/git';
 import { ProjectFileService } from '../repos/project-file.service';
+import { SettingsService } from '../settings/settings.service';
 import { FOLDER_OPENER, type FolderOpener, type OpenAt } from './folder-opener';
 import { WorktreeSetups } from './worktree-setups';
 
@@ -65,6 +68,7 @@ export class WorkspaceSessionsService {
     @Inject(FOLDER_OPENER) private readonly opener: FolderOpener,
     @Inject(ReachableConnections) connections: ReachableConnections,
     @Inject(SessionKinds) kinds: SessionKinds,
+    @Inject(SettingsService) private readonly settings: SettingsService,
     @Optional() @Inject(ProjectFileService) private readonly projectFile?: ProjectFileService,
     @Optional() @Inject(WorktreeSetups) private readonly setups?: WorktreeSetups,
   ) {
@@ -628,13 +632,21 @@ export class WorkspaceSessionsService {
 
   /**
    * What happens to a deleted Session's worktree: the operator's answer decides, `keep` leaves the folder, `remove` (or
-   * no answer) takes it now. Its branch and commits stay in the Repo either way. A Session in Repo folder mode leaves
-   * the folder as it is, and any worktree it had before it moved goes the same way.
+   * no answer) takes it now. With no answer and the On Session delete rule on, a worktree with uncommitted changes
+   * stays. Its branch and commits stay in the Repo either way. A Session in Repo folder mode leaves the folder as it
+   * is, and any worktree it had before it moved goes the same way.
    */
   private async release(session: SessionRow, choice: 'remove' | 'keep' | undefined): Promise<void> {
     const dir = this.worktreeDir(session.id);
     if (!(await isWorktree(dir))) return;
     if (choice === 'keep') return;
+    if (
+      choice === undefined &&
+      this.settings.get(STORAGE_CLEANUP_SETTING, storageCleanupSettingSchema).worktree_on_delete &&
+      (await this.git.isDirty(dir).catch(() => true))
+    ) {
+      return;
+    }
     // Windows keeps a folder a running process works in, so the pull ends before the folder goes.
     await this.following.get(session.id);
     await this.git.removeWorktree(dir);

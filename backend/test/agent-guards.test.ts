@@ -260,6 +260,13 @@ describe('commit hooks', () => {
     expect(append).toContain('Commit hooks.');
     expect(append).toContain('--no-verify');
   });
+
+  it('tells every run not to start a subagent in a worktree of its own', async () => {
+    const daemon = await start();
+    await converse(daemon, daemon.createSession(), 'go');
+    const append = (daemon.sdk.calls.at(-1)?.options.systemPrompt as { append: string } | undefined)?.append ?? '';
+    expect(append).toContain('Never pass isolation: "worktree" to the Agent tool');
+  });
 });
 
 describe('Action Log', () => {
