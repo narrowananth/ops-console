@@ -394,14 +394,14 @@ jobs:
           $installer = Resolve-Path "out\ops-console-desktop-win-${{ matrix.arch }}.exe"
           $setup = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
           if ($setup.ExitCode -ne 0) { throw "the installer exited $($setup.ExitCode)" }
-          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter ops-console-desktop.exe | Select-Object -First 1
-          if (-not $exe) { throw 'the installer left no ops-console-desktop.exe under LOCALAPPDATA\Programs' }
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'Ops Console.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'the installer left no Ops Console.exe under LOCALAPPDATA\Programs' }
           node --input-type=module -e "import { readFileSync } from 'node:fs'; import { peMachine } from './scripts/desktop/verify-windows.mjs'; const m = peMachine(readFileSync(process.argv[1])); if (m !== process.argv[2]) { console.error('installed app is ' + m); process.exit(1); }" $exe.FullName ${{ matrix.arch }}
           if ($LASTEXITCODE -ne 0) { throw 'the installed app is built for another architecture' }
           $app = Start-Process -FilePath $exe.FullName -PassThru
           Start-Sleep -Seconds 15
           if ($app.HasExited) { throw "the app exited $($app.ExitCode) within 15 seconds" }
-          Get-Process -Name ops-console-desktop -ErrorAction SilentlyContinue | Stop-Process -Force
+          Get-Process -Name 'Ops Console' -ErrorAction SilentlyContinue | Stop-Process -Force
           $uninstaller = Get-ChildItem $exe.DirectoryName -Filter 'Uninstall*.exe' | Select-Object -First 1
           if (-not $uninstaller) { throw 'no uninstaller beside the app' }
           $removed = Start-Process -FilePath $uninstaller.FullName -ArgumentList '/S' -Wait -PassThru

@@ -53,14 +53,23 @@ export function builderConfig(env: Env, platform: NodeJS.Platform, version: stri
   const { signed, notarize } = signing(env, platform);
   return {
     appId: 'dev.ops-console.desktop',
+    // The app's name on macOS and Windows: its bundle, its program and the dmg's window. An `executableName` here would
+    // replace it in all three.
     productName: 'Ops Console',
-    executableName: 'ops-console-desktop',
     copyright: 'Copyright © Ops Console contributors',
     directories: { output: 'out', buildResources: 'resources' },
     files: ['dist/**', 'package.json'],
     asar: true,
     // The app updates only when macOS can check its signature; it reads this to say so instead of failing.
-    extraMetadata: { version, main: 'dist/main.cjs', opsConsoleSigned: signed },
+    extraMetadata: {
+      version,
+      main: 'dist/main.cjs',
+      opsConsoleSigned: signed,
+      // The one-click Windows installer names its folder under LOCALAPPDATA\Programs after this.
+      name: 'Ops Console',
+      // Linux matches a window to the `.desktop` entry install.sh writes by this, and takes the app's name from it.
+      desktopName: 'ops-console-desktop.desktop',
+    },
     // http and https make the app a browser macOS can set as the default one; with the HTML document type below.
     protocols: [
       { name: 'Ops Console', schemes: ['ops-console'] },
@@ -102,6 +111,7 @@ export function builderConfig(env: Env, platform: NodeJS.Platform, version: stri
     linux: {
       icon: 'resources/icon.png',
       category: 'Development',
+      executableName: 'ops-console-desktop',
       // Only the Desktop link scheme: Linux picks its default browser elsewhere.
       protocols: [{ name: 'Ops Console', schemes: ['ops-console'] }],
       target: [{ target: 'AppImage', arch: ['x64', 'arm64'] }],

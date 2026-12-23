@@ -3,7 +3,7 @@
   "version": "3.0.0",
   "private": true,
   "type": "module",
-  "description": "Ops Console Desktop: an Electron shell around the daemon's web UI",
+  "description": "Ops Console in a window of its own",
   "main": "dist/main.cjs",
   "scripts": {
     "build": "node scripts/build.mjs",

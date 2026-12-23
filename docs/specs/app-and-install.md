@@ -31,7 +31,8 @@ optional window onto that daemon.
    it. `OPS_CONSOLE_DESKTOP=1` installs the Desktop app without asking, `OPS_CONSOLE_NO_DESKTOP` never asks and
    `OPS_CONSOLE_NO_OPEN` leaves it closed. The Desktop app is checked against `checksums.txt` too: macOS copies it to
    `~/Applications/Ops Console.app`, Linux saves the AppImage in `~/Applications` with a `.desktop` entry that handles
-   `ops-console://`.
+   `ops-console://`. The app is named Ops Console on every OS (`Ops Console.app`, `Ops Console.exe`, the
+   Linux menu entry); only its download files and the Linux program are `ops-console-desktop`.
 8. `irm <install url>/install.ps1 | iex` installs on Windows x64 or arm64 (arm64 takes its own build): the zip is
    checked against `checksums.txt`, unpacked to `%LOCALAPPDATA%\ops-console\versions\<version>`, `current` is a
    directory junction, and `%LOCALAPPDATA%\ops-console\bin` (holding `ops-console.cmd`) joins the user's PATH. It hashes

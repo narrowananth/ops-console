@@ -13,7 +13,7 @@ export const ARCHES = ['x64', 'arm64'];
 export const installerOf = (arch) => `ops-console-desktop-win-${arch}.exe`;
 /** electron-builder's unpacked folder for each architecture: x64 has no suffix. */
 export const unpackedOf = (arch) => (arch === 'x64' ? 'win-unpacked' : `win-${arch}-unpacked`);
-export const EXECUTABLE = 'ops-console-desktop.exe';
+export const EXECUTABLE = 'Ops Console.exe';
 
 const MACHINES = { 34404: 'x64', 43620: 'arm64', 332: 'ia32' };
 

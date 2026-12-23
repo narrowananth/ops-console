@@ -40,7 +40,7 @@ export function renderDesktopManifest({ version, sha256, arm64Sha256 }) {
       '64bit': entry(version, SETUP, sha256, 'app-64.7z'),
       ...(arm64Sha256 === undefined ? {} : { arm64: entry(version, SETUP_ARM64, arm64Sha256, 'app-arm64.7z') }),
     },
-    shortcuts: [['ops-console-desktop.exe', 'Ops Console']],
+    shortcuts: [['Ops Console.exe', 'Ops Console']],
     notes: ['The desktop app opens the console the ops-console command runs: ops-console start'],
   };
   return `${JSON.stringify(manifest, null, 2)}\n`;

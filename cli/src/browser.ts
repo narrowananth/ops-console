@@ -70,8 +70,10 @@ export function desktopCandidates(platform: NodeJS.Platform, home: string, env: 
     const local = env.LOCALAPPDATA ?? path.win32.join(home, 'AppData', 'Local');
     const scoop = env.SCOOP ?? path.win32.join(home, 'scoop');
     return [
-      path.win32.join(local, 'Programs', 'Ops Console', 'ops-console-desktop.exe'),
-      path.win32.join(scoop, 'apps', 'ops-console-desktop', 'current', 'ops-console-desktop.exe'),
+      path.win32.join(local, 'Programs', 'Ops Console', 'Ops Console.exe'),
+      // Where 3.0.0 and earlier installed; an update stays in the folder it finds.
+      path.win32.join(local, 'Programs', '@ops-consoledesktop', 'Ops Console.exe'),
+      path.win32.join(scoop, 'apps', 'ops-console-desktop', 'current', 'Ops Console.exe'),
     ];
   }
   return [path.join(home, 'Applications', 'Ops-Console.AppImage'), '/opt/Ops Console/ops-console-desktop'];
