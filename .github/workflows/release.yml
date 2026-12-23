@@ -122,7 +122,8 @@ jobs:
     # variable names a self-hosted Apple silicon runner's label for the arm64 build and the macOS desktop job, which
     # GitHub's own macOS arm64 runners leave unacquired when short of capacity; unset, they run on macos-latest. That
     # runner belongs to a macOS user of its own that never logs in, with OPS_CONSOLE_PORT set so the smoke's daemon
-    # keeps off the port of a console the machine's owner runs.
+    # keeps off the port of a console the machine's owner runs, and node on its login shell's PATH, as a hosted Mac has,
+    # for the commands a Session starts.
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
@@ -177,9 +178,10 @@ jobs:
           code=0; ops-console status || code=$?
           test "$code" = 3
       # The self-hosted Mac runs its runner as a macOS user that never logs in at the screen, so launchd gives it no GUI
-      # domain and `ops-console start` cannot load the agent. There the installed daemon is started directly, driven end
-      # to end and stopped, as on a Windows runner without a logon session; launchd and admin access are proven on the
-      # Intel build.
+      # domain and `ops-console start` cannot load the agent, and macOS made it no login keychain. There the step makes
+      # an unlocked default keychain of its own for the smoke's secrets, then starts the installed daemon directly,
+      # drives it end to end and stops it, as on a Windows runner without a logon session; launchd and admin access are
+      # proven on the Intel build.
       - name: Install the built tarball, run it and drive it end to end
         if: matrix.os == 'darwin' && runner.environment == 'self-hosted'
         run: |
@@ -190,6 +192,12 @@ jobs:
           OPS_CONSOLE_RELEASE_URL="file://$PWD/release" sh install.sh
           export PATH="$HOME/.local/bin:$PATH"
           test "$(ops-console --version)" = "$VERSION"
+          keychain="$HOME/Library/Keychains/ci.keychain-db"
+          mkdir -p "$HOME/Library/Keychains"
+          [ -f "$keychain" ] || security create-keychain -p ci "$keychain"
+          security default-keychain -d user -s "$keychain"
+          security unlock-keychain -p ci "$keychain"
+          security set-keychain-settings "$keychain"
           current="$HOME/.ops-console/current"
           "$current/node/bin/node" "$current/app/main.js" > "$RUNNER_TEMP/daemon.log" 2>&1 &
           daemon=$!

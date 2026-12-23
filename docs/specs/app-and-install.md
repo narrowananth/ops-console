@@ -348,9 +348,10 @@ optional window onto that daemon.
     environment, else macOS is signed ad hoc. When the only failed jobs of a tag's run are ones GitHub found no runner
     for, `release-retry.yml` re-runs them, up to the run's fifth attempt; a nightly is not retried. The `MAC_RUNNER`
     repository variable moves the darwin-arm64 build and the macOS Desktop job to a self-hosted runner with that label,
-    run by a macOS user of its own that never logs in, with `OPS_CONSOLE_PORT` set; unset, they run on `macos-latest`.
-    That user has no launchd GUI domain, so there the arm64 smoke starts the installed daemon directly, without
-    launchd or admin access.
+    run by a macOS user of its own that never logs in, with `OPS_CONSOLE_PORT` set and `node` on its login shell's
+    PATH; unset, they run on `macos-latest`.
+    That user has no launchd GUI domain and no login keychain, so there the arm64 smoke makes an unlocked keychain of
+    its own and starts the installed daemon directly, without launchd or admin access.
 90. Before publishing, each Windows installer is checked for its architecture, feed size and sha512 (and signature when
     signed), installed silently, run 15 seconds and uninstalled.
 91. After publishing, the job renders the formula (four tarballs), the Desktop cask and both Scoop manifests, installs
