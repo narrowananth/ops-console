@@ -28,6 +28,9 @@ if ($check -and (-not $installed -or [version]$scoopVersion -gt [version]$instal
   Say "installing $scoopVersion"
   $env:OPS_CONSOLE_RELEASE_URL = ([Uri]$release).AbsoluteUri
   $env:OPS_CONSOLE_NO_LINK = '1'
+  # The release folder holds no Desktop app (Scoop has its own manifest), and the command typed says whether to open.
+  $env:OPS_CONSOLE_NO_DESKTOP = '1'
+  $env:OPS_CONSOLE_NO_OPEN = '1'
   # Windows PowerShell started from pwsh would inherit pwsh's module path and load none of its own modules.
   $modulePath = $env:PSModulePath
   Remove-Item Env:PSModulePath -ErrorAction SilentlyContinue

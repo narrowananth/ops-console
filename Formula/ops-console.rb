@@ -5,29 +5,29 @@ class OpsConsole < Formula
 
   on_macos do
     on_arm do
-      url "https://github.com/narrowananth/ops-console/releases/download/v2.2.0/ops-console-darwin-arm64.tar.gz",
+      url "https://github.com/narrowananth/ops-console/releases/download/v3.0.0/ops-console-darwin-arm64.tar.gz",
           using: :nounzip
-      sha256 "3d6d836af9708f1f0b6db029a36bc0542acdc0a08f12aa58adfb075dfcc2b5cf"
+      sha256 "95b9aebd043d3528ee3bcf5f60a0b5ad1e125357bd79d7b1a9a237857f113470"
     end
 
     on_intel do
-      url "https://github.com/narrowananth/ops-console/releases/download/v2.2.0/ops-console-darwin-x64.tar.gz",
+      url "https://github.com/narrowananth/ops-console/releases/download/v3.0.0/ops-console-darwin-x64.tar.gz",
           using: :nounzip
-      sha256 "5f4c74c3ba4ca2cec9fbb41c79877c3f8ea1b1484d590ad5c4ca08aec493e407"
+      sha256 "4a82c9816f3daff9630af528a5bbc55d008577e06b91fd0aca486c877fe418e1"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/narrowananth/ops-console/releases/download/v2.2.0/ops-console-linux-arm64.tar.gz",
+      url "https://github.com/narrowananth/ops-console/releases/download/v3.0.0/ops-console-linux-arm64.tar.gz",
           using: :nounzip
-      sha256 "de3f750737036809cffc3e8f3bbc6c702f5b35e71d9b190a79ef4ec6c491f188"
+      sha256 "9036c9f2d90160882a42399ff86f5b863638c0607f547043c0d96d2e59ff94c9"
     end
 
     on_intel do
-      url "https://github.com/narrowananth/ops-console/releases/download/v2.2.0/ops-console-linux-x64.tar.gz",
+      url "https://github.com/narrowananth/ops-console/releases/download/v3.0.0/ops-console-linux-x64.tar.gz",
           using: :nounzip
-      sha256 "8ff5314f0119f8982361689df2faf843b4f1759cca9d9f5e31fe3efbc3f62b04"
+      sha256 "35d733cde5503c51b39a1fc667c6406e752d237749d07c215114397a733ba204"
     end
   end
 
@@ -85,7 +85,9 @@ class OpsConsole < Formula
         running=
         if [ -n "$installed" ] && "$installed_cli" status >/dev/null 2>&1; then running=1; fi
         say "installing $formula_version"
-        OPS_CONSOLE_RELEASE_URL=file://$release OPS_CONSOLE_NO_LINK=1 sh "$release/install.sh" || exit $?
+        # The release folder holds no Desktop app (the cask installs it), and the command typed says whether to open.
+        OPS_CONSOLE_RELEASE_URL=file://$release OPS_CONSOLE_NO_LINK=1 OPS_CONSOLE_NO_DESKTOP=1 OPS_CONSOLE_NO_OPEN=1 \
+          sh "$release/install.sh" || exit $?
         if [ -n "$running" ]; then
           # The new version's CLI: the CLI has no restart, and start on a running daemon only reports it.
           "$installed_cli" stop >&2

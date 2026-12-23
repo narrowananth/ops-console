@@ -1,7 +1,17 @@
 import { chmod, mkdir, readFile, readlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { bareMachine, brewEntry, cleanup, freePort, type Machine, makeCellar, makeRelease, tempDir } from './helpers';
+import {
+  bareMachine,
+  brewEntry,
+  cleanup,
+  freePort,
+  type Machine,
+  makeCellar,
+  makeRelease,
+  run,
+  tempDir,
+} from './helpers';
 
 let release100: string;
 let release110: string;
@@ -42,6 +52,22 @@ describe.runIf(onMac)('the Brew entry command', () => {
     expect(result.stderr).toContain('ops-console: installing 1.0.0');
     // The entry command's own install makes no ~/.local/bin link.
     await expect(readlink(path.join(m.home, '.local/bin/ops-console'))).rejects.toThrow();
+  });
+
+  it('asks nothing about the Desktop app and opens no browser on a terminal, as `brew test` runs it', async () => {
+    const m = await mac();
+    const cellar = await makeCellar(release100, '1.0.0');
+
+    // Nothing is typed. The pipe keeps the terminal's input open, so a question is printed and waits.
+    const result = await run(
+      'bash',
+      ['-c', 'sleep 5 | script -q /dev/null sh "$@" & wait $!', 'bash', cellar.entry, '--version'],
+      m.env,
+    );
+
+    expect(result.stdout).not.toContain('desktop app too?');
+    expect(result.stdout.trim().split(/\r?\n/).pop()).toBe('1.0.0');
+    expect(await m.opened()).toEqual([]);
   });
 
   it('installs a newer formula version over an older install, then runs the command', async () => {

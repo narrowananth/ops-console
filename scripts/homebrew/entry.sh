@@ -42,7 +42,9 @@ if [ -n "$check" ] && { [ -z "$installed" ] || newer "$formula_version" "$instal
   running=
   if [ -n "$installed" ] && "$installed_cli" status >/dev/null 2>&1; then running=1; fi
   say "installing $formula_version"
-  OPS_CONSOLE_RELEASE_URL=file://$release OPS_CONSOLE_NO_LINK=1 sh "$release/install.sh" || exit $?
+  # The release folder holds no Desktop app (the cask installs it), and the command typed says whether to open.
+  OPS_CONSOLE_RELEASE_URL=file://$release OPS_CONSOLE_NO_LINK=1 OPS_CONSOLE_NO_DESKTOP=1 OPS_CONSOLE_NO_OPEN=1 \
+    sh "$release/install.sh" || exit $?
   if [ -n "$running" ]; then
     # The new version's CLI: the CLI has no restart, and start on a running daemon only reports it.
     "$installed_cli" stop >&2

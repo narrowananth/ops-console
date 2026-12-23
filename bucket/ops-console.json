@@ -1,34 +1,59 @@
 {
-  "version": "2.2.0",
+  "version": "3.0.0",
   "description": "Local web console for production ops on top of Claude Code",
   "homepage": "https://opsconsole.org",
   "license": "MIT",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/narrowananth/ops-console/releases/download/v2.2.0/ops-console-win32-x64.zip#/ops-console.download",
-      "hash": "6fc7311c4dfc52939eafc143866a667690cd8078c4fda402395930d9748997d8"
+      "url": "https://github.com/narrowananth/ops-console/releases/download/v3.0.0/ops-console-win32-x64.zip#/ops-console.download",
+      "hash": "f40086087de6b0bc59bf6794b320de3c31aafbc0044ea616bd9b524d80a9a9ce",
+      "installer": {
+        "script": [
+          "$release = Join-Path $dir 'release'",
+          "New-Item -ItemType Directory -Force -Path $release | Out-Null",
+          "Move-Item -LiteralPath (Join-Path $dir 'ops-console.download') -Destination (Join-Path $release 'ops-console-win32-x64.zip') -Force",
+          "[IO.File]::WriteAllText((Join-Path $release 'checksums.txt'), \"f40086087de6b0bc59bf6794b320de3c31aafbc0044ea616bd9b524d80a9a9ce  ops-console-win32-x64.zip`n\")",
+          "Add-Type -AssemblyName System.IO.Compression.FileSystem",
+          "$zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $release 'ops-console-win32-x64.zip'))",
+          "try {",
+          "  foreach ($entry in $zip.Entries) {",
+          "    $name = $entry.FullName -replace '^\\./', ''",
+          "    if ($name -in 'install.ps1', 'VERSION', 'scoop-entry.ps1') {",
+          "      [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $release $name), $true)",
+          "    }",
+          "  }",
+          "} finally {",
+          "  $zip.Dispose()",
+          "}",
+          "Move-Item -LiteralPath (Join-Path $release 'scoop-entry.ps1') -Destination (Join-Path $dir 'ops-console.ps1') -Force"
+        ]
+      }
+    },
+    "arm64": {
+      "url": "https://github.com/narrowananth/ops-console/releases/download/v3.0.0/ops-console-win32-arm64.zip#/ops-console.download",
+      "hash": "0c16f1c792c47bc5b4bc92c2e39cb0fdbb4ee0345bdf8f9fd6c4ef902763c92f",
+      "installer": {
+        "script": [
+          "$release = Join-Path $dir 'release'",
+          "New-Item -ItemType Directory -Force -Path $release | Out-Null",
+          "Move-Item -LiteralPath (Join-Path $dir 'ops-console.download') -Destination (Join-Path $release 'ops-console-win32-arm64.zip') -Force",
+          "[IO.File]::WriteAllText((Join-Path $release 'checksums.txt'), \"0c16f1c792c47bc5b4bc92c2e39cb0fdbb4ee0345bdf8f9fd6c4ef902763c92f  ops-console-win32-arm64.zip`n\")",
+          "Add-Type -AssemblyName System.IO.Compression.FileSystem",
+          "$zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $release 'ops-console-win32-arm64.zip'))",
+          "try {",
+          "  foreach ($entry in $zip.Entries) {",
+          "    $name = $entry.FullName -replace '^\\./', ''",
+          "    if ($name -in 'install.ps1', 'VERSION', 'scoop-entry.ps1') {",
+          "      [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $release $name), $true)",
+          "    }",
+          "  }",
+          "} finally {",
+          "  $zip.Dispose()",
+          "}",
+          "Move-Item -LiteralPath (Join-Path $release 'scoop-entry.ps1') -Destination (Join-Path $dir 'ops-console.ps1') -Force"
+        ]
+      }
     }
-  },
-  "installer": {
-    "script": [
-      "$release = Join-Path $dir 'release'",
-      "New-Item -ItemType Directory -Force -Path $release | Out-Null",
-      "Move-Item -LiteralPath (Join-Path $dir 'ops-console.download') -Destination (Join-Path $release 'ops-console-win32-x64.zip') -Force",
-      "[IO.File]::WriteAllText((Join-Path $release 'checksums.txt'), \"6fc7311c4dfc52939eafc143866a667690cd8078c4fda402395930d9748997d8  ops-console-win32-x64.zip`n\")",
-      "Add-Type -AssemblyName System.IO.Compression.FileSystem",
-      "$zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $release 'ops-console-win32-x64.zip'))",
-      "try {",
-      "  foreach ($entry in $zip.Entries) {",
-      "    $name = $entry.FullName -replace '^\\./', ''",
-      "    if ($name -in 'install.ps1', 'VERSION', 'scoop-entry.ps1') {",
-      "      [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $release $name), $true)",
-      "    }",
-      "  }",
-      "} finally {",
-      "  $zip.Dispose()",
-      "}",
-      "Move-Item -LiteralPath (Join-Path $release 'scoop-entry.ps1') -Destination (Join-Path $dir 'ops-console.ps1') -Force"
-    ]
   },
   "bin": "ops-console.ps1",
   "notes": [

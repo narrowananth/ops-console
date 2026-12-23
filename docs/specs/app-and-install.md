@@ -49,7 +49,9 @@ optional window onto that daemon.
 11. Through the entry command, `update` and `uninstall` act on the installed app with no version check. With no app,
     `uninstall` says nothing is installed and exits 0, and `update` installs first, then updates.
 12. Every install the entry command makes sets `OPS_CONSOLE_NO_LINK`, so no `~/.local/bin` link shadows it. A link made
-    earlier still works, and a shell that finds it first skips the version check.
+    earlier still works, and a shell that finds it first skips the version check. It also sets `OPS_CONSOLE_NO_DESKTOP`
+    and `OPS_CONSOLE_NO_OPEN`: the release folder holds no Desktop app, and `brew test` runs the command on a terminal
+    where nobody answers a question.
 13. A failed install prints the script's message, runs no command, leaves the installed version and exits non-zero. A
     Rosetta Homebrew on Apple silicon (an x64 formula tarball on arm64 hardware) refuses to install and says the native
     Homebrew is needed.
@@ -57,7 +59,7 @@ optional window onto that daemon.
     also name the Desktop app's cask.
 15. Scoop: `scoop bucket add ops-console <repo url>`, `scoop install ops-console`. The manifest keeps the zip
     unextracted and its entry command (`scripts/scoop/entry.ps1`) behaves as the Brew entry command does, installing
-    into `%LOCALAPPDATA%\ops-console` with `OPS_CONSOLE_NO_LINK`.
+    into `%LOCALAPPDATA%\ops-console` with the same three variables.
 16. `npx ops-console` installs the release the package names with its install script, then starts and opens the
     console; `npx ops-console <command>` installs if needed and runs the command. The AUR package `ops-console-bin`
     carries the release tarball for x86_64 and aarch64 and the Brew entry command.
@@ -346,7 +348,8 @@ optional window onto that daemon.
     runner, and only then publishes. The Desktop installers (dmg and zip per Mac architecture, NSIS for Windows x64 and
     arm64, AppImage for Linux x64 and arm64) and electron-updater's feed join the same release; signing comes from the
     environment, else macOS is signed ad hoc. When the only failed jobs of a tag's run are ones GitHub found no runner
-    for, `release-retry.yml` re-runs them, up to the run's fifth attempt; a nightly is not retried. The `MAC_RUNNER`
+    for, `release-retry.yml` re-runs them, up to the run's fifth attempt, and does the same for a CI run on `main`; a
+    nightly is not retried. The `MAC_RUNNER`
     repository variable moves the darwin-arm64 build and the macOS Desktop job to a self-hosted runner with that label,
     run by a macOS user of its own that never logs in, with `OPS_CONSOLE_PORT` set and `node` on its login shell's
     PATH; unset, they run on `macos-latest`.

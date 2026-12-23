@@ -140,7 +140,10 @@ describe('Worktree cleanup', () => {
       const stopped = await ctx.http.post('/privacy/worktrees/stop-processes', { path: busy });
       expect(stopped.body.data.stopped).toBeGreaterThanOrEqual(1);
       await expect.poll(() => sleeper.exitCode !== null || sleeper.signalCode !== null, { timeout: 15_000 }).toBe(true);
-      expect(await ctx.entry(busy)).toMatchObject({ action: 'remove', reason: 'unchanged' });
+      // The shell's last `sleep` outlives it for a moment, still in the folder.
+      await expect
+        .poll(() => ctx.entry(busy), { timeout: 15_000 })
+        .toMatchObject({ action: 'remove', reason: 'unchanged' });
     },
   );
 
