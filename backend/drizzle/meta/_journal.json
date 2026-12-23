@@ -706,70 +706,49 @@
       "idx": 100,
       "version": "6",
       "when": 1797922400000,
-      "tag": "0100_git_host_accounts",
+      "tag": "0100_pr_viewed_files",
       "breakpoints": true
     },
     {
       "idx": 101,
       "version": "6",
-      "when": 1797923620809,
-      "tag": "0101_mcp_clients",
+      "when": 1797923720809,
+      "tag": "0101_claude_5_6_default",
       "breakpoints": true
     },
     {
       "idx": 102,
       "version": "6",
-      "when": 1797923720809,
-      "tag": "0102_claude_5_6_default",
+      "when": 1797924020809,
+      "tag": "0102_session_read_at",
       "breakpoints": true
     },
     {
       "idx": 103,
       "version": "6",
-      "when": 1797923820809,
-      "tag": "0103_text_generator_agent_account",
+      "when": 1797924120809,
+      "tag": "0103_account_read_usage",
       "breakpoints": true
     },
     {
       "idx": 104,
       "version": "6",
-      "when": 1797923920809,
-      "tag": "0104_sign_ins_and_pairing_codes",
+      "when": 1797924220809,
+      "tag": "0104_delegation_and_history",
       "breakpoints": true
     },
     {
       "idx": 105,
       "version": "6",
-      "when": 1797924020809,
-      "tag": "0105_session_read_at",
+      "when": 1797924320809,
+      "tag": "0105_feedback_reports",
       "breakpoints": true
     },
     {
       "idx": 106,
       "version": "6",
-      "when": 1797924120809,
-      "tag": "0106_account_read_usage",
-      "breakpoints": true
-    },
-    {
-      "idx": 107,
-      "version": "6",
-      "when": 1797924220809,
-      "tag": "0107_delegation_and_history",
-      "breakpoints": true
-    },
-    {
-      "idx": 108,
-      "version": "6",
-      "when": 1797924320809,
-      "tag": "0108_feedback_reports",
-      "breakpoints": true
-    },
-    {
-      "idx": 109,
-      "version": "6",
       "when": 1797924420809,
-      "tag": "0109_environments",
+      "tag": "0106_simpler_console",
       "breakpoints": true
     }
   ]

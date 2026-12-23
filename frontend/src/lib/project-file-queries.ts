@@ -1,82 +1,9 @@
-import {
-  type LayoutCommandKind,
-  projectActionSchema,
-  type Repo,
-  repoSchema,
-  sessionProcessSchema,
-  WORKTREE_SUBMODULES_SETTING,
-  type WorktreeSubmodules,
-  worktreeSubmodulesSettingSchema,
-} from '@ops-console/shared';
+import { projectActionSchema, sessionProcessSchema } from '@ops-console/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { apiBlob, apiGet, apiSend } from './api';
 import { queryKeys } from './queries';
 import { sessionToken } from './session';
-
-/** Under `settings`, so `settings.updated` reads it again. */
-const SUBMODULES_SETTING = [...queryKeys.settings, WORKTREE_SUBMODULES_SETTING] as const;
-
-const repoResponse = z.object({ data: repoSchema });
-
-/** This machine's Submodules choice for new worktrees; null inherits each Repo's `ops-console.json`. */
-export function useWorktreeSubmodulesSetting() {
-  return useQuery({
-    queryKey: SUBMODULES_SETTING,
-    queryFn: () =>
-      apiGet(
-        '/settings',
-        z.object({
-          data: z.object({ [WORKTREE_SUBMODULES_SETTING]: worktreeSubmodulesSettingSchema.optional() }).loose(),
-        }),
-      ).then((body) => body.data[WORKTREE_SUBMODULES_SETTING] ?? null),
-    enabled: sessionToken() !== null,
-  });
-}
-
-export function usePatchWorktreeSubmodules() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (value: WorktreeSubmodules | null) =>
-      apiSend('PATCH', '/settings', { [WORKTREE_SUBMODULES_SETTING]: value }, z.unknown()),
-    onSettled: () => {
-      void client.invalidateQueries({ queryKey: SUBMODULES_SETTING });
-      void client.invalidateQueries({ queryKey: queryKeys.repos });
-    },
-  });
-}
-
-/** A Repo's own Submodules choice, or `inherit`. */
-export function usePatchRepoSubmodules() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, value }: { id: string; value: WorktreeSubmodules | 'inherit' }) =>
-      apiSend('PATCH', `/repos/${id}`, { worktree_submodules: value }, repoResponse).then((body): Repo => body.data),
-    onSuccess: () => void client.invalidateQueries({ queryKey: queryKeys.repos }),
-  });
-}
-
-/** Approves the exact text of a Worktree layout command, or takes the approval back. */
-export function useLayoutApproval() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: ({
-      repoId,
-      kind,
-      command,
-      approve,
-    }: {
-      repoId: string;
-      kind: LayoutCommandKind;
-      command: string;
-      approve: boolean;
-    }) =>
-      approve
-        ? apiSend('POST', `/repos/${repoId}/layout-approvals`, { kind, command }, z.undefined())
-        : apiSend('DELETE', `/repos/${repoId}/layout-approvals/${kind}`, undefined, z.undefined()),
-    onSettled: () => void client.invalidateQueries({ queryKey: queryKeys.repos }),
-  });
-}
 
 /**
  * The Repo's icon as an object URL: the file's `iconPath`, then the usual places. Null when it has none. Read again when

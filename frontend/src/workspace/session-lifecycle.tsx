@@ -1,22 +1,21 @@
 import {
   type AgentRun,
-  type JoinGroup,
   planUndo,
   type Session,
   SessionState,
   type UndoableAction,
   type UndoStep,
 } from '@ops-console/shared';
-import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react';
 import { MenuButton, MenuItem } from '../browser/menu-button';
 import { askFirst } from '../components/ui/ask-first';
 import { Button } from '../components/ui/button';
-import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import type { ContextMenuEntry } from '../components/ui/context-menu';
 import { useCommand, useShortcutLabel } from '../keybindings/commands';
-import { useSessionGroupActions, useSessionGroups } from '../lib/session-groups-queries';
+import { copyText } from '../lib/clipboard';
 import { type LifecycleCall, sendLifecycle, useApplySession, useLifecycle } from '../lib/session-lifecycle-queries';
 import { readConfirmations } from '../settings/general-preferences';
+import { sessionPath } from './links';
 
 /** How long the undo toast shows. */
 const NOTICE_MS = 5000;
@@ -106,7 +105,7 @@ export function useLifecycleAct(): (session: Session, call: LifecycleCall) => Pr
 }
 
 /**
- * One lifecycle call on several Sessions, as a drag down a column of Settle buttons or a group's menu does it: those
+ * One lifecycle call on several Sessions, as a drag down a column of Settle buttons does it: those
  * that refuse are left as they are, and one toast offers Undo for all that changed.
  */
 export function useLifecycleBatch(): (sessions: Session[], call: LifecycleCall) => Promise<number> {
@@ -229,17 +228,11 @@ export const readCall = (session: Session): LifecycleCall => ({ action: session.
 /** Sessions marked unread in this window while open: opening one again is what reads it (docs/specs/cli-and-keys.md 17). */
 export const heldUnread = new Set<string>();
 
-/**
- * A Session's actions (t3code's thread menu): Pin, Settle, Mark read or unread, the usage limit's Resume, Organize
- * (groups), Regenerate title, Copy, Open in a window, Auto-settle and Archive. The row's `⋯` button and its right-click
- * menu list the same rows. `dialog` is the group dialog the actions open; render it once beside them.
- */
-export function useSessionActions(
-  session: Session,
-  _onPopOut?: () => void,
-): { entries: () => ContextMenuEntry[]; dialog: ReactNode } {
+/** A Session's actions: Pin, Settle, Copy link, Copy ID and Archive. The row's `⋯` button and its right-click menu list them. */
+export function useSessionActions(session: Session): { entries: () => ContextMenuEntry[]; dialog: ReactNode } {
   const act = useLifecycleAct();
-  // Pin, Settle and Archive: the three a Session's menu holds.
+  const copyKey = useShortcutLabel('session.copyReference');
+  // Pin, Settle, the Copy rows and Archive.
   const entries = (): ContextMenuEntry[] => {
     const settleWhy = settleBlocker(session);
     const perform = (call: LifecycleCall) => () => void act(session, call);
@@ -256,6 +249,13 @@ export function useSessionActions(
             title: settleWhy ?? 'Mark it done: it moves to Settled and stays searchable',
             onSelect: perform({ action: 'settle' }),
           },
+      { separator: true },
+      {
+        label: 'Copy link',
+        hint: copyKey ?? undefined,
+        onSelect: () => void copyText(`${window.location.origin}${sessionPath(session.id)}`),
+      },
+      { label: 'Copy ID', onSelect: () => void copyText(session.id) },
       { separator: true },
       {
         label: 'Archive',
@@ -297,54 +297,18 @@ export function MenuEntries({ entries, close }: { entries: ContextMenuEntry[]; c
   );
 }
 
-/**
- * A Session's `⋯` menu. The row shows it on hover; the open Session's header shows it too (`placement="header"`), drawn
- * with the header's `face`. A row passes the `actions` it also opens on right-click.
- */
-export function SessionMenu({
-  session,
-  placement = 'row',
-  face,
-  first,
-  actions,
-  onPopOut,
-}: {
-  session: Session;
-  placement?: 'row' | 'header';
-  /** The button's classes in the header, to match the buttons beside it. */
-  face?: string;
-  /** Items the header's menu lists above the lifecycle ones, such as Restart agent session. */
-  first?: (close: () => void) => ReactNode;
-  /** The rows the menu lists, when the caller holds them; else the Session's own. */
-  actions?: () => ContextMenuEntry[];
-  onPopOut?: () => void;
-}) {
-  const own = useSessionActions(session, onPopOut);
+/** A Session's `⋯` menu, shown on the row on hover. A row passes the `actions` it also opens on right-click. */
+export function SessionMenu({ session, actions }: { session: Session; actions?: () => ContextMenuEntry[] }) {
+  const own = useSessionActions(session);
   return (
     <>
-      <div
-        className={
-          placement === 'row'
-            ? 'absolute top-1/2 right-1.5 -translate-y-1/2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100'
-            : 'flex-none'
-        }
-      >
+      <div className="absolute top-1/2 right-1.5 -translate-y-1/2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100">
         <MenuButton
-          label={placement === 'row' ? `Actions for ${session.title}` : 'Session actions'}
-          title="Pin, settle or archive"
-          face={placement === 'row' ? `${ROW_BUTTON} w-7 p-0` : face}
+          label={`Actions for ${session.title}`}
+          title="Pin, settle, copy or archive"
+          face={`${ROW_BUTTON} w-7 p-0`}
           width="w-64"
-          menuChildren={(close) => (
-            <>
-              {first && (
-                <>
-                  {first(close)}
-                  <div className="my-1 border-t border-line" />
-                </>
-              )}
-              <MenuEntries entries={(actions ?? own.entries)()} close={close} />
-            </>
-          )}
+          menuChildren={(close) => <MenuEntries entries={(actions ?? own.entries)()} close={close} />}
         >
           <span aria-hidden className="flex size-4 items-center justify-center text-base leading-none">
             ⋯
@@ -353,70 +317,5 @@ export function SessionMenu({
       </div>
       {actions ? null : own.dialog}
     </>
-  );
-}
-
-/**
- * Add to group / Move to group (t3code's group dialog): the groups that still have an open Session, then a name to
- * type. Typing a listed group's name joins it; any other name, a settled group's included, makes a new group.
- */
-export function GroupDialog({ sessions, onClose }: { sessions: Session[]; onClose: () => void }) {
-  const groups = useSessionGroups();
-  const actions = useSessionGroupActions();
-  const [name, setName] = useState('');
-  const first = useRef<HTMLInputElement>(null);
-  const listed = (groups.data?.groups ?? []).filter((group) => group.open > 0);
-  const typed = name.trim();
-  const match = listed.find((group) => group.name.trim().toLowerCase() === typed.toLowerCase());
-  const moving = sessions.some((one) => one.group_id !== null);
-  const error = actions.join.error ?? actions.create.error;
-  const joinAll = async (to: JoinGroup) => {
-    for (const one of sessions) await actions.join.mutateAsync({ sessionId: one.id, to });
-    onClose();
-  };
-  return (
-    <ConfirmDialog
-      title={moving ? 'Move to group' : 'Add to group'}
-      action={match || typed === '' ? (match ? `Join ${match.name}` : 'Create group') : 'Create group'}
-      disabled={typed === '' || actions.join.isPending}
-      pending={actions.join.isPending}
-      error={error?.message ?? null}
-      initialFocus={first}
-      onCancel={onClose}
-      onConfirm={() => void joinAll(match ? { group_id: match.id } : { name: typed }).catch(() => undefined)}
-    >
-      <div className="flex flex-col gap-2">
-        {listed.length > 0 && (
-          <ul aria-label="Groups" className="m-0 flex max-h-48 list-none flex-col gap-0.5 overflow-y-auto p-0">
-            {listed.map((group) => (
-              <li key={group.id}>
-                <button
-                  type="button"
-                  disabled={actions.join.isPending || sessions.every((one) => one.group_id === group.id)}
-                  onClick={() => void joinAll({ group_id: group.id }).catch(() => undefined)}
-                  className="flex w-full cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-2 py-1 text-left text-[13px] hover:bg-neutral-200 disabled:cursor-default disabled:opacity-60"
-                >
-                  {group.icon && <span aria-hidden>{group.icon}</span>}
-                  <span className="min-w-0 flex-1 truncate">{group.name}</span>
-                  <span className="font-mono text-[11px] text-neutral-600">{group.open}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        <label className="flex flex-col gap-1 text-xs font-semibold">
-          {listed.length > 0 ? 'Or a new group' : 'Group name'}
-          <input
-            data-compact
-            ref={first}
-            value={name}
-            maxLength={80}
-            placeholder="Checkout redesign"
-            onChange={(event) => setName(event.target.value)}
-            className="rounded-md border border-divider bg-card px-2 py-1 text-[13px] font-normal text-text outline-none focus:border-accent-400"
-          />
-        </label>
-      </div>
-    </ConfirmDialog>
   );
 }

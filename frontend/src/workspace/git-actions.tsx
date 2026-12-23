@@ -345,7 +345,7 @@ export function GitActionsRow({
           onCancel={() => setOnDefault(null)}
         >
           The console does not push to {branch}. {say(GIT_ACTION_LABELS[onDefault])} moves the work to a new branch
-          first, named by Settings › Worktrees › Branch naming, and runs there.
+          first, named under ops/, and runs there.
         </ConfirmDialog>
       )}
       {hookFor && (

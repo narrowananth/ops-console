@@ -3,11 +3,11 @@
 import { LoginKeychain } from './keychain/keychain';
 import { answerAskpass } from './machine/admin-key';
 import { findOp } from './secrets/op-bin';
-import { secretParts } from './secrets/secret-parts';
+import { resolvingKeychain } from './secrets/secret-references';
 
 process.exitCode = await answerAskpass(
-  secretParts(new LoginKeychain(process.env.OPS_CONSOLE_KEYCHAIN_SERVICE || undefined), async () =>
+  resolvingKeychain(new LoginKeychain(process.env.OPS_CONSOLE_KEYCHAIN_SERVICE || undefined), async () =>
     findOp(process.env.PATH ?? ''),
-  ).keychain,
+  ),
   (text) => process.stdout.write(text),
 );

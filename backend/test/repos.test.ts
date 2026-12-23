@@ -2,7 +2,6 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { GitHost } from '@ops-console/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { McpServersService } from '../src/mcp/mcp-servers.service';
@@ -269,21 +268,7 @@ describe('origin urls', () => {
     ['https://git.example.com/acme/api.git', 'local', null],
     [null, 'local', null],
   ])('%s', (url, host, slug) => {
-    expect(parseRemote(url)).toEqual({ host, slug, server: null });
-  });
-
-  it('reads a self-hosted server the operator added an account for as that host', () => {
-    const servers = [{ server: 'git.example.com', host: GitHost.Gitlab }];
-    expect(parseRemote('git@git.example.com:group/api.git', servers)).toEqual({
-      host: 'gitlab',
-      slug: 'group/api',
-      server: 'git.example.com',
-    });
-    expect(parseRemote('https://other.example.com/acme/api.git', servers)).toEqual({
-      host: 'local',
-      slug: null,
-      server: null,
-    });
+    expect(parseRemote(url)).toEqual({ host, slug });
   });
 });
 

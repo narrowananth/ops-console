@@ -544,7 +544,9 @@ export function TerminalsDock({
                         ? { left: 0, right: 0, top: offset, height: share }
                         : { top: 0, bottom: 0, left: offset, width: share }
                   }
-                  className={`absolute ${on && slot > 0 ? (vertical ? 'border-t border-line' : 'border-l border-line') : ''} ${
+                  // A process not on show stays in the box, under the ones on show: it takes no pointer, so a click, the
+                  // wheel and a selection reach the terminal under it.
+                  className={`absolute ${on ? '' : 'pointer-events-none invisible'} ${on && slot > 0 ? (vertical ? 'border-t border-line' : 'border-l border-line') : ''} ${
                     on && shown.length > 1 && one.id === current.id ? 'shadow-[inset_0_2px_0_var(--color-accent)]' : ''
                   }`}
                 >

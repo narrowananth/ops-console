@@ -1,15 +1,10 @@
 import { MAX_AUTO_SETTLE_DAYS, MIN_AUTO_SETTLE_DAYS, type SessionLifecycleSetting } from '@ops-console/shared';
 import { useState } from 'react';
-import { z } from 'zod';
 import { Section } from '../app/page';
 import { Empty } from '../components/ui/empty';
 import { Toggle } from '../components/ui/toggle';
-import { useStored } from '../lib/remember';
-import { useSessionGroups, useSetSessionGroupsEnabled } from '../lib/session-groups-queries';
 import { usePatchSessionLifecycle, useSessionLifecycleSetting } from '../lib/session-lifecycle-queries';
-import { WORKING_SECTION_KEY } from '../workspace/inbox-settings';
-import { ApprovalGrantsSection, CompactionSection, UsageLimitsSection } from './agent-runtime-sections';
-import { ManagedSetting } from './managed-setting';
+import { UsageLimitsSection } from './agent-runtime-sections';
 import { SettingRow, type SettingRowProps } from './setting-row';
 
 const FIELD =
@@ -17,41 +12,10 @@ const FIELD =
 
 const Row = (props: SettingRowProps) => <SettingRow wrap {...props} />;
 
-/**
- * Session groups on or off for this console (t3code's per-machine switch). Off, Sessions list on their own and agents
- * neither see nor change groups; the groups are kept and show again when it is turned back on.
- */
-function GroupsRow() {
-  const groups = useSessionGroups();
-  const set = useSetSessionGroupsEnabled();
-  const enabled = set.isPending ? set.variables : (groups.data?.enabled ?? false);
-  return (
-    <Row
-      setting="session-groups"
-      title="Session groups"
-      text={
-        set.isError
-          ? `Not saved: ${set.error.message}`
-          : 'Keep Sessions with a shared goal together, across Repos. Off, they list on their own and agents leave groups alone; the groups come back when it is on.'
-      }
-    >
-      <ManagedSetting path="session_groups">
-        <Toggle
-          label="Session groups"
-          checked={enabled}
-          disabled={groups.isPending}
-          onChange={(on) => set.mutate(on)}
-        />
-      </ManagedSetting>
-    </Row>
-  );
-}
-
-/** Settings › Sessions: the auto-settle rules and the Working section. */
+/** Settings › Sessions: the auto-settle rules and Auto-resume. */
 export function SessionsSettingsPane() {
   const setting = useSessionLifecycleSetting();
   const patch = usePatchSessionLifecycle();
-  const [workingOn, setWorkingOn] = useStored(WORKING_SECTION_KEY, z.boolean(), true);
   if (setting.isPending) return <Empty>Reading the Session settings…</Empty>;
   if (setting.isError) return <Empty>Could not read the Session settings: {setting.error.message}</Empty>;
   const rules = setting.data;
@@ -64,19 +28,7 @@ export function SessionsSettingsPane() {
         </p>
       )}
       <AutoSettleSection rules={rules} save={save} />
-      <Section title="Inbox" sub="How this browser groups the Sessions inbox.">
-        <Row
-          setting="working-section"
-          title="Working section"
-          text="Active Sessions whose run is going list under Working. Off, they stay in Active."
-        >
-          <Toggle label="Working section" checked={workingOn} onChange={setWorkingOn} />
-        </Row>
-        <GroupsRow />
-      </Section>
       <UsageLimitsSection />
-      <CompactionSection />
-      <ApprovalGrantsSection />
     </div>
   );
 }

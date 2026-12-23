@@ -1,11 +1,9 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Post, Put } from '@nestjs/common';
-import { type CliProxy, cliProxyKeySchema, Scope } from '@ops-console/shared';
+import { type CliProxy, cliProxyKeySchema } from '@ops-console/shared';
 import { parseInput } from '../common/errors';
-import { RequiresScope, TakesSecret } from '../remote/route-scope';
 import { CliProxyService } from './cliproxy.service';
 
 /** CLIProxy as the Claude account hub. Turning it on and its address go through `PATCH /settings` key `cliproxy`. */
-@RequiresScope(Scope.Accounts)
 @Controller('cliproxy')
 export class CliProxyController {
   constructor(@Inject(CliProxyService) private readonly cliProxy: CliProxyService) {}
@@ -16,7 +14,6 @@ export class CliProxyController {
   }
 
   @Put('key')
-  @TakesSecret()
   async saveKey(@Body() body: unknown): Promise<{ data: CliProxy }> {
     return { data: await this.cliProxy.saveKey(parseInput(cliProxyKeySchema, body, 'body').key) };
   }

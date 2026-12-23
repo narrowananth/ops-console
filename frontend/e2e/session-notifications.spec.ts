@@ -433,15 +433,4 @@ test('Only when a Session needs you skips finished turns and keeps the ones that
   // No completion chime either: only the notes for a Session that needs the operator.
   await expect.poll(async () => (await played(page)).includes(987.8)).toBe(true);
   expect(await played(page)).not.toContain(784);
-
-  // Device join requests is on by default, with Not now's mute shown and undone here.
-  const joins = page.getByRole('switch', { name: 'Device join requests' });
-  await expect(joins).toBeChecked();
-  await page.evaluate(() =>
-    localStorage.setItem('ops-console:notify.device-requests-muted-until', String(Date.now() + 60_000)),
-  );
-  await page.reload();
-  await expect(page.getByText(/^Muted until /)).toBeVisible();
-  await page.getByRole('button', { name: 'Unmute' }).click();
-  await expect(page.getByText(/^Muted until /)).toHaveCount(0);
 });

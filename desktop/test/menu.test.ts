@@ -10,7 +10,6 @@ function recorder() {
     openExternal: (url) => calls.push(`external ${url}`),
     showDaemonLog: () => calls.push('log'),
     restartDaemon: () => calls.push('restart'),
-    openPairedConsole: (origin) => calls.push(`console ${origin}`),
     useCustomFrontend: () => calls.push('custom'),
     restoreBundledFrontend: () => calls.push('bundled'),
     pasteAsText: () => calls.push('paste'),
@@ -18,7 +17,7 @@ function recorder() {
   return { actions, calls };
 }
 
-const none: MenuState = { pairedConsoles: [], savedFrontend: null, savedFrontendAvailable: true };
+const none: MenuState = { savedFrontend: null, savedFrontendAvailable: true };
 const items = (menu: MenuItemConstructorOptions | undefined) => (menu?.submenu ?? []) as MenuItemConstructorOptions[];
 const titles = (template: MenuItemConstructorOptions[]) => template.map((menu) => menu.label ?? menu.role);
 const find = (menu: MenuItemConstructorOptions | undefined, label: string) =>
@@ -70,32 +69,5 @@ describe('the menus', () => {
     expect(find(ampersand, '/home/ada/R&&D/dist')).toBeDefined();
     expect(find(ampersand, 'Saved frontend unavailable')).toBeUndefined();
     expect(calls).toEqual(['custom', 'bundled']);
-  });
-
-  it('list each paired console in the Window menu, to open again', () => {
-    const { actions, calls } = recorder();
-    const template = menuTemplate('darwin', actions, {
-      ...none,
-      pairedConsoles: ['https://devbox.example-tailnet.ts.net'],
-    });
-    click(find(template[4], 'Open https://devbox.example-tailnet.ts.net'));
-    expect(calls).toEqual(['console https://devbox.example-tailnet.ts.net']);
-  });
-
-  it('link an SSH host, a WSL distribution on Windows only, or another console from File', () => {
-    const { actions, calls } = recorder();
-    const mac = menuTemplate('darwin', actions, none)[1];
-    expect(find(mac, 'Link WSL Distribution…')).toBeUndefined();
-    click(find(mac, 'Link SSH Host…'));
-    click(find(mac, 'Link Another Console…'));
-    click(find(mac, 'Environments…'));
-    expect(items(mac).at(-1)).toMatchObject({ role: 'close' });
-    click(find(menuTemplate('win32', actions, none)[0], 'Link WSL Distribution…'));
-    expect(calls).toEqual([
-      'page /settings?tab=environments&add=ssh',
-      'page /settings?tab=environments&add=console',
-      'page /settings?tab=environments',
-      'page /settings?tab=environments&add=wsl',
-    ]);
   });
 });

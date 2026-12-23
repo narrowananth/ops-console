@@ -69,14 +69,16 @@ out. T3 Code's preview has each of these; this spec brings them to the Browser p
     and closes the Session's tabs. "Clear … cookies" clears the jar in use, after a confirm.
 15. Settings › Browser lists the named profiles, each with its cookies and the Sessions using it: add (20 at most),
     rename, clear, delete (its Sessions go back to their own jar) and "Import cookies…" from a browser on this machine,
-    for every site or the ones named. It sets the jar a new Session starts with.
+    for every site or the ones named. It sets the jar a new Session starts with. The browsers it reads are Google
+    Chrome, Microsoft Edge and Firefox, plus Safari on macOS. Chrome and Edge on Windows are left out because their
+    cookies are locked to Windows' DPAPI. Safari's cookie file needs Full Disk Access for Ops Console, and the import
+    says so when macOS refuses it.
 
 ### Settings › Browser
 
-16. Settings › Browser holds: agent browser access, where conversation links open, the search engine (or a custom
-    `https://…%s` address), a new tab's page size, zoom and color scheme, the mini player, recording frame rate and
-    input marks, the cookie profiles and the Preview tunnel. Each is a daemon setting, so it holds on every browser
-    and Paired device.
+16. Settings › Browser holds: agent browser access, where conversation links open, the search engine (Google or
+    Bing), a new tab's page size, zoom and color scheme, the mini player, recording frame rate and input marks and the
+    cookie profiles. Each is a daemon setting, so it holds in every browser.
 
 ### Preview tunnel
 

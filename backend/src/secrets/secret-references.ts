@@ -1,6 +1,7 @@
-import { ErrorCode, isSecretReference, type SecretCheckResult, type SecretReferenceUse } from '@ops-console/shared';
+import { ErrorCode, isSecretReference } from '@ops-console/shared';
 import { ApiError } from '../common/errors';
 import type { Keychain } from '../keychain/keychain';
+import { OnePassword } from './onepassword';
 import { rememberSecret } from './secret-values';
 
 /** A Secret provider: reads the secrets its references name, in order. */
@@ -94,62 +95,30 @@ export class SecretResolver {
     }
     return secrets;
   }
-
-  /** Whether `reference` resolves, read afresh. Says how long the secret is, never what it is. */
-  async check(reference: string): Promise<SecretCheckResult> {
-    this.kept.delete(reference);
-    try {
-      const value = (await this.read([reference])).get(reference);
-      if (value === undefined) return { ok: false, message: `No Secret provider reads ${reference}.` };
-      if (value === '') return { ok: false, message: 'It resolved to an empty value.' };
-      return { ok: true, message: `It resolved to a secret of ${value.length} characters.` };
-    } catch (error) {
-      return { ok: false, message: error instanceof Error ? error.message : String(error) };
-    }
-  }
-
-  /** Reads afresh from now on: the account changed. */
-  forget(): void {
-    this.kept.clear();
-  }
 }
 
 /**
  * The Keychain with Secret references read through: an item may hold `op://…` (or JSON with such strings) and every
- * reader gets the secret, while the item keeps the reference. Writes and deletes go straight through. Knows which
- * items hold references, from each value the Keychain reads or writes.
+ * reader gets the secret, while the item keeps the reference. Writes and deletes go straight through.
  */
 export class ResolvingKeychain implements Keychain {
-  private readonly holding = new Map<string, string[]>();
-
   constructor(
     private readonly inner: Keychain,
     private readonly resolver: SecretResolver,
-  ) {
-    inner.watchValues?.((key, value) => this.note(key, value));
-  }
+  ) {}
 
-  private note(key: string, value: string | null): void {
-    const references = value === null ? [] : referencesIn(value);
-    if (references.length > 0) this.holding.set(key, references);
-    else this.holding.delete(key);
-  }
-
-  async set(key: string, value: string): Promise<void> {
-    await this.inner.set(key, value);
-    this.note(key, value);
+  set(key: string, value: string): Promise<void> {
+    return this.inner.set(key, value);
   }
 
   async get(key: string): Promise<string | null> {
     const value = await this.inner.get(key);
     if (value === null) return null;
-    this.note(key, value);
     return this.resolver.resolve(value);
   }
 
-  async delete(key: string): Promise<void> {
-    await this.inner.delete(key);
-    this.note(key, null);
+  delete(key: string): Promise<void> {
+    return this.inner.delete(key);
   }
 
   manifest(): string[] | null {
@@ -159,11 +128,9 @@ export class ResolvingKeychain implements Keychain {
   watchValues(listener: (key: string, value: string) => void): void {
     this.inner.watchValues?.(listener);
   }
+}
 
-  /** The items that hold Secret references, by key. */
-  uses(): SecretReferenceUse[] {
-    return [...this.holding]
-      .map(([key, references]) => ({ key, references }))
-      .sort((a, b) => a.key.localeCompare(b.key));
-  }
+/** Wraps `keychain` so Secret references in its items resolve through 1Password's `op`, found by `findOp`. */
+export function resolvingKeychain(keychain: Keychain, findOp: () => Promise<string | null>): ResolvingKeychain {
+  return new ResolvingKeychain(keychain, new SecretResolver([new OnePassword(findOp)]));
 }

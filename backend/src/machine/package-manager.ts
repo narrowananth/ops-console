@@ -65,9 +65,6 @@ const MAC_BREW: Partial<Record<LocalToolId, string[]>> = {
   glab: ['install', 'glab'],
   uvx: ['install', 'uv'],
   'cursor-agent': ['install', '--cask', 'cursor-cli'],
-  // The standalone app: its binary is the CLI, and it brings the network extension and the sign-in window. The formula's
-  // `tailscaled` would have to run as root through `sudo brew services`.
-  tailscale: ['install', '--cask', 'tailscale-app'],
 };
 
 /** Homebrew on Linux, where the operator has it, takes the same formulae and taps, and no cask. */
@@ -88,7 +85,6 @@ const WINGET: Partial<Record<LocalToolId, string>> = {
   glab: 'GLab.GLab',
   uvx: 'astral-sh.uv',
   npx: 'OpenJS.NodeJS.LTS',
-  tailscale: 'Tailscale.Tailscale',
 };
 
 /** Docker Desktop on Windows: shown to run, not installed by the console, since it needs WSL and a restart. */
@@ -288,7 +284,6 @@ const SYSTEM: Partial<Record<LocalToolId, Partial<Record<SystemManager, string[]
   glab: { pacman: ['glab'] },
   uvx: { dnf: ['uv'], pacman: ['uv'] },
   npx: { 'apt-get': ['nodejs', 'npm'], dnf: ['nodejs', 'npm'], pacman: ['nodejs', 'npm'] },
-  tailscale: { dnf: ['tailscale'], pacman: ['tailscale'] },
 };
 
 /** How to get each program by hand where the console has no route on this OS. */
@@ -302,7 +297,6 @@ const BY_HAND: Partial<Record<LocalToolId, string>> = {
   'cursor-agent': "Install Cursor's CLI from cursor.com/cli",
   pup: 'Get it from github.com/datadog-labs/pup',
   bkt: 'Get it from github.com/avivsinai/bitbucket-cli',
-  tailscale: 'Install Tailscale from tailscale.com/download',
 };
 
 /** What a Linux distribution with this package manager has, and whether the console's `sudo` can run it. */
@@ -496,8 +490,6 @@ function vendorLinux(id: LocalToolId, arch: string, manager: SystemManager | nul
       return [{ label: 'Cursor', command: 'curl https://cursor.com/install -fsS | bash' }];
     case 'brew':
       return [{ label: 'Homebrew', command: BREW_SCRIPT }];
-    case 'tailscale':
-      return [{ label: 'Tailscale', command: 'curl -fsSL https://tailscale.com/install.sh | sh' }];
     default:
       return [];
   }

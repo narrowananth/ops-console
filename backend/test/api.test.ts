@@ -21,8 +21,8 @@ afterEach(async () => {
 const NO_OTLP = { traces_url: null, logs_url: null, metrics_url: null };
 /** Settings › General › Carry on runs after a restart, on; and no planned stop recorded. */
 const RESTART = { continue_after_restart: true, planned_restart: null };
-/** Diagnostics' Logging, at Info with no pushed events; and no 1Password account picked. */
-const LOGGING = { daemon_log: { level: 'info', websocket_events: false }, onepassword_account: '' };
+/** Diagnostics' Logging, at Info with no pushed events. */
+const LOGGING = { daemon_log: { level: 'info', websocket_events: false } };
 
 const auth = (daemon: TestDaemon) => ({ Authorization: `Bearer ${daemon.token}` });
 

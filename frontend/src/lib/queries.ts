@@ -8,7 +8,6 @@ import {
   type AgentCliId,
   type AgentRuntimeSetting,
   type AnswerAttachments,
-  type ApprovalRemember,
   ApprovalStatus,
   type AwsSsoProfile,
   accessCeilingViewSchema,
@@ -26,7 +25,6 @@ import {
   alertEventSchema,
   alertListItemSchema,
   alertSummarySchema,
-  approvalGrantSchema,
   approvalSchema,
   awsProfileListSchema,
   type BrowserState,
@@ -117,7 +115,6 @@ import {
   policySummarySchema,
   prCommentSchema,
   prFileContentSchema,
-  promptSuggestionSchema,
   pullRequestDetailSchema,
   pullRequestDraftSchema,
   pullRequestListSchema,
@@ -181,7 +178,7 @@ import {
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { z } from 'zod';
-import { ApiError, apiCommand, apiGet, apiGetTrustedList, apiSend, apiUpload, localGet } from './api';
+import { ApiError, apiCommand, apiGet, apiGetTrustedList, apiSend, apiUpload } from './api';
 import { PREFERRED_EDITOR } from './editors';
 import { randomId } from './random-id';
 import { readStored } from './remember';
@@ -203,7 +200,6 @@ export const queryKeys = {
   cliProxy: ['cliproxy'] as const,
   relay: ['relay'] as const,
   approvals: ['approvals'] as const,
-  approvalGrants: ['approvals', 'grants'] as const,
   accessCeiling: ['access-ceiling'] as const,
   policy: ['policy'] as const,
   accessLimits: (sessionId: string) => ['sessions', sessionId, 'access-limits'] as const,
@@ -213,7 +209,6 @@ export const queryKeys = {
   connections: ['connections'] as const,
   repos: ['repos'] as const,
   sessions: ['sessions'] as const,
-  sessionGroups: ['session-groups'] as const,
   agentRuns: ['sessions', 'runs'] as const,
   privacyStorage: ['privacy', 'storage'] as const,
   branches: (repoId: string) => ['branches', repoId] as const,
@@ -254,26 +249,16 @@ export const queryKeys = {
   skillMenu: ['skill-menu'] as const,
   updates: ['updates'] as const,
   agentClis: ['updates', 'agent-clis'] as const,
-  remoteAccess: ['remote-access'] as const,
   desktopApp: ['desktop-app'] as const,
-  tailscaleCheck: ['remote-access', 'tailscale'] as const,
   maintenance: ['maintenance'] as const,
   backgroundActivity: ['background-activity'] as const,
-  storageCleanup: ['storage-cleanup'] as const,
-  pairedDevices: ['paired-devices'] as const,
-  mcpClients: ['mcp-clients'] as const,
-  mcpApprovalRequest: (id: string) => ['mcp-clients', 'requests', id] as const,
-  pairingCodes: ['pairing-codes'] as const,
-  signIns: ['sign-ins'] as const,
-  scriptTokens: ['script-tokens'] as const,
 };
 
 /** `poll`: asks every second and a half, while the console restarts on a new version. */
 export function useHealth(poll = false) {
   return useQuery({
     queryKey: queryKeys.health,
-    // This console's own health, whichever environment the tab shows: the switcher tells a Linked one that is down.
-    queryFn: () => localGet('/health', z.object({ data: healthSchema })),
+    queryFn: () => apiGet('/health', z.object({ data: healthSchema })),
     enabled: sessionToken() !== null,
     retry: false,
     refetchInterval: poll ? 1500 : false,
@@ -878,9 +863,8 @@ export function usePendingApprovals() {
   });
 }
 
-/** Yes or no on an Approval; a yes may be remembered for the Session or always, a no may cancel the turn. */
+/** Yes or no on an Approval; a no may cancel the turn. */
 export function useDecideApproval() {
-  const client = useQueryClient();
   return useMutation({
     mutationFn: ({
       id,
@@ -888,30 +872,8 @@ export function useDecideApproval() {
     }: {
       id: string;
       decision: ApprovalStatus.Approved | ApprovalStatus.Denied;
-      remember?: ApprovalRemember;
       cancel?: boolean;
     }) => apiCommand(`/approvals/${id}/decision`, body, z.object({ data: approvalSchema })),
-    onSuccess: (_answer, { remember }) => {
-      if (remember !== undefined) void client.invalidateQueries({ queryKey: queryKeys.approvalGrants });
-    },
-  });
-}
-
-/** The remembered yeses, for Settings › Sessions. */
-export function useApprovalGrants() {
-  return useQuery({
-    queryKey: queryKeys.approvalGrants,
-    queryFn: () =>
-      apiGet('/approvals/grants', z.object({ data: z.array(approvalGrantSchema) })).then((body) => body.data),
-  });
-}
-
-/** Forgets a remembered yes: the next such request asks again. */
-export function useRemoveApprovalGrant() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => apiSend('DELETE', `/approvals/grants/${id}`, undefined, z.undefined()),
-    onSettled: () => void client.invalidateQueries({ queryKey: queryKeys.approvalGrants }),
   });
 }
 
@@ -1780,7 +1742,7 @@ export function useStartSideChat(parentId: string) {
 export function useCreateAnonymousSession() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (input: { title?: string; group_id?: string } = {}) =>
+    mutationFn: (input: { title?: string } = {}) =>
       apiSend('POST', '/sessions', { kind: 'anonymous', ...input }, z.object({ data: sessionSchema })).then(
         (body) => body.data,
       ),
@@ -1797,7 +1759,6 @@ export function useCreateRepoSession() {
       from_origin?: boolean;
       new_branch?: boolean;
       workspace_mode?: WorkspaceMode;
-      group_id?: string;
     }) => apiSend('POST', '/sessions', input, z.object({ data: sessionSchema })).then((body) => body.data),
     onSuccess: (session) => addSession(client, session),
   });
@@ -3083,17 +3044,5 @@ export function useRemoveKeybinding() {
   return useMutation({
     mutationFn: (rule: KeybindingRule) => apiSend('POST', '/keybindings/removals', rule, keybindingsBody),
     onSuccess: (state) => client.setQueryData(queryKeys.keybindings, state),
-  });
-}
-
-/** Prompt suggestions: the next message predicted after a Session's last turn; `session.prompt_suggested` sets it. */
-export function usePromptSuggestion(sessionId: string, enabled: boolean) {
-  return useQuery({
-    queryKey: ['prompt-suggestion', sessionId] as const,
-    queryFn: () =>
-      apiGet(`/sessions/${sessionId}/prompt-suggestion`, z.object({ data: promptSuggestionSchema.nullable() })).then(
-        (body) => body.data,
-      ),
-    enabled,
   });
 }

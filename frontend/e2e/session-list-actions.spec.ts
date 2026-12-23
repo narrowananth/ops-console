@@ -28,17 +28,17 @@ test('an unread row is bold with a dot, and opening it marks it read', async ({ 
   await expect(row.getByRole('img', { name: 'Unread' })).toHaveCount(0);
 });
 
-test('right-click and Shift+F10 open the row menu: Pin, Settle and Archive', async ({ page }) => {
+test('right-click and Shift+F10 open the row menu: Pin, Settle, Copy link, Copy ID and Archive', async ({ page }) => {
   await routeInbox(page, [fakeSession({ id: 's1', title: 'Fix the cart' })]);
   await open(page);
 
   await rowOf(page, 'Fix the cart').click({ button: 'right' });
-  await expect(page.getByRole('menuitem')).toHaveText(['Pin', 'Settle', 'Archive']);
+  await expect(page.getByRole('menuitem')).toHaveText(['Pin', 'Settle', /^Copy link/, 'Copy ID', 'Archive']);
   await page.keyboard.press('Escape');
 
   await rowOf(page, 'Fix the cart').getByRole('button').first().focus();
   await page.keyboard.press('Shift+F10');
-  await expect(page.getByRole('menuitem')).toHaveText(['Pin', 'Settle', 'Archive']);
+  await expect(page.getByRole('menuitem')).toHaveText(['Pin', 'Settle', /^Copy link/, 'Copy ID', 'Archive']);
 });
 
 test('Mod+click and Shift+click build a Selection; its bar settles them all, and Escape clears it', async ({
@@ -148,4 +148,21 @@ test('the palette offers Mark unread disabled for a Session with no finished tur
   const row = palette.getByRole('option', { name: /Mark unread/ });
   await expect(row).toContainText('No turn has finished yet');
   await expect(row).toHaveAttribute('aria-disabled', 'true');
+});
+
+test('Settled sits at the foot of the Sessions list, below a short Active list', async ({ page }) => {
+  await routeInbox(page, [
+    fakeSession({ id: 's1', title: 'Fix the cart' }),
+    fakeSession({ id: 's2', title: 'Old work', settled_at: '2026-01-01T00:00:00.000Z' }),
+  ]);
+  await open(page);
+  const dock = page.locator('[data-settled-dock]');
+  await expect(dock).toContainText('Settled');
+  const list = await page.getByRole('heading', { name: 'Sessions' }).locator('xpath=ancestor::aside[1]').boundingBox();
+  const box = await dock.boundingBox();
+  const active = await rowOf(page, 'Fix the cart').boundingBox();
+  if (!list || !box || !active) throw new Error('not drawn');
+  // Far below the one Active row, flush with the list's foot.
+  expect(box.y - (active.y + active.height)).toBeGreaterThan(200);
+  expect(Math.abs(list.y + list.height - (box.y + box.height))).toBeLessThan(40);
 });

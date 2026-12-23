@@ -39,8 +39,6 @@ import {
   useRunControls,
 } from '../lib/queries';
 import { readStored, setStored } from '../lib/remember';
-import { useSessionGroupActions, useSessionGroups } from '../lib/session-groups-queries';
-import { useRegenerateTitle } from '../lib/text-generation-queries';
 import { GENERAL_SECTION_LABELS } from '../settings/general-pane';
 import { orderRepos, useRepoOrder } from '../settings/general-preferences';
 import { TABS } from '../settings/tabs';
@@ -63,7 +61,7 @@ import {
 } from './palette-logic';
 import { showPaletteNotice } from './palette-notice';
 import { repoSearchPathTerm } from './palette-search';
-import { openPaletteDialog, toggleSearch } from './palette-store';
+import { toggleSearch } from './palette-store';
 import { newSessionPromptLink, sessionPromptLink } from './prompt-links';
 import {
   type AppearanceMode,
@@ -107,7 +105,6 @@ const OWN_ROWS = new Set<KeybindingCommand>([
   'session.toggleRead',
   'session.recent.next',
   'session.recent.previous',
-  'session.regenerateTitle',
 ]);
 
 /** Pages of Ops Console the palette opens, with words people search them by. */
@@ -167,9 +164,6 @@ export function usePaletteSources(query: string, open: boolean): PaletteSources 
   const act = useLifecycleAct();
   const appearance = useAppearanceMode();
   const runs = useAgentRuns();
-  const regenerate = useRegenerateTitle();
-  const groups = useSessionGroups();
-  const groupActions = useSessionGroupActions();
   const cloneFolder = useCloneFolder();
   const pickFolder = usePickFolder();
   const importRepo = useImportRepo();
@@ -377,10 +371,6 @@ export function usePaletteSources(query: string, open: boolean): PaletteSources 
         act,
         run: runs.data?.find((one) => one.session.id === activeSession.id),
         controls,
-        regenerate,
-        groupsOn: groups.data?.enabled ?? false,
-        leaveGroup: (id) =>
-          groupActions.leave.mutate(id, { onError: (error) => showPaletteNotice(error.message, true) }),
         navigate,
       }),
     );
@@ -697,15 +687,12 @@ type SessionMenuContext = {
   act: ReturnType<typeof useLifecycleAct>;
   run: AgentRun | undefined;
   controls: ReturnType<typeof useRunControls>;
-  regenerate: ReturnType<typeof useRegenerateTitle>;
-  groupsOn: boolean;
-  leaveGroup: (sessionId: string) => void;
   navigate: ReturnType<typeof useNavigate>;
 };
 
 /**
  * The open Session's menu (t3code lists the thread's menu): pin, settle or reopen, mark read or unread, the usage limit's Resume and Cancel
- * auto-resume, groups, Regenerate title, Copy branch, linked pull requests, auto-settle and archive. Rename has no row, as in t3code; Copy link and Copy Session ID are rows of their own.
+ * auto-resume, Copy branch, linked pull requests, auto-settle and archive. Rename has no row, as in t3code; Copy link and Copy Session ID are rows of their own.
  */
 function sessionActions(session: Session, ctx: SessionMenuContext): PaletteEntry[] {
   const { act } = ctx;
@@ -783,38 +770,6 @@ function sessionActions(session: Session, ctx: SessionMenuContext): PaletteEntry
       });
     }
   }
-  if (ctx.groupsOn) {
-    rows.push({
-      kind: 'action',
-      value: 'session-action:group',
-      title: session.group_id ? 'Move to group…' : 'Add to group…',
-      searchTerms: ['group', 'organize', 'folder', 'move'],
-      run: () => openPaletteDialog({ kind: 'group', session }),
-    });
-    if (session.group_id) {
-      rows.push({
-        kind: 'action',
-        value: 'session-action:ungroup',
-        title: 'Remove from group',
-        searchTerms: ['ungroup', 'group', 'remove'],
-        run: () => ctx.leaveGroup(session.id),
-      });
-    }
-  }
-  rows.push({
-    kind: 'action',
-    value: 'session-action:regenerate-title',
-    title: 'Regenerate title',
-    description: 'Write the title again from the whole conversation',
-    searchTerms: ['regenerate', 'title', 'rename', 'name'],
-    shortcutCommand: 'session.regenerateTitle',
-    run: () =>
-      ctx.regenerate.mutate(session.id, {
-        onSuccess: (done) =>
-          showPaletteNotice(done.outcome === 'renamed' ? `Renamed “${done.title}”` : `Kept “${done.title}”`),
-        onError: failed,
-      }),
-  });
   if (session.branch) {
     const branch = session.branch;
     rows.push({

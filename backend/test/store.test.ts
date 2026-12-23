@@ -63,9 +63,12 @@ const LIFECYCLE_AFTER_MIGRATION = {
 };
 
 /** Later migrations give `sessions` the columns of a PR action Session and drop `run_blocked_hosts`. */
+// `group_id` stays in the table, always null: SQLite drops no column a foreign key names without rebuilding the table.
 const withoutPrAction = (row: Row): Row =>
   Object.fromEntries(
-    Object.entries(row).filter(([name]) => !name.startsWith('pr_action') && name !== 'run_blocked_hosts'),
+    Object.entries(row).filter(
+      ([name]) => !name.startsWith('pr_action') && name !== 'run_blocked_hosts' && name !== 'group_id',
+    ),
   );
 
 describe('state.db migrations', () => {
@@ -201,8 +204,8 @@ describe('migration that drops the connector CHECK', () => {
     // A later migration moves these columns out of `sessions`, another drops `run_blocked_hosts`, another moves
     // every Session to Full access, the agent platform migration names the agent of a Session that has run, and the
     // cross-agent migration takes that agent as its last run's, and the harness migration its program. The plan mode
-    // migration puts every Session in default, the Session groups migration in none, and the side chats migration
-    // makes none a side chat, and the goals migration sets no goal.
+    // migration puts every Session in default, the side chats migration makes none a side chat, and the goals
+    // migration sets no goal.
     // The queue migration moves `queued_text` into `queued_messages`, and the lifecycle migration adds its columns.
     rows.sessions = (rows.sessions as Row[]).map(
       ({ opened_pr_number, opened_pr_url, opened_pr_branch, run_blocked_hosts, queued_text, ...rest }) => ({
@@ -219,13 +222,9 @@ describe('migration that drops the connector CHECK', () => {
         last_run_harness: agentAfterMigration(rest),
         context_tokens: null,
         goal: null,
-        group_id: null,
-        group_order: null,
         side_chat_of: null,
         workspace_mode: 'worktree',
         model_options: null,
-        prepared_from: null,
-        prepared_copy: null,
       }),
     );
     // The Trigger skills migration drops a Report's Playbook id and branches and adds `skill`. The Playbook leftovers
@@ -324,13 +323,9 @@ describe('migration that moves the opened pull request into a list', () => {
         last_run_harness: agentAfterMigration(row),
         context_tokens: null,
         goal: null,
-        group_id: null,
-        group_order: null,
         side_chat_of: null,
         workspace_mode: 'worktree',
         model_options: null,
-        prepared_from: null,
-        prepared_copy: null,
       })),
     );
     expect(db.pragma('foreign_key_check')).toEqual([]);
@@ -737,8 +732,7 @@ describe('migration that makes every Connection reachable everywhere', () => {
     expect(dump(db, 'connections')).toEqual((kept.connections as Row[]).map(({ env, ...rest }) => rest));
     expect(dump(db, 'action_log')).toEqual((kept.action_log as Row[]).map(({ is_prod, ...rest }) => rest));
     // The rebuilt Action Log keeps the Approval that points at its row.
-    // The agent runtime migration adds `remember`, null for an Approval decided before it.
-    expect(dump(db, 'approvals')).toEqual((kept.approvals as Row[]).map((row) => ({ ...row, remember: null })));
+    expect(dump(db, 'approvals')).toEqual(kept.approvals);
     expect(db.prepare("SELECT key FROM settings WHERE key = 'prod_kube_contexts'").all()).toEqual([]);
     expect(db.pragma('foreign_key_check')).toEqual([]);
     // A deleted Action Log row still takes its Approval with it.
@@ -798,7 +792,7 @@ describe('migration that links a subagent to the call that started it', () => {
 });
 
 describe('migration that moves Repo overrides into one table', () => {
-  it("keeps each Repo's text generation fields, Worktree cleanup and Submodules as overrides, and drops the old stores", async () => {
+  it('drops the old Repo stores, and keeps none of the settings the console no longer has', async () => {
     const before = await tempDir('migrations-');
     await cp(MIGRATIONS_DIR, before, { recursive: true });
     const journalFile = path.join(before, 'meta', '_journal.json');
@@ -832,13 +826,7 @@ describe('migration that moves Repo overrides into one table', () => {
 
     expect(
       db.prepare('SELECT repo_id, setting_id, value FROM repo_setting_overrides ORDER BY repo_id, setting_id').all(),
-    ).toEqual([
-      { repo_id: 'api', setting_id: 'text_generation.custom_instructions', value: '"Say \\"why\\"."' },
-      { repo_id: 'api', setting_id: 'text_generation.generator_id', value: '"default"' },
-      { repo_id: 'api', setting_id: 'text_generation.style', value: '"custom"' },
-      { repo_id: 'api', setting_id: 'worktree_submodules', value: '"none"' },
-      { repo_id: 'shop', setting_id: 'worktree_cleanup', value: '{"mode":"off"}' },
-    ]);
+    ).toEqual([]);
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'repo_text_generation'").all()).toEqual([]);
     const columns = (db.pragma('table_info(repos)') as { name: string }[]).map((column) => column.name);
     expect(columns).not.toContain('worktree_cleanup');

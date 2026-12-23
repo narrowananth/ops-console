@@ -3,18 +3,15 @@ import {
   type Connection,
   type ConnectionTestResult,
   createConnectionSchema,
-  Scope,
   testConnectionSchema,
   updateConnectionSchema,
 } from '@ops-console/shared';
 import { z } from 'zod';
 import { parseInput } from '../common/errors';
-import { RequiresScope, TakesSecret } from '../remote/route-scope';
 import { ConnectionsService } from './connections.service';
 
 const idParams = z.object({ id: z.string().min(1) });
 
-@RequiresScope(Scope.Connections)
 @Controller('connections')
 export class ConnectionsController {
   constructor(@Inject(ConnectionsService) private readonly connections: ConnectionsService) {}
@@ -25,13 +22,11 @@ export class ConnectionsController {
   }
 
   @Post()
-  @TakesSecret(['secret'])
   async create(@Body() body: unknown): Promise<{ data: Connection }> {
     return { data: await this.connections.create(parseInput(createConnectionSchema, body, 'body')) };
   }
 
   @Post('tests')
-  @TakesSecret(['secret'])
   @HttpCode(200)
   async test(@Body() body: unknown): Promise<{ data: ConnectionTestResult }> {
     const { type, config, secret } = parseInput(testConnectionSchema, body, 'body');
@@ -39,7 +34,6 @@ export class ConnectionsController {
   }
 
   @Patch(':id')
-  @TakesSecret(['secret'])
   async update(@Param() params: unknown, @Body() body: unknown): Promise<{ data: Connection }> {
     const { id } = parseInput(idParams, params, 'params');
     return { data: await this.connections.update(id, parseInput(updateConnectionSchema, body, 'body')) };

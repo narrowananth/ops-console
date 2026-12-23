@@ -1,4 +1,4 @@
-import { ChromeState, type PatchTabBody, Scope, SESSION_PROFILE, type Tab, TabAction } from '@ops-console/shared';
+import { ChromeState, type PatchTabBody, SESSION_PROFILE, type Tab, TabAction } from '@ops-console/shared';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Button } from '../components/ui/button';
 import { Empty } from '../components/ui/empty';
@@ -15,7 +15,6 @@ import {
   useStopServer,
   useStoreTab,
 } from '../lib/queries';
-import { useScopes } from '../lib/remote-queries';
 import { deliverPick, usePickEnds } from './element-picks';
 import { useRecordVisits } from './history';
 import { InspectorLayout, useDockedTabs } from './inspector-dock';
@@ -24,7 +23,6 @@ import { LocalServers } from './local-servers';
 import { openPictureInPicture, type PictureInPicture } from './mini-player';
 import { PageFindBar } from './page-find-bar';
 import { PageStage } from './page-stage';
-import { openThroughTunnel, tunnelPort } from './preview-tunnel';
 import { ProfileMenu } from './profile-menu';
 import { RecentPages } from './recent-pages';
 import { useScreenshotMarkup } from './screenshot-annotator';
@@ -69,8 +67,6 @@ export function BrowserPanel({
   onPictureInPicture?: (pip: PictureInPicture) => void;
 }) {
   const state = useBrowserState(sessionId, true);
-  // Without `browser` a Paired device watches the page and sends it nothing.
-  const drives = useScopes().holds(Scope.Browser);
   const servers = useLocalServers(sessionId, true, true);
   const stopServer = useStopServer(sessionId);
   const processes = useProcesses(sessionId, true);
@@ -291,62 +287,57 @@ export function BrowserPanel({
           </button>
         </div>
       </div>
-      {drives && (
-        <Toolbar
-          tab={active}
-          chromeMissing={missing}
-          error={refused}
-          onAction={(action) => act({ action })}
-          onAddress={open}
-          onViewport={(viewport) => act({ viewport })}
-          onZoom={(zoom) => act({ zoom })}
-          onWindow={openWindow}
-          picking={picking}
-          onPick={() => {
-            setRefused(null);
-            setPickTab(picking || active === undefined ? null : active.id);
-          }}
-          inspecting={inspecting !== null}
-          onInspect={inspect}
-          onExternal={() => {
+      <Toolbar
+        tab={active}
+        chromeMissing={missing}
+        error={refused}
+        onAction={(action) => act({ action })}
+        onAddress={open}
+        onViewport={(viewport) => act({ viewport })}
+        onZoom={(zoom) => act({ zoom })}
+        onWindow={openWindow}
+        picking={picking}
+        onPick={() => {
+          setRefused(null);
+          setPickTab(picking || active === undefined ? null : active.id);
+        }}
+        inspecting={inspecting !== null}
+        onInspect={inspect}
+        onExternal={() => {
+          if (!active) return;
+          setRefused(null);
+          external.mutate(active.id);
+        }}
+        onRecord={() => {
+          if (!active) return;
+          setRefused(null);
+          setRecorded(null);
+          record.mutate(
+            { tabId: active.id, on: active.recording === null },
+            {
+              onSuccess: (file) => file && setRecorded(file.name),
+              onError: (error) => setRefused(error.message),
+            },
+          );
+        }}
+        onScreenshot={() => {
+          if (!active) return;
+          setRefused(null);
+          screenshot.start(active.id);
+        }}
+        onPictureInPicture={
+          onPictureInPicture &&
+          (() => {
             if (!active) return;
             setRefused(null);
-            // A Paired device's Desktop app opens a page of the console's machine through the Preview tunnel.
-            if (tunnelPort(active.url) !== null)
-              void openThroughTunnel(active.url).then((why) => why && setRefused(why));
-            else external.mutate(active.id);
-          }}
-          onRecord={() => {
-            if (!active) return;
-            setRefused(null);
-            setRecorded(null);
-            record.mutate(
-              { tabId: active.id, on: active.recording === null },
-              {
-                onSuccess: (file) => file && setRecorded(file.name),
-                onError: (error) => setRefused(error.message),
-              },
+            void openPictureInPicture().then(
+              (window) => onPictureInPicture({ tabId: active.id, window }),
+              (error: Error) => setRefused(error.message),
             );
-          }}
-          onScreenshot={() => {
-            if (!active) return;
-            setRefused(null);
-            screenshot.start(active.id);
-          }}
-          onPictureInPicture={
-            onPictureInPicture &&
-            (() => {
-              if (!active) return;
-              setRefused(null);
-              void openPictureInPicture().then(
-                (window) => onPictureInPicture({ tabId: active.id, window }),
-                (error: Error) => setRefused(error.message),
-              );
-            })
-          }
-          cookies={<ProfileMenu sessionId={sessionId} profile={state.data?.profile ?? SESSION_PROFILE} />}
-        />
-      )}
+          })
+        }
+        cookies={<ProfileMenu sessionId={sessionId} profile={state.data?.profile ?? SESSION_PROFILE} />}
+      />
       {external.isError && (
         <p role="alert" className="m-0 px-3.5 py-1.5 text-xs text-accent-700">
           {external.error.message}
@@ -357,9 +348,7 @@ export function BrowserPanel({
         onClose={() => active && dock.close(active.id)}
         onWindow={inspectInWindow}
       >
-        <div ref={(node) => node?.toggleAttribute('inert', !drives)} className="contents">
-          {body}
-        </div>
+        {body}
       </InspectorLayout>
       {recorded && (
         <p role="status" className="m-0 flex items-center gap-2 px-3.5 py-1.5 text-xs text-neutral-700">

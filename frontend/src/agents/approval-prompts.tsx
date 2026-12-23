@@ -1,4 +1,4 @@
-import { APPROVAL_REMEMBERS, type Approval, ApprovalKind, ApprovalRemember, ApprovalStatus } from '@ops-console/shared';
+import { type Approval, ApprovalKind, ApprovalStatus } from '@ops-console/shared';
 import { Button } from '../components/ui/button';
 import { CodeBlock } from '../components/ui/code-block';
 import { Empty } from '../components/ui/empty';
@@ -16,16 +16,15 @@ function KindIcon({ path }: { path: string }) {
   );
 }
 
-/** The operator's answer to one Approval: yes or no, how long a yes lasts, and whether a no stops the turn. */
+/** The operator's answer to one Approval: yes or no, and whether a no stops the turn. */
 type Answer = {
   decision: ApprovalStatus.Approved | ApprovalStatus.Denied;
-  remember?: ApprovalRemember;
   cancel?: boolean;
 };
 
 /**
  * Claude Code's own prompt: a file edit, or a command. A stored row of any other kind reads as a command. Besides
- * Approve and Deny: Allow for this Session and Always allow, where the kind may be remembered, and Stop turn.
+ * Approve and Deny: Stop turn.
  */
 function ApprovalCard({
   approval,
@@ -41,8 +40,6 @@ function ApprovalCard({
 }) {
   const busy = deciding || held;
   const edit = approval.kind === ApprovalKind.Edit;
-  const remembers = APPROVAL_REMEMBERS[approval.kind];
-  const what = edit ? 'file edits' : 'this command';
   return (
     <li
       aria-label={`Approval needed: ${approval.summary}`}
@@ -111,28 +108,6 @@ function ApprovalCard({
         >
           Deny
         </Button>
-        {remembers.includes(ApprovalRemember.Session) && (
-          <Button
-            variant="plain"
-            className="px-2.5 py-1.5 text-[13px]"
-            disabled={busy}
-            title={`Approve, and stop asking about ${what} in this Session`}
-            onClick={() => onDecide({ decision: ApprovalStatus.Approved, remember: ApprovalRemember.Session })}
-          >
-            Allow for this Session
-          </Button>
-        )}
-        {remembers.includes(ApprovalRemember.Always) && (
-          <Button
-            variant="plain"
-            className="px-2.5 py-1.5 text-[13px]"
-            disabled={busy}
-            title={`Approve, and stop asking about ${what} in every Session. Settings › Sessions lists what you allowed.`}
-            onClick={() => onDecide({ decision: ApprovalStatus.Approved, remember: ApprovalRemember.Always })}
-          >
-            Always allow
-          </Button>
-        )}
         <Button
           variant="plain"
           className="ml-auto px-2.5 py-1.5 text-[13px]"

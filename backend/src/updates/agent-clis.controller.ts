@@ -1,14 +1,12 @@
 import { Controller, Delete, Get, HttpCode, Inject, Param, Post } from '@nestjs/common';
-import { AgentCliId, type AgentClis, Scope } from '@ops-console/shared';
+import { AgentCliId, type AgentClis } from '@ops-console/shared';
 import { z } from 'zod';
 import { parseInput } from '../common/errors';
-import { RequiresScope } from '../remote/route-scope';
 import { AgentClisService } from './agent-clis.service';
 
 const params = z.object({ id: z.enum(AgentCliId) });
 
 /** The agents' CLIs: versions, the newest ones, and Update by how each was installed. */
-@RequiresScope(Scope.Updates)
 @Controller('updates/agent-clis')
 export class AgentClisController {
   constructor(@Inject(AgentClisService) private readonly clis: AgentClisService) {}

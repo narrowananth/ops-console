@@ -10,11 +10,9 @@ An Approval is the agent asking before an edit or a command. Which ones ask depe
 | ------ | ---- |
 | Approve | Lets the agent run it once |
 | Deny | Refuses it. The agent is told no and carries on |
-| Allow for this Session | Approves, and stops asking about the same thing in this Session |
-| Always allow | Approves, and stops asking about it in every Session |
 | Stop turn | Refuses it and ends the agent's turn |
 
-The buttons offered depend on what the agent asked. When a subagent asks, a line above the composer names it, and Open approval scrolls to the request.
+Each Approval asks once; the next edit or command asks again. When a subagent asks, a line above the composer names it, and Open approval scrolls to the request.
 
 ## Agent questions
 

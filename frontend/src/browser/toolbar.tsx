@@ -460,7 +460,7 @@ function AddressField({
 
 /** Text the address field sends to the search engine instead of opening it: words with a space, or one word with no dot, colon or slash. */
 const looksLikeSearch = (text: string) => addressOrSearch(text, SEARCH_PROBE) !== text.trim();
-const SEARCH_PROBE = { search_engine: SearchEngine.DuckDuckGo, custom_search_url: '' };
+const SEARCH_PROBE = { search_engine: SearchEngine.Google };
 
 const bareAddress = (url: string) => url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '');
 

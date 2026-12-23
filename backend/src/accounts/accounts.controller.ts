@@ -17,7 +17,6 @@ import {
   Effort,
   HARNESS_AGENTS,
   type ResetCreditOutcome,
-  Scope,
   signInCodeSchema,
   startLoginSchema,
   type UsageRead,
@@ -28,7 +27,6 @@ import { ClaudeModels } from '../agent/drivers/claude-models';
 import { CodexModels } from '../agent/drivers/codex-models';
 import { HarnessModels } from '../agent/drivers/harness-models';
 import { parseInput } from '../common/errors';
-import { RequiresScope, TakesSecret } from '../remote/route-scope';
 import { AccountSettingsStore } from './account-settings';
 import { AccountsService } from './accounts.service';
 import { ClaudeResetCredits } from './claude-reset-credits';
@@ -58,7 +56,6 @@ export function proxiedModels(served: { id: string; owner: string }[]): AgentMod
 const withCapabilities = (models: AgentModel[]): AgentModel[] =>
   models.map((one) => ({ ...one, capabilities: one.capabilities ?? capabilitiesOf(one.id) }));
 
-@RequiresScope(Scope.Accounts)
 @Controller('agent-accounts')
 export class AccountsController {
   constructor(
@@ -145,7 +142,6 @@ export class AccountsController {
 
   /** Creates or replaces one Environment variable of the account; a secret's value goes to the Keychain. */
   @Put(':id/variables/:name')
-  @TakesSecret(['secret'])
   @HttpCode(200)
   async putVariable(@Param() params: unknown, @Body() body: unknown): Promise<{ data: ClaudeAccount }> {
     const { id, name } = parseInput(variableParams, params, 'params');
@@ -164,7 +160,6 @@ export class AccountsController {
 
   /** Sets the account's Custom endpoint, which its runs reach through the Console relay; a typed key goes to the Keychain. */
   @Put(':id/endpoint')
-  @TakesSecret(['api_key'])
   @HttpCode(200)
   async putEndpoint(@Param() params: unknown, @Body() body: unknown): Promise<{ data: ClaudeAccount }> {
     const { id } = parseInput(idParams, params, 'params');
@@ -253,7 +248,6 @@ export class AccountsController {
   }
 
   @Post(':id/logins')
-  @TakesSecret(['api_key', 'client_secret'])
   @HttpCode(200)
   async login(@Param() params: unknown, @Body() body: unknown): Promise<{ data: ClaudeAccount }> {
     const { via, api_key, client_secret } = parseInput(startLoginSchema, body ?? {}, 'body');

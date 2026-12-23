@@ -11,7 +11,6 @@ import {
   ProcessKind,
   RunOutcome,
   resourceHistorySchema,
-  Scope,
   SessionState,
   summarizeTraceLines,
   systemFootprintSchema,
@@ -26,10 +25,8 @@ import { OtlpExporter } from '../src/diagnostics/otlp-exporter';
 import { ResourceMonitor } from '../src/diagnostics/resource-monitor';
 import { TraceFile } from '../src/diagnostics/trace-file';
 import { SpanKind } from '../src/diagnostics/trace-spans';
-import { RequiresScope } from '../src/remote/route-scope';
 import { startTestDaemon, type TestDaemon, tempDir } from './helpers';
 
-@RequiresScope(Scope.Read)
 @Controller('broken')
 class BrokenController {
   @Get()

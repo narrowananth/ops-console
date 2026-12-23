@@ -337,7 +337,7 @@ export function DiffPanel({
   ];
   if (base && !baseOptions.some((one) => one.value === base)) baseOptions.push({ value: base, label: base });
 
-  const opener = useFileOpener(id, session.folder, Object.fromEntries(opened.map((one) => [one.id, one.path])));
+  const opener = useFileOpener(id);
   const notGit = diff.error?.message.includes('not a git repository') ?? false;
   const waiting = diff.isPending && diff.fetchStatus !== 'idle';
 

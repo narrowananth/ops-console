@@ -12,9 +12,7 @@ import type { KeychainHandoverTracker } from '../src/keychain/handover-state';
 import type { Keychain } from '../src/keychain/keychain';
 import type { KeychainWaitTracker } from '../src/keychain/keychain-wait';
 import { ManagedPolicy, UNMANAGED } from '../src/policy/managed-policy';
-import type { Tailscale } from '../src/remote/tailscale';
 import { FakeKeychain } from './fakes/keychain';
-import { FakeTailscale } from './fakes/tailscale';
 
 const WINDOWS = process.platform === 'win32';
 
@@ -93,14 +91,10 @@ export async function startTestDaemon(
     keychain?: Keychain;
     keychainWait?: KeychainWaitTracker;
     keychainHandover?: KeychainHandoverTracker;
-    /** Stands in for the `tailscale` CLI: a tailnet that is up, by default. */
-    tailscale?: Tailscale;
     /** The OTLP variables the daemon reads; none by default, whatever the test runner's environment holds. */
     otlpEnv?: NodeJS.ProcessEnv;
     /** The trace file's variables; none by default, so the file goes in the data folder. */
     traceEnv?: NodeJS.ProcessEnv;
-    /** `OPS_CONSOLE_LAN` from `service.env`; unset by default. */
-    lan?: boolean | null;
     /** The version the daemon reports; `1.2.3-test` by default. */
     version?: string;
     /** A Managed policy document, as an administrator would deploy it; none by default, whatever this machine has. */
@@ -121,9 +115,7 @@ export async function startTestDaemon(
     modules: options.modules ?? [],
     claudeBin: options.claudeBin ?? FAKE_CLAUDE,
     keychain,
-    tailscale: options.tailscale ?? new FakeTailscale(),
     otlpEnv: options.otlpEnv ?? {},
-    lan: options.lan ?? null,
     traceEnv: options.traceEnv ?? {},
     policy: options.policy === undefined ? UNMANAGED : testPolicy(options.policy),
     findOp: async () => options.op ?? null,

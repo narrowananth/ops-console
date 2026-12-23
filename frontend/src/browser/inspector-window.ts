@@ -1,10 +1,8 @@
-import { socketPath } from '../lib/environment-target';
-
 const WINDOW_FEATURES = 'popup=yes,width=1100,height=800';
 
 /** The address of a tab's Inspector window: Chrome's DevTools, served by the daemon, told which socket to talk to. */
 export const inspectorPath = (tabId: string) =>
-  `/devtools-frontend/devtools_app.html?ws=${window.location.host}${socketPath(`/browser/${tabId}/devtools`)}`;
+  `/devtools-frontend/devtools_app.html?ws=${window.location.host}/browser/${tabId}/devtools`;
 
 const open = new Map<string, Window>();
 

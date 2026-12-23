@@ -54,14 +54,13 @@ function visibleIds(virtualizer: Virtualizer<HTMLElement, Element>, messages: Me
 /**
  * A Session's conversation as t3code's timeline draws it: a virtual list, so only the messages near the screen are in
  * the page and a long conversation scrolls as fast as a short one. `renderMessage` may draw a message its own way (an
- * open edit); `readOnly` leaves out every action that changes the Session, as t3code's `ReadOnlyThreadTimeline`.
+ * open edit).
  */
 export function Timeline({
   messages,
   scroller,
   sessionId,
   files,
-  readOnly = false,
   editableId = null,
   onEdit,
   onDelete,
@@ -78,7 +77,6 @@ export function Timeline({
   scroller: HTMLElement | null;
   sessionId: string;
   files?: ReadonlyMap<string, OutputFile[]>;
-  readOnly?: boolean;
   /** The operator's message that has Edit and Delete, when one has. */
   editableId?: string | null;
   onEdit?: (message: Message) => void;
@@ -171,7 +169,7 @@ export function Timeline({
   const items = virtualizer.getVirtualItems();
   return (
     <TimelinePagesContext.Provider value={pages}>
-      <CodeActions.Provider value={{ runShell: readOnly ? null : runShell }}>
+      <CodeActions.Provider value={{ runShell }}>
         <ul
           data-timeline=""
           aria-label="Messages"
@@ -190,14 +188,13 @@ export function Timeline({
                 message={message}
                 sessionId={sessionId}
                 files={files?.get(message.id) ?? NO_FILES}
-                editable={!readOnly && message.id === editableId}
-                readOnly={readOnly}
+                editable={message.id === editableId}
                 newSince={message.id === newSince}
                 placement={placement}
                 onEdit={onEdit ?? none}
                 onDelete={onDelete ?? none}
-                onFork={readOnly ? undefined : onFork}
-                onRewind={readOnly ? undefined : onRewind}
+                onFork={onFork}
+                onRewind={onRewind}
               />
             );
           })}
@@ -210,18 +207,3 @@ export function Timeline({
 
 const NO_FILES: OutputFile[] = [];
 const NO_PINS: ReadonlySet<string> = new Set();
-
-/**
- * A conversation to read only (t3code `ReadOnlyThreadTimeline`): the same timeline with no Edit, Delete, Fork,
- * Rewind, plan approval or Run in terminal, for a device paired without the Sessions scope.
- */
-export function ReadOnlyTimeline(props: {
-  messages: Message[];
-  scroller: HTMLElement | null;
-  sessionId: string;
-  files?: ReadonlyMap<string, OutputFile[]>;
-  onHandle?: (handle: TimelineHandle) => void;
-  footer?: ReactNode;
-}) {
-  return <Timeline {...props} readOnly />;
-}

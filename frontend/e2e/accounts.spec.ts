@@ -100,10 +100,7 @@ async function accounts(page: Page) {
 test('Add by sign-in link shows the link and signs in with the pasted code', async ({ page }) => {
   const sent = await accounts(page);
   await page.goto(`${daemon.url}/#token=${daemon.token}`);
-  await page
-    .getByRole('group', { name: 'Settings' })
-    .getByRole('link', { name: /^Settings/ })
-    .click();
+  await page.getByRole('link', { name: /^Settings/ }).click();
   // Settings opens on General; the accounts have their own tab.
   await page
     .getByRole('navigation', { name: 'Settings' })

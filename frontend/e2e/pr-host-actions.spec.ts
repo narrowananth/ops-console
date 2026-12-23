@@ -109,6 +109,28 @@ test('Convert to draft and Ready for review go to the host from the More actions
   ]);
 });
 
+test('Decline in the More actions menu asks first, then closes the pull request on the host', async ({ page }) => {
+  const detail = { current: pullRequest() };
+  const sent = await routeHost(page, detail, (one) => {
+    const body = (one.body ?? {}) as Record<string, unknown>;
+    if (one.method === 'PATCH') detail.current = { ...detail.current, ...body } as typeof detail.current;
+    return { status: 200, json: { data: detail.current } };
+  });
+  await openPullRequest(page);
+
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Decline…' }).click();
+  const dialog = page.getByRole('alertdialog', { name: 'Decline #7?' });
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  expect(sent).toEqual([]);
+
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Decline…' }).click();
+  await dialog.getByRole('button', { name: 'Decline' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(sent).toEqual([{ method: 'PATCH', path: PULL, body: { state: 'closed' } }]);
+});
+
 test('GitLab says merge request: Review MR and the button titles', async ({ page }) => {
   const detail = {
     current: pullRequest({ host: 'gitlab', url: 'https://gitlab.com/example/checkout-api/-/merge_requests/7' }),

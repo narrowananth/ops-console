@@ -3,7 +3,7 @@ import net from 'node:net';
 import path from 'node:path';
 import request from 'supertest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { RemoteAccess } from '../src/remote/remote-access.service';
+import { Scheduler } from '../src/scheduler/scheduler';
 import { startAgentDaemon } from './agent-fixtures';
 import { removeDir, startTestDaemon, type TestDaemon, tempDir } from './helpers';
 
@@ -114,7 +114,9 @@ describe('daemon', () => {
     const dataDir = await tempDir();
     // A folder where the runtime file goes fails the start after every part is up.
     await mkdir(path.join(dataDir, 'runtime.json'));
-    const stop = vi.spyOn(RemoteAccess.prototype, 'stop').mockRejectedValue(new Error('close went wrong'));
+    const stop = vi.spyOn(Scheduler.prototype, 'stop').mockImplementation(() => {
+      throw new Error('close went wrong');
+    });
     const log: string[] = [];
 
     await expect(startTestDaemon({ dataDir, log })).rejects.toThrow(/runtime\.json/);

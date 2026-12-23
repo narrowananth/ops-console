@@ -57,12 +57,9 @@ import { storedEnvVar } from '../../mcp/launcher';
 import { SIGN_IN_CHECKS, type SignInChecks } from '../../mcp/sign-in-checks';
 import { lokiLogsConfig } from '../../monitor/log-source-config';
 import { TriggersService } from '../../triggers/triggers.service';
-import { RUN_HOST_ENV, type RunHostEnv } from '../../workspace/host-access';
 import { AGENT_CONFIG, type AgentConfig } from '../agent-config';
-import { AgentRuntimeSettings } from '../agent-runtime-settings';
 import { Attachments } from '../attachments';
 import { ClaudeTasks } from '../claude-tasks';
-import { CompactedCopies } from '../compacted-copies';
 import { ConnectionLookup } from '../connection-lookup';
 import { goalOf, goalRow, isGoalAcknowledgement, nextClaudeGoal } from '../goals';
 import { HandoffSettings } from '../handoff-settings';
@@ -263,10 +260,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     @Inject(HandoffSettings) private readonly handoff: HandoffSettings,
     @Inject(McpApps) private readonly mcpApps: McpApps,
     @Inject(ClaudeModels) private readonly claudeModels: ClaudeModels,
-    @Inject(CompactedCopies) private readonly copies: CompactedCopies,
-    @Inject(AgentRuntimeSettings) private readonly runtimeSettings: AgentRuntimeSettings,
     @Optional() @Inject(SIGN_IN_CHECKS) private readonly signInChecks?: SignInChecks,
-    @Optional() @Inject(RUN_HOST_ENV) private readonly hostEnv?: RunHostEnv,
   ) {}
 
   models(): AgentModel[] {
@@ -664,9 +658,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
     const kind = this.kinds.get(session.kind);
     // Through the Console relay every run works in the one shared home, which already holds the transcript.
     const configDir = this.relay.runDir(account.id);
-    // Background compaction prepared a compacted copy: the run starts on it once the conversation needs it.
-    let resume =
-      session.sdkSessionId === null ? null : ((await this.copies.take(session, configDir)) ?? session.sdkSessionId);
+    let resume = session.sdkSessionId;
     if (resume !== null) {
       // The conversation carries over (Behavior 23): its newest copy, in the Claude Code home, this account's folder or
       // the folder of the account the Session last ran on, moves to the folder this run works in.
@@ -750,7 +742,6 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
         ? effectiveOptions(modelOptionsOf(session), this.claudeModels.capabilities(session.model))
         : DEFAULT_MODEL_OPTIONS;
     const runModel = chosen.context_1m ? `${session.model}[1m]` : session.model;
-    const compactWindow = this.runtimeSettings.read().auto_compact_window;
     const options: Options = {
       cwd: run.workingDir,
       ...(account.program === null ? {} : { pathToClaudeCodeExecutable: account.program }),
@@ -799,10 +790,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
                   ...harnessModels(session.model, harness.smallModel),
                 }),
         ...(await this.githubEnv()),
-        // The Repo's Git host account, when it has one, wins over the GitHub Connector's token.
-        ...(session.repoId === null ? {} : ((await this.hostEnv?.forRepo(session.repoId)) ?? {})),
         CLAUDE_CODE_MCP_STARTUP_WAIT_MS: scope.none ? '0' : MCP_STARTUP_WAIT_MS,
-        ...(compactWindow === null ? {} : { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(compactWindow) }),
         ...(run.resumeTurn ? { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: '1' } : {}),
       },
       includePartialMessages: true,
@@ -829,7 +817,6 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
         ...(chosen.fast ? { fastMode: true } : {}),
         ...(chosen.thinking ? {} : { alwaysThinkingEnabled: false }),
         ...(chosen.ultracode ? { ultracode: true } : {}),
-        ...(compactWindow === null ? {} : { autoCompactWindow: compactWindow }),
       },
       hooks: {
         PreToolUse: [{ hooks: [this.beforeTool(run)] }],

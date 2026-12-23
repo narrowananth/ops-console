@@ -28,7 +28,7 @@ Git fetch covers the Repos of the Sessions an open tab shows, so branch lists an
 The sidebar warns when the machine is short of something the agents need:
 
 - **Low on memory**: agents may stop answering. Stopping a run helps the rest.
-- **Almost out of disk space**: agents fail once the disk is full. Remove worktrees you no longer need; see [Worktrees](/docs/worktrees/#cleanup).
+- **Almost out of disk space**: agents fail once the disk is full. Remove worktrees you no longer need; delete the Sessions that hold them and pick Delete worktree; see [Worktrees](/docs/worktrees/).
 - **Machine overloaded**, **Disk I/O waits**: tasks are waiting.
 
 Hide a notice until it clears, for an hour, or until tomorrow.

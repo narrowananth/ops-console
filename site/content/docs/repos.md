@@ -24,8 +24,7 @@ Each card shows the host, name, folder, branch, uncommitted changes or folder mi
 
 - the Repo's icon, from `ops-console.json`, a favicon in the Repo, or its Git host's mark;
 - "ops-console.json: N scripts" with View, or the first error when the file is invalid;
-- Actions, the Repo's own commands (see [Project file and Actions](/docs/project-file/));
-- its [worktree cleanup](/docs/worktrees/#cleanup) rules.
+- Actions, the Repo's own commands (see [Project file and Actions](/docs/project-file/)).
 
 Filter by name, folder or branch, and switch between All and Needs attention.
 

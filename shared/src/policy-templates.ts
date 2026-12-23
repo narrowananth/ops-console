@@ -8,7 +8,6 @@ import {
   WINDOWS_POLICY_SUBKEY,
   WINDOWS_POLICY_VALUES,
 } from './managed-policy';
-import { RemoteAccessMode, Scope } from './remote-access';
 
 /**
  * Templates an administrator deploys the Managed policy with (docs/specs/mcp-policy.md): ADMX and ADML for Group
@@ -52,24 +51,9 @@ const VALUE_POLICIES: readonly ValuePolicy[] = [
     help: 'A JSON object by agent of {"locked": true|false, "program", "launchArgs", "environment": [{"name", "value"}]}.',
   },
   {
-    value: 'RequireApproval',
-    title: 'Require approval for new devices',
-    help: 'Enabled: every device that pairs waits for approval on this machine.',
-  },
-  {
-    value: 'McpClients',
-    title: 'Allow outside MCP clients',
-    help: 'Disabled: /mcp refuses outside MCP clients and their sign-ins end.',
-  },
-  {
     value: 'OtlpExport',
     title: 'Allow OTLP export',
     help: 'Disabled: no Trace spans or log lines are exported, whatever the settings or environment say.',
-  },
-  {
-    value: 'WorktreeLayoutCommands',
-    title: 'Allow worktree layout commands',
-    help: 'Disabled: no Repo’s worktreeLayout commands run, approved or not.',
   },
   {
     value: 'UpdatesMode',
@@ -97,16 +81,6 @@ const LIST_POLICIES: Record<
     help: 'Only the agents checked run. The others show as unavailable.',
     label: (name) => AGENT_NAME[name as Agent] ?? name,
   },
-  RemoteAccessModes: {
-    title: 'Remote access modes',
-    help: 'Only the modes checked may be turned on. None checked keeps the console on this machine only.',
-    label: (name) => (name === RemoteAccessMode.Lan ? 'This network' : 'Tailscale'),
-  },
-  PairingScopes: {
-    title: 'Pairing Scopes',
-    help: 'The most Scopes a Pairing code may grant. Read is always granted.',
-    label: (name) => name.charAt(0).toUpperCase() + name.slice(1),
-  },
 };
 
 const xml = (text: string): string =>
@@ -116,10 +90,8 @@ function admxPolicy(policy: ValuePolicy): string {
   const field = WINDOWS_POLICY_VALUES[policy.value];
   const head = `    <policy name="${policy.value}" class="Machine" displayName="$(string.${policy.value})" explainText="$(string.${policy.value}_Help)" key="${WINDOWS_POLICY_SUBKEY}"`;
   const parent = `      <parentCategory ref="${CATEGORY}" />\n      <supportedOn ref="SUPPORTED_ANY" />`;
-  if (field.type === 'boolean' || field.type === 'true') {
-    // A `true` value has no off form: disabled leaves it out, as the policy only ever sets it to true.
-    const disabled = field.type === 'boolean' ? '\n      <disabledValue><decimal value="0" /></disabledValue>' : '';
-    return `${head} valueName="${policy.value}">\n${parent}\n      <enabledValue><decimal value="1" /></enabledValue>${disabled}\n    </policy>`;
+  if (field.type === 'boolean') {
+    return `${head} valueName="${policy.value}">\n${parent}\n      <enabledValue><decimal value="1" /></enabledValue>\n      <disabledValue><decimal value="0" /></disabledValue>\n    </policy>`;
   }
   if (policy.choices) {
     const items = policy.choices
@@ -176,7 +148,7 @@ function adml(): string {
     strings.push([policy.value, policy.title], [`${policy.value}_Help`, policy.help]);
     for (const choice of policy.choices ?? []) strings.push([`${policy.value}_${choice.value}`, choice.label]);
     const field = WINDOWS_POLICY_VALUES[policy.value];
-    if (field.type === 'boolean' || field.type === 'true') continue;
+    if (field.type === 'boolean') continue;
     const control = policy.choices
       ? `<dropdownList refId="${policy.value}">${xml(policy.title)}</dropdownList>`
       : `<textBox refId="${policy.value}"><label>${xml(policy.title)}</label></textBox>`;
@@ -238,10 +210,7 @@ export const EXAMPLE_POLICY: PolicyDocument = {
   limits: {
     maxAccessMode: AccessMode.Full,
     agents: { allowed: Object.values(Agent) },
-    remoteAccess: { modes: [RemoteAccessMode.Lan, RemoteAccessMode.Tailscale], scopes: Object.values(Scope) },
-    mcpClients: true,
     otlpExport: true,
-    worktreeLayoutCommands: true,
     updates: { mode: UpdateMode.Auto, allowNightly: true },
   },
 };

@@ -291,7 +291,6 @@ test('an Approval that comes in while the operator types is held until a pause',
     command: 'pnpm test',
     subagent_id: null,
     trust_cli: null,
-    remember: null,
   };
   await page.route(/\/api\/approvals/, async (route) => {
     await arrived;

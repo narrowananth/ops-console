@@ -51,7 +51,7 @@
     "connectorsBody": "Inicia sesión una vez para todos los agentes: GitHub, Jira, Slack, Sentry y más.",
     "connectorsMore": "Connectors",
     "localTitle": "Se ejecuta en tu equipo",
-    "localBody": "El servidor escucha en 127.0.0.1. Activa el acceso remoto para llegar a él desde tus otros dispositivos por Tailscale o tu red, cada uno emparejado con los permisos que elijas. Los secretos se quedan en el almacén de secretos de tu sistema.",
+    "localBody": "El servidor escucha solo en 127.0.0.1, así que nada más en tu red llega a él. Los secretos se quedan en el almacén de secretos de tu sistema.",
     "localMore": "Flujo de datos",
     "platforms": "Plataformas",
     "macBody": "13.5 o posterior, Apple Silicon o Intel. launchd lo inicia al iniciar sesión.",

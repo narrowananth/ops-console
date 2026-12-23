@@ -1,11 +1,11 @@
 # Agent runtime, round 2
 
 **Status:** shipped
-**Design:** none. The changes sit in existing screens: the Model, effort and access pill, the `$` skill menu, Settings › Accounts and Settings › Text generation, the question panel, the Manage panel of an MCP Server, and the pull request view.
+**Design:** none. The changes sit in existing screens: the Model, effort and access pill, the `$` skill menu, Settings › Accounts, the question panel, the Manage panel of an MCP Server, and the pull request view.
 
 ## Problem
 
-The operator runs Sessions on several agent programs and accounts, and the console fell behind what those programs do on their own. The model picker stopped at Claude 5.5. The `$` menu hid skills Claude Code, Codex and Cursor find by themselves, and its search only matched the start of a name. Usage bars filled only for Claude, so a Codex, Cursor or Antigravity account looked idle until a run. Claude's usage reset credits could only be claimed from Claude Code. Titles and commit messages needed an API key even with a signed-in Agent account. A tool call showed nothing until its whole input arrived. Agents could not read an attached Word or Excel file, and an answer to a question could not carry a file. The Access picker offered Full access even when Claude's own settings refuse it. Every stdio MCP Server started with every Session, slow or not. A pull request had no guided read. Dictated text came in unpunctuated. A rewind left Claude's auto-memory notes as the rewound turns wrote them.
+The operator runs Sessions on several agent programs and accounts, and the console fell behind what those programs do on their own. The model picker stopped at Claude 5.5. The `$` menu hid skills Claude Code, Codex and Cursor find by themselves, and its search only matched the start of a name. Usage bars filled only for Claude, so a Codex, Cursor or Antigravity account looked idle until a run. Claude's usage reset credits could only be claimed from Claude Code. A tool call showed nothing until its whole input arrived. Agents could not read an attached Word or Excel file, and an answer to a question could not carry a file. The Access picker offered Full access even when Claude's own settings refuse it. Every stdio MCP Server started with every Session, slow or not. A pull request had no guided read. A rewind left Claude's auto-memory notes as the rewound turns wrote them.
 
 ## Behavior
 
@@ -27,11 +27,6 @@ The operator runs Sessions on several agent programs and accounts, and the conso
 
 6. A Claude account's usage read also reads its reset credits, grouped by kind (5-hour, Weekly, Fable, Full). The account card lists each kind with how many are left and when it ends.
 7. Claiming one asks first. The answer is Reset, Nothing to reset, Already used or No credit. A claim whose answer never came keeps its request id, so a retry claims once. After a claim the usage is read again, past the read gap.
-
-### Text generation
-
-8. A signed-in Agent account can be a text generator: kind `agent_account`, no base URL and no key. Its models and replies go through the Console relay with the account's own sign-in.
-9. Show models and Save on the Add generator form act on the new generator, not on a saved row of the same name.
 
 ### Tool calls
 
@@ -61,11 +56,6 @@ The operator runs Sessions on several agent programs and accounts, and the conso
 21. Every changed file sits in one stop: files the reply skips join the last stop, and paths outside the pull request drop.
 22. The newest guide is kept in memory until the daemon stops, and reads stale once the head moves. With the Default generator, which refuses, the tab says so.
 
-### Clean up transcript
-
-23. Clean up transcript, a composer command listed in the palette and unbound by default, sends the selection (with the draft around it as context) or the whole draft to the generator that writes Session titles. It fixes punctuation, fillers and spoken corrections, and rewords nothing.
-24. Transcript cleanup instructions in Settings › Text generation replace the built-in rules. An empty reply keeps the text. The Default generator refuses.
-
 ### Rewind
 
 25. A rewind also undoes the rewound turns' writes to Claude's auto-memory notes. A note changed since by another Session is left alone.
@@ -81,7 +71,6 @@ The operator runs Sessions on several agent programs and accounts, and the conso
 - **Reset credits**: in memory with the usage read; claims are idempotent by request id.
 - **Kept tool lists**: on disk by argv hash, no argv on disk, 4 hours.
 - **Review guide**: in memory, one per pull request, the newest wins.
-- **Transcript cleanup scope**: Sessions, not Settings: any Session's operator may tidy their own draft.
 
 ## Not required
 
@@ -94,30 +83,15 @@ The agent's reach grows by the text read out of an attached document and the fil
 
 ## Database
 
-```sql
--- An Agent account can be a text generator.
-CREATE TABLE text_generators (
-  id text PRIMARY KEY NOT NULL,
-  kind text NOT NULL CHECK (kind IN ('openai_compatible', 'anthropic', 'agent_account')),
-  label text,
-  base_url text NOT NULL, -- empty for agent_account
-  account_id text,        -- the Agent account an agent_account generator writes with
-  model text,
-  enabled integer DEFAULT true NOT NULL,
-  has_key integer DEFAULT false NOT NULL,
-  created_at text NOT NULL
-);
-```
-
-Existing generators copy across with a null `account_id`. Session defaults on `claude-sonnet-5-5` move to `claude-sonnet-5-6`. Text generation settings gain `transcript_instructions`, empty by default.
+Session defaults on `claude-sonnet-5-5` move to `claude-sonnet-5-6`.
 
 ## API
 
 | Status | Error code | When |
 | ------ | ---------- | ---- |
-| 400 | `validation_failed` | A body that breaks its schema; an Agent account generator given a base URL or key; an unknown account. |
-| 409 | `invalid_state` | An Access mode Claude's settings turn off; a generator that refuses. |
-| 502 | `upstream_failed` | The text generator or Claude's reset endpoint failed. |
+| 400 | `validation_failed` | A body that breaks its schema; an unknown account. |
+| 409 | `invalid_state` | An Access mode Claude's settings turn off. |
+| 502 | `upstream_failed` | Claude's reset endpoint failed. |
 
 ### `POST /agent-accounts/:id/reset-credits`
 
@@ -135,14 +109,6 @@ Takes `start_with_session` for a server with `on_demand`. Server views gain `on_
 
 GET returns the newest guide or null; POST writes a new one. A guide: `head_sha`, `generated_at`, `stale`, `stops[]` of `title`, `summary`, `attention` (`kind` one of `tradeoff`, `contract`, `product`, `risk`, `accessibility`, and a `note`, or null), `files[]` of `path` and `note`, and `questions[]`.
 
-### `POST /text-generation/transcript-cleanup`
-
-Body `{ "transcript", "before", "after" }`, each at most 20,000 characters; `before` and `after` are context only. Returns `{ "text" }`. Needs the Sessions scope.
-
-### Text generators
-
-`POST /text-generation/generators` and `POST /text-generation/models` take `account_id` in place of `base_url` and `api_key` for kind `agent_account`.
-
 ### Questions
 
 `POST /sessions/:id/questions/:request_id` takes `attachments`, a map from question id to attachments.
@@ -152,7 +118,6 @@ Body `{ "transcript", "before", "after" }`, each at most 20,000 characters; `bef
 - **Model pill**: Opus 5.6, Sonnet 5.6, Opus 5.5, Sonnet 5.5, Haiku, Fable; Access modes greyed out with the reason.
 - **`$` menu**: an Agent skills group per program.
 - **Account card and sidebar usage**: Codex, Cursor (Monthly) and Antigravity bars; Claude reset credits with a Claim button that asks first.
-- **Settings › Text generation**: an Agent account preset in Add generator; Transcript cleanup instructions.
 - **Question panel**: an attach control and a drop target per non-secret question.
 - **Composer chips**: "text read" on a document whose text was read out.
 - **MCP Server Manage panel**: the Start with every Session switch.
@@ -160,15 +125,15 @@ Body `{ "transcript", "before", "after" }`, each at most 20,000 characters; `bef
 
 ## Glossary
 
-- **Agent skill**, **Review guide**, **Clean up transcript**, **Start with every Session**: added. The Accounts usage entry now names Codex, Cursor and Antigravity.
+- **Agent skill**, **Review guide**, **Start with every Session**: added. The Accounts usage entry now names Codex, Cursor and Antigravity.
 
 ## Seams
 
 - **Unit**: skill search ranking (3); partial JSON (10); document text (12); Claude mode limits (14); review guide stop assignment (21); auto-memory rewind (25).
-- **Backend + SQLite**: model options and migration (1, 2); agent skills (4); usage readers (5); reset credits (6, 7); Agent account generators (8); tool call streaming (10, 11); question attachments (13); access limits (14, 15); mcp-exec on demand (16 to 19); review guide (20 to 22); transcript cleanup (23, 24); rewind (25); admin access (26).
-- **Browser**: workspace model pill (1, 15); skill-kinds (4); reset-credits (6, 7); text-generation (8, 9, 24); question-panel (13); integrations-groups (19); pr-review-guide (20, 22); composer-keys (23).
+- **Backend + SQLite**: model options and migration (1, 2); agent skills (4); usage readers (5); reset credits (6, 7); tool call streaming (10, 11); question attachments (13); access limits (14, 15); mcp-exec on demand (16 to 19); review guide (20 to 22); rewind (25); admin access (26).
+- **Browser**: workspace model pill (1, 15); skill-kinds (4); reset-credits (6, 7); question-panel (13); integrations-groups (19); pr-review-guide (20, 22).
 
 ## Out of scope
 
-- Voice and dictation capture: the operator ruled them out. Clean up transcript works on text already in the composer.
+- Voice and dictation capture: the operator ruled them out.
 - New agent programs or account integrations.

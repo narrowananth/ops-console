@@ -53,7 +53,7 @@ export class PrHostWrites {
     });
     try {
       const posted = await this.hosts
-        .forRepo({ host: repo.host, hostServer: repo.hostServer, hostAccountId: repo.hostAccountId })
+        .for(repo.host)
         .postComment(slug, number, { body: maskSecrets(body), head_sha: '', parent_id: rootId });
       this.store.write((tx, emit) => {
         tx.insert(agentComments)
@@ -134,9 +134,7 @@ export class PrHostWrites {
       command: `resolve thread ${rootId}`,
     });
     try {
-      await this.hosts
-        .forRepo({ host: repo.host, hostServer: repo.hostServer, hostAccountId: repo.hostAccountId })
-        .setResolved(slug, number, rootId, true);
+      await this.hosts.for(repo.host).setResolved(slug, number, rootId, true);
       this.actionLog.finish(row, ActionOutcome.Ok);
     } catch (error) {
       this.actionLog.finish(row, ActionOutcome.Failed, error instanceof Error ? error.message : 'resolve failed');

@@ -77,7 +77,7 @@ Read and unread
 Session list
 
 19. Right-clicking a row, or Shift+F10 or the Context Menu key on it, opens the row's menu at the pointer: Pin or Unpin,
-    Settle or Reopen, Mark read or unread, Add to or Move to group, Remove from group, Regenerate title, Copy link,
+    Settle or Reopen, Mark read or unread, Add to or Move to group, Remove from group, Copy link,
     Copy Session ID, Copy branch, Open in a window, Archive. The `⋯` button lists the same actions.
 20. Mod+click (Cmd on macOS, Ctrl elsewhere) adds a row to the selection or takes it out; Shift+click selects the
     rows between the last picked row and this one, in list order. A first Mod+click or Shift+click starts from the

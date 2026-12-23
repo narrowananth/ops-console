@@ -21,7 +21,6 @@ import { watchLogSize } from './common/log-rotation';
 import { DaemonLogger, type WriteLog } from './common/logger';
 import { watchLoopLag } from './common/loop-lag';
 import { StartupRecovery } from './common/recovery';
-import { RootRoutes } from './common/root-routes';
 import { Session } from './common/session';
 import { timeShutdownHooks } from './common/shutdown-timing';
 import { StartupQueue, type StartupTiming } from './common/startup-queue';
@@ -38,14 +37,11 @@ import { KeychainHandoverTracker } from './keychain/handover-state';
 import { type Keychain, LoginKeychain } from './keychain/keychain';
 import { KeychainWaitTracker } from './keychain/keychain-wait';
 import { MachineHost } from './machine/local-tools';
-import { findTailscale } from './machine/tailscale-bin';
 import { ManagedPolicy } from './policy/managed-policy';
-import { RemoteAccess } from './remote/remote-access.service';
-import { type Tailscale, TailscaleCli } from './remote/tailscale';
 import { Scheduler } from './scheduler/scheduler';
 import { maskKeychainValues } from './secrets/keychain-secrets';
 import { findOp } from './secrets/op-bin';
-import { secretParts } from './secrets/secret-parts';
+import { resolvingKeychain } from './secrets/secret-references';
 import { forgetSecrets } from './secrets/secret-values';
 
 const HOST = '127.0.0.1';
@@ -65,8 +61,6 @@ export type DaemonOptions = {
   /** Whether the start refused the Keychain handover; give the one the handover reports to. */
   keychainHandover?: KeychainHandoverTracker;
   claudeBin?: string;
-  /** The `tailscale` CLI Remote access drives; the one on the login PATH by default. */
-  tailscale?: Tailscale;
   /** Finds 1Password's `op`; tests give a stand-in. */
   findOp?: () => Promise<string | null>;
   /** When background start-up work begins and how it is paced; none by default, so tests run it at once. */
@@ -75,8 +69,6 @@ export type DaemonOptions = {
   otlpEnv?: NodeJS.ProcessEnv;
   /** The environment the trace file's place and limits come from; the process's by default. */
   traceEnv?: NodeJS.ProcessEnv;
-  /** `OPS_CONSOLE_LAN` from `service.env`; null or left out when unset. */
-  lan?: boolean | null;
   /** The Managed policy; the machine's, read now, by default. One that cannot be enforced stops the start. */
   policy?: ManagedPolicy;
   /** The service log the service manager appends the daemon's output to, rotated by size; none outside a service. */
@@ -152,8 +144,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     const storedKeychain = options.keychain ?? new LoginKeychain(undefined, undefined, { wait: keychainWait });
     const keychainHandover = options.keychainHandover ?? new KeychainHandoverTracker();
     cleanups.push(forgetSecrets, maskKeychainValues(storedKeychain, keychainHandover));
-    const secrets = secretParts(storedKeychain, options.findOp ?? loginPathOp());
-    const keychain = secrets.keychain;
+    const keychain = resolvingKeychain(storedKeychain, options.findOp ?? loginPathOp());
     cleanups.push(function closeHub() {
       hub.close();
     });
@@ -169,11 +160,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         keychain,
         keychainWait,
         keychainHandover,
-        secrets,
         // The Claude Code the Agent SDK ships, so signing in needs no Claude Code of the operator's own.
         claudeBin: options.claudeBin ?? bundledClaudeBin() ?? 'claude',
-        tailscale: options.tailscale ?? loginPathTailscale(),
-        lan: options.lan ?? null,
         diagnostics: {
           logs,
           spans,
@@ -194,16 +182,11 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       return app.close();
     });
     app.setGlobalPrefix(API_PREFIX);
-    // A guest's proposal carries up to three 5 MB images as base64: its one route reads a larger body.
-    app.use(`/${API_PREFIX}/guest/proposals`, express.json({ limit: '24mb' }));
     // A message may hold 120,000 characters (MESSAGE_MAX_CHARS), past the parser's 100 kB default.
     (app as NestExpressApplication).useBodyParser('json', { limit: '2mb' });
     app.use(httpGuard());
     app.use(requestSpans(spans));
-    // Matters over Remote access, where a Session's transcript crosses a LAN or the tailnet.
     app.use(compression());
-    // `/mcp` and the OAuth routes, before the built UI's fallback to `index.html`.
-    app.use(app.get(RootRoutes).handler());
     if (options.uiDir) serveUi(app, options.uiDir);
     await app.init();
 
@@ -215,12 +198,6 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     const port = (server.address() as AddressInfo).port;
     address.port = port;
     hub.attach(server);
-
-    const remote = app.get(RemoteAccess);
-    await remote.start(expressApp);
-    cleanups.push(function closeRemoteAccess() {
-      return remote.stop();
-    });
 
     const scheduler = app.get(Scheduler);
     await scheduler.start();
@@ -262,15 +239,6 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-/**
- * The `tailscale` CLI on the operator's login PATH or in Tailscale's usual places (the macOS app's own binary among
- * them), looked up again at each use, so installing it needs no restart.
- */
-function loginPathTailscale(): Tailscale {
-  const host = new MachineHost();
-  return new TailscaleCli(async () => findTailscale(await host.loginPath()));
 }
 
 /** 1Password's `op` on the operator's login PATH or in its usual places, looked up again at each use. */

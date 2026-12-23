@@ -74,9 +74,8 @@ describe('Repo identity (21-28)', () => {
     expect(patched.body.data.pinned_at).not.toBeNull();
     expect((await http.get('/repos')).body.data.map((repo: { name: string }) => repo.name)).toEqual(['zeta', 'alpha']);
 
-    const hidden = await http.patch(`/repos/${alpha}`, { hidden: true, default_workspace_mode: 'folder' });
+    const hidden = await http.patch(`/repos/${alpha}`, { hidden: true });
     expect(hidden.body.data.hidden_at).not.toBeNull();
-    expect(hidden.body.data.default_workspace_mode).toBe('folder');
     const shown = await http.patch(`/repos/${alpha}`, { hidden: false, group_name: '' });
     expect(shown.body.data).toMatchObject({ hidden_at: null, group_name: null });
     expect((await http.patch(`/repos/${alpha}`, { color: 'green' })).status).toBe(400);

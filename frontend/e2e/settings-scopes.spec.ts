@@ -64,12 +64,12 @@ const MERGE = 'session_lifecycle.auto_settle_on_merge';
 test('picking a Repo shows its own values, marked Overridden or Inherited, each with Reset', async ({ page }) => {
   const state = await fakeOverrides(page);
   await page.goto(`${daemon.url}/settings?tab=sessions#token=${daemon.token}`);
-  await expect(page.getByRole('region', { name: 'Inbox' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Usage limits' })).toBeVisible();
   await pick(page.getByRole('button', { name: 'Settings for' }), /^orders-api/);
   await expect(page).toHaveURL(/repo=r1/);
   await expect(page.getByRole('note', { name: 'Repo settings' })).toContainText("These are orders-api's settings.");
   // Only what a Repo can set shows for it.
-  await expect(page.getByRole('region', { name: 'Inbox' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Usage limits' })).toHaveCount(0);
   const merge = page.locator('#setting-settle-on-merge');
   await expect(merge.getByText('Inherited')).toBeVisible();
   // The mark says where the value comes from, nearest first.

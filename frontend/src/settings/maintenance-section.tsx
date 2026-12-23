@@ -1,5 +1,4 @@
 import { formatBytes, type Maintenance, RECLAIM_OFFER_BYTES } from '@ops-console/shared';
-import { Link } from 'react-router-dom';
 import { z } from 'zod';
 import { Section } from '../app/page';
 import { Button, Spinner } from '../components/ui/button';
@@ -11,7 +10,6 @@ import { BackgroundActivityRows } from './background-activity';
 import { ManagedSetting } from './managed-setting';
 import { SettingRow } from './setting-row';
 import { StorageCleanupRows } from './storage-cleanup';
-import { settingsTabPath } from './tabs';
 
 const Row = SettingRow;
 
@@ -81,8 +79,8 @@ export function BackgroundSection() {
 }
 
 /**
- * Settings › Storage & privacy › Cleanup rules and Database: log retention and Delete now, which runs it with the worktree
- * rules at once; then the database file, with Reclaim once 1 GiB is free inside it (runs pause and play again after).
+ * Settings › Storage & privacy › Cleanup rules and Database: log and browser data retention, then the database file,
+ * with Reclaim once 1 GiB is free inside it (runs pause and play again after).
  */
 export function MaintenanceSection() {
   const maintenance = useMaintenance();
@@ -97,15 +95,7 @@ export function MaintenanceSection() {
   const offered = database?.offered === true && !dismissed;
   return (
     <div id="maintenance" className="mb-8 scroll-mt-6">
-      <Section
-        title="Cleanup rules"
-        sub={
-          <>
-            They run when the console starts and every hour. The worktree rules are set in{' '}
-            <Link to={settingsTabPath('worktrees')}>Worktrees</Link>.
-          </>
-        }
-      >
+      <Section title="Cleanup rules" sub="They run when the console starts and every hour.">
         <div className="divide-y divide-line">
           <StorageCleanupRows />
         </div>

@@ -3,18 +3,15 @@ import {
   answerSecretRequestSchema,
   keepPastedSecretSchema,
   type PastedSecret,
-  Scope,
   type SecretRequest,
 } from '@ops-console/shared';
 import { z } from 'zod';
 import { parseInput } from '../common/errors';
-import { RequiresScope, TakesSecret } from '../remote/route-scope';
 import { SetupToolsService } from './setup-tools.service';
 
 const sessionParams = z.object({ id: z.string().min(1) });
 const requestParams = z.object({ id: z.string().min(1), request_id: z.string().min(1) });
 
-@RequiresScope(Scope.Sessions)
 @Controller('sessions/:id/secret-requests')
 export class SetupToolsController {
   constructor(@Inject(SetupToolsService) private readonly tools: SetupToolsService) {}
@@ -27,7 +24,6 @@ export class SetupToolsController {
 
   /** The operator's answer. Nothing here logs or returns the value. */
   @Post(':request_id')
-  @TakesSecret()
   @HttpCode(204)
   answer(@Param() params: unknown, @Body() body: unknown): void {
     const { id, request_id } = parseInput(requestParams, params, 'params');
@@ -36,14 +32,12 @@ export class SetupToolsController {
 }
 
 /** Secrets pasted into a Session's composer: the message carries a Secret placeholder, never the value. */
-@RequiresScope(Scope.Sessions)
 @Controller('sessions/:id/pasted-secrets')
 export class PastedSecretsController {
   constructor(@Inject(SetupToolsService) private readonly tools: SetupToolsService) {}
 
   /** Nothing here logs or returns the value. */
   @Post()
-  @TakesSecret()
   keep(@Param() params: unknown, @Body() body: unknown): { data: PastedSecret } {
     const { id } = parseInput(sessionParams, params, 'params');
     const { value } = parseInput(keepPastedSecretSchema, body, 'body');

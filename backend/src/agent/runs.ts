@@ -173,8 +173,6 @@ export type Run = {
   error?: RunError | undefined;
   /** The title the console gave a new Session from its first message; null when the Session was already named. */
   autoTitle: string | null;
-  /** The text generator's title for a new Session, under way or done: true once it named the Session. */
-  titling: Promise<boolean> | null;
   /** The code update that runs while the run starts; no tool starts before it ends. Null when there is none. */
   fetching: Promise<void> | null;
   /** A spare Claude Code process `warm` started for this run; used once, by the first `query`. */

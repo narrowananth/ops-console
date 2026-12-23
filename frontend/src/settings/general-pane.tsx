@@ -79,7 +79,7 @@ const CONFIRM_ROWS: { key: keyof Confirmations; title: string; text: string }[] 
   {
     key: 'delete',
     title: 'Confirm delete',
-    text: 'Ask before a Session is deleted. Off, it goes at once, unless its worktree needs a choice.',
+    text: 'Ask before a Session is deleted. Off, it goes at once, unless it has a worktree to keep or delete.',
   },
   {
     key: 'terminal_close',

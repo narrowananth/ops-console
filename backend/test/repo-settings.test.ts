@@ -55,9 +55,6 @@ describe('Repo overrides', () => {
     expect(bad.body.error.code).toBe('validation_failed');
     expect((await http.put(`/repos/${shop}/settings/agent_accounts`, { value: 1 })).status).toBe(404);
     expect((await http.put('/repos/nope/settings/continue_after_restart', { value: true })).status).toBe(404);
-    expect((await http.put(`/repos/${shop}/settings/text_generation.generator_id`, { value: 'gone' })).status).toBe(
-      400,
-    );
   });
 
   it('resets one override, every override of a Repo, and one setting across Repos', async () => {
@@ -78,22 +75,6 @@ describe('Repo overrides', () => {
 
     expect((await http.delete(`/repos/${billing}/settings`)).status).toBe(204);
     expect(await overrides(http)).toEqual([]);
-  });
-
-  it("keeps a Repo's Worktree cleanup and text generation choices in the same store", async () => {
-    const { http, shop } = await start();
-    await http.patch(`/repos/${shop}`, { worktree_cleanup: { mode: 'off' } });
-    await http.put(`/text-generation/repos/${shop}`, { style: 'conventional_commits' });
-    expect((await overrides(http)).map((one) => [one.setting_id, one.value])).toEqual(
-      expect.arrayContaining([
-        ['worktree_cleanup', { mode: 'off' }],
-        ['text_generation.style', 'conventional_commits'],
-      ]),
-    );
-    await http.delete(`/repos/${shop}/settings/worktree_cleanup`);
-    const listed = (await http.get('/repos')).body.data as { id: string; worktree_cleanup: unknown }[];
-    expect(listed.find((one) => one.id === shop)?.worktree_cleanup).toBeNull();
-    expect((await http.get(`/text-generation/repos/${shop}`)).body.data.style).toBe('conventional_commits');
   });
 
   it('answers the defaults the inheritance chain ends in', async () => {

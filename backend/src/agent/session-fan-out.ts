@@ -12,7 +12,6 @@ import {
 import { ApiError } from '../common/errors';
 import { Attachments } from './attachments';
 import { AgentRuntime } from './runtime';
-import { SessionGroups } from './session-groups';
 import { SessionKinds } from './session-kinds';
 import { SessionsService } from './sessions.service';
 
@@ -28,7 +27,6 @@ export class SessionFanOut {
     @Inject(SessionKinds) private readonly kinds: SessionKinds,
     @Inject(AgentRuntime) private readonly runtime: AgentRuntime,
     @Inject(Attachments) private readonly attachments: Attachments,
-    @Inject(SessionGroups) private readonly groups: SessionGroups,
   ) {}
 
   /** Why the Session cannot send to several models, or null when it can. */
@@ -69,7 +67,6 @@ export class SessionFanOut {
           effort: source.effort,
           access_mode: source.accessMode,
         });
-        if (source.groupId !== null) this.groups.join([created.id], { groupId: source.groupId });
         await this.runtime.sendOperator(created.id, await this.withOwnFiles(sessionId, created.id, text), skill);
         return { model, session_id: created.id, error: null };
       } catch (error) {

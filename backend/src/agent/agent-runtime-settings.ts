@@ -13,7 +13,7 @@ import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 
 /**
- * The `agent_runtime` setting (limits, compaction, prompt suggestions) and `model_preferences` (favourite, hidden and
+ * The `agent_runtime` setting (limits, prompt suggestions) and `model_preferences` (favourite, hidden and
  * ordered models), registered once for the services that read them.
  */
 @Injectable()

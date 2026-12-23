@@ -1,4 +1,4 @@
-# Settings search, Restore defaults, Chat choices and prompt suggestions
+# Settings search, Restore defaults and Chat choices
 
 **Status:** shipped
 **Design:** Settings page (`design/ops-console-sidebar.html`); the composer as in `design/ops-console.html`.
@@ -8,8 +8,7 @@
 Settings had grown to fifteen tabs and the command palette found tabs and four sections, not a single setting. A
 setting changed long ago could only be put back by remembering its default, and nothing put a whole tab back. The Chat
 tab lacked t3code's composer choices: what Enter does, image resizing, skills under `/`, which tool steps the
-conversation shows, how replies stream and where a Session opens. Prompt suggestions was saved but nothing produced one
-and its row was never drawn.
+conversation shows, how replies stream and where a Session opens.
 
 ## Behavior
 
@@ -39,54 +38,32 @@ and its row was never drawn.
      final answer only). Approvals, questions and errors always show. The operator's messages always show whole.
    - **Response streaming**: Live (each word, the default); By paragraph (each paragraph or code block once complete);
      When the turn ends.
-8. **Prompt suggestions** (Settings › Text generation, on by default): after a turn the operator started ends well,
-   the text generator that writes the Session's titles predicts the next message. Default writes none. A side chat gets
-   none. The text is one line, masked, at most 300 characters.
-9. The empty composer of an idle Session offers the suggestion as a chip, while no message of the operator's is newer
-   than it. A click or Tab puts it in the box to edit and send; × or Escape dismisses it for the page. Typing hides it.
-10. A suggestion that fails is logged; the generator's row in Settings keeps showing only failures of what it writes.
-11. Turning Prompt suggestions off stops new suggestions and hides the chip.
 
 ## Settled
 
 - **Browser choices**: the Chat choices are kept per browser, as t3code keeps them per client.
-- **Suggestion lifetime**: kept in the daemon's memory per Session until the next turn's suggestion or a restart.
 - **Restore defaults** resets daemon settings through `PATCH /settings` with each setting's default from
   `GET /settings/defaults`, keeping the fields of an object setting no row on the tab names.
 
 ## Not required
 
-- **Suggestions after a restart**: the chip comes back after the next turn.
 - **Rich text composer**: the composer-rich slice builds it.
 
 ## Safety
 
-No change. A suggestion only fills the composer; nothing is sent until the operator sends it.
-
-## API
-
-### `GET /sessions/:id/prompt-suggestion`
-
-`{ data: { at, text } | null }`: the suggestion after the Session's last turn, written `at`. 404 `not_found` for an
-unknown Session.
-
-### WebSocket `session.prompt_suggested`
-
-Server to client, `{ session_id, at, text }`, when a suggestion is written.
+No change.
 
 ## UI
 
-Settings header and every tab's rows as above. The chip sits above the composer box, beside the Cite and review chips.
+Settings header and every tab's rows as above.
 
 ## Glossary
 
-- **Prompt suggestion**: the next message the text generator predicts after a turn, offered in the empty composer.
 - **Restore defaults**: putting a Settings tab, or all of Settings, back to the defaults after a confirmation.
 
 ## Seams
 
-- **Backend + SQLite** (`backend/test/text-generation.test.ts`): 8, 10, 11.
-- **Browser** (`frontend/e2e/settings-infra.spec.ts`, `frontend/e2e/chat-settings.spec.ts`): 1 to 7, 9.
+- **Browser** (`frontend/e2e/settings-infra.spec.ts`, `frontend/e2e/chat-settings.spec.ts`): 1 to 7.
 
 ## Out of scope
 

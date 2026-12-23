@@ -64,16 +64,7 @@ export function SessionsPage() {
       tip="Your conversations with the agent, grouped by Repo"
       icon={<SessionsIcon />}
       badge={waiting}
-      list={
-        <SessionsPane
-          selected={sessionId}
-          onSelect={(id) => setAddress({ session: id, message: null })}
-          onPopOut={(id) => {
-            setAddress({ session: id, message: null });
-            popOut(id);
-          }}
-        />
-      }
+      list={<SessionsPane selected={sessionId} onSelect={(id) => setAddress({ session: id, message: null })} />}
     >
       {body}
       {promptLinkDialog}

@@ -18,7 +18,7 @@ had no `llms.txt` to read the docs from.
    with its group and the one-line blurb the docs home and `llms.txt` show. Adding a page means writing
    `site/content/docs/<slug>.md` and adding its entry there.
 2. New pages cover plan mode, rewind, diffs, subagents, handoffs, the Viewer, Repos, worktrees, source control,
-   account settings, text generation, keyboard shortcuts, the Session list, the Composer, approvals, the Browser panel
+   account settings, keyboard shortcuts, the Session list, the Composer, approvals, the Browser panel
    and Terminals as two pages, MCP Servers, automatic checks, usage, notifications, appearance, themes, diagnostics,
    background work, secrets, managed policy, Remote access and devices, Settings, the FAQ, and an Issues page that
    says what to do until a fix ships.

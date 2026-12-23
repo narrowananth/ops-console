@@ -256,25 +256,23 @@ describe('Git actions', () => {
     expect((await ctx.http.get(`/sessions/${ctx.id}/pull-request`)).body.data.behind).toBe(0);
   });
 
-  it('names new branches by the Branch naming setting (14)', async () => {
+  it('names new branches ops/ and the message, numbered when taken (14)', async () => {
     const ctx = await start();
-    const saved = await ctx.http.patch('/settings', { branch_naming: { mode: 'semantic', prefix: '' } });
-    expect(saved.status).toBe(200);
     await writeFile(path.join(ctx.tree, 'a.txt'), 'a\n');
     const done = await ctx.http.post(`/sessions/${ctx.id}/git-actions`, {
       action: 'commit',
       message: 'Fix the rounding',
       new_branch: true,
     });
-    expect(done.body.data.branch).toBe('fix/fix-the-rounding');
-    await ctx.http.patch('/settings', { branch_naming: { mode: 'prefix', prefix: 'team/' } });
+    expect(done.body.data.branch).toBe('ops/fix-the-rounding');
+    git(ctx.tree, 'checkout', '-q', '--detach');
     await writeFile(path.join(ctx.tree, 'b.txt'), 'b\n');
     const next = await ctx.http.post(`/sessions/${ctx.id}/git-actions`, {
       action: 'commit',
-      message: 'Add b',
+      message: 'Fix the rounding',
       new_branch: true,
     });
-    expect(next.body.data.branch).toBe('team/add-b');
+    expect(next.body.data.branch).toBe('ops/fix-the-rounding-2');
   });
 });
 
@@ -303,17 +301,6 @@ describe('Workspace mode', () => {
     await writeFile(path.join(tree, 'dirty.txt'), 'd\n');
     const refused = await ctx.http.post(`/sessions/${id}/workspace`, { mode: 'folder' });
     expect(refused.status).toBe(409);
-  });
-
-  it('starts in the Repo’s default workspace, else the one Settings sets (15, 23)', async () => {
-    const ctx = await start();
-    expect((await ctx.http.patch('/settings', { default_workspace_mode: 'folder' })).status).toBe(200);
-    const inFolder = await ctx.http.post('/sessions', { repo_id: ctx.repoId, branch: 'work' });
-    expect(inFolder.body.data.workspace_mode).toBe('folder');
-    await ctx.http.post(`/sessions/${inFolder.body.data.id}/workspace`, { mode: 'worktree' });
-    await ctx.http.patch(`/repos/${ctx.repoId}`, { default_workspace_mode: 'worktree' });
-    const inTree = await ctx.http.post('/sessions', { repo_id: ctx.repoId, branch: 'main' });
-    expect(inTree.body.data.workspace_mode).toBe('worktree');
   });
 
   it('refuses the Repo folder when it has changes on another branch (16)', async () => {

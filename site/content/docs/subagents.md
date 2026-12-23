@@ -27,7 +27,6 @@ Each spawned Session:
 - works in its own worktree, on a new branch from the Repo's default branch;
 - takes the calling Session's model, effort and Access mode;
 - commits, with the Repo's hooks, and opens a pull request when done;
-- joins the calling Session's [group](/docs/session-list/#session-groups);
 - is a normal Session you can stop, retry or delete on its own.
 
 The calling Session shows a batch card under the turn: each child with its Repo, state, branch and pull request, live. Stopping the calling Session leaves the children running.

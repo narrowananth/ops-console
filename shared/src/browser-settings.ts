@@ -15,11 +15,8 @@ export enum LinkTarget {
 }
 
 export enum SearchEngine {
-  DuckDuckGo = 'duckduckgo',
   Google = 'google',
   Bing = 'bing',
-  Kagi = 'kagi',
-  Custom = 'custom',
 }
 
 export enum PageAppearance {
@@ -29,11 +26,9 @@ export enum PageAppearance {
 }
 
 /** The search address of each engine; `%s` is where the words go. */
-export const SEARCH_URLS: Record<Exclude<SearchEngine, SearchEngine.Custom>, string> = {
-  [SearchEngine.DuckDuckGo]: 'https://duckduckgo.com/?q=%s',
+export const SEARCH_URLS: Record<SearchEngine, string> = {
   [SearchEngine.Google]: 'https://www.google.com/search?q=%s',
   [SearchEngine.Bing]: 'https://www.bing.com/search?q=%s',
-  [SearchEngine.Kagi]: 'https://kagi.com/search?q=%s',
 };
 
 /** The zoom steps of the Browser panel, as Chrome's own. */
@@ -48,17 +43,7 @@ export function nextZoom(zoom: number, direction: 1 | -1): number {
   return [...ZOOM_STEPS].reverse().find((step) => step < zoom - 0.001) ?? MIN_ZOOM;
 }
 
-/** The socket path of the Preview tunnel; the loopback port follows it: `/preview-tunnel/5173`. */
-export const PREVIEW_TUNNEL_PATH = '/preview-tunnel';
-
 export const RECORDING_FRAME_RATES = [10, 15, 24, 30, 60] as const;
-
-const customSearchUrl = z
-  .string()
-  .max(2048)
-  .refine((url) => url === '' || (/^https?:\/\//.test(url) && url.includes('%s')), {
-    message: 'must be an http or https address with %s where the words go',
-  });
 
 /** A cookie jar a Session uses: its own, a named one shared by the Sessions that pick it, or none kept. */
 export const SESSION_PROFILE = 'session';
@@ -72,8 +57,8 @@ export const browserSettingSchema = z.object({
   open_links_in: z.enum(LinkTarget).default(LinkTarget.Loopback),
   /** Shows the mini player while the agent drives a tab and the Browser panel is closed. */
   auto_mini_player: z.boolean().default(true),
-  search_engine: z.enum(SearchEngine).default(SearchEngine.DuckDuckGo),
-  custom_search_url: customSearchUrl.default(''),
+  /** A value that names no engine here reads as Google. */
+  search_engine: z.enum(SearchEngine).catch(SearchEngine.Google).default(SearchEngine.Google),
   default_viewport: viewportSchema.default(FILL_VIEWPORT),
   default_zoom: zoomSchema.default(1),
   default_appearance: z.enum(PageAppearance).default(PageAppearance.System),
@@ -81,8 +66,6 @@ export const browserSettingSchema = z.object({
   recording_show_input: z.boolean().default(true),
   /** What a Session starts with: `session`, `incognito` or a profile's id. */
   default_profile: profileChoiceSchema.default(SESSION_PROFILE),
-  /** A Paired device's Desktop app may open this machine's loopback servers through the Preview tunnel. */
-  preview_tunnel: z.boolean().default(true),
 });
 export type BrowserSetting = z.infer<typeof browserSettingSchema>;
 export const BROWSER_SETTING_DEFAULT: BrowserSetting = browserSettingSchema.parse({});
@@ -91,15 +74,11 @@ export const BROWSER_SETTING_DEFAULT: BrowserSetting = browserSettingSchema.pars
  * The address the address field opens for what was typed: an address as it is, else a search with the picked engine.
  * Text with a space, or one word with no dot, colon or slash that is not `localhost`, is a search.
  */
-export function addressOrSearch(text: string, setting: Pick<BrowserSetting, 'search_engine' | 'custom_search_url'>) {
+export function addressOrSearch(text: string, setting: Pick<BrowserSetting, 'search_engine'>) {
   const typed = text.trim();
   const word = /^[^\s./:]+$/.test(typed) && typed.toLowerCase() !== 'localhost' && !/^\d{1,5}$/.test(typed);
   if (!/\s/.test(typed) && !word) return typed;
-  const template =
-    setting.search_engine === SearchEngine.Custom
-      ? setting.custom_search_url || SEARCH_URLS[SearchEngine.DuckDuckGo]
-      : SEARCH_URLS[setting.search_engine];
-  return template.replace('%s', encodeURIComponent(typed));
+  return SEARCH_URLS[setting.search_engine].replace('%s', encodeURIComponent(typed));
 }
 
 export const browserProfileSchema = z.object({

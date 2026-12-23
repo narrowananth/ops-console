@@ -25,8 +25,6 @@ import {
   type NotificationMode,
   SCREEN_READER_LABELS,
   SCREEN_READER_LEVELS,
-  useDeviceRequestAlerts,
-  useDeviceRequestsMutedUntil,
   useInAppNotifications,
   useNeedsYouOnly,
   useNotificationMode,
@@ -106,9 +104,6 @@ export function NotificationsSection() {
   const [mode, setMode] = useNotificationMode();
   const [inApp, setInApp] = useInAppNotifications();
   const [needsYouOnly, setNeedsYouOnly] = useNeedsYouOnly();
-  const [deviceRequests, setDeviceRequests] = useDeviceRequestAlerts();
-  const [mutedUntil, setMutedUntil] = useDeviceRequestsMutedUntil();
-  const muted = mutedUntil > Date.now();
   const [volume, setVolume] = useStored(VOLUME_KEY, volumeSchema, DEFAULT_VOLUME);
   const health = useHealthAlert();
   const permission = useAlertPermission();
@@ -159,21 +154,6 @@ export function NotificationsSection() {
             text="Skip finished turns: notify, toast and sound only for approvals, questions, usage limits and failures."
           >
             <Toggle label="Only when a Session needs you" checked={needsYouOnly} onChange={setNeedsYouOnly} />
-          </Row>
-          <Row
-            title="Device join requests"
-            text={
-              muted
-                ? `Muted until ${new Date(mutedUntil).toLocaleString()} after Not now or Deny. The Remote access tab still lists requests.`
-                : 'A system alert and a card when a device asks to connect to this console. Not now or Deny mutes them here for 24 hours.'
-            }
-          >
-            {muted && (
-              <Button className="px-3 py-1.25 text-xs" onClick={() => setMutedUntil(0)}>
-                Unmute
-              </Button>
-            )}
-            <Toggle label="Device join requests" checked={deviceRequests} onChange={setDeviceRequests} />
           </Row>
           <Row
             setting="notify-in-app"

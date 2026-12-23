@@ -73,7 +73,7 @@ Every default shortcut, how to change them in Settings or in `keybindings.json`,
 
 Settings › Keybindings lists every command with its shortcut and its when clause. Click a row and press the keys to capture a shortcut. The page warns about a conflict with another command that can apply at the same time. Unassign frees a default, and Reset to default brings it back.
 
-Some commands have no default; give them one here: Restart agent session, Pop out the Session, Regenerate title, previous and next prompt, and recent Sessions.
+Some commands have no default; give them one here: Restart agent session, Pop out the Session, previous and next prompt, and recent Sessions.
 
 ## keybindings.json
 

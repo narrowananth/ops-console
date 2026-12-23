@@ -1,14 +1,12 @@
 import { Body, Controller, Get, HttpCode, Inject, Param, Post, Put } from '@nestjs/common';
-import { type BackgroundActivity, backgroundLeaseSchema, Scope } from '@ops-console/shared';
+import { type BackgroundActivity, backgroundLeaseSchema } from '@ops-console/shared';
 import { z } from 'zod';
 import { parseInput } from '../common/errors';
-import { RequiresScope } from '../remote/route-scope';
 import { BackgroundActivityService } from './background-activity.service';
 
 const leaseParams = z.object({ client_id: z.string().min(1).max(100) });
 
 /** Settings › General › Maintenance › Background activity, and the leases of the tabs that show Repos. */
-@RequiresScope(Scope.Read)
 @Controller('background-activity')
 export class BackgroundActivityController {
   constructor(@Inject(BackgroundActivityService) private readonly background: BackgroundActivityService) {}

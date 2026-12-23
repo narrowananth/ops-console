@@ -129,7 +129,7 @@ describe.runIf(onMac)('ops-console browser and open', () => {
     expect((await opsConsole(m, 'browser', 'Firefox')).stdout).toContain('ops-console open uses Firefox.');
     expect((await opsConsole(m, 'browser', 'show')).stdout.trim()).toBe('Firefox');
     await opsConsole(m, 'open');
-    expect((await m.opened())[0]).toMatch(/^-a Firefox http:\/\/127\.0\.0\.1:\d+\/#signin=/);
+    expect((await m.opened())[0]).toMatch(/^-a Firefox http:\/\/127\.0\.0\.1:\d+\/#token=/);
     await opsConsole(m, 'browser', 'default');
     expect((await opsConsole(m, 'browser', 'show')).stdout.trim()).toBe('the default browser');
   });
@@ -146,7 +146,7 @@ describe.runIf(onMac)('ops-console browser and open', () => {
     expect(await m.opened()).toEqual([`-a ${app}`]);
 
     await opsConsole(m, 'open', '--browser');
-    expect((await m.opened())[1]).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/#signin=/);
+    expect((await m.opened())[1]).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/#token=/);
 
     m.env.OPS_CONSOLE_BROWSER = 'Safari';
     await opsConsole(m, 'open');

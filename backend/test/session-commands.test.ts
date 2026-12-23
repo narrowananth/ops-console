@@ -86,66 +86,12 @@ describe('Command ids', () => {
 });
 
 describe('Approval decisions', () => {
-  it('remembers a yes for the Session: the same command runs there without asking, and asks in another', async () => {
-    const daemon = await start();
-    const id = daemon.createSession({ access_mode: AccessMode.Supervised });
-    daemon.sdk.script({ tool: 'Bash', input: { command: 'pnpm lint' } }, { text: 'Done.' });
-    await api(daemon).post(`/sessions/${id}/messages`, { text: 'lint' });
-    const pending = await pendingFor(daemon, 'pnpm lint');
-    const decided = await api(daemon).post(`/approvals/${pending?.id}/decision`, {
-      decision: 'approved',
-      remember: 'session',
-    });
-    expect(decided.body.data.remember).toBe('session');
-    await stateOf(daemon, id, 'idle');
-
-    daemon.sdk.script({ tool: 'Bash', input: { command: 'pnpm lint' } }, { text: 'Done again.' });
-    await api(daemon).post(`/sessions/${id}/messages`, { text: 'lint again' });
-    await stateOf(daemon, id, 'idle');
-    expect((await api(daemon).get('/approvals?status=pending')).body.data).toEqual([]);
-
-    const other = daemon.createSession({ access_mode: AccessMode.Supervised });
-    daemon.sdk.script({ tool: 'Bash', input: { command: 'pnpm lint' } }, { text: 'Done.' });
-    await api(daemon).post(`/sessions/${other}/messages`, { text: 'lint' });
-    const asked = await pendingFor(daemon, 'pnpm lint');
-    await api(daemon).post(`/approvals/${asked?.id}/decision`, { decision: 'approved' });
-    await stateOf(daemon, other, 'idle');
-  });
-
-  it('remembers a yes always until the grant is removed from Settings', async () => {
-    const daemon = await start();
-    const first = daemon.createSession({ access_mode: AccessMode.Supervised });
-    daemon.sdk.script({ tool: 'Bash', input: { command: 'git status' } }, { text: 'Done.' });
-    await api(daemon).post(`/sessions/${first}/messages`, { text: 'status' });
-    const pending = await pendingFor(daemon, 'git status');
-    await api(daemon).post(`/approvals/${pending?.id}/decision`, { decision: 'approved', remember: 'always' });
-    await stateOf(daemon, first, 'idle');
-
-    const second = daemon.createSession({ access_mode: AccessMode.Supervised });
-    daemon.sdk.script({ tool: 'Bash', input: { command: 'git status' } }, { text: 'Done.' });
-    await api(daemon).post(`/sessions/${second}/messages`, { text: 'status' });
-    await stateOf(daemon, second, 'idle');
-
-    const grants = (await api(daemon).get('/approvals/grants')).body.data;
-    expect(grants).toEqual([
-      expect.objectContaining({ session_id: null, session_title: null, kind: 'command', match: '$ git status' }),
-    ]);
-    expect((await api(daemon).delete(`/approvals/grants/${grants[0].id}`)).status).toBe(204);
-    daemon.sdk.script({ tool: 'Bash', input: { command: 'git status' } }, { text: 'Done.' });
-    await api(daemon).post(`/sessions/${second}/messages`, { text: 'status again' });
-    const asked = await pendingFor(daemon, 'git status');
-    await api(daemon).post(`/approvals/${asked?.id}/decision`, { decision: 'denied' });
-    await stateOf(daemon, second, 'idle');
-  });
-
-  it('refuses to remember a no, and a yes on an Approval its kind asks every time', async () => {
+  it('refuses a yes that cancels the turn', async () => {
     const daemon = await start();
     const id = daemon.createSession({ access_mode: AccessMode.Supervised });
     daemon.sdk.script({ tool: 'Bash', input: { command: 'pnpm build' } }, { text: 'Done.' });
     await api(daemon).post(`/sessions/${id}/messages`, { text: 'build' });
     const pending = await pendingFor(daemon, 'pnpm build');
-    const no = await api(daemon).post(`/approvals/${pending?.id}/decision`, { decision: 'denied', remember: 'always' });
-    expect(no.status).toBe(400);
     const cancelYes = await api(daemon).post(`/approvals/${pending?.id}/decision`, {
       decision: 'approved',
       cancel: true,

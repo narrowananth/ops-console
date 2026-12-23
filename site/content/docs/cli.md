@@ -20,11 +20,6 @@ Every `ops-console` command, the environment variables it reads, and where the c
 | `ops-console browser default` | Forget it: `open` uses the desktop app, else the default browser |
 | `ops-console browser show` | Print what `open` uses now |
 | `ops-console logs` | Follow the console's log, from its last 100 lines |
-| `ops-console update` | Install the newest release of the installed version's track. A running console restarts on it once you say yes; it copies the database first, and goes back to the old version and the copy if the new one does not answer within 10 minutes |
-| `ops-console update <version>` | Install that exact version, such as `2.3.0` or `2.3.1-nightly.20261221.4` |
-| `ops-console update --channel nightly` | Move to the Nightly track, or `--channel stable` back to Stable |
-| `ops-console update --allow-downgrade` | Let an older version replace this one, as moving from Nightly back to Stable needs. It still refuses a version that cannot read your database |
-| `ops-console update --yes` | Restart a running console without asking, as a script needs |
 | `ops-console uninstall` | Turn off Administrator access and remove the install. Data and logs stay |
 | `ops-console admin on` | Turn on [Administrator access](/docs/administrator-access/). Asks for your sudo password on macOS and Linux, or one UAC prompt on Windows |
 | `ops-console admin on --password-stdin` | The same, reading the password from a pipe |
@@ -35,16 +30,6 @@ Every `ops-console` command, the environment variables it reads, and where the c
 | `ops-console service restart` | Restart the service, as a change to `service.env` needs |
 | `ops-console service uninstall` | Stop the service and take it out of startup |
 | `ops-console service protect [--undo] [--yes]` | Linux: systemd settings so the system ends agents before the console when memory runs out. Asks for sudo. `--undo` removes them. See [Background work](/docs/maintenance/) |
-| `ops-console up` | Start the service if it is not running, and print how other devices reach it |
-| `ops-console up --lan` | The same, and open the console to this network: sets `OPS_CONSOLE_LAN=true` in `service.env` and turns [Remote access](/docs/remote-access/) to This network. `--no-lan` turns it off again |
-| `ops-console remote` | Print Remote access: the mode, the Remote port, the addresses and the devices |
-| `ops-console remote off`, `lan` or `tailscale` | Set Remote access: this machine only, this network over plain HTTP, or your tailnet over HTTPS. `--port <n>` sets the Remote port |
-| `ops-console remote approval on` or `off` | Turn Require approval for new devices on or off |
-| `ops-console pair [--scope <scope>]… [--name <label>]` | Make a Pairing code for another device: a QR code, a link and a code to type, valid 10 minutes, once. `read` is always on; add `sessions`, `connections`, `terminal` or `settings` |
-| `ops-console devices` | List Paired devices with their Verification codes |
-| `ops-console devices approve <code-or-id>` | Let in the waiting device that shows that Verification code |
-| `ops-console devices deny <code-or-id>` | Turn a waiting device away |
-| `ops-console devices revoke <code-or-id>` | End a Paired device at once |
 | `ops-console trace summary` | The busiest spans in the trace files. `--since 30m` keeps the last half hour; `--limit <n>` lists more than 25. See [Diagnostics](/docs/diagnostics/) |
 | `ops-console feedback "<what happened>"` | Keep a report about Ops Console on this machine and print a GitHub issue link filled in with it. Nothing is sent. `--kind bug\|confusing\|missing\|other`, `--about <what>`, `--expected <text>` and `--workaround <text>` fill in the rest |
 | `ops-console feedback list [--json]` | List the kept reports with their issue links |
@@ -70,7 +55,6 @@ Any other command prints the usage and exits with code 2.
 | `OPS_CONSOLE_NO_ADMIN` | Installers | Turn Administrator access off at install (it is on by default) |
 | `OPS_CONSOLE_NO_LINK` | Installers | Add no command link or PATH entry |
 | `OPS_CONSOLE_CHROME_PATH` | The console | The Chrome the Browser panel runs |
-| `OPS_CONSOLE_LAN` | The console, from `service.env` | `true` starts the console with Remote access on This network; `false` keeps This network off. `ops-console up --lan` sets it |
 
 ## Files and folders
 

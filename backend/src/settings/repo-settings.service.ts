@@ -18,16 +18,12 @@ import { SettingsService } from './settings.service';
 
 type Row = typeof repoSettingOverrides.$inferSelect;
 
-/** Checks a value the schema passed against what lives outside it, such as a text generator's id. */
-type Check = (value: unknown) => void;
-
 /**
  * Repo overrides (docs/specs/settings-scopes.md): the daemon settings a Repo sets for itself. A value resolves as the
  * Repo's override, else the daemon's stored value, else the default, as t3code's project settings do.
  */
 @Injectable()
 export class RepoSettingsService {
-  private readonly checks = new Map<RepoSettingId, Check>();
   private readonly listeners: ((ids: RepoSettingId[]) => void)[] = [];
 
   constructor(
@@ -35,11 +31,6 @@ export class RepoSettingsService {
     @Inject(SettingsService) private readonly settings: SettingsService,
     @Inject(SettingsRegistry) private readonly registry: SettingsRegistry,
   ) {}
-
-  /** Adds a check the owner of a setting runs before an override of it is stored. */
-  check(id: RepoSettingId, check: Check): void {
-    this.checks.set(id, check);
-  }
 
   /** Hears every set and reset, with the settings it touched. */
   onChange(listener: (ids: RepoSettingId[]) => void): void {
@@ -93,7 +84,6 @@ export class RepoSettingsService {
       const why = parsed.error.issues.map((issue) => `${issue.path.join('.') || 'value'} ${issue.message}`).join('; ');
       throw validationFailed(`invalid value for ${settingId} (${why})`);
     }
-    this.checks.get(settingId)?.(parsed.data);
     const value = JSON.stringify(parsed.data);
     const row = this.store.write((tx, emit) => {
       const written = writeOverride(tx, repoId, settingId, value);
@@ -153,13 +143,6 @@ export class RepoSettingsService {
       emit('repo_settings.updated', { repo_ids: named, setting_ids: [settingId] });
     });
     this.changed([settingId]);
-  }
-
-  /** Resets every Repo's override of `id` whose value `matches`, such as one naming a removed text generator. */
-  resetWhere(tx: Tx, id: RepoSettingId, matches: (value: unknown) => boolean): void {
-    const rows = this.store.db.select().from(repoSettingOverrides).where(eq(repoSettingOverrides.settingId, id)).all();
-    const named = rows.filter((row) => view(row).some((one) => matches(one.value))).map((row) => row.repoId);
-    deleteOverrides(tx, named, id);
   }
 
   private changed(ids: RepoSettingId[]): void {

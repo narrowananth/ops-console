@@ -32,7 +32,7 @@ Files in another Repo [opened to the Session](/docs/sessions/) are not in its ch
 
 ## Fork from a response
 
-Fork on a finished agent response opens a new Session with the conversation up to that response, in a worktree of its own. In a Repo Session the fork takes the checkpoints up to that point too. A fork joins the [group](/docs/session-list/#session-groups) of the Session it came from. A Session that has run on Codex cannot fork.
+Fork on a finished agent response opens a new Session with the conversation up to that response, in a worktree of its own. In a Repo Session the fork takes the checkpoints up to that point too. A Session that has run on Codex cannot fork.
 
 ## See a turn's changes
 

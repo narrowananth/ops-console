@@ -24,7 +24,7 @@ export const BROWSE_PARAM = 'browse';
 export function pullRequestOf(url: string, repos: readonly Repo[]): { repoId: string; number: number } | null {
   for (const repo of repos) {
     if (repo.host === GitHost.Local) continue;
-    const found = pullRequestInUrl(repo.host, repo.host_server, url);
+    const found = pullRequestInUrl(repo.host, url);
     if (!found) continue;
     const slug = found.slug.toLowerCase();
     if (slug === repo.remote_slug?.toLowerCase() || slug === repo.origin_slug?.toLowerCase()) {

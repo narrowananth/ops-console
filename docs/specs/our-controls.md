@@ -8,34 +8,31 @@ tick or fill.
 ## Problem
 
 Some settings opened the operating system's own menu: on a Mac, a grey macOS list with its own font and highlight
-(Worktrees › Submodules, General › Time format). Tick boxes and the volume slider were the OS's too. None of them matched the console around them.
+(General › Time format). Tick boxes and the volume slider were the OS's too. None of them matched the console around them.
 
 ## Behavior
 
 1. Every pick-list in the console is a Dropdown: a button that shows the current choice and opens a list in the
    console's floating box. The current option is tinted and ticked, and the arrow keys, Home, End, Enter and Escape
-   work as in a native select. This covers Language, Time format, Submodules, Automatic worktree cleanup, Keep worktrees
-   with local changes, the Background activity intervals, the Session notifications mode, Screen reader announcements,
+   work as in a native select. This covers Language, Time format, the Background activity intervals, the Session notifications mode, Screen reader announcements,
    a Repo action's Icon, and how a custom endpoint takes its key.
-2. A text generator's Model is a searchable Dropdown. It lists the models Show models read, and a typed name that no
-   model matches shows as a `Use “<name>”` row, so a model the list lacks can still be set.
-3. A date is a DatePicker: a button showing the date that opens a month calendar in the same floating box. Arrow keys
+2. A date is a DatePicker: a button showing the date that opens a month calendar in the same floating box. Arrow keys
    move a day or a week, Page Up and Page Down a month (Shift for a year), Home and End the week's ends, and Today jumps
    back. A DatePicker given a first day cannot pick one before it.
-4. A time is a TimePicker: typed as `HH:MM` (also `9:30` or `0930`), or picked from an hour list and a five-minute list
+3. A time is a TimePicker: typed as `HH:MM` (also `9:30` or `0930`), or picked from an hour list and a five-minute list
    that open from its clock button. A typed time that is no time of day turns the border red and goes back on blur.
-5. Both pickers hand back the same values as the native fields did, `YYYY-MM-DD` and `HH:MM`, so a value saves as
+4. Both pickers hand back the same values as the native fields did, `YYYY-MM-DD` and `HH:MM`, so a value saves as
    before.
-6. A tick box is a Checkbox: a rounded square that fills with the accent and shows a tick, or a dash when only part of
+5. A tick box is a Checkbox: a rounded square that fills with the accent and shows a tick, or a dash when only part of
    what it stands for is ticked, as an HTTP status class with some of its codes picked. A file's Viewed box fills green.
    A pick-one choice, as an agent's question with one answer, is a Radio: a ring that fills with an accent dot.
-7. The Volume slider is a thin track filled with the accent up to a white knob, and grey while the mode has no sound.
-8. Number fields look like the text fields beside them, with no spin buttons.
-9. In the Desktop app, Check for Updates… opens Settings › About at the Desktop app section and runs the check there.
+6. The Volume slider is a thin track filled with the accent up to a white knob, and grey while the mode has no sound.
+7. Number fields look like the text fields beside them, with no spin buttons.
+8. In the Desktop app, Check for Updates… opens Settings › About at the Desktop app section and runs the check there.
    The row follows it: Checking…, up to date, a version to Download, Restart once it is ready, or why this copy cannot
    update, with a link to Releases.
-10. `pnpm check` fails when a page draws a native `<select>`, a `<datalist>`, or a checkbox, radio, date, time or range input
-    outside `frontend/src/components/ui`.
+9. `pnpm check` fails when a page draws a native `<select>`, a `<datalist>`, or a checkbox, radio, date, time or range input
+   outside `frontend/src/components/ui`.
 
 ## Settled
 
@@ -60,7 +57,7 @@ No change.
 
 ## UI
 
-Settings › General (Language and time, Background work), Notifications, Worktrees, Text generation, Agents (custom
+Settings › General (Language and time, Background work), Notifications, Worktrees, Agents (custom
 endpoint), Remote access (Scopes), a Repo's actions, Monitor (status codes, Closed),
 pull request files (Viewed), an agent's question, Address comments, Rewind (Revert files too), Markdown task lists,
 and Settings › About in the Desktop app.

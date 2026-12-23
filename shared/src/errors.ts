@@ -41,32 +41,14 @@ export enum ErrorCode {
   PortBusy = 'port_busy',
   /** The agent's sign-in needs its OAuth client secret, entered once per Mac, and none is saved. */
   ClientSecretMissing = 'client_secret_missing',
-  PairingCodeInvalid = 'pairing_code_invalid',
-  /** A Sign-in code that is wrong, used or older than 60 seconds. */
-  SignInCodeInvalid = 'sign_in_code_invalid',
   /** A path a client named is one of the daemon's own state files. */
   ServerInternalFile = 'server_internal_file',
-  /** A Paired device lacks the route's Scope; the message names it. */
-  ScopeMissing = 'scope_missing',
-  /** A Paired device called a route only a Loopback client may call. */
-  LoopbackOnly = 'loopback_only',
   /** No Desktop app on the console's machine reported in the last 15 seconds. */
   DesktopAppAbsent = 'desktop_app_absent',
-  RemoteAccessOff = 'remote_access_off',
-  /** A Paired device waits for approval on the console's machine and may do nothing else yet. */
-  ApprovalPending = 'approval_pending',
-  PortInUse = 'port_in_use',
-  TailscaleUnavailable = 'tailscale_unavailable',
-  /** A Masked field sent from a Paired device over plain HTTP. */
-  SecretNeedsHttps = 'secret_needs_https',
   /** A request to the daemon's own port whose `Host` does not name this machine, as after DNS rebinding. */
   HostNotAllowed = 'host_not_allowed',
   /** A browser request another site started. */
   CrossSite = 'cross_site',
-  /** A request on the `lan` Remote port from an address outside the private networks. */
-  NotPrivateNetwork = 'not_private_network',
-  /** A Paired device whose Device key is on file sent no proof, or one that does not check out. */
-  ProofInvalid = 'proof_invalid',
   /** An account's Program is not an absolute path to a file that runs, or its agent takes none. */
   InvalidProgram = 'invalid_program',
   /** An account's Environment names a variable the console sets itself. */
@@ -75,8 +57,6 @@ export enum ErrorCode {
   ModelExists = 'model_exists',
   /** A signal to the daemon itself, or to a process the daemon did not start. */
   NotConsoleProcess = 'not_console_process',
-  /** A Repo's `worktreeLayout` command waits for the operator to approve its exact text. */
-  LayoutApprovalRequired = 'layout_approval_required',
   /** A Repo's `ops-console.json` cannot be read; the message names the first error. */
   ProjectFileInvalid = 'project_file_invalid',
   /** An MCP App asked for its server while the Session's agent is not running: a message starts it. */
@@ -103,14 +83,6 @@ export enum ErrorCode {
   NoAccount = 'no_account',
   /** A file save named a version the file on disk no longer has: someone, or the agent, changed it since. */
   FileChanged = 'file_changed',
-  /** A Linked environment did not answer through its link; the message says what the console last saw. */
-  EnvironmentUnreachable = 'environment_unreachable',
-  /** A forwarded call asked for more than the calling Session's Access mode allows there. */
-  AccessAboveLimit = 'access_above_limit',
-  /** A Guest link that is wrong, expired or revoked. */
-  GuestLinkInvalid = 'guest_link_invalid',
-  /** A guest's attachment that is not a PNG, JPEG, GIF or WebP image, or too large. */
-  AttachmentRefused = 'attachment_refused',
 }
 
 export const errorBodySchema = z.object({

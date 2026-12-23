@@ -3,7 +3,6 @@ import {
   FolderTarget,
   type Message,
   PrState,
-  Scope,
   SessionKind,
   SessionState,
   type SkillRef,
@@ -21,7 +20,6 @@ import { BROWSE_PARAM, setActiveBrowserPanel } from '../app/web-links';
 import { useAppearance } from '../appearance/settings';
 import { BrowserLinksProvider } from '../browser/browser-links';
 import { BROWSER_PANEL, BrowserPanel, type OpenRequest } from '../browser/browser-panel';
-import { MenuButton, MenuItem } from '../browser/menu-button';
 import { MiniPlayer, type PictureInPicture } from '../browser/mini-player';
 import { freshServers, serverAddress, sessionPort } from '../browser/servers';
 import { useTerminalsOpen } from '../browser/terminal-layout';
@@ -29,21 +27,14 @@ import { Button, buttonClasses } from '../components/ui/button';
 import { Checkbox } from '../components/ui/checkbox';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { Empty } from '../components/ui/empty';
-import { BellIcon, BookIcon, CopyIcon, DockWindowIcon, PanelIcon } from '../components/ui/icons';
+import { BellIcon, BookIcon, DockWindowIcon, PanelIcon } from '../components/ui/icons';
 import { type PathwayState, StatusPill } from '../components/ui/pathway';
 import { ResizeHandle, usePanelWidth } from '../components/ui/resize-handle';
-import { SessionEnvironmentCards, useSessionEnvironmentMenu } from '../environments/session-environment';
 import { useCommand, useKeybindingContext, useShortcutLabel } from '../keybindings/commands';
 import { useShowsRepo } from '../lib/background-lease';
-import { copyLabel, useCopy } from '../lib/clipboard';
+import { useCopy } from '../lib/clipboard';
 import { useOpenAtLastMessage } from '../lib/composer-settings';
-import {
-  type FileTarget,
-  fileMenuEntries,
-  useFileOpener,
-  usePreferredEditor,
-  useRemoteOpenTargets,
-} from '../lib/editors';
+import { type FileTarget, fileMenuEntries, useFileOpener } from '../lib/editors';
 import { useCheckoutStatus } from '../lib/git-queries';
 import { useLiveEvent } from '../lib/live';
 import {
@@ -71,9 +62,7 @@ import {
   warmSession,
 } from '../lib/queries';
 import { useStored } from '../lib/remember';
-import { useScopes } from '../lib/remote-queries';
 import { useLifecycle } from '../lib/session-lifecycle-queries';
-import { useRegenerateTitle } from '../lib/text-generation-queries';
 import { Followed, lastJob } from '../triggers/job-steps';
 import { ActionCommands } from './action-commands';
 import { BranchSwitcher } from './branch-switcher';
@@ -95,7 +84,7 @@ import { type PanelKind, type PanelTab, tabKey, useRightPanel } from './right-pa
 import { type ReplySelection, type SelectionAction, SelectionActions } from './selection-actions';
 import { type Reverted, SessionComposer } from './session-composer';
 import { DIFF_PANEL, DiffPanel, showLatestTurn } from './session-diff';
-import { heldUnread, SessionMenu, settleBlocker, showNotice, useLifecycleAct } from './session-lifecycle';
+import { heldUnread, settleBlocker, showNotice, useLifecycleAct } from './session-lifecycle';
 import { type PullRequestRow, SessionPanel, SubagentWait, type Surface, workingSubagents } from './session-panel';
 import { SESSION_STATE_TIP } from './sessions-pane';
 import { SideChatPane } from './side-chat-pane';
@@ -156,7 +145,7 @@ function useWidth(element: HTMLElement | null): number | null {
 
 /** The header's buttons, drawn as its side-panel toggle is. */
 const HEADER_BUTTON = 'px-2.5 py-1 text-xs';
-const HEADER_MENU_BUTTON = buttonClasses({
+const _HEADER_MENU_BUTTON = buttonClasses({
   variant: 'plain',
   className: `${HEADER_BUTTON} aria-expanded:bg-neutral-200`,
 });
@@ -216,12 +205,8 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
     requestAnimationFrame(() => timeline.scrollTo(lastAsked));
   }, [openAtLast, timeline, lastAsked, latest.release]);
   const session = sessions.data?.find((candidate) => candidate.id === id);
-  // Files named in the conversation, the Files tab and File tabs open through one opener: the Session's folder, and
-  // the folders of the Repos opened to it.
-  const repoFolders = Object.fromEntries(
-    (repos.data?.data ?? []).filter((one) => session?.extra_repo_ids.includes(one.id)).map((one) => [one.id, one.path]),
-  );
-  const opener = useFileOpener(id, session?.folder ?? null, repoFolders);
+  // Files named in the conversation, the Files tab and File tabs open through one opener.
+  const opener = useFileOpener(id);
   // Fork from a response opens the new Session; only Sessions that work in a folder can be forked.
   const forkable = session?.kind === SessionKind.Repo || session?.kind === SessionKind.Anonymous;
   const forkFrom = useCallback(
@@ -251,8 +236,6 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
       startProcess.mutate({ name: 'Chat code block', command }, { onSuccess: () => reveal.current() }),
     [startProcess.mutate],
   );
-  // A Paired device sees only what its Scopes allow; the daemon refuses the rest anyway.
-  const scopes = useScopes();
   const browserPanel = usePanelWidth(BROWSER_PANEL, body, panelScope);
   const sessionPanelWidth = usePanelWidth(SESSION_PANEL, body, panelScope);
   const sidePanelWidth = usePanelWidth(SIDE_CHAT_PANEL, body, panelScope);
@@ -338,14 +321,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   const [formOpen, setFormOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const openFolder = useOpenFolder(id);
-  // On an SSH or WSL environment an editor here opens the folder over Remote-SSH or Remote-WSL, by link.
-  const remoteOpen = useRemoteOpenTargets(session?.folder ?? null);
-  const [preferredEditor] = usePreferredEditor();
-  const openEditor = () => {
-    const link = remoteOpen.find((one) => one.editor === preferredEditor) ?? remoteOpen[0];
-    if (link) window.location.assign(link.url);
-    else openFolder.mutate(FolderTarget.Editor);
-  };
+  const openEditor = () => openFolder.mutate(FolderTarget.Editor);
   // The branch in the Session's own worktree. While the agent works it may make one for its fix; after the run the
   // Session follows it.
   const branch = (working ? diff.data?.branch : null) ?? session?.branch ?? null;
@@ -388,7 +364,6 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   const available = (tab: PanelTab): boolean => {
     if (tab.kind === 'session') return true;
     if (tab.kind === 'side') return sideChatOf(tab.id) !== undefined;
-    if (tab.kind === 'terminal') return hasBrowser && scopes.holds(Scope.Terminal);
     return hasBrowser;
   };
   // The tab on show; one this Session cannot show draws as the Session panel.
@@ -469,22 +444,9 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   // Find in the Session, and a count that moves the focus back to its field on each `mod+f`.
   const [finding, setFinding] = useState(false);
   const [findRequest, setFindRequest] = useState(0);
-  const [copied, copy] = useCopy();
+  const [_copied, copy] = useCopy();
   const act = useLifecycleAct();
   useMarkRead(id, session?.unread === true);
-  const regenerate = useRegenerateTitle();
-  // Regenerate title on the open Session: unbound by default, as t3code's thread.regenerateTitle.
-  useCommand(
-    'session.regenerateTitle',
-    session && !regenerate.isPending
-      ? () =>
-          regenerate.mutate(session.id, {
-            onSuccess: (done) =>
-              showNotice(done.outcome === 'renamed' ? `Renamed “${done.title}”` : `Kept “${done.title}”`, null),
-            onError: (error) => showNotice(error.message, null, true),
-          })
-      : null,
-  );
   const openInBrowser = (url: string, fresh = false) => {
     requests.current += 1;
     setOpenRequest({ id: requests.current, url, fresh });
@@ -641,11 +603,13 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   );
   useCommand('session.pin', session ? () => void act(session, { action: session.pinned_at ? 'unpin' : 'pin' }) : null);
   useCommand('session.restartAgent', hasBrowser && !working ? restart : null);
-  const environmentMenu = useSessionEnvironmentMenu();
   const panelKey = useShortcutLabel('sessionPanel.toggle');
+  const diffKey = useShortcutLabel('diff.toggle');
+  const browserKey = useShortcutLabel('browser.toggle');
+  const terminalKey = useShortcutLabel('terminal.toggle');
   const popOutKey = useShortcutLabel('session.popOut');
-  const copyKey = useShortcutLabel('session.copyReference');
-  const numberKey = useShortcutLabel('pullRequest.copyNumber');
+  const _copyKey = useShortcutLabel('session.copyReference');
+  const _numberKey = useShortcutLabel('pullRequest.copyNumber');
   // Escape stops the run unless a dialog or menu is open to take it.
   useCommand(
     'session.stop',
@@ -666,16 +630,12 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
 
   // Text selected in an agent reply: ask about it in a side chat, with the passage quoted and nothing sent yet.
   const selectionActions: SelectionAction[] = [
-    ...(scopes.holds(Scope.Sessions)
-      ? [
-          {
-            label: 'Cite',
-            title: 'Cite this passage in the message: it goes before your words, with a comment if you add one.',
-            command: 'chat.citeSelection' as const,
-            run: ({ text, messageId }: ReplySelection) => addCite(id, { message_id: messageId, text }),
-          },
-        ]
-      : []),
+    {
+      label: 'Cite',
+      title: 'Cite this passage in the message: it goes before your words, with a comment if you add one.',
+      command: 'chat.citeSelection' as const,
+      run: ({ text, messageId }: ReplySelection) => addCite(id, { message_id: messageId, text }),
+    },
     ...(sideChatsAllowed
       ? [
           {
@@ -725,67 +685,6 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
             <StatusPill state={SESSION_STATE[session.state]}>{session.state.replace('_', ' ')}</StatusPill>
           </span>
           <span className="ml-auto flex flex-none items-center gap-1">
-            <SessionMenu session={session} onPopOut={onPopOut} placement="header" face={HEADER_MENU_BUTTON} />
-            {environmentMenu.dialogs}
-            <MenuButton
-              label={copyLabel(copied, 'Copy')}
-              title={
-                copied === 'idle' ? 'Copy the Session link, its ID, or its pull request' : copyLabel(copied, 'Copy')
-              }
-              face={HEADER_MENU_BUTTON}
-              width="w-64"
-              menuChildren={(close) => (
-                <>
-                  <MenuItem
-                    hint={copyKey && !externalPull ? copyKey : undefined}
-                    onClick={() => {
-                      close();
-                      copy(sessionLink);
-                    }}
-                  >
-                    Copy link
-                  </MenuItem>
-                  <MenuItem
-                    onClick={() => {
-                      close();
-                      copy(id);
-                    }}
-                  >
-                    Copy ID
-                  </MenuItem>
-                  {externalPull && (
-                    <>
-                      <MenuItem
-                        hint={copyKey ?? undefined}
-                        onClick={() => {
-                          close();
-                          copy(externalPull.url);
-                        }}
-                      >
-                        Copy pull request link
-                      </MenuItem>
-                      <MenuItem
-                        hint={numberKey ?? undefined}
-                        onClick={() => {
-                          close();
-                          copy(`#${externalPull.number}`);
-                        }}
-                      >
-                        Copy #{externalPull.number}
-                      </MenuItem>
-                    </>
-                  )}
-                </>
-              )}
-            >
-              {copied === 'copied' ? (
-                <span aria-hidden className="text-ok">
-                  ✓
-                </span>
-              ) : (
-                <CopyIcon />
-              )}
-            </MenuButton>
             {onPopOut && (
               <Button
                 variant="plain"
@@ -944,7 +843,6 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                               scroller={latest.scroller}
                               sessionId={id}
                               files={outputs}
-                              readOnly={!scopes.holds(Scope.Sessions)}
                               awaitingUser={
                                 session.state === SessionState.WaitingInput ||
                                 session.state === SessionState.WaitingApproval
@@ -1005,23 +903,20 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
               {hasDiff && <WorktreeSetupCard sessionId={id} />}
               <TodoPanel messages={messages.data ?? NO_MESSAGES} />
               <SubagentApprovals session={session} />
-              <SessionEnvironmentCards session={session} />
               <SubagentWait subagents={session.subagents} stopping={stop.isPending} onStop={() => stop.mutate()} />
               {messages.isPending && <SyncingMessages />}
-              {scopes.holds(Scope.Sessions) && (
-                <SessionComposer
-                  session={session}
-                  repos={repos.data?.data ?? []}
-                  messages={messages.data ?? NO_MESSAGES}
-                  commands={commands}
-                  reverted={reverted}
-                  restored={restored}
-                  takesPicks={!editOpen}
-                  onSent={() => setReverted(null)}
-                  onRevertedClose={() => setReverted(null)}
-                  onSideChat={(chat) => openSideChat(chat.id)}
-                />
-              )}
+              <SessionComposer
+                session={session}
+                repos={repos.data?.data ?? []}
+                messages={messages.data ?? NO_MESSAGES}
+                commands={commands}
+                reverted={reverted}
+                restored={restored}
+                takesPicks={!editOpen}
+                onSent={() => setReverted(null)}
+                onRevertedClose={() => setReverted(null)}
+                onSideChat={(chat) => openSideChat(chat.id)}
+              />
             </div>
             {shown !== null && (
               <>
@@ -1060,6 +955,17 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                     tabs={panelTabs.state.tabs.filter(available)}
                     active={tabKey(shown)}
                     label={(tab) => tabLabel(tab, (chatId) => sideChatOf(chatId)?.title ?? null)}
+                    openable={[
+                      { tab: { kind: 'session' }, label: 'Session', hint: panelKey ?? undefined },
+                      ...(hasBrowser
+                        ? [
+                            { tab: { kind: 'browser' } as const, label: 'Browser', hint: browserKey ?? undefined },
+                            { tab: { kind: 'terminal' } as const, label: 'Terminals', hint: terminalKey ?? undefined },
+                            { tab: { kind: 'diff' } as const, label: 'Diff', hint: diffKey ?? undefined },
+                          ]
+                        : []),
+                    ]}
+                    onOpen={(tab) => (tab.kind === 'session' ? panelTabs.open(tab) : openSurface(tab.kind as Surface))}
                     menu={(tab) =>
                       tab.kind === 'file'
                         ? fileMenuEntries(
@@ -1171,7 +1077,6 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                             ? {
                                 disabled: openFolder.isPending,
                                 onEditor: openEditor,
-                                remote: remoteOpen,
                                 onFolder: () => openFolder.mutate(FolderTarget.Folder),
                                 error: openFolder.isError ? openFolder.error.message : null,
                               }
@@ -1226,7 +1131,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
               </>
             )}
           </div>
-          {hasBrowser && terminalsOpen && !terminalsInPanel && scopes.holds(Scope.Terminal) && (
+          {hasBrowser && terminalsOpen && !terminalsInPanel && (
             <Suspense fallback={<Empty>Loading the terminals…</Empty>}>
               <TerminalsDock
                 key={id}

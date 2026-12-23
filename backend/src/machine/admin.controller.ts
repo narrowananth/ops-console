@@ -1,19 +1,10 @@
 import { Body, Controller, Get, Inject, Put } from '@nestjs/common';
-import {
-  ActionActor,
-  ActionKind,
-  ActionOutcome,
-  type AdminAccess,
-  adminAccessChangeSchema,
-  Scope,
-} from '@ops-console/shared';
+import { ActionActor, ActionKind, ActionOutcome, type AdminAccess, adminAccessChangeSchema } from '@ops-console/shared';
 import { ActionLogService } from '../action-log/action-log.service';
 import { parseInput } from '../common/errors';
-import { RequiresScope, TakesSecret } from '../remote/route-scope';
 import { AdminAccessService } from './admin-access';
 
 /** Administrator access, shown on Settings › Accounts under On this machine. */
-@RequiresScope(Scope.Settings)
 @Controller('machine')
 export class AdminController {
   constructor(
@@ -28,7 +19,6 @@ export class AdminController {
 
   /** Turns it on or off. The Action Log row names the command, never the password. */
   @Put('admin')
-  @TakesSecret(['password'])
   async change(@Body() body: unknown): Promise<{ data: AdminAccess }> {
     const { on, password, record_only: recordOnly = false } = parseInput(adminAccessChangeSchema, body, 'body');
     const row = this.actionLog.start({

@@ -1,6 +1,5 @@
 import { createSdkMcpServer, type McpSdkServerConfigWithInstance, tool } from '@anthropic-ai/claude-agent-sdk';
 import {
-  type AccessMode,
   FindingSeverity,
   modelIdSchema,
   PrAction,
@@ -19,15 +18,12 @@ import {
   WAIT_MAX_SECONDS,
   waitNote,
 } from './delegation-tools';
-import { type DeviceTools, deviceTools } from './device-tools';
-import { type EnvironmentAgentTools, environmentAgentTools } from './environment-tools';
 import { type FeedbackRecorder, sendFeedbackTool } from './feedback-tool';
 import { type HtmlRenderTools, htmlRenderTools } from './html-render-tool';
 import { type IntegrationRunner, integrationInputSchema } from './integration-cli';
 import { type NewRelicQuery, newRelicQueryInputSchema, runNewRelicQuery } from './new-relic-tool';
 import { type FileSaver, runSaveFile, saveFileInputSchema } from './output-files';
 import { readSessionTool, type SessionReader } from './read-session-tool';
-import { type SessionGroupToolsDeps, sessionGroupTools } from './session-group-tools';
 import { listSessionsTool } from './session-list-tool';
 import { type BrowserTools, CONSOLE_TOOLS_SERVER, type ProcessTools, sessionTools } from './session-tools';
 import { type SetupTools, setupSessionTools } from './setup-tools';
@@ -301,16 +297,10 @@ export function consoleToolsServer(
     sessionList?: Store | null;
     /** Who follows the Sessions this one started and messages other Sessions. */
     delegation?: SessionDelegation | null;
-    /** The Session group tools, while groups are on. */
-    groups?: SessionGroupToolsDeps | null;
-    /** The Environment tools, at the run's Access mode. */
-    environments?: { tools: EnvironmentAgentTools; access: AccessMode } | null;
     /** `html_preview` and `html_render`; `localImages` in Full access, `callId` the `html_render` call being run. */
     html?: { tools: HtmlRenderTools; localImages: boolean; callId: () => string } | null;
     /** `read_theme` and `set_theme`: the operator's chat restyles the console. */
     theme?: ThemeTools | null;
-    /** Simulators and emulators, while Agent device access is on. */
-    devices?: DeviceTools | null;
     /** `send_feedback`, while Feedback reports are not off. */
     feedback?: FeedbackRecorder | null;
     /** Aborts when the operator stops the run. */
@@ -333,11 +323,8 @@ export function consoleToolsServer(
     reader = null,
     sessionList = null,
     delegation = null,
-    groups = null,
-    environments = null,
     html = null,
     theme = null,
-    devices = null,
     feedback = null,
     signal,
   } = tools;
@@ -409,15 +396,12 @@ export function consoleToolsServer(
           ]
         : []),
       ...(setup ? setupSessionTools(setup, sessionId, signal) : []),
-      ...(groups ? sessionGroupTools(groups, sessionId) : []),
-      ...(environments ? environmentAgentTools(environments.tools, sessionId, environments.access, signal) : []),
       ...sessionTools(browser, processes, sessionId, signal),
       ...(reader ? [readSessionTool(reader, sessionId)] : []),
       ...(sessionList ? [listSessionsTool(sessionList)] : []),
       ...(delegation ? delegationTools(delegation, sessionId, signal) : []),
       ...(html ? htmlRenderTools(html.tools, sessionId, html.localImages, html.callId) : []),
       ...(theme ? themeTools(theme) : []),
-      ...(devices ? deviceTools(devices, signal) : []),
       ...(feedback ? [sendFeedbackTool(feedback, sessionId)] : []),
     ],
   });

@@ -6,7 +6,7 @@
 ## Problem
 
 Settings covers what the console does day to day, but t3code's Settings has pages and rows the console lacks: a full
-Archive, open-source licenses, a first-run Welcome, Devices, and depth on About, Diagnostics, Storage, Remote access, Accounts
+Archive, a first-run Welcome, Devices, and depth on About, Diagnostics, Storage, Remote access, Accounts
 and Usage. The operator wants each of those rows built the console's way.
 
 ## Behavior
@@ -25,20 +25,13 @@ and Usage. The operator wants each of those rows built the console's way.
    folder path.
 7. With nothing archived, the page says how a Session gets there. `/settings/archived` opens the Archive tab.
 
-### Open-source licenses
-
-8. The build lists every open-source package the console ships (web UI, daemon, CLI, Desktop) with its license and
-   notice text, read from the installed dependency tree.
-9. Settings › Open-source licenses shows the count, a search over name and license, and each package's notice on
-   open. When the list cannot be read it says so, with Retry.
-
 ### About
 
 10. About names the organization that manages the console when a managed policy sets one, with a Get help link when
     the policy gives one.
 11. Clicking the version copies it. When an update is downloaded, the status line offers Open downloads.
 12. Switching Update track to a track with no build says so and will not confirm.
-13. A Legal and setup section links the privacy policy, Open-source licenses and Reopen Welcome.
+13. A Legal and setup section links the privacy policy and Reopen Welcome.
 
 ### Welcome
 
@@ -78,7 +71,7 @@ and Usage. The operator wants each of those rows built the console's way.
     locked; an Off choice for the agent check interval, leaving checks to sign-in and runs; and a pause for tabs in a
     browser that says it runs on battery at 20% or less.
 29. Storage cleanup can delete a Session's browser panel data unused past a number of days. A browser still open keeps
-    its data. Delete now runs it with the other rules.
+    its data.
 30. About › Agent CLIs can turn off the timed check for newer CLIs; Update automatically waits for it.
 31. Dismiss beside Reclaim hides the offer in this browser until another 1 GiB is free in the file.
 
@@ -165,7 +158,6 @@ page (ADR 0004). An SSH target can't start with `-`, so ssh never reads it as an
 ## API
 
 - `GET /sessions?archived=true&q=` also matches the branch and the Repo's name and folder.
-- `GET /third-party-licenses.json`: served beside the web UI.
 - `GET /welcome` → `{ completed_at, fresh }`. `POST /welcome/complete` sets `completed_at`.
 - `GET /welcome/past-work` → `{ projects: [{ path, name, exists, git, repo_id, conversations, last_active_at, recent }], agents: [{ agent, folder, found }] }`.
 - `POST /welcome/import` `{ paths, conversations }` → `{ repos, sessions, skipped: [{ path, reason }] }`.

@@ -5,7 +5,7 @@ import { useStored } from '../lib/remember';
 
 /**
  * The version notice (t3code `versionSkew`): a page built as one version talking to a daemon on another, as a Custom
- * frontend in the desktop app, a page the browser kept from before an update, or a paired device's old tab. The two
+ * frontend in the desktop app, or a page the browser kept from before an update. The two
  * may not agree on what the API says, so the page says so and names the way to match them.
  */
 

@@ -3,7 +3,6 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { Inject, Injectable, type OnApplicationBootstrap, Optional } from '@nestjs/common';
 import {
-  applyRepoWorktreeCleanup,
   ErrorCode,
   type FolderBrowse,
   type FolderImport,
@@ -13,35 +12,25 @@ import {
   issueTrackerKindOf,
   type NewRepoResult,
   otherProtocolUrl,
-  PUBLIC_SERVER,
   parseCloneAddress,
   REPOS_SETTING,
   REPOS_SETTING_DEFAULT,
   RemovedRepoSessions,
   type Repo,
   type RepoPatch,
-  type RepoSettingId,
-  type RepoWorktreeCleanup,
   reposSettingSchema,
   SessionState,
-  WORKTREE_CLEANUP_DEFAULT,
-  WORKTREE_CLEANUP_SETTING,
-  type WorktreeCleanupRules,
-  type WorktreeSubmodules,
-  worktreeCleanupRulesSchema,
 } from '@ops-console/shared';
 import { and, count, eq, isNull } from 'drizzle-orm';
 import { SessionsService } from '../agent/sessions.service';
 import { ApiError, validationFailed } from '../common/errors';
 import { mapLimit } from '../common/map-limit';
 import { asBackground } from '../common/spawn-pool';
-import { gitHostAccounts, repos, services, sessions } from '../db/schema';
+import { repos, services, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
-import { RepoSettingsService } from '../settings/repo-settings.service';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 import { GIT, Git, GitFailed, parseRemote } from './git';
-import { hostServers } from './host-servers';
 import { ProjectFileService, repoActionsOf } from './project-file.service';
 
 type Row = typeof repos.$inferSelect;
@@ -78,41 +67,10 @@ export class ReposService implements OnApplicationBootstrap {
     @Inject(SettingsService) private readonly settings: SettingsService,
     @Inject(SettingsRegistry) registry: SettingsRegistry,
     @Inject(ProjectFileService) private readonly projectFile: ProjectFileService,
-    @Inject(RepoSettingsService) private readonly repoSettings: RepoSettingsService,
     /** Deletes a removed Repo's Sessions the way one is deleted; absent where no agent runs. */
     @Optional() @Inject(SessionsService) private readonly sessions?: SessionsService,
   ) {
     registry.register({ key: REPOS_SETTING, schema: reposSettingSchema, default: REPOS_SETTING_DEFAULT });
-    registry.register({
-      key: WORKTREE_CLEANUP_SETTING,
-      schema: worktreeCleanupRulesSchema,
-      default: WORKTREE_CLEANUP_DEFAULT,
-      onChange: () => this.cleanupChanged(),
-    });
-    repoSettings.onChange((ids) => {
-      if (ids.includes('worktree_cleanup')) this.cleanupChanged();
-    });
-  }
-
-  /** A Repo's own Worktree cleanup; null while it inherits the global rules. */
-  cleanupOf(repoId: string): RepoWorktreeCleanup {
-    return this.repoSettings.override<NonNullable<RepoWorktreeCleanup>>(repoId, 'worktree_cleanup') ?? null;
-  }
-
-  private readonly cleanupListeners: (() => void)[] = [];
-
-  /** Hears a change to the global Worktree cleanup rules or to a Repo's own. */
-  onWorktreeCleanupChange(listener: () => void): void {
-    this.cleanupListeners.push(listener);
-  }
-
-  private cleanupChanged(): void {
-    for (const listener of this.cleanupListeners) listener();
-  }
-
-  /** The global Worktree cleanup rules (Settings › Worktrees). */
-  worktreeCleanupRules(): WorktreeCleanupRules {
-    return this.settings.get(WORKTREE_CLEANUP_SETTING, worktreeCleanupRulesSchema);
   }
 
   /** The pull request list reads the stored host and slug, so they are right before anyone opens the Repos page. */
@@ -165,13 +123,10 @@ export class ReposService implements OnApplicationBootstrap {
       const why = error instanceof GitFailed && error.message ? `: ${error.message}` : '';
       throw new ApiError(502, ErrorCode.UpstreamFailed, `Not published to GitHub${why}`);
     }
-    const { host, slug, server } = parseRemote(await this.git.originUrl(row.path), hostServers(this.store.db));
+    const { host, slug } = parseRemote(await this.git.originUrl(row.path));
     const defaultBranch = (await this.git.branchName(row.path)) ?? row.defaultBranch;
     this.store.write((tx) => {
-      tx.update(repos)
-        .set({ host, hostServer: server, remoteSlug: slug, originSlug: slug, defaultBranch })
-        .where(eq(repos.id, id))
-        .run();
+      tx.update(repos).set({ host, remoteSlug: slug, originSlug: slug, defaultBranch }).where(eq(repos.id, id)).run();
     });
     return this.get(id);
   }
@@ -200,18 +155,13 @@ export class ReposService implements OnApplicationBootstrap {
    */
   async syncRemotes(): Promise<void> {
     const rows = this.store.db.select().from(repos).where(isNull(repos.removedAt)).all();
-    const servers = hostServers(this.store.db);
     await Promise.all(
       rows.map(async (row) => {
         if ((await this.git.topFolder(row.path)) === null) return;
-        const { host, slug, server } = parseRemote(await this.git.originUrl(row.path), servers);
-        // A self-hosted server the operator just added an account for turns a local Repo into one on that host.
-        if (slug === null || (slug === row.originSlug && host === row.host && server === row.hostServer)) return;
+        const { host, slug } = parseRemote(await this.git.originUrl(row.path));
+        if (slug === null || (slug === row.originSlug && host === row.host)) return;
         this.store.write((tx) => {
-          tx.update(repos)
-            .set({ host, hostServer: server, remoteSlug: slug, originSlug: slug })
-            .where(eq(repos.id, row.id))
-            .run();
+          tx.update(repos).set({ host, remoteSlug: slug, originSlug: slug }).where(eq(repos.id, row.id)).run();
         });
       }),
     );
@@ -225,14 +175,14 @@ export class ReposService implements OnApplicationBootstrap {
     if (existing && existing.removedAt === null) {
       throw new ApiError(409, ErrorCode.Duplicate, `${existing.name} is already imported`);
     }
-    const { host, slug, server } = parseRemote(await this.git.originUrl(folder), hostServers(this.store.db));
+    const { host, slug } = parseRemote(await this.git.originUrl(folder));
     const defaultBranch = (await this.git.defaultBranch(folder)) ?? 'main';
     // A Repo removed with its Sessions kept comes back under its old id, so they come back with it.
     const id = existing?.id ?? crypto.randomUUID();
     this.store.write((tx) => {
       if (existing) {
         tx.update(repos)
-          .set({ host, hostServer: server, remoteSlug: slug, originSlug: slug, defaultBranch, removedAt: null })
+          .set({ host, remoteSlug: slug, originSlug: slug, defaultBranch, removedAt: null })
           .where(eq(repos.id, id))
           .run();
       } else {
@@ -242,7 +192,6 @@ export class ReposService implements OnApplicationBootstrap {
             name: path.basename(folder),
             path: folder,
             host,
-            hostServer: server,
             remoteSlug: slug,
             originSlug: slug,
             defaultBranch,
@@ -392,28 +341,12 @@ export class ReposService implements OnApplicationBootstrap {
     };
   }
 
-  /** A Git host account the Repo may use: one on its host and server. */
-  private accountFor(row: Row, accountId: string | null): string | null {
-    if (accountId === null) return null;
-    const account = this.store.db.select().from(gitHostAccounts).where(eq(gitHostAccounts.id, accountId)).get();
-    const server = row.hostServer ?? PUBLIC_SERVER[row.host];
-    if (!account || account.host !== row.host || account.server !== server) {
-      throw new ApiError(400, ErrorCode.ValidationFailed, `That account is not on ${server ?? "this Repo's host"}`);
-    }
-    return account.id;
-  }
-
   /**
-   * Changes what the operator sets on a Repo: its display name, Worktree cleanup, Submodules, Issue tracker, its look
-   * (colour, icon), pin, hide, Repo group, Auto-pull and New Session defaults. Worktree cleanup and Submodules are the
-   * Repo's overrides of the machine's settings, so they live with the other overrides.
+   * Changes what the operator sets on a Repo: its display name, Issue tracker, its look (colour, icon), pin, hide, Repo
+   * group, Auto-pull and New Session Access mode.
    */
   async update(id: string, patch: RepoPatch): Promise<Repo> {
     const row = this.row(id);
-    const cleanup =
-      patch.worktree_cleanup === undefined
-        ? undefined
-        : applyRepoWorktreeCleanup(this.worktreeCleanupRules(), this.cleanupOf(id), patch.worktree_cleanup);
     const now = new Date().toISOString();
     const columns = {
       ...(patch.name === undefined ? {} : { name: patch.name }),
@@ -424,22 +357,13 @@ export class ReposService implements OnApplicationBootstrap {
       ...(patch.hidden === undefined ? {} : { hiddenAt: patch.hidden ? (row.hiddenAt ?? now) : null }),
       ...(patch.group_name === undefined ? {} : { groupName: patch.group_name || null }),
       ...(patch.auto_pull === undefined ? {} : { autoPull: patch.auto_pull }),
-      ...(patch.default_workspace_mode === undefined ? {} : { defaultWorkspaceMode: patch.default_workspace_mode }),
       ...(patch.default_access_mode === undefined ? {} : { defaultAccessMode: patch.default_access_mode }),
-      ...(patch.host_account_id === undefined ? {} : { hostAccountId: this.accountFor(row, patch.host_account_id) }),
     };
     if (Object.keys(columns).length > 0) {
       this.store.write((tx) => {
         tx.update(repos).set(columns).where(eq(repos.id, id)).run();
       });
     }
-    const overrides: Partial<Record<RepoSettingId, unknown>> = {};
-    if (cleanup !== undefined) overrides.worktree_cleanup = cleanup ?? undefined;
-    if (patch.worktree_submodules !== undefined) {
-      overrides.worktree_submodules = patch.worktree_submodules === 'inherit' ? undefined : patch.worktree_submodules;
-    }
-    const ids = Object.keys(overrides) as RepoSettingId[];
-    if (ids.length > 0) this.repoSettings.update(id, ids, (tx) => this.repoSettings.write(tx, id, overrides));
     return this.get(id);
   }
 
@@ -538,8 +462,6 @@ export class ReposService implements OnApplicationBootstrap {
       name: row.name,
       path: row.path,
       host: row.host,
-      host_server: row.hostServer,
-      host_account_id: row.hostAccountId,
       remote_slug: row.remoteSlug,
       origin_slug:
         row.originSlug !== null && row.originSlug.toLowerCase() !== row.remoteSlug?.toLowerCase()
@@ -552,18 +474,15 @@ export class ReposService implements OnApplicationBootstrap {
       missing,
       session_count:
         this.store.db.select({ n: count() }).from(sessions).where(eq(sessions.repoId, row.id)).get()?.n ?? 0,
-      worktree_cleanup: this.cleanupOf(row.id),
       issue_tracker_url: row.issueTrackerUrl,
       project_file: await this.projectFile.view(row),
       actions: repoActionsOf(row),
-      worktree_submodules: this.repoSettings.override<WorktreeSubmodules>(row.id, 'worktree_submodules') ?? null,
       color: row.color,
       icon: row.icon,
       pinned_at: row.pinnedAt,
       hidden_at: row.hiddenAt,
       group_name: row.groupName,
       auto_pull: row.autoPull,
-      default_workspace_mode: row.defaultWorkspaceMode,
       default_access_mode: row.defaultAccessMode,
     };
   }

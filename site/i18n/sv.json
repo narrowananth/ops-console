@@ -51,7 +51,7 @@
     "connectorsBody": "Logga in en gång för alla agenter: GitHub, Jira, Slack, Sentry med flera.",
     "connectorsMore": "Connectors",
     "localTitle": "Körs på din dator",
-    "localBody": "Servern lyssnar på 127.0.0.1. Slå på fjärråtkomst för att nå den från dina andra enheter via Tailscale eller ditt nätverk, var och en parkopplad med de behörigheter du väljer. Hemligheter stannar i operativsystemets hemlighetslager.",
+    "localBody": "Servern lyssnar bara på 127.0.0.1, så inget annat i ditt nätverk når den. Hemligheter stannar i operativsystemets hemlighetslager.",
     "localMore": "Dataflöde",
     "platforms": "Plattformar",
     "macBody": "13.5 eller senare, Apple Silicon eller Intel. launchd startar den vid inloggning.",

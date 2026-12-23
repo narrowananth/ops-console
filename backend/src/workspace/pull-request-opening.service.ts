@@ -23,8 +23,6 @@ import { repos } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { BranchMoved, GIT, Git, GitFailed, HookFailed, type PushHooks, RebaseConflict } from '../repos/git';
 import { maskSecrets } from '../secrets/secret-values';
-import { limitSection as limit } from '../text-generation/prompts';
-import { TextGenerationService } from '../text-generation/text-generation.service';
 import { GIT_HOSTS, type GitHosts } from './git-host';
 import { PullRequestsService } from './pull-requests.service';
 import { WorkspaceSessionsService } from './workspace-sessions.service';
@@ -78,15 +76,8 @@ export class PullRequestOpeningService implements PullRequestOpener {
     @Inject(PullRequestsService) private readonly pulls: PullRequestsService,
     @Inject(AgentRuntime) runtime: AgentRuntime,
     @Inject(WorkspaceSessionsService) private readonly workspace: WorkspaceSessionsService,
-    @Inject(TextGenerationService) private readonly textGeneration: TextGenerationService,
   ) {
     runtime.setPullRequestOpener(this);
-    textGeneration.useRepoReader({
-      recentSubjects: (dir) => this.git.recentSubjects(dir),
-      // Merged ones show the titles that landed; the newest 20.
-      pullRequestTitles: async (repoId) =>
-        (await this.pulls.list({ repo_id: repoId, state: PrState.Merged })).data.slice(0, 20).map((pr) => pr.title),
-    });
   }
 
   /** What the Session's header shows: the open pull request, or whether one can be opened. */
@@ -145,22 +136,7 @@ export class PullRequestOpeningService implements PullRequestOpener {
 
   /** `draft` for any Repo and branch, such as an Opened Repo's. */
   async draftFor(repo: { id: string; path: string }, branch: string, base: string): Promise<PullRequestDraft> {
-    const found = { repo, branch };
-    if (this.textGeneration.active(found.repo.id)) {
-      const context = await this.git.rangeContext(found.repo.path, base, found.branch);
-      const written = await this.textGeneration.pullRequest(
-        { dir: found.repo.path, repoId: found.repo.id },
-        {
-          baseBranch: base,
-          headBranch: found.branch,
-          commitSummary: limit(context.commitSummary, 20_000),
-          diffSummary: limit(context.diffSummary, 20_000),
-          diffPatch: limit(context.diffPatch, 60_000),
-        },
-      );
-      if (written) return written;
-    }
-    const commits = await this.git.commitsSince(found.repo.path, base, found.branch);
+    const commits = await this.git.commitsSince(repo.path, base, branch);
     const [first] = commits;
     if (!first) return { title: null, description: null };
     return {

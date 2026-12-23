@@ -1,10 +1,9 @@
-import { DesktopAppAction, type DesktopUpdateState, ReleaseChannel, Scope, type WsEvent } from '@ops-console/shared';
+import { DesktopAppAction, type DesktopUpdateState, ReleaseChannel, type WsEvent } from '@ops-console/shared';
 import request from 'supertest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WsHub } from '../src/common/ws-hub';
 import { DesktopAppReports } from '../src/desktop-app/desktop-app.service';
-import { FakeTailscale } from './fakes/tailscale';
-import { freePort, startTestDaemon, type TestDaemon } from './helpers';
+import { startTestDaemon, type TestDaemon } from './helpers';
 
 const state = (patch: Partial<DesktopUpdateState> = {}): DesktopUpdateState => ({
   version: '3.2.0',
@@ -29,23 +28,12 @@ afterEach(async () => {
 });
 
 async function start() {
-  const daemon = await startTestDaemon({ tailscale: new FakeTailscale() });
+  const daemon = await startTestDaemon();
   running.push(daemon);
   return daemon;
 }
 
 const local = (daemon: TestDaemon) => ({ Authorization: `Bearer ${daemon.token}` });
-
-/** A Paired device on `lan` holding `scopes`; answers its bearer header and the Remote port's address. */
-async function paired(daemon: TestDaemon, scopes: Scope[]) {
-  const port = await freePort();
-  await request(daemon.url).put('/api/remote-access').set(local(daemon)).send({ mode: 'lan', port }).expect(200);
-  const remote = `http://127.0.0.1:${port}`;
-  const made = await request(daemon.url).post('/api/pairing-codes').set(local(daemon)).send({ scopes }).expect(201);
-  const pair = await request(remote).post('/api/pairings').send({ code: made.body.data.code, name: 'Laptop' });
-  expect(pair.status).toBe(201);
-  return { remote, auth: { Authorization: `Bearer ${pair.body.data.token}` } };
-}
 
 describe('Desktop app report', () => {
   it('reads null until the app reports, then its state; a request rides the next report once', async () => {
@@ -75,20 +63,6 @@ describe('Desktop app report', () => {
 
     const bad = await request(daemon.url).post('/api/desktop-app/requests').set(local(daemon)).send({ action: 'rm' });
     expect(bad.status).toBe(400);
-  });
-
-  it('a Paired device reads with read, asks with settings, and never reports', async () => {
-    const daemon = await start();
-    await request(daemon.url).put('/api/desktop-app').set(local(daemon)).send({ state: state() }).expect(200);
-    const reader = await paired(daemon, [Scope.Read]);
-    expect((await request(reader.remote).get('/api/desktop-app').set(reader.auth)).status).toBe(200);
-    const refused = await request(reader.remote)
-      .post('/api/desktop-app/requests')
-      .set(reader.auth)
-      .send({ action: 'check' });
-    expect(refused.body.error.code).toBe('scope_missing');
-    const report = await request(reader.remote).put('/api/desktop-app').set(reader.auth).send({ state: state() });
-    expect(report.body.error.code).toBe('loopback_only');
   });
 });
 

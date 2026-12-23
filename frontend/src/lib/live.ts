@@ -2,10 +2,9 @@ import { WS_PATH, WS_PROTOCOL, wsEventSchema } from '@ops-console/shared';
 import { type QueryKey, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { agentPageKeys } from './agent-pages-queries';
-import { socketUrl } from './environment-target';
 import { type Listener, listeners } from './live-bus';
 import { patchLocalTool, patchTranscript, queryKeys } from './queries';
-import { sessionToken, socketCredential } from './session';
+import { sessionToken, socketUrl } from './session';
 
 /** Runs `listener` for every event the console's one socket brings, for as long as the caller is mounted. */
 export function useLiveEvent(listener: Listener): void {
@@ -92,30 +91,12 @@ export function useLiveEvents(): void {
       if (event.event === 'repo_settings.updated') {
         refetch(['repo-overrides']);
         refetch(queryKeys.repos);
-        refetch(['text-generation']);
-      }
-      if (event.event === 'session.prompt_suggested') {
-        const { session_id, ...suggestion } = event.data;
-        client.setQueryData(['prompt-suggestion', session_id], suggestion);
       }
       if (event.event === 'keybindings.changed') refetch(queryKeys.keybindings);
       if (event.event === 'maintenance.changed') client.setQueryData(queryKeys.maintenance, event.data);
       if (event.event === 'background_activity.changed') {
         client.setQueryData(queryKeys.backgroundActivity, event.data);
       }
-      if (event.event === 'storage_cleanup.finished') refetch(queryKeys.storageCleanup);
-      if (event.event === 'remote_access.changed') refetch(queryKeys.remoteAccess);
-      if (event.event === 'git_host_account.changed') {
-        refetch(['git-host-accounts']);
-        refetch(queryKeys.repos);
-      }
-      if (event.event === 'paired_device.changed') {
-        refetch(queryKeys.remoteAccess);
-        refetch(queryKeys.pairedDevices);
-      }
-      if (event.event === 'mcp_clients.changed') refetch(queryKeys.mcpClients);
-      if (event.event === 'pairing_code.changed') refetch(queryKeys.pairingCodes);
-      if (event.event === 'sign_in.changed') refetch(queryKeys.signIns);
       if (event.event === 'desktop_app.changed') client.setQueryData(queryKeys.desktopApp, event.data.app);
       if (event.event === 'keychain.wait_changed') refetch(queryKeys.keychainWait);
       if (event.event === 'keychain.handover_refused') refetch(queryKeys.keychainHandover);
@@ -150,10 +131,8 @@ export function useLiveEvents(): void {
       if (event.event === 'approval.requested' || event.event === 'approval.decided') {
         refetch(queryKeys.approvals);
       }
-      if (event.event === 'session_group.changed') refetch(queryKeys.sessionGroups);
       if (event.event === 'session.updated') {
         refetchEvery(queryKeys.sessions, SESSION_MS);
-        refetchEvery(queryKeys.sessionGroups, SESSION_MS);
         refetchEvery(queryKeys.sessionDiff(event.data.session_id), SESSION_MS);
       }
       if (event.event === 'local_tool.changed') patchLocalTool(client, event.data.tool);
@@ -221,15 +200,8 @@ export function useLiveEvents(): void {
       }
     };
     const connect = async () => {
-      // A Paired device asks for a new Socket ticket each time; a ticket opens one socket.
-      const current = await socketCredential();
-      if (closed) return;
-      if (current === null) {
-        if (sessionToken() === null) return;
-        reopen = setTimeout(() => void connect(), wait);
-        wait = Math.min(wait * 2, RECONNECT_MAX_MS);
-        return;
-      }
+      const current = sessionToken();
+      if (closed || current === null) return;
       const next = new WebSocket(url, [WS_PROTOCOL, current]);
       socket = next;
       next.addEventListener('open', () => {

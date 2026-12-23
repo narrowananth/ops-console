@@ -6,15 +6,12 @@ import {
   type PolicySummary,
   parsePolicyText,
   policyCheckRequestSchema,
-  Scope,
 } from '@ops-console/shared';
 import { parseInput } from '../common/errors';
-import { RequiresScope } from '../remote/route-scope';
 import { SettingsService } from '../settings/settings.service';
 import { ManagedPolicy } from './managed-policy';
 
 /** What the Managed policy locks and limits, for the Settings pages and `ops-console policy`. */
-@RequiresScope(Scope.Read)
 @Controller('policy')
 export class PolicyController {
   constructor(

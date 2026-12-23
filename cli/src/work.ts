@@ -2,7 +2,7 @@ import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import { AccessMode, Effort, type Runtime, SessionState, UsageRange } from '@ops-console/shared';
 import { z } from 'zod';
-import { call } from './remote';
+import { call } from './daemon-call';
 
 /**
  * The fields of the daemon's answers the work commands read. Loose, so `--json` prints the daemon's answer whole and a
@@ -726,6 +726,3 @@ export async function usage(runtime: Runtime, args: string[]): Promise<number> {
   }
   return 0;
 }
-
-const ENVIRONMENT_USAGE =
-  'Usage: ops-console environment [--json] | environment name <name> | environment name --reset';

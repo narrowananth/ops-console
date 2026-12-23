@@ -28,8 +28,6 @@ export type HtmlPreviewWidth = keyof typeof HTML_PREVIEW_WIDTHS;
 export const DEFAULT_HTML_PREVIEW_WIDTH: HtmlPreviewWidth = 'chat';
 
 /** How the composer's model button names the Session's effort: as its word (High) or as bars. */
-export type EffortDisplay = 'word' | 'bars';
-export const DEFAULT_EFFORT_DISPLAY: EffortDisplay = 'word';
 
 /**
  * How the sidebar marks a console that is not a stable release (a dev build or a nightly): a striped band behind its
@@ -138,7 +136,6 @@ export const appearanceSettingsSchema = z.object({
     .default(DEFAULT_HTML_PREVIEW_WIDTH),
   /** On: every Session's right panel takes one width. Off: each Session keeps its own, starting from the shared one. */
   sharedPanelWidth: z.boolean().catch(true).default(true),
-  effortDisplay: z.enum(['word', 'bars']).catch(DEFAULT_EFFORT_DISPLAY).default(DEFAULT_EFFORT_DISPLAY),
   environmentMarker: z
     .enum(['band', 'pill', 'none'])
     .catch(DEFAULT_ENVIRONMENT_MARKER)
@@ -156,7 +153,6 @@ export const DEFAULT_APPEARANCE: AppearanceSettings = {
   chatWidth: DEFAULT_CHAT_WIDTH,
   htmlPreviewWidth: DEFAULT_HTML_PREVIEW_WIDTH,
   sharedPanelWidth: true,
-  effortDisplay: DEFAULT_EFFORT_DISPLAY,
   environmentMarker: DEFAULT_ENVIRONMENT_MARKER,
   keepComposerContext: false,
   typography: DEFAULT_TYPOGRAPHY,

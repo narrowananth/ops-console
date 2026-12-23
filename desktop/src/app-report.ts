@@ -19,7 +19,7 @@ export type AppReportDeps = {
 
 /**
  * The Desktop app report: the app `PUT`s its update state to its daemon every 5 seconds and on each change, and runs
- * the update actions the answer names, so a browser or a Paired device can see and move the update.
+ * the update actions the answer names, so a browser tab can see and move the update.
  */
 export class AppReport {
   private timer: unknown = null;

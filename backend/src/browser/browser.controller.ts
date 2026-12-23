@@ -27,7 +27,6 @@ import {
   type OutputFile,
   patchTabBodySchema,
   renameBrowserProfileBodySchema,
-  Scope,
   type StagedFile,
   sessionProfileBodySchema,
   type Tab,
@@ -35,7 +34,6 @@ import {
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { ApiError, parseInput } from '../common/errors';
-import { RequiresScope } from '../remote/route-scope';
 import { BrowserService } from './browser.service';
 
 const sessionParams = z.object({ id: z.string().min(1) });
@@ -56,7 +54,6 @@ async function readBody(request: Request, limit: number): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
-@RequiresScope(Scope.Browser)
 @Controller()
 export class BrowserController {
   constructor(@Inject(BrowserService) private readonly browser: BrowserService) {}

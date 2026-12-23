@@ -25,8 +25,7 @@ with the thread's context and runs beside it.
 4. Every run of a side chat is told, in its system prompt, which Session it asks beside, that the Session may be working
    in the same folder, to change files only when asked, and to read what it has not seen of the Session with
    `read_session` and that Session's id.
-5. A side chat is named by its first message, as a new Session is: by the text generator when one is chosen, else by
-   its first sentence. Until then it is "Side chat". The name Claude Code gives the copied conversation is not used.
+5. A side chat is named by its first message, as a new Session is: by its first sentence. Until then it is "Side chat". The name Claude Code gives the copied conversation is not used.
 6. Text selected in one agent reply shows a toolbar with **Ask in side chat**. It starts an empty side chat and leaves
    the passage quoted (`> ` before each line) in its composer, unsent. The Session's own draft stays as it was.
 7. A side chat opens as a tab of the right panel beside its Session, which stays in view, with its title, **Context

@@ -367,19 +367,6 @@ export class Transcripts {
     }
   }
 
-  /** The uuid of the transcript's newest entry; null when it is not there or holds none. */
-  async lastEntry(sdkSessionId: string, configDir: string): Promise<string | null> {
-    const key = await this.find(sdkSessionId, configDir);
-    if (key === null) return null;
-    const text = await readFile(path.join(configDir, 'projects', key, `${sdkSessionId}.jsonl`), 'utf8').catch(() => '');
-    const lines = text.split('\n').filter(Boolean);
-    for (let at = lines.length - 1; at >= 0; at--) {
-      const uuid = entryOf(lines[at] ?? '')?.uuid;
-      if (typeof uuid === 'string') return uuid;
-    }
-    return null;
-  }
-
   /**
    * Replaces every `from` in the transcript with `to`, as written in its JSON lines, so a fork's messages name the fork's
    * own copies of files. Nothing happens when the transcript is not there.
@@ -399,15 +386,6 @@ export class Transcripts {
     const text = await readFile(file, 'utf8');
     const replaced = text.split(inJson(from)).join(inJson(to));
     if (replaced !== text) await writeFile(file, replaced);
-  }
-
-  /** Writes the whole transcript again under a new SDK session id next to the source; null when it is not there. */
-  async duplicate(sdkSessionId: string, workingDir: string, configDir: string): Promise<string | null> {
-    const projectKey = await this.find(sdkSessionId, configDir, workingDir);
-    if (projectKey === null) return null;
-    const folder = path.join(configDir, 'projects', projectKey);
-    const lines = (await readFile(path.join(folder, `${sdkSessionId}.jsonl`), 'utf8')).split('\n').filter(Boolean);
-    return writeCopy(folder, lines);
   }
 
   /** Copies the transcript, and its folder of subagent files when there is one, into another config dir. */

@@ -258,9 +258,7 @@ test('a web page the Desktop app gets as the default browser opens a Session wit
   await expect(page.getByText('example.com').first()).toBeVisible();
 });
 
-test('outside the Desktop app, About shows the app on the console’s machine and asks it to download', async ({
-  page,
-}) => {
+test('outside the Desktop app, About shows the app and asks it to download', async ({ page }) => {
   await mock(page);
   const asked: unknown[] = [];
   const app = {
@@ -286,7 +284,7 @@ test('outside the Desktop app, About shows the app on the console’s machine an
     return route.fulfill({ status: 202, json: { data: { action: 'download' } } });
   });
   await open(page, '/settings?tab=about');
-  const card = page.getByRole('region', { name: /^Desktop app on / });
+  const card = page.getByRole('region', { name: 'Desktop app' });
   await expect(card).toContainText('Version 2.2.0 (stable)');
   await expect(card).toContainText('Paused on a metered connection');
   await card.getByRole('button', { name: 'Download' }).click();

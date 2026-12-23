@@ -1,9 +1,6 @@
 import { z } from 'zod';
 import { AccessMode, Effort, modelIdSchema } from './agents';
-import { WorktreeSubmodules } from './project-file';
 import { MAX_AUTO_SETTLE_DAYS, MIN_AUTO_SETTLE_DAYS } from './session-lifecycle';
-import { repoWorktreeCleanupSchema } from './storage-cleanup';
-import { WritingStyle } from './text-generation';
 
 /**
  * Repo overrides (docs/specs/settings-scopes.md): the daemon settings a Repo can set for itself, as t3code's
@@ -18,34 +15,11 @@ export enum SettingSource {
   Default = 'default',
 }
 
-const instructions = z.string().max(20_000);
-const generator = z.string().trim().min(1);
-const worktreeCleanupOverride = repoWorktreeCleanupSchema.unwrap();
-
 /** Each Repo setting: the daemon setting it overrides, the field inside it (null for the whole value), and its value. */
 export const REPO_SETTINGS = {
-  worktree_cleanup: { setting: 'worktree_cleanup', field: null, schema: worktreeCleanupOverride },
-  worktree_submodules: { setting: 'worktree_submodules', field: null, schema: z.enum(WorktreeSubmodules) },
   'session_defaults.model': { setting: 'session_defaults', field: 'model', schema: modelIdSchema },
   'session_defaults.effort': { setting: 'session_defaults', field: 'effort', schema: z.enum(Effort) },
   'session_defaults.access_mode': { setting: 'session_defaults', field: 'access_mode', schema: z.enum(AccessMode) },
-  'text_generation.generator_id': { setting: 'text_generation', field: 'generator_id', schema: generator },
-  'text_generation.source_control_generator_id': {
-    setting: 'text_generation',
-    field: 'source_control_generator_id',
-    schema: generator,
-  },
-  'text_generation.style': { setting: 'text_generation', field: 'style', schema: z.enum(WritingStyle) },
-  'text_generation.custom_instructions': {
-    setting: 'text_generation',
-    field: 'custom_instructions',
-    schema: instructions,
-  },
-  'text_generation.title_instructions': {
-    setting: 'text_generation',
-    field: 'title_instructions',
-    schema: instructions,
-  },
   'session_lifecycle.auto_settle_after_days': {
     setting: 'session_lifecycle',
     field: 'auto_settle_after_days',

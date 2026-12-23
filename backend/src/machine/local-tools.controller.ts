@@ -1,11 +1,9 @@
 import { Body, Controller, Get, HttpCode, Inject, Post } from '@nestjs/common';
-import { type LocalTool, localToolInstallSchema, Scope } from '@ops-console/shared';
+import { type LocalTool, localToolInstallSchema } from '@ops-console/shared';
 import { parseInput } from '../common/errors';
-import { RequiresScope } from '../remote/route-scope';
 import { LocalToolsService } from './local-tools';
 
 /** The command line tools the Mac already has, shown on Integrations under On this machine. */
-@RequiresScope(Scope.Settings)
 @Controller('machine/local-tools')
 export class LocalToolsController {
   constructor(@Inject(LocalToolsService) private readonly tools: LocalToolsService) {}

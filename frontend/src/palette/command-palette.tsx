@@ -22,7 +22,6 @@ import { isMacPlatform } from '../keybindings/match';
 import { type ProjectSearchOptions, useMessageSearch, useProjectSearch } from '../lib/palette-queries';
 import { useFileMenu, useOpenFile, useRepoSessions, useRepos } from '../lib/queries';
 import { messageLink } from '../workspace/links';
-import { GroupDialog } from '../workspace/session-lifecycle';
 import { CHANGE_THEME, FORWARDED_PORTS, NEW_SESSION_IN, useActiveSessionId, usePaletteSources } from './palette-items';
 import {
   buildNestedSearchItems,
@@ -46,7 +45,6 @@ import { PALETTE_MESSAGE_LIMIT, type SearchRange } from './palette-search';
 import {
   backToCommands,
   closePalette,
-  openPaletteDialog,
   type PaletteIntent,
   returnFocus,
   setTypedQuery,
@@ -54,18 +52,16 @@ import {
   toggleSearch,
   typedQuery,
   usePalette,
-  usePaletteDialog,
 } from './palette-store';
 
 /**
  * The command palette (t3code's `CommandPalette`), on every page: `mod+k` opens its commands, `mod+p` Go to file and
  * `mod+shift+f` Search the Repo's files. A command that opens another view keeps it open; any other closes it and
- * gives focus back. The dialog a Session's menu opens (Add to group) shows once it has closed.
+ * gives focus back.
  */
 export function CommandPalette() {
   const open = usePalette((state) => state.open);
   const mode = usePalette((state) => state.mode);
-  const dialog = usePaletteDialog((state) => state.dialog);
   useCommand('commandPalette.toggle', togglePalette);
   useCommand('filePicker.toggle', () => toggleSearch('files', typedQuery()));
   useCommand('projectSearch.toggle', () => toggleSearch('content', typedQuery()));
@@ -73,7 +69,6 @@ export function CommandPalette() {
     <>
       {open && <PaletteWindow mode={mode} />}
       <PaletteNotice />
-      {dialog?.kind === 'group' && <GroupDialog sessions={[dialog.session]} onClose={() => openPaletteDialog(null)} />}
     </>
   );
 }

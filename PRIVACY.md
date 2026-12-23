@@ -8,7 +8,7 @@ Ops Console is open-source software that runs on your own computer: macOS, Linux
 
 The project publishes the code and the release downloads. It runs no server that your installation talks to for your work, and it receives no accounts, files, prompts or usage statistics from you. Ops Console has no telemetry or analytics.
 
-The console's own server listens on `127.0.0.1`, and every request carries a session token made at startup. Other devices reach it only after you turn on Remote access and pair each one with a code you make on this machine; see [Remote access](https://opsconsole.org/docs/remote-access/).
+The console's own server listens on `127.0.0.1` only, and every request carries a session token made at startup. Other devices on your network cannot reach it.
 
 ## This website
 

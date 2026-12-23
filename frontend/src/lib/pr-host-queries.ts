@@ -1,9 +1,5 @@
 import {
-  type CreateGitHostAccount,
   type EditPullRequest,
-  gitHostAccountListSchema,
-  gitHostAccountSchema,
-  hostSignInSchema,
   openedRevertSchema,
   type PrMergeMethod,
   type PrReaction,
@@ -15,8 +11,6 @@ import {
   prOptionsSchema,
   pullRequestDetailSchema,
   pullRequestPreviewSchema,
-  type Repo,
-  repoSchema,
   type Session,
   type StartPrFix,
   sessionSchema,
@@ -26,7 +20,7 @@ import { z } from 'zod';
 import { apiGet, apiSend } from './api';
 import { addSession, queryKeys } from './queries';
 
-/** The pull request actions beyond reading, commenting, reviewing and merging, and Settings › Git hosts. */
+/** The pull request actions beyond reading, commenting, reviewing and merging. */
 
 const detailResponse = z.object({ data: pullRequestDetailSchema });
 const pullPath = (repoId: string, number: number) => `/repos/${repoId}/pull-requests/${number}`;
@@ -35,7 +29,6 @@ export const prHostKeys = {
   options: (repoId: string) => ['pull-requests', 'options', repoId] as const,
   checks: (repoId: string, number: number) => ['pull-requests', 'checks', repoId, number] as const,
   artifacts: (repoId: string, number: number) => ['pull-requests', 'artifacts', repoId, number] as const,
-  accounts: ['git-host-accounts'] as const,
   star: (repoId: string) => ['repos', repoId, 'star'] as const,
   preview: (url: string) => ['pull-requests', 'preview', url] as const,
 };
@@ -252,91 +245,6 @@ export function useSetRepoStar(repoId: string) {
         (body) => body.data.starred,
       ),
     onSuccess: (starred) => client.setQueryData(prHostKeys.star(repoId), starred),
-  });
-}
-
-/** Settings › Git hosts; `git_host_account.changed` reads it again. */
-export function useGitHostAccounts() {
-  return useQuery({
-    queryKey: prHostKeys.accounts,
-    queryFn: () => apiGet('/git-host-accounts', gitHostAccountListSchema).then((body) => body.data),
-  });
-}
-
-/** Adds a token account, checked first, or starts a CLI sign-in; either way the Repos are read again. */
-export function useAddGitHostAccount() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (input: CreateGitHostAccount) =>
-      apiSend('POST', '/git-host-accounts', input, z.object({ data: hostSignInSchema })).then((body) => body.data),
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: prHostKeys.accounts });
-      void client.invalidateQueries({ queryKey: queryKeys.repos });
-    },
-  });
-}
-
-export function useCheckGitHostAccount() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) =>
-      apiSend('POST', `/git-host-accounts/${id}/check`, {}, z.object({ data: gitHostAccountSchema })).then(
-        (body) => body.data,
-      ),
-    onSettled: () => void client.invalidateQueries({ queryKey: prHostKeys.accounts }),
-  });
-}
-
-export function useSignInGitHostAccount() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) =>
-      apiSend('POST', `/git-host-accounts/${id}/sign-in`, {}, z.object({ data: hostSignInSchema })).then(
-        (body) => body.data,
-      ),
-    onSettled: () => void client.invalidateQueries({ queryKey: prHostKeys.accounts }),
-  });
-}
-
-export function useReplaceGitHostToken() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (input: { id: string; token: string }) =>
-      apiSend(
-        'PUT',
-        `/git-host-accounts/${input.id}/token`,
-        { token: input.token },
-        z.object({ data: gitHostAccountSchema }),
-      ).then((body) => body.data),
-    onSettled: () => void client.invalidateQueries({ queryKey: prHostKeys.accounts }),
-  });
-}
-
-/** Removes an account; its Repos go back to the host CLI's sign-in. */
-export function useRemoveGitHostAccount() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => apiSend('DELETE', `/git-host-accounts/${id}`, undefined, z.undefined()),
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: prHostKeys.accounts });
-      void client.invalidateQueries({ queryKey: queryKeys.repos });
-    },
-  });
-}
-
-/** The account a Repo's pull requests are read and written with; null for the host CLI's sign-in. */
-export function useSetRepoHostAccount() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (input: { id: string; account: string | null }) =>
-      apiSend('PATCH', `/repos/${input.id}`, { host_account_id: input.account }, z.object({ data: repoSchema })).then(
-        (body): Repo => body.data,
-      ),
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: queryKeys.repos });
-      void client.invalidateQueries({ queryKey: prHostKeys.accounts });
-      void client.invalidateQueries({ queryKey: queryKeys.pulls });
-    },
   });
 }
 

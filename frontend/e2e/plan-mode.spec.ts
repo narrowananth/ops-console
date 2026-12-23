@@ -95,29 +95,3 @@ test('a proposed plan shows as a card: Edit changes it, Save writes it, Approve 
     ['/api/sessions/s1/plan/approve', { markdown: `${PLAN}\n3. Add a test.` }],
   ]);
 });
-
-test('the Plan switch sits beside the Access chip and turns plan mode off and on', async ({ page }) => {
-  const sent = await open(page);
-  const pill = page.getByRole('button', { name: 'Model, effort and access' });
-  await expect(pill).toContainText('Plan');
-  await pill.click();
-  const plan = page.getByRole('switch', { name: 'Plan' });
-  await expect(plan).toHaveAttribute('aria-checked', 'true');
-  await plan.click();
-  await expect
-    .poll(() => sent.filter((one) => one.method === 'PATCH').map((one) => one.body))
-    .toEqual([{ interaction_mode: 'default' }]);
-});
-
-test('the Plan switch is off, with the reason, on an agent with no plan mode', async ({ page }) => {
-  await open(page, {
-    model: 'cursor-auto',
-    agent: 'cursor',
-    interaction_mode: 'default',
-    supports: { edit: false, warm: false, steer: 'restart', plan: false, goals: 'none', compact: false },
-  });
-  await page.getByRole('button', { name: 'Model, effort and access' }).click();
-  const plan = page.getByRole('switch', { name: /Plan/ });
-  await expect(plan).toBeDisabled();
-  await expect(plan).toHaveAttribute('title', 'Cursor runs through ACP, which has no plan mode.');
-});

@@ -603,26 +603,19 @@ test('every language file holds exactly the English keys, keeps its markup and p
   }
 });
 
-test('the docs cover Remote access: its page, the CLI commands, Safety and the home page', async () => {
+test('the docs say the console stays on this machine: no Remote access page, Safety, the home page and the privacy policy', async () => {
   await build();
-  const remote = await readFile(path.join(dist, 'docs', 'remote-access', 'index.html'), 'utf8');
-  for (const id of ['pick-a-route', 'pair-a-device', 'scopes', 'require-approval-for-new-devices', 'paired-devices']) {
-    assert.match(remote, new RegExp(`<h2 id="${id}">`), `Remote access has ${id}`);
-  }
-  for (const scope of ['read', 'sessions', 'connections', 'terminal', 'settings']) {
-    assert.match(remote, new RegExp(`<td><code>${scope}</code></td>`), `and the ${scope} Scope`);
-  }
+  await assert.rejects(readFile(path.join(dist, 'docs', 'remote-access', 'index.html'), 'utf8'));
   const cli = await readFile(path.join(dist, 'docs', 'cli', 'index.html'), 'utf8');
-  for (const command of ['remote', 'pair', 'devices', 'up --lan', 'service status', 'trace summary']) {
+  for (const command of ['service status', 'trace summary']) {
     assert.match(cli, new RegExp(`<code>ops-console ${command}`), `CLI lists ops-console ${command}`);
   }
   const safety = await readFile(path.join(dist, 'docs', 'safety', 'index.html'), 'utf8');
   const [local] = safety.match(/<h2 id="the-console-is-local">[\s\S]*?(?=<h2 )/) ?? [];
   assert.ok(local, 'Safety says what stays local');
-  assert.match(local, /href="\/docs\/remote-access\/"/, 'and links Remote access');
-  assert.doesNotMatch(local, /There is no tunnel/);
+  assert.doesNotMatch(local, /remote-access/);
   const home = await readFile(path.join(dist, 'index.html'), 'utf8');
-  assert.match(home, /Turn on Remote access/);
+  assert.doesNotMatch(home, /Remote access/);
   const privacy = await readFile(path.join(dist, 'privacy', 'index.html'), 'utf8');
-  assert.doesNotMatch(privacy, /cannot reach it/, 'the privacy policy no longer says other devices cannot reach it');
+  assert.match(privacy, /cannot reach it/, 'the privacy policy says other devices cannot reach it');
 });

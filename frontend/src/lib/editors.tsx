@@ -1,16 +1,10 @@
 import {
   type DiffSource,
-  EDITORS,
   type EditorId,
   editorById,
   editorIdSchema,
   editorsSchema,
   FolderTarget,
-  LinkKind,
-  REMOTE_OPEN_EDITORS,
-  type RemoteOpenTarget,
-  remoteEditorUrl,
-  remoteOpenTargets,
   type SaveSessionFileBody,
   type SessionFile,
   sessionFileSchema,
@@ -22,77 +16,27 @@ import type { ContextMenuEntry } from '../components/ui/context-menu';
 import { VsCodeIcon } from '../components/ui/icons';
 import { apiGet, apiSend } from './api';
 import { copyText } from './clipboard';
-import { useLinkedEnvironments } from './environment-queries';
-import { activeEnvironment } from './environment-target';
 import { readStored, useStored } from './remember';
-import { machineName, remoteOrigin } from './session';
 
 /** The editor files open in, picked in the Open in menu or Settings › Diffs; null opens the first one found. */
 export const PREFERRED_EDITOR = { key: 'editor.preferred', schema: editorIdSchema.nullable(), fallback: null };
-
-/** The SSH host a Paired device's editor reaches this machine by; empty uses the name the page reached it by. */
-export const REMOTE_EDITOR_HOST = { key: 'editor.remote-host', schema: z.string(), fallback: '' };
 
 export function usePreferredEditor() {
   return useStored(PREFERRED_EDITOR.key, PREFERRED_EDITOR.schema, PREFERRED_EDITOR.fallback);
 }
 
-export function useRemoteEditorHost() {
-  return useStored(REMOTE_EDITOR_HOST.key, REMOTE_EDITOR_HOST.schema, REMOTE_EDITOR_HOST.fallback);
-}
-
-/** Where the tab's Linked environment runs when it is an SSH host or a WSL distribution; null otherwise. */
-export type LinkedFolderHost = Parameters<typeof remoteOpenTargets>[0];
-
-/**
- * The SSH host or WSL distribution the tab's Linked environment runs on, which an editor here reaches its folders
- * through; null on this console and on a Console link.
- */
-export function useLinkedFolderHost(): LinkedFolderHost | null {
-  const id = activeEnvironment();
-  const links = useLinkedEnvironments();
-  const target = id === null ? undefined : links.data?.find((link) => link.id === id)?.target;
-  if (target?.kind === LinkKind.Ssh) return { kind: 'ssh', host: target.host, user: target.user };
-  if (target?.kind === LinkKind.Wsl) return { kind: 'wsl', distro: target.distro };
-  return null;
-}
-
-/** Links that open `folder` of the tab's SSH or WSL environment in an editor here; empty elsewhere. */
-export function useRemoteOpenTargets(folder: string | null): RemoteOpenTarget[] {
-  const host = useLinkedFolderHost();
-  return host && folder ? remoteOpenTargets(host, folder) : [];
-}
-
-const LINKED_EDITORS: { id: EditorId; label: string }[] = REMOTE_OPEN_EDITORS.map(({ editor, label }) => ({
-  id: editor,
-  label,
-}));
-
-/**
- * The editors on the console's machine. A page on a Paired device lists the ones that open over SSH instead, and a tab
- * on an SSH or WSL environment the ones that open its folders through Remote-SSH or Remote-WSL.
- */
+/** The editors found on the console's machine. */
 export function useEditors() {
-  const remote = remoteOrigin();
-  const linked = useLinkedFolderHost();
   const found = useQuery({
     queryKey: ['editors'],
     queryFn: () => apiGet('/editors', z.object({ data: editorsSchema })).then((body) => body.data),
     staleTime: 5 * 60_000,
-    enabled: !remote && linked === null,
   });
-  const editors: { id: EditorId; label: string }[] = remote
-    ? EDITORS.filter((editor) => 'remote' in editor).map(({ id, label }) => ({ id, label }))
-    : linked
-      ? LINKED_EDITORS
-      : (found.data?.editors ?? []);
   return {
-    editors,
-    fileManager: remote || linked ? null : (found.data?.file_manager ?? 'file manager'),
-    isPending: !remote && linked === null && found.isPending,
+    editors: found.data?.editors ?? [],
+    fileManager: found.data?.file_manager ?? 'file manager',
+    isPending: found.isPending,
     error: found.isError ? found.error.message : null,
-    remote,
-    linked,
   };
 }
 
@@ -105,13 +49,9 @@ export function editorFor(list: { id: EditorId }[], preferred: EditorId | null):
 /** A file to open: relative to its folder, which is the Session's own or an Opened Repo's. */
 export type FileTarget = { path: string; repoId?: string | null; line?: number; column?: number };
 
-/**
- * Opens files and folders of one Session. On the console's machine the daemon starts the editor; on a Paired device
- * the page follows the editor's SSH address, as no editor there can reach the console's disk otherwise. `folder` is the
- * Session's folder on the console's machine, which the SSH address needs.
- */
-export function useFileOpener(sessionId: string, folder: string | null, repoFolders: Record<string, string> = {}) {
-  const { editors, fileManager, remote, linked } = useEditors();
+/** Opens files and folders of one Session: the daemon starts the editor. */
+export function useFileOpener(sessionId: string) {
+  const { editors, fileManager } = useEditors();
   const [preferred, setPreferred] = usePreferredEditor();
   const open = useMutation({
     mutationFn: async ({
@@ -124,26 +64,6 @@ export function useFileOpener(sessionId: string, folder: string | null, repoFold
       reveal?: boolean;
     }) => {
       const chosen = editor ?? editorFor(editors, readStored(PREFERRED_EDITOR.key, PREFERRED_EDITOR.schema, null));
-      if (linked) {
-        const root = target?.repoId ? (repoFolders[target.repoId] ?? null) : folder;
-        if (root === null) throw new Error('This Session has no folder yet');
-        const absolute = target ? `${root.replace(/\/+$/, '')}/${target.path}` : root;
-        const link = remoteOpenTargets(linked, absolute).find((one) => one.editor === (chosen ?? 'vscode'));
-        if (!link) throw new Error('That editor cannot open files on another machine');
-        const at = target?.line ? `:${target.line}${target.column ? `:${target.column}` : ''}` : '';
-        window.location.assign(`${link.url}${at}`);
-        return;
-      }
-      if (remote) {
-        const root = target?.repoId ? (repoFolders[target.repoId] ?? null) : folder;
-        if (root === null) throw new Error('This Session has no folder yet');
-        const absolute = target ? `${root.replace(/\/+$/, '')}/${target.path}` : root;
-        const host = readStored(REMOTE_EDITOR_HOST.key, REMOTE_EDITOR_HOST.schema, '') || machineName();
-        const url = remoteEditorUrl(chosen ?? 'vscode', host, absolute, target ?? {});
-        if (url === null) throw new Error('That editor cannot open files on another machine');
-        window.location.assign(url);
-        return;
-      }
       await apiSend(
         'POST',
         `/sessions/${sessionId}/open-folder`,
@@ -163,7 +83,6 @@ export function useFileOpener(sessionId: string, folder: string | null, repoFold
   return {
     editors,
     current,
-    remote,
     fileManager,
     setPreferred,
     pending: open.isPending,

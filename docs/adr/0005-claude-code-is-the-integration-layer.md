@@ -6,8 +6,8 @@ usage, and says which console features the agent supports; the rest of the conso
 below that names Claude Code is how the Claude driver does it.
 
 Every outside system the console reaches is an MCP server or a CLI registered with Claude Code, except New Relic's own
-API when the operator chooses it, the Text generators the operator adds and Git host accounts with a pasted token
-(all below). To
+API when the operator chooses it
+(below). To
 connect one, the console hands off to the provider's own browser sign-in: Claude Code's MCP OAuth,
 or the CLI's login (`pup`, `gh`, `glab`, `bkt`, `slashdocs`, `aws`), or the browser sign-in an MCP server runs itself on its first call, as Microsoft's Azure DevOps server does, or the device code sign-in a server's own command runs, as the daemon runs Softeria's Microsoft 365 server with `--login` for Outlook and Teams. The operator types no token and fills no form before
 Connect, the way claude.ai and ChatGPT connect, unless the provider ships no OAuth client a public repo can
@@ -35,24 +35,11 @@ the chosen Region and nowhere else. The key
 lives in the Keychain ([ADR 0004](0004-secrets-in-keychain.md)). Only one route is active at a time: connecting by one
 replaces the other. The agent never sees the key: a run reaches New Relic through a read-only NRQL tool of the console's
 own `ops-console` MCP server, which the daemon runs with the key. Scans read through the same queries on either route.
-Text generators are the second exception, taken from t3code. Short background text, a new Session's title, the name of
-a branch a commit lands on, a commit message the operator left blank and the title and description Create PR offers, may
-come from a Text generator: a model API (OpenAI, Anthropic, OpenRouter, or any OpenAI-compatible server such as Ollama or
-LM Studio) that the daemon calls itself over HTTP, with an API key the operator types into Settings › Text generation.
-The key lives in the Keychain as `text-generator:<id>` ([ADR 0004](0004-secrets-in-keychain.md)), goes only to the
-base URL it was saved for, and never follows a redirect. With Default chosen, or when the chosen generator is off or
-fails, the console writes that text as it did before: the first sentence and Claude Code's name for a title, the file
-names for a commit, the commits for a pull request.
-Git host accounts are the third exception, taken from t3code. Pull requests are read and written through each host
-CLI's own sign-in (`gh`, `glab`, `az`, `bkt`), and Settings › Git hosts may add accounts beside it: the host CLI's
-browser sign-in again, for a second account or a self-hosted server, or a token the operator pastes, for a host with no
-CLI the console drives (Forgejo and Gitea), a self-hosted server whose CLI sign-in the operator cannot run, or a second
-account on one host. The daemon checks a pasted token with one identity call to the server it was given for and keeps it
-only when the server says who it is. The token lives in the Keychain as `git-host-token:<id>`
-([ADR 0004](0004-secrets-in-keychain.md)), goes only to that server over HTTPS, and is never shown again. Each Repo picks
-an account or the default sign-in; the adapters read the account's token at each call, so a replaced or removed account
-takes effect at once. A run in that Repo gets the account's token in the variables its host CLI reads (`GH_TOKEN`,
-`GH_ENTERPRISE_TOKEN`, `GITLAB_TOKEN`), so the agent works as the same account.
+Background text calls no model. The console writes it by its own rules: a new Session's title from the first sentence
+of its first message, then Claude Code's name for the conversation; a commit message the operator left blank, and the
+branch a commit lands on, from the file names; the title and description Create PR offers from the branch's commits.
+Pull requests are read and written through each host CLI's own sign-in (`gh`, `glab`, `az`, `bkt`), as the operator,
+on the host's public server; Codeberg's Forgejo is read over HTTPS with no sign-in. The console holds no Git host secret.
 
 Judgment work runs as agent sessions. The agent writes a pull request's text; the console pushes the branch and opens
 the pull request through the Git host's CLI, as the operator ([ADR 0002](0002-console-pushes-and-opens-pull-requests.md)).
@@ -106,14 +93,8 @@ paste in, which the one-click sign-ins avoid. A User key reaches every account i
 the one the operator picked; the docs advise a user with a read-only role. The console never reads the MCP route and the key
 route at once.
 
-A pasted Git host token is a secret the operator creates with whatever reach they give it, and the console holds it
-where it held none before. A run in a Repo that uses it can read it from its environment, as it can read the CLI's own
-sign-in today. In return a Forgejo server, a self-hosted server and a second account on one host all work, which the CLI
-sign-ins alone could not give.
-
-A Text generator gives the operator a key to create and paste in, and sends a new Session's first message and a
-branch's patch to the API they chose. In return a title, a commit message or a pull request's text arrives in seconds,
-for a fraction of an agent run's cost, and from any agent's Session, where only Claude Code named a conversation before.
+A Repo on a self-hosted server reads as a local Repo with no pull requests in the console, and every Repo on a host
+goes through the one account its CLI signed in as.
 
 The console depends on each MCP server's tools and on the `claude` CLI's output format. A server
 Claude Code cannot run is a server the console cannot use.
@@ -144,20 +125,22 @@ console shows.
 
 ## Considered Options
 
-- **Each host CLI's sign-in only, for Git hosts**: the console held no Git host secret, and every pull request went
-  through `gh`, `glab` or `bkt` as the operator. It lost because Forgejo and Gitea ship no CLI the console drives, a
-  self-hosted server often cannot run the CLI's browser sign-in, and the operator wanted a second account per host for
-  some Repos.
+- **Git host accounts with pasted tokens or a second CLI sign-in, per Repo**, as t3code has: Forgejo servers,
+  self-hosted servers and a second account per host would work. It lost because the console is meant to stay simple: a
+  Settings page of accounts, a token the console would hold and a run could read, and a per-Repo pick, for cases the
+  host CLI sign-ins on the Integrations page already cover for most operators.
 
 - **Claude Code as the only agent, other providers through it**: the console once planned to reach ChatGPT accounts by
   translating Claude Code's requests to ChatGPT's Codex backend in the Console relay. It lost because it kept one
   agent, the translation lost detail, and it posed as the Codex CLI against a backend that is not a public API. Each
   agent's own SDK or CLI runs it as its maker ships it.
 - **Per-service API clients**: each would duplicate the auth and config Claude Code already holds.
-- **No typed keys at all, and background text from the agent or the console's own rules**: titles came from Claude Code's
-  name for the conversation after a whole run, and commit messages, branch names and pull request text from file names
-  and commits. It kept every integration a one-click sign-in. It lost to t3code's Text generators: a model API needs a
-  key, and the operator wanted faster, cheaper and better-worded background text from any agent.
+- **Text generators, as t3code has them**: a model API (OpenAI, Anthropic, OpenRouter, an OpenAI-compatible server, or
+  an Agent account through the Console relay) that the daemon called to write titles, branch names, commit messages and
+  pull request text, with a key kept in the Keychain, a Writing style, title instructions, prompt suggestions and
+  transcript cleanup. It lost because the operator wants the console simple rather than a copy of t3code: it was a
+  settings tab, a table and a key to paste for text the console's own rules already write, and it sent a Session's first
+  message and a branch's patch to an outside API.
 - **AWS Labs' CloudWatch MCP server, registered by CloudWatch logs** through `uvx` with the profile and region: a narrow
   set of CloudWatch tools for the agent. It lost once the AWS Connector's hosted server covered CloudWatch for Sessions:
   two AWS servers meant a second registration in every Claude account, a `uvx` install for a log source, and two sets

@@ -1,11 +1,5 @@
 import {
-  BRANCH_NAMING_DEFAULT,
-  BRANCH_NAMING_SETTING,
-  type BranchNaming,
-  branchNamingSchema,
   type CloneProgress,
-  DEFAULT_WORKSPACE_MODE_SETTING,
-  defaultWorkspaceModeSchema,
   type GitActionRequest,
   gitActionResultSchema,
   pushHooksSchema,
@@ -23,15 +17,12 @@ import { z } from 'zod';
 import { apiGet, apiSend } from './api';
 import { useLiveEvent } from './live';
 import { queryKeys } from './queries';
-import { sessionToken } from './session';
 
 /** The Git section's reads, per checkout: the Session's own (`null`) or an Opened Repo's. */
 export const gitKeys = {
   status: (sessionId: string, repoId: string | null) => [...queryKeys.sessionPullRequest(sessionId), repoId] as const,
   pushHooks: (sessionId: string, repoId: string | null) => ['push-hooks', sessionId, repoId] as const,
   worktreeSetup: (sessionId: string) => ['worktree-setup', sessionId] as const,
-  /** Under `settings`, so `settings.updated` reads it again. */
-  workspaceMode: [...queryKeys.settings, DEFAULT_WORKSPACE_MODE_SETTING] as const,
 };
 
 const repoQuery = (repoId: string | null) => (repoId === null ? '' : `?repo_id=${encodeURIComponent(repoId)}`);
@@ -172,53 +163,5 @@ export function useCloneProgress(cloneId: string | null, onProgress: (progress: 
     if (cloneId !== null && event.event === 'repo.clone_progressed' && event.data.clone_id === cloneId) {
       onProgress(event.data);
     }
-  });
-}
-
-/** Settings › Worktrees › Workspace: where a new Session works when its Repo sets nothing. */
-export function useDefaultWorkspaceMode() {
-  return useQuery({
-    queryKey: gitKeys.workspaceMode,
-    queryFn: () =>
-      apiGet(
-        '/settings',
-        z.object({
-          data: z.object({ [DEFAULT_WORKSPACE_MODE_SETTING]: defaultWorkspaceModeSchema.optional() }).loose(),
-        }),
-      ).then((body) => body.data[DEFAULT_WORKSPACE_MODE_SETTING] ?? null),
-    enabled: sessionToken() !== null,
-  });
-}
-
-export function useSetDefaultWorkspaceMode() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (mode: WorkspaceMode) =>
-      apiSend('PATCH', '/settings', { [DEFAULT_WORKSPACE_MODE_SETTING]: mode }, z.unknown()),
-    onSettled: () => void client.invalidateQueries({ queryKey: gitKeys.workspaceMode }),
-  });
-}
-
-const BRANCH_NAMING_KEY = [...queryKeys.settings, BRANCH_NAMING_SETTING] as const;
-
-/** Settings › Worktrees › Branch naming: how the branches the console makes are named. */
-export function useBranchNaming() {
-  return useQuery({
-    queryKey: BRANCH_NAMING_KEY,
-    queryFn: () =>
-      apiGet(
-        '/settings',
-        z.object({ data: z.object({ [BRANCH_NAMING_SETTING]: branchNamingSchema.optional() }).loose() }),
-      ).then((body) => body.data[BRANCH_NAMING_SETTING] ?? BRANCH_NAMING_DEFAULT),
-    enabled: sessionToken() !== null,
-  });
-}
-
-export function useSetBranchNaming() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (naming: BranchNaming) =>
-      apiSend('PATCH', '/settings', { [BRANCH_NAMING_SETTING]: naming }, z.unknown()),
-    onSettled: () => void client.invalidateQueries({ queryKey: BRANCH_NAMING_KEY }),
   });
 }

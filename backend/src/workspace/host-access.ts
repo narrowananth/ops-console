@@ -13,13 +13,6 @@ export type HostAccess = {
   token(): Promise<string | null>;
 };
 
-/**
- * The variables a run in a Repo gets so its host CLI (`gh`, `glab`) works as the Repo's Git host account; none for a
- * Repo on the default sign-in. Provided by the Git host accounts, read by the agent drivers.
- */
-export const RUN_HOST_ENV = Symbol('RUN_HOST_ENV');
-export type RunHostEnv = { forRepo(repoId: string): Promise<Record<string, string>> };
-
 /** The host's public server through the CLI's own sign-in. */
 export const DEFAULT_ACCESS: HostAccess = { server: null, env: async () => ({}), token: async () => null };
 

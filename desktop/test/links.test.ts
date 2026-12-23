@@ -1,4 +1,4 @@
-import { desktopPairingLink, desktopPullRequestLink, desktopSessionLink, readDesktopLink } from '@ops-console/shared';
+import { desktopPullRequestLink, desktopSessionLink, readDesktopLink } from '@ops-console/shared';
 import { describe, expect, it } from 'vitest';
 
 describe('a desktop link', () => {
@@ -11,15 +11,6 @@ describe('a desktop link', () => {
     expect(readDesktopLink(desktopPullRequestLink('repo-1', 42))).toEqual({
       kind: 'page',
       path: '/pull-requests?pr=repo-1%2F42',
-    });
-  });
-
-  it('carries a pairing link to another console through, fragment and all', () => {
-    const pairing = 'https://devbox.example-tailnet.ts.net/pair#code=abc';
-    expect(readDesktopLink(desktopPairingLink(pairing))).toEqual({ kind: 'pair', url: pairing });
-    expect(readDesktopLink(desktopPairingLink('http://192.0.2.10:4546/pair#code=abc'))).toEqual({
-      kind: 'pair',
-      url: 'http://192.0.2.10:4546/pair#code=abc',
     });
   });
 

@@ -12,7 +12,6 @@ import {
   type SpawnSessionsInput,
 } from '../agent/pull-request-tool';
 import { AgentRuntime } from '../agent/runtime';
-import { SessionGroups } from '../agent/session-groups';
 import { SessionsService } from '../agent/sessions.service';
 import { ApiError } from '../common/errors';
 import { repos, sessions } from '../db/schema';
@@ -52,7 +51,6 @@ export class SessionSpawnService implements SessionSpawner {
     @Inject(STORE) private readonly store: Store,
     @Inject(SessionsService) private readonly sessions: SessionsService,
     @Inject(AgentRuntime) private readonly runtime: AgentRuntime,
-    @Inject(SessionGroups) private readonly groups: SessionGroups,
     @Inject(Attachments) private readonly attachments: Attachments,
     @Inject(OutputFiles) private readonly outputs: OutputFiles,
   ) {
@@ -118,11 +116,6 @@ export class SessionSpawnService implements SessionSpawner {
         });
       }
     }
-    // The Sessions it started join its group, or a new group named after it (docs/specs/session-groups.md).
-    this.groups.adopt(
-      sessionId,
-      started.flatMap((entry) => (entry.sessionId === null ? [] : [entry.sessionId])),
-    );
     return started;
   }
 

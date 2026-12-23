@@ -47,7 +47,7 @@ export type LifecycleFields = {
   last_active_at: string;
 };
 
-/** The section a Session lists in; null for an archived one. Working only while the Working section is on. */
+/** The section a Session lists in; null for an archived one. With `workingSection` false, Working folds into Active. */
 export function sessionSection(session: LifecycleFields, workingSection: boolean): SessionSection | null {
   if (session.archived_at !== null) return null;
   if (session.settled_at !== null) return SessionSection.Settled;

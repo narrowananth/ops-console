@@ -36,9 +36,10 @@ const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 15_000, refetchOnWindowFocus: false, retry: 1 } },
 });
 
+// Before the first request, so it already carries the token the link brought.
+takeCredentialFromUrl();
 // The picked language's catalog loads before the first paint, so the console never draws in English and then switches.
-// A Sign-in code is swapped first, so the first request already carries the token it gives.
-void Promise.all([whenLocaleReady(), takeCredentialFromUrl()]).then(() =>
+void whenLocaleReady().then(() =>
   createRoot(root).render(
     <StrictMode>
       <QueryClientProvider client={queryClient}>

@@ -56,7 +56,7 @@ class SecretValues {
 
   add(value: string): void {
     const kept = value.trim();
-    // A Secret reference names where a secret lives; the operator reads it in Settings › Secrets.
+    // A Secret reference names where a secret lives, not the secret.
     if (kept.length < MIN_LENGTH || this.values.has(kept) || isSecretReference(kept)) return;
     this.values.add(kept);
     this.forms = [...new Set([...this.forms, ...formsOf(kept)])].sort((a, b) => b.length - a.length);

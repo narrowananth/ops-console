@@ -20,7 +20,6 @@ import {
   otlpExportSettingSchema,
   type ResourceHistory,
   resourcesQuerySchema,
-  Scope,
   type SystemFootprint,
   signalProcessSchema,
   type TraceFileState,
@@ -32,7 +31,6 @@ import { heapSnapshotDir, takeHeapSnapshot } from '../common/defects';
 import { parseInput, validationFailed } from '../common/errors';
 import { SESSION, type Session } from '../common/session';
 import { ManagedPolicy } from '../policy/managed-policy';
-import { RequiresScope } from '../remote/route-scope';
 import { SettingsService } from '../settings/settings.service';
 import { FOLDER_OPENER, type FolderOpener, openFolder } from '../workspace/folder-opener';
 import { DAEMON_LOG_SETTING, DaemonLogs } from './daemon-logs';
@@ -47,7 +45,6 @@ const BUCKETS = 60;
 
 const PID_PARAMS = z.object({ pid: z.coerce.number().int().positive() });
 
-@RequiresScope(Scope.Diagnostics)
 @Controller('diagnostics')
 export class DiagnosticsController {
   constructor(
@@ -100,7 +97,6 @@ export class DiagnosticsController {
    */
   @Post('browser-spans')
   @HttpCode(204)
-  @RequiresScope(Scope.Read)
   browserSpans(@Body() body: unknown): void {
     const { spans } = parseInput(browserSpansBodySchema, body, 'body');
     const now = Date.now();

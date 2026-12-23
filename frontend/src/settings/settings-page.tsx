@@ -1,11 +1,8 @@
-import { Scope } from '@ops-console/shared';
 import { type KeyboardEvent, useEffect, useRef } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { AccountsPane } from '../agents/agents-tab';
 import { item } from '../components/ui/item';
-import { EnvironmentsPane } from '../environments/environments-pane';
 import { useAddress } from '../lib/remember';
-import { useScopes } from '../lib/remote-queries';
 import { NotificationsSection, ScreenReaderSection } from '../notifications/notifications-section';
 import { ListPage } from '../workspace/list-page';
 import { ListGroup, useFolded } from '../workspace/list-parts';
@@ -15,48 +12,20 @@ import { AppearancePane } from './appearance-pane';
 import { ArchivePane } from './archive-pane';
 import { BrowserPane } from './browser-pane';
 import { ChatPane } from './chat-pane';
-import { DevicesPane } from './devices-pane';
 import { DiagnosticsPane } from './diagnostics-pane';
 import { DiffsPane } from './diffs-pane';
 import { GeneralPane } from './general-pane';
-import { GitHostsPane } from './git-hosts-pane';
 import { KeybindingsPane } from './keybindings-pane';
-import { LicensesPane } from './licenses-pane';
 import { ManagedBanner } from './managed-setting';
-import { McpClientsPane } from './mcp-clients-pane';
 import { REPO_SCOPED_TABS, type SettingEntry, settingEntry } from './registry';
-import { RemoteAccessPane } from './remote-access-pane';
 import { RepoAutoSettleSection, RepoBackgroundSection, RepoSessionDefaultsSection } from './repo-scope-sections';
 import { RestoreDefaults } from './restore-defaults';
-import { SecretsPane } from './secrets-pane';
 import { SessionsSettingsPane } from './sessions-settings-pane';
 import { revealSetting, settingAnchor } from './setting-row';
 import { RepoScopeNote, RepoScopePicker, useSettingsRepo } from './settings-scope';
 import { SettingsSearch } from './settings-search';
 import { StoragePane } from './storage-pane';
 import { FIRST_TAB, movedSettingsAddress, type SettingsTab, TAB_GROUPS, TABS, tabOf } from './tabs';
-import { TextGenerationPane } from './text-generation-pane';
-import { WorktreesPane } from './worktrees-pane';
-
-/**
- * Tabs whose changes need the `settings` Scope on a Paired device. Appearance, Chat's composer choices, Notifications
- * and General stay open: they are this browser's own.
- */
-const SETTINGS_SCOPED: SettingsTab[] = [
-  'accounts',
-  'storage',
-  'text',
-  'keybindings',
-  'worktrees',
-  'git-hosts',
-  'devices',
-];
-
-/** What a Paired device without the `settings` Scope can't do on a tab, said in the tab's own terms. */
-const READ_ONLY_NOTE: Partial<Record<SettingsTab, string>> = {
-  accounts:
-    "This device can see the agent accounts and their usage, but can't add, sign in, sign out, switch, enable or set up an account, or update the agent CLIs.",
-};
 
 /** How long a section or row a link names may take to draw, its tab's data still loading, before the page stops looking. */
 const REVEAL_WAIT_MS = 3000;
@@ -95,17 +64,14 @@ export function SettingsPage() {
 
 /**
  * The tabs in the same list column as the Sessions and Pull requests pages, folding to a strip like them: a first group
- * with no heading (General, Appearance, Chat, Diffs & pull requests, Keybindings, Notifications), then Agents, Code,
- * Access and More.
+ * with no heading (General, Appearance, Chat, Diffs & pull requests, Keybindings, Notifications), then Agents, Code
+ * and More.
  */
 function SettingsTabs() {
   const [address, setAddress] = useAddress('tab');
   const tab = tabOf(address.tab);
   useScrollToSection(tab);
   const [isFolded, toggleFold] = useFolded('settings');
-  // A Paired device without `settings` (`accounts` for Accounts) reads these tabs but changes nothing on them.
-  const readOnly =
-    !useScopes().holds(tab === 'accounts' ? Scope.Accounts : Scope.Settings) && SETTINGS_SCOPED.includes(tab);
   const buttons = useRef<Partial<Record<SettingsTab, HTMLButtonElement | null>>>({});
   const pick = (id: SettingsTab) => setAddress({ tab: id === FIRST_TAB ? null : id });
   // Arrow keys move between the tabs, Home and End go to the first and last, and focus follows.
@@ -167,7 +133,7 @@ function SettingsTabs() {
     <ListPage
       page="settings"
       title="Settings"
-      tip="How the console looks and behaves, the agents' accounts and defaults, worktrees, remote access and storage"
+      tip="How the console looks and behaves, the agents' accounts and defaults and storage"
       icon={SETTINGS_ICON}
       rail={TAB_GROUPS.map(({ tabs }) =>
         tabs.map((one) => ({
@@ -239,49 +205,32 @@ function SettingsTabs() {
         <section aria-label={current?.label} className="min-w-0 motion-safe:animate-rise-in" key={tab}>
           <ManagedBanner />
           {shownRepo && <RepoScopeNote repo={shownRepo} />}
-          {readOnly && (
-            <p role="note" className="m-0 mb-4 text-xs text-neutral-700">
-              {READ_ONLY_NOTE[tab] ?? 'This device can read this tab but not change it.'} Pair it with the settings
-              scope to change it.
-            </p>
+          {tab === 'general' && (shownRepo ? <RepoBackgroundSection repo={shownRepo} /> : <GeneralPane />)}
+          {tab === 'appearance' && <AppearancePane />}
+          {tab === 'chat' && <ChatPane />}
+          {tab === 'diffs' && <DiffsPane />}
+          {tab === 'keybindings' && <KeybindingsPane />}
+          {tab === 'notifications' && (
+            <>
+              <NotificationsSection />
+              <ScreenReaderSection />
+            </>
           )}
-          <div ref={(node) => node?.toggleAttribute('inert', readOnly)} className="contents">
-            {tab === 'general' && (shownRepo ? <RepoBackgroundSection repo={shownRepo} /> : <GeneralPane />)}
-            {tab === 'appearance' && <AppearancePane />}
-            {tab === 'chat' && <ChatPane />}
-            {tab === 'diffs' && <DiffsPane />}
-            {tab === 'keybindings' && <KeybindingsPane />}
-            {tab === 'notifications' && (
-              <>
-                <NotificationsSection />
-                <ScreenReaderSection />
-              </>
-            )}
-            {tab === 'accounts' && shownRepo && <RepoSessionDefaultsSection repo={shownRepo} />}
-            {tab === 'accounts' && !shownRepo && (
-              <>
-                <AccountsPane />
-                <div className="mt-8">
-                  <AgentClisSection />
-                </div>
-              </>
-            )}
-            {tab === 'text' && <TextGenerationPane />}
-            {tab === 'sessions' && (shownRepo ? <RepoAutoSettleSection repo={shownRepo} /> : <SessionsSettingsPane />)}
-            {tab === 'worktrees' && <WorktreesPane />}
-            {tab === 'git-hosts' && <GitHostsPane />}
-            {tab === 'browser' && <BrowserPane />}
-            {tab === 'devices' && <DevicesPane />}
-            {tab === 'secrets' && <SecretsPane />}
-            {tab === 'storage' && <StoragePane />}
-            {tab === 'archive' && <ArchivePane />}
-          </div>
-          {tab === 'remote' && <RemoteAccessPane />}
-          {tab === 'mcp' && <McpClientsPane />}
-          {tab === 'environments' && <EnvironmentsPane />}
+          {tab === 'accounts' && shownRepo && <RepoSessionDefaultsSection repo={shownRepo} />}
+          {tab === 'accounts' && !shownRepo && (
+            <>
+              <AccountsPane />
+              <div className="mt-8">
+                <AgentClisSection />
+              </div>
+            </>
+          )}
+          {tab === 'sessions' && (shownRepo ? <RepoAutoSettleSection repo={shownRepo} /> : <SessionsSettingsPane />)}
+          {tab === 'browser' && <BrowserPane />}
+          {tab === 'storage' && <StoragePane />}
+          {tab === 'archive' && <ArchivePane />}
           {tab === 'diagnostics' && <DiagnosticsPane />}
           {tab === 'about' && <AboutPane />}
-          {tab === 'licenses' && <LicensesPane />}
         </section>
       </div>
     </ListPage>

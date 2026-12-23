@@ -26,7 +26,6 @@ import {
   type QuestionAnswers,
   type QuestionRequest,
   type QueuedMessage,
-  type RegeneratedTitle,
   type RewoundMessage,
   RunOutcome,
   RunPurpose,
@@ -37,7 +36,6 @@ import {
   type SkillRef,
   type Subagent,
   SubagentStatus,
-  splitAttachments,
   splitSessionMessage,
 } from '@ops-console/shared';
 import { and, asc, eq, inArray } from 'drizzle-orm';
@@ -49,19 +47,16 @@ import { ApprovalsService } from '../action-log/approvals.service';
 import { ApiError } from '../common/errors';
 import { StartupRecovery } from '../common/recovery';
 import { StartupQueue } from '../common/startup-queue';
-import { clearedConversations, cursorTurns, messageSkills, nowIso, repos, sessions } from '../db/schema';
+import { clearedConversations, cursorTurns, messageSkills, nowIso, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { KeychainTimeout } from '../keychain/keychain';
 import { ManagedPolicy } from '../policy/managed-policy';
 import { maskSecrets } from '../secrets/secret-values';
 import { RestartContinuation } from '../settings/restart-continuation';
-import { TextGenerationService, type TitleRepo } from '../text-generation/text-generation.service';
 import { TriggersService } from '../triggers/triggers.service';
 import { refuseAboveCeiling } from './access-ceiling';
 import { AGENT_CONFIG, type AgentConfig } from './agent-config';
-import { conversationText } from './conversation-text';
 import type { SessionDelegation } from './delegation-tools';
-import type { DeviceTools } from './device-tools';
 import {
   AGENT_EFFORTS,
   type AgentDriver,
@@ -72,7 +67,6 @@ import {
 import { AgentDrivers } from './drivers/agent-drivers';
 import { ConsoleTools } from './drivers/console-tools';
 import { RunHost } from './drivers/run-host';
-import type { EnvironmentAgentTools } from './environment-tools';
 import type { FeedbackRecorder } from './feedback-tool';
 import { goalOf } from './goals';
 import {
@@ -350,7 +344,6 @@ export class AgentRuntime implements OnModuleDestroy {
     @Inject(HandoffSettings) private readonly handoff: HandoffSettings,
     @Inject(AgentDrivers) private readonly drivers: AgentDrivers,
     @Inject(ConsoleTools) private readonly tools: ConsoleTools,
-    @Inject(TextGenerationService) private readonly textGeneration: TextGenerationService,
     @Inject(TurnCheckpoints) private readonly checkpoints: TurnCheckpoints,
     @Inject(RunHost) host: RunHost,
     @Inject(RestartContinuation) private readonly continuation: RestartContinuation,
@@ -438,11 +431,6 @@ export class AgentRuntime implements OnModuleDestroy {
     this.tools.spawner = spawner;
   }
 
-  /** Who runs the device tools. Set once by the Devices module. */
-  setDeviceTools(tools: DeviceTools): void {
-    this.tools.deviceTools = tools;
-  }
-
   /** Who follows Spawned Sessions and messages other Sessions when the agent asks. Set once by the Workspace. */
   setSessionDelegation(delegation: SessionDelegation): void {
     this.tools.delegation = delegation;
@@ -466,11 +454,6 @@ export class AgentRuntime implements OnModuleDestroy {
   /** Who runs the setup tools of an Anonymous Session. Set once by the Anonymous tools module. */
   setSetupTools(tools: SetupTools): void {
     this.tools.setupTools = tools;
-  }
-
-  /** Who runs the Environment tools. Set once by the Environments module. */
-  setEnvironmentTools(tools: EnvironmentAgentTools): void {
-    this.tools.environmentTools = tools;
   }
 
   /** Who runs the process tools. Set once by the Processes module. */
@@ -937,7 +920,6 @@ export class AgentRuntime implements OnModuleDestroy {
     run.harness = harness;
     if (isFirst) {
       run.autoTitle = sessionTitle(text) ?? NEW_SESSION_TITLE;
-      run.titling = this.titleFromGenerator(sessionId, text, run.autoTitle);
     }
     this.sessions.write(sessionId, {
       state: SessionState.Working,
@@ -1040,7 +1022,6 @@ export class AgentRuntime implements OnModuleDestroy {
       purpose: options.purpose ?? RunPurpose.Chat,
       failure: null,
       autoTitle: null,
-      titling: null,
       fetching: null,
       warm: null,
       nativeCommand: options.nativeCommand ?? null,
@@ -1266,7 +1247,7 @@ export class AgentRuntime implements OnModuleDestroy {
   }
 
   /** The console's slash commands (`/goal`, `/compact`, `/clear`); set once by `SessionCommands`. */
-  /** Called once each run has ended and its Session row is written: compaction and prompt suggestions follow it. */
+  /** Called once each run has ended and its Session row is written. */
   private readonly ended: ((session: SessionRow, done: boolean, run: Run) => void)[] = [];
 
   afterRuns(listener: (session: SessionRow, done: boolean, run: Run) => void): void {
@@ -1462,11 +1443,6 @@ export class AgentRuntime implements OnModuleDestroy {
   restartAgent(sessionId: string): void {
     this.takingMessages(this.sessions.get(sessionId));
     if (this.runs.get(sessionId)) throw new ApiError(409, ErrorCode.SessionBusy, "the session's run is still going");
-    for (const driver of this.drivers.all()) driver.dropWarm?.(sessionId);
-  }
-
-  /** Closes the Session's spare agent processes: the next message starts one with the options it needs then. */
-  dropSpares(sessionId: string): void {
     for (const driver of this.drivers.all()) driver.dropWarm?.(sessionId);
   }
 
@@ -2044,13 +2020,8 @@ export class AgentRuntime implements OnModuleDestroy {
     if (session && run.autoTitle !== null) {
       const autoTitle = run.autoTitle;
       const onClaude = this.harnessOfSession(session) === Agent.Claude;
-      // The text generator's title wins; Claude Code's name only when it gave none.
-      void (run.titling ?? Promise.resolve(false))
-        // A side chat's transcript may carry its Session's name: only the generator or its first sentence names it.
-        .then((named) =>
-          named || !onClaude || session.sideChatOf !== null ? undefined : this.nameForTask(run.sessionId, autoTitle),
-        )
-        .catch(() => {});
+      // A side chat's transcript may carry its Session's name: only its first sentence names it.
+      if (onClaude && session.sideChatOf === null) void this.nameForTask(run.sessionId, autoTitle).catch(() => {});
     }
     if (session) for (const listener of this.ended) listener(session, result === 'done', run);
     const after = session ? this.kinds.get(session.kind)?.afterRun : undefined;
@@ -2075,63 +2046,6 @@ export class AgentRuntime implements OnModuleDestroy {
     // The oldest Queued message goes out after a run that ended done, or one Send now stopped. After a Stop, a pause or a
     // failure the whole queue is held until Resume or a new message.
     if (session && (result === 'done' || run.sendQueuedAfter)) this.releaseQueued(run.sessionId);
-  }
-
-  /**
-   * Regenerate title: the text generator reads the Session's whole conversation and its title, and keeps or replaces
-   * it. A rename by the operator while it wrote wins; so does a title the generator gave back unchanged.
-   */
-  async regenerateTitle(sessionId: string): Promise<RegeneratedTitle> {
-    const session = this.sessions.get(sessionId);
-    if (session.archivedAt !== null) {
-      throw new ApiError(409, ErrorCode.InvalidState, 'This Session is archived. Unarchive it first.');
-    }
-    const messages = conversationText(await this.messages(sessionId));
-    const written = await this.textGeneration.regenerateTitle({
-      messages,
-      previousTitle: session.title,
-      repo: this.titleRepo(session.repoId),
-    });
-    const now = this.sessions.get(sessionId);
-    const title = written === null ? null : shortTitle(written);
-    if (
-      title === null ||
-      title === NEW_SESSION_TITLE ||
-      title === session.title.trim() ||
-      now.title !== session.title
-    ) {
-      return { outcome: 'unchanged', title: now.title };
-    }
-    this.sessions.write(sessionId, { title });
-    return { outcome: 'renamed', title };
-  }
-
-  /** The Repo a Session's title is written for: its own text generation settings, and its name to leave out. */
-  private titleRepo(repoId: string | null): TitleRepo {
-    if (repoId === null) return { repoId: null };
-    const repo = this.store.db.select({ name: repos.name }).from(repos).where(eq(repos.id, repoId)).get();
-    return { repoId, repoName: repo?.name };
-  }
-
-  /**
-   * A new Session's title from the chosen text generator, written unless the operator renamed the Session meanwhile.
-   * True once it named the Session; false with Default chosen or when the generator failed.
-   */
-  private async titleFromGenerator(sessionId: string, text: string, autoTitle: string): Promise<boolean> {
-    const title = await this.textGeneration
-      .sessionTitle(splitAttachments(text).text, this.titleRepo(this.sessions.get(sessionId).repoId))
-      .catch(() => null);
-    if (title === null) return false;
-    const session = (() => {
-      try {
-        return this.sessions.get(sessionId);
-      } catch {
-        return null;
-      }
-    })();
-    if (session?.title !== autoTitle) return false;
-    this.sessions.write(sessionId, { title: shortTitle(title) });
-    return true;
   }
 
   /**

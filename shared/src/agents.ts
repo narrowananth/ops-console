@@ -5,7 +5,11 @@ import type { ElementCapture } from './browser';
 import { WorkspaceMode } from './git-actions';
 import { SettledBy } from './session-lifecycle';
 import { skillRefSchema } from './skills';
-import { textGeneratorBaseUrlSchema } from './text-generation';
+
+/** The WHATWG `URL` both Node and the browser have; this package compiles with neither's types. */
+declare const URL: new (
+  input: string,
+) => { protocol: string; username: string; password: string; search: string; hash: string; host: string };
 
 export enum SessionKind {
   Repo = 'repo',
@@ -383,8 +387,6 @@ export enum ActionKind {
   Pr = 'pr',
   Ticket = 'ticket',
   Skill = 'skill',
-  /** Remote access turned on, off or changed, a device paired or revoked. */
-  Access = 'access',
 }
 
 export enum ActionOutcome {
@@ -937,10 +939,6 @@ export const sessionSchema = z.object({
   can_mark_unread: z.boolean().default(false),
   /** False is the per-Session Never of auto-settle. */
   auto_settle: z.boolean(),
-  /** The Session group it lists in; null for none (docs/specs/session-groups.md). */
-  group_id: z.string().nullable().default(null),
-  /** Its place in the group, lowest first. */
-  group_order: z.number().nullable().default(null),
   /** A side chat's Session, its Context from; null for any other Session (docs/specs/side-chats.md). */
   side_chat_of: z.object({ id: z.string(), title: z.string() }).nullable().default(null),
   /** The Session's side chats, oldest first. `used` once one has had a message. */
@@ -1521,16 +1519,6 @@ export const actionLogQuerySchema = pageQuerySchema.extend({
   outcome: z.enum(ActionOutcome).optional(),
 });
 
-/**
- * How long a yes lasts (t3code `acceptForSession`, `acceptAlways`): this one call, the rest of the Session, or every
- * Session until the operator removes it from Settings › Sessions.
- */
-export enum ApprovalRemember {
-  Once = 'once',
-  Session = 'session',
-  Always = 'always',
-}
-
 /** An edit Approval has no Action Log row: edits are not logged, so `target` and `command` are null. */
 export const approvalSchema = z.object({
   id: z.string(),
@@ -1547,39 +1535,18 @@ export const approvalSchema = z.object({
   subagent_id: z.string().nullable(),
   /** The integration CLI a yes may also cover for the rest of the Session; null when the Approval offers no such choice. */
   trust_cli: z.string().nullable(),
-  /** How long the yes lasts, when the operator remembered it for the Session or always; null otherwise. */
-  remember: z.enum(ApprovalRemember).nullable().default(null),
 });
 
 export type Approval = z.infer<typeof approvalSchema>;
 
 export const approvalListQuerySchema = pageQuerySchema.extend({ status: z.enum(ApprovalStatus).optional() });
 
-/**
- * What a yes may be remembered for, by kind. A Crucial operation asks every time; a write to a PROD Connection is
- * remembered for its Session at most.
- */
-export const APPROVAL_REMEMBERS: Record<ApprovalKind, readonly ApprovalRemember[]> = {
-  [ApprovalKind.Command]: [ApprovalRemember.Once, ApprovalRemember.Session, ApprovalRemember.Always],
-  [ApprovalKind.Edit]: [ApprovalRemember.Once, ApprovalRemember.Session, ApprovalRemember.Always],
-  [ApprovalKind.ProdWrite]: [ApprovalRemember.Once, ApprovalRemember.Session],
-  [ApprovalKind.Crucial]: [ApprovalRemember.Once],
-};
-
-/**
- * `POST /approvals/:id/decision`. `remember` goes with a yes; `cancel` with a no also stops the agent's turn (t3code
- * `cancel`).
- */
+/** `POST /approvals/:id/decision`. `cancel` with a no also stops the agent's turn (t3code `cancel`). */
 export const approvalDecisionSchema = z
   .object({
     decision: z.enum([ApprovalStatus.Approved, ApprovalStatus.Denied]),
-    remember: z.enum(ApprovalRemember).optional(),
     cancel: z.boolean().optional(),
     ...commandIdField,
-  })
-  .refine((body) => body.remember === undefined || body.decision === ApprovalStatus.Approved, {
-    message: 'only a yes is remembered',
-    path: ['remember'],
   })
   .refine((body) => body.cancel !== true || body.decision === ApprovalStatus.Denied, {
     message: 'only a no cancels the turn',
@@ -1587,20 +1554,6 @@ export const approvalDecisionSchema = z
   });
 
 export type ApprovalDecisionBody = z.infer<typeof approvalDecisionSchema>;
-
-/** A remembered yes: the same request in its Session, or in every Session with `session_id` null, runs without asking. */
-export const approvalGrantSchema = z.object({
-  id: z.string(),
-  session_id: z.string().nullable(),
-  /** The Session's title; null for every Session. */
-  session_title: z.string().nullable(),
-  kind: z.enum(ApprovalKind),
-  /** The command or write it covers, as its Approval showed it; `*` for every file edit. */
-  match: z.string(),
-  created_at: z.string(),
-});
-
-export type ApprovalGrant = z.infer<typeof approvalGrantSchema>;
 
 /** Why the last read of an account's usage failed. `auth`: its saved sign-in no longer works, so signing in again fixes it. */
 const usageErrorSchema = z.object({
@@ -1649,8 +1602,28 @@ export const accountEndpointSchema = z.object({
 
 export type AccountEndpoint = z.infer<typeof accountEndpointSchema>;
 
-/** An http or https address with no user name, password, query or fragment: a key goes only to such a base. */
-export const endpointBaseUrlSchema = textGeneratorBaseUrlSchema;
+/** An http or https address with no user name, password, query or fragment, at most 2048 characters: a key goes only to such a base. */
+export const endpointBaseUrlSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(2048)
+  .refine((value) => {
+    try {
+      const url = new URL(value);
+      return (
+        (url.protocol === 'http:' || url.protocol === 'https:') &&
+        !url.username &&
+        !url.password &&
+        !url.search &&
+        !url.hash &&
+        !value.endsWith('?') &&
+        !value.endsWith('#')
+      );
+    } catch {
+      return false;
+    }
+  }, 'an http or https URL with no user name, password, query or fragment');
 
 /** `PUT /agent-accounts/:id/endpoint`. With no `api_key`, a key already saved for the same base stays. */
 export const accountEndpointPutSchema = z.object({

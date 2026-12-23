@@ -7,7 +7,7 @@ import {
   triageStartedSchema,
 } from '@ops-console/shared';
 import { z } from 'zod';
-import { call } from './remote';
+import { call } from './daemon-call';
 
 export const FEEDBACK_USAGE = `Usage: ops-console feedback [--kind bug|confusing|missing|other] [--about <what>]
          [--expected <text>] [--workaround <text>] [--session <id> [--turns <n>]] <what happened>

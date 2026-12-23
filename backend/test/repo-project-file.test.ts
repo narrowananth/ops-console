@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   AccessMode,
@@ -53,10 +53,9 @@ async function commitRepo(dir: string, files: Record<string, string>): Promise<v
 }
 
 /** A daemon with Repos, worktrees and Session processes, and a Repo holding `files` on `main`. */
-async function start(files: Record<string, string> = {}, policy?: object) {
+async function start(files: Record<string, string> = {}) {
   const daemon = await startAgentDaemon({
     fixtureKinds: false,
-    ...(policy === undefined ? {} : { policy }),
     modules: [
       McpServersModule.forRoot({ probe: new FakeProbe(), launcher: '/opt/ops-console' }),
       ConnectorsModule.forRoot({ tools: new FakeConnectorTools() }),
@@ -148,7 +147,6 @@ describe('the Repos page', () => {
       'ops-console.json': file({
         iconPath: 'brand/mark.svg',
         ignoreRepositories: ['vendor/big'],
-        worktreeSubmodules: 'none',
         scripts: [{ name: 'Install', command: 'true', runOnWorktreeCreate: true }],
         extra: true,
       }),
@@ -158,7 +156,6 @@ describe('the Repos page', () => {
       script_count: 1,
       unknown_keys: ['extra'],
       icon_path: 'brand/mark.svg',
-      worktree_submodules: 'none',
       ignore_repositories: ['vendor/big'],
     });
     await writeFile(path.join(dir, 'ops-console.json'), file({ scripts: [{ name: 'x' }] }));
@@ -445,7 +442,7 @@ describe('making the worktree', () => {
     });
   });
 
-  it("fills submodules as the Repo's choice, this machine's, then the file's say", async () => {
+  it('fills submodules recursively', async () => {
     // The submodule comes from a folder on this machine, which git refuses to clone from unless told.
     Object.assign(process.env, {
       GIT_CONFIG_COUNT: '1',
@@ -454,93 +451,10 @@ describe('making the worktree', () => {
     });
     const lib = path.join(await tempDir('ops-console-lib-'), 'lib');
     await commitRepo(lib, { 'lib.txt': 'lib' });
-    const { daemon, http, dir, repo, session } = await start();
+    const { daemon, dir, session } = await start();
     git(dir, 'submodule', 'add', '-q', lib, 'lib');
-    await commitRepo(dir, { 'ops-console.json': file({ worktreeSubmodules: 'none' }) });
-    const tree = async () => path.join(daemon.dataDir, 'session-worktrees', (await session()).body.data.id);
-
-    expect(existsSync(path.join(await tree(), 'lib', 'lib.txt'))).toBe(false);
-    await http.patch(`/repos/${repo.id}`, { worktree_submodules: 'recursive' });
-    expect(existsSync(path.join(await tree(), 'lib', 'lib.txt'))).toBe(true);
-    await http.patch(`/repos/${repo.id}`, { worktree_submodules: 'inherit' });
-    await http.patch('/settings', { worktree_submodules: 'top-level' });
-    expect(existsSync(path.join(await tree(), 'lib', 'lib.txt'))).toBe(true);
-    expect((await http.get(`/repos/${repo.id}`)).body.data.worktree_submodules).toBeNull();
-  });
-});
-
-describe('a Worktree layout', () => {
-  const create = WINDOWS
-    ? 'git worktree add --detach "$env:OPS_CONSOLE_WORKTREE_PROJECT_PATH" $(if ($env:OPS_CONSOLE_WORKTREE_BASE) { $env:OPS_CONSOLE_WORKTREE_BASE } else { "HEAD" }); if ($LASTEXITCODE) { exit $LASTEXITCODE }; [IO.File]::WriteAllText("$env:OPS_CONSOLE_WORKTREE_ROOT/layout.txt", "laid`n")'
-    : 'git worktree add --detach "$OPS_CONSOLE_WORKTREE_PROJECT_PATH" "${OPS_CONSOLE_WORKTREE_BASE:-HEAD}" && echo laid > "$OPS_CONSOLE_WORKTREE_ROOT/layout.txt"';
-  const remove = WINDOWS
-    ? 'Set-Content -Path "$env:OPS_CONSOLE_PROJECT_ROOT/removed.txt" -Value $env:OPS_CONSOLE_WORKTREE_BRANCH'
-    : 'echo "$OPS_CONSOLE_WORKTREE_BRANCH" > "$OPS_CONSOLE_PROJECT_ROOT/removed.txt"';
-
-  it('waits for the operator to approve its exact text, then makes the worktree with it', async () => {
-    const { daemon, http, dir, repo, session } = await start({
-      'ops-console.json': file({ worktreeLayout: { create, remove } }),
-    });
-    expect(repo.project_file.layout).toEqual([
-      { kind: 'create', command: create, approved: false },
-      { kind: 'remove', command: remove, approved: false },
-    ]);
-    const refused = await session();
-    expect(refused.status).toBe(409);
-    expect(refused.body.error.code).toBe('layout_approval_required');
-
-    const stale = await http.post(`/repos/${repo.id}/layout-approvals`, { kind: 'create', command: `${create} ` });
-    expect(stale.status).toBe(409);
-    expect((await http.post(`/repos/${repo.id}/layout-approvals`, { kind: 'create', command: create })).status).toBe(
-      204,
-    );
-    expect((await http.post(`/repos/${repo.id}/layout-approvals`, { kind: 'remove', command: remove })).status).toBe(
-      204,
-    );
-
-    const made = await session();
-    expect(made.status).toBe(201);
-    const tree = path.join(daemon.dataDir, 'session-worktrees', made.body.data.id);
-    expect(await readFile(path.join(tree, 'layout.txt'), 'utf8')).toBe('laid\n');
-    expect(existsSync(path.join(tree, 'README.md'))).toBe(true);
-
-    await http.delete(`/sessions/${made.body.data.id}?worktree=remove`);
-    await until(
-      async () => existsSync(tree),
-      (still) => !still,
-    );
-    expect((await readFile(path.join(dir, 'removed.txt'), 'utf8')).trim()).toBe('main');
-
-    // One changed character asks again.
-    await commitRepo(dir, { 'ops-console.json': file({ worktreeLayout: { create: `${create};`, remove } }) });
-    expect((await session()).status).toBe(409);
-  });
-
-  it('runs none, approved or not, when the Managed policy turns layout commands off', async () => {
-    const { http, repo, session } = await start(
-      { 'ops-console.json': file({ worktreeLayout: { create } }) },
-      { schemaVersion: 1, organization: 'Example Corp', limits: { worktreeLayoutCommands: false } },
-    );
-    expect(repo.project_file.layout_denied).toBe("Example Corp's policy does not allow worktree layout commands.");
-    const approve = await http.post(`/repos/${repo.id}/layout-approvals`, { kind: 'create', command: create });
-    expect(approve.status).toBe(403);
-    const refused = await session();
-    expect(refused.status).toBe(403);
-    expect(refused.body.error.code).toBe('policy_denied');
-  });
-
-  it('rolls back a layout that makes something other than a worktree of the Repo', async () => {
-    const clone = WINDOWS
-      ? 'git clone -q "$env:OPS_CONSOLE_PROJECT_ROOT" "$env:OPS_CONSOLE_WORKTREE_PROJECT_PATH/inner"; if ($LASTEXITCODE) { exit $LASTEXITCODE }; echo x'
-      : 'git clone -q "$OPS_CONSOLE_PROJECT_ROOT" "$OPS_CONSOLE_WORKTREE_PROJECT_PATH/inner" && echo x';
-    const { daemon, http, repo, session } = await start({
-      'ops-console.json': file({ worktreeLayout: { create: clone } }),
-    });
-    await http.post(`/repos/${repo.id}/layout-approvals`, { kind: 'create', command: clone });
-    const refused = await session();
-    expect(refused.status).toBe(502);
-    expect(refused.body.error.message).toMatch(/did not make a git worktree/);
-    const left = path.join(daemon.dataDir, 'session-worktrees');
-    expect(existsSync(left) ? await readdir(left) : []).toEqual([]);
+    await commitRepo(dir, { 'README.md': 'with a submodule' });
+    const tree = path.join(daemon.dataDir, 'session-worktrees', (await session()).body.data.id);
+    expect(existsSync(path.join(tree, 'lib', 'lib.txt'))).toBe(true);
   });
 });

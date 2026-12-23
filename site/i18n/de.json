@@ -51,7 +51,7 @@
     "connectorsBody": "Einmal anmelden, für jeden Agenten: GitHub, Jira, Slack, Sentry und mehr.",
     "connectorsMore": "Connectors",
     "localTitle": "Läuft auf deinem Rechner",
-    "localBody": "Der Server lauscht auf 127.0.0.1. Schalte den Fernzugriff ein, um ihn von deinen anderen Geräten über Tailscale oder dein Netzwerk zu erreichen, jedes gekoppelt mit den Berechtigungen, die du wählst. Geheimnisse bleiben im Geheimnisspeicher deines Betriebssystems.",
+    "localBody": "Der Server lauscht nur auf 127.0.0.1, sodass nichts anderes in deinem Netzwerk ihn erreicht. Geheimnisse bleiben im Geheimnisspeicher deines Betriebssystems.",
     "localMore": "Datenfluss",
     "platforms": "Plattformen",
     "macBody": "13.5 oder neuer, Apple Silicon oder Intel. launchd startet es bei der Anmeldung.",

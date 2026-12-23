@@ -102,6 +102,23 @@ test('the right panel is a strip of tabs that close, stay through a reload and r
   await expect(tabNames(page)).toHaveText(['Session']);
 });
 
+test('the + on the panel strip opens Browser, Terminals and Diff, listing only what the strip does not hold', async ({
+  page,
+  request,
+}) => {
+  const id = await sessionWithFiles(request);
+  await openSession(page, id);
+  await expect(tabNames(page)).toHaveText(['Session']);
+
+  await page.getByRole('button', { name: 'Open in the panel' }).click();
+  await expect(page.getByRole('menuitem')).toHaveText([/^Browser/, /^Terminals/, /^Diff/]);
+  await page.getByRole('menuitem', { name: /^Diff/ }).click();
+  await expect(tabNames(page)).toHaveText(['Session', 'Diff']);
+
+  await page.getByRole('button', { name: 'Open in the panel' }).click();
+  await expect(page.getByRole('menuitem')).toHaveText([/^Browser/, /^Terminals/]);
+});
+
 test('a path:line in a reply opens the editor on a click and a File tab at that line on Cmd or Ctrl-click (6, 9)', async ({
   page,
   request,

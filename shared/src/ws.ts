@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { promptSuggestionSchema } from './agent-runtime';
 import {
   ActionKind,
   ActionOutcome,
@@ -15,20 +14,17 @@ import { backgroundActivitySchema } from './background-activity';
 import { sessionProcessSchema } from './browser';
 import { connectionTypeStateSchema, keychainWaitSchema } from './connections';
 import { desktopAppSchema } from './desktop-app';
-import { DelegatedTaskState, LinkRequestState, LinkState } from './environments';
 import { gitActionProgressSchema, worktreeSetupSchema } from './git-actions';
-import { gitHostAccountSchema } from './git-host-accounts';
 import { HealthArea } from './health-watch';
 import { localToolSchema } from './local-tools';
 import { maintenanceSchema } from './maintenance';
 import { CheckTarget, HealthStatus } from './mcp';
 import { FixStage, FixStatus, ReviewDecision, ScanStatus, Severity } from './monitor';
-import { PairedDeviceChange, PairedDeviceState, PairingCodeChange, remoteAccessSchema } from './remote-access';
 import { cloneProgressSchema } from './repos';
 import { UpdateStatus } from './updates';
 import { PrActionState, prRefreshStatus } from './workspace';
 
-/** First WebSocket subprotocol; the session token, or a Paired device's Socket ticket, is the second. */
+/** First WebSocket subprotocol; the session token is the second. */
 export const WS_PROTOCOL = 'ops-console';
 export const WS_PATH = '/ws';
 
@@ -58,16 +54,6 @@ export const wsEventSchema = z.discriminatedUnion('event', [
   event('maintenance.changed', maintenanceSchema),
   /** The Background activity setting, the machine's lock or power state, or the Repos fetched changed. */
   event('background_activity.changed', backgroundActivitySchema),
-  /** A Storage cleanup sweep ended; read `GET /storage-cleanup` for its report. */
-  event(
-    'storage_cleanup.finished',
-    z.object({
-      trigger: z.enum(['automatic', 'manual']),
-      removed: z.number().int(),
-      failed: z.number().int(),
-      freed_bytes: z.number().int(),
-    }),
-  ),
   event('update.changed', z.object({ status: z.enum(UpdateStatus) })),
   /** An agent CLI's version, latest version or Update moved. */
   event('agent_clis.changed', z.object({})),
@@ -96,16 +82,12 @@ export const wsEventSchema = z.discriminatedUnion('event', [
       outcome: z.enum(RunOutcome).nullable().default(null),
     }),
   ),
-  /** Prompt suggestions: the next message predicted after the Session's last turn. */
-  event('session.prompt_suggested', z.object({ session_id: z.string() }).extend(promptSuggestionSchema.shape)),
   /** A Git action's step, hook or install line, end or failure (docs/specs/git-actions.md). */
   event('git_action.progressed', gitActionProgressSchema),
   /** A Session's checkout may have new commits, a new branch or new counts against origin: read its status again. */
   event('session.git_changed', z.object({ session_id: z.string() })),
   /** A clone from the Repos page moved on: git's phase and its percentage. */
   event('repo.clone_progressed', cloneProgressSchema),
-  /** A Git host account was added, checked, signed in or removed. */
-  event('git_host_account.changed', z.object({ account: gitHostAccountSchema.nullable(), id: z.string() })),
   /** A Session worktree is being made, or its Setup script runs, ends or was cancelled. */
   event('worktree_setup.changed', worktreeSetupSchema),
   event(
@@ -126,8 +108,6 @@ export const wsEventSchema = z.discriminatedUnion('event', [
     'agent_page.published',
     z.object({ session_id: z.string(), call_id: z.string(), kind: z.enum(['html_render', 'mcp_app']) }),
   ),
-  /** A Session group was made, edited, moved or removed; its Sessions send `session.updated` for their own changes. */
-  event('session_group.changed', z.object({ group_id: z.string() })),
   event(
     'approval.requested',
     z.object({
@@ -289,37 +269,8 @@ export const wsEventSchema = z.discriminatedUnion('event', [
       five_hour_pct: z.number().nullable(),
     }),
   ),
-  /** To every client; a Paired device's copy has no device count and no `device`. */
-  event('remote_access.changed', remoteAccessSchema.omit({ device: true })),
-  /** An MCP client signed in, a Client token was made, or either was revoked (docs/specs/mcp-policy.md). */
-  event('mcp_clients.changed', z.object({})),
-  /** To Loopback clients only. */
-  event(
-    'paired_device.changed',
-    z.object({
-      id: z.string(),
-      state: z.union([z.enum(PairedDeviceState), z.literal('removed')]),
-      change: z.enum(PairedDeviceChange),
-      name: z.string(),
-    }),
-  ),
-  /** To Loopback clients only. */
-  event('pairing_code.changed', z.object({ id: z.string(), change: z.enum(PairingCodeChange) })),
-  /** To Loopback clients only. */
-  event('sign_in.changed', z.object({ id: z.string(), change: z.enum(['signed_in', 'signed_out']) })),
   /** To every client: the Desktop app on the console's machine reported a new update state, or went away. */
   event('desktop_app.changed', z.object({ app: desktopAppSchema.nullable() })),
-  /** To Loopback clients only: a Linked environment was added, changed state, renamed or removed. */
-  event('environment.changed', z.object({ id: z.string(), state: z.union([z.enum(LinkState), z.literal('removed')]) })),
-  /** This console's own Environment label changed. */
-  event('environment.renamed', z.object({ id: z.string(), label: z.string() })),
-  event('link_request.changed', z.object({ id: z.string(), session_id: z.string(), state: z.enum(LinkRequestState) })),
-  event(
-    'delegated_task.changed',
-    z.object({ id: z.string(), session_id: z.string(), state: z.enum(DelegatedTaskState) }),
-  ),
-  /** To Loopback clients only: a guest proposed a message, or one was sent or dismissed. */
-  event('guest_proposal.changed', z.object({ id: z.string(), session_id: z.string() })),
 ]);
 
 export type WsEvent = z.infer<typeof wsEventSchema>;

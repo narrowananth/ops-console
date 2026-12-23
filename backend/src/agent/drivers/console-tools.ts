@@ -10,8 +10,6 @@ import {
   type SessionDelegation,
   sendToSessionInputSchema,
 } from '../delegation-tools';
-import { DEVICE_TOOL_NAMES, type DeviceTools } from '../device-tools';
-import { type EnvironmentAgentTools, environmentToolWrites } from '../environment-tools';
 import type { FeedbackRecorder } from '../feedback-tool';
 import { HTML_RENDER_TOOL_NAME } from '../html-render-tool';
 import { HtmlRenders } from '../html-renders';
@@ -36,8 +34,6 @@ import {
 } from '../pull-request-tool';
 import type { SessionReader } from '../read-session-tool';
 import { isOperatorChat, type Run } from '../runs';
-import { SESSION_GROUP_WRITE_TOOLS } from '../session-group-tools';
-import { SessionGroups } from '../session-groups';
 import {
   BROWSER_EVALUATE_TOOL,
   BROWSER_QUIET_TOOLS,
@@ -92,18 +88,13 @@ export class ConsoleTools {
   sessionReader: SessionReader | null = null;
   /** Who reads and sets the Environment theme. Set once by the Themes module. */
   themeTools: ThemeTools | null = null;
-  /** Who runs the device tools. Set once by the Devices module. */
-  deviceTools: DeviceTools | null = null;
   /** Who follows Spawned Sessions and messages other Sessions. Set once by the Workspace. */
   delegation: SessionDelegation | null = null;
   /** Who keeps the agent's Feedback reports. Set once by the Feedback module. */
   feedback: FeedbackRecorder | null = null;
-  /** Who runs the Environment tools. Set once by the Environments module. */
-  environmentTools: EnvironmentAgentTools | null = null;
 
   constructor(
     @Inject(OutputFiles) private readonly outputs: OutputFiles,
-    @Inject(SessionGroups) private readonly sessionGroups: SessionGroups,
     @Inject(STORE) private readonly store: Store,
     @Inject(HtmlRenders) private readonly htmlRenders: HtmlRenders,
   ) {}
@@ -152,12 +143,6 @@ export class ConsoleTools {
     const reader = operatorChat || run.handedOver ? this.sessionReader : null;
     // `list_sessions`, with `read_session`: the operator's chat finds a Session, archived ones too, and reads it.
     const sessionList = operatorChat && reader ? this.store : null;
-    // The Session group tools: the operator's chat, while groups are on (docs/specs/session-groups.md).
-    const groups =
-      operatorChat && this.sessionGroups.enabled() ? { groups: this.sessionGroups, store: this.store } : null;
-    // The Environment tools: the operator's chat (docs/specs/environments.md).
-    const environments =
-      operatorChat && this.environmentTools ? { tools: this.environmentTools, access: run.accessMode } : null;
     // HTML renders: the operator's chat. A Session in Full access may have the daemon read a page file and local images.
     const html = operatorChat
       ? {
@@ -168,15 +153,12 @@ export class ConsoleTools {
       : null;
     // The theme tools: the operator's chat, which restyles the console when asked.
     const theme = operatorChat ? this.themeTools : null;
-    // Simulators and emulators: the operator's chat, while Agent device access is on.
-    const devices = operatorChat && this.deviceTools?.offers() ? this.deviceTools : null;
     // Following Spawned Sessions and messaging other Sessions: the operator's chat, a Spawned Session's included.
     const delegation = operatorChat ? this.delegation : null;
     // Feedback reports: the operator's chat, unless they are off (docs/specs/server-remaining.md).
     const feedback =
       operatorChat && this.feedback && this.feedback.setting().mode !== FeedbackMode.Off ? this.feedback : null;
     const offered = {
-      devices,
       opener,
       prAction,
       joiner,
@@ -190,8 +172,6 @@ export class ConsoleTools {
       reader,
       sessionList,
       delegation,
-      groups,
-      environments,
       html,
       theme,
       feedback,
@@ -254,13 +234,6 @@ export class ConsoleTools {
         appearance === undefined ? null : `mode ${appearance}`,
       ].filter((part) => part !== null);
       return { kind: ActionKind.Query, target: 'theme', command: `set_theme ${parts.join(', ')}` };
-    }
-    const environmentWrite = environmentToolWrites(toolName, toolInput);
-    if (environmentWrite !== null) {
-      return { kind: ActionKind.Query, target: 'environments', command: environmentWrite };
-    }
-    if (SESSION_GROUP_WRITE_TOOLS.has(toolName)) {
-      return { kind: ActionKind.Query, target: 'session groups', command: stepText(toolName, toolInput) };
     }
     if (toolName === JOIN_REPO_TOOL) {
       const parsed = joinRepoInputSchema.safeParse(toolInput);
@@ -325,9 +298,6 @@ export class ConsoleTools {
     }
     if (toolName === NEW_RELIC_QUERY_TOOL) {
       return { kind: ActionKind.Query, target: 'New Relic', command: `NRQL ${redact(String(toolInput.nrql ?? ''))}` };
-    }
-    if (DEVICE_TOOL_NAMES.has(toolName)) {
-      return { kind: ActionKind.Shell, target: 'device', command: stepText(toolName, toolInput) };
     }
     if (BROWSER_QUIET_TOOLS.has(toolName) || toolName === PROCESS_OUTPUT_TOOL || toolName === STOP_PROCESS_TOOL) {
       return { kind: ActionKind.Query, target: 'session browser', command: stepText(toolName, toolInput) };

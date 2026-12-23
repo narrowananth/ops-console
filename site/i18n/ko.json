@@ -51,7 +51,7 @@
     "connectorsBody": "한 번 로그인하면 모든 에이전트에서 사용: GitHub, Jira, Slack, Sentry 등.",
     "connectorsMore": "Connector",
     "localTitle": "내 컴퓨터에서 실행",
-    "localBody": "서버는 127.0.0.1에서 대기합니다. 원격 액세스를 켜면 Tailscale이나 네트워크를 통해 다른 기기에서 접속할 수 있고, 각 기기는 고른 권한만 가지고 페어링됩니다. 비밀 정보는 OS의 비밀 저장소에 남습니다.",
+    "localBody": "서버는 127.0.0.1에서만 대기하므로 네트워크의 다른 기기는 접속할 수 없습니다. 비밀 정보는 OS의 비밀 저장소에 남습니다.",
     "localMore": "데이터 흐름",
     "platforms": "플랫폼",
     "macBody": "13.5 이상, Apple 실리콘 또는 Intel. 로그인할 때 launchd가 시작합니다.",

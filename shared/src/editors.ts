@@ -14,11 +14,6 @@ export type EditorDefinition = {
   /** The macOS app bundle's name in `/Applications`, and the command inside it, for an editor with no command on the PATH. */
   mac?: { app: string; bin?: string };
   launch: EditorLaunch;
-  /**
-   * The URL scheme that opens a file on another machine over SSH, for a page on a Paired device (`vscode://vscode-remote/
-   * ssh-remote+host/path`); absent when the editor has none.
-   */
-  remote?: 'vscode' | 'vscode-insiders' | 'cursor' | 'windsurf' | 'zed';
 };
 
 /** The editors the console knows, in the order the picker lists them. */
@@ -29,7 +24,6 @@ export const EDITORS = [
     commands: ['code'],
     mac: { app: 'Visual Studio Code', bin: 'Contents/Resources/app/bin/code' },
     launch: 'goto',
-    remote: 'vscode',
   },
   {
     id: 'vscode-insiders',
@@ -37,7 +31,6 @@ export const EDITORS = [
     commands: ['code-insiders'],
     mac: { app: 'Visual Studio Code - Insiders', bin: 'Contents/Resources/app/bin/code-insiders' },
     launch: 'goto',
-    remote: 'vscode-insiders',
   },
   {
     id: 'cursor',
@@ -45,7 +38,6 @@ export const EDITORS = [
     commands: ['cursor'],
     mac: { app: 'Cursor', bin: 'Contents/Resources/app/bin/cursor' },
     launch: 'goto',
-    remote: 'cursor',
   },
   {
     id: 'windsurf',
@@ -53,7 +45,6 @@ export const EDITORS = [
     commands: ['windsurf'],
     mac: { app: 'Windsurf', bin: 'Contents/Resources/app/bin/windsurf' },
     launch: 'goto',
-    remote: 'windsurf',
   },
   {
     id: 'vscodium',
@@ -68,7 +59,6 @@ export const EDITORS = [
     commands: ['zed', 'zeditor'],
     mac: { app: 'Zed', bin: 'Contents/MacOS/cli' },
     launch: 'path',
-    remote: 'zed',
   },
   {
     id: 'sublime',
@@ -164,24 +154,6 @@ export const editorsSchema = z.object({
   file_manager: z.string(),
 });
 export type Editors = z.infer<typeof editorsSchema>;
-
-/**
- * The address that opens `path` on the console's machine in `editor` on this device, over SSH to `host`; null for an
- * editor with no such address. `path` is absolute on the console's machine.
- */
-export function remoteEditorUrl(
-  id: string,
-  host: string,
-  path: string,
-  position: { line?: number; column?: number } = {},
-): string | null {
-  const scheme = editorById(id)?.remote;
-  if (!scheme || host.trim() === '') return null;
-  const at = position.line ? `:${position.line}${position.column ? `:${position.column}` : ''}` : '';
-  const file = encodeURI(path.startsWith('/') ? path : `/${path}`);
-  if (scheme === 'zed') return `zed://ssh/${encodeURIComponent(host.trim())}${file}${at}`;
-  return `${scheme}://vscode-remote/ssh-remote+${encodeURIComponent(host.trim())}${file}${at}`;
-}
 
 /** A file named in an agent's reply: its path as written, with the line and column a `:12:3` or `#L12` gave. */
 export type FileRef = { path: string; line?: number; column?: number };

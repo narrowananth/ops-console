@@ -6,8 +6,7 @@ import {
   WS_PROTOCOL,
 } from '@ops-console/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { socketUrl } from '../lib/environment-target';
-import { sessionToken, socketCredential } from '../lib/session';
+import { sessionToken, socketUrl } from '../lib/session';
 
 const RECONNECT_MIN_MS = 500;
 const RECONNECT_MAX_MS = 5000;
@@ -47,7 +46,7 @@ export function usePageStream(
     let wait = RECONNECT_MIN_MS;
     let reopen: ReturnType<typeof setTimeout> | null = null;
     const connect = async () => {
-      const credential = await socketCredential();
+      const credential = sessionToken();
       if (ended) return;
       if (credential === null) {
         setLost(true);

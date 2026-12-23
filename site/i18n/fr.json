@@ -51,7 +51,7 @@
     "connectorsBody": "Connectez-vous une fois pour tous les agents : GitHub, Jira, Slack, Sentry et plus.",
     "connectorsMore": "Connectors",
     "localTitle": "Tourne sur votre machine",
-    "localBody": "Le serveur écoute sur 127.0.0.1. Activez l’accès à distance pour l’atteindre depuis vos autres appareils via Tailscale ou votre réseau, chacun appairé avec les droits que vous choisissez. Les secrets restent dans le coffre de secrets de votre système.",
+    "localBody": "Le serveur écoute uniquement sur 127.0.0.1 : rien d’autre sur votre réseau ne l’atteint. Les secrets restent dans le coffre de secrets de votre système.",
     "localMore": "Flux de données",
     "platforms": "Plateformes",
     "macBody": "13.5 ou plus récent, Apple Silicon ou Intel. launchd le lance à l’ouverture de session.",

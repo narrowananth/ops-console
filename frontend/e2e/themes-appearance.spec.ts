@@ -251,21 +251,6 @@ test('HTML preview width Wide lets a published page grow past a Comfortable chat
   await expect.poll(width).toBeLessThanOrEqual(48 * 16);
 });
 
-test('Effort display Bars shows the Session’s effort as bars on the composer’s model button', async ({ page }) => {
-  await openAppearance(page);
-  await pick(page, 'Effort display', 'Bars');
-  await openSession(page);
-  const bars = page.locator('[data-effort-bars]');
-  await expect(bars).toHaveAttribute('aria-label', /^Medium effort$/i);
-  expect(await bars.locator('[data-filled]').count()).toBeGreaterThan(0);
-  expect(await bars.locator('[data-filled]').count()).toBeLessThan(await bars.locator('span').count());
-
-  await openAppearance(page);
-  await pick(page, 'Effort display', 'Word');
-  await openSession(page);
-  await expect(page.locator('[data-effort-bars]')).toHaveCount(0);
-});
-
 test('Environment marker draws a band or a pill on a nightly, and nothing with None', async ({ page }) => {
   await page.route('**/api/health', async (route) => {
     const response = await route.fetch();

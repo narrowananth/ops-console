@@ -5,13 +5,11 @@ import {
   openTerminalFileBodySchema,
   openTerminalUrlBodySchema,
   type ProjectAction,
-  Scope,
   type Scripts,
   type SessionProcess,
 } from '@ops-console/shared';
 import { z } from 'zod';
 import { parseInput } from '../common/errors';
-import { RequiresScope } from '../remote/route-scope';
 import { ProcessesService } from './processes.service';
 import { ProjectScriptsService } from './project-scripts.service';
 
@@ -20,7 +18,6 @@ const serverParams = z.object({ id: z.string().min(1), port: z.coerce.number().i
 const actionParams = z.object({ id: z.string().min(1), actionId: z.string().min(1).max(60) });
 const scriptsQuery = z.object({ folder: z.string().min(1).max(4096).optional() });
 
-@RequiresScope(Scope.Terminal)
 @Controller()
 export class ProcessesController {
   constructor(

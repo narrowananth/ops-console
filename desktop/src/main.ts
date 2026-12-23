@@ -72,9 +72,6 @@ import {
   SYSTEM_LOCALES_CHANNEL,
   TEXT_MENU_ACTION_CHANNEL,
   TEXT_MENU_CHANNEL,
-  TUNNEL_OPEN_CHANNEL,
-  TUNNEL_TICKET_CHANNEL,
-  TUNNEL_TICKET_REPLY_CHANNEL,
   UPDATES_CHANNEL,
   UPDATES_STATE_CHANNEL,
   WEB_LINK_CHANNEL,
@@ -99,14 +96,12 @@ import { menuTemplate } from './menu';
 import { isMetered } from './metered';
 import { applyNotificationBadge, type NotificationBadge, notificationBadgeSchema } from './notification-badge';
 import { openTarget } from './open-policy';
-import { PairedConsoles } from './paired-consoles';
 import { CrashReloads, isPopOutName, popOutSize } from './popouts';
-import { PreviewTunnels } from './preview-tunnels';
 import { makeQuitShortcutHandler } from './quit-hold';
 import { DesktopSettings } from './settings';
 import { permissionPane, runTool, shortcutLabel, takeSnapShot } from './snapshot';
 import { statusPage, statusText } from './status-page';
-import { desktopStrings, fill } from './strings';
+import { desktopStrings } from './strings';
 import { DaemonSupervisor, type RecoveryOffer, recoveryDetails, recoveryPage } from './supervisor';
 import { readTextMenuAction, runTextMenuAction, spellLanguages, textMenuFacts } from './text-menu';
 import { DesktopUpdates, RELEASES_URL, updateBlocker } from './updates';
@@ -141,9 +136,6 @@ let pendingPath = '/';
 let attaching: Promise<void> | null = null;
 /** Pages that listen for OPEN_CHANNEL, by their WebContents id. */
 const listening = new Set<number>();
-/** Pairing links already confirmed this run: the code in each works once. */
-const pairedThisRun = new Set<string>();
-let paired: PairedConsoles | null = null;
 let settings: DesktopSettings | null = null;
 let updates: DesktopUpdates | null = null;
 /** The Desktop app report to the daemon this app is signed in to, for other clients' Settings › About. */
@@ -213,7 +205,6 @@ function start(): void {
     app.setAsDefaultProtocolClient(DESKTOP_SCHEME);
   }
   app.setAboutPanelOptions({ applicationName: 'Ops Console', applicationVersion: app.getVersion() });
-  paired = new PairedConsoles(userFile('paired-consoles.json'));
   settings = new DesktopSettings(userFile('settings.json'), app.getVersion());
   // Electron pins `navigator.languages` to the app's own locale; the page's System default language reads the OS's.
   // GNOME's 12h/24h clock rides in the regional locale, which the page formats times with.
@@ -273,8 +264,7 @@ function start(): void {
   wireIpc();
   handleLink = (raw) => {
     const link = readDesktopLink(raw);
-    if (link?.kind === 'page') showPage(link.path);
-    else if (link?.kind === 'pair') void pair(link.url);
+    if (link) showPage(link.path);
   };
   handleWeb = (url) => webLinks.receive(url);
   // The first page link picks the page the window opens on.
@@ -284,8 +274,7 @@ function start(): void {
       continue;
     }
     const link = readDesktopLink(raw);
-    if (link?.kind === 'page') pendingPath = link.path;
-    else handleLink(raw);
+    if (link) pendingPath = link.path;
   }
   createMain();
   // The saved Custom frontend is checked while the daemon attaches; the menu follows once it is known.
@@ -305,7 +294,6 @@ function start(): void {
 
 /** The bridge's calls, each taken only from the main window's own page. */
 function wireIpc(): void {
-  wireTunnels();
   const fromMain = (event: IpcMainEvent | IpcMainInvokeEvent) => main !== null && event.sender === main.webContents;
   ipcMain.on(READY_CHANNEL, (event: IpcMainEvent, on: unknown) => {
     if (on === true) listening.add(event.sender.id);
@@ -971,97 +959,6 @@ async function restartDaemon(): Promise<void> {
   else showRecovery(`ops-console start exited ${started.code}.`, started.output);
 }
 
-/** Opens another machine's Pair page in a window of its own, once the operator confirms the address. */
-async function pair(url: string): Promise<void> {
-  const origin = new URL(url).origin;
-  if (pairedThisRun.has(url)) {
-    openConsoleWindow(origin, `${origin}/`);
-    return;
-  }
-  const plain = origin.startsWith('http:');
-  const lines = text();
-  const { response } = await dialog.showMessageBox({
-    type: 'question',
-    message: fill(lines.pairQuestion, { origin }),
-    detail: plain ? lines.pairPlainHttp : lines.pairSafe,
-    buttons: [lines.pair, lines.cancel],
-    defaultId: 1,
-    cancelId: 1,
-  });
-  if (response !== 0) return;
-  pairedThisRun.add(url);
-  if (paired?.add(origin)) buildMenu();
-  openConsoleWindow(origin, url);
-}
-
-/** The paired consoles' windows, by their page, with the console's origin: only they open Preview tunnels. */
-const consoleWindows = new Map<number, string>();
-const previewTunnels = new PreviewTunnels();
-let ticketAsks = 0;
-const ticketWaits = new Map<number, (ticket: string | null) => void>();
-const TICKET_WAIT_MS = 10_000;
-
-/**
- * Another machine's console in a window: no desktop bridge but the Preview tunnel, and the same rule for links as the
- * main window. Its tunnels close with it.
- */
-function openConsoleWindow(origin: string, url: string): void {
-  const win = new BrowserWindow({
-    width: 1280,
-    height: 860,
-    minWidth: 720,
-    minHeight: 480,
-    webPreferences: { ...secure, preload: path.join(__dirname, 'tunnel-preload.cjs') },
-  });
-  const id = win.webContents.id;
-  consoleWindows.set(id, origin);
-  win.on('closed', () => {
-    consoleWindows.delete(id);
-    if (![...consoleWindows.values()].includes(origin)) previewTunnels.closeOrigin(origin);
-  });
-  guard(win, () => origin, false);
-  void win.loadURL(url);
-}
-
-/** Asks a paired console's page for one Socket ticket; null when it has none or does not answer in time. */
-function askTicket(sender: Electron.WebContents): Promise<string | null> {
-  if (sender.isDestroyed()) return Promise.resolve(null);
-  const id = ++ticketAsks;
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      ticketWaits.delete(id);
-      resolve(null);
-    }, TICKET_WAIT_MS);
-    ticketWaits.set(id, (ticket) => {
-      clearTimeout(timer);
-      ticketWaits.delete(id);
-      resolve(ticket);
-    });
-    sender.send(TUNNEL_TICKET_CHANNEL, id);
-  });
-}
-
-/** A paired console's page opens a Preview tunnel to its machine's `port`; it opens the local address itself. */
-function wireTunnels(): void {
-  ipcMain.handle(TUNNEL_OPEN_CHANNEL, async (event, port: unknown) => {
-    const origin = consoleWindows.get(event.sender.id);
-    if (origin === undefined || new URL(event.senderFrame?.url ?? 'about:blank').origin !== origin) return null;
-    if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65_535)
-      return { error: 'No such port.' };
-    try {
-      const local = await previewTunnels.open(origin, port, () => askTicket(event.sender));
-      return { url: `http://localhost:${local}` };
-    } catch (error) {
-      return { error: error instanceof Error ? error.message : String(error) };
-    }
-  });
-  ipcMain.on(TUNNEL_TICKET_REPLY_CHANNEL, (event, id: unknown, ticket: unknown) => {
-    if (!consoleWindows.has(event.sender.id) || typeof id !== 'number') return;
-    ticketWaits.get(id)?.(typeof ticket === 'string' ? ticket : null);
-  });
-  app.on('before-quit', () => previewTunnels.closeAll());
-}
-
 let intercepting = false;
 
 /**
@@ -1173,7 +1070,6 @@ function buildMenu(): void {
       openExternal: (url) => void shell.openExternal(url),
       showDaemonLog: () => shell.showItemInFolder(LOG_FILE),
       restartDaemon: () => void restartDaemon(),
-      openPairedConsole: (origin) => openConsoleWindow(origin, `${origin}/`),
       useCustomFrontend: openPicker,
       restoreBundledFrontend: () => void restoreFrontend(),
       pasteAsText: () => {
@@ -1182,7 +1078,6 @@ function buildMenu(): void {
       },
     },
     {
-      pairedConsoles: paired?.list() ?? [],
       savedFrontend: saved === null ? null : saved.kind === 'folder' ? saved.path : saved.url,
       savedFrontendAvailable: frontend?.savedAvailable() ?? true,
     },

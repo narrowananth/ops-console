@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { lstat, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { lstat, readdir, readFile, rm } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
@@ -11,17 +11,13 @@ import {
   exactVersionSchema,
   feedReleaseFolder,
   isNightlyVersion,
-  LAN_ENV,
   maintenanceSchema,
   managedNightlyDeniedMessage,
   ReleaseChannel,
-  RemoteAccessMode,
   type Runtime,
   readManagedPolicy,
-  remoteAccessSchema,
   rolledBackMessage,
   schemaRefused,
-  signInCodeMadeSchema,
   UPDATE_GUARD_MS,
   UpdateMode,
 } from '@ops-console/shared';
@@ -37,13 +33,12 @@ import {
   rememberedBrowser,
 } from './browser';
 import { runningDaemon } from './daemon';
+import { call } from './daemon-call';
 import { daemonSpec } from './daemon-spec';
 import { runDoctor } from './doctor';
-import { environment, sshHelper } from './environment';
 import { feedback, triage } from './feedback';
 import { followLog } from './follow-log';
 import { launchd } from './launchd';
-import { mcp } from './mcp';
 import {
   BIN_LINK,
   DATA_DIR,
@@ -60,10 +55,9 @@ import { policyIo } from './policy-io';
 import { powershellEnv } from './powershell';
 import { machineProtectHost, protect, protectedService, unprotect } from './protect';
 import { newestVersion, readUpdatePolicy } from './releases';
-import { call, devices, pair, printRemote, remote, tokens } from './remote';
 import { serve } from './serve';
 import type { ServiceManager } from './service';
-import { readServiceEnv, restoreServiceEnv, serviceEnvFile, setServiceEnv } from './service-env';
+import { readServiceEnv } from './service-env';
 import { serviceStatusLines } from './service-status';
 import { systemd } from './systemd';
 import { taskScheduler } from './task-scheduler';
@@ -115,9 +109,6 @@ const USAGE = `Usage: ops-console <command>
   service protect [--undo] [--yes]
               Linux: systemd drop-ins so the OOM killer ends agents before the console (asks for sudo;
               optionally protects tailscaled and ssh). --undo removes them. Restart the service after.
-  up [--lan|--no-lan]
-              Start the service if it is not running, and show how other devices reach it. --lan sets
-              OPS_CONSOLE_LAN=true in service.env and listens on this network; --no-lan turns that off.
   trace summary [--since <duration>] [--limit <n>] [--base-dir <dir>]
               The busiest spans in the daemon's trace files: count, rate, p50, p90, longest, interrupted,
               failed. --since 30m keeps spans that ended in the last 30 minutes; --limit defaults to 25.
@@ -146,33 +137,12 @@ const USAGE = `Usage: ops-console <command>
               and open ask for it in a terminal while it is waiting. On Windows, admin on and a start
               that finds it waiting ask UAC once. admin off keeps it off across updates.
               admin status exits 0 when on, 3 when off, 4 while waiting or not working.
-  remote [off|lan|tailscale] [--port <n>]
-              Show Remote access, or set it: off (this machine only), lan (this network, plain HTTP)
-              or tailscale (your tailnet, HTTPS through Tailscale Serve).
-  remote approval on|off
-              Require approval for new devices: a device that pairs waits until you approve it here.
-  pair [--bundle read_only|standard|everything] [--scope <scope>]… [--name <label>] [--address <url>]
-              Make a Pairing code for another device: a QR code, a link and a code to type, valid 10
-              minutes, once. read is always on; add sessions, terminal, browser, connections, settings,
-              accounts, updates or diagnostics. --address picks one of the addresses remote shows.
-  pair list | pair cancel <id>
-              List the unused Pairing codes, or cancel one.
-  devices [approve|deny|revoke <code-or-id>] | devices revoke --all
-              List Paired devices with their verification codes. approve lets in the waiting device
-              that shows the code, deny turns it away, revoke ends a device at once. revoke --all signs
-              out every Paired device and every browser signed in with ops-console open.
-  tokens [list] | tokens issue <name> [--bundle <bundle>] [--scope <scope>]… [--days <n>] | tokens revoke <id>
-              Script tokens: a scoped bearer token for a script, on this machine or the Remote port,
-              1 to 365 days (30 unless --days says). The token prints once.
   theme show | theme clear
               Show the Environment theme and mode and the Published themes, or clear the theme
   theme set <id|file.json> [--id <id>] [--appearance light|dark|system]
               Set the theme every browser of this console switches to once: a built-in or Published
               theme's id, or a theme file to publish (under its file name or --id) and set. --appearance
               sets the mode too, or alone. A browser keeps the operator's own later pick.
-  mcp url     Print the MCP URL agents outside the console (Claude Desktop, Cursor, a script) call
-              to reach its Sessions; they sign in with your Allow, or with a Client token from
-              Settings › MCP clients
   policy show | check <file> | settings | templates <folder> [--policy <file>]
               The Managed policy an administrator deployed: show prints it and whether the running
               daemon loaded it; check validates a draft before deploying it (exit 1 when the daemon
@@ -191,13 +161,6 @@ const USAGE = `Usage: ops-console <command>
   triage [<what went wrong>]
               Start a Triage Session: an agent looks into an Ops Console problem with this install's
               facts and drafts an issue for you to file
-  environment [--json] | environment name <name>|--reset
-              This console: name, version, port, data folder, Remote access. name sets the name every
-              device shows; --reset goes back to the host name
-              that shows the code, deny turns it away, revoke ends a device at once.
-  environment [name <label>|--reset] [link ssh|wsl|console <target>] [reconnect|unlink <id-or-label>]
-              Show this machine's Environment and its Linked environments, name it, link another
-              machine over SSH, in WSL or by another console's pairing link, or reconnect or unlink one.
   --version   Print the installed version
 
 service.env in the data folder holds KEY=VALUE lines the daemon reads at each start (not PATH or the
@@ -407,7 +370,6 @@ async function service(): Promise<number> {
       const code = await launch(running?.pid);
       if (code !== 0) return code;
       console.log(`Service installed · ops-console@${version}\nLog: ${LOG_FILE}`);
-      console.log('Run ops-console up --lan to reach it from other devices on this network.');
       await completeAdmin();
       return 0;
     }
@@ -494,59 +456,6 @@ async function serviceProtect(args: string[]): Promise<number> {
   return args.includes('--undo') ? unprotect(host, yes) : protect(host, yes);
 }
 
-/** `up [--lan|--no-lan]`: the service running, and how other devices reach it. */
-async function up(): Promise<number> {
-  const args = process.argv.slice(3);
-  if (
-    args.some((arg) => arg !== '--lan' && arg !== '--no-lan') ||
-    (args.includes('--lan') && args.includes('--no-lan'))
-  ) {
-    console.error('Usage: ops-console up [--lan|--no-lan]');
-    return 2;
-  }
-  const lan = args.includes('--lan') ? true : args.includes('--no-lan') ? false : null;
-  const before = lan === null ? undefined : await setServiceEnv(DATA_DIR, LAN_ENV, String(lan));
-  const undo = async () => {
-    if (before !== undefined) await restoreServiceEnv(DATA_DIR, before);
-  };
-  let running = await runningDaemon(BUSY_MS);
-  if (!running) {
-    const code = await launch();
-    running = code === 0 ? await runningDaemon() : null;
-    if (!running) {
-      await undo();
-      return code || 1;
-    }
-  }
-  const current = await call(running, 'GET', '/remote-access', remoteAccessSchema);
-  if (!current.ok) {
-    await undo();
-    console.error(`Could not read Remote access: ${current.message}`);
-    return 1;
-  }
-  // The daemon applies service.env at its start; one already running takes the change now.
-  const target =
-    lan === true
-      ? RemoteAccessMode.Lan
-      : lan === false && current.data.mode === RemoteAccessMode.Lan
-        ? RemoteAccessMode.Off
-        : null;
-  let view = current.data;
-  if (target !== null && target !== current.data.mode) {
-    const changed = await call(running, 'PUT', '/remote-access', remoteAccessSchema, { mode: target });
-    if (!changed.ok) {
-      await undo();
-      console.error(`Remote access did not change: ${changed.message}`);
-      return 1;
-    }
-    view = changed.data;
-  }
-  if (lan !== null) console.log(`${LAN_ENV}=${lan} in ${serviceEnvFile(DATA_DIR)}`);
-  printRemote(view);
-  console.log('Run ops-console pair to connect another device.');
-  return 0;
-}
-
 async function open(): Promise<number> {
   const running = await runningDaemon(BUSY_MS);
   if (!running) {
@@ -574,13 +483,7 @@ async function openOn(running: Runtime, args: string[], page: string): Promise<n
     if (PLATFORM === 'darwin') return spawnSync('open', ['-a', target.app], { stdio: 'inherit' }).status ?? 1;
     return runDetached(target.app, []);
   }
-  // A one-use Sign-in code, not the session token: any process can read a browser's command line.
-  const made = await call(running, 'POST', '/sign-in-codes', signInCodeMadeSchema);
-  if (!made.ok) {
-    console.error(`Could not sign the browser in: ${made.message}`);
-    return 1;
-  }
-  const url = `http://127.0.0.1:${running.port}${page}#signin=${made.data.code}`;
+  const url = `http://127.0.0.1:${running.port}${page}#token=${running.token}`;
   const browser = target.browser;
   console.log(`Opening http://127.0.0.1:${running.port}${page === '/' ? '' : page}${browser ? ` in ${browser}` : ''}`);
   if (PLATFORM === 'darwin') {
@@ -758,30 +661,7 @@ const folders = () => ({ dataDir: DATA_DIR, installDir: INSTALL_DIR, platform: P
  * or name a mirror. A running daemon restarts on the new version once the operator says so (`--yes`, or yes at the
  * prompt), after a copy of its database; one that does not answer on it goes back to this version and the copy.
  */
-/** While `update` runs, `__ssh-helper launch` answers `updating` so a linking console waits for the new version. */
-const UPDATING_FILE = path.join(DATA_DIR, 'updating');
-
-/** True while a live `update` holds the marker; one left by an update that died does not count. */
-function updating(): boolean {
-  try {
-    const pid = Number(readFileSync(UPDATING_FILE, 'utf8').trim());
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 async function update(): Promise<number> {
-  await writeFile(UPDATING_FILE, String(process.pid)).catch(() => undefined);
-  try {
-    return await runUpdate();
-  } finally {
-    await rm(UPDATING_FILE, { force: true });
-  }
-}
-
-async function runUpdate(): Promise<number> {
   const args = process.argv.slice(3);
   let channelFlag: string | null = null;
   let version: string | null = null;
@@ -1116,7 +996,7 @@ async function adminStatus(): Promise<number> {
   return state === 'on' ? 0 : state === 'off' ? 3 : 4;
 }
 
-/** Runs a Remote access command against the running daemon, as a Loopback client. */
+/** Runs a command against the running daemon. */
 function withDaemon(run: (runtime: Runtime, args: string[]) => Promise<number>): () => Promise<number> {
   return async () => {
     const running = await runningDaemon(BUSY_MS);
@@ -1167,7 +1047,6 @@ const commands: Record<string, () => Promise<number> | number> = {
   uninstall,
   admin,
   service,
-  up,
   trace: () =>
     traceSummary(
       process.argv.slice(3),
@@ -1177,11 +1056,7 @@ const commands: Record<string, () => Promise<number> | number> = {
       (text) => console.log(text),
       (text) => console.error(text),
     ),
-  remote: withDaemon(remote),
-  pair: withDaemon(pair),
-  devices: withDaemon(devices),
   theme: withDaemon(theme),
-  mcp: withDaemon(mcp),
   policy: () =>
     policyCommand(process.argv.slice(3), {
       installed: () => readManagedPolicy(policyIo()),
@@ -1189,7 +1064,6 @@ const commands: Record<string, () => Promise<number> | number> = {
       log: (text) => console.log(text),
       error: (text) => console.error(text),
     }),
-  tokens: withDaemon(tokens),
   session: withWork(session),
   repo: withWork(repo),
   usage: withDaemon(usage),
@@ -1209,14 +1083,6 @@ const commands: Record<string, () => Promise<number> | number> = {
       (text) => console.error(text),
     ),
   ),
-  environment: withDaemon(environment),
-  '__ssh-helper': () =>
-    sshHelper(process.argv.slice(3), {
-      running: (patienceMs) => runningDaemon(patienceMs),
-      start: () => launch(),
-      updating,
-      print: (line) => console.log(line),
-    }),
   '--version': version,
 };
 

@@ -15,7 +15,7 @@ import {
   type Runtime,
 } from '@ops-console/shared';
 import { z } from 'zod';
-import { call } from './remote';
+import { call } from './daemon-call';
 
 const USAGE = `Usage: ops-console policy show | check <file> | settings | templates <folder> [--policy <file>]`;
 

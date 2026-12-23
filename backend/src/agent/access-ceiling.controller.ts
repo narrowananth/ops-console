@@ -1,10 +1,8 @@
 import { Controller, Get, Inject } from '@nestjs/common';
-import { type AccessCeilingView, Scope } from '@ops-console/shared';
+import { type AccessCeilingView } from '@ops-console/shared';
 import { ManagedPolicy } from '../policy/managed-policy';
-import { RequiresScope } from '../remote/route-scope';
 
 /** The Managed policy's Access ceiling, for the Access mode pickers. */
-@RequiresScope(Scope.Read)
 @Controller('access-ceiling')
 export class AccessCeilingController {
   constructor(@Inject(ManagedPolicy) private readonly policy: ManagedPolicy) {}

@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   ActionActor,
   ActionKind,
@@ -63,7 +63,6 @@ import {
   type HostPullRequest,
   type OwnedPullRequest,
 } from './git-host';
-import { GitHostAccountsService } from './git-host-accounts.service';
 import { headMoved } from './host-access';
 
 type RepoRow = typeof repos.$inferSelect;
@@ -266,9 +265,6 @@ export type MergeInput = Required<
 /** Whether a full commit id and one the operator gave, perhaps short, name the same commit. */
 export const sameCommit = (full: string, given: string) => full.toLowerCase().startsWith(given.toLowerCase());
 
-/** A Repo read through its own server or Git host account rather than the host CLI's public sign-in. */
-const ownSignIn = (repo: RepoRow) => repo.hostServer !== null || repo.hostAccountId !== null;
-
 /** Pull requests live on the Git host. This keeps list reads in memory for 30 minutes and adds what only the console knows. */
 /** A pull request's state, when it finished, and its head and base as the host last reported them. */
 export type FinishState = {
@@ -301,7 +297,6 @@ export class PullRequestsService implements OpenPrBranches {
     @Inject(ActionLogService) private readonly actionLog: ActionLogService,
     @Inject(GIT) private readonly git: Git,
     @Inject(SettingsRegistry) registry: SettingsRegistry,
-    @Optional() @Inject(GitHostAccountsService) private readonly accounts?: GitHostAccountsService,
   ) {
     registry.register({ key: MERGE_METHOD_SETTING, schema: mergeMethodSettingSchema, default: MERGE_METHOD_DEFAULT });
   }
@@ -366,9 +361,7 @@ export class PullRequestsService implements OpenPrBranches {
         const bySlug = new Map<string, OwnedPullRequest[]>();
         for (const pr of read.prs) bySlug.set(pr.slug, [...(bySlug.get(pr.slug) ?? []), pr]);
         for (const [slug, prs] of bySlug) {
-          const repo =
-            imported.find((one) => !ownSignIn(one) && one.host === host && sameSlug(one.remoteSlug ?? '', slug)) ??
-            null;
+          const repo = imported.find((one) => one.host === host && sameSlug(one.remoteSlug ?? '', slug)) ?? null;
           // The Repo's own list is this read too, so a Refresh compares against it.
           if (repo && !read.stale) this.cache.set(this.key(repo.id, query.state), { at: read.at, prs });
           data.push(...this.decorate(repo, host, slug, prs));
@@ -377,8 +370,7 @@ export class PullRequestsService implements OpenPrBranches {
       // An imported Repo under an owner no list covered is read on its own.
       const alone = imported.filter((repo) => {
         const owner = (repo.remoteSlug ?? '').split('/')[0]?.toLowerCase() ?? '';
-        // A Repo on its own server or account is never in an owner's read, which goes to the public server as the CLI.
-        return this.repoConnected(repo) && (ownSignIn(repo) || !covered.has(`${repo.host}:${owner}`));
+        return this.repoConnected(repo) && !covered.has(`${repo.host}:${owner}`);
       });
       const own = await Promise.all(alone.map((repo) => this.read(repo, query.state).catch(() => null)));
       for (const [index, repo] of alone.entries()) {
@@ -402,10 +394,8 @@ export class PullRequestsService implements OpenPrBranches {
     const mine = query.mine === true;
     const logins = new Map<string, string | null>();
     const loginOf = (pr: PullRequestSummary) => {
-      const repo = pr.repo_id === null ? null : this.hostedRepos().find((one) => one.id === pr.repo_id);
-      const key = repo?.hostAccountId ?? pr.host;
-      if (!logins.has(key)) logins.set(key, repo ? this.loginFor(repo) : this.login(pr.host));
-      return logins.get(key) ?? null;
+      if (!logins.has(pr.host)) logins.set(pr.host, this.login(pr.host));
+      return logins.get(pr.host) ?? null;
     };
     const shown = data
       .filter((pr) => !mine || pr.is_mine)
@@ -473,7 +463,7 @@ export class PullRequestsService implements OpenPrBranches {
   /** The imported Repo and number a pull request's web address names; null for an address of no imported Repo. */
   repoOfUrl(url: string): { repo: RepoRow; number: number } | null {
     for (const repo of this.hostedRepos()) {
-      const found = pullRequestInUrl(repo.host, repo.hostServer, url);
+      const found = pullRequestInUrl(repo.host, url);
       if (found && sameSlug(repo.remoteSlug ?? '', found.slug)) return { repo, number: found.number };
     }
     return null;
@@ -752,7 +742,7 @@ export class PullRequestsService implements OpenPrBranches {
         extra.expected_head_sha === undefined ? await this.detail(repo, number) : await this.recent(repo, number);
       head = pr.head_sha;
       if (extra.expected_head_sha !== undefined && !sameCommit(pr.head_sha, extra.expected_head_sha)) throw headMoved();
-      const login = this.loginFor(repo);
+      const login = this.login(repo.host);
       if (event !== PrReviewEvent.Comment && login !== null && pr.author === login) {
         throw new ApiError(409, ErrorCode.InvalidState, 'You cannot review your own pull request');
       }
@@ -834,18 +824,11 @@ export class PullRequestsService implements OpenPrBranches {
     return withoutAgentCredit(text);
   }
 
-  /** Who the console reads a Repo's pull requests as: its Git host account's login, else the host's Connector's. */
-  loginFor(repo: RepoRow): string | null {
-    if (repo.hostAccountId !== null && this.accounts) return this.accounts.login(repo.hostAccountId);
-    return this.login(repo.host);
-  }
-
   /**
-   * Whether a Repo's pull requests can be read now: through its Git host account when it names one, else the host's
-   * Connector; Azure DevOps and Forgejo have no Connector and go through `az` and the public API.
+   * Whether a Repo's pull requests can be read now: through the host's Connector; Azure DevOps and Forgejo have no
+   * Connector and go through `az` and the public API.
    */
   private repoConnected(repo: RepoRow): boolean {
-    if (repo.hostAccountId !== null) return this.accounts?.usable(repo.hostAccountId) ?? false;
     return CONNECTOR_OF[repo.host] === undefined ? true : this.connected(repo.host);
   }
 
@@ -875,24 +858,14 @@ export class PullRequestsService implements OpenPrBranches {
     if (!PR_HOSTS.includes(repo.host) || repo.remoteSlug === null) {
       throw new ApiError(409, ErrorCode.InvalidState, `${repo.name} has no Git host with pull requests`);
     }
-    if (repo.hostAccountId !== null) {
-      if (this.accounts && !this.accounts.usable(repo.hostAccountId)) {
-        throw new ApiError(
-          409,
-          ErrorCode.InvalidState,
-          `${repo.name}'s Git host account is signed out: check it in Settings › Git hosts`,
-        );
-      }
-      return repo;
-    }
     const connector = CONNECTOR_OF[repo.host];
     if (connector !== undefined) this.connectors.require(connector);
     return repo;
   }
 
-  /** The Repo's host adapter, through its Git host account and on its server when it has them. */
+  /** The Repo's host adapter. */
   adapter(repo: RepoRow): GitHostAdapter {
-    return this.hosts.forRepo({ host: repo.host, hostServer: repo.hostServer, hostAccountId: repo.hostAccountId });
+    return this.hosts.for(repo.host);
   }
 
   /** The host's adapter when it has landed; null for a host the console cannot read yet. */
@@ -1007,7 +980,7 @@ export class PullRequestsService implements OpenPrBranches {
       number: opened.number,
       url: opened.url,
       title: opened.title,
-      author: this.loginFor(repo) ?? 'unknown',
+      author: this.login(repo.host) ?? 'unknown',
       branch: opened.branch,
       base_branch: opened.base,
       head_sha: opened.head,
@@ -1158,7 +1131,7 @@ export class PullRequestsService implements OpenPrBranches {
   }
 
   markComments(repoId: string, number: number, comments: HostComment[]): PrComment[] {
-    const login = this.loginFor(this.repoRow(repoId));
+    const login = this.login(this.repoRow(repoId).host);
     const mine = new Set(
       this.store.db
         .select({ id: agentComments.commentId })
@@ -1383,7 +1356,7 @@ export class PullRequestsService implements OpenPrBranches {
    * description and only the brief of its newest Agent Review.
    */
   private decorate(repo: RepoRow | null, host: GitHost, slug: string, prs: HostPullRequest[]): PullRequestSummary[] {
-    const login = repo ? this.loginFor(repo) : this.login(host);
+    const login = this.login(host);
     const listed = (pr: HostPullRequest) => {
       const { slug: _slug, body: _body, merge_commit_sha: _merge, ...fields } = pr as OwnedPullRequest;
       return {

@@ -7,6 +7,5 @@ Ops Console is a local console for your coding agents, running on your own macOS
 - New here: [Install](/docs/install/), then the [Quick start](/docs/quick-start/).
 - Working with the agent: [Sessions](/docs/sessions/) and [Pull requests](/docs/pull-requests/).
 - Watching services: [Monitor and Fix](/docs/monitor/).
-- From another device: [Remote access and devices](/docs/remote-access/).
 - Something failed: [Troubleshooting](/docs/troubleshooting/).
 - What the agent can reach: [Safety](/docs/safety/) and [Data flow](/docs/data-flow/).

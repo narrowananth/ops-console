@@ -50,21 +50,8 @@ const PROGRAM_ANSWERS = {
   'npx --version': '11.17.0',
   'brew --version': 'Homebrew 7.0.15-119-gb7bb7b0',
   'cursor-agent --version': '2026.12.15-99da7c2',
-  'tailscale version': '1.92.1\n  tailscale commit: 1a2b3c4d\n  go version: go1.25.4',
 };
-const PROGRAMS = [
-  'pup',
-  'gh',
-  'github-mcp-server',
-  'glab',
-  'bkt',
-  'slashdocs',
-  'uvx',
-  'npx',
-  'brew',
-  'cursor-agent',
-  'tailscale',
-];
+const PROGRAMS = ['pup', 'gh', 'github-mcp-server', 'glab', 'bkt', 'slashdocs', 'uvx', 'npx', 'brew', 'cursor-agent'];
 
 describe('Local tools on this Mac', () => {
   it('lists each tool as found or not, with its version and the one fact worth showing', async () => {
@@ -716,8 +703,6 @@ describe('Connector programs on this Mac', () => {
       brew: ['7.0.15', ['GitHub', 'GitLab']],
       // Cursor's CLI is an agent's, not a Connector's.
       'cursor-agent': ['2026.12.15', []],
-      // Remote access runs Tailscale; no Connector does.
-      tailscale: ['1.92.1', []],
     });
   });
 

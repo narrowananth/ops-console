@@ -59,7 +59,7 @@ const SOURCE_LABEL: Record<FeedbackSource, string> = {
  * Settings › Diagnostics › Feedback: when the agent may file a report, a form to write one, the reports kept on this
  * machine and a Triage Session. Nothing is sent; each report opens a GitHub issue the operator files or not.
  */
-export function FeedbackSection({ canChange }: { canChange: boolean }) {
+export function FeedbackSection() {
   const setting = useFeedbackSetting();
   const save = useSaveFeedbackSetting();
   const reports = useFeedbackReports();
@@ -71,7 +71,7 @@ export function FeedbackSection({ canChange }: { canChange: boolean }) {
       aside={
         <div className="flex items-end gap-2">
           <TriageButton />
-          <Button className={SMALL} disabled={!canChange || writing} onClick={() => setWriting(true)}>
+          <Button className={SMALL} disabled={writing} onClick={() => setWriting(true)}>
             Write a report
           </Button>
         </div>
@@ -94,7 +94,7 @@ export function FeedbackSection({ canChange }: { canChange: boolean }) {
               className="min-w-40"
               value={setting.data?.mode ?? FeedbackMode.OnRequest}
               options={MODES}
-              disabled={!canChange || !setting.data || save.isPending}
+              disabled={!setting.data || save.isPending}
               onChange={(mode) => save.mutate({ mode })}
             />
           )}
@@ -110,7 +110,7 @@ export function FeedbackSection({ canChange }: { canChange: boolean }) {
         ) : (
           <ul aria-label="Feedback reports" className="m-0 list-none divide-y divide-line p-0">
             {reports.data.map((report) => (
-              <ReportRow key={report.id} report={report} canChange={canChange} />
+              <ReportRow key={report.id} report={report} />
             ))}
           </ul>
         )}
@@ -201,7 +201,7 @@ function TextBox({ label, value, onChange }: { label: string; value: string; onC
   );
 }
 
-function ReportRow({ report, canChange }: { report: FeedbackReport; canChange: boolean }) {
+function ReportRow({ report }: { report: FeedbackReport }) {
   const remove = useDeleteFeedback();
   const [confirming, setConfirming] = useState(false);
   const title = `${KIND_LABEL[report.kind]}: ${report.subject}`;
@@ -225,7 +225,7 @@ function ReportRow({ report, canChange }: { report: FeedbackReport; canChange: b
         >
           Open GitHub issue
         </a>
-        <Button variant="plain" className={SMALL} disabled={!canChange} onClick={() => setConfirming(true)}>
+        <Button variant="plain" className={SMALL} onClick={() => setConfirming(true)}>
           Delete
         </Button>
       </div>

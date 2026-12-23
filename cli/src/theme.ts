@@ -11,7 +11,7 @@ import {
   type ThemesState,
   themesStateSchema,
 } from '@ops-console/shared';
-import { call } from './remote';
+import { call } from './daemon-call';
 
 const THEME_USAGE =
   'Usage: ops-console theme show | theme set <id|file.json> [--id <id>] [--appearance light|dark|system] | theme set --appearance light|dark|system | theme clear';

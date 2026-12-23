@@ -51,7 +51,7 @@
     "connectorsBody": "登录一次，所有智能体通用：GitHub、Jira、Slack、Sentry 等。",
     "connectorsMore": "Connector",
     "localTitle": "运行在你的机器上",
-    "localBody": "服务器监听 127.0.0.1。打开远程访问后，你的其他设备可以通过 Tailscale 或局域网访问它，每台设备配对时只获得你选择的权限。密钥保存在操作系统的密钥存储中。",
+    "localBody": "服务器只监听 127.0.0.1，网络上的其他设备无法访问它。密钥保存在操作系统的密钥存储中。",
     "localMore": "数据流",
     "platforms": "平台",
     "macBody": "13.5 或更高版本，Apple 芯片或 Intel。登录时由 launchd 启动。",

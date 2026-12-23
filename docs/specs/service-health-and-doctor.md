@@ -394,8 +394,7 @@ takes or releases its hold, and when a reclaim starts or ends.
   row: size, reclaimable space, and Reclaim when offered (with a spinner and "Reclaiming…" while it runs), then the
   last reclaim's result or error. Loading shows the rows with dashes; an error shows the error line. Then Background
   activity: the three profiles, the status line, and Advanced with the three pause switches, Git fetch interval (Off,
-  15 s, 30 s, 1 min, 5 min) and Provider check interval (1, 5, 15 min). Storage cleanup's Delete now and log retention
-  follow ([worktree-cleanup](worktree-cleanup.md)).
+  15 s, 30 s, 1 min, 5 min) and Provider check interval (1, 5, 15 min). Log retention follows.
 
 ## Rejected
 

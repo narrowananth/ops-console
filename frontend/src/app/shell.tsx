@@ -6,7 +6,6 @@ import { useHealthAlerts } from '../agent-runs/alerts';
 import { ThemeEditorHost } from '../appearance/theme-editor-panel';
 import { useThemeSync } from '../appearance/theme-sync';
 import { Empty } from '../components/ui/empty';
-import { EnvironmentLayer } from '../environments/environment-switcher';
 import { useCommand, useKeybindingDispatch } from '../keybindings/commands';
 import { cycleFocusArea, useRememberAreaFocus } from '../keybindings/focus-areas';
 import { useBackgroundLease } from '../lib/background-lease';
@@ -18,7 +17,6 @@ import { NotificationToasts } from '../notifications/toasts';
 import { useWindowTitle } from '../notifications/window-title';
 import { CommandPalette } from '../palette/command-palette';
 import { openPalette } from '../palette/palette-store';
-import { DeviceRequests, usePairingAlerts } from '../remote/device-approval';
 import { OldAccountsAddress, OldAgentRunsAddress } from '../settings/old-addresses';
 import { sessionPath } from '../workspace/links';
 import { RecentSessionSwitcher } from '../workspace/recent-sessions';
@@ -78,7 +76,6 @@ export function Shell() {
   useSessionNotifications();
   useWindowTitle();
   useHealthAlerts();
-  usePairingAlerts();
   useKeybindingDispatch();
   useRememberAreaFocus();
   useOpenRequests();
@@ -118,7 +115,6 @@ export function Shell() {
       <CommandPalette />
       <UpdateNotice />
       <RecentSessionSwitcher />
-      <DeviceRequests />
       <NotificationToasts />
       <ThemeEditorHost />
       <BackgroundSessionAnnouncer />
@@ -126,7 +122,6 @@ export function Shell() {
         <VersionSkewNotice />
         <KeychainWaitBanner />
         <AdminAccessBanner />
-        <EnvironmentLayer />
         <main className="flex min-h-0 min-w-0 flex-1">
           <Routes>
             <Route
@@ -186,7 +181,7 @@ export function Shell() {
               element={
                 <Page
                   title="Settings"
-                  sub="How the console looks and behaves, the agents' accounts and defaults, worktrees, remote access and storage"
+                  sub="How the console looks and behaves, the agents' accounts and defaults, worktrees and storage"
                   width="full"
                 >
                   <Loading>

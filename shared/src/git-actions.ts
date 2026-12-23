@@ -123,55 +123,8 @@ export enum WorkspaceMode {
   Folder = 'folder',
 }
 
-/** `PATCH /settings` key `default_workspace_mode`: where a new Session works when its Repo sets nothing. */
-export const DEFAULT_WORKSPACE_MODE_SETTING = 'default_workspace_mode';
-
-export const defaultWorkspaceModeSchema = z.enum(WorkspaceMode);
-
 /** `POST /sessions/:id/workspace`: moves the Session to its worktree or to the Repo folder. */
 export const moveWorkspaceSchema = z.strictObject({ mode: z.enum(WorkspaceMode) });
-
-/** How the console names the branches it makes: a fixed prefix, or one picked from the commit's type. */
-export enum BranchNamingMode {
-  Prefix = 'prefix',
-  Semantic = 'semantic',
-}
-
-/** `PATCH /settings` key `branch_naming`. */
-export const BRANCH_NAMING_SETTING = 'branch_naming';
-
-export const branchNamingSchema = z.object({
-  mode: z.enum(BranchNamingMode),
-  /** Letters, digits, `.`, `_`, `-` and `/`, ending in `/` or `-`; empty for none. */
-  prefix: z
-    .string()
-    .trim()
-    .max(40)
-    .regex(/^(?:[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*[/-])?$/, 'letters, digits, . _ - and /, ending in / or -'),
-});
-
-export type BranchNaming = z.infer<typeof branchNamingSchema>;
-
-export const BRANCH_NAMING_DEFAULT: BranchNaming = { mode: BranchNamingMode.Prefix, prefix: 'ops/' };
-
-/** The type words Semantic branch naming reads from a commit message, and the prefix each gives. */
-const SEMANTIC_PREFIXES: [RegExp, string][] = [
-  [/^(feat|feature|add|adds|added|implement|introduce|new)\b/i, 'feat/'],
-  [/^(fix|fixes|fixed|bug|bugfix|hotfix|repair|correct|resolve)\b/i, 'fix/'],
-  [/^(docs?|documentation|readme)\b/i, 'docs/'],
-  [/^(refactor|restructure|rename|move|extract|simplify|clean)\b/i, 'refactor/'],
-  [/^(test|tests|spec)\b/i, 'test/'],
-  [/^(perf|speed|optimi[sz]e)\b/i, 'perf/'],
-];
-
-/** The prefix a new branch gets: the set one, or with Semantic the one the message's type or first word gives. */
-export function branchPrefixFor(naming: BranchNaming, message: string): string {
-  if (naming.mode === BranchNamingMode.Prefix) return naming.prefix;
-  const conventional = /^(\w+)(?:\([^)]*\))?!?:/.exec(message.trim());
-  const word = conventional?.[1] ?? message.trim();
-  for (const [pattern, prefix] of SEMANTIC_PREFIXES) if (pattern.test(word)) return prefix;
-  return 'chore/';
-}
 
 /** What the Git actions row needs to pick its one-click action. */
 export type GitStatusForAction = {

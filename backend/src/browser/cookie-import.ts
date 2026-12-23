@@ -24,7 +24,7 @@ export type ImportedCookie = {
   sameSite: 'Strict' | 'Lax' | 'None';
 };
 
-/** A Chromium browser: its folder under the OS's app data and its Keychain or keyring name. */
+/** Chrome or Edge: its folder under the OS's app data and its Keychain or keyring name. */
 type Chromium = { browser: string; mac: string; linux: string; keychain: string; secretApp: string };
 
 const CHROMIUMS: Chromium[] = [
@@ -35,14 +35,6 @@ const CHROMIUMS: Chromium[] = [
     keychain: 'Chrome Safe Storage',
     secretApp: 'chrome',
   },
-  { browser: 'Chromium', mac: 'Chromium', linux: 'chromium', keychain: 'Chromium Safe Storage', secretApp: 'chromium' },
-  {
-    browser: 'Brave',
-    mac: 'BraveSoftware/Brave-Browser',
-    linux: 'BraveSoftware/Brave-Browser',
-    keychain: 'Brave Safe Storage',
-    secretApp: 'brave',
-  },
   {
     browser: 'Microsoft Edge',
     mac: 'Microsoft Edge',
@@ -50,8 +42,6 @@ const CHROMIUMS: Chromium[] = [
     keychain: 'Microsoft Edge Safe Storage',
     secretApp: 'chromium',
   },
-  { browser: 'Arc', mac: 'Arc/User Data', linux: '', keychain: 'Arc Safe Storage', secretApp: 'arc' },
-  { browser: 'Vivaldi', mac: 'Vivaldi', linux: 'vivaldi', keychain: 'Vivaldi Safe Storage', secretApp: 'chromium' },
 ];
 
 export type CookieImportOptions = {
@@ -84,6 +74,13 @@ const exists = (file: string) =>
     () => false,
   );
 
+/** Without Full Disk Access macOS refuses Safari's files. */
+const isDenied = (error: unknown) =>
+  error instanceof Error && 'code' in error && (error.code === 'EPERM' || error.code === 'EACCES');
+
+const SAFARI_DENIED =
+  "Safari's cookies need Full Disk Access for Ops Console: System Settings › Privacy & Security › Full Disk Access";
+
 /** Reads and imports cookies from the browsers on this machine. */
 export class CookieImporter {
   private readonly home: string;
@@ -96,7 +93,7 @@ export class CookieImporter {
 
   private chromiumRoot(browser: Chromium): string | null {
     if (this.platform === 'darwin') return path.join(this.home, 'Library/Application Support', browser.mac);
-    if (this.platform === 'linux' && browser.linux) return path.join(this.home, '.config', browser.linux);
+    if (this.platform === 'linux') return path.join(this.home, '.config', browser.linux);
     return null;
   }
 
@@ -107,7 +104,26 @@ export class CookieImporter {
     return null;
   }
 
-  /** Every browser profile with a cookie file, as `<kind>:<file>` ids. Chromium on Windows is left out: DPAPI. */
+  /**
+   * Safari's cookie file, sandboxed first. One macOS refuses for want of Full Disk Access still counts, so the import
+   * can say so.
+   */
+  private async safariFile(): Promise<string | null> {
+    if (this.platform !== 'darwin') return null;
+    for (const file of [
+      path.join(this.home, 'Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies'),
+      path.join(this.home, 'Library/Cookies/Cookies.binarycookies'),
+    ]) {
+      const found = await stat(file).then(
+        (info) => info.isFile(),
+        (error: unknown) => isDenied(error),
+      );
+      if (found) return file;
+    }
+    return null;
+  }
+
+  /** Every browser profile with a cookie file, as `<kind>:<file>` ids. Chrome and Edge on Windows are left out: DPAPI. */
   async sources(): Promise<CookieSource[]> {
     const found: CookieSource[] = [];
     for (const browser of CHROMIUMS) {
@@ -131,6 +147,8 @@ export class CookieImporter {
         }
       }
     }
+    const safari = await this.safariFile();
+    if (safari) found.push({ id: `safari:${safari}`, browser: 'Safari', profile: 'Default' });
     return found;
   }
 
@@ -138,10 +156,12 @@ export class CookieImporter {
   async read(sourceId: string, domains: string[]): Promise<ImportedCookie[]> {
     const source = (await this.sources()).find((one) => one.id === sourceId);
     if (!source) throw new ApiError(404, ErrorCode.NotFound, 'No such browser profile on this machine');
-    const file = sourceId.replace(/^(chromium:[^:]+:|firefox:)/, '');
+    const file = sourceId.replace(/^(chromium:[^:]+:|firefox:|safari:)/, '');
     const cookies = sourceId.startsWith('firefox:')
       ? await withCopy(file, readFirefox)
-      : await this.readChromium(source.browser, file);
+      : sourceId.startsWith('safari:')
+        ? await readSafari(file)
+        : await this.readChromium(source.browser, file);
     const wanted = domains.map((one) => one.toLowerCase().replace(/^\./, ''));
     return wanted.length === 0
       ? cookies
@@ -198,6 +218,58 @@ async function withCopy<T>(file: string, read: (db: Database.Database) => T): Pr
     throw new ApiError(422, ErrorCode.ValidationFailed, 'The browser’s cookie file could not be read');
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+}
+
+async function readSafari(file: string): Promise<ImportedCookie[]> {
+  const data = await readFile(file).catch((error: unknown) => {
+    if (isDenied(error)) throw new ApiError(409, ErrorCode.InvalidState, SAFARI_DENIED);
+    throw new ApiError(422, ErrorCode.ValidationFailed, 'The browser’s cookie file could not be read');
+  });
+  const cookies = parseBinaryCookies(data);
+  if (!cookies) throw new ApiError(422, ErrorCode.ValidationFailed, 'The browser’s cookie file could not be read');
+  const now = Date.now() / 1000;
+  return cookies.filter((one) => one.expires === -1 || one.expires >= now);
+}
+
+/** Safari counts seconds since 2001. */
+const MAC_EPOCH_OFFSET = 978_307_200;
+
+/**
+ * Safari's `Cookies.binarycookies`: `cook`, then big-endian page count and sizes. A page holds little-endian cookie
+ * offsets; a cookie, its flags, offsets to NUL-ended strings, and expiry at byte 40 as a float64. Null when it is not one.
+ */
+export function parseBinaryCookies(data: Buffer): ImportedCookie[] | null {
+  try {
+    if (data.subarray(0, 4).toString('latin1') !== 'cook') return null;
+    const pages = data.readUInt32BE(4);
+    let start = 8 + pages * 4;
+    const cookies: ImportedCookie[] = [];
+    for (let index = 0; index < pages; index++) {
+      const size = data.readUInt32BE(8 + index * 4);
+      const page = data.subarray(start, start + size);
+      start += size;
+      if (page.readUInt32BE(0) !== 0x100) return null;
+      const count = page.readUInt32LE(4);
+      for (let one = 0; one < count; one++) {
+        const offset = page.readUInt32LE(8 + one * 4);
+        const record = page.subarray(offset, offset + page.readUInt32LE(offset));
+        const flags = record.readUInt32LE(8);
+        const text = (at: number) => {
+          const from = record.readUInt32LE(at);
+          const end = record.indexOf(0, from);
+          if (end < 0) throw new RangeError('A cookie string runs past its record');
+          return record.subarray(from, end).toString('utf8');
+        };
+        const expires = record.readDoubleLE(40) + MAC_EPOCH_OFFSET;
+        // Safari does not write SameSite here; Lax is Chrome's own default.
+        cookies.push(cookie(text(20), text(28), text(16), text(24), expires, flags & 4 ? 1 : 0, flags & 1, 1));
+      }
+    }
+    return cookies;
+  } catch (error) {
+    if (error instanceof RangeError) return null;
+    throw error;
   }
 }
 

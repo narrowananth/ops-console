@@ -6,8 +6,8 @@ import { DISPLAY_ZOOM, useUi } from '../../app/ui-store';
 import { type TerminalLook, useTerminalLook } from '../../appearance/terminal-look';
 import { dispatchPress } from '../../keybindings/commands';
 import { isMacPlatform } from '../../keybindings/match';
-import { socketUrl } from '../../lib/environment-target';
-import { sessionToken, socketCredential } from '../../lib/session';
+import { copyText } from '../../lib/clipboard';
+import { sessionToken, socketUrl } from '../../lib/session';
 import { findLinks, type TerminalLink } from './terminal-links';
 
 const TERMINAL_BG = '#0f0e0e';
@@ -16,6 +16,19 @@ const FIND_MATCH = '#5c4a1e';
 const FIND_ACTIVE = '#b5651d';
 
 const SCROLLBACK_LINES = 5000;
+
+/**
+ * What a press does to the clipboard off macOS, where Ctrl+C and Ctrl+V are the shell's: Ctrl+Shift+C, and Ctrl+C
+ * while text is selected, copy; Ctrl+Shift+V pastes. On macOS Cmd+C and Cmd+V reach xterm as the browser's own copy
+ * and paste.
+ */
+function clipboardKey(event: KeyboardEvent, selected: boolean): 'copy' | 'paste' | null {
+  if (isMacPlatform() || !event.ctrlKey || event.altKey || event.metaKey) return null;
+  const key = event.key.toLowerCase();
+  if (key === 'c' && (event.shiftKey || selected)) return 'copy';
+  if (key === 'v' && event.shiftKey) return 'paste';
+  return null;
+}
 
 /** A parsed message: its output, a clear, or null for anything else, which goes to `onMessage`. */
 function readMessage(message: unknown): { output: string } | 'clear' | null {
@@ -158,8 +171,8 @@ export function XtermView({
     let wipe = (): void => void early.splice(0);
 
     void (async () => {
-      const [credential, { Terminal }, { FitAddon }, { SearchAddon }] = await Promise.all([
-        socketCredential(),
+      const credential = sessionToken();
+      const [{ Terminal }, { FitAddon }, { SearchAddon }] = await Promise.all([
         import('@xterm/xterm'),
         import('@xterm/addon-fit'),
         import('@xterm/addon-search'),
@@ -191,9 +204,34 @@ export function XtermView({
       terminal.loadAddon(fit);
       terminal.loadAddon(search);
       terminal.open(node);
-      // The console's terminal shortcuts (Find, split, close…) run before xterm, which would send Ctrl+F and the rest
-      // to the shell as control characters off macOS.
-      terminal.attachCustomKeyEventHandler((event) => !(event.type === 'keydown' && dispatchPress(event)));
+      // xterm 6 paints its screen on another element and leaves this one black behind it, below the last whole row.
+      const viewport = node.querySelector<HTMLElement>('.xterm-viewport');
+      if (viewport) viewport.style.backgroundColor = 'transparent';
+      // Copy and paste first, then the console's terminal shortcuts (Find, split, close…): xterm would send Ctrl+F and
+      // the rest to the shell as control characters off macOS.
+      terminal.attachCustomKeyEventHandler((event) => {
+        if (event.type !== 'keydown') return true;
+        const clip = clipboardKey(event, terminal.hasSelection());
+        if (clip === 'copy') {
+          event.preventDefault();
+          void copyText(terminal.getSelection()).catch(() => {});
+          if (!event.shiftKey) terminal.clearSelection();
+          return false;
+        }
+        if (clip === 'paste') {
+          // Read here: only some browsers paste on Ctrl+Shift+V by themselves.
+          event.preventDefault();
+          // A browser that refuses the read pastes nothing; the terminal menu's Paste says why.
+          void navigator.clipboard.readText().then(
+            (text) => {
+              if (interactive) terminal.paste(text);
+            },
+            () => {},
+          );
+          return false;
+        }
+        return !dispatchPress(event);
+      });
       fit.fit();
       const send = (message: object) => {
         if (interactive && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
@@ -329,7 +367,7 @@ export function XtermView({
     <div
       ref={host}
       className={`overflow-hidden ${hidden ? 'pointer-events-none invisible' : ''} ${className}`}
-      style={{ background: TERMINAL_BG, ...(zoom === 1 ? {} : { zoom: 1 / zoom }) }}
+      style={{ background: look.colors?.background ?? TERMINAL_BG, ...(zoom === 1 ? {} : { zoom: 1 / zoom }) }}
     />
   );
 }

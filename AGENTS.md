@@ -52,8 +52,7 @@ user in words a 10-year-old follows: what goes wrong, how likely it is, how much
 Write it after their OK; until then the diff holds what was asked.
 
 The console's kept rules are not invented requirements: a secret it stores is masked wherever it would reach the operator
-([ADR 0004](docs/adr/0004-secrets-in-keychain.md)), and the server listens on loopback only, unless the operator turns
-Remote access on and pairs a device, which then holds only the Scopes picked for it
+([ADR 0004](docs/adr/0004-secrets-in-keychain.md)), and the server listens on loopback only
 ([ADR 0003](docs/adr/0003-local-only-server.md)). Keep them.
 
 ## Prose

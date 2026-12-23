@@ -24,11 +24,11 @@ In your OS secret store: the Keychain on macOS, the Secret Service on Linux, Cre
 
 ## Can I use it from my phone or another computer?
 
-Yes, once you turn on [Remote access](/docs/remote-access/) on the machine the console runs on, and pair the other device. Tailscale is the safer route. Each device gets only the Scopes you pick for it. There is no mobile app; use the browser.
+No. The console listens on `127.0.0.1` only, so only the machine it runs on reaches it. There is no mobile app.
 
 ## Can my team share one console?
 
-No. Remote access serves one person's own devices. For a team, each person runs their own console.
+No. The console serves one person on one machine. For a team, each person runs their own console.
 
 ## Does the agent ask before it runs a command?
 

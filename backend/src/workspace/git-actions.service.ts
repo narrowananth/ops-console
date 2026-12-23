@@ -3,10 +3,6 @@ import {
   ActionActor,
   ActionKind,
   ActionOutcome,
-  BRANCH_NAMING_DEFAULT,
-  BRANCH_NAMING_SETTING,
-  branchNamingSchema,
-  branchPrefixFor,
   ErrorCode,
   GitAction,
   type GitActionInput,
@@ -29,12 +25,12 @@ import { STORE, type Store } from '../db/store';
 import { GIT, Git, GitFailed, HookFailed } from '../repos/git';
 import type { OutputLine } from '../repos/stream-process';
 import { maskSecrets } from '../secrets/secret-values';
-import { SettingsRegistry } from '../settings/settings.registry';
-import { SettingsService } from '../settings/settings.service';
-import { TextGenerationService } from '../text-generation/text-generation.service';
 import { HookCommits, type GitRun as Run } from './hook-commits';
 import { type Published, PullRequestOpeningService } from './pull-request-opening.service';
 import { type Checkout, WorkspaceSessionsService } from './workspace-sessions.service';
+
+/** Every branch the console makes starts with this. */
+const BRANCH_PREFIX = 'ops/';
 
 /**
  * Git actions (docs/specs/git-actions.md): commit, push, Pull request opening and pull for a Session's checkout, alone or
@@ -50,13 +46,8 @@ export class GitActionsService {
     @Inject(ActionLogService) private readonly actionLog: ActionLogService,
     @Inject(WorkspaceSessionsService) private readonly workspace: WorkspaceSessionsService,
     @Inject(PullRequestOpeningService) private readonly opening: PullRequestOpeningService,
-    @Inject(TextGenerationService) private readonly textGeneration: TextGenerationService,
-    @Inject(SettingsService) private readonly settings: SettingsService,
     @Inject(HookCommits) private readonly hookCommits: HookCommits,
-    @Inject(SettingsRegistry) registry: SettingsRegistry,
-  ) {
-    registry.register({ key: BRANCH_NAMING_SETTING, schema: branchNamingSchema, default: BRANCH_NAMING_DEFAULT });
-  }
+  ) {}
 
   async run(sessionId: string, input: GitActionInput): Promise<GitActionResult> {
     const session = this.sessions.get(sessionId);
@@ -257,14 +248,11 @@ export class GitActionsService {
     const paths = input.file_paths ? wanted : null;
     const typed = input.message?.trim() ?? '';
     let branch = checkout.branch ?? repo.defaultBranch;
-    // With a text generator chosen it writes a blank message and the new branch's name; else the file names do.
-    this.phase(run, Phase.Commit, typed ? 'Committing' : 'Writing the commit message');
-    const written = typed ? null : await this.generatedCommit(repo.id, dir, branch, paths, input.new_branch);
-    const message = typed || written?.message || commitMessage(wanted);
+    // A blank message is written from the file names.
+    this.phase(run, Phase.Commit, 'Committing');
+    const message = typed || commitMessage(wanted);
     if (input.new_branch) {
-      const fragment =
-        written?.branch ?? (typed ? await this.textGeneration.branchName(typed, repo.id) : null) ?? slugOf(message);
-      const target = await this.newBranchName(dir, message, fragment);
+      const target = await this.newBranchName(dir, slugOf(message));
       this.phase(run, Phase.Branch, `Making branch ${target}`);
       await this.logged(run, dir, `git checkout -b ${target}`, () => this.git.checkout(dir, target, true));
       branch = target;
@@ -297,29 +285,11 @@ export class GitActionsService {
     };
   }
 
-  /** The chosen text generator's message for the changes, staged first; null with Default or on failure. */
-  private async generatedCommit(
-    repoId: string,
-    dir: string,
-    branch: string,
-    paths: string[] | null,
-    includeBranch: boolean,
-  ) {
-    if (!this.textGeneration.active(repoId)) return null;
-    const staged = await this.git.stagedChanges(dir, paths).catch(() => null);
-    if (staged === null) return null;
-    return this.textGeneration.commitMessage(
-      { dir, repoId },
-      { branch, stagedSummary: staged.summary, stagedPatch: staged.patch, includeBranch },
-    );
-  }
-
-  /** `<prefix><slug>` by Branch naming, with a number added when the branch exists. */
-  private async newBranchName(dir: string, message: string, slug: string): Promise<string> {
-    const prefix = branchPrefixFor(this.settings.get(BRANCH_NAMING_SETTING, branchNamingSchema), message);
+  /** `ops/<slug>`, with a number added when the branch exists. */
+  private async newBranchName(dir: string, slug: string): Promise<string> {
     const taken = new Set((await this.git.branches(dir)).map((branch) => branch.name));
     for (let n = 1; ; n++) {
-      const name = n === 1 ? `${prefix}${slug}` : `${prefix}${slug}-${n}`;
+      const name = n === 1 ? `${BRANCH_PREFIX}${slug}` : `${BRANCH_PREFIX}${slug}-${n}`;
       if (!taken.has(name)) return name;
     }
   }

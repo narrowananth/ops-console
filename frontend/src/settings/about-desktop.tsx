@@ -5,7 +5,6 @@ import { Button } from '../components/ui/button';
 import { desktopBridge } from '../lib/desktop';
 import { useDesktopApp, useRequestDesktopApp } from '../lib/desktop-app-queries';
 import { useDesktopCli, useDesktopFrontend, useDesktopUpdates } from '../lib/desktop-state';
-import { machineName } from '../lib/session';
 import { Row } from './about-updates';
 
 function updateText(state: DesktopUpdateState): string {
@@ -184,7 +183,7 @@ export function AboutDesktop() {
 }
 
 /**
- * Settings › About outside the Desktop app: the Desktop app on the console's machine, from its report, with Check,
+ * Settings › About outside the Desktop app: the Desktop app on this machine, from its report, with Check,
  * Download or Restart to update as its state allows. Absent while no app reports.
  */
 export function AboutDesktopElsewhere() {
@@ -204,10 +203,7 @@ export function AboutDesktopElsewhere() {
     </Button>
   );
   return (
-    <Section
-      title={`Desktop app on ${machineName()}`}
-      sub="The Desktop app's own update on the console's machine. It does what you ask here within five seconds."
-    >
+    <Section title="Desktop app" sub="The Desktop app's own update. It does what you ask here within five seconds.">
       <div className="divide-y divide-line rounded-lg border border-line bg-card">
         <Row title={`Version ${state.version} (${state.channel})`} text={updateText(state)}>
           {state.status === 'downloaded' ? (

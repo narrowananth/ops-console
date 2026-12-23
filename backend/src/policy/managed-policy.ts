@@ -10,9 +10,7 @@ import {
   type PolicySummary,
   policyDeniedMessage,
   policySummaryOf,
-  RemoteAccessMode,
   readManagedPolicy,
-  type Scope,
   type UpdatePolicy,
   updatePolicyOf,
 } from '@ops-console/shared';
@@ -21,9 +19,7 @@ import { policyIo } from './policy-io';
 
 /** The capabilities a policy can switch off, and how a refusal names each. */
 const CAPABILITIES = {
-  mcpClients: 'outside MCP clients',
   otlpExport: 'OTLP export',
-  worktreeLayoutCommands: 'worktree layout commands',
 } as const;
 export type PolicyCapability = keyof typeof CAPABILITIES;
 
@@ -104,28 +100,6 @@ export class ManagedPolicy {
 
   agentPin(agent: Agent): AgentPin | null {
     return this.loaded?.document.limits?.agents?.accounts?.[agent] ?? null;
-  }
-
-  /** Why Remote access may not take `mode`; null when it may. */
-  remoteModeDenial(mode: RemoteAccessMode): string | null {
-    const modes = this.loaded?.document.limits?.remoteAccess?.modes;
-    const organization = this.organization;
-    if (mode === RemoteAccessMode.Off || organization === null || modes === undefined || modes.includes(mode)) {
-      return null;
-    }
-    return policyDeniedMessage(
-      organization,
-      mode === RemoteAccessMode.Lan ? 'Remote access on this network' : 'Remote access through Tailscale',
-    );
-  }
-
-  requiresApproval(): boolean {
-    return this.loaded?.document.limits?.remoteAccess?.requireApproval === true;
-  }
-
-  /** The Scopes a Pairing code may grant; null for any. */
-  pairingScopes(): readonly Scope[] | null {
-    return this.loaded?.document.limits?.remoteAccess?.scopes ?? null;
   }
 }
 

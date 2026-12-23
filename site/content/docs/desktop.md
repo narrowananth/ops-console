@@ -73,7 +73,7 @@ If the daemon stops answering, the app starts it again, waiting half a second, t
 | File | Settings… and Quit on Windows and Linux; Close Window on macOS |
 | Edit | Undo, Redo, Cut, Copy, Paste, Paste as Text (`Cmd/Ctrl+Shift+V`), Select All, Speech (macOS) |
 | View | Reload, Force Reload, Developer Tools, Use Custom Frontend…, Restore Bundled Frontend, zoom, Full Screen |
-| Window | Minimize, the consoles on other machines you paired with |
+| Window | Minimize, Zoom and Bring All to Front (macOS) |
 | Help | Docs, Show the Daemon Log, Restart the Daemon, Report an Issue, Check for Updates… (Windows and Linux) |
 
 A Session opened in its own window from its header is a window of the app. It closes when the main window leaves its page.

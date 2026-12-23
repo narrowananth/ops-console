@@ -23,13 +23,11 @@ import {
   orderBodySchema,
   type Page,
   PLAN_IMPLEMENTATION_PROMPT_PREFIX,
-  type PromptSuggestion,
   pinBodySchema,
   planBodySchema,
   type QuestionRequest,
   type QueuedMessage,
   queueMoveBodySchema,
-  type RegeneratedTitle,
   type RewoundMessage,
   type RunDetail,
   type RunFailure,
@@ -37,7 +35,6 @@ import {
   rewindMessageSchema,
   runFailuresQuerySchema,
   runInsightsQuerySchema,
-  Scope,
   type Session,
   type SessionCheckpoints,
   SessionKind,
@@ -49,13 +46,11 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { parseInput, validationFailed } from '../common/errors';
 import { serveFile } from '../common/serve-file';
-import { RequiresScope } from '../remote/route-scope';
 import { AccountUsage } from './account-usage';
 import { Attachments } from './attachments';
 import { ClaudeModeLimits } from './claude-mode-limits';
 import { CommandReceipts } from './command-receipts';
 import { OutputFiles } from './output-files';
-import { PromptSuggestions } from './prompt-suggestions';
 import { ResumeAtReset } from './resume-at-reset';
 import { RunAnalytics } from './run-analytics';
 import { RunFailures } from './run-failures';
@@ -64,7 +59,6 @@ import { RunRegistry } from './runs';
 import { AgentRuntime } from './runtime';
 import { SessionFanOut } from './session-fan-out';
 import { SessionForks } from './session-forks';
-import { SessionGroups } from './session-groups';
 import { SessionKinds } from './session-kinds';
 import { SessionLifecycle } from './session-lifecycle';
 import { SessionsService } from './sessions.service';
@@ -83,7 +77,6 @@ const deletePromptQuery = z.object({ restore_files: z.enum(['true', 'false']).op
 const attachQuery = z.object({ name: z.string().trim().min(1).max(255) });
 
 /** What the console recorded for each Claude account: totals, per day, per kind, per subagent type and top runs. */
-@RequiresScope(Scope.Read)
 @Controller('agent-accounts/usage')
 export class AccountUsageController {
   constructor(@Inject(AccountUsage) private readonly usage: AccountUsage) {}
@@ -95,7 +88,6 @@ export class AccountUsageController {
 }
 
 /** The Running tray. */
-@RequiresScope(Scope.Sessions)
 @Controller('agent-runs')
 export class AgentRunsController {
   constructor(
@@ -171,10 +163,6 @@ export class AgentRunsController {
 /** Routes shared by every kind; each kind's own fields come from its handler in `SessionKinds`. */
 const subagentParams = z.object({ id: z.string().min(1), taskId: z.string().min(1) });
 
-/** A create body as the kinds read it, with the group a New Session in group joins. */
-const groupedBodySchema = z.looseObject({ group_id: z.string().min(1).optional() });
-
-@RequiresScope(Scope.Sessions)
 @Controller('sessions')
 export class SessionsController {
   constructor(
@@ -186,9 +174,7 @@ export class SessionsController {
     @Inject(OutputFiles) private readonly outputs: OutputFiles,
     @Inject(SessionForks) private readonly forks: SessionForks,
     @Inject(SessionLifecycle) private readonly lifecycle: SessionLifecycle,
-    @Inject(PromptSuggestions) private readonly suggestions: PromptSuggestions,
     @Inject(TurnCheckpoints) private readonly checkpoints: TurnCheckpoints,
-    @Inject(SessionGroups) private readonly groups: SessionGroups,
     @Inject(SideChats) private readonly sideChats: SideChats,
     @Inject(SessionFanOut) private readonly fanOut: SessionFanOut,
     @Inject(CommandReceipts) private readonly receipts: CommandReceipts,
@@ -203,13 +189,7 @@ export class SessionsController {
       ? this.kinds.get(named as SessionKind)?.create
       : undefined;
     if (!create) throw validationFailed('invalid body: kind');
-    // New Session in group: the group is the console's, not the kind's, so it comes off the body first.
-    const { group_id: groupId, ...rest } = parseInput(groupedBodySchema, body, 'body');
-    if (groupId !== undefined) this.groups.get(groupId);
-    const created = await create(rest);
-    if (groupId === undefined) return { data: created };
-    this.groups.join([created.id], { groupId });
-    return { data: this.sessions.view(this.sessions.get(created.id)) };
+    return { data: await create(body) };
   }
 
   @Get()
@@ -326,10 +306,7 @@ export class SessionsController {
   @HttpCode(201)
   async fork(@Param() params: unknown): Promise<{ data: Session }> {
     const { id, message_id } = parseInput(editParams, params, 'params');
-    const forked = await this.forks.fork(id, message_id);
-    // A fork joins the group of the Session it came from; one with no group starts a new one with it.
-    this.groups.adopt(id, [forked.id]);
-    return { data: this.sessions.view(this.sessions.get(forked.id)) };
+    return { data: await this.forks.fork(id, message_id) };
   }
 
   /**
@@ -585,21 +562,6 @@ export class SessionsController {
   @HttpCode(200)
   unread(@Param() params: unknown): { data: Session } {
     return this.lifecycleView(this.lifecycle.markUnread(parseInput(idParams, params, 'params').id));
-  }
-
-  /** Regenerate title: the text generator writes the title again from the whole conversation. */
-  @Post(':id/title/regenerate')
-  @HttpCode(200)
-  async regenerateTitle(@Param() params: unknown): Promise<{ data: RegeneratedTitle }> {
-    return { data: await this.runtime.regenerateTitle(parseInput(idParams, params, 'params').id) };
-  }
-
-  /** Prompt suggestions: the next message predicted after the Session's last turn, or null. */
-  @Get(':id/prompt-suggestion')
-  promptSuggestion(@Param() params: unknown): { data: PromptSuggestion | null } {
-    const { id } = parseInput(idParams, params, 'params');
-    this.sessions.get(id);
-    return { data: this.suggestions.get(id) };
   }
 
   private lifecycleView(row: Parameters<SessionsService['view']>[0]): { data: Session } {

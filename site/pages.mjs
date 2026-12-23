@@ -26,7 +26,7 @@ export const DOCS = [
     slug: 'faq',
     title: 'FAQ',
     group: 'Get started',
-    blurb: 'Short answers on cost, accounts, privacy, other devices and what the console does not do.',
+    blurb: 'Short answers on cost, accounts, privacy and what the console does not do.',
   },
 
   {
@@ -39,7 +39,7 @@ export const DOCS = [
     slug: 'session-list',
     title: 'The Sessions list',
     group: 'Work with the agent',
-    blurb: 'Pin, settle, archive and group Sessions, and let old ones settle by themselves.',
+    blurb: 'Pin, settle and archive Sessions, and let old ones settle by themselves.',
   },
   {
     slug: 'composer',
@@ -112,13 +112,13 @@ export const DOCS = [
     slug: 'project-file',
     title: 'Project file and Actions',
     group: 'Repos and code',
-    blurb: 'ops-console.json: Actions, Setup and Settle scripts, submodules, sparse checkouts and worktree layout.',
+    blurb: 'ops-console.json: Actions, Setup and Settle scripts, sparse checkouts and files copied into worktrees.',
   },
   {
     slug: 'worktrees',
     title: 'Worktrees',
     group: 'Repos and code',
-    blurb: 'Where each Session works, the branch it follows, and the rules that clean worktrees up.',
+    blurb: 'Where each Session works, the branch it follows, and what deleting a Session does with its worktree.',
   },
   {
     slug: 'source-control',
@@ -183,12 +183,6 @@ export const DOCS = [
     blurb: 'Per account: a name and colour, a custom endpoint, the program, launch arguments, variables and models.',
   },
   {
-    slug: 'text-generation',
-    title: 'Text generation',
-    group: 'Agents and accounts',
-    blurb: 'A model of your choice for Session titles, commit messages, branch names and pull request text.',
-  },
-  {
     slug: 'skills-and-triggers',
     title: 'Skills and Triggers',
     group: 'Agents and accounts',
@@ -249,12 +243,6 @@ export const DOCS = [
     title: 'Desktop app',
     group: 'Your machine',
     blurb: 'The console in a window of its own: updates, the ops-console command, Custom frontends and links.',
-  },
-  {
-    slug: 'remote-access',
-    title: 'Remote access and devices',
-    group: 'Your machine',
-    blurb: 'Reach the console from another device over your network or Tailscale, with pairing and Scopes.',
   },
   {
     slug: 'secrets',

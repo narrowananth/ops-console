@@ -6,7 +6,7 @@ Commit, push and open a pull request from a Session. The agent writes the work; 
 
 The Session panel has one split button, Commit, push & PR. It does the next step:
 
-1. **Commit** while files are uncommitted. It asks for a message; a blank one gets a message from the file names, or from your [text generator](/docs/text-generation/). Commit on new branch makes an `ops/<words>` branch that the Session then follows.
+1. **Commit** while files are uncommitted. It asks for a message; a blank one gets a message from the file names. Commit on new branch makes an `ops/<words>` branch that the Session then follows.
 2. **Create PR** when the branch has commits its base lacks and no open pull request.
 3. **Push** otherwise.
 
@@ -18,7 +18,7 @@ Commits run the Repo's own git hooks, and the output shows. The agent is told to
 
 ## Open a pull request
 
-Create PR, or `/pr` in the composer, opens a dialog with a title, a description and a base branch. The console fills them from the branch's commits, or has your text generator write them. Change the base to any branch origin has, then confirm.
+Create PR, or `/pr` in the composer, opens a dialog with a title, a description and a base branch. The console fills them from the branch's commits. Change the base to any branch origin has, then confirm.
 
 You can also ask the agent: "open a PR". It calls the console's `open_pull_request` tool with a title and description, and the console pushes and opens it with no Approval, in every Access mode.
 

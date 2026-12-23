@@ -3,25 +3,19 @@ import { copyFile, mkdir, readdir, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
-  AccessMode,
   ActionActor,
   ActionKind,
   ActionOutcome,
   type CreateRepoSession,
   createRepoSessionSchema,
-  DEFAULT_WORKSPACE_MODE_SETTING,
-  defaultWorkspaceModeSchema,
   ErrorCode,
   type FolderTarget,
-  LayoutCommandKind,
   type PrAction,
   PrActionState,
-  resolveWorktreeCleanup,
   type Session,
   SessionKind,
   SessionState,
   WorkspaceMode,
-  WorktreeSubmodules,
 } from '@ops-console/shared';
 import { and, eq, isNull } from 'drizzle-orm';
 import { ActionLogService } from '../action-log/action-log.service';
@@ -31,13 +25,10 @@ import { extraRepoIds, type SessionRow, SessionsService } from '../agent/session
 import { DATA_DIR } from '../common/data-dir';
 import { ApiError, parseInput, validationFailed } from '../common/errors';
 import { asBackground } from '../common/spawn-pool';
-import { deletedSessionWorktrees, repos, sessions } from '../db/schema';
+import { repos, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { GIT, Git, GitFailed } from '../repos/git';
 import { ProjectFileService } from '../repos/project-file.service';
-import { ReposService } from '../repos/repos.service';
-import { SettingsRegistry } from '../settings/settings.registry';
-import { SettingsService } from '../settings/settings.service';
 import { FOLDER_OPENER, type FolderOpener, type OpenAt } from './folder-opener';
 import { WorktreeSetups } from './worktree-setups';
 
@@ -74,17 +65,9 @@ export class WorkspaceSessionsService {
     @Inject(FOLDER_OPENER) private readonly opener: FolderOpener,
     @Inject(ReachableConnections) connections: ReachableConnections,
     @Inject(SessionKinds) kinds: SessionKinds,
-    @Optional() @Inject(ReposService) private readonly reposService?: ReposService,
     @Optional() @Inject(ProjectFileService) private readonly projectFile?: ProjectFileService,
     @Optional() @Inject(WorktreeSetups) private readonly setups?: WorktreeSetups,
-    @Optional() @Inject(SettingsService) private readonly settings?: SettingsService,
-    @Optional() @Inject(SettingsRegistry) registry?: SettingsRegistry,
   ) {
-    registry?.register({
-      key: DEFAULT_WORKSPACE_MODE_SETTING,
-      schema: defaultWorkspaceModeSchema,
-      default: WorkspaceMode.Worktree,
-    });
     kinds.register(SessionKind.Repo, {
       workingDir: (session) => this.dirOf(session),
       openedRepoFolder: (session, repoId, repoPath) => this.openedRepoFolder(session, repoId, repoPath),
@@ -192,11 +175,7 @@ export class WorkspaceSessionsService {
   async create(input: CreateRepoSession): Promise<Session> {
     const folder = this.folder(input.repo_id);
     const repoRow = this.repoRow(input.repo_id);
-    const mode =
-      input.workspace_mode ??
-      repoRow?.defaultWorkspaceMode ??
-      this.settings?.get(DEFAULT_WORKSPACE_MODE_SETTING, defaultWorkspaceModeSchema) ??
-      WorkspaceMode.Worktree;
+    const mode = input.workspace_mode ?? WorkspaceMode.Worktree;
     const branches = await this.git.branches(folder);
     if (!branches.some((branch) => branch.name === input.branch)) {
       if (input.new_branch) {
@@ -424,7 +403,7 @@ export class WorkspaceSessionsService {
   /**
    * Moves the Session between its worktree and the Repo folder. The Session must be idle and the checkout it leaves
    * clean. Moving to the Repo folder checks out the Session's branch there, which must be clean too; the old worktree
-   * is left for Worktree cleanup. Moving to a worktree makes one on the Session's branch.
+   * stays until the Session is deleted. Moving to a worktree makes one on the Session's branch.
    */
   async moveWorkspace(sessionId: string, mode: WorkspaceMode): Promise<Session> {
     const session = this.sessions.get(sessionId);
@@ -492,11 +471,6 @@ export class WorkspaceSessionsService {
         : await this.git.codeBaseKept(repo.path, [repo.defaultBranch]).catch(() => null);
       const ref = onDefault ? (base?.ref ?? repo.defaultBranch) : branch;
       const plan = await this.projectFile.planWorktree(row, ref);
-      if (plan.layout !== null) {
-        await this.makeWithLayout(session, row, dir, branch, onDefault ? ref : (base?.ref ?? null), plan.layout.create);
-        this.announceMade(session, row, dir);
-        return dir;
-      }
       await this.logged(
         session.id,
         repo.path,
@@ -515,7 +489,7 @@ export class WorkspaceSessionsService {
           }
         },
       );
-      await this.fillSubmodules(session.id, dir, plan.submodules.value);
+      await this.fillSubmodules(session.id, dir);
       await this.copyIgnored(session.id, repo.path, dir, plan.file?.worktreeCopy ?? []);
       this.announceMade(session, row, dir);
       return dir;
@@ -584,90 +558,14 @@ export class WorkspaceSessionsService {
   }
 
   /**
-   * Checks out the worktree's submodules as the Submodules choice says. A failure leaves the worktree as it is, with the
-   * Action Log row saying so: `git submodule update --init` in the Session's folder finishes it.
+   * Checks out the worktree's submodules, recursively. A failure leaves the worktree as it is, with the Action Log row
+   * saying so: `git submodule update --init --recursive` in the Session's folder finishes it.
    */
-  private async fillSubmodules(sessionId: string, dir: string, mode: WorktreeSubmodules): Promise<void> {
-    if (mode === WorktreeSubmodules.None || !(await this.git.declaresSubmodules(dir))) return;
-    const recursive = mode === WorktreeSubmodules.Recursive;
-    await this.logged(sessionId, dir, `git submodule update --init${recursive ? ' --recursive' : ''}`, () =>
-      this.git.updateSubmodules(dir, recursive),
+  private async fillSubmodules(sessionId: string, dir: string): Promise<void> {
+    if (!(await this.git.declaresSubmodules(dir))) return;
+    await this.logged(sessionId, dir, 'git submodule update --init --recursive', () =>
+      this.git.updateSubmodules(dir),
     ).catch(() => undefined);
-  }
-
-  /**
-   * Makes the worktree with the Project file's `worktreeLayout.create`, once the operator approved its exact text. A
-   * Session an agent started runs it only in Full access. What it made must be a worktree of the Repo on the
-   * Session's branch; anything else is rolled back.
-   */
-  private async makeWithLayout(
-    session: SessionRow,
-    row: RepoRow,
-    dir: string,
-    branch: string,
-    base: string | null,
-    command: string,
-  ): Promise<void> {
-    const files = this.projectFile as ProjectFileService;
-    files.refuseLayout();
-    if (!files.isApproved(row.id, LayoutCommandKind.Create, command)) {
-      throw new ApiError(
-        409,
-        ErrorCode.LayoutApprovalRequired,
-        `${row.name}'s ops-console.json lays out worktrees with a command the operator has not approved on this machine. Approve it on the Repos page.`,
-      );
-    }
-    if (session.spawnedBySessionId !== null && session.accessMode !== AccessMode.Full) {
-      throw new ApiError(
-        409,
-        ErrorCode.InvalidState,
-        `A Session an agent started runs ${row.name}'s worktree layout only in Full access`,
-      );
-    }
-    try {
-      await files.runLayout({
-        repo: row,
-        kind: LayoutCommandKind.Create,
-        command,
-        sessionId: session.id,
-        root: dir,
-        projectPath: dir,
-        branch,
-        base,
-      });
-      await files.verifyLayoutWorktree(row, dir, branch, branch === row.defaultBranch);
-    } catch (error) {
-      await this.git.removeWorktree(dir).catch(() => undefined);
-      if (error instanceof GitFailed) throw new ApiError(502, ErrorCode.UpstreamFailed, error.message);
-      throw error;
-    }
-  }
-
-  /**
-   * Runs the Project file's approved `worktreeLayout.remove` before the console takes a Session worktree away. Its
-   * failure is in the Action Log and does not stop the removal.
-   */
-  async layoutRemove(repoId: string | null, sessionId: string, dir: string, branch: string | null): Promise<void> {
-    const row = this.repoRow(repoId);
-    if (!this.projectFile || !row) return;
-    const read = await this.projectFile.readFolder(row.path);
-    const remove = read.status === 'parsed' && read.ok ? read.file.worktreeLayout?.remove : undefined;
-    if (!remove || !this.projectFile.isApproved(row.id, LayoutCommandKind.Remove, remove)) return;
-    await this.projectFile
-      .runLayout({
-        repo: row,
-        kind: LayoutCommandKind.Remove,
-        command: remove,
-        sessionId,
-        root: dir,
-        projectPath: dir,
-        branch: branch ?? row.defaultBranch,
-        base: null,
-        sessionLives:
-          this.store.db.select({ id: sessions.id }).from(sessions).where(eq(sessions.id, sessionId)).get() !==
-          undefined,
-      })
-      .catch(() => undefined);
   }
 
   private repoRow(repoId: string | null): RepoRow | undefined {
@@ -728,56 +626,17 @@ export class WorkspaceSessionsService {
   /** A new Session's pull of the newest commits, still going; its `git` works in the worktree. */
   private readonly following = new Map<string, Promise<void>>();
 
-  private readonly deferredListeners: (() => void)[] = [];
-
-  /** Hears a deleted Session's worktree left for Worktree cleanup to remove once it is safe. */
-  onDeferredRemoval(listener: () => void): void {
-    this.deferredListeners.push(listener);
-  }
-
   /**
-   * What happens to a deleted Session's worktree. With "Delete worktrees with deleted Sessions" on for its Repo, it is
-   * left for Worktree cleanup, which removes it once nothing keeps it. Otherwise the operator's answer decides: `keep`
-   * leaves the folder, `remove` (or no answer) takes it now. Its branch and commits stay in the Repo either way. A
-   * Session in Repo folder mode leaves the folder as it is, and any worktree it had before it moved goes the same way.
+   * What happens to a deleted Session's worktree: the operator's answer decides, `keep` leaves the folder, `remove` (or
+   * no answer) takes it now. Its branch and commits stay in the Repo either way. A Session in Repo folder mode leaves
+   * the folder as it is, and any worktree it had before it moved goes the same way.
    */
   private async release(session: SessionRow, choice: 'remove' | 'keep' | undefined): Promise<void> {
     const dir = this.worktreeDir(session.id);
     if (!(await isWorktree(dir))) return;
-    const repo =
-      session.repoId === null
-        ? undefined
-        : this.store.db.select().from(repos).where(eq(repos.id, session.repoId)).get();
-    const rules = this.reposService
-      ? resolveWorktreeCleanup(
-          this.reposService.worktreeCleanupRules(),
-          repo ? this.reposService.cleanupOf(repo.id) : null,
-        )
-      : null;
-    // A caller that names the choice gets it; with none, the rule hands the worktree to the sweep.
-    if (rules?.on_delete && repo && choice === undefined) {
-      this.store.write((tx) =>
-        tx
-          .insert(deletedSessionWorktrees)
-          .values({
-            path: dir,
-            sessionId: session.id,
-            repoId: repo.id,
-            branch: session.branch,
-            title: session.title,
-            deletedAt: new Date().toISOString(),
-            lastActivityAt: session.lastActiveAt,
-          })
-          .onConflictDoNothing()
-          .run(),
-      );
-      for (const listener of this.deferredListeners) listener();
-      return;
-    }
     if (choice === 'keep') return;
     // Windows keeps a folder a running process works in, so the pull ends before the folder goes.
     await this.following.get(session.id);
-    await this.layoutRemove(session.repoId, session.id, dir, session.branch);
     await this.git.removeWorktree(dir);
   }
 

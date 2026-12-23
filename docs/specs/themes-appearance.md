@@ -79,8 +79,6 @@ browser on the machine, and the agent couldn't restyle the console when asked.
 
 21. Session view sets HTML preview width: Match chat keeps a page the agent published in the message column, Wide lets
     it grow to 80rem and Full to the conversation's width, centred on the messages either way.
-22. Effort display shows the Session's effort on the composer's model button as its word (Opus High) or as bars, one
-    per step the model takes, filled up to the Session's.
 23. The strip under a Repo Session's composer, with its branch and whether it works in a Session worktree or the Repo
     folder, shows until the first message. Keep the branch strip keeps it after.
 24. Shared right-panel width, on by default, gives the right panel (Session, Diff, Browser, side chat) one width in

@@ -20,4 +20,3 @@ await build({
 });
 
 await build({ ...common, entryPoints: ['src/preload.ts'], outfile: 'dist/preload.cjs' });
-await build({ ...common, entryPoints: ['src/tunnel-preload.ts'], outfile: 'dist/tunnel-preload.cjs' });

@@ -5,7 +5,6 @@ import {
   openVsxImportInputSchema,
   openVsxSearchQuerySchema,
   publishedThemeFileSchema,
-  Scope,
   type ThemeFile,
   type ThemesState,
   themeDefaultsInputSchema,
@@ -15,7 +14,6 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { ApiError, parseInput } from '../common/errors';
 import { serveFile } from '../common/serve-file';
-import { RequiresScope } from '../remote/route-scope';
 import { OpenVsx, OpenVsxError } from './open-vsx';
 import { ThemesService } from './themes.service';
 
@@ -31,7 +29,6 @@ async function upstream<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-@RequiresScope(Scope.Settings)
 @Controller('themes')
 export class ThemesController {
   constructor(
@@ -40,7 +37,6 @@ export class ThemesController {
   ) {}
 
   /** Every device draws the Published themes, so reading them needs only Read. */
-  @RequiresScope(Scope.Read)
   @Get()
   async get(): Promise<{ data: ThemesState }> {
     return { data: await this.themes.state() };
@@ -81,7 +77,6 @@ export class ThemesController {
     return { data: await this.themes.unpublish(parseInput(idParams, params, 'params').id) };
   }
 
-  @RequiresScope(Scope.Read)
   @Get(':id/background')
   async background(@Param() params: unknown, @Req() request: Request, @Res() response: Response): Promise<void> {
     serveFile(request, response, await this.themes.background(parseInput(idParams, params, 'params').id));

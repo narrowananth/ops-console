@@ -75,8 +75,6 @@ export function fakeSession(change: SessionChange = {}): FakeSession {
     unread: false,
     can_mark_unread: false,
     auto_settle: true,
-    group_id: null,
-    group_order: null,
     side_chat_of: null,
     side_chats: [],
     goal: null,

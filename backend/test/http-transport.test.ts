@@ -1,7 +1,6 @@
 import { Agent, createServer, get as httpGet, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Controller, Get, Module } from '@nestjs/common';
-import { Scope } from '@ops-console/shared';
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
@@ -9,10 +8,8 @@ import { KEEP_ALIVE_MS } from '../src/common/http-guard';
 import { configureOutboundHttp } from '../src/common/outbound-http';
 import { parseRange } from '../src/common/serve-file';
 import { socketServer } from '../src/common/socket-heartbeat';
-import { RequiresScope } from '../src/remote/route-scope';
 import { startTestDaemon, type TestDaemon } from './helpers';
 
-@RequiresScope(Scope.Read)
 @Controller('big')
 class BigController {
   @Get()

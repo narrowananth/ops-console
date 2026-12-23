@@ -51,7 +51,7 @@ const message = (id: string, role: 'user' | 'agent', text: string, status = 'don
 });
 
 /**
- * A daemon with the Session, Repo, usage and Remote access routes as the spec gives them, recording each call. A message
+ * A daemon with the Session, Repo and usage routes as the spec gives them, recording each call. A message
  * sent starts a turn that ends on the second read after it: working, then `finish` (done, failed or waiting).
  */
 async function fakeDaemon(options: { finish?: 'idle' | 'failed' | 'waiting_approval'; working?: boolean } = {}) {
@@ -62,20 +62,6 @@ async function fakeDaemon(options: { finish?: 'idle' | 'failed' | 'waiting_appro
   ]);
   const messages = new Map<string, ReturnType<typeof message>[]>([['ses_one', [message('m1', 'user', 'hello')]]]);
   let reads = 0;
-  let machineName: string | null = null;
-  const remoteView = () => ({
-    mode: 'off',
-    port: 4546,
-    addresses: [],
-    error: null,
-    active_devices: 0,
-    pending_devices: 0,
-    require_approval: false,
-    machine: machineName ?? 'devbox',
-    machine_name: machineName,
-    device: null,
-    tailnet: null,
-  });
   const server: Server = createServer((request, response) => {
     let raw = '';
     request.on('data', (chunk) => {
@@ -94,11 +80,6 @@ async function fakeDaemon(options: { finish?: 'idle' | 'failed' | 'waiting_appro
       const key = `${request.method} ${url.split('?')[0]}`;
       const query = new URLSearchParams(url.split('?')[1] ?? '');
       if (key === 'GET /api/health') return send(200, { data: { status: 'ok', version: '9.9.9', started_at: '' } });
-      if (key === 'GET /api/remote-access') return send(200, { data: remoteView() });
-      if (key === 'PATCH /api/remote-access') {
-        machineName = (body as { machine_name: string | null }).machine_name;
-        return send(200, { data: remoteView() });
-      }
       if (key === 'GET /api/repos')
         return send(200, { data: [repoRow(), repoRow({ id: 'repo_api', name: 'api', path: '/work/api' })] });
       if (key === 'POST /api/repos')

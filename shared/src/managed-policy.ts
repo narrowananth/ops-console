@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { AccessMode, AGENT_NAME, Agent } from './agents';
 import type { ConsolePlatform } from './platform-paths';
-import { RemoteAccessMode, Scope } from './remote-access';
 
 /**
  * The Managed policy an administrator deploys for every user of a machine (docs/specs/mcp-policy.md): a policy file, a
@@ -83,22 +82,8 @@ const limitsSchema = z.strictObject({
       accounts: z.partialRecord(z.enum(Agent), agentPinSchema).optional(),
     })
     .optional(),
-  remoteAccess: z
-    .strictObject({
-      /** The Remote access modes allowed; empty keeps the console on this machine only. */
-      modes: z.array(z.enum([RemoteAccessMode.Lan, RemoteAccessMode.Tailscale])).optional(),
-      /** Every new device waits for approval, whatever the Remote access tab says. */
-      requireApproval: z.literal(true).optional(),
-      /** The most Scopes a Pairing code may grant; Read is always granted. */
-      scopes: z.array(z.enum(Scope)).min(1).optional(),
-    })
-    .optional(),
-  /** `false` closes `/mcp` to outside MCP clients and ends their sign-ins. */
-  mcpClients: z.boolean().optional(),
   /** `false` turns OTLP export off, whatever the settings or environment say. */
   otlpExport: z.boolean().optional(),
-  /** `false` keeps every Repo's `worktreeLayout` commands from running, approved or not. */
-  worktreeLayoutCommands: z.boolean().optional(),
   updates: updatesLimitSchema.optional(),
 });
 
@@ -189,23 +174,15 @@ export const WINDOWS_POLICY_VALUES = {
   Settings: { type: 'json', path: ['settings'] },
   MaxAccessMode: { type: 'string', path: ['limits', 'maxAccessMode'] },
   AgentAccounts: { type: 'json', path: ['limits', 'agents', 'accounts'] },
-  RequireApproval: { type: 'true', path: ['limits', 'remoteAccess', 'requireApproval'] },
-  McpClients: { type: 'boolean', path: ['limits', 'mcpClients'] },
   OtlpExport: { type: 'boolean', path: ['limits', 'otlpExport'] },
-  WorktreeLayoutCommands: { type: 'boolean', path: ['limits', 'worktreeLayoutCommands'] },
   UpdatesMode: { type: 'string', path: ['limits', 'updates', 'mode'] },
   UpdatesFeedUrl: { type: 'string', path: ['limits', 'updates', 'feedUrl'] },
   AllowNightly: { type: 'boolean', path: ['limits', 'updates', 'allowNightly'] },
-} as const satisfies Record<string, { type: 'string' | 'json' | 'boolean' | 'true'; path: readonly string[] }>;
+} as const satisfies Record<string, { type: 'string' | 'json' | 'boolean'; path: readonly string[] }>;
 
 /** Subkeys of check boxes: each value set to 1 is one entry of the list at `path`. */
 export const WINDOWS_POLICY_LISTS = {
   AllowedAgents: { path: ['limits', 'agents', 'allowed'], names: Object.values(Agent) as string[] },
-  RemoteAccessModes: {
-    path: ['limits', 'remoteAccess', 'modes'],
-    names: [RemoteAccessMode.Lan, RemoteAccessMode.Tailscale] as string[],
-  },
-  PairingScopes: { path: ['limits', 'remoteAccess', 'scopes'], names: Object.values(Scope) as string[] },
 } as const;
 
 /** One registry value as `reg query` prints it. `key` is the list subkey it sits in, or "" for the policy key. */
@@ -274,10 +251,9 @@ export function policyFromRegistry(values: readonly RegistryValue[], path: strin
     const name = canonical.get(value.name.toLowerCase()) as keyof typeof WINDOWS_POLICY_VALUES | undefined;
     if (name === undefined) return refuse(`${value.name} is not an Ops Console policy value`);
     const field = WINDOWS_POLICY_VALUES[name];
-    if (field.type === 'boolean' || field.type === 'true') {
+    if (field.type === 'boolean') {
       const flag = dword(value);
       if (flag === undefined) return refuse(`${name} must be a DWORD of 0 or 1`);
-      if (field.type === 'true' && !flag) continue;
       setPath(document, field.path, flag);
       continue;
     }
@@ -498,7 +474,7 @@ export const accessCeilingViewSchema = z.object({
 
 export type AccessCeilingView = z.infer<typeof accessCeilingViewSchema>;
 
-/** The one shape a refusal takes: "Example Corp's policy does not allow outside MCP clients." */
+/** The one shape a refusal takes: "Example Corp's policy does not allow OTLP export." */
 export function policyDeniedMessage(organization: string, capability: string): string {
   return `${organization}'s policy does not allow ${capability}.`;
 }
@@ -533,14 +509,7 @@ export const policySummarySchema = z.object({
     allowed_agents: z.array(z.enum(Agent)).nullable(),
     /** Per agent, the Account settings fields the operator cannot change: `program`, `launch_args`, `variables.<NAME>`. */
     locked_account_fields: z.partialRecord(z.enum(Agent), z.array(z.string())),
-    /** Null: every mode. */
-    remote_access_modes: z.array(z.enum(RemoteAccessMode)).nullable(),
-    require_approval: z.boolean(),
-    /** Null: any Scope. */
-    pairing_scopes: z.array(z.enum(Scope)).nullable(),
-    mcp_clients: z.boolean(),
     otlp_export: z.boolean(),
-    worktree_layout_commands: z.boolean(),
     updates: z.object({ mode: z.enum(UpdateMode), allow_nightly: z.boolean() }).nullable(),
   }),
 });
@@ -557,12 +526,7 @@ export const UNMANAGED_POLICY_SUMMARY: PolicySummary = {
     max_access_mode: null,
     allowed_agents: null,
     locked_account_fields: {},
-    remote_access_modes: null,
-    require_approval: false,
-    pairing_scopes: null,
-    mcp_clients: true,
     otlp_export: true,
-    worktree_layout_commands: true,
     updates: null,
   },
 };
@@ -600,13 +564,7 @@ export function policySummaryOf(policy: LoadedPolicy | null, fingerprint: string
       max_access_mode: limits.maxAccessMode ?? null,
       allowed_agents: limits.agents?.allowed ?? null,
       locked_account_fields: locked,
-      remote_access_modes:
-        limits.remoteAccess?.modes === undefined ? null : [RemoteAccessMode.Off, ...limits.remoteAccess.modes],
-      require_approval: limits.remoteAccess?.requireApproval === true,
-      pairing_scopes: limits.remoteAccess?.scopes ?? null,
-      mcp_clients: limits.mcpClients !== false,
       otlp_export: limits.otlpExport !== false,
-      worktree_layout_commands: limits.worktreeLayoutCommands !== false,
       updates:
         limits.updates === undefined
           ? null

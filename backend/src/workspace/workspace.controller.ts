@@ -42,7 +42,6 @@ import {
   refreshPullRequestsSchema,
   resolveCommentSchema,
   reviewPullRequestSchema,
-  Scope,
   type Session,
   type SessionDiff,
   type SessionFile,
@@ -57,7 +56,6 @@ import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { ApiError, parseInput } from '../common/errors';
 import { serveFile } from '../common/serve-file';
-import { RequiresScope } from '../remote/route-scope';
 import { AgentReviewsService } from './agent-reviews.service';
 import { GitActionsService } from './git-actions.service';
 import { PrActionsService } from './pr-actions.service';
@@ -80,7 +78,6 @@ const commentParams = pullParams.extend({ comment_id: z.string().min(1) });
 const rawFileQuery = z.object({ path: z.string().trim().min(1).max(4096), repo_id: z.string().optional() });
 
 /** Moving a `repo` Session's branch, and what its branch changes. */
-@RequiresScope(Scope.Sessions)
 @Controller('sessions')
 export class WorkspaceSessionsController {
   constructor(
@@ -271,7 +268,6 @@ export class WorkspaceSessionsController {
   }
 }
 
-@RequiresScope(Scope.Sessions)
 @Controller()
 export class PullRequestsController {
   constructor(
@@ -287,7 +283,6 @@ export class PullRequestsController {
   }
 
   @Post('pull-requests/refresh')
-  @RequiresScope(Scope.Read)
   @HttpCode(202)
   refresh(@Body() body: unknown): { data: { accepted: true } } {
     this.pulls.refresh(parseInput(refreshPullRequestsSchema, body ?? {}, 'body').repo_id);

@@ -159,7 +159,7 @@ describe.runIf(onLinux)('on Linux with no systemd user manager', () => {
 });
 
 describe.runIf(onLinux)('ops-console open on Linux', () => {
-  it('opens the console URL with xdg-open, the token never shown', async () => {
+  it('opens the console URL with xdg-open, the token never printed', async () => {
     const m = await installed();
     await opsConsole(m, 'start');
     const { token } = await runtime(m);
@@ -168,8 +168,7 @@ describe.runIf(onLinux)('ops-console open on Linux', () => {
 
     expect(result.code).toBe(0);
     const [opened] = await m.opened();
-    expect(opened).toMatch(new RegExp(`^http://127\\.0\\.0\\.1:${m.env.OPS_CONSOLE_PORT}/#signin=.+$`));
-    expect(opened).not.toContain(token);
+    expect(opened).toBe(`http://127.0.0.1:${m.env.OPS_CONSOLE_PORT}/#token=${token}`);
     expect(result.stdout).not.toContain(token);
   });
 
@@ -183,10 +182,7 @@ describe.runIf(onLinux)('ops-console open on Linux', () => {
     expect(result.code).toBe(0);
     const deadline = Date.now() + 5000;
     while ((await m.opened()).length === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
-    expect(await m.opened()).toEqual([
-      expect.stringMatching(new RegExp(`^firefox http://127\\.0\\.0\\.1:${m.env.OPS_CONSOLE_PORT}/#signin=.+$`)),
-    ]);
-    expect((await m.opened())[0]).not.toContain(token);
+    expect(await m.opened()).toEqual([`firefox http://127.0.0.1:${m.env.OPS_CONSOLE_PORT}/#token=${token}`]);
     expect(result.stdout).toContain('in firefox');
   });
 });

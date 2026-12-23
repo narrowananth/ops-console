@@ -10,7 +10,6 @@ import { InspectorLayout } from './inspector-dock';
 import { openInspector } from './inspector-window';
 import { PageFindBar } from './page-find-bar';
 import { PageStage } from './page-stage';
-import { openThroughTunnel, tunnelPort } from './preview-tunnel';
 import { useScreenshotMarkup } from './screenshot-annotator';
 import { useTabShortcuts } from './tab-shortcuts';
 import { Toolbar } from './toolbar';
@@ -94,8 +93,7 @@ export function BrowserWindow({ sessionId, tabId }: { sessionId: string; tabId: 
         }}
         onExternal={() => {
           setRefused(null);
-          if (tunnelPort(tab.url) !== null) void openThroughTunnel(tab.url).then((why) => why && setRefused(why));
-          else external.mutate(tabId);
+          external.mutate(tabId);
         }}
         onRecord={() => {
           if (!tab) return;

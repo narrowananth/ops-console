@@ -1,6 +1,6 @@
 import { type WebSocket, WebSocketServer } from 'ws';
 
-/** How often each socket is pinged: under the idle limit of the proxies in front of the Remote port. */
+/** How often each socket is pinged. */
 export const HEARTBEAT_MS = 20_000;
 
 /**

@@ -2,17 +2,14 @@ import { Body, Controller, Get, HttpCode, Inject, Post } from '@nestjs/common';
 import {
   conversationImportSchema,
   type PastWork,
-  Scope,
   type WelcomeImportResult,
   type WelcomeState,
   welcomeImportSchema,
 } from '@ops-console/shared';
 import { parseInput } from '../common/errors';
-import { RequiresScope } from '../remote/route-scope';
 import { WelcomeService } from './welcome.service';
 
 /** Welcome: the first-run page that finds the agent CLIs' past work and brings it in. */
-@RequiresScope(Scope.Settings)
 @Controller('welcome')
 export class WelcomeController {
   constructor(@Inject(WelcomeService) private readonly welcome: WelcomeService) {}

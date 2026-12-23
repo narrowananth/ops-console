@@ -48,10 +48,10 @@ test('/ opens Settings search; a hit opens its tab at the row, opening the fold 
   await page.getByRole('heading', { name: 'Composer' }).click();
   await page.keyboard.press('ControlOrMeta+f');
   await expect(search).toBeFocused();
-  await search.fill('settled worktrees');
-  await hits.getByRole('option', { name: /Delete settled worktrees/ }).click();
-  await expect(page).toHaveURL(/tab=worktrees#setting-cleanup-settled$/);
-  await expect(page.getByRole('switch', { name: 'Delete settled worktrees' })).toBeVisible();
+  await search.fill('git fetch interval');
+  await hits.getByRole('option', { name: /Git fetch interval/ }).click();
+  await expect(page).toHaveURL(/#setting-git-fetch-interval$/);
+  await expect(page.locator('#setting-git-fetch-interval')).toBeInViewport();
 
   await search.fill('no such setting anywhere');
   await expect(hits).toContainText('No setting matches');

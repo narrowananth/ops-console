@@ -1,5 +1,5 @@
 import type { MenuItemConstructorOptions } from 'electron';
-import { type DesktopStrings, desktopStrings, fill } from './strings';
+import { type DesktopStrings, desktopStrings } from './strings';
 
 export const DOCS_URL = 'https://opsconsole.org/docs/';
 export const ISSUES_URL = 'https://github.com/narrowananth/ops-console/issues';
@@ -13,8 +13,6 @@ export type MenuActions = {
   showDaemonLog: () => void;
   /** Stops and starts the daemon through the installed command. */
   restartDaemon: () => void;
-  /** Opens a console another machine paired this app with. */
-  openPairedConsole: (origin: string) => void;
   useCustomFrontend: () => void;
   restoreBundledFrontend: () => void;
   /** Paste as Text: the clipboard's plain text, as t3code's. */
@@ -22,24 +20,19 @@ export type MenuActions = {
 };
 
 export type MenuState = {
-  pairedConsoles: readonly string[];
   /** The Custom frontend saved on this device, as the View menu shows it; null when none is. */
   savedFrontend: string | null;
   /** False while the saved frontend is missing and the bundled UI shows. */
   savedFrontendAvailable: boolean;
 };
 
-/** Where File's Environment items land: Settings › Environments, with the Add dialog open for `add`. */
-export const environmentsPage = (add?: 'ssh' | 'wsl' | 'console') =>
-  `/settings?${new URLSearchParams(add ? { tab: 'environments', add } : { tab: 'environments' })}`;
-
 /** A menu label shows `&` as a mnemonic marker; a path or URL keeps its own. */
 const literal = (text: string) => text.replaceAll('&', '&&');
 
 /**
  * The app's menus, as t3code's: App (macOS), File, Edit, View, Window and Help. Settings… opens the console's Settings
- * page; File links an SSH host, a WSL distribution (Windows) or another console, and lists the Environments; View holds the Custom frontend items, which work even when the custom page is blank; Window lists the consoles
- * on other machines this app paired with; Help restarts the daemon and shows its log.
+ * page; View holds the Custom frontend items, which work even when the custom page is blank; Help restarts the daemon
+ * and shows its log.
  */
 export function menuTemplate(
   platform: NodeJS.Platform,
@@ -78,25 +71,11 @@ export function menuTemplate(
         },
       ]
     : [];
-  const environments: MenuItemConstructorOptions[] = [
-    { label: 'Link SSH Host…', click: () => actions.openPage(environmentsPage('ssh')) },
-    ...(platform === 'win32'
-      ? [{ label: 'Link WSL Distribution…', click: () => actions.openPage(environmentsPage('wsl')) }]
-      : []),
-    { label: 'Link Another Console…', click: () => actions.openPage(environmentsPage('console')) },
-    { label: 'Environments…', click: () => actions.openPage(environmentsPage()) },
-    { type: 'separator' },
-  ];
   const file: MenuItemConstructorOptions = {
     label: text.file,
     submenu: mac
-      ? [...environments, { role: 'close', label: text.closeWindow, accelerator: '' }]
-      : [
-          ...environments,
-          settings,
-          { type: 'separator' },
-          { role: 'quit', label: platform === 'win32' ? text.exit : text.quitShort },
-        ],
+      ? [{ role: 'close', label: text.closeWindow, accelerator: '' }]
+      : [settings, { type: 'separator' }, { role: 'quit', label: platform === 'win32' ? text.exit : text.quitShort }],
   };
   const frontendItems: MenuItemConstructorOptions[] = [
     { label: text.useCustomFrontend, click: () => actions.useCustomFrontend() },
@@ -122,10 +101,6 @@ export function menuTemplate(
     : [];
   const windowItems: MenuItemConstructorOptions[] = [{ role: 'minimize', label: text.minimize }];
   if (mac) windowItems.push({ role: 'zoom', label: text.zoom });
-  const consoles: MenuItemConstructorOptions[] = state.pairedConsoles.map((origin) => ({
-    label: fill(text.openConsole, { origin: literal(origin) }),
-    click: () => actions.openPairedConsole(origin),
-  }));
   return [
     ...app,
     file,
@@ -169,7 +144,6 @@ export function menuTemplate(
       label: text.window,
       submenu: [
         ...windowItems,
-        ...(consoles.length > 0 ? [{ type: 'separator' as const }, ...consoles] : []),
         ...(mac ? [{ type: 'separator' as const }, { role: 'front' as const, label: text.bringAllToFront }] : []),
       ],
     },

@@ -1,13 +1,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-import {
-  lanFromEnv,
-  ManagedPolicyError,
-  PlannedRestartReason,
-  parseServiceEnv,
-  SERVICE_ENV_FILE,
-} from '@ops-console/shared';
+import { ManagedPolicyError, PlannedRestartReason, parseServiceEnv, SERVICE_ENV_FILE } from '@ops-console/shared';
 import { z } from 'zod';
 import { SdkUsageSource } from './accounts/usage-source';
 import { AgentModule } from './agent/agent.module';
@@ -26,9 +20,7 @@ import { ConnectorsModule } from './connectors/connectors.module';
 import { LoopbackGoogleAuth } from './connectors/google-auth';
 import { readGoogleClient } from './connectors/google-client';
 import { startDaemon } from './daemon';
-import { DevicesModule } from './devices/devices.module';
 import { DevtoolsModule } from './devtools/devtools.module';
-import { EnvironmentsModule } from './environments/environments.module';
 import { FeedbackModule } from './feedback/feedback.module';
 import { HealthWatchModule } from './health-watch/health-watch.module';
 import { KeybindingsModule } from './keybindings/keybindings.module';
@@ -43,7 +35,6 @@ import { MaintenanceModule } from './maintenance/maintenance.module';
 import { defaultLauncher } from './mcp/launcher';
 import { McpServersModule } from './mcp/mcp-servers.module';
 import { SdkProbe } from './mcp/probe';
-import { McpClientsModule } from './mcp-clients/mcp-clients.module';
 import { MonitorModule } from './monitor/monitor.module';
 import { PrivacyModule } from './privacy/privacy.module';
 import { ProcessesModule } from './processes/processes.module';
@@ -198,7 +189,6 @@ const daemon = await startDaemon({
   // The page's first requests come before the probes, polls and catch-up scans of a start.
   startup: { delayMs: 3000, gapMs: 1000 },
   writeLog: (line) => process.stdout.write(`${line}\n`),
-  lan: lanFromEnv(process.env.OPS_CONSOLE_LAN),
   logFile: process.env.OPS_CONSOLE_LOG_FILE || null,
   ignoredServiceEnv,
   modules: [
@@ -214,11 +204,9 @@ const daemon = await startDaemon({
     MachineModule.forRoot(),
     PrivacyModule.forRoot(),
     WelcomeModule.forRoot(),
-    DevicesModule.forRoot(),
     FeedbackModule.forRoot(),
     KeybindingsModule.forRoot(),
     ThemesModule.forRoot(),
-    EnvironmentsModule.forRoot(),
     SetupToolsModule.forRoot(),
     BrowserModule.forRoot(),
     ProcessesModule.forRoot(),
@@ -231,7 +219,6 @@ const daemon = await startDaemon({
     }),
     HealthWatchModule.forRoot(),
     MaintenanceModule.forRoot(),
-    McpClientsModule.forRoot(),
     McpServersModule.forRoot({
       probe: new SdkProbe(),
       launcher: defaultLauncher(),

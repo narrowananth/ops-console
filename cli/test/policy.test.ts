@@ -10,7 +10,7 @@ const DOCUMENT = {
   schemaVersion: 1,
   organization: 'Example Corp',
   settings: { 'session_defaults.access_mode': { value: 'supervised', locked: true } },
-  limits: { mcpClients: false },
+  limits: { otlpExport: false },
 };
 const INSTALLED: LoadedPolicy = {
   source: '/etc/ops-console/policy.json',
@@ -50,12 +50,7 @@ async function fakeDaemon(fingerprint: string | null): Promise<Runtime> {
           max_access_mode: null,
           allowed_agents: null,
           locked_account_fields: {},
-          remote_access_modes: null,
-          require_approval: false,
-          pairing_scopes: null,
-          mcp_clients: true,
           otlp_export: true,
-          worktree_layout_commands: true,
           updates: null,
         },
       });
@@ -90,7 +85,7 @@ describe('ops-console policy show', () => {
     expect(result.code).toBe(0);
     expect(result.out).toContain('Managed by Example Corp (/etc/ops-console/policy.json');
     expect(result.out).toContain('session_defaults.access_mode = "supervised" (locked)');
-    expect(result.out).toContain('"mcpClients": false');
+    expect(result.out).toContain('"otlpExport": false');
     expect(result.out).toContain('The running daemon (pid 4242) loaded this policy.');
   });
 

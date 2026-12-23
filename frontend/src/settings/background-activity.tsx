@@ -10,9 +10,8 @@ import { Dropdown } from '../components/ui/dropdown';
 import { Segmented } from '../components/ui/segmented';
 import { Toggle } from '../components/ui/toggle';
 import { useBackgroundActivity, useCleanupSettings, usePatchCleanupSettings } from '../lib/storage-cleanup-queries';
-import { RuleRow } from './cleanup-rules';
 import { ManagedSetting } from './managed-setting';
-import { SettingsFold } from './setting-row';
+import { SettingRow, SettingsFold } from './setting-row';
 
 const PROFILES: { value: BackgroundProfile; label: string; title: string }[] = [
   {
@@ -145,7 +144,7 @@ export function BackgroundActivityRows() {
           ? data?.detects.low_power
           : data?.detects.on_battery;
     return (
-      <RuleRow
+      <SettingRow
         setting={id}
         title={title}
         text={detects === false ? notReported : 'Background fetch and agent checks wait.'}
@@ -157,12 +156,12 @@ export function BackgroundActivityRows() {
           title={detects === false ? notReported : undefined}
           onChange={(on) => override({ [knob]: on })}
         />
-      </RuleRow>
+      </SettingRow>
     );
   };
   return (
     <ManagedSetting path="background_activity" block>
-      <RuleRow
+      <SettingRow
         setting="background-activity"
         title="Background activity"
         text={
@@ -203,13 +202,13 @@ export function BackgroundActivityRows() {
             </span>
           )}
         </div>
-      </RuleRow>
+      </SettingRow>
       <SettingsFold label="Background activity advanced">
         <div className="divide-y divide-line border-t border-line">
           {pauseRow('Pause when this machine is locked', 'pause_when_locked', 'pause-locked')}
           {pauseRow('Pause in Low Power Mode', 'pause_on_low_power', 'pause-low-power')}
           {pauseRow('Pause on battery', 'pause_on_battery', 'pause-battery')}
-          <RuleRow
+          <SettingRow
             setting="pause-client-low-power"
             title="Pause for a browser low on battery"
             text="A tab in a browser running on battery at 20% or less fetches nothing in the background. Browsers without a battery reading never count as low."
@@ -220,8 +219,8 @@ export function BackgroundActivityRows() {
               disabled={!knobs}
               onChange={(pause_on_client_low_power) => override({ pause_on_client_low_power })}
             />
-          </RuleRow>
-          <RuleRow
+          </SettingRow>
+          <SettingRow
             setting="git-fetch-interval"
             title="Git fetch interval"
             text="How often a Repo open in a visible tab is fetched from origin."
@@ -234,8 +233,8 @@ export function BackgroundActivityRows() {
                 onChange={(git_fetch_interval_seconds) => override({ git_fetch_interval_seconds })}
               />
             )}
-          </RuleRow>
-          <RuleRow
+          </SettingRow>
+          <SettingRow
             setting="agent-check-interval"
             title="Agent check interval"
             text="How often the agents' sign-ins and usage are read. Off reads them only at sign-in and while a run goes."
@@ -248,8 +247,8 @@ export function BackgroundActivityRows() {
                 onChange={(provider_check_minutes) => override({ provider_check_minutes })}
               />
             )}
-          </RuleRow>
-          <RuleRow
+          </SettingRow>
+          <SettingRow
             setting="power-active-interval"
             title="Power reading interval"
             text="How often the machine's lock, Low Power Mode and battery are read while it is in use."
@@ -262,8 +261,8 @@ export function BackgroundActivityRows() {
                 onChange={(power_active_seconds) => override({ power_active_seconds })}
               />
             )}
-          </RuleRow>
-          <RuleRow
+          </SettingRow>
+          <SettingRow
             setting="power-idle-interval"
             title="Power reading interval while locked"
             text="How often they are read while the machine is locked."
@@ -276,7 +275,7 @@ export function BackgroundActivityRows() {
                 onChange={(power_idle_seconds) => override({ power_idle_seconds })}
               />
             )}
-          </RuleRow>
+          </SettingRow>
         </div>
       </SettingsFold>
     </ManagedSetting>

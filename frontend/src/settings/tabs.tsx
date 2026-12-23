@@ -8,21 +8,12 @@ export type SettingsTab =
   | 'keybindings'
   | 'notifications'
   | 'accounts'
-  | 'text'
   | 'sessions'
-  | 'worktrees'
-  | 'git-hosts'
   | 'browser'
-  | 'devices'
-  | 'remote'
-  | 'mcp'
-  | 'secrets'
-  | 'environments'
   | 'storage'
   | 'diagnostics'
   | 'archive'
-  | 'about'
-  | 'licenses';
+  | 'about';
 
 const icon = (path: ReactNode) => (
   <svg
@@ -49,7 +40,6 @@ export type SettingsGroup = { name: string; heading: boolean };
 const PREFERENCES: SettingsGroup = { name: 'Preferences', heading: false };
 const AGENTS: SettingsGroup = { name: 'Agents', heading: true };
 const CODE: SettingsGroup = { name: 'Code', heading: true };
-const ACCESS: SettingsGroup = { name: 'Access', heading: true };
 const MORE: SettingsGroup = { name: 'More', heading: true };
 
 export const TABS: { id: SettingsTab; group: SettingsGroup; label: string; sub: string; icon: ReactNode }[] = [
@@ -129,49 +119,14 @@ export const TABS: { id: SettingsTab; group: SettingsGroup; label: string; sub: 
     ),
   },
   {
-    id: 'text',
-    group: AGENTS,
-    label: 'Text generation',
-    sub: 'titles, branches, commits, pull requests',
-    icon: icon(<path d="M4 6h16M4 12h10M4 18h7M17 15l2 2 3-4" />),
-  },
-  {
     id: 'sessions',
     group: AGENTS,
     label: 'Sessions',
-    sub: 'auto-settle, Working section',
+    sub: 'auto-settle, Auto-resume',
     icon: icon(
       <>
         <path d="M4 6h16M4 12h16M4 18h10" />
         <path d="M18 16l2 2 3-4" />
-      </>,
-    ),
-  },
-  {
-    id: 'worktrees',
-    group: CODE,
-    label: 'Worktrees',
-    sub: 'layout, submodules, cleanup',
-    icon: icon(
-      <>
-        <circle cx="6" cy="5" r="2" />
-        <circle cx="6" cy="19" r="2" />
-        <circle cx="18" cy="9" r="2" />
-        <path d="M6 7v10M18 11c0 4-6 3-12 6" />
-      </>,
-    ),
-  },
-  {
-    id: 'git-hosts',
-    group: CODE,
-    label: 'Git hosts',
-    sub: 'accounts for pull requests: a token or CLI sign-in, per Repo',
-    icon: icon(
-      <>
-        <circle cx="6" cy="6" r="2" />
-        <circle cx="18" cy="18" r="2" />
-        <path d="M6 8v4a4 4 0 0 0 4 4h6" />
-        <path d="M14 4l2 2-2 2M16 6h-6" />
       </>,
     ),
   },
@@ -184,68 +139,6 @@ export const TABS: { id: SettingsTab; group: SettingsGroup; label: string; sub: 
       <>
         <rect x="3" y="4" width="18" height="16" rx="2" />
         <path d="M3 9h18M7 6.5h.01M10 6.5h.01" />
-      </>,
-    ),
-  },
-  {
-    id: 'devices',
-    group: CODE,
-    label: 'Devices',
-    sub: 'simulators, emulators, Device sources, agent access',
-    icon: icon(
-      <>
-        <rect x="7" y="2" width="10" height="20" rx="2" />
-        <path d="M11 18h2" />
-      </>,
-    ),
-  },
-  {
-    id: 'remote',
-    group: ACCESS,
-    label: 'Remote access',
-    sub: 'other devices, pairing',
-    icon: icon(
-      <>
-        <rect x="2" y="4" width="13" height="9" rx="1.5" />
-        <rect x="16" y="9" width="6" height="11" rx="1.5" />
-        <path d="M5 17h8M9 13v4" />
-      </>,
-    ),
-  },
-  {
-    id: 'mcp',
-    group: ACCESS,
-    label: 'MCP clients',
-    sub: 'outside agents, Client tokens, the MCP URL',
-    icon: icon(
-      <>
-        <path d="M9 7 5 11l4 4M15 7l4 4-4 4" />
-        <path d="M13 5l-2 14" />
-      </>,
-    ),
-  },
-  {
-    id: 'secrets',
-    group: ACCESS,
-    label: 'Secrets',
-    sub: '1Password references, checking one',
-    icon: icon(
-      <>
-        <circle cx="8" cy="15" r="4" />
-        <path d="M10.85 12.15 19 4M18 5l2 2M15 8l2 2" />
-      </>,
-    ),
-  },
-  {
-    id: 'environments',
-    group: ACCESS,
-    label: 'Environments',
-    sub: 'this machine, SSH hosts, WSL, other consoles',
-    icon: icon(
-      <>
-        <rect x="2" y="3" width="9" height="7" rx="1.5" />
-        <rect x="13" y="14" width="9" height="7" rx="1.5" />
-        <path d="M6.5 10v4a3 3 0 0 0 3 3H13" />
       </>,
     ),
   },
@@ -294,18 +187,6 @@ export const TABS: { id: SettingsTab; group: SettingsGroup; label: string; sub: 
       <>
         <circle cx="12" cy="12" r="9" />
         <path d="M12 11v5M12 8h.01" />
-      </>,
-    ),
-  },
-  {
-    id: 'licenses',
-    group: MORE,
-    label: 'Open-source licenses',
-    sub: 'the packages the console ships and their notices',
-    icon: icon(
-      <>
-        <path d="M4 4h12l4 4v12H4z" />
-        <path d="M8 10h8M8 14h8M8 18h5" />
       </>,
     ),
   },

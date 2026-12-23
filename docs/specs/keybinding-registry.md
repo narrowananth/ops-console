@@ -65,7 +65,7 @@ mouse: moving between Sessions, opening the model picker, sending the queue's ol
    | `session.jump.1` to `.9` | `mod+1` to `mod+9` | `!modelPickerOpen && isDesktop` |
    | `modelPicker.jump.1` to `.9` | `mod+1` to `mod+9` | `modelPickerOpen && isDesktop` |
 
-   `session.recent.next`, `session.recent.previous`, `session.previousTurn`, `session.nextTurn`, `session.popOut` and `session.regenerateTitle`
+   `session.recent.next`, `session.recent.previous`, `session.previousTurn`, `session.nextTurn` and `session.popOut`
    have no default, as in t3code; the operator assigns them.
 3. **`when` clauses** use `!`, `&&`, `||` and parentheses over `terminalFocus`, `terminalOpen`, `previewFocus`,
    `previewOpen`, `rightPanelOpen`, `modelPickerOpen`, `usagePageOpen`, `composerFocus`, `turnRunning`,
@@ -107,8 +107,7 @@ mouse: moving between Sessions, opening the model picker, sending the queue's ol
    - `session.previousTurn` and `.nextTurn` scroll to the previous or next prompt, as the conversation map does.
    - `session.copyReference` copies the open pull request's address, else the Session's link;
      `pullRequest.copyNumber` copies `#n`. The Session header's Copy menu also has Copy link and Copy ID.
-   - `session.settle` and `session.pin` toggle; `session.popOut` opens the Session in a window of its own;
-     `session.regenerateTitle` writes the open Session's title again (`text-generation-model`).
+   - `session.settle` and `session.pin` toggle; `session.popOut` opens the Session in a window of its own.
    - `view.reopenClosed` reopens the last closed right-panel surface or browser tab, newest first, up to 20.
    - `rightPanel.close` closes the active browser tab, else the right panel. A browser keeps `mod+w` and
      `mod+Shift+t` for its own tabs; the desktop app hands them to the page.

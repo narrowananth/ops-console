@@ -28,10 +28,9 @@ grouped, and the Sessions list cannot show Sessions under their Repo.
    its base lacks and none is open, and otherwise disabled with the reason. A branch that is both ahead and behind
    says so and offers Pull first.
 3. Commit and the chains that start with it open the commit dialog. It lists the uncommitted files, each ticked; the
-   operator unticks the ones to leave out. The message is optional: a blank one is written by the Text generator, or
-   from the file names. The dialog's button names the chain (Commit, Commit & push, Commit, push & PR).
-4. Commit, push & PR writes the pull request's title and description the way Create PR's form does (the Text
-   generator, or the branch's commits) and opens it without stopping for the form. Create PR from the menu keeps the
+   operator unticks the ones to leave out. The message is optional: a blank one is written from the file names. The dialog's button names the chain (Commit, Commit & push, Commit, push & PR).
+4. Commit, push & PR writes the pull request's title and description the way Create PR's form does (from the branch's
+   commits) and opens it without stopping for the form. Create PR from the menu keeps the
    form.
 5. A commit runs the Repo's own git hooks (`pre-commit`, `prepare-commit-msg`, `commit-msg`, `post-commit`), from the
    folder `core.hooksPath` names or `.git/hooks`. Their output streams to the progress card line by line. A hook that
@@ -47,7 +46,7 @@ grouped, and the Sessions list cannot show Sessions under their Repo.
    files' text, so one changed byte asks again.
 8. A push is never forced. A branch that moved on origin is rebased onto it and pushed again, as Pull request opening
    does. The push and Create PR on the Repo's default branch are refused; Commit, Commit & push and Commit, push & PR on
-   it offer to move the work to a new branch first, named by the Branch naming rule, and run the same action there.
+   it offer to move the work to a new branch first, named under `ops/`, and run the same action there.
 9. A request may name `expected_branch`. When the checkout is on another branch by the time the action runs, it stops
    with `branch_changed` and nothing runs.
 10. Pull fetches the branch from origin and moves the checkout forward when that is a fast-forward. A diverged branch,
@@ -63,22 +62,21 @@ grouped, and the Sessions list cannot show Sessions under their Repo.
     change after every Git action, after each run, and after the background fetch, without a reload
     (`session.git_changed`).
 
-### Branch naming
+### Branch names
 
-14. Settings › Worktrees has Branch naming: a prefix (`ops/` by default; empty for none), or Semantic, which picks
-    `feat/`, `fix/`, `docs/`, `chore/` or `refactor/` from the commit message's type or first word. Commit on new
-    branch and the default-branch move use it.
+14. Every branch the console makes starts with `ops/`, then the commit message's words, numbered when taken. Commit on
+    new branch and the default-branch move use it.
 
 ### Workspace mode
 
 15. A Session in a Repo works in a Session worktree (the default) or in the Repo folder. New Session has the choice
-    beside the branch; a Repo's Defaults set which one it starts with.
+    beside the branch, set to the worktree.
 16. A Session in Repo folder mode makes no worktree. Its runs, processes, diff and Git actions use the Repo folder, its
     branch is the branch the folder has checked out, switching its branch checks out in the folder, and deleting it
     leaves the folder alone.
 17. The Session panel moves a Session between the two. Moving needs an idle Session and a clean source checkout; it
     says so otherwise. Moving to the Repo folder checks out the Session's branch there (the folder must be clean) and
-    leaves the old worktree for Worktree cleanup. Moving to a worktree makes one on the Session's branch.
+    leaves the old worktree until the Session is deleted. Moving to a worktree makes one on the Session's branch.
 
 ### Opened Repos
 
@@ -95,14 +93,14 @@ grouped, and the Sessions list cannot show Sessions under their Repo.
 22. A Repo can be pinned (it sorts first), hidden (left out of New Session and the Sessions list's Repo filter) and put
     in a Repo group, a name several Repos share. The Repos page lists groups as headings; the Sessions list can group
     Sessions under their Repo, and Repos under their Repo group.
-23. A Repo's Defaults set New Session's workspace mode and Access mode for it.
+23. A Repo's Defaults set New Session's Access mode for it.
 24. A Repo with Auto-pull on has its folder moved forward to origin's default branch after each background fetch, when
     the folder is on the default branch with no changes. Anything else leaves the folder as it is.
 25. A local Repo with no `origin` can be published from its card: a private GitHub repository through `gh`, set as
     `origin` and pushed.
 26. A Clone shows git's progress as a percentage, can be cancelled from the Repos page, and offers Retry after a
     failure. An https address that fails to clone is tried once over ssh, and an ssh one over https.
-27. A Session worktree that Worktree cleanup or a Session's deletion removes is first moved aside under the data folder
+27. A Session worktree that a Session's deletion removes is first moved aside under the data folder
     and then deleted, so a removal cut short leaves no half-deleted worktree in place.
 28. A Repo's Project file may list `worktreeCopy`: ignored files, such as `.env`, copied from the Repo folder into each
     new Session worktree. A missing file is skipped.
@@ -149,7 +147,6 @@ ALTER TABLE repos ADD pinned_at text;
 ALTER TABLE repos ADD hidden_at text;
 ALTER TABLE repos ADD group_name text;
 ALTER TABLE repos ADD auto_pull integer DEFAULT false NOT NULL;
-ALTER TABLE repos ADD default_workspace_mode text;  -- null: worktree
 ALTER TABLE repos ADD default_access_mode text;     -- null: the console's default
 ```
 
@@ -202,12 +199,11 @@ Body `{ mode: "worktree" | "folder" }`. 200 with the Session.
 
 ### `POST /sessions`
 
-Takes `workspace_mode`; the Repo's default when omitted. `Session` carries `workspace_mode`.
+Takes `workspace_mode`; a worktree when omitted. `Session` carries `workspace_mode`.
 
 ### `PATCH /repos/:id`
 
-Takes `color`, `icon`, `pinned`, `hidden`, `group_name`, `auto_pull`, `default_workspace_mode` and
-`default_access_mode`; `Repo` carries them.
+Takes `color`, `icon`, `pinned`, `hidden`, `group_name`, `auto_pull` and `default_access_mode`; `Repo` carries them.
 
 ### `POST /repos/:id/publish`
 
@@ -243,7 +239,6 @@ Server to client: `{ session_id, state: "making" | "setup" | "done" | "failed" |
 - Repos page: the Repo card's Look (colour, icon), Pin, Hide, Group, Defaults, Auto-pull and Publish; clone progress,
   Cancel and Retry; Repo groups as headings.
 - Sessions list: Group by Repo.
-- Settings › Worktrees: Branch naming.
 
 ## Glossary
 
@@ -251,7 +246,6 @@ Server to client: `{ session_id, state: "making" | "setup" | "done" | "failed" |
 - **Push hook approval**: the operator's OK for a Repo's `pre-push` hook as its text is now.
 - **Workspace mode**: where a Session in a Repo works: its Session worktree or the Repo folder.
 - **Opened Repo worktree**: the worktree a Session in worktree mode gets for an Opened Repo.
-- **Branch naming**: the prefix rule for the branches the console makes.
 - **Repo group**: a name several Repos share, shown as one heading.
 - **Auto-pull**: a Repo's choice to move its clean folder forward to origin's default branch after each fetch.
 

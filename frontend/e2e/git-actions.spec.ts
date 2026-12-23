@@ -3,7 +3,7 @@ import { expect, type Page, test, type WebSocketRoute } from '@playwright/test';
 import { fakeSession, type SessionChange } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
-// docs/specs/git-actions.md, Browser seam: 2, 3, 7, 8, 12, 17, 21, 22, 26, 29, and Settings › Worktrees (14, 15).
+// docs/specs/git-actions.md, Browser seam: 2, 3, 7, 8, 12, 15, 17, 21, 22, 26, 29.
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 const NOW = '2026-12-01T09:00:00.000Z';
 
@@ -343,10 +343,10 @@ test('the Setup card shows the Setup script and Cancel stops it (29)', async ({ 
   expect(cancelled).toBe(1);
 });
 
-test('New Session starts in the Repo’s default workspace and leaves hidden Repos out (15, 22)', async ({ page }) => {
+test('New Session starts in the workspace picked and leaves hidden Repos out (15, 22)', async ({ page }) => {
   await session(page, {
     repos: [
-      repo({ default_workspace_mode: 'folder', pinned_at: NOW }),
+      repo({ pinned_at: NOW }),
       repo({ id: 'r3', name: 'legacy-billing', path: '/work/legacy-billing', hidden_at: NOW }),
     ],
   });
@@ -365,9 +365,10 @@ test('New Session starts in the Repo’s default workspace and leaves hidden Rep
   await expect(page.getByRole('option', { name: /orders-api/ })).toBeVisible();
   await expect(page.getByRole('option', { name: /legacy-billing/ })).toHaveCount(0);
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('button', { name: 'Workspace for a new Session in orders-api' })).toContainText(
-    'Repo folder',
-  );
+  const workspace = page.getByRole('button', { name: 'Workspace for a new Session in orders-api' });
+  await expect(workspace).toContainText('Worktree');
+  await workspace.click();
+  await page.getByRole('option', { name: /Repo folder/ }).click();
   await page.getByRole('button', { name: 'Start', exact: true }).click();
   await expect.poll(() => created).toEqual([{ repo_id: 'r1', branch: 'main', workspace_mode: 'folder' }]);
 });
@@ -416,40 +417,4 @@ test('a clone shows git’s progress, Cancel stops it, and Retry clones again (2
   await expect.poll(() => clones.length).toBe(2);
   expect(clones[1]).toMatchObject({ url: 'https://github.com/example/ledger' });
   expect(clones[1]?.clone_id).not.toBe(cloneId);
-});
-
-test('Settings › Worktrees sets the default workspace and Branch naming (14, 15)', async ({ page }) => {
-  const patches: Record<string, unknown>[] = [];
-  let saved: Record<string, unknown> = {};
-  await page.route('**/api/settings', async (route) => {
-    if (route.request().method() === 'PATCH') {
-      const body = route.request().postDataJSON() as Record<string, unknown>;
-      patches.push(body);
-      saved = { ...saved, ...body };
-      return route.fulfill({ json: { data: saved } });
-    }
-    const real = await route.fetch();
-    const body = (await real.json()) as { data: Record<string, unknown> };
-    return route.fulfill({ json: { data: { ...body.data, ...saved } } });
-  });
-  await open(page, '/settings?tab=worktrees');
-  await page.getByRole('button', { name: 'Default workspace' }).click();
-  await page.getByRole('option', { name: /Repo folder/ }).click();
-  // Prefix is already the naming, so picking it again saves nothing.
-  await page.getByRole('button', { name: 'Branch naming' }).click();
-  await page.getByRole('option', { name: /Prefix/ }).click();
-  const prefix = page.getByRole('textbox', { name: 'Branch prefix' });
-  await prefix.fill('team');
-  await expect(page.getByRole('alert')).toContainText('ending in / or -');
-  await prefix.fill('team/');
-  await prefix.press('Enter');
-  await page.getByRole('button', { name: 'Branch naming' }).click();
-  await page.getByRole('option', { name: /Semantic/ }).click();
-  await expect
-    .poll(() => patches)
-    .toEqual([
-      { default_workspace_mode: 'folder' },
-      { branch_naming: { mode: 'prefix', prefix: 'team/' } },
-      { branch_naming: { mode: 'semantic', prefix: 'team/' } },
-    ]);
 });

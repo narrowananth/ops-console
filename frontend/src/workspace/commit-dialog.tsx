@@ -10,7 +10,7 @@ export type CommitChoice = { message: string; file_paths?: string[]; new_branch:
 /**
  * Commits what the agent or the operator changed in the checkout, and runs the rest of the chain (push, pull request)
  * after it. Each uncommitted file is listed ticked; the operator unticks what to leave out. A blank message is written
- * by the Text generator, or from the file names. "Commit on new branch" makes a branch first, named by Branch naming;
+ * from the file names. "Commit on new branch" makes a branch first, named by Branch naming;
  * on the default branch with a push in the chain, that is the only way through.
  */
 export function CommitDialog({
@@ -88,7 +88,7 @@ export function CommitDialog({
           {newBranch
             ? `${branch} is the default branch: the work moves to a new branch first, named by Branch naming. `
             : ''}
-          Untick a file to leave it out. Leave the message blank to have one written from the changes.
+          Untick a file to leave it out. Leave the message blank to have one written from the file names.
         </p>
         <div className="flex items-baseline gap-2 text-sm">
           <span className="text-neutral-700">Branch</span>

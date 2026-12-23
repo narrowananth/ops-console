@@ -16,7 +16,6 @@ import {
   userBinDir,
   wingetInstall,
 } from '../src/machine/package-manager';
-import { findTailscale, tailscalePlaces } from '../src/machine/tailscale-bin';
 import { parseRegPath, registryPath } from '../src/machine/windows-path';
 import { mac } from './fakes/mac-host';
 import { tempDir, writeProgram } from './helpers';
@@ -177,58 +176,6 @@ describe('how each OS installs a program', () => {
       hint: null,
       commands: [{ label: 'winget', command: 'winget install --id Helm.Helm --exact' }],
     });
-  });
-});
-
-describe('Tailscale', () => {
-  it("installs the app from Homebrew's cask on macOS, winget's package on Windows, the distribution's on Linux", () => {
-    expect(installRoute('tailscale', 'darwin', true)).toEqual({
-      kind: 'brew',
-      args: ['install', '--cask', 'tailscale-app'],
-    });
-    expect(installRoute('tailscale', 'win32', false, 'arm64')).toEqual({ kind: 'winget', id: 'Tailscale.Tailscale' });
-    expect(installRoute('tailscale', 'linux', false, 'x64', { manager: 'dnf', sudo: true })).toEqual({
-      kind: 'system',
-      manager: 'dnf',
-      pkgs: ['tailscale'],
-    });
-    expect(installRoute('tailscale', 'linux', false, 'x64', { manager: 'pacman', sudo: false })).toEqual({
-      kind: 'manual',
-      hint: 'Turn Administrator access on to install it with pacman',
-    });
-    // Homebrew on Linux gets no cask, and Debian and Ubuntu carry no package: the vendor's script, to run by hand.
-    expect(installRoute('tailscale', 'linux', true, 'x64', { manager: 'apt-get', sudo: true })).toEqual({
-      kind: 'manual',
-      hint: 'Install Tailscale from tailscale.com/download',
-    });
-    expect(installCommands('tailscale', 'linux', 'x64', 'apt-get')).toEqual([
-      { label: 'Tailscale', command: 'curl -fsSL https://tailscale.com/install.sh | sh' },
-    ]);
-    expect(installCommands('tailscale', 'darwin', 'arm64')).toEqual([
-      { label: 'Homebrew', command: 'brew install --cask tailscale-app' },
-    ]);
-  });
-
-  it("finds the CLI on the login PATH first, else inside the macOS app or Windows' Program Files", async () => {
-    const home = await tempDir('tailscale-home');
-    const app = path.join(home, 'Applications', 'Tailscale.app', 'Contents', 'MacOS');
-    await mkdir(app, { recursive: true });
-    await writeProgram(path.join(app, 'Tailscale'), '#!/bin/sh\n');
-    const macPlaces = tailscalePlaces('darwin', {}, home).filter((place) => place.startsWith(home));
-    expect(macPlaces).toHaveLength(1);
-    expect(findTailscale('', 'darwin', macPlaces)).toBe(path.join(app, 'Tailscale'));
-
-    const bin = await tempDir('tailscale-path');
-    const onPath = await writeProgram(path.join(bin, 'tailscale'), '#!/bin/sh\n');
-    expect(findTailscale(bin, process.platform, macPlaces)).toBe(onPath);
-
-    const programs = await tempDir('tailscale-programs');
-    await mkdir(path.join(programs, 'Tailscale'));
-    await writeFile(path.join(programs, 'Tailscale', 'tailscale.exe'), '');
-    const windowsPlaces = tailscalePlaces('win32', { ProgramFiles: programs });
-    expect(findTailscale('', 'win32', windowsPlaces)).toBe(path.join(programs, 'Tailscale', 'tailscale.exe'));
-
-    expect(findTailscale('', 'linux', [path.join(home, 'none', 'tailscale')])).toBeNull();
   });
 });
 

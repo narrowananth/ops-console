@@ -15,7 +15,6 @@ import {
   type PullRequestPreview,
   pullRequestPreviewQuerySchema,
   reactSchema,
-  Scope,
   type Session,
   setLabelsSchema,
   setReviewersSchema,
@@ -26,7 +25,6 @@ import {
 } from '@ops-console/shared';
 import { z } from 'zod';
 import { parseInput } from '../common/errors';
-import { RequiresScope } from '../remote/route-scope';
 import { PrFixSessionsService } from './pr-fix-sessions.service';
 import { PrHostActionsService } from './pr-host-actions.service';
 import { PrLinksService } from './pr-links.service';
@@ -46,7 +44,6 @@ const commitDiffQuery = z.object({
 const viewParams = z.object({ id: z.string().min(1) });
 
 /** The operator's pull request actions beyond reading, commenting, reviewing and merging, and the saved list views. */
-@RequiresScope(Scope.Sessions)
 @Controller()
 export class PrHostActionsController {
   constructor(

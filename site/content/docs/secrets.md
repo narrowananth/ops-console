@@ -11,7 +11,7 @@ That covers:
 - Connection passwords, tokens and service-account keys;
 - MCP Server variables, and the keys and tokens of Connectors;
 - sign-ins the console makes, such as Google's;
-- a [text generator's](/docs/text-generation/) API key and an account's [custom endpoint](/docs/account-settings/#custom-endpoint) key;
+- an account's [custom endpoint](/docs/account-settings/#custom-endpoint) key;
 - your sudo password, while [Administrator access](/docs/administrator-access/) is on.
 
 The console reads a secret at the moment it needs it and holds it in memory only for that call.
@@ -31,8 +31,7 @@ Every stored secret reads `[redacted]` wherever it would reach you or a Git host
 - pages, the transcript and tool output;
 - the Action Log and the console's log;
 - Terminals output;
-- pull request text and comments the console posts;
-- every device paired through [Remote access](/docs/remote-access/).
+- pull request text and comments the console posts.
 
 Masking never stops a call; only what you see changes. It does not cover Browser panel screenshots and pages, binary files, or data at rest such as the agent's own transcripts.
 

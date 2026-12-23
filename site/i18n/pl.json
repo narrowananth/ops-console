@@ -51,7 +51,7 @@
     "connectorsBody": "Zaloguj się raz dla każdego agenta: GitHub, Jira, Slack, Sentry i inne.",
     "connectorsMore": "Connectory",
     "localTitle": "Działa na twoim komputerze",
-    "localBody": "Serwer nasłuchuje na 127.0.0.1. Włącz dostęp zdalny, aby łączyć się z innych urządzeń przez Tailscale lub swoją sieć; każde jest sparowane z uprawnieniami, które wybierzesz. Sekrety zostają w magazynie sekretów systemu.",
+    "localBody": "Serwer nasłuchuje tylko na 127.0.0.1, więc nic innego w Twojej sieci do niego nie dotrze. Sekrety zostają w magazynie sekretów systemu.",
     "localMore": "Przepływ danych",
     "platforms": "Platformy",
     "macBody": "13.5 lub nowszy, Apple Silicon lub Intel. launchd uruchamia go przy logowaniu.",

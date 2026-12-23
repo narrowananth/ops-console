@@ -27,7 +27,6 @@ const TOOL_BRAND: Record<LocalToolId, BrandSlug> = {
   npx: 'nodejs',
   brew: 'homebrew',
   'cursor-agent': 'cursor',
-  tailscale: 'tailscale',
 };
 
 function ToolIcon({ tool }: { tool: LocalTool }) {

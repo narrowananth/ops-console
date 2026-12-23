@@ -18,26 +18,19 @@ Settings sits at the foot of the sidebar. Its tabs come in five groups; `/settin
 | Tab | What it holds |
 | --- | ------------- |
 | Accounts | [Agent accounts](/docs/claude-accounts/): sign-ins, Auto-switch, defaults and each [account's settings](/docs/account-settings/) |
-| Text generation | The model that writes [Session titles, branch names, commit messages and pull request text](/docs/text-generation/) |
-| Sessions | How the [Sessions list](/docs/session-list/) groups the inbox, the Working section, and Auto-settle |
+| Sessions | [Auto-settle](/docs/session-list/#auto-settle) and Auto-resume |
 
 ## Code
 
 | Tab | What it holds |
 | --- | ------------- |
-| Worktrees | [Worktree](/docs/worktrees/) layout, submodules, and the cleanup rules for each Repo |
-
-## Access
-
-| Tab | What it holds |
-| --- | ------------- |
-| Remote access | [Who reaches the console](/docs/remote-access/), pairing, and Paired devices |
+| Browser | The [Browser panel](/docs/browser/)'s agent access, links, search, new tabs and cookie profiles |
 
 ## More
 
 | Tab | What it holds |
 | --- | ------------- |
-| Storage & privacy | What the console keeps and [deleting it](/docs/privacy-and-cleanup/), cleanup rules, and the database |
+| Storage & privacy | What the console keeps and [deleting it](/docs/privacy-and-cleanup/), how long old logs and browser data stay, and the database |
 | Diagnostics | The daemon log, Trace spans, CPU and memory, child processes and OTLP export. See [Diagnostics](/docs/diagnostics/) |
 | Archive | Archived Sessions, to unarchive or delete |
 | About | The version, the [Update track](/docs/update/) and Update everything |

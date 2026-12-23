@@ -13,7 +13,7 @@ The Sessions inbox only grows. A Session whose pull request merged a week ago si
 
 1. The inbox lists Sessions in four sections, top to bottom: Pinned, Active, Working and Settled. A Session is in exactly one. Settled comes first when a Session is both settled and pinned; then Pinned, then Working, then Active.
 2. Pinned is in the operator's own order, the newest pin on top. Active is in last-active order, newest on top, except for the Sessions the operator dragged to a place, which keep it. Settled is in settle order, newest first.
-3. With the Working section on (the default, a setting of this browser), an Active Session whose run is going (state `working`) shows under Working instead. When the run ends, fails or waits on the operator, the Session goes back to the top of Active. With the setting off, it stays in Active.
+3. An Active Session whose run is going (state `working`) shows under Working instead. When the run ends, fails or waits on the operator, the Session goes back to the top of Active.
 4. The filter tabs (All, Needs you, Running), the Repo picker and the search narrow every section. The search matches settled Sessions as well. Archived Sessions are in no section and no search.
 5. A section's header folds it and keeps its count, as before. Settled starts folded and lists 10 Sessions at a time: "Show more (N)" adds the next 10. A search, or the open Session, shows past the limit.
 
@@ -29,9 +29,8 @@ The Sessions inbox only grows. A Session whose pull request merged a week ago si
 
 ### The Session menu
 
-8b. The row's ⋯ menu, and the same menu in the open Session's header, hold: Pin or Unpin, Settle or Reopen, Add to or Move to group and Remove from group (`session-groups`), **Regenerate title** (`text-generation-model`; it reads Regenerating… while it runs and the toast says Renamed or Kept), **Copy link**, **Copy Session ID**, **Copy branch**, Auto-settle and Archive. Copy reference (the pull request's address, else the Session link) is `mod+shift+c` and the header's Copy menu (`keybinding-registry`).
+8b. The row's ⋯ menu, and the same menu in the open Session's header, hold: Pin or Unpin, Settle or Reopen, **Copy link**, **Copy Session ID**, **Copy branch**, Auto-settle and Archive. Copy reference (the pull request's address, else the Session link) is `mod+shift+c` and the header's Copy menu (`keybinding-registry`).
 8c. After a run ended on a usage limit, the menu adds **Resume** (start the run again now) and **Cancel auto-resume** (while Resume at reset is set for it), as t3code's Limited thread offers.
-8d. `session.regenerateTitle` regenerates the open Session's title; it has no key by default, as in t3code, and Settings › Keybindings binds one.
 
 ### Settle
 
@@ -70,12 +69,12 @@ The Sessions inbox only grows. A Session whose pull request merged a week ago si
 - **Reopen** sets `reopened_at`; the next run start clears it. Auto-settle skips a Session with it set, which is how T3 Code keeps a thread the operator reopened.
 - **Guards (from T3 Code)**: settle refused while a run goes, waits on an Approval or question, or holds a queued message; lifecycle actions and messages refused on an archived Session; reorder refused outside Pinned and Active; archive and unarchive refused when already so; auto-settle checks the rule again against the row it writes, so a message or a reopen that landed while the job read the Git host wins.
 - **closed_at**: each Git host adapter reports when a pull request closed or merged (GitHub `closedAt`, GitLab `closed_at`, Bitbucket `updated_on` once declined).
-- **Settings**: `session_lifecycle` holds the auto-settle rules. The Working section switch is per browser.
+- **Settings**: `session_lifecycle` holds the auto-settle rules.
 
 ## Not required
 
 - **Offline queueing** of settle: the console is local, a failed call shows its error.
-- **Closing idle terminals and running scripts on settle**: left for `repo-project-file` and `worktree-cleanup`.
+- **Closing idle terminals and running scripts on settle**: left for `repo-project-file`.
 - **Per-Repo auto-settle rules**: one set for the console.
 - **Archive refusing while a Spawned Session runs**: Ops Console's Spawned Sessions do not report back to their parent, so T3 Code's delegated-task guard has nothing to protect.
 
@@ -168,7 +167,7 @@ Adds `session_lifecycle`:
 ## UI
 
 - **Sessions inbox**: the four sections. Each row gets a ⋯ menu on hover and focus: Pin or Unpin, Settle or Reopen, Auto-settle (On, Never), Archive. Rows drag as in Behavior 8. The undo toast sits at the foot of the list.
-- **Settings → Sessions**: the auto-settle rules and the Working section switch. Loading, error and saved states as the other panes.
+- **Settings → Sessions**: the auto-settle rules. Loading, error and saved states as the other panes.
 - **Settings → Archive**: the archived list with its search; loading, empty ("No archived Sessions") and error states.
 
 ## Rejected
@@ -194,9 +193,8 @@ None. The change keeps SQLite rows (ADR 0001) and contradicts no ADR.
 
 - **Backend + SQLite** (`backend/test/session-lifecycle.test.ts`, Supertest against the agent daemon): 6, 7, 9, 10, 11, 17, 18, 19, 20, 21, 22, 26, 29 (list and search), and the order routes of 8.
 - **Unit** (same file, the `shared` functions): 1, 2, 3, 25, 28 (the undo plan).
-- **Frontend** (Playwright, `frontend/e2e/session-lifecycle.spec.ts`): 4, 8 (menu path), 24, 27 and the Archive page of 19; `frontend/e2e/session-groups.spec.ts`: 5 (paging), 8a, 8b (Regenerate title, Copy link), 8c (Resume).
+- **Frontend** (Playwright, `frontend/e2e/session-lifecycle.spec.ts`): 4, 5 (paging), 8 (menu path), 8a, 24, 27 and the Archive page of 19; `frontend/e2e/session-list-actions.spec.ts`: 8b (Copy link); `frontend/e2e/goals-and-compact.spec.ts`: 8c (Resume).
 
 ## Out of scope
 
-- Worktree cleanup on settle: `worktree-cleanup`.
 - Settle scripts: `repo-project-file`.

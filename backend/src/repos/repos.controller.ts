@@ -25,8 +25,6 @@ import {
   type IssueTracker,
   importFolderSchema,
   importRepoSchema,
-  LayoutCommandKind,
-  layoutApprovalBodySchema,
   type NewRepoResult,
   newRepoSchema,
   PROJECT_FILE_NAME,
@@ -36,12 +34,10 @@ import {
   removeRepoQuerySchema,
   renameRepoSchema,
   repoActionsBodySchema,
-  Scope,
 } from '@ops-console/shared';
 import type { Response } from 'express';
 import { z } from 'zod';
 import { ApiError, parseInput } from '../common/errors';
-import { RequiresScope } from '../remote/route-scope';
 import { FOLDER_PICKER, type FolderPicker } from './folder-picker';
 import { OPEN_PR_BRANCHES, type OpenPrBranches } from './open-pr-branches';
 import { checkActionNames, ProjectFileService } from './project-file.service';
@@ -49,9 +45,7 @@ import { ReposService } from './repos.service';
 
 const idParams = z.object({ id: z.string().min(1) });
 const cloneParams = z.object({ clone_id: z.string().min(1) });
-const layoutParams = z.object({ id: z.string().min(1), kind: z.enum(LayoutCommandKind) });
 
-@RequiresScope(Scope.Settings)
 @Controller('repos')
 export class ReposController {
   constructor(
@@ -170,23 +164,6 @@ export class ReposController {
     const text = await readFile(path.join(repo.path, PROJECT_FILE_NAME), 'utf8').catch(() => null);
     if (text === null) throw new ApiError(404, ErrorCode.NotFound, `${repo.name} has no ${PROJECT_FILE_NAME}`);
     return { data: { name: PROJECT_FILE_NAME, text } };
-  }
-
-  /** The operator approves the exact text of a Worktree layout command they read. */
-  @Post(':id/layout-approvals')
-  @HttpCode(204)
-  async approveLayout(@Param() params: unknown, @Body() body: unknown): Promise<void> {
-    const { id } = parseInput(idParams, params, 'params');
-    const { kind, command } = parseInput(layoutApprovalBodySchema, body, 'body');
-    await this.projectFile.approve(this.repos.rowOf(id), kind, command);
-  }
-
-  @Delete(':id/layout-approvals/:kind')
-  @HttpCode(204)
-  revokeLayout(@Param() params: unknown): void {
-    const { id, kind } = parseInput(layoutParams, params, 'params');
-    this.repos.rowOf(id);
-    this.projectFile.revoke(id, kind);
   }
 
   /** The Repo's icon: the Project file's `iconPath`, then the usual places; 404 when it has none. */

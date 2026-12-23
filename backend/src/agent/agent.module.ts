@@ -15,8 +15,6 @@ import { ActionLogService } from '../action-log/action-log.service';
 import { ApprovalsService } from '../action-log/approvals.service';
 import { SkillPacksController, SkillsController } from '../skills/skills.controller';
 import { SkillsService } from '../skills/skills.service';
-import { TextGenerationController } from '../text-generation/text-generation.controller';
-import { TextGenerationService } from '../text-generation/text-generation.service';
 import { TriggersService } from '../triggers/triggers.service';
 import { AccessCeilingController } from './access-ceiling.controller';
 import { AccountUsage } from './account-usage';
@@ -28,8 +26,6 @@ import { AgentUsageReaders } from './agent-usage-readers';
 import { Attachments } from './attachments';
 import { ClaudeModeLimits } from './claude-mode-limits';
 import { CommandReceipts } from './command-receipts';
-import { CompactedCopies } from './compacted-copies';
-import { Compaction } from './compaction';
 import { ConnectionLookup } from './connection-lookup';
 import { ConsoleToolsBridgeController, ConsoleToolsBridges } from './console-tools-bridges';
 import { AgentDrivers } from './drivers/agent-drivers';
@@ -49,7 +45,6 @@ import { McpApps } from './mcp-apps';
 import { MessageInterceptors } from './message-interceptors';
 import { MessageSearchController, MessageSearchService } from './message-search';
 import { OutputFiles } from './output-files';
-import { PromptSuggestions } from './prompt-suggestions';
 import { ReachableConnections } from './reachable-connections';
 import { RepoSessionDefaultsController } from './repo-session-defaults.controller';
 import { ResumeAtReset } from './resume-at-reset';
@@ -64,8 +59,6 @@ import { AgentRuntime } from './runtime';
 import { SessionCommands } from './session-commands';
 import { SessionFanOut } from './session-fan-out';
 import { SessionForks } from './session-forks';
-import { SessionGroups } from './session-groups';
-import { SessionGroupsController } from './session-groups.controller';
 import { SessionKinds } from './session-kinds';
 import { SessionLifecycle } from './session-lifecycle';
 import { AccountUsageController, AgentRunsController, SessionsController } from './sessions.controller';
@@ -100,8 +93,6 @@ export class AgentModule {
         SkillPacksController,
         SkillMenuController,
         ConsoleToolsBridgeController,
-        TextGenerationController,
-        SessionGroupsController,
         AgentPagesController,
         MessageSearchController,
         AccessCeilingController,
@@ -119,9 +110,6 @@ export class AgentModule {
         RunRegistry,
         CommandReceipts,
         AgentRuntimeSettings,
-        CompactedCopies,
-        Compaction,
-        PromptSuggestions,
         ClaudeModels,
         SessionKinds,
         MessageInterceptors,
@@ -168,13 +156,11 @@ export class AgentModule {
         HandoffSettings,
         AgentRuntime,
         SessionLifecycle,
-        SessionGroups,
         TriggersService,
         SkillsService,
         SkillMenuService,
         AgentSkills,
         AgentUsageReaders,
-        TextGenerationService,
       ],
       exports: [
         RunRegistry,
@@ -191,12 +177,10 @@ export class AgentModule {
         ActionLogService,
         AgentRuntime,
         SessionLifecycle,
-        SessionGroups,
         AccountsService,
         AccountSettingsStore,
         TriggersService,
         SkillsService,
-        TextGenerationService,
         TurnCheckpoints,
       ],
     };

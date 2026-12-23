@@ -180,14 +180,9 @@ export type MergeOptions = {
   message: string | null;
 };
 
-/** Where a Repo's pull requests live and who reads them: its host, server and Git host account. */
-export type HostTarget = { host: GitHost; hostServer: string | null; hostAccountId: string | null };
-
 export interface GitHosts {
   /** False for a host whose adapter has not landed: lists across Repos leave it out. */
   supports(host: GitHost): boolean;
-  /** The host's public server, through the default sign-in. */
+  /** The host's public server, through its CLI's sign-in. */
   for(host: GitHost): GitHostAdapter;
-  /** A Repo's server, through its Git host account when it has one. */
-  forRepo(target: HostTarget): GitHostAdapter;
 }

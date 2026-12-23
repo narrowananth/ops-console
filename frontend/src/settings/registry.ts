@@ -8,8 +8,6 @@ import {
   PRIVACY_SETTING,
   type RepoSettingId,
   STORAGE_CLEANUP_SETTING,
-  WORKTREE_CLEANUP_SETTING,
-  WORKTREE_SUBMODULES_SETTING,
 } from '@ops-console/shared';
 import { ALERT_HEALTH_KEY } from '../agent-runs/alerts';
 import { OPEN_PULL_REQUESTS_KEY } from '../app/web-links';
@@ -28,14 +26,13 @@ import {
 import { FOLLOW_UP_KEY } from '../lib/follow-up';
 import { IN_APP_KEY, MODE_KEY, SCREEN_READER_KEY, WINDOW_TITLE_KEY } from '../notifications/settings';
 import { DIFF_SETTINGS } from '../workspace/diff-settings';
-import { WORKING_SECTION_KEY } from '../workspace/inbox-settings';
 import { SIDE_CHAT_OPEN_IN_KEY } from '../workspace/side-chats';
 import { type SettingsTab, TABS } from './tabs';
 
 /**
  * Where a setting's value lives, so Reset and Restore defaults can put it back: a value this browser keeps under a key
  * (`lib/remember`), a daemon setting or one field of it (`GET /settings`), the theme or display size, or nowhere a reset
- * reaches (an action, a list, a choice made through its own flow such as Remote access).
+ * reaches (an action, a list, a choice made through its own flow).
  */
 export type SettingStore =
   | { kind: 'browser'; key: string }
@@ -437,50 +434,6 @@ export const SETTINGS: SettingEntry[] = [
     label: 'Update agent CLIs automatically',
     store: daemon(AGENT_CLI_AUTO_UPDATE),
   },
-  // Text generation
-  {
-    id: 'text-generator',
-    tab: 'text',
-    section: 'Text generation',
-    label: 'Text generator',
-    keywords: 'titles model api',
-    store: daemon('text_generation', 'generator_id'),
-    repo: ['text_generation.generator_id'],
-  },
-  {
-    id: 'source-control-generator',
-    tab: 'text',
-    section: 'Text generation',
-    label: 'Source control generator',
-    keywords: 'commit branch pull request',
-    store: daemon('text_generation', 'source_control_generator_id'),
-    repo: ['text_generation.source_control_generator_id'],
-  },
-  {
-    id: 'writing-style',
-    tab: 'text',
-    section: 'Text generation',
-    label: 'Writing style',
-    keywords: 'conventional commits',
-    store: daemon('text_generation', 'style'),
-    repo: ['text_generation.style', 'text_generation.custom_instructions'],
-  },
-  {
-    id: 'title-instructions',
-    tab: 'text',
-    section: 'Text generation',
-    label: 'Session title instructions',
-    store: daemon('text_generation', 'title_instructions'),
-    repo: ['text_generation.title_instructions'],
-  },
-  {
-    id: 'prompt-suggestions',
-    tab: 'text',
-    section: 'Text generation',
-    label: 'Prompt suggestions',
-    keywords: 'next message predict',
-    store: daemon(AGENT_RUNTIME_SETTING, 'prompt_suggestions'),
-  },
   // Sessions
   {
     id: 'settle-after-days',
@@ -507,111 +460,12 @@ export const SETTINGS: SettingEntry[] = [
     repo: ['session_lifecycle.auto_settle_keep_pull_requests'],
   },
   {
-    id: 'working-section',
-    tab: 'sessions',
-    section: 'Inbox',
-    label: 'Working section',
-    store: browser(WORKING_SECTION_KEY),
-  },
-  { id: 'session-groups', tab: 'sessions', section: 'Inbox', label: 'Session groups', store: NONE },
-  {
     id: 'auto-resume',
     tab: 'sessions',
     section: 'Usage limits',
     label: 'Auto-resume',
     keywords: 'limit reset',
     store: daemon(AGENT_RUNTIME_SETTING, 'auto_resume_limited'),
-  },
-  {
-    id: 'idle-compaction',
-    tab: 'sessions',
-    section: 'Compaction',
-    label: 'Compact idle Sessions',
-    store: daemon(AGENT_RUNTIME_SETTING, 'idle_compaction'),
-  },
-  {
-    id: 'background-compaction',
-    tab: 'sessions',
-    section: 'Compaction',
-    label: 'Background compaction',
-    store: daemon(AGENT_RUNTIME_SETTING, 'background_compaction'),
-  },
-  {
-    id: 'auto-compact-window',
-    tab: 'sessions',
-    section: 'Compaction',
-    label: 'Auto-compact after',
-    keywords: 'tokens window',
-    store: daemon(AGENT_RUNTIME_SETTING, 'auto_compact_window'),
-  },
-  {
-    id: 'remembered-approvals',
-    tab: 'sessions',
-    section: 'Remembered approvals',
-    label: 'Remembered approvals',
-    keywords: 'always allow',
-    store: NONE,
-  },
-  // Worktrees
-  {
-    id: 'worktree-cleanup',
-    tab: 'worktrees',
-    section: 'Cleanup',
-    label: 'Automatic worktree cleanup',
-    keywords: 'delete merged inactive settled unchanged',
-    store: daemon(WORKTREE_CLEANUP_SETTING),
-    repo: ['worktree_cleanup'],
-  },
-  {
-    id: 'cleanup-settled',
-    tab: 'worktrees',
-    section: 'Cleanup',
-    label: 'Delete settled worktrees',
-    keywords: 'advanced',
-    store: daemon(WORKTREE_CLEANUP_SETTING, 'settled_after_days'),
-  },
-  {
-    id: 'cleanup-unchanged',
-    tab: 'worktrees',
-    section: 'Cleanup',
-    label: 'Delete unchanged worktrees',
-    keywords: 'advanced',
-    store: daemon(WORKTREE_CLEANUP_SETTING, 'unchanged'),
-  },
-  {
-    id: 'cleanup-keep-changes',
-    tab: 'worktrees',
-    section: 'Cleanup',
-    label: 'Keep worktrees with local changes',
-    keywords: 'advanced untracked',
-    store: daemon(WORKTREE_CLEANUP_SETTING, 'keep_when'),
-  },
-  {
-    id: 'worktree-submodules',
-    tab: 'worktrees',
-    section: 'Submodules',
-    label: 'Submodules',
-    keywords: 'recursive git',
-    store: daemon(WORKTREE_SUBMODULES_SETTING),
-    repo: ['worktree_submodules'],
-  },
-  { id: 'worktree-layout', tab: 'worktrees', section: 'Worktree layout', label: 'Worktree layout', store: NONE },
-  // Remote access
-  {
-    id: 'remote-access',
-    tab: 'remote',
-    section: 'Remote access',
-    label: 'Who can reach the console',
-    keywords: 'network tailscale lan port',
-    store: NONE,
-  },
-  {
-    id: 'paired-devices',
-    tab: 'remote',
-    section: 'Paired devices',
-    label: 'Paired devices',
-    keywords: 'pairing phone scopes',
-    store: NONE,
   },
   // Storage & privacy
   {

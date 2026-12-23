@@ -8,7 +8,6 @@
 {
   "$schema": "https://opsconsole.org/schema/ops-console.json",
   "iconPath": "public/logo.svg",
-  "worktreeSubmodules": "top-level",
   "scripts": [
     { "name": "Install", "command": "pnpm install", "icon": "configure", "runOnWorktreeCreate": true },
     { "name": "Dev", "command": "pnpm dev", "previewUrl": "http://localhost:5173", "autoOpenPreview": true, "stopOnSettle": true },
@@ -23,9 +22,8 @@ Comments and trailing commas are fine. An editor checks the file against the [sc
 | --- | ------------ |
 | `scripts` | Up to 50 Actions |
 | `iconPath` | The Repo's icon, a file inside the Repo |
-| `worktreeSubmodules` | `recursive`, `top-level` or `none` |
 | `worktreeSparsePatternsPath` | A file of sparse-checkout patterns; new worktrees check out only what they match |
-| `worktreeLayout` | `create` and `remove` commands that make and remove worktrees in place of the console |
+| `worktreeCopy` | Ignored files, such as `.env`, copied from the Repo folder into each new worktree |
 | `ignoreRepositories` | Folders to leave out when you import a folder of repositories |
 
 ## Actions
@@ -51,8 +49,3 @@ When a Session settles, its `stopOnSettle` processes stop, then the Settle scrip
 
 Pull request Sessions, Verifications and Fixes run no Setup script.
 
-## Worktree layout
-
-`worktreeLayout.create` makes the Session worktree in place of the console; `worktreeLayout.remove` runs before the console removes one. Each runs only once you approve its exact text on this machine, from the Repo card or Settings › Worktrees › Worktree layout. Changing one character asks again.
-
-Settings › Worktrees › Submodules overrides `worktreeSubmodules` on this machine, and each Repo can override both.

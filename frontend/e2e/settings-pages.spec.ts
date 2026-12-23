@@ -21,7 +21,6 @@ const repo = (id: string, name: string) => ({
   dirty: false,
   missing: false,
   session_count: 1,
-  worktree_cleanup: null,
 });
 
 test.describe('Settings › Archive', () => {

@@ -42,7 +42,6 @@ import {
   warmSession,
 } from '../lib/queries';
 import { useStored } from '../lib/remember';
-import { useCleanTranscript } from '../lib/text-generation-queries';
 import { useAttachments } from './attachments';
 import { CiteChips } from './cite-chips';
 import { addCites, clearCites, useCites, withCites } from './cites';
@@ -59,7 +58,6 @@ import { overBy } from './message-length';
 import { takesSeveralModels, useModelSelection } from './model-selection';
 import { draftPicksKey, useElementPicks } from './picked-elements';
 import { type RecallPosition, recallEntries, stepRecall } from './prompt-recall';
-import { SuggestionChip, useOfferedSuggestion } from './prompt-suggestion';
 import { closeQueuedEdit, openQueuedEdit, readQueuedEdit, useQueuedEdit } from './queued-edit';
 import { type UnpackedMessage, unpackMessage } from './queued-message';
 import { RemoveQueued } from './remove-queued';
@@ -258,15 +256,6 @@ export function SessionComposer({
   const sendLength = (edit ? message.text : withReviewComments(withCites(message.text, cites), comments)).trim().length;
   const tooLong = overBy(sendLength) > 0;
   const [question] = useQuestions(id).data ?? [];
-  const offered = useOfferedSuggestion(
-    id,
-    messages,
-    !running && !edit && !question && text.trim() === '' && attachments.items.length === 0,
-  );
-  const takeSuggestion = (suggested: string) => {
-    setText(suggested);
-    requestAnimationFrame(() => editor.current?.focusEnd());
-  };
   // Why a steer went to the queue, what the stash did: under the box until the next send.
   const [note, setNote] = useState<ComposerNote | null>(null);
   const steerKey = useShortcutLabel('session.steerQueuedMessage');
@@ -432,17 +421,6 @@ export function SessionComposer({
   // ArrowUp with the cursor on the first line of an empty box brings back the Session's earlier prompts, and ArrowDown
   // goes forward (t3code recall). A box holding files or elements keeps its arrows.
   const onKey = (event: KeyboardEvent): boolean => {
-    // Tab takes the suggested next message into the empty box; Escape dismisses it.
-    if (offered && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey) {
-      if (event.key === 'Tab') {
-        takeSuggestion(offered.text);
-        return true;
-      }
-      if (event.key === 'Escape') {
-        offered.dismiss();
-        return true;
-      }
-    }
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return false;
     if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || event.isComposing) return false;
     if (edit || question || attachments.items.length > 0 || elements.picks.length > 0 || carried.length > 0)
@@ -527,34 +505,6 @@ export function SessionComposer({
     const newest = queued.at(-1);
     if (!newest || edit || question || !ownsKeys() || !editor.current?.caretAtStart()) return false;
     startEdit(newest);
-  });
-
-  // Clean up transcript: the selection in the box, else the whole draft, tidied by the text generator (t3code's
-  // transcript post-processing, for text the operator dictated).
-  const cleanup = useCleanTranscript();
-  useCommand('composer.cleanTranscript', () => {
-    if (cleanup.isPending || !ownsKeys()) return false;
-    const picked = editor.current?.selection() ?? null;
-    const transcript = picked?.text ?? active.text;
-    if (transcript.trim() === '') return false;
-    setNote({ text: 'Cleaning up the transcript…', tone: 'info' });
-    const draftBefore = active.text;
-    cleanup.mutate(
-      { transcript, before: picked?.before ?? '', after: picked?.after ?? '' },
-      {
-        onSuccess: (cleaned) => {
-          setNote(null);
-          if (picked === null) {
-            // Typed over meanwhile: the operator's newer words win.
-            if (active.text === draftBefore) active.setText(cleaned);
-            return;
-          }
-          if (editor.current?.selection()?.text === picked.text) editor.current.insertText(cleaned);
-          else setNote({ text: 'The selection changed; the cleaned text was not put in.', tone: 'warning' });
-        },
-        onError: (failure) => setNote({ text: failure.message, tone: 'warning' }),
-      },
-    );
   });
 
   const busy =
@@ -719,15 +669,6 @@ export function SessionComposer({
         )}
         {cites.length > 0 && !edit && <CiteChips sessionId={id} cites={cites} />}
         {comments.length > 0 && <ReviewCommentChips sessionId={id} comments={comments} />}
-        {offered && (
-          <div className="pb-1.5">
-            <SuggestionChip
-              text={offered.text}
-              onAccept={() => takeSuggestion(offered.text)}
-              onDismiss={offered.dismiss}
-            />
-          </div>
-        )}
         <MessageBox
           session={session}
           repos={repos}

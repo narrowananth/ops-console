@@ -11,7 +11,6 @@ import {
   DiffSource,
   GitHost,
   gitHostOf,
-  type HostServer,
   type SessionDiff,
   type SessionDiffFile,
   SessionDiffStatus,
@@ -648,11 +647,11 @@ export class Git {
     return (await this.try(dir, ['cat-file', '-e', 'HEAD:.gitmodules'])) !== null;
   }
 
-  /** Checks out the worktree's submodules, the nested ones too with `recursive`. Throws with git's first line. */
-  async updateSubmodules(dir: string, recursive: boolean): Promise<void> {
+  /** Checks out the worktree's submodules, the nested ones too. Throws with git's first line. */
+  async updateSubmodules(dir: string): Promise<void> {
     await this.must(
       dir,
-      ['submodule', 'update', '--init', ...(recursive ? ['--recursive'] : [])],
+      ['submodule', 'update', '--init', '--recursive'],
       { GIT_TERMINAL_PROMPT: '0' },
       SUBMODULE_TIMEOUT_MS,
     );
@@ -1014,56 +1013,6 @@ export class Git {
     return { from, to: await this.head(dir) };
   }
 
-  /** Stages every change in `dir`, or only `paths`, and reads what the commit would hold: the file summary and the patch. */
-  async stagedChanges(dir: string, paths: string[] | null = null): Promise<{ summary: string; patch: string }> {
-    const only = paths === null ? [] : ['--', ...paths];
-    await this.must(dir, ['add', '--all', ...only]);
-    const [summary, patch] = await Promise.all([
-      this.try(dir, ['diff', '--cached', '--stat', ...only]),
-      this.try(dir, ['diff', '--cached', '--no-color', ...only]),
-    ]);
-    return { summary: summary?.trim() ?? '', patch: patch ?? '' };
-  }
-
-  /** The 20 newest commit subjects, merges left out; none when git cannot read them. */
-  async recentSubjects(dir: string): Promise<string[]> {
-    const out = await this.try(dir, [
-      'log',
-      '-n',
-      '20',
-      '--no-merges',
-      '--no-show-signature',
-      '--encoding=UTF-8',
-      '--pretty=format:%s',
-    ]);
-    return (out ?? '')
-      .split('\n')
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0);
-  }
-
-  /**
-   * What `branch` adds to `origin/<base>` (the local `base` without it): one line per commit, the diff stat and the
-   * patch. Empty when either is missing.
-   */
-  async rangeContext(
-    dir: string,
-    base: string,
-    branch: string,
-  ): Promise<{ commitSummary: string; diffSummary: string; diffPatch: string }> {
-    for (const from of [`refs/remotes/origin/${base}`, `refs/heads/${base}`]) {
-      const range = `${from}...refs/heads/${branch}`;
-      const commits = await this.try(dir, ['log', '--oneline', '--no-color', `${from}..refs/heads/${branch}`]);
-      if (commits === null) continue;
-      const [stat, patch] = await Promise.all([
-        this.try(dir, ['diff', '--stat', '--no-color', range]),
-        this.try(dir, ['diff', '--no-color', range]),
-      ]);
-      return { commitSummary: commits.trim(), diffSummary: stat?.trim() ?? '', diffPatch: patch ?? '' };
-    }
-    return { commitSummary: '', diffSummary: '', diffPatch: '' };
-  }
-
   /** How many commits `branch` has that `origin/<base>` (the local `base` without it) lacks; 0 when either is missing. */
   async commitsAhead(dir: string, base: string, branch: string): Promise<number> {
     for (const from of [`refs/remotes/origin/${base}`, `refs/heads/${base}`]) {
@@ -1313,26 +1262,17 @@ function azureSlug(hostname: string, path: string): string | null {
   return parts.map((part) => decodeURIComponent(part)).join('/');
 }
 
-/**
- * The host, `owner/name` and self-hosted server an `origin` URL points at. `servers` are the self-hosted servers the
- * operator added a Git host account for; any other host is `local`. `server` is null on a host's public server.
- */
-export function parseRemote(
-  url: string | null,
-  servers: readonly HostServer[] = [],
-): { host: GitHost; slug: string | null; server: string | null } {
-  if (url === null) return { host: GitHost.Local, slug: null, server: null };
+/** The host and `owner/name` an `origin` URL points at; a host other than the public ones is `local`. */
+export function parseRemote(url: string | null): { host: GitHost; slug: string | null } {
+  if (url === null) return { host: GitHost.Local, slug: null };
   const { hostname, slug } = splitRemote(url);
-  const host = hostname === null ? GitHost.Local : gitHostOf(hostname, servers);
-  if (host === GitHost.Local || hostname === null || slug === null)
-    return { host: GitHost.Local, slug: null, server: null };
-  const own = servers.some((one) => one.server === hostname);
-  const server = own ? hostname : null;
+  const host = hostname === null ? GitHost.Local : gitHostOf(hostname);
+  if (host === GitHost.Local || hostname === null || slug === null) return { host: GitHost.Local, slug: null };
   if (host === GitHost.AzureDevops) {
     const azure = azureSlug(hostname, slug);
-    return azure === null ? { host: GitHost.Local, slug: null, server: null } : { host, slug: azure, server };
+    return azure === null ? { host: GitHost.Local, slug: null } : { host, slug: azure };
   }
-  return { host, slug, server };
+  return { host, slug };
 }
 
 /** The files with their totals, as the Diff panel shows them. */

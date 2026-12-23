@@ -150,8 +150,6 @@ export function toSession(row: SessionRow, pullRequests: OpenedPullRequest[], qu
     unread: unreadOf(row),
     can_mark_unread: hasReadableTurn(row),
     auto_settle: row.autoSettle,
-    group_id: row.groupId,
-    group_order: row.groupOrder,
     side_chat_of: null,
     side_chats: [],
     goal: goalOf(row.goal),

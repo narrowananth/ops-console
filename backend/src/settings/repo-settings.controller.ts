@@ -1,8 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Put, Query } from '@nestjs/common';
-import { putRepoSettingSchema, type RepoSettingOverride, Scope, type Settings } from '@ops-console/shared';
+import { putRepoSettingSchema, type RepoSettingOverride, type Settings } from '@ops-console/shared';
 import { z } from 'zod';
 import { parseInput } from '../common/errors';
-import { RequiresScope } from '../remote/route-scope';
 import { RepoSettingsService } from './repo-settings.service';
 
 const repoParams = z.object({ id: z.string().min(1) });
@@ -10,7 +9,6 @@ const settingParams = repoParams.extend({ setting_id: z.string().min(1) });
 const resetAllQuery = z.object({ repo_id: z.union([z.string(), z.array(z.string())]).optional() });
 
 /** Repo overrides and the defaults the inheritance chain ends in (docs/specs/settings-scopes.md). */
-@RequiresScope(Scope.Settings)
 @Controller()
 export class RepoSettingsController {
   constructor(@Inject(RepoSettingsService) private readonly repoSettings: RepoSettingsService) {}

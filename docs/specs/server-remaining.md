@@ -1,7 +1,7 @@
 # Server runtime: what was left
 
 **Status:** shipped
-**Design:** Settings › Diagnostics, Settings › Secrets, Settings › Remote access, the command palette, the composer
+**Design:** Settings › Diagnostics, Settings › Remote access, the command palette, the composer
 
 ## Problem
 
@@ -43,8 +43,7 @@ deleted, and could not be handed to a Session the agent spawned.
 
 11. Any stored secret, or a string inside a stored JSON secret, may be an `op://vault/item/field` Secret reference. The
     Keychain keeps the reference; every reader gets the secret through the 1Password CLI, held in memory five minutes
-    and masked from then on. Settings › Secrets shows whether `op` is installed and signed in, sets the account, checks
-    a reference without showing it, and lists the items holding references.
+    and masked from then on.
 
 ### Terminals, Remote access, replies
 

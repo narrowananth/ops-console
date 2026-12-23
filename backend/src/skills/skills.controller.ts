@@ -1,7 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post } from '@nestjs/common';
 import {
   createSkillSchema,
-  Scope,
   type Skill,
   type SkillList,
   type SkillPack,
@@ -10,12 +9,10 @@ import {
 } from '@ops-console/shared';
 import { z } from 'zod';
 import { parseInput } from '../common/errors';
-import { RequiresScope } from '../remote/route-scope';
 import { SkillsService } from './skills.service';
 
 const idParams = z.object({ id: z.string().min(1) });
 
-@RequiresScope(Scope.Settings)
 @Controller('skills')
 export class SkillsController {
   constructor(@Inject(SkillsService) private readonly skills: SkillsService) {}
@@ -43,7 +40,6 @@ export class SkillsController {
   }
 }
 
-@RequiresScope(Scope.Settings)
 @Controller('skill-packs')
 export class SkillPacksController {
   constructor(@Inject(SkillsService) private readonly skills: SkillsService) {}

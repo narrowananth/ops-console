@@ -5,12 +5,5 @@
     "jsx": "react-jsx",
     "types": ["vite/client", "node"]
   },
-  "include": [
-    "src",
-    "e2e",
-    "vite.config.ts",
-    "desktop-frontend-plugin.ts",
-    "licenses-plugin.ts",
-    "playwright.config.ts"
-  ]
+  "include": ["src", "e2e", "vite.config.ts", "desktop-frontend-plugin.ts", "playwright.config.ts"]
 }

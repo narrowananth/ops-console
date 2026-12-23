@@ -20,7 +20,6 @@ import type {
   GitHosts,
   HostComment,
   HostPullRequest,
-  HostTarget,
   MergeOptions,
   NewHostComment,
   NewPullRequest,
@@ -82,8 +81,6 @@ export class FakeGitHost implements GitHostAdapter, GitHosts {
   /** What the host lets the console do; every action unless a test takes some away. */
   capabilities: PrCapability[] = Object.values(PrCapability);
   methods: PrMergeMethod[] = [PrMergeMethod.Squash, PrMergeMethod.Merge, PrMergeMethod.Rebase];
-  /** Every Repo target asked for through `forRepo`. */
-  readonly targets: HostTarget[] = [];
   readonly edits: { number: number; edit: PullRequestEdit }[] = [];
   readonly deletedBranches: string[] = [];
   readonly updatedBranches: number[] = [];
@@ -123,11 +120,6 @@ export class FakeGitHost implements GitHostAdapter, GitHosts {
       throw new ApiError(502, ErrorCode.UpstreamFailed, `${host} pull requests are not supported yet`);
     }
     return this;
-  }
-
-  forRepo(target: HostTarget): GitHostAdapter {
-    this.targets.push(target);
-    return this.for(target.host);
   }
 
   private check(): void {

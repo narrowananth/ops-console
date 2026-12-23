@@ -4,7 +4,6 @@ import {
   cssFontFamily,
   DEFAULT_APPEARANCE,
   DEFAULT_FONT_STACKS,
-  type EffortDisplay,
   type EnvironmentMarker,
   FONT_SIZES,
   type FontSlot,
@@ -79,11 +78,6 @@ const HTML_PREVIEW_OPTIONS: { value: HtmlPreviewWidth; label: string; title: str
   { value: 'full', label: 'Full', title: "Pages fill the conversation's width" },
 ];
 
-const EFFORT_DISPLAY_OPTIONS: { value: EffortDisplay; label: string; title: string }[] = [
-  { value: 'word', label: 'Word', title: 'Opus High' },
-  { value: 'bars', label: 'Bars', title: 'Opus and a bar for each step of effort' },
-];
-
 const MARKER_OPTIONS: { value: EnvironmentMarker; label: string; title: string }[] = [
   { value: 'band', label: 'Band', title: "A striped band behind the sidebar's name" },
   { value: 'pill', label: 'Pill', title: "A pill beside the sidebar's name" },
@@ -112,15 +106,6 @@ export function SessionViewSection() {
             value={settings.htmlPreviewWidth}
             onChange={(htmlPreviewWidth) => setAppearance({ htmlPreviewWidth })}
             options={HTML_PREVIEW_OPTIONS}
-          />
-        </NotifyRow>
-        <NotifyRow title="Effort display" text="How the composer's model button shows the Session's effort.">
-          <Segmented
-            label="Effort display"
-            hideLabel
-            value={settings.effortDisplay}
-            onChange={(effortDisplay) => setAppearance({ effortDisplay })}
-            options={EFFORT_DISPLAY_OPTIONS}
           />
         </NotifyRow>
         <NotifyRow

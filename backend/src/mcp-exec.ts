@@ -3,13 +3,13 @@
 import { LoginKeychain } from './keychain/keychain';
 import { runMcpExec } from './mcp/launcher';
 import { findOp } from './secrets/op-bin';
-import { secretParts } from './secrets/secret-parts';
+import { resolvingKeychain } from './secrets/secret-references';
 
 process.exit(
   await runMcpExec(
     process.argv.slice(2),
-    secretParts(new LoginKeychain(process.env.OPS_CONSOLE_KEYCHAIN_SERVICE || undefined), async () =>
+    resolvingKeychain(new LoginKeychain(process.env.OPS_CONSOLE_KEYCHAIN_SERVICE || undefined), async () =>
       findOp(process.env.PATH ?? ''),
-    ).keychain,
+    ),
   ),
 );

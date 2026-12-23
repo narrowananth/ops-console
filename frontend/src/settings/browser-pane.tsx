@@ -51,11 +51,8 @@ function Row({ title, text, children }: { title: string; text: ReactNode; childr
 }
 
 const ENGINES: { value: SearchEngine; label: string }[] = [
-  { value: SearchEngine.DuckDuckGo, label: 'DuckDuckGo' },
   { value: SearchEngine.Google, label: 'Google' },
   { value: SearchEngine.Bing, label: 'Bing' },
-  { value: SearchEngine.Kagi, label: 'Kagi' },
-  { value: SearchEngine.Custom, label: 'Custom' },
 ];
 
 const FILL = 'fill';
@@ -63,8 +60,8 @@ const CUSTOM = 'custom';
 
 /**
  * Settings › Browser (t3code's Browser settings): the agent's browser tools, where conversation links open, the address
- * field's search engine, what a new tab starts with, the mini player, recording, cookie profiles and the Preview tunnel.
- * Every row is a daemon setting, so it holds in every browser and on Paired devices.
+ * field's search engine, what a new tab starts with, the mini player, recording and cookie profiles. Every row is a
+ * daemon setting, so it holds in every browser.
  */
 export function BrowserPane() {
   const setting = useBrowserSetting();
@@ -199,63 +196,24 @@ export function BrowserPane() {
         </div>
       </Section>
       <ProfilesSection setting={now} save={save} />
-      <Section title="Preview tunnel">
-        <Row
-          title="Open local servers from a Paired device"
-          text="A Paired device's Desktop app opens this machine's local servers through the console, as if they ran there. Off, it sees only the streamed page."
-        >
-          <Toggle
-            label="Open local servers from a Paired device"
-            checked={now.preview_tunnel}
-            onChange={(on) => save({ preview_tunnel: on })}
-          />
-        </Row>
-      </Section>
     </div>
   );
 }
 
-/** The search engine for words typed in the address field, and the address of a custom one. */
+/** The search engine for words typed in the address field. */
 function SearchRow({ setting, save }: { setting: BrowserSetting; save: (change: Partial<BrowserSetting>) => void }) {
-  const [draft, setDraft] = useState(setting.custom_search_url);
-  const valid = draft === '' || (/^https?:\/\//.test(draft) && draft.includes('%s'));
-  const custom = setting.search_engine === SearchEngine.Custom;
   return (
-    <div className="flex flex-col gap-2 px-5 py-4">
-      <div className="flex flex-wrap items-center gap-4">
-        <div className="min-w-0 flex-1">
-          <div className="font-semibold">Search engine</div>
-          <div className="text-xs text-neutral-700">Words typed in the address field search with it.</div>
-        </div>
-        <Dropdown
-          label="Search engine"
-          value={setting.search_engine}
-          onChange={(value) => save({ search_engine: value })}
-          options={ENGINES}
-        />
+    <div className="flex flex-wrap items-center gap-4 px-5 py-4">
+      <div className="min-w-0 flex-1">
+        <div className="font-semibold">Search engine</div>
+        <div className="text-xs text-neutral-700">Words typed in the address field search with it.</div>
       </div>
-      {custom && (
-        <form
-          className="flex flex-wrap items-center gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (valid) save({ custom_search_url: draft });
-          }}
-        >
-          <input
-            aria-label="Custom search address"
-            aria-invalid={!valid}
-            placeholder="https://search.example.com/?q=%s"
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            onBlur={() => valid && draft !== setting.custom_search_url && save({ custom_search_url: draft })}
-            className={`${FIELD} min-w-72 flex-1 font-mono`}
-          />
-          <span className={`text-xs ${valid ? 'text-neutral-700' : 'text-accent-700'}`}>
-            {valid ? '%s is where the words go.' : 'An http or https address with %s where the words go.'}
-          </span>
-        </form>
-      )}
+      <Dropdown
+        label="Search engine"
+        value={setting.search_engine}
+        onChange={(value) => save({ search_engine: value })}
+        options={ENGINES}
+      />
     </div>
   );
 }

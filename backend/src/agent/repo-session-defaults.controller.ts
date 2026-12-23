@@ -1,16 +1,14 @@
 import { Body, Controller, Get, Inject, Param, Put } from '@nestjs/common';
-import { ErrorCode, type RepoSessionDefaults, repoSessionDefaultsSchema, Scope } from '@ops-console/shared';
+import { ErrorCode, type RepoSessionDefaults, repoSessionDefaultsSchema } from '@ops-console/shared';
 import { and, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import { ApiError, parseInput } from '../common/errors';
 import { nowIso, repoSessionDefaults, repos } from '../db/schema';
 import { STORE, type Store } from '../db/store';
-import { RequiresScope } from '../remote/route-scope';
 
 const idParams = z.object({ id: z.string().min(1) });
 
 /** A Repo's own model and effort for new Sessions; both null inherit the Session defaults. */
-@RequiresScope(Scope.Settings)
 @Controller('repos/:id/session-defaults')
 export class RepoSessionDefaultsController {
   constructor(@Inject(STORE) private readonly store: Store) {}

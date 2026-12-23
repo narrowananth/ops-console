@@ -46,10 +46,10 @@ const ASKED = {
   parts: [{ kind: 'text', text: 'Run the checks' }],
 };
 
-type Fake = { sent: string[]; suggestion: { at: string; text: string } | null };
+type Fake = { sent: string[] };
 
-/** An idle Session `s1` whose messages, sends and prompt suggestion live in the test. */
-async function openSession(page: Page, messages: object[], fake: Fake = { sent: [], suggestion: null }) {
+/** An idle Session `s1` whose messages and sends live in the test. */
+async function openSession(page: Page, messages: object[], fake: Fake = { sent: [] }) {
   await page.route('**/api/repos', (route) =>
     route.fulfill({
       json: {
@@ -83,9 +83,6 @@ async function openSession(page: Page, messages: object[], fake: Fake = { sent: 
     }
     return route.fulfill({ json: { data: messages } });
   });
-  await page.route('**/api/sessions/s1/prompt-suggestion', (route) =>
-    route.fulfill({ json: { data: fake.suggestion } }),
-  );
   await page.route('**/api/sessions/s1/outputs', (route) => route.fulfill({ json: { data: [] } }));
   await page.route('**/api/sessions/s1/questions', (route) => route.fulfill({ json: { data: [] } }));
   await page.route('**/api/sessions/s1/diff', (route) =>
@@ -159,40 +156,4 @@ test('Tool calls in chat: Hide all leaves the words; Show all brings the steps b
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
   await expect(page.getByText('The test for totals fails.')).toBeVisible();
   await expect(page.getByRole('button', { name: /^Worked for/ })).toHaveCount(0);
-});
-
-test('a prompt suggestion fills the empty composer on Tab, and Escape dismisses it', async ({ page }) => {
-  const fake = await openSession(page, [ASKED, TURN], {
-    sent: [],
-    suggestion: { at: T1, text: 'Fix the totals test' },
-  });
-  const chip = page.getByRole('button', { name: 'Suggested next message: Fix the totals test' });
-  await expect(chip).toBeVisible();
-  await box(page).click();
-  await box(page).press('Tab');
-  await expect(box(page)).toHaveText('Fix the totals test');
-  await expect(chip).toHaveCount(0);
-  await box(page).press('Enter');
-  await expect.poll(() => fake.sent).toEqual(['Fix the totals test']);
-
-  // After a reload it is offered again, until Escape dismisses it.
-  await page.reload();
-  await expect(page.getByRole('button', { name: /^Suggested next message/ })).toBeVisible();
-  await box(page).click();
-  await box(page).press('Escape');
-  await expect(page.getByRole('button', { name: /^Suggested next message/ })).toHaveCount(0);
-});
-
-test('Settings › Text generation shows the Prompt suggestions switch, and off hides the chip', async ({ page }) => {
-  await page.goto(`${daemon.url}/settings?tab=text#token=${daemon.token}`);
-  const toggle = page.getByRole('switch', { name: 'Prompt suggestions' });
-  await expect(toggle).toBeChecked();
-  await toggle.click();
-  await expect(toggle).not.toBeChecked();
-  await openSession(page, [ASKED, TURN], { sent: [], suggestion: { at: T1, text: 'Fix the totals test' } });
-  await expect(page.getByText('The test for totals fails.')).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Suggested next message/ })).toHaveCount(0);
-  await page.goto(`${daemon.url}/settings?tab=text#token=${daemon.token}`);
-  await page.getByRole('switch', { name: 'Prompt suggestions' }).click();
-  await expect(page.getByRole('switch', { name: 'Prompt suggestions' })).toBeChecked();
 });

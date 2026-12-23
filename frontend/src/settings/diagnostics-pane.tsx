@@ -10,7 +10,6 @@ import {
   ProcessSignal,
   RESOURCE_WINDOWS_MS,
   type ResourceHistory,
-  Scope,
   type SystemFootprint,
 } from '@ops-console/shared';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
@@ -46,7 +45,6 @@ import {
   useTraceSummary,
 } from '../lib/diagnostics-queries';
 import { usePolicy } from '../lib/queries';
-import { useScopes } from '../lib/remote-queries';
 import { ascending } from '../lib/sort';
 import { useBackgroundActivity } from '../lib/storage-cleanup-queries';
 import { FeedbackSection } from './feedback-section';
@@ -75,7 +73,6 @@ const KIND_LABEL: Record<ProcessKind, string> = {
  * Feedback.
  */
 export function DiagnosticsPane() {
-  const canChange = useScopes().holds(Scope.Diagnostics);
   return (
     <div>
       <p className="m-0 mb-6 px-1 text-xs text-neutral-700">
@@ -88,19 +85,17 @@ export function DiagnosticsPane() {
           Insights
         </Link>
         .
-        {!canChange &&
-          ' This device needs the diagnostics scope to read this tab, stop processes or change the export.'}
       </p>
       <RefreshBar />
-      <SystemSection canChange={canChange} />
+      <SystemSection />
       <LogSection />
-      <LogSettingSection canChange={canChange} />
+      <LogSettingSection />
       <FailuresSection />
       <SpansSection />
-      <ResourcesSection canChange={canChange} />
-      <ProcessesSection canChange={canChange} />
-      <OtlpSection canChange={canChange} />
-      <FeedbackSection canChange={canChange} />
+      <ResourcesSection />
+      <ProcessesSection />
+      <OtlpSection />
+      <FeedbackSection />
     </div>
   );
 }
@@ -146,7 +141,7 @@ function memoryLine(data: SystemFootprint): string {
 }
 
 /** The machine the daemon runs on, the daemon's share of it, how the readings stand, and the logs folder. */
-function SystemSection({ canChange }: { canChange: boolean }) {
+function SystemSection() {
   const system = useSystemFootprint();
   const background = useBackgroundActivity();
   const retry = useRetryReadings();
@@ -205,11 +200,7 @@ function SystemSection({ canChange }: { canChange: boolean }) {
             )}
             {data.collector.error && <span className="text-accent-700">{data.collector.error}</span>}
             {retry.isError && <span className="text-accent-700">{retry.error.message}</span>}
-            <Button
-              className={`${SMALL} ml-auto`}
-              disabled={!canChange || retry.isPending}
-              onClick={() => retry.mutate()}
-            >
+            <Button className={`${SMALL} ml-auto`} disabled={retry.isPending} onClick={() => retry.mutate()}>
               {retry.isPending ? <Spinner /> : 'Retry'}
             </Button>
           </div>
@@ -219,7 +210,7 @@ function SystemSection({ canChange }: { canChange: boolean }) {
               {data.logs_folder}
             </code>
             {open.isError && <span className="text-accent-700">{open.error.message}</span>}
-            <Button className={SMALL} disabled={!canChange || open.isPending} onClick={() => open.mutate()}>
+            <Button className={SMALL} disabled={open.isPending} onClick={() => open.mutate()}>
               Open logs folder
             </Button>
           </div>
@@ -300,7 +291,7 @@ const WRITTEN: { value: LogLevel; label: string; description: string }[] = [
 ];
 
 /** What the daemon writes to its log, saved for every start. */
-function LogSettingSection({ canChange }: { canChange: boolean }) {
+function LogSettingSection() {
   const setting = useDaemonLogSetting();
   const save = useSaveDaemonLogSetting();
   const data = setting.data;
@@ -322,7 +313,7 @@ function LogSettingSection({ canChange }: { canChange: boolean }) {
               className="min-w-40"
               value={data.level}
               options={WRITTEN}
-              disabled={!canChange || save.isPending}
+              disabled={save.isPending}
               onChange={(level) => save.mutate({ ...data, level })}
             />
           </div>
@@ -337,7 +328,7 @@ function LogSettingSection({ canChange }: { canChange: boolean }) {
             <Toggle
               label="Log pushed events"
               checked={data.websocket_events}
-              disabled={!canChange || save.isPending}
+              disabled={save.isPending}
               onChange={(websocket_events) => save.mutate({ ...data, websocket_events })}
             />
           </div>
@@ -533,7 +524,7 @@ const WINDOWS: { value: string; label: string }[] = RESOURCE_WINDOWS_MS.map((win
 
 const io = (bytes: number | null) => (bytes === null ? '—' : formatBytes(bytes));
 
-function ResourcesSection({ canChange }: { canChange: boolean }) {
+function ResourcesSection() {
   const [windowMs, setWindowMs] = useState(String(15 * 60_000));
   const history = useResourceHistory(Number(windowMs));
   const snapshot = useTakeHeapSnapshot();
@@ -545,17 +536,15 @@ function ResourcesSection({ canChange }: { canChange: boolean }) {
       aside={
         <div className="flex items-end gap-2">
           <Segmented label="Window" hideLabel options={WINDOWS} value={windowMs} onChange={setWindowMs} />
-          {canChange && (
-            <Button
-              className={SMALL}
-              disabled={snapshot.isPending}
-              title="Write the daemon's memory to a .heapsnapshot file, to open in Chrome DevTools' Memory tab"
-              onClick={() => snapshot.mutate()}
-            >
-              {snapshot.isPending && <Spinner />}
-              Heap snapshot
-            </Button>
-          )}
+          <Button
+            className={SMALL}
+            disabled={snapshot.isPending}
+            title="Write the daemon's memory to a .heapsnapshot file, to open in Chrome DevTools' Memory tab"
+            onClick={() => snapshot.mutate()}
+          >
+            {snapshot.isPending && <Spinner />}
+            Heap snapshot
+          </Button>
         </div>
       }
     >
@@ -746,7 +735,7 @@ function ResourceCharts({ history }: { history: ResourceHistory }) {
   );
 }
 
-function ProcessesSection({ canChange }: { canChange: boolean }) {
+function ProcessesSection() {
   const processes = useChildProcesses();
   const signal = useSignalProcess();
   const [stopping, setStopping] = useState<ChildProcess | null>(null);
@@ -828,7 +817,7 @@ function ProcessesSection({ canChange }: { canChange: boolean }) {
                       {data.signals.includes(ProcessSignal.Interrupt) && (
                         <Button
                           className={SMALL}
-                          disabled={!canChange || signal.isPending}
+                          disabled={signal.isPending}
                           title="Send SIGINT: the process may clean up and exit"
                           onClick={() => send(p, ProcessSignal.Interrupt)}
                         >
@@ -837,7 +826,7 @@ function ProcessesSection({ canChange }: { canChange: boolean }) {
                       )}
                       <Button
                         className={SMALL}
-                        disabled={!canChange || signal.isPending}
+                        disabled={signal.isPending}
                         title="Send SIGKILL: the process ends at once"
                         onClick={() => setStopping(p)}
                       >
@@ -872,7 +861,7 @@ const SOURCE_LINE: Record<OtlpSource, string> = {
   [OtlpSource.Off]: 'off',
 };
 
-function OtlpSection({ canChange }: { canChange: boolean }) {
+function OtlpSection() {
   const otlp = useOtlpExport();
   const save = useSaveOtlp();
   const organization = usePolicy().data?.organization ?? null;
@@ -895,7 +884,7 @@ function OtlpSection({ canChange }: { canChange: boolean }) {
     );
   }
   const denied = data.policy_denied;
-  const writable = canChange && denied === null;
+  const writable = denied === null;
   const tracesValue = traces ?? data.traces.saved_url ?? '';
   const logsValue = logs ?? data.logs.saved_url ?? '';
   const metricsValue = metrics ?? data.metrics.saved_url ?? '';
@@ -936,7 +925,7 @@ function OtlpSection({ canChange }: { canChange: boolean }) {
           state={data.metrics}
           value={metricsValue}
           onChange={setMetrics}
-          canChange={canChange}
+          canChange
         />
         <div className="flex items-center justify-end gap-3 px-5 py-3">
           {save.isError && <span className="text-xs text-accent-700">{save.error.message}</span>}

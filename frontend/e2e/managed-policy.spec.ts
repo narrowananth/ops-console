@@ -5,7 +5,7 @@ import { DAEMON_FILE } from './global-setup';
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 
 /** `GET /api/policy` as a daemon started with Example Corp's policy answers it. */
-async function managed(page: Page, rest: { locked_settings?: string[]; mcp_clients?: boolean } = {}) {
+async function managed(page: Page, rest: { locked_settings?: string[] } = {}) {
   await page.route(/\/api\/policy$/, (route) =>
     route.fulfill({
       json: {
@@ -20,12 +20,7 @@ async function managed(page: Page, rest: { locked_settings?: string[]; mcp_clien
             max_access_mode: null,
             allowed_agents: null,
             locked_account_fields: {},
-            remote_access_modes: null,
-            require_approval: false,
-            pairing_scopes: null,
-            mcp_clients: rest.mcp_clients ?? true,
             otlp_export: true,
-            worktree_layout_commands: true,
             updates: null,
           },
         },
@@ -46,7 +41,7 @@ test('a setting the policy locks shows Managed by and takes no change; the rest 
   const autoSettle = page.getByRole('region', { name: 'Auto-settle' });
   await expect(autoSettle.getByText('Managed by Example Corp')).toBeVisible();
   await expect(autoSettle.getByRole('switch', { name: 'Settle when the pull request merges' })).toBeDisabled();
-  await expect(page.getByRole('switch', { name: 'Session groups' })).toBeEnabled();
+  await expect(page.getByRole('switch', { name: 'Auto-resume' })).toBeEnabled();
 });
 
 test('an unmanaged console shows no banner and no lock', async ({ page }) => {
