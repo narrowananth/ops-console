@@ -251,6 +251,7 @@ export async function runMcpExec(
   const first = await packages.prepare(command, ready.args);
   const server = () => startPiped(first, env, packages, command, ready.args);
   const code = kept ? await serveOnDemand(agent, kept, server, watch, name) : await passThrough(agent, server(), watch);
+  await watch.written();
   await ready.cleanup();
   return code;
 }
