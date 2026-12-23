@@ -111,14 +111,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: darwin, arch: arm64, runner: macos-latest, artifact: ops-console-darwin-arm64.tar.gz }
+          - { os: darwin, arch: arm64, runner: "${{ vars.MAC_RUNNER || 'macos-latest' }}", artifact: ops-console-darwin-arm64.tar.gz }
           - { os: darwin, arch: x64, runner: macos-15-intel, artifact: ops-console-darwin-x64.tar.gz }
           - { os: linux, arch: x64, runner: ubuntu-22.04, artifact: ops-console-linux-x64.tar.gz }
           - { os: linux, arch: arm64, runner: ubuntu-22.04-arm, artifact: ops-console-linux-arm64.tar.gz }
           - { os: win32, arch: x64, runner: windows-latest, artifact: ops-console-win32-x64.zip }
           - { os: win32, arch: arm64, runner: windows-11-arm, artifact: ops-console-win32-arm64.zip }
     # GitHub's runner of the build's own OS and architecture: npm builds the native modules for it. Linux builds on
-    # Ubuntu 22.04, so they link against glibc 2.35 and run there and on anything newer.
+    # Ubuntu 22.04, so they link against glibc 2.35 and run there and on anything newer. The MAC_RUNNER repository
+    # variable names a self-hosted Apple silicon runner's label for the arm64 build and the macOS desktop job, which
+    # GitHub's own macOS arm64 runners leave unacquired when short of capacity; unset, they run on macos-latest. That
+    # runner belongs to a macOS user of its own, logged in, with OPS_CONSOLE_PORT set so the smoke's daemon keeps off
+    # the port of a console the machine's owner runs.
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
@@ -283,7 +287,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: darwin, runner: macos-latest }
+          - { os: darwin, runner: "${{ vars.MAC_RUNNER || 'macos-latest' }}" }
           - { os: linux, runner: ubuntu-22.04 }
           - { os: win32, runner: windows-latest }
     runs-on: ${{ matrix.runner }}

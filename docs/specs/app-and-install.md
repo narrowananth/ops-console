@@ -346,7 +346,9 @@ optional window onto that daemon.
     runner, and only then publishes. The Desktop installers (dmg and zip per Mac architecture, NSIS for Windows x64 and
     arm64, AppImage for Linux x64 and arm64) and electron-updater's feed join the same release; signing comes from the
     environment, else macOS is signed ad hoc. When the only failed jobs of a tag's run are ones GitHub found no runner
-    for, `release-retry.yml` re-runs them, up to the run's fifth attempt; a nightly is not retried.
+    for, `release-retry.yml` re-runs them, up to the run's fifth attempt; a nightly is not retried. The `MAC_RUNNER`
+    repository variable moves the darwin-arm64 build and the macOS Desktop job to a self-hosted runner with that label,
+    run by a macOS user of its own with `OPS_CONSOLE_PORT` set; unset, they run on `macos-latest`.
 90. Before publishing, each Windows installer is checked for its architecture, feed size and sha512 (and signature when
     signed), installed silently, run 15 seconds and uninstalled.
 91. After publishing, the job renders the formula (four tarballs), the Desktop cask and both Scoop manifests, installs
