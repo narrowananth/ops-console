@@ -345,15 +345,17 @@ function MessageItem({
           {message.status !== 'streaming' && <OutputChips sessionId={sessionId} files={files} />}
           {message.status === 'done' && (
             <div className="flex items-center gap-1 pt-1 text-xs text-neutral-600">
-              <button
-                type="button"
-                aria-label={copyLabel(copied, 'Copy response')}
-                title={copied === 'failed' ? COPY_FAILED : 'Copy this response'}
-                onClick={() => copy(replyText(message))}
-                className={responseAction}
-              >
-                <CopyIcon />
-              </button>
+              {replyText(message) !== '' && (
+                <button
+                  type="button"
+                  aria-label={copyLabel(copied, 'Copy response')}
+                  title={copied === 'failed' ? COPY_FAILED : 'Copy this response'}
+                  onClick={() => copy(replyText(message))}
+                  className={responseAction}
+                >
+                  <CopyIcon />
+                </button>
+              )}
               {copied !== 'idle' && <span className="text-neutral-700">{copyLabel(copied, '')}</span>}
               {onFork && (
                 <button

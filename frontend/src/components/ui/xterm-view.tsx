@@ -260,11 +260,10 @@ export function XtermView({
         const before = `${terminal.cols}x${terminal.rows}`;
         const cols = terminal.cols;
         const range = terminal.getSelectionPosition();
-        const length = terminal.getSelection().length;
         fit.fit();
         // xterm drops the selection when its rows change, as when the find bar opens: find steps on from it.
         if (range && terminal.cols === cols && !terminal.hasSelection() && range.start.y === range.end.y)
-          terminal.select(range.start.x, range.start.y, length);
+          terminal.select(range.start.x, range.start.y, range.end.x - range.start.x);
         if (`${terminal.cols}x${terminal.rows}` !== before) sendSize();
       });
       resized.observe(node);
