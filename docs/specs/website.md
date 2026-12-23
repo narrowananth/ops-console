@@ -31,7 +31,7 @@ opsconsole.org is the project's public home. A visitor learns what Ops Console d
 
 - **Host and domain**: Cloudflare, where `opsconsole.org` is registered.
 - **Dark only**: one palette is easier to keep polished than two, and it suits a product site. The app keeps its own light and dark themes.
-- **A drawn product window**: the screenshots in `design/screens/` are light and show retired screens. A drawn window follows the current sidebar and needs no image.
+- **A drawn product window**: it follows the current sidebar and needs no image. A screenshot goes stale when a screen changes.
 - **Which pages are translated**: the home and download pages only. The docs change with every release, and a stale translation of a how-to does more harm than English.
 - **Docs size**: one page per area a user works in. Reference detail that only a developer needs stays in the repository's `README.md` and `docs/`.
 - **Builds name their folder**: `build(dir)` writes into the folder it is given, `site/dist` by default, so test files that `node --test` runs at once don't delete each other's output.

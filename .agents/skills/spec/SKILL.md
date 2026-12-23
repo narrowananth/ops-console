@@ -22,11 +22,11 @@ runs it by calling the Skill tool with that name.
 1. **Slug.** No description in the ask: ask for one and wait. Derive a kebab-case slug of three to
    five words naming the change (`mcp-status-bar`, `verify-failing-route`). A file of that name
    already in `docs/specs/`: this run revises it, and keeps its headings stable. State the slug
-   and the screen in `design/ops-console.html` the change belongs to, if any. Done when both are
+   and the screen of the app the change belongs to, if any. Done when both are
    stated and the user accepts the slug.
 2. **Shape.**
    - Feature: `grilling` and `domain-modeling`, with the spec draft as the record; `codebase-design`
-     on design branches. Read the matching screen in `design/ops-console.html` first; where the
+     on design branches. Look at the matching screen in the running app first; where the
      change departs from it, say so and settle it. Done when the frontier is empty and the user
      confirms the design.
    - Bug or perf: `diagnosing-bugs`. Done when a test or measurement goes red on the bug, or shows
@@ -49,7 +49,7 @@ section the change leaves alone.
 # <Title>
 
 **Status:** draft | ready | shipped
-**Design:** <screen or panel in design/ops-console.html, or "none">
+**Design:** <screen or panel of the app, or "none">
 
 ## Problem
 

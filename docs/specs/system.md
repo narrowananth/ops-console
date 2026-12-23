@@ -71,10 +71,8 @@ behavior is specified, and what the console stores. Each area's behavior lives i
 - **One process, one file**: the daemon, its jobs and its state live in one process and one SQLite file, so install and
   backup are a folder and nothing else runs beside it.
 - **`shared/` is the contract**: a REST or WebSocket shape changes in `shared/` and both packages type-check against it.
-- **Design files lead the screens**: `design/ops-console.html` and `design/ops-console-sidebar.html` are the source of
-  truth for screens and layout. The build departs on purpose where an area spec says so: a left sidebar in place of the
-  top bar, no Connections page (the agent saves Connections from a Session), Merge as the operator's button only, and the
-  Monitor's table and drawer.
+- **Area specs lead the screens**: each area spec says what its screens hold and do. Navigation is a left sidebar, there
+  is no Connections page (the agent saves Connections from a Session), and Merge is the operator's button only.
 
 ## Not required
 

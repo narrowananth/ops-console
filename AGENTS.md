@@ -6,9 +6,8 @@ README.md has project overview and commands. Be extremely concise; sacrifice gra
 
 Ops Console: local web app on top of Claude Code. Shows connected MCP servers, services and their
 Datadog health, database connections, open PRs and Claude sessions. The agent verifies a failing
-route locally, the operator reviews, and only then does the agent fix and open a PR. Screens and
-flows come from `design/ops-console.html`; the layout (left sidebar, rounded controls) from
-`design/ops-console-sidebar.html`, which also holds the Sessions and Pull requests pages as shipped.
+route locally, the operator reviews, and only then does the agent fix and open a PR. Area specs say
+what each screen does; the running app shows how it looks.
 
 ## Layout
 
@@ -18,7 +17,6 @@ flows come from `design/ops-console.html`; the layout (left sidebar, rounded con
 - `shared/`: TypeScript types both sides import: REST bodies, WebSocket events.
 - `install.sh`: `curl … | sh` installer. Release tarballs from `.github/workflows/release.yml`.
 - `site/`: opsconsole.org: static docs site, built by `node site/build.mjs` into `site/dist`; Privacy and Terms come from the root `PRIVACY.md` and `TERMS.md`. Cloudflare Workers Builds deploys it from the `site` branch using `wrangler.jsonc`; `scripts/move-site.sh` moves that branch along `main`.
-- `design/`: Claude Design export. Source of truth for screens; open the HTML in a browser.
 - `docs/specs/`: one current-state spec per area (`system.md` maps them), plus a change spec while `/spec` and `/ship` work on it.
 - `docs/adr/`, `GLOSSARY.md`: domain docs. `docs/` holds only ADRs and specs: no diagrams.
 

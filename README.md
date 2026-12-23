@@ -7,9 +7,7 @@ in production and want an agent to investigate failures and fix them.
 
 Website and user docs: [opsconsole.org](https://opsconsole.org), built from `site/`. How the system works today, one
 spec per area: [docs/specs](docs/specs), starting at [docs/specs/system.md](docs/specs/system.md). Decisions:
-[docs/adr](docs/adr). Terms: [GLOSSARY.md](GLOSSARY.md). The screens come from
-[design/ops-console.html](design/ops-console.html) and the layout from
-[design/ops-console-sidebar.html](design/ops-console-sidebar.html); open them in a browser.
+[docs/adr](docs/adr). Terms: [GLOSSARY.md](GLOSSARY.md).
 
 ## What you can do with it
 
@@ -94,7 +92,6 @@ Homebrew, Scoop, Administrator access, updates and every command are in the user
 | `Formula/`, `bucket/` | The Homebrew formula and the Scoop manifest, which the release workflow commits |
 | `scripts/` | `pnpm dev:open`, `pnpm package`, the Homebrew formula and Scoop manifest renders, and the DevTools build |
 | `site/` | The opsconsole.org docs site, built by `pnpm site` into `site/dist` |
-| `design/` | Claude Design export |
 | `docs/` | ADRs and specs |
 | `GLOSSARY.md` | Domain terms |
 

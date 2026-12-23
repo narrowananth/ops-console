@@ -1,7 +1,7 @@
 # Worktree cleanup
 
 **Status:** shipped
-**Design:** Settings › Storage & privacy. The rules join Cleanup rules beside the log and browser data retention; Remove worktrees nothing needs joins the Privacy rows. No screen in `design/ops-console.html` shows worktrees; the rows follow the page's existing ones.
+**Design:** Settings › Storage & privacy. The rules join Cleanup rules beside the log and browser data retention; Remove worktrees nothing needs joins the Privacy rows. The rows follow the page's existing ones.
 
 ## Problem
 
