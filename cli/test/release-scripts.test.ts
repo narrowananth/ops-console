@@ -50,6 +50,9 @@ describe('the Desktop app in Homebrew and Scoop', () => {
     expect(text).toContain('version "2.3.0"');
     expect(text).toContain('download/v#{version}/ops-console-desktop-mac-#{arch}.dmg');
     expect(text).toContain('depends_on formula: "narrowananth/ops-console/ops-console"');
+    // `brew style --cask` fails the tap job without these two.
+    expect(text).toContain('depends_on :macos');
+    expect(text).toContain('homepage "https://opsconsole.org/"');
     expect(text).toContain('app "Ops Console.app"');
     expect(() => renderCask({ version: '2.3.0-nightly.20261221.1', sha256Arm64: sum, sha256X64: sum })).toThrow();
   });

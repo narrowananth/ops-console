@@ -66,7 +66,19 @@ async function start() {
     await http.post(`/sessions/${id}/messages`, { text: 'split this across the Repos' });
     return hold;
   };
-  return { daemon, http, repos, anonymous, session, idle, call, spawner: daemon.app.get(SessionSpawnService) };
+  /** The children's runs. A child that finishes first starts a run of its parent with its report, which is not one. */
+  const childRuns = () => daemon.sdk.calls.filter((one) => one.prompt.includes('You are one of several Sessions'));
+  return {
+    daemon,
+    http,
+    repos,
+    anonymous,
+    session,
+    idle,
+    call,
+    childRuns,
+    spawner: daemon.app.get(SessionSpawnService),
+  };
 }
 
 const batch = (ctx: Awaited<ReturnType<typeof start>>) => ({
@@ -147,11 +159,11 @@ describe('spawn parallel Sessions', () => {
 
       // The parent's run and both children start with no waiting for one another.
       await until(
-        () => ctx.daemon.sdk.calls.length,
-        (count) => count === 3,
+        () => ctx.childRuns().length,
+        (count) => count === 2,
         'the children runs',
       );
-      const children = ctx.daemon.sdk.calls.slice(1);
+      const children = ctx.childRuns();
       for (const call of children) {
         expect(Object.keys(call.options.mcpServers ?? {})).toEqual(['ops-console']);
         expect(call.prompt).toContain('git switch -c');
@@ -208,7 +220,7 @@ describe('spawn parallel Sessions', () => {
     );
     expect(answer.isError).toBeUndefined();
     await until(
-      () => ctx.daemon.sdk.calls.length,
+      () => ctx.childRuns().length,
       (count) => count === 2,
       'the children runs',
     );
@@ -287,7 +299,7 @@ describe('spawn parallel Sessions', () => {
     expect(first.isError).toBeUndefined();
     expect(second.isError).toBeUndefined();
     await until(
-      () => ctx.daemon.sdk.calls.length,
+      () => ctx.childRuns().length,
       (count) => count === 2,
       'the children runs',
     );

@@ -23,10 +23,11 @@ export function renderCask({ version, sha256Arm64, sha256X64 }) {
   url "https://github.com/narrowananth/ops-console/releases/download/v#{version}/ops-console-desktop-mac-#{arch}.dmg"
   name "Ops Console"
   desc "Desktop app for the Ops Console daemon"
-  homepage "https://opsconsole.org"
+  homepage "https://opsconsole.org/"
 
   auto_updates true
   depends_on formula: "narrowananth/ops-console/ops-console"
+  depends_on :macos
 
   app "Ops Console.app"
 
