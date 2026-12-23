@@ -483,7 +483,7 @@ function McpAppView({
         // A popover's own styles (fixed, centred, bordered) give way to these inline.
         className={
           fullscreen
-            ? 'fixed inset-0 m-0 flex h-dvh max-h-none w-dvw max-w-none flex-col overflow-hidden border-0 bg-bg p-0 text-text'
+            ? 'fixed inset-0 m-0 flex size-full max-h-none max-w-none flex-col overflow-hidden border-0 bg-bg p-0 text-text'
             : 'static m-0 block size-full overflow-hidden border-0 bg-transparent p-0 text-inherit'
         }
       >

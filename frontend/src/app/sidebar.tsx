@@ -21,7 +21,7 @@ import { lastAddress } from './last-address';
 import { ResourceNotice } from './resource-notice';
 import { RunningTasks } from './running-tasks';
 import { SidebarUsage } from './sidebar-usage';
-import { useNarrow, useUi } from './ui-store';
+import { consoleRect, useNarrow, useUi } from './ui-store';
 import { UpdateEverythingButton } from './update-everything-button';
 import { UpdateCard, VersionLine } from './updates';
 
@@ -201,7 +201,7 @@ function NavItem({
 }) {
   const show = (event: { currentTarget: HTMLElement }) => {
     if (!collapsed) return;
-    const at = event.currentTarget.getBoundingClientRect();
+    const at = consoleRect(event.currentTarget.getBoundingClientRect());
     onTip({ label, count: badge?.text ?? null, top: at.top + at.height / 2, left: at.right + 10 });
   };
   return (
@@ -414,7 +414,7 @@ export function Sidebar() {
             onClick={toggleTheme}
             aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
             title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            className={footButton}
+            className={`${footButton} ${collapsed ? 'flex-none' : 'flex-1'}`}
           >
             <svg
               width="15"
@@ -445,7 +445,7 @@ export function Sidebar() {
               }}
               aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
               title={`${collapsed ? 'Expand sidebar' : 'Collapse sidebar'}${sidebarKey ? `  ${sidebarKey}` : ''}`}
-              className={footButton}
+              className={`${footButton} ${collapsed ? 'flex-none' : 'flex-1'}`}
             >
               {collapsed ? '⟩' : '⟨ Collapse'}
             </button>
@@ -459,4 +459,4 @@ export function Sidebar() {
 }
 
 const footButton =
-  'inline-flex h-8.5 flex-1 cursor-pointer items-center justify-center gap-1.5 border border-line bg-card px-2.5 text-xs text-text transition-colors hover:bg-neutral-200';
+  'inline-flex h-8.5 cursor-pointer items-center justify-center gap-1.5 border border-line bg-card px-2.5 text-xs text-text transition-colors hover:bg-neutral-200';

@@ -260,28 +260,33 @@ test.describe('recording', () => {
 });
 
 test.describe('the agent on the page', () => {
-  test("shows the agent's pointer where it acts", async ({ page, request }) => {
-    needsChrome();
-    // The page stream passes through, and one agent_cursor message is put in, as the daemon sends for a tool's click.
-    const stream: { inject?: () => void } = {};
-    await page.routeWebSocket(/\/browser\/[^/?]+(\?|$)/, (socket) => {
-      socket.connectToServer();
-      stream.inject = () => socket.send(JSON.stringify({ type: 'agent_cursor', x: 120, y: 40, action: 'click' }));
+  for (const [size, zoom] of [
+    ['medium', 0.9],
+    ['large', 1],
+  ] as const)
+    test(`shows the agent's pointer where it acts at display size ${size}`, async ({ page, request }) => {
+      needsChrome();
+      await page.addInitScript((value) => localStorage.setItem('ops-console-ui-scale', value), size);
+      // The page stream passes through, and one agent_cursor message is put in, as the daemon sends for a tool's click.
+      const stream: { inject?: () => void } = {};
+      await page.routeWebSocket(/\/browser\/[^/?]+(\?|$)/, (socket) => {
+        socket.connectToServer();
+        stream.inject = () => socket.send(JSON.stringify({ type: 'agent_cursor', x: 120, y: 40, action: 'click' }));
+      });
+      const { panel } = await openPanel(page, request);
+      await expect.poll(() => stream.inject !== undefined).toBe(true);
+      stream.inject?.();
+      const cursor = panel.locator('[data-agent-cursor="click"]');
+      await expect(cursor).toBeVisible();
+      await expect(cursor).toContainText('Agent · click');
+      const stage = await panel.locator('canvas').boundingBox();
+      const at = await cursor.boundingBox();
+      if (!stage || !at) throw new Error('nothing drawn');
+      expect(Math.abs(at.x - (stage.x + 120 * zoom))).toBeLessThan(4);
+      expect(Math.abs(at.y - (stage.y + 40 * zoom))).toBeLessThan(4);
+      // It fades once the agent stops.
+      await expect(cursor).toHaveCount(0, { timeout: 10_000 });
     });
-    const { panel } = await openPanel(page, request);
-    await expect.poll(() => stream.inject !== undefined).toBe(true);
-    stream.inject?.();
-    const cursor = panel.locator('[data-agent-cursor="click"]');
-    await expect(cursor).toBeVisible();
-    await expect(cursor).toContainText('Agent · click');
-    const stage = await panel.locator('canvas').boundingBox();
-    const at = await cursor.boundingBox();
-    if (!stage || !at) throw new Error('nothing drawn');
-    expect(Math.abs(at.x - (stage.x + 120))).toBeLessThan(4);
-    expect(Math.abs(at.y - (stage.y + 40))).toBeLessThan(4);
-    // It fades once the agent stops.
-    await expect(cursor).toHaveCount(0, { timeout: 10_000 });
-  });
 
   test('the mini player shows the tab the agent drives while the panel is closed, and floats it', async ({
     page,
@@ -352,39 +357,48 @@ test.describe('the agent on the page', () => {
 });
 
 test.describe('device size', () => {
-  test("a device page's edges resize it, by drag and by the arrow keys", async ({ page, request }) => {
-    needsChrome();
-    const { id, panel } = await openPanel(page, request);
-    // Fill has no handles: the panel sets the size.
-    await expect(panel.getByRole('separator', { name: "Resize the page's width" })).toHaveCount(0);
-    await panel.getByRole('button', { name: 'Device' }).click();
-    await page.getByRole('menu', { name: 'Device' }).getByRole('menuitemradio', { name: 'Custom size…' }).click();
-    await page.getByRole('spinbutton', { name: 'Width' }).fill('400');
-    await page.getByRole('spinbutton', { name: 'Height' }).fill('500');
-    await page.getByRole('button', { name: 'Set', exact: true }).click();
+  for (const size of ['medium', 'large'])
+    test(`a device page's edges resize it, by drag and by the arrow keys, at display size ${size}`, async ({
+      page,
+      request,
+    }) => {
+      needsChrome();
+      await page.addInitScript((value) => localStorage.setItem('ops-console-ui-scale', value), size);
+      const { id, panel } = await openPanel(page, request);
+      // Fill has no handles: the panel sets the size.
+      await expect(panel.getByRole('separator', { name: "Resize the page's width" })).toHaveCount(0);
+      await panel.getByRole('button', { name: 'Device' }).click();
+      await page.getByRole('menu', { name: 'Device' }).getByRole('menuitemradio', { name: 'Custom size…' }).click();
+      await page.getByRole('spinbutton', { name: 'Width' }).fill('400');
+      await page.getByRole('spinbutton', { name: 'Height' }).fill('500');
+      await page.getByRole('button', { name: 'Set', exact: true }).click();
 
-    const width = panel.getByRole('separator', { name: "Resize the page's width" });
-    await expect(width).toHaveAttribute('aria-valuenow', '400');
-    await width.focus();
-    await page.keyboard.press('ArrowRight');
-    await expect(width).toHaveAttribute('aria-valuenow', '410');
-    await page.keyboard.press('Shift+ArrowLeft');
-    await expect(width).toHaveAttribute('aria-valuenow', '360');
+      const width = panel.getByRole('separator', { name: "Resize the page's width" });
+      await expect(width).toHaveAttribute('aria-valuenow', '400');
+      await width.focus();
+      await page.keyboard.press('ArrowRight');
+      await expect(width).toHaveAttribute('aria-valuenow', '410');
+      await page.keyboard.press('Shift+ArrowLeft');
+      await expect(width).toHaveAttribute('aria-valuenow', '360');
 
-    const corner = panel.getByRole('separator', { name: 'Resize the page', exact: true });
-    const at = await corner.boundingBox();
-    if (!at) throw new Error('no corner');
-    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(at.x + 30, at.y + 20, { steps: 4 });
-    // The size shows while the drag goes on.
-    await expect(panel.getByRole('status').filter({ hasText: /^\d+×\d+$/ })).toBeVisible();
-    await page.mouse.up();
-    await expect
-      .poll(async () => (await tabs(request, id)).tabs[0]?.viewport.height ?? 0, { timeout: 15_000 })
-      .toBeGreaterThan(500);
-    await expect(width).not.toHaveAttribute('aria-valuenow', '360');
-  });
+      const corner = panel.getByRole('separator', { name: 'Resize the page', exact: true });
+      const at = await corner.boundingBox();
+      const drawn = await panel.locator('canvas').boundingBox();
+      if (!at || !drawn) throw new Error('no corner');
+      await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(at.x + at.width / 2 + 30, at.y + at.height / 2 + 20, { steps: 4 });
+      // The size shows while the drag goes on.
+      await expect(panel.getByRole('status').filter({ hasText: /^\d+×\d+$/ })).toBeVisible();
+      await page.mouse.up();
+      await expect
+        .poll(async () => (await tabs(request, id)).tabs[0]?.viewport.height ?? 0, { timeout: 15_000 })
+        .toBeGreaterThan(500);
+      // The page is centred, so its edge follows the pointer when it grows twice as far as the drag.
+      const height = (await tabs(request, id)).tabs[0]?.viewport.height ?? 0;
+      expect(Math.abs(height - (500 + (2 * 20 * 500) / drawn.height))).toBeLessThan(2);
+      await expect(width).not.toHaveAttribute('aria-valuenow', '360');
+    });
 });
 
 test.describe('page dialogs and select menus', () => {

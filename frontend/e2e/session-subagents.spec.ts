@@ -235,3 +235,24 @@ test('Syncing messages shows above the composer while the conversation loads', a
   await expect(page.getByText('Started four audits.')).toBeVisible();
   await expect(page.getByText('Syncing messages…')).toHaveCount(0);
 });
+
+for (const size of ['small', 'medium', 'large'])
+  test(`the subagents row sits under a tall last message at display size ${size}`, async ({ page }) => {
+    await page.addInitScript((value) => localStorage.setItem('ops-console-ui-scale', value), size);
+    const text = Array.from({ length: 60 }, (_, n) => `- Finding ${n}`).join('\n');
+    await route(
+      page,
+      [session({ state: 'idle', subagents: FOUR })],
+      [{ ...AGENT_MESSAGE, parts: [{ kind: 'text', text }] }],
+    );
+    await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
+    const row = page.getByRole('listitem', { name: 'Subagents' });
+    await expect(row).toBeVisible();
+    const gap = async () => {
+      const message = await page.locator('[data-timeline] > [data-message-id="m1"]').boundingBox();
+      const card = await row.boundingBox();
+      return message && card ? card.y - message.y - message.height : -1;
+    };
+    await expect.poll(gap).toBeGreaterThan(0);
+    expect(await gap()).toBeLessThan(40);
+  });

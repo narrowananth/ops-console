@@ -32,3 +32,22 @@ test('the size chosen stays after a reload', async ({ page }) => {
   await expect(page.getByRole('group', { name: 'Display size' }).getByRole('radio', { name: 'Small' })).toBeChecked();
   expect(await zoom(page)).toBe('0.8');
 });
+
+for (const size of ['small', 'medium', 'large'])
+  test(`the folded sidebar keeps its buttons whole and names each entry beside it at ${size}`, async ({ page }) => {
+    await page.addInitScript((value) => localStorage.setItem('ops-console-ui-scale', value), size);
+    await page.goto(`${daemon.url}/settings#token=${daemon.token}`);
+    await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+    for (const name of [/^Switch to (dark|light) mode$/, 'Expand sidebar']) {
+      const button = await page.getByRole('button', { name }).boundingBox();
+      expect(button?.height).toBeGreaterThan(26);
+    }
+
+    const entry = page.getByRole('navigation', { name: 'Ops Console' }).getByRole('link', { name: 'Skills' });
+    await entry.hover();
+    const row = await entry.boundingBox();
+    const tip = await page.getByRole('tooltip').filter({ hasText: 'Skills' }).boundingBox();
+    if (!row || !tip) throw new Error('nothing drawn');
+    expect(Math.abs(tip.y + tip.height / 2 - (row.y + row.height / 2))).toBeLessThan(2);
+    expect(tip.x).toBeGreaterThan(row.x + row.width);
+  });
