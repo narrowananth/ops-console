@@ -79,7 +79,12 @@ describe('side chats', () => {
     const call = daemon.sdk.calls.at(-1);
     expect(call?.options.cwd).toBe(path.join(FOLDERS, parent));
     expect(JSON.stringify(call?.options.systemPrompt)).toContain(`Side chat. This Session is a side chat beside`);
-    const listed = await view(daemon, parent);
+    // The answer is there a moment before its run ends.
+    const listed = await until(
+      () => view(daemon, parent),
+      (session) => session.side_chats[0]?.state === 'idle',
+      'the side chat to finish',
+    );
     // Its first message names it, as a new Session's does.
     expect(listed.side_chats).toEqual([{ id: chat.id, title: 'How often does it retry', state: 'idle', used: true }]);
   });
