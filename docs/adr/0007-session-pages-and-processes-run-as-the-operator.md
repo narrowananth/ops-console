@@ -22,9 +22,10 @@ PATH. A `sudo` there asks nothing. On Windows the process runs elevated, as the 
 The operator starts a process, or the agent does with `start_process`, which runs at once in every Access mode, as the
 operator with the Repo's environment. The agent drives the panel in a chat the operator started with the `browser_*`
 tools, `browser_evaluate` included, with no Approval, but only on loopback pages (`localhost`, `*.localhost`,
-`127.x.x.x`, `::1`, not the console's own ports); it opens no other host and acts on no tab that has left loopback. No
-job, no PR Session, no `pr_review` Session and no read-only run has these tools. The operator's own address field opens any `http` or
-`https` page.
+`127.x.x.x`, `::1`, not the console's own ports); it opens no other host, acts on no tab that has left loopback, and
+neither reads nor acts in a frame that shows another host. A screenshot or a recording of a loopback page can still show
+such a frame, and that is accepted. No job, no PR Session, no `pr_review` Session and no read-only run has these tools.
+The operator's own address field opens any `http` or `https` page.
 
 The panel's Inspect button shows Chrome's own DevTools frontend for a tab, docked in the panel or in a window of its own: the real frontend, built from a
 pinned revision of its repository and served by the daemon. It talks to the page through a relay, a WebSocket route behind the

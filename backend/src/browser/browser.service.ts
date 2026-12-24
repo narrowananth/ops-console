@@ -1,7 +1,7 @@
-import { rm } from 'node:fs/promises';
+import { readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
-import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import {
   addressOrSearch,
   type BrowserClientMessage,
@@ -33,12 +33,14 @@ import {
   BROWSER_OPTIONS,
   type BrowserOptions,
   chromeFrameworkMissing,
+  chromeSandbox,
   DEFAULT_IDLE_MS,
   findChrome,
   missingLibrary,
   openInDefaultBrowser,
   runningChromeVersions,
   runningProcesses,
+  startFailure,
 } from './browser-options';
 import { BrowserProfiles, cookieKey } from './browser-profiles';
 import { BrowserTab, type TabHooks } from './browser-tab';
@@ -50,6 +52,15 @@ import { SELECT_BINDING, SELECT_MENU_SCRIPT, selectRequestSchema } from './selec
 const TITLE_POLL_MS = 2000;
 /** A Chrome on a named profile hands its cookie changes to the profile's jar this often, and when it closes. */
 const JAR_SYNC_MS = 15_000;
+
+/** The start of a named profile's folder names. Its id is cut short because Windows limits the length of a path. */
+const namedPrefix = (profileId: string): string => `named-${profileId.slice(0, 8)}-`;
+
+/** The folder, under `browser/`, a Session's Chrome uses with this choice. */
+function profileFolder(sessionId: string, choice: string): string {
+  if (choice === SESSION_PROFILE) return sessionId;
+  return choice === INCOGNITO_PROFILE ? `incognito-${sessionId}` : `${namedPrefix(choice)}${sessionId}`;
+}
 
 /** A cookie as a jar keeps it. */
 const jarCookie = (cookie: Cookie): ImportedCookie => ({
@@ -114,6 +125,7 @@ type Slot = {
 /** A Session's Chrome and tabs: one Chrome per Session, started on its first tab and closed after the idle time. */
 @Injectable()
 export class BrowserService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger('browser');
   private readonly slots = new Map<string, Slot>();
   private readonly byId = new Map<string, BrowserTab>();
   private readonly idleMs: number;
@@ -255,7 +267,7 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
     const fresh: Slot = {
       sessionId,
       // Incognito keeps nothing: its folder is made for the launch and deleted when Chrome closes.
-      profile: path.join(this.dataDir, 'browser', choice === INCOGNITO_PROFILE ? `incognito-${sessionId}` : sessionId),
+      profile: path.join(this.dataDir, 'browser', profileFolder(sessionId, choice)),
       choice,
       seen: new Map(),
       jarSync: undefined,
@@ -307,6 +319,7 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
         chromium.launchPersistentContext(slot.profile, {
           executablePath: findChrome(this.options.chromePath) ?? undefined,
           headless: true,
+          chromiumSandbox: chromeSandbox(),
           acceptDownloads: false,
           viewport: null,
           args: LAUNCH_ARGS,
@@ -328,8 +341,7 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
           this.refusedWith = await this.chromes(executable);
           throw new ApiError(503, ErrorCode.ChromeUpdateWaiting, UPDATE_WAITING);
         }
-        const reason = message.split('\n')[0];
-        throw new ApiError(503, ErrorCode.ChromeMissing, `Chrome did not start: ${reason}`);
+        throw new ApiError(503, ErrorCode.ChromeMissing, startFailure(error));
       });
   }
 
@@ -342,7 +354,7 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
     });
     await context.addInitScript(SELECT_MENU_SCRIPT);
     if (slot.choice === SESSION_PROFILE || slot.choice === INCOGNITO_PROFILE) return;
-    // A named profile's jar is the truth: what the Session's own folder kept from before is dropped.
+    // A named profile's jar is the truth: what this folder kept from the last time is dropped.
     await context.clearCookies();
     const jar = await this.profiles.readJar(slot.choice);
     if (jar.length > 0) await context.addCookies(jar).catch(() => {});
@@ -448,7 +460,7 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
     for (const tab of slot.tabs) tab.die(CHROME_STOPPED);
   }
 
-  /** Closes the Session's Chrome and drops its tabs; the profile folder stays. */
+  /** Closes the Session's Chrome and drops its tabs; the profile folder stays while the Session still uses it. */
   private stop(slot: Slot): Promise<void> {
     slot.stopping ??= (async () => {
       clearTimeout(slot.idle);
@@ -465,9 +477,27 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
         for (const tab of [...slot.tabs]) this.remove(tab);
         this.slots.delete(slot.sessionId);
         if (slot.choice === INCOGNITO_PROFILE) await rm(slot.profile, { recursive: true, force: true }).catch(() => {});
+        await this.dropUnused(slot.sessionId).catch(this.logKept);
       }
     })();
     return slot.stopping;
+  }
+
+  /** A folder Windows still holds stays until the Session's Chrome closes again; the change that dropped it stands. */
+  private readonly logKept = (error: unknown): void => {
+    this.logger.warn(`a cookie profile's folder could not be deleted: ${String(error)}`);
+  };
+
+  /** Deletes the Session's folders of named profiles it does not use now, and the cookies in them. */
+  private dropUnused(sessionId: string): Promise<void> {
+    const used = profileFolder(sessionId, this.profiles.choiceOf(sessionId));
+    return this.dropFolders((name) => name.startsWith('named-') && name.endsWith(sessionId) && name !== used);
+  }
+
+  private async dropFolders(gone: (name: string) => boolean): Promise<void> {
+    const root = path.join(this.dataDir, 'browser');
+    const names = (await readdir(root).catch(() => [])).filter(gone);
+    await Promise.all(names.map((name) => rm(path.join(root, name), { recursive: true, force: true, maxRetries: 3 })));
   }
 
   /** Counts as activity: restarts the idle clock. */
@@ -560,7 +590,7 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * Moves the Session to another cookie jar. Its Chrome closes with its tabs, so the next tab starts on the new jar;
-   * a recording running then is saved first.
+   * a recording running then is saved first. The cookies of a named profile it leaves go with that profile's folder.
    */
   async chooseProfile(sessionId: string, choice: string): Promise<void> {
     this.requireKind(sessionId);
@@ -568,6 +598,7 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
     this.profiles.choose(sessionId, choice);
     const slot = this.slots.get(sessionId);
     if (slot) await this.stop(slot);
+    await this.dropUnused(sessionId).catch(this.logKept);
     this.store.emit('browser.tabs_changed', { session_id: sessionId });
   }
 
@@ -578,11 +609,14 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
   /** Deletes a named profile: the Sessions on it close their Chrome and go back to their own cookies. */
   async removeProfile(profileId: string): Promise<void> {
     const moved = await this.profiles.remove(profileId);
-    for (const sessionId of moved) {
+    // A Session that only follows the default has no choice of its own, but its Chrome may run on the profile.
+    const running = [...this.slots.values()].filter((slot) => slot.choice === profileId).map((slot) => slot.sessionId);
+    for (const sessionId of new Set([...moved, ...running])) {
       const slot = this.slots.get(sessionId);
       if (slot) await this.stop(slot);
       this.store.emit('browser.tabs_changed', { session_id: sessionId });
     }
+    await this.dropFolders((name) => name.startsWith(namedPrefix(profileId))).catch(this.logKept);
   }
 
   /** Empties a named profile's jar, and the Chromes that use it now. */
@@ -648,8 +682,7 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
   private async dropSession(sessionId: string): Promise<void> {
     const slot = this.slots.get(sessionId);
     if (slot) await this.stop(slot);
-    await rm(path.join(this.dataDir, 'browser', sessionId), { recursive: true, force: true });
-    await rm(path.join(this.dataDir, 'browser', `incognito-${sessionId}`), { recursive: true, force: true });
+    await this.dropFolders((name) => name.endsWith(sessionId));
   }
 
   // Stream

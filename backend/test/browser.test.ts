@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
@@ -77,6 +77,18 @@ const SPIN = `<!doctype html><title>Spin</title><style>
 div { width: 120px; height: 120px; background: #36c; animation: turn 1s linear infinite } @keyframes turn { to { transform: rotate(360deg) } }
 </style><div></div>`;
 
+/** An outside site's page: it tells its server of a click and of a key. */
+const OUTSIDE = `<!doctype html><title>Outside title</title><style>button { width: 280px; height: 60px }</style>
+<p>outside words</p><button onclick="fetch('/approved')">Approve</button><input id="card" aria-label="Card">
+<script>addEventListener('keydown', () => fetch('/key')); addEventListener('wheel', () => fetch('/wheel'));</script>`;
+
+/** An outside page that puts words where the agent looks: the console, an error, and the addresses it asks for. */
+const TALKER = `<!doctype html><title>Talker</title><script>
+console.log('outside words');
+setTimeout(() => { throw new Error('outside words'); });
+fetch('/heard?outside-words').then(() => fetch('/said?outside-words'));
+</script>`;
+
 /** A dev server on a loopback port: a page with CSS and script that calls an outside host, and a few odd routes. */
 class DevServer {
   readonly hits: string[] = [];
@@ -140,6 +152,37 @@ class DevServer {
         );
       case '/file.bin':
         return send('application/octet-stream', 'bytes', { 'content-disposition': 'attachment; filename="file.bin"' });
+      case '/outside':
+        return send('text/html', OUTSIDE);
+      case '/opener':
+        return send(
+          'text/html',
+          '<title>Outside opener</title><script>const w = window.open(""); w.document.title = "Outside window"; w.document.body.innerHTML = "<p>outside words</p>";</script>',
+        );
+      case '/form':
+        return send('text/html', '<button onclick="fetch(\'/saved\')">Save</button>');
+      case '/frames':
+        return send(
+          'text/html',
+          `<title>Frames</title><h1>Mine</h1><div role="group" aria-label="Payment" style="width:300px;height:150px"><iframe src="${this.outside}/outside" style="width:300px;height:150px;border:0"></iframe></div><iframe src="/form"></iframe><iframe srcdoc="<p>inline words</p>"></iframe>`,
+        );
+      case '/covered':
+        return send(
+          'text/html',
+          `<title>Covered</title><iframe src="${this.outside}/outside" style="position:fixed;inset:0;width:100%;height:100%;border:0"></iframe>`,
+        );
+      case '/talker':
+        return send('text/html', TALKER);
+      case '/listener':
+        return send(
+          'text/html',
+          `<title>Listener</title><iframe src="${this.outside}/talker"></iframe><script>addEventListener('load', () => { console.warn('own words', { a: 1 }); setTimeout(() => { throw new Error('own error'); }); fetch('/own'); });</script>`,
+        );
+      case '/alert':
+        return send('text/html', '<title>Alert</title><script>alert("outside words")</script>');
+      case '/to-alert':
+        res.writeHead(302, { location: `${this.outside}/alert` });
+        return res.end();
       default:
         res.writeHead(404).end();
     }
@@ -154,6 +197,11 @@ class DevServer {
 
   get url(): string {
     return `http://127.0.0.1:${this.port}`;
+  }
+
+  /** This server under an address the console does not count as loopback, so its pages stand in for an outside site. */
+  get outside(): string {
+    return `http://[::ffff:7f00:1]:${this.port}`;
   }
 
   stop(): Promise<void> {
@@ -323,6 +371,19 @@ describe('Session browser without Chrome', () => {
     expect(refused.status).toBe(503);
     expect(refused.body.error.code).toBe(ErrorCode.ChromeMissing);
     expect(h.tools.offers(session)).toBe(false);
+  });
+
+  it.runIf(process.platform !== 'win32')('says so when Chrome cannot start its sandbox', async () => {
+    const chrome = path.join(await tempDir(), 'chrome');
+    await writeFile(
+      chrome,
+      '#!/bin/sh\necho "[1:1:FATAL:zygote_host_impl_linux.cc(128)] No usable sandbox!" >&2\nexit 1\n',
+    );
+    await chmod(chrome, 0o755);
+    const h = await start({ chromePath: chrome });
+    const refused = await h.http.post(`/sessions/${h.daemon.createSession()}/browser/tabs`, {});
+    expect(refused.status).toBe(503);
+    expect(refused.body.error.message).toBe('Chrome did not start: its sandbox does not work on this machine.');
   });
 });
 
@@ -1051,6 +1112,13 @@ describe.skipIf(!chromePath)('Session browser in a real Chrome', () => {
       expect(await chromeRunning(profile(other))).toBe(true);
     });
 
+    it("runs Chrome in Chrome's own sandbox", async () => {
+      await openTab(h, session, `${dev.url}/blank`);
+      const mine = (await commandLines()).filter((entry) => entry.command.includes(profile(session)));
+      expect(mine).not.toEqual([]);
+      expect(mine.some((entry) => entry.command.includes('--no-sandbox'))).toBe(false);
+    });
+
     it('keeps the cookies through the idle exit of Chrome', async () => {
       const idle = await start({ idleMs: 1500 });
       const sessionId = idle.daemon.createSession();
@@ -1086,6 +1154,78 @@ describe.skipIf(!chromePath)('Session browser in a real Chrome', () => {
       );
       expect(h.browser.known(again.id)).toBe(false);
       expect(await chromeRunning(profile(session))).toBe(false);
+    });
+
+    describe('of a named profile', () => {
+      const DAY = 24 * 60 * 60;
+      const named = async (on: Harness): Promise<string> =>
+        (await on.http.post('/browser/profiles', { name: 'Work' })).body.data.id;
+      const choose = async (on: Harness, id: string, choice: string) =>
+        expect((await on.http.put(`/sessions/${id}/browser/profile`, { profile: choice })).status).toBeLessThan(300);
+      const remove = async (on: Harness, id: string) =>
+        expect((await on.http.delete(`/browser/profiles/${id}`)).status).toBeLessThan(300);
+      /** The cookies a new tab of the Session has, once `script` ran in it. */
+      const cookies = async (on: Harness, id: string, script = '0'): Promise<string> => {
+        const tab = await openTab(on, id, `${dev.url}/blank`);
+        await settled(on, id, tab.id);
+        return read<string>(on, id, tab.id, `(${script}, document.cookie)`);
+      };
+      const sets = (cookie: string) => `document.cookie = '${cookie}; Max-Age=${DAY}'`;
+      const folders = (on: Harness) => readdir(path.join(on.daemon.dataDir, 'browser'));
+      const jars = (on: Harness) => readdir(path.join(on.daemon.dataDir, 'browser-profiles')).catch(() => []);
+
+      it('leave the Session when it goes back to its own', async () => {
+        expect(await cookies(h, session, sets('own=1'))).toBe('own=1');
+        const work = await named(h);
+        await choose(h, session, work);
+        expect(await cookies(h, session, sets('login=DUMMY'))).toBe('login=DUMMY');
+
+        await choose(h, session, 'session');
+        expect(await folders(h)).toEqual([session]);
+        expect(await cookies(h, session)).toBe('own=1');
+        // The profile keeps its cookies for the Sessions that pick it.
+        await choose(h, session, work);
+        expect(await cookies(h, session)).toBe('login=DUMMY');
+      });
+
+      it('go with the profile, also from a Session that only follows the default', async () => {
+        expect(await cookies(h, session, sets('own=1'))).toBe('own=1');
+        const work = await named(h);
+        await choose(h, session, work);
+        await cookies(h, session, sets('login=DUMMY'));
+        const { browser } = (await h.http.get('/settings')).body.data;
+        await h.http.patch('/settings', { browser: { ...browser, default_profile: work } });
+        const follower = h.daemon.createSession();
+        expect(await cookies(h, follower, sets('late=DUMMY'))).toContain('late=DUMMY');
+
+        await remove(h, work);
+        expect((await state(h, follower)).tabs).toEqual([]);
+        expect(await jars(h)).toEqual([]);
+        expect(await folders(h)).toEqual([session]);
+        expect(await cookies(h, session)).toBe('own=1');
+        expect(await cookies(h, follower)).toBe('');
+      });
+
+      it('leave no folder behind when its Chrome had already closed', async () => {
+        const idle = await start({ idleMs: 1500 });
+        const work = await named(idle);
+        const [first, second] = [idle.daemon.createSession(), idle.daemon.createSession()];
+        for (const id of [first, second]) {
+          await choose(idle, id, work);
+          await cookies(idle, id, sets('login=DUMMY'));
+        }
+        await until(
+          () => chromeRunning(path.join(idle.daemon.dataDir, 'browser')),
+          (running) => !running,
+          'both Chromes to exit',
+        );
+        expect(await folders(idle)).toHaveLength(2);
+        await choose(idle, first, 'session');
+        expect(await folders(idle)).toHaveLength(1);
+        await remove(idle, work);
+        expect(await folders(idle)).toEqual([]);
+        expect(await cookies(idle, first)).toBe('');
+      });
     });
 
     it('marks tabs when Chrome dies, and starts a new Chrome for the next tab', async () => {
@@ -1156,6 +1296,199 @@ describe.skipIf(!chromePath)('Session browser in a real Chrome', () => {
       }
       const fresh = await h.tools.open(session, `${dev.url}/`);
       expect(fresh.tab_id).not.toBe(opened.tab_id);
+    });
+
+    /** The tab a page opened, once its window is in the list. */
+    const opened = async (openerId: string) => {
+      const { tabs } = await until(
+        () => state(h, session),
+        (s) => s.tabs.length === 2,
+        'the window the page opened',
+      );
+      return tabs.find((tab) => tab.id !== openerId) as Tab;
+    };
+
+    it('refuse an outside window a page opens, whose address the operator sees', async () => {
+      const { tab_id: opener } = await h.tools.open(session, `${dev.url}/other`);
+      await h.tools.evaluate(session, `window.open('${dev.outside}/outside') && 1`, opener);
+      const { id } = await opened(opener);
+      expect((await settled(h, session, id)).url).toBe(`${dev.outside}/outside`);
+      for (const call of [
+        () => h.tools.evaluate(session, 'document.body.innerText', id),
+        () => h.tools.snapshot(session, id),
+        () => h.tools.screenshot(session, id),
+        () => h.tools.click(session, 'e1', id),
+        () => h.tools.type(session, 'e1', 'x', false, id),
+        () => h.tools.open(session, `${dev.url}/`, id),
+      ]) {
+        const refused = await rejection(call());
+        expect(refused.code).toBe(ErrorCode.UrlNotAllowed);
+        expect(refused.message).toBe('This tab is on [::ffff:7f00:1]. Agent tools work on loopback pages.');
+      }
+    });
+
+    it('refuse a blank window an outside page writes in, and work in one a loopback page opens', async () => {
+      const outside = await openTab(h, session, `${dev.outside}/opener`);
+      const written = await opened(outside.id);
+      expect(written.url).toBe('');
+      const refused = await rejection(h.tools.evaluate(session, 'document.body.innerText', written.id));
+      expect(refused.message).toBe('This tab is on [::ffff:7f00:1]. Agent tools work on loopback pages.');
+      for (const id of [outside.id, written.id]) await h.http.delete(`/browser/tabs/${id}`);
+
+      const { tab_id: opener } = await h.tools.open(session, `${dev.url}/other`);
+      await h.tools.evaluate(session, `void (window.open('').document.body.textContent = 'mine')`, opener);
+      const { id } = await opened(opener);
+      expect(await read(h, session, id, 'document.body.innerText')).toBe('mine');
+    });
+
+    it('give only the host of an outside tab, and leave it open', async () => {
+      const { id } = await openTab(h, session, `${dev.outside}/outside?code=secret`);
+      await settled(h, session, id);
+      const known = { tab_id: id, url: '[::ffff:7f00:1]', title: '' };
+      expect(h.tools.tabs(session)).toMatchObject([known]);
+      expect(h.tools.tabStatus(session, id)).toMatchObject(known);
+      expect((await rejection(h.tools.closeTab(session, id))).code).toBe(ErrorCode.UrlNotAllowed);
+      expect((await state(h, session)).tabs.map((tab) => tab.id)).toEqual([id]);
+    });
+
+    it('leave a frame on an outside page unread and untouched, and work in the frames of the page', async () => {
+      const { tab_id: tabId } = await h.tools.open(session, `${dev.url}/frames`);
+      const { snapshot } = await until(
+        () => h.tools.snapshot(session, tabId),
+        (page) => page.snapshot.includes('Save') && page.snapshot.includes('inline words'),
+        'the frames to load',
+      );
+      const ref = (line: RegExp) => new RegExp(`${line.source}[^\\n]*\\[ref=(\\w+)\\]`).exec(snapshot)?.[1] as string;
+      expect(snapshot).toContain('[::ffff:7f00:1]');
+      expect(snapshot).not.toMatch(/outside words|Approve|Card/);
+      await h.tools.click(session, ref(/button "Save"/), tabId);
+      await until(
+        () => dev.hits,
+        (hits) => hits.includes('/saved'),
+        'the click in the loopback frame',
+      );
+
+      const wrapper = ref(/group "Payment"/);
+      const frame = ref(/iframe/);
+      const inside = [1, 2, 3, 4].map((n) => `f1e${n}`);
+      for (const call of [
+        ...[wrapper, frame, ...inside].map((one) => () => h.tools.click(session, one, tabId)),
+        ...inside.map((one) => () => h.tools.type(session, one, 'x', false, tabId)),
+        ...inside.map((one) => () => h.tools.select(session, one, ['x'], tabId)),
+        () => h.tools.waitFor(session, { selector: 'aria-ref=f1e2' }, tabId),
+        () => h.tools.waitFor(session, { selector: 'iframe >> nth=0 >> internal:control=enter-frame >> p' }, tabId),
+      ]) {
+        const refused = await rejection(call());
+        expect(refused.code).toBe(ErrorCode.UrlNotAllowed);
+        expect(refused.message).toBe('This frame is on [::ffff:7f00:1]. Agent tools work on loopback pages.');
+      }
+      const crossed = await h.tools.evaluate(session, 'frames[0].document.body.innerText', tabId).then(
+        () => null,
+        (error: Error) => error.message,
+      );
+      expect(crossed).toMatch(/cross-origin/);
+
+      await h.tools.evaluate(session, `void document.querySelector('iframe').focus()`, tabId);
+      expect((await rejection(h.tools.press(session, 'a', tabId))).code).toBe(ErrorCode.UrlNotAllowed);
+      await h.tools.evaluate(session, `void document.activeElement.blur()`, tabId);
+      await h.tools.press(session, 'a', tabId);
+      expect(dev.hits.filter((hit) => hit === '/approved' || hit === '/key')).toEqual([]);
+    });
+
+    it('scroll a page beside an outside frame, and not where the frame is', async () => {
+      const { tab_id: tabId } = await h.tools.open(session, `${dev.url}/covered`);
+      const framed = () =>
+        until(
+          () => h.tools.snapshot(session, tabId),
+          (page) => page.snapshot.includes('[::ffff:7f00:1]'),
+          'the outside frame to load',
+        );
+      await framed();
+      const refused = await rejection(h.tools.scroll(session, 0, 200, tabId));
+      expect(refused.message).toBe('This frame is on [::ffff:7f00:1]. Agent tools work on loopback pages.');
+
+      await h.tools.open(session, `${dev.url}/frames`, tabId);
+      await framed();
+      await h.tools.evaluate(session, `void (document.body.style.height = '5000px')`, tabId);
+      await h.tools.scroll(session, 0, 200, tabId);
+      await until(
+        () => read<number>(h, session, tabId, 'scrollY'),
+        (y) => y === 200,
+        'the page to scroll',
+      );
+      expect(dev.hits).not.toContain('/wheel');
+    });
+
+    it("leave an outside page's console and requests out of the logs, and keep the page's own", async () => {
+      const heard = (times: number) =>
+        until(
+          () => dev.hits.filter((hit) => hit.startsWith('/said')).length,
+          (count) => count === times,
+          'the outside page to finish',
+        );
+      const own = async (tabId: string) => {
+        const logs = await until(
+          () => h.tools.consoleEntries(session, 200, tabId),
+          (entries) => entries.some((entry) => entry.type === 'error' && entry.text.endsWith('own error')),
+          'the console entries of the page',
+        );
+        const network = await until(
+          () => h.tools.networkEntries(session, 200, tabId),
+          (entries) => entries.some((entry) => entry.url === `${dev.url}/own` && entry.status === 404),
+          'the requests of the page',
+        );
+        expect(logs).toContainEqual({ type: 'warning', text: 'own words {a: 1}' });
+        expect(network).toContainEqual({ method: 'GET', url: `${dev.url}/listener`, status: 200 });
+        expect(JSON.stringify([logs, network])).not.toMatch(/outside.words|talker/);
+      };
+      const { tab_id: tabId } = await h.tools.open(session, `${dev.url}/listener`);
+      await heard(1);
+      await own(tabId);
+
+      // The operator visits the outside page, and comes back.
+      const { id } = await openTab(h, session, `${dev.outside}/talker`);
+      await heard(2);
+      await h.http.patch(`/browser/tabs/${id}`, { url: `${dev.url}/listener` });
+      await heard(3);
+      await own(id);
+    });
+
+    it('give none of the words of a dialog on an outside page, and leave that page', async () => {
+      const { tab_id: tabId } = await h.tools.open(session, `${dev.url}/other`);
+      await h.tools.evaluate(session, `void setTimeout(() => { location = '${dev.outside}/alert'; }, 300)`, tabId);
+      for (const call of [
+        () => h.tools.waitFor(session, { text: 'never here' }, tabId),
+        () => h.tools.open(session, `${dev.url}/to-alert`, tabId),
+      ]) {
+        const refused = await rejection(call());
+        expect(refused.code).toBe(ErrorCode.UrlNotAllowed);
+        expect(refused.message).toBe('This tab is on [::ffff:7f00:1]. Agent tools work on loopback pages.');
+        await until(
+          async () => (await state(h, session)).tabs[0],
+          (tab) => tab?.url === '' && tab.dialog === null,
+          'the tab to leave the outside page',
+        );
+      }
+    });
+
+    it("leave an outside frame's dialog unread and to the operator, and answer the page's own beside it", async () => {
+      const { tab_id: tabId } = await h.tools.open(session, `${dev.url}/other`);
+      const embed = `document.body.append(Object.assign(document.createElement('iframe'), { src: '${dev.outside}/alert' }))`;
+      await h.tools.evaluate(session, `void setTimeout(() => ${embed}, 300)`, tabId);
+      const shown = await rejection(h.tools.waitFor(session, { text: 'never here' }, tabId));
+      expect(shown.code).toBe(ErrorCode.DialogOpen);
+      expect((await state(h, session)).tabs[0]?.dialog?.message).toBe('outside words');
+      const status = h.tools.tabStatus(session, tabId);
+      expect(status.dialog?.kind).toBe('alert');
+      expect(shown.message + JSON.stringify(status)).not.toContain('outside words');
+      const refused = await rejection(h.tools.dialog(session, true, undefined, tabId));
+      expect(refused.message).toBe('This frame is on [::ffff:7f00:1]. Agent tools work on loopback pages.');
+
+      await h.http.patch(`/browser/tabs/${tabId}`, { dialog: { accept: true } });
+      const own = await rejection(h.tools.evaluate(session, `document.title = prompt('own words', 'ada')`, tabId));
+      expect(own.message).toContain('own words');
+      await h.tools.dialog(session, true, 'grace', tabId);
+      expect(await read(h, session, tabId, 'document.title')).toBe('grace');
     });
 
     it('read the page as a tree with refs, and click, type and press by ref', async () => {
@@ -1258,6 +1591,9 @@ describe.skipIf(!chromePath)('Session browser in a real Chrome', () => {
       await h.tools.startRecording(session, tabId);
       expect(h.tools.tabStatus(session, tabId).recording).toBe(true);
       await new Promise((resolve) => setTimeout(resolve, 800));
+      await h.http.patch(`/browser/tabs/${tabId}`, { url: `${dev.outside}/outside` });
+      expect((await rejection(h.tools.stopRecording(session))).code).toBe(ErrorCode.UrlNotAllowed);
+      await h.http.patch(`/browser/tabs/${tabId}`, { url: `${dev.url}/` });
       const video = await h.tools.stopRecording(session);
       expect(video.size).toBeGreaterThan(0);
       expect(h.tools.tabStatus(session, tabId).recording).toBe(false);

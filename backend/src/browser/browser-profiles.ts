@@ -160,11 +160,15 @@ export class BrowserProfiles {
       }
       emit('settings.updated', { keys });
     });
+    // A change under way ends first, or it would put the file back.
+    await this.jarTurns.get(profileId);
     await rm(this.jarFile(profileId), { force: true });
     return moved;
   }
 
   async saveJar(profileId: string, cookies: ImportedCookie[]): Promise<void> {
+    // A Chrome hands its cookies over once more when it closes, also after its profile was deleted.
+    this.require(profileId);
     const file = this.jarFile(profileId);
     await mkdir(path.dirname(file), { recursive: true });
     // Written beside it and moved over it, so a reader never sees half a file.

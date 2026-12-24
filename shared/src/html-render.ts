@@ -456,6 +456,19 @@ export function injectHtmlRenderBootstrap(html: string): string {
 
 const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 
+/** The eight numbers of an IPv6 address: an IPv4 ending makes two of them, and a zone (`fe80::1%en0`) is dropped. */
+function ipv6Groups(address: string): number[] {
+  const [left = [], right = []] = address
+    .replace(/%.*$/, '')
+    .replace(/(\d+)\.(\d+)\.(\d+)\.(\d+)$/, (_all, a, b, c, d) =>
+      [Number(a) * 256 + Number(b), Number(c) * 256 + Number(d)].map((group) => group.toString(16)).join(':'),
+    )
+    .split('::')
+    .map((part) => (part === '' ? [] : part.split(':')));
+  const zeros = Array<string>(Math.max(0, 8 - left.length - right.length)).fill('0');
+  return [...left, ...zeros, ...right].map((group) => Number.parseInt(group, 16));
+}
+
 /**
  * A host a page may not reach: loopback, a private or link-local network, `.local`, `.localhost` and `.internal` names,
  * and IPv6 local ranges. Used where the console can see an address before a request: the preview's Chrome and the page
@@ -481,9 +494,14 @@ export function isPrivateHost(host: string): boolean {
     );
   }
   if (name.includes(':')) {
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(name)?.[1];
-    if (mapped) return isPrivateHost(mapped);
-    return name === '::' || name === '::1' || /^f[cd]/.test(name) || /^fe[89ab]/.test(name);
+    const groups = ipv6Groups(name);
+    const [first = 0, , , , , , high = 0, low = 0] = groups;
+    // `::ffff:a.b.c.d`, `::a.b.c.d` and `64:ff9b::a.b.c.d` lead to the IPv4 address; `::` and `::1` read as 0.0.0.x.
+    if (/^(0,0,0,0,0,(0|65535)|100,65435,0,0,0,0)$/.test(groups.slice(0, 6).join())) {
+      return isPrivateHost([high >> 8, high & 255, low >> 8, low & 255].join('.'));
+    }
+    // fc00::/7, then link-local fe80::/10 and the older site-local fec0::/10.
+    return (first & 0xfe00) === 0xfc00 || (first & 0xff80) === 0xfe80;
   }
   return false;
 }

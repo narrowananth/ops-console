@@ -1,10 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { ErrorCode, FILL_VIEWPORT, type OutputFile, type Tab, TabOpener, VIEWPORT_PRESETS } from '@ops-console/shared';
-import type { Locator, Page } from 'playwright-core';
+import type { Frame, Locator, Page } from 'playwright-core';
 import { redact } from '../action-log/redact';
 import { AgentRuntime } from '../agent/runtime';
 import { ApiError, validationFailed } from '../common/errors';
-import { agentMayOpen, isConsolePort, isLoopbackHost } from './addresses';
+import { agentMayOpen, closedFrames, frameRefusal, hostOf, refusal } from './addresses';
 import { BrowserService } from './browser.service';
 import type { BrowserTab } from './browser-tab';
 
@@ -47,16 +47,14 @@ export type ResizeTarget = { preset?: string; width?: number; height?: number; f
 
 const cap = (text: string): string => (text.length > MAX_RESULT ? `${text.slice(0, MAX_RESULT)}\n[truncated]` : text);
 
-/** Why the agent may not touch this address, or null when it may. Blank tabs are fine. */
-function refusal(address: string): string | null {
-  if (!address) return null;
-  if (agentMayOpen(address)) return null;
-  const url = URL.canParse(address) ? new URL(address) : null;
-  if (url && isLoopbackHost(url.hostname) && isConsolePort(Number(url.port))) {
-    return `This tab is on the console's own port :${url.port}. Agent tools do not work on the console.`;
-  }
-  return `This tab is on ${url?.hostname || address}. Agent tools work on loopback pages.`;
-}
+/** The address that keeps the agent out of the tab, or null: the one it was sent to, or the page it shows now. */
+const barredBy = (tab: BrowserTab): string | null =>
+  [tab.state.url, tab.liveUrl].find((address) => refusal(address) !== null) ?? null;
+
+const notAllowed = (reason: string): ApiError => new ApiError(422, ErrorCode.UrlNotAllowed, reason);
+
+/** A selector Playwright follows into a frame: a ref from a snapshot, or its own frame step. */
+const ENTERS_FRAME = /aria-ref|internal:control/;
 
 /**
  * What the agent's browser tools call. Each takes the Session id, acts on one of the Session's tabs (the agent's own,
@@ -86,7 +84,7 @@ export class BrowserToolsService {
       );
     }
     const tab = tabId ? this.tab(sessionId, tabId) : await this.agentTab(sessionId);
-    this.check(tab);
+    await this.check(tab);
     tab.markOpenedBy(TabOpener.Agent);
     if (tab.state.control) throw controlled();
     // A load ends when the page shows a dialog; the answer names it.
@@ -95,12 +93,28 @@ export class BrowserToolsService {
     return { ...this.status(tab), error };
   }
 
-  /** The page as an accessibility tree: one line per element, a `[ref=eN]` on each one that can be acted on. */
+  /**
+   * The page as an accessibility tree: one line per element, a `[ref=eN]` on each one that can be acted on. Of a frame
+   * on an outside page only its own line stays, with the host.
+   */
   async snapshot(sessionId: string, tabId?: string): Promise<PageStatus & { snapshot: string }> {
-    return this.run(sessionId, tabId, async (tab, page) => ({
-      ...this.status(tab),
-      snapshot: cap(await page.ariaSnapshot({ mode: 'ai' })),
-    }));
+    return this.run(sessionId, tabId, async (tab, page) => {
+      const lines: string[] = [];
+      let closedAt = Number.POSITIVE_INFINITY;
+      for (const line of (await page.ariaSnapshot({ mode: 'ai' })).split('\n')) {
+        const depth = line.search(/\S/);
+        if (depth > closedAt) continue;
+        closedAt = Number.POSITIVE_INFINITY;
+        const ref = /^\s*- iframe .*\[ref=(\w+)\]/.exec(line)?.[1];
+        const frame = ref === undefined ? null : await this.frameOf(page, ref);
+        if (ref === undefined || (frame && !frameRefusal(frame))) lines.push(line);
+        else {
+          closedAt = depth;
+          lines.push(`${line.replace(/:$/, '')}: ${frame ? `not read, on ${hostOf(frame.url())}` : 'not read'}`);
+        }
+      }
+      return { ...this.status(tab), snapshot: cap(lines.join('\n')) };
+    });
   }
 
   async screenshot(sessionId: string, tabId?: string): Promise<{ mimeType: 'image/jpeg'; base64: string }> {
@@ -112,8 +126,9 @@ export class BrowserToolsService {
 
   async click(sessionId: string, ref: string, tabId?: string): Promise<PageStatus> {
     return this.run(sessionId, tabId, async (tab, page) => {
-      const element = page.locator(`aria-ref=${checkRef(ref)}`);
+      const element = await this.element(page, ref);
       await this.point(tab, element, 'click');
+      await this.checkClick(page, element);
       await element.click({ timeout: ACTION_TIMEOUT });
       return this.status(tab);
     });
@@ -121,7 +136,7 @@ export class BrowserToolsService {
 
   async type(sessionId: string, ref: string, text: string, submit = false, tabId?: string): Promise<PageStatus> {
     return this.run(sessionId, tabId, async (tab, page) => {
-      const element = page.locator(`aria-ref=${checkRef(ref)}`);
+      const element = await this.element(page, ref);
       await this.point(tab, element, 'type');
       await element.fill(text, { timeout: ACTION_TIMEOUT });
       if (submit) await element.press('Enter', { timeout: ACTION_TIMEOUT });
@@ -131,6 +146,10 @@ export class BrowserToolsService {
 
   async press(sessionId: string, key: string, tabId?: string): Promise<PageStatus> {
     return this.run(sessionId, tabId, async (tab, page) => {
+      for (const { frame, reason } of closedFrames(page)) {
+        const focused = await (await frame.frameElement()).evaluate(holdsFocus);
+        if (focused) throw notAllowed(reason);
+      }
       await page.keyboard.press(key);
       return this.status(tab);
     });
@@ -140,6 +159,14 @@ export class BrowserToolsService {
     return this.run(sessionId, tabId, async (tab, page) => {
       const size = page.viewportSize();
       if (size) tab.pointAgent(size.width / 2, size.height / 2, 'scroll');
+      const closed = closedFrames(page);
+      if (closed.length > 0) {
+        // The wheel turns where the mouse is, which may be over an outside frame: the middle of the view is checked.
+        const view = await viewOf(page);
+        const middle = { x: view.width / 2, y: view.height / 2 };
+        await this.checkPoint(closed, middle);
+        await page.mouse.move(middle.x, middle.y);
+      }
       await page.mouse.wheel(dx, dy);
       return this.status(tab);
     });
@@ -173,6 +200,8 @@ export class BrowserToolsService {
     const timeout = Math.max(100, Math.min(MAX_WAIT, target.timeout_ms ?? ACTION_TIMEOUT));
     const started = Date.now();
     return this.run(sessionId, tabId, async (tab, page) => {
+      const closed = closedFrames(page)[0];
+      if (closed && ENTERS_FRAME.test(target.selector ?? '')) throw notAllowed(closed.reason);
       const state = target.gone ? 'hidden' : 'visible';
       const failed = (what: string) =>
         new ApiError(408, ErrorCode.InvalidState, `${what} after ${Math.round(timeout / 1000)} s.`);
@@ -219,6 +248,7 @@ export class BrowserToolsService {
 
   async closeTab(sessionId: string, tabId: string): Promise<{ closed: string }> {
     const tab = this.tab(sessionId, tabId);
+    await this.checkAddress(tab);
     if (tab.state.control) throw controlled();
     await this.browser.close(tab.id);
     return { closed: tab.id };
@@ -227,9 +257,10 @@ export class BrowserToolsService {
   /** Answers the dialog the page waits on: OK (with a prompt's text) or Cancel. */
   async dialog(sessionId: string, accept: boolean, promptText?: string, tabId?: string): Promise<PageStatus> {
     const tab = this.pick(sessionId, tabId);
-    this.check(tab);
+    await this.check(tab);
     if (tab.state.control) throw controlled();
     if (!tab.state.dialog) throw new ApiError(409, ErrorCode.InvalidState, 'The page shows no dialog.');
+    if (tab.dialogRefusal) throw notAllowed(tab.dialogRefusal);
     await tab.answerDialog(accept, promptText);
     // The page's script runs on: it may show the next dialog, or navigate.
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -238,7 +269,7 @@ export class BrowserToolsService {
 
   async resize(sessionId: string, target: ResizeTarget, tabId?: string): Promise<TabStatus> {
     const tab = this.pick(sessionId, tabId);
-    this.check(tab);
+    await this.check(tab);
     if (tab.state.control) throw controlled();
     if (target.fill) await tab.setViewport(FILL_VIEWPORT);
     else if (target.preset !== undefined) {
@@ -261,7 +292,7 @@ export class BrowserToolsService {
 
   async setAppearance(sessionId: string, appearance: Tab['appearance'], tabId?: string): Promise<TabStatus> {
     const tab = this.pick(sessionId, tabId);
-    this.check(tab);
+    await this.check(tab);
     if (tab.state.control) throw controlled();
     await tab.setAppearance(appearance);
     return this.tabStatus(sessionId, tab.id);
@@ -275,7 +306,7 @@ export class BrowserToolsService {
     tabId?: string,
   ): Promise<PageStatus & { selected: string[] }> {
     return this.run(sessionId, tabId, async (tab, page) => {
-      const element = page.locator(`aria-ref=${checkRef(ref)}`);
+      const element = await this.element(page, ref);
       await this.point(tab, element, 'select');
       const byValue = await element.selectOption(values, { timeout: ACTION_TIMEOUT }).catch(() => null);
       const selected =
@@ -303,6 +334,7 @@ export class BrowserToolsService {
   /** Ends the tab's recording; the video is kept in the Session's Output files. */
   async stopRecording(sessionId: string, tabId?: string): Promise<OutputFile> {
     const tab = this.pickRecording(sessionId, tabId);
+    await this.checkAddress(tab);
     return this.browser.stopRecording(tab.id);
   }
 
@@ -340,7 +372,8 @@ export class BrowserToolsService {
   /** The agent's own tab, else a new one. */
   private async agentTab(sessionId: string): Promise<BrowserTab> {
     const own = this.browser.tabsOf(sessionId).find((t) => t.state.opened_by === TabOpener.Agent && !t.dead);
-    return own && refusal(own.state.url) === null ? own : this.browser.openTab(sessionId, TabOpener.Agent);
+    await own?.blankRead;
+    return own && barredBy(own) === null ? own : this.browser.openTab(sessionId, TabOpener.Agent);
   }
 
   private pick(sessionId: string, tabId: string | undefined): BrowserTab {
@@ -351,14 +384,68 @@ export class BrowserToolsService {
     return tab;
   }
 
-  private check(tab: BrowserTab): void {
+  private async check(tab: BrowserTab): Promise<void> {
     if (tab.dead) throw new ApiError(409, ErrorCode.BrowserNotAvailable, 'Chrome stopped. Open the page again.');
-    const reason = refusal(tab.state.url);
-    if (reason) throw new ApiError(422, ErrorCode.UrlNotAllowed, reason);
+    await this.checkAddress(tab);
+  }
+
+  private async checkAddress(tab: BrowserTab): Promise<void> {
+    await tab.blankRead;
+    const reason = refusal(barredBy(tab) ?? '');
+    if (reason) throw notAllowed(reason);
+  }
+
+  /** The frame an iframe's ref shows, or null when it is gone. */
+  private async frameOf(page: Page, ref: string): Promise<Frame | null> {
+    const [element] = await page.locator(`aria-ref=${ref}`).elementHandles();
+    return (await element?.contentFrame()) ?? null;
+  }
+
+  /** The element a ref names, unless it is in a frame on an outside page, or is one. */
+  private async element(page: Page, ref: string): Promise<Locator> {
+    const element = page.locator(`aria-ref=${checkRef(ref)}`);
+    const handle = await element.elementHandle({ timeout: ACTION_TIMEOUT });
+    for (const frame of [await handle?.ownerFrame(), await handle?.contentFrame()]) {
+      const reason = frame ? frameRefusal(frame) : null;
+      if (reason) throw notAllowed(reason);
+    }
+    return element;
+  }
+
+  /** A click lands in the middle of the element, where a frame inside it may be on an outside page. */
+  private async checkClick(page: Page, element: Locator): Promise<void> {
+    const closed = closedFrames(page);
+    if (closed.length === 0) return;
+    await element.scrollIntoViewIfNeeded({ timeout: ACTION_TIMEOUT });
+    const box = await element.boundingBox({ timeout: ACTION_TIMEOUT });
+    if (!box) return;
+    const view = await viewOf(page);
+    // Playwright clicks the middle of the part that is in view.
+    const middle = (start: number, size: number, end: number) => (Math.max(0, start) + Math.min(end, start + size)) / 2;
+    await this.checkPoint(closed, {
+      x: middle(box.x, box.width, view.width),
+      y: middle(box.y, box.height, view.height),
+    });
+  }
+
+  /** Refuses a point of the view that one of these frames would take. */
+  private async checkPoint(closed: ReturnType<typeof closedFrames>, at: { x: number; y: number }): Promise<void> {
+    for (const { frame, reason } of closed) {
+      const holder = await frame.frameElement();
+      const outer = await holder.boundingBox();
+      if (outer && (await holder.evaluate(takesPoint, { x: at.x - outer.x, y: at.y - outer.y }))) {
+        throw notAllowed(reason);
+      }
+    }
   }
 
   private status(tab: BrowserTab): PageStatus {
-    const { dialog } = tab.state;
+    const barred = barredBy(tab);
+    if (barred !== null) return { tab_id: tab.id, url: hostOf(barred), title: '' };
+    const dialog =
+      tab.state.dialog && tab.dialogRefusal
+        ? { kind: tab.state.dialog.kind, message: tab.dialogRefusal, default_value: '' }
+        : tab.state.dialog;
     return { tab_id: tab.id, url: tab.state.url, title: tab.state.title, ...(dialog ? { dialog } : {}) };
   }
 
@@ -370,7 +457,7 @@ export class BrowserToolsService {
     this.browser.activity(tab.state.session_id);
     const dialog = endOnDialog ? tab.whenDialog() : { shown: new Promise<void>(() => {}), cancel: () => {} };
     try {
-      const done = await tab.asAgent(() =>
+      const done = tab.asAgent(() =>
         Promise.race([
           work(),
           dialog.shown.then(() => {
@@ -378,8 +465,10 @@ export class BrowserToolsService {
           }),
         ]),
       );
+      // Also when it failed: the error may hold the words or the address of an outside page the tab moved to.
+      await Promise.allSettled([done]);
       await this.leaveIfRefused(tab);
-      return done;
+      return await done;
     } finally {
       dialog.cancel();
       this.browser.activity(tab.state.session_id);
@@ -388,24 +477,42 @@ export class BrowserToolsService {
 
   /** A loopback page may redirect or link off loopback; the agent is told and the tab goes blank (Behavior 22). */
   private async leaveIfRefused(tab: BrowserTab): Promise<void> {
-    const reason = refusal(tab.state.url);
+    await tab.blankRead;
+    const reason = refusal(barredBy(tab) ?? '');
     if (!reason) return;
-    await tab.page.goto('about:blank').catch(() => {});
-    throw new ApiError(422, ErrorCode.UrlNotAllowed, reason);
+    await tab.load('about:blank');
+    throw notAllowed(reason);
   }
 
-  private run<T>(
+  private async run<T>(
     sessionId: string,
     tabId: string | undefined,
     work: (tab: BrowserTab, page: Page) => Promise<T>,
   ): Promise<T> {
     const tab = this.pick(sessionId, tabId);
-    this.check(tab);
+    await this.check(tab);
     if (tab.state.control) throw controlled();
     if (tab.state.dialog) throw dialogOpen(tab);
     return this.acting(tab, () => work(tab, tab.page));
   }
 }
+
+const viewOf = (page: Page): Promise<{ width: number; height: number }> =>
+  page.evaluate('({ width: innerWidth, height: innerHeight })');
+
+/** What the checks below read of the element that holds a frame. */
+type FrameHolder = {
+  ownerDocument: { hasFocus(): boolean };
+  getBoundingClientRect(): { x: number; y: number };
+  getRootNode(): { activeElement: unknown; elementFromPoint(x: number, y: number): unknown };
+};
+// Both run in the page that holds the frame, where the framed page cannot change the answer.
+const holdsFocus = (node: FrameHolder): boolean =>
+  node.ownerDocument.hasFocus() && node.getRootNode().activeElement === node;
+const takesPoint = (node: FrameHolder, at: { x: number; y: number }): boolean => {
+  const { x, y } = node.getBoundingClientRect();
+  return node.getRootNode().elementFromPoint(x + at.x, y + at.y) === node;
+};
 
 type AgentCursorAction = 'click' | 'type' | 'press' | 'scroll' | 'hover' | 'select';
 
@@ -417,6 +524,9 @@ const controlled = (): ApiError =>
   );
 
 const dialogOpen = (tab: BrowserTab): ApiError => {
+  if (tab.dialogRefusal) {
+    return new ApiError(409, ErrorCode.DialogOpen, `A dialog waits for the operator. ${tab.dialogRefusal}`);
+  }
   const dialog = tab.state.dialog;
   const what = dialog ? `a ${dialog.kind} dialog: "${dialog.message}"` : 'a dialog';
   return new ApiError(409, ErrorCode.DialogOpen, `The page shows ${what}. Answer it with browser_dialog first.`);

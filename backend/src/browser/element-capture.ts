@@ -205,6 +205,8 @@ export async function captureElement(
     );
     if (result.exceptionDetails || result.result.value === undefined) throw new Error('The element could not be read');
     raw = result.result.value as Raw;
+    // The page's own script can answer for the element, and a tag name goes on a line of the operator's message.
+    if (!/^[\p{L}\p{N}_.:-]+$/u.test(raw.tag)) throw new Error('The element has no usable tag name');
   } finally {
     void cdp.send('Runtime.releaseObject', { objectId }).catch(() => {});
   }

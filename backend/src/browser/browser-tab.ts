@@ -22,7 +22,7 @@ import {
 import type { BrowserContext, CDPSession, Dialog, FileChooser, Page, Request } from 'playwright-core';
 import { WebSocket } from 'ws';
 import { ApiError, validationFailed } from '../common/errors';
-import { isLoopbackHost } from './addresses';
+import { closedFrames, frameRefusal, isLoopbackHost, refusal } from './addresses';
 import { ElementPicker } from './element-picker';
 import { InspectorRelay } from './inspector-relay';
 import { jpegSize } from './jpeg-size';
@@ -42,6 +42,8 @@ const MAX_BUFFERED = 1_000_000;
 const ACK_WAIT_MS = 250;
 /** A screenshot Chrome does not answer must not hold the queue that sizes the page. */
 const STILL_WAIT_MS = 3000;
+/** A page whose script waits on a dialog does not say whose it is. */
+const OWNER_WAIT_MS = 1000;
 /** After a size change, Chrome sends a frame of the new size within a few tens of ms; the next size waits this long for it. */
 const FRAME_WAIT_MS = 100;
 /** A page that sent no frame of its newest size this long after it was set gets a screenshot of it. */
@@ -118,6 +120,21 @@ const push = <T>(ring: T[], item: T): void => {
   ring.push(item);
   if (ring.length > RING) ring.shift();
 };
+
+/** An argument of a console call as text, as Playwright writes it. */
+function printed(arg: {
+  type: string;
+  value?: unknown;
+  unserializableValue?: string;
+  description?: string;
+  preview?: { properties: { name: string; value?: string }[] };
+}): string {
+  if ('value' in arg) return String(arg.value);
+  if (arg.description === 'Object' && arg.preview) {
+    return `{${arg.preview.properties.map(({ name, value }) => `${name}: ${value}`).join(', ')}}`;
+  }
+  return arg.unserializableValue ?? arg.description ?? arg.type;
+}
 
 /** A history entry the operator can go to: the blank page a tab starts on is not one. */
 const isPage = (entry: { url: string }): boolean => entry.url !== 'about:blank';
@@ -207,6 +224,7 @@ function checkViewport(viewport: Viewport): void {
 export class BrowserTab {
   readonly id = randomUUID();
   readonly state: Tab;
+  /** What the agent may read of the console and the requests: nothing an outside page or frame logged or asked for. */
   readonly consoleEntries: ConsoleEntry[] = [];
   readonly networkEntries: NetworkEntry[] = [];
   readonly viewers = new Set<WebSocket>();
@@ -245,6 +263,9 @@ export class BrowserTab {
   private moveQueued = false;
   /** The newest mouse move not yet sent: moves arriving while one is in flight replace each other. */
   private nextMove: MouseMessage | null = null;
+  private blankOwner = '';
+  /** Resolves once `liveUrl` is known for the blank page shown now. */
+  blankRead: Promise<void> = Promise.resolve();
   private readonly requests = new WeakMap<Request, NetworkEntry>();
   private readonly picker: ElementPicker;
 
@@ -293,8 +314,33 @@ export class BrowserTab {
   ): Promise<BrowserTab> {
     const tab = new BrowserTab(page, await context.newCDPSession(page), sessionId, openedBy, hooks);
     await tab.applyMetrics();
-    if (page.url() !== 'about:blank') tab.refresh();
+    if (page.url() === 'about:blank') tab.readBlankOwner();
+    else {
+      // A window a page opened may have loaded before the tab listened to it.
+      if (!page.url().startsWith('chrome-error:')) tab.set({ url: page.url() });
+      tab.refresh();
+    }
+    await tab.blankRead;
     return tab;
+  }
+
+  /** The address of the page shown now; for a blank page, the origin that can write in it, empty when none can. */
+  get liveUrl(): string {
+    const url = this.page.url();
+    if (url === 'about:blank') return this.blankOwner;
+    return url.startsWith('chrome-error:') ? '' : url;
+  }
+
+  /** Asks Chrome whose blank page this is: a page can write in a blank window it opened or emptied. */
+  private readBlankOwner(): void {
+    this.blankOwner = 'about:blank';
+    this.blankRead = within(OWNER_WAIT_MS, this.cdp.send('Page.getFrameTree')).then(
+      ({ frameTree }) => {
+        const { securityOrigin } = frameTree.frame;
+        this.blankOwner = securityOrigin === '://' ? '' : securityOrigin;
+      },
+      () => {},
+    );
   }
 
   snapshot(): Tab {
@@ -331,6 +377,7 @@ export class BrowserTab {
       this.closeMenus();
       if (page.url().startsWith('chrome-error:')) return;
       this.set({ url: page.url() === 'about:blank' ? '' : page.url(), error: null });
+      if (page.url() === 'about:blank') this.readBlankOwner();
       this.refresh();
     });
     page.on('domcontentloaded', () => this.refresh());
@@ -338,9 +385,18 @@ export class BrowserTab {
       this.set({ loading: false });
       this.refresh();
     });
-    page.on('console', (message) => push(this.consoleEntries, { type: message.type(), text: message.text() }));
-    page.on('pageerror', (error) => push(this.consoleEntries, { type: 'error', text: error.message }));
-    page.on('dialog', (dialog) => {
+    // These two hear every frame and do not say which one spoke.
+    page.on('console', (message) => this.log(false, message.type(), message.text()));
+    page.on('pageerror', (error) => this.log(false, 'error', error.message));
+    // An outside frame runs in a process of its own, and this session hears only the page's process.
+    this.cdp.on('Runtime.consoleAPICalled', ({ type, args }) => this.log(true, type, args.map(printed).join(' ')));
+    this.cdp.on('Runtime.exceptionThrown', ({ exceptionDetails: { exception, text } }) =>
+      this.log(true, 'error', exception ? (printed(exception).split('\n    at ', 1)[0] ?? text) : text),
+    );
+    this.cdp.on('Log.entryAdded', ({ entry }) => this.log(true, entry.level, entry.text));
+    for (const domain of ['Page.enable', 'Runtime.enable', 'Log.enable'] as const)
+      void this.cdp.send(domain).catch(() => {});
+    page.on('dialog', async (dialog) => {
       // The page's script waits on it, as in a browser, until the operator or the agent answers.
       const kind = dialog.type();
       // The page being left may raise more as its script runs on: the navigation would wait on them.
@@ -353,6 +409,8 @@ export class BrowserTab {
         return;
       }
       this.pendingDialog = dialog;
+      this.dialogRefusal = closedFrames(page).length > 0 ? await this.readDialogFrame() : null;
+      if (this.pendingDialog !== dialog) return;
       this.set({ dialog: { kind, message: dialog.message(), default_value: dialog.defaultValue() } });
       for (const shown of this.dialogWaiters.splice(0)) shown();
     });
@@ -407,10 +465,24 @@ export class BrowserTab {
     });
   }
 
+  /** Keeps a console entry from one of the two sources: the page's own process while the page holds an outside frame. */
+  private log(ownProcess: boolean, type: string, text: string): void {
+    if (refusal(this.liveUrl) !== null || closedFrames(this.page).length > 0 !== ownProcess) return;
+    push(this.consoleEntries, { type, text });
+  }
+
+  /** True for a load of an outside page, and for what an outside page or frame asks for. */
+  private fromOutside(request: Request): boolean {
+    const load = request.isNavigationRequest();
+    if (load && refusal(request.url()) !== null) return true;
+    if (load && request.frame() === this.page.mainFrame()) return false;
+    return refusal(this.liveUrl) !== null || frameRefusal(request.frame()) !== null;
+  }
+
   private onRequest(request: Request): void {
     const entry: NetworkEntry = { method: request.method(), url: request.url(), status: null };
     this.requests.set(request, entry);
-    push(this.networkEntries, entry);
+    if (!this.fromOutside(request)) push(this.networkEntries, entry);
     if (request.isNavigationRequest() && request.frame() === this.page.mainFrame()) this.set({ loading: true });
     const host = URL.canParse(entry.url) ? new URL(entry.url) : null;
     if (!host || !/^https?:$/.test(host.protocol) || isLoopbackHost(host.hostname)) return;
@@ -484,10 +556,23 @@ export class BrowserTab {
   // The page's dialogs
 
   private pendingDialog: Dialog | null = null;
+  /** Why the agent may not read or answer the dialog shown now, or null when it may: an outside frame can raise one. */
+  dialogRefusal: string | null = null;
   /** Loads that end when the page shows a dialog: the page's script waits on it, and so would the load. */
   private dialogWaiters: (() => void)[] = [];
   /** True from a load's start until its page commits: the old page's dialogs are dismissed meanwhile. */
   private leaving = false;
+
+  /** Playwright does not say which frame raised a dialog; Chrome names it on this session right after. */
+  private readDialogFrame(): Promise<string | null> {
+    const named = new Promise<string>((resolve) =>
+      this.cdp.once('Page.javascriptDialogOpening', ({ url }) => resolve(url)),
+    );
+    return within(OWNER_WAIT_MS, named).then(
+      (url) => refusal(url, 'frame'),
+      () => refusal('about:blank', 'frame'),
+    );
+  }
 
   /** Answers the dialog the page shows: OK, with a prompt's text, or Cancel. */
   async answerDialog(accept: boolean, promptText?: string): Promise<void> {

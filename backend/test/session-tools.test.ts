@@ -22,9 +22,10 @@ afterEach(async () => {
   for (const daemon of running.splice(0)) await daemon.stop();
 });
 
-async function start() {
+/** With the default Chrome is missing, so no browser tool is offered. No test here opens a page. */
+async function start(chromePath = '/nonexistent/chrome') {
   const daemon = await startAgentDaemon({
-    modules: [BrowserModule.forRoot({ chromePath: '/nonexistent/chrome' }), ProcessesModule.forRoot()],
+    modules: [BrowserModule.forRoot({ chromePath }), ProcessesModule.forRoot()],
   });
   running.push(daemon);
   const http = api(daemon);
@@ -116,7 +117,7 @@ describe('the agent starts processes and uses the browser', () => {
   });
 
   it('runs browser_evaluate at once in every Access mode, with no Approval, and logs its script (23)', async () => {
-    const ctx = await start();
+    const ctx = await start(process.execPath);
     for (const mode of Object.values(AccessMode)) {
       const id = await ctx.chat(mode);
       ctx.daemon.sdk.script({ tool: BROWSER_EVALUATE_TOOL, input: { script: 'document.title' } });
@@ -135,7 +136,7 @@ describe('the agent starts processes and uses the browser', () => {
   });
 
   it('runs the other browser tools with no Approval in a supervised chat (23)', async () => {
-    const ctx = await start();
+    const ctx = await start(process.execPath);
     const id = await ctx.chat(AccessMode.Supervised);
     ctx.daemon.sdk.script({ tool: BROWSER_CLICK_TOOL, input: { ref: 'e1' } });
     await ctx.http.post(`/sessions/${id}/messages`, { text: 'click it' });

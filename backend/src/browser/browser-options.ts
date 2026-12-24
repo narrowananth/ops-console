@@ -76,6 +76,21 @@ export async function runningProcesses(): Promise<string[]> {
 export const missingLibrary = (message: string, platform: string = process.platform): boolean =>
   platform === 'darwin' && /Library not loaded|Library missing/.test(message);
 
+/** Chrome runs in its own sandbox, except as root on Linux, where it refuses to start with it. */
+export const chromeSandbox = (
+  platform: string = process.platform,
+  uid: number | undefined = process.getuid?.(),
+): boolean => platform !== 'linux' || uid !== 0;
+
+/** What a failed launch tells the operator. Playwright's own words for a sandbox failure advise turning it off. */
+export const startFailure = (error: unknown): string => {
+  const message = error instanceof Error ? error.message : String(error);
+  const reason = message.includes('Chromium sandboxing failed!')
+    ? 'its sandbox does not work on this machine.'
+    : message.split('\n')[0];
+  return `Chrome did not start: ${reason}`;
+};
+
 export const DEFAULT_IDLE_MS = 10 * 60_000;
 
 /**

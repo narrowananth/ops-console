@@ -19,7 +19,7 @@ import {
 } from '@ops-console/shared';
 import { and, asc, eq } from 'drizzle-orm';
 import { type Browser, chromium } from 'playwright-core';
-import { findChrome } from '../browser/browser-options';
+import { chromeSandbox, findChrome, startFailure } from '../browser/browser-options';
 import { DATA_DIR } from '../common/data-dir';
 import { ApiError } from '../common/errors';
 import { htmlRenders } from '../db/schema';
@@ -587,8 +587,21 @@ export class HtmlRenders {
       );
     }
     return this.places.run(async () => {
-      const browser: Browser = await chromium.launch({ executablePath: executable, headless: true });
+      const browser: Browser = await chromium
+        .launch({ executablePath: executable, headless: true, chromiumSandbox: chromeSandbox() })
+        .catch((error: unknown) => {
+          throw new ApiError(503, ErrorCode.ChromeMissing, startFailure(error));
+        });
       try {
+        // A redirect passes no route handler, so Chrome itself is asked about every address it is about to open.
+        const chrome = await browser.newBrowserCDPSession();
+        chrome.on('Fetch.requestPaused', async ({ requestId, request }) => {
+          const answer = (await privateRequest(request.url))
+            ? chrome.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' })
+            : chrome.send('Fetch.continueRequest', { requestId });
+          await answer.catch(() => undefined);
+        });
+        await chrome.send('Fetch.enable');
         const context = await browser.newContext({
           viewport: { width, height: 600 },
           colorScheme: scheme,
@@ -599,7 +612,14 @@ export class HtmlRenders {
           if (await privateRequest(route.request().url())) await route.abort('blockedbyclient');
           else await route.continue();
         });
-        return await work(await context.newPage());
+        const page = await context.newPage();
+        // The page comes in through `setContent`, so a navigation of its top frame is the page leaving.
+        await page.route('**/*', (route, request) =>
+          request.isNavigationRequest() && request.frame() === page.mainFrame()
+            ? route.abort('blockedbyclient')
+            : route.fallback(),
+        );
+        return await work(page);
       } finally {
         await browser.close().catch(() => undefined);
       }
