@@ -1,4 +1,4 @@
-import { type Session, SessionKind } from '@ops-console/shared';
+import { Agent, type Session, SessionKind } from '@ops-console/shared';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { useDeleteSession } from '../lib/queries';
@@ -9,7 +9,8 @@ import { useConfirmations } from '../settings/general-preferences';
  * Asks before deleting a Session. A repo Session also asks about its worktree: Delete worktree takes it now, Keep
  * worktree leaves the folder on disk. With Remove a Session's worktree when it is deleted on, a repo Session asks no
  * more than any other and sends no answer: the daemon takes the worktree unless it has changes not committed. With
- * Confirm delete off in Settings › General, a Session that does not ask about its worktree goes at once.
+ * Confirm delete off in Settings › General, a Session that does not ask about its worktree goes at once. For a Session
+ * on Cursor it says what stays: the console knows no Cursor command that deletes a conversation.
  */
 export function DeleteSessionDialog({
   session,
@@ -43,6 +44,11 @@ export function DeleteSessionDialog({
     remove.mutate({ id: session.id }, { onSuccess: onDone, onError: () => setFailed(true) });
   }, [atOnce]);
   if (!ruleKnown || (!failed && atOnce)) return null;
+  const stays = session.harness === Agent.Cursor && (
+    <span className="mt-2 block">
+      Cursor’s own copy of the conversation stays in the Cursor account’s folder until you remove that account.
+    </span>
+  );
   if (!asks) {
     return (
       <ConfirmDialog
@@ -54,6 +60,7 @@ export function DeleteSessionDialog({
         onCancel={onCancel}
       >
         {children}
+        {stays}
       </ConfirmDialog>
     );
   }
@@ -71,6 +78,7 @@ export function DeleteSessionDialog({
       onCancel={onCancel}
     >
       {children}
+      {stays}
       <span className="mt-2 block">
         This Session is the only one using its worktree. Delete the worktree too? Its branch and commits stay in the
         Repo.

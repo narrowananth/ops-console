@@ -1,5 +1,5 @@
 import type { Session } from '@ops-console/shared';
-import { expect, type Request } from '@playwright/test';
+import { expect, type Page, type Request } from '@playwright/test';
 
 /**
  * A type as it crosses the wire: each string enum as its values, so a spec writes `state: 'idle'` where the type says
@@ -95,4 +95,25 @@ export function commandBody(request: Request): any {
   const { command_id, ...rest } = body as Record<string, unknown>;
   expect(command_id).toMatch(UUID);
   return rest;
+}
+
+/** A file's script that says what it could read, to any page of the console's own address. */
+export const TOKEN_READER =
+  "new BroadcastChannel('opened').postMessage(localStorage.getItem('ops-console.token') ? 'the token' : 'the page');";
+
+/** What `TOKEN_READER` read from `address`, opened in a tab of its own as the browser's menu opens an image. */
+export async function readFromItsOwnTab(page: Page, address: string | null): Promise<string> {
+  const heard = page.evaluate(
+    () =>
+      new Promise<string>((resolve) => {
+        new BroadcastChannel('opened').onmessage = (event) => resolve(event.data);
+        setTimeout(() => resolve('nothing'), 1500);
+      }),
+  );
+  const tab = await page.context().newPage();
+  // A file the browser saves instead of showing ends the navigation with an error.
+  await tab.goto(address ?? '').catch(() => undefined);
+  const read = await heard;
+  await tab.close();
+  return read;
 }

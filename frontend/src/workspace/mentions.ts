@@ -1,4 +1,4 @@
-import { AGENT_MODELS, FILE_TOKEN, sessionPagePath } from '@ops-console/shared';
+import { AGENT_MODELS, FILE_TOKEN, PULL_REQUEST_LINK, SESSION_LINK, sessionPagePath } from '@ops-console/shared';
 import { z } from 'zod';
 import { mathSpans } from './composer-markdown';
 import { pastedKind } from './pasted-secrets';
@@ -11,12 +11,7 @@ import { pastedKind } from './pasted-secrets';
 /** A mention in a message: at the start or after whitespace. `$name`, `@"a path with spaces"` or `@path/to.file`. */
 const MENTION = /(^|\s)(\$[a-z][a-z0-9:_-]*|@"[^"\n]+"|@(?!model:)(?=[^\s"]*[/.])[^\s"]+)/g;
 
-/**
- * Context chips the agent reads as links (docs/specs/composer-and-conversation.md): a Session `[@title](session:<id>)`, a pull
- * request `[#12 title](https://…)` and a model `@model:<id>`.
- */
-const SESSION_LINK = /\[@([^\]\n]+)\]\(session:([A-Za-z0-9-]+)\)/g;
-const PULL_REQUEST_LINK = /\[#(\d+)(?: ([^\]\n]*))?\]\((https?:\/\/[^\s)]+)\)/g;
+/** A model as a context chip the agent reads (docs/specs/composer-and-conversation.md): `@model:<id>`. */
 const MODEL_MENTION = /(^|[\s(["'])(@model:[a-z0-9][a-z0-9._-]*)/g;
 /** A Secret placeholder: a pasted secret the daemon keeps, drawn as a masked chip. */
 const SECRET_MENTION = /\{\{secret:\d+\}\}/g;

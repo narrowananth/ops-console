@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { copyImage, copyLabel, useCopy, useCopyOf } from '../../../lib/clipboard';
+import { imageAddress } from '../../../lib/image-address';
 import { Button } from '../button';
 import { CodeBlock } from '../code-block';
 import { type DiagramKind, DrawingUnavailable, draw, pngOf } from './draw';
@@ -38,9 +39,11 @@ export function DiagramView({ kind, source, name }: { kind: DiagramKind; source:
   }, [kind, source]);
   useEffect(() => {
     if (!drawn || !('svg' in drawn)) return;
-    const made = URL.createObjectURL(new Blob([drawn.svg], { type: 'image/svg+xml' }));
-    setUrl(made);
-    return () => URL.revokeObjectURL(made);
+    let current = true;
+    void imageAddress(new Blob([drawn.svg], { type: 'image/svg+xml' })).then((made) => current && setUrl(made));
+    return () => {
+      current = false;
+    };
   }, [drawn]);
   useEffect(() => {
     const sync = () => setFull(document.fullscreenElement === root.current);

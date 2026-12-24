@@ -1607,6 +1607,9 @@ export function useRetryRuns() {
   });
 }
 
+/** A message to send; `typed` is what the operator wrote, for one whose `text` holds more. */
+type OperatorText = { text: string; typed?: string };
+
 /** The message queued behind a Session's run: queue it, take it back, or send it now. */
 export function useRunQueue(sessionId: string) {
   const client = useQueryClient();
@@ -1618,12 +1621,14 @@ export function useRunQueue(sessionId: string) {
   return {
     /** Queue: the message waits at the end of the Session's queue; with no run going the oldest starts. */
     queue: useMutation({
-      mutationFn: (text: string) => apiCommand(`/sessions/${sessionId}/queue`, { text }, followUp),
+      mutationFn: (message: string | OperatorText) =>
+        apiCommand(`/sessions/${sessionId}/queue`, typeof message === 'string' ? { text: message } : message, followUp),
       onSettled: settled,
     }),
     /** Steer: into the running turn, or queued with the reason when the turn cannot take it. */
     steer: useMutation({
-      mutationFn: (text: string) => apiCommand(`/sessions/${sessionId}/steer`, { text }, followUp),
+      mutationFn: (message: string | OperatorText) =>
+        apiCommand(`/sessions/${sessionId}/steer`, typeof message === 'string' ? { text: message } : message, followUp),
       onSettled: settled,
     }),
     /** Send now on one Queued message: steered into the running turn, or started when no run goes. */
@@ -1639,13 +1644,8 @@ export function useRunQueue(sessionId: string) {
       onSettled: settled,
     }),
     edit: useMutation({
-      mutationFn: ({ messageId, text }: { messageId: string; text: string }) =>
-        apiSend(
-          'PATCH',
-          `/sessions/${sessionId}/queue/${messageId}`,
-          { text },
-          z.object({ data: queuedMessageSchema }),
-        ),
+      mutationFn: ({ messageId, ...message }: OperatorText & { messageId: string }) =>
+        apiSend('PATCH', `/sessions/${sessionId}/queue/${messageId}`, message, z.object({ data: queuedMessageSchema })),
       onSettled: settled,
     }),
     /** Moves a Queued message before another, or to the end with `beforeId` null. */
@@ -1943,7 +1943,7 @@ export function useSendMessage(sessionId: string) {
   const client = useQueryClient();
   const key = queryKeys.messages(sessionId);
   return useMutation({
-    mutationFn: (message: string | { text: string; skill?: SkillRef }) =>
+    mutationFn: (message: string | (OperatorText & { skill?: SkillRef })) =>
       apiCommand(
         `/sessions/${sessionId}/messages`,
         typeof message === 'string' ? { text: message } : message,
@@ -1999,7 +1999,7 @@ export function useSendMessage(sessionId: string) {
 export function useFanOut(sessionId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (input: { text: string; models: string[]; skill?: SkillRef }) =>
+    mutationFn: (input: OperatorText & { models: string[]; skill?: SkillRef }) =>
       apiCommand(
         `/sessions/${sessionId}/fan-out`,
         input,

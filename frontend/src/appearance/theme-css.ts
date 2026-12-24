@@ -8,6 +8,17 @@ import { themeCssValueFetches, themeCssWithoutDeclarations } from '@ops-console/
 let themeSheet: CSSStyleSheet | null = null;
 let appliedCss = '';
 
+// An Approval, a secret request or a confirm dialog on the page: what the operator reads before they agree.
+const ASKING = '[data-approval-id], [data-secret-request], [role="alertdialog"]';
+
+/**
+ * Turns the theme's CSS off while the operator is asked something, so it cannot hide or change the words. The whole
+ * sheet goes, because a rule on the page around a card, a font face or a registered property reaches the card too.
+ */
+export function dropWhileAsking(): void {
+  if (themeSheet) themeSheet.disabled = document.querySelector(ASKING) !== null;
+}
+
 type RuleParent = Pick<CSSStyleSheet, 'cssRules' | 'deleteRule'>;
 
 // @keyframes also has both members, but its deleteRule takes a keyframe selector.
@@ -107,6 +118,9 @@ export function applyThemeCss(css: string | undefined): void {
     // Adopted sheets order after the document's own, and they cannot hold @import.
     themeSheet = new CSSStyleSheet();
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, themeSheet];
+    dropWhileAsking();
+    // An observer runs before the page is painted, so no card shows with the theme's CSS on it.
+    new MutationObserver(dropWhileAsking).observe(document, { childList: true, subtree: true });
   }
   try {
     themeSheet.replaceSync(withoutFetchingShorthands(next));

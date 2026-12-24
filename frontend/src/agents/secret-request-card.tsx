@@ -7,7 +7,7 @@ function SecretField({ sessionId, requestId, label }: { sessionId: string; reque
   const [failed, setFailed] = useState(false);
   const answer = useAnswerSecretRequest(sessionId);
   return (
-    <li aria-label={`Secret needed: ${label}`} className="list-none">
+    <li data-secret-request aria-label={`Secret needed: ${label}`} className="list-none">
       <form
         className="flex items-end gap-2.5 rounded-xl border border-accent-300 bg-accent-100 px-4 py-3"
         onSubmit={(event) => {

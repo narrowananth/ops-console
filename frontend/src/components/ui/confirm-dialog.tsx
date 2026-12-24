@@ -1,4 +1,5 @@
 import { type ReactNode, type RefObject, useEffect, useRef } from 'react';
+import { dropWhileAsking } from '../../appearance/theme-css';
 import { Button, Spinner } from './button';
 
 /**
@@ -42,6 +43,8 @@ export function ConfirmDialog({
   useEffect(() => {
     const box = dialog.current;
     if (!box || box.open) return;
+    // Before the focus: a Cancel that the theme's CSS hides could not take it.
+    dropWhileAsking();
     box.showModal();
     (initialFocus?.current ?? cancel.current)?.focus();
     return () => box.close();

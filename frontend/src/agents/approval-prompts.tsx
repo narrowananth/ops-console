@@ -85,7 +85,7 @@ function ApprovalCard({
           variant="primary"
           className="px-3.5 py-1.5 text-[13px]"
           disabled={busy}
-          title="Let the agent run this once"
+          title="Let the agent do what this asks"
           onClick={() => onDecide({ decision: ApprovalStatus.Approved })}
         >
           <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden>

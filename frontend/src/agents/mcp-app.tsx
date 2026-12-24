@@ -336,8 +336,8 @@ function McpAppView({
         const approved = await ask(`Send this message from ${app.server}?`, text);
         if (!approved) throw new McpAppHostRefusal('Declined by the user.');
         requireCurrentDocument();
-        // Queued as t3code sends it: it starts now with no run going, or after the running turn.
-        await live.current.queue.queue.mutateAsync(text).catch((error: unknown) => {
+        // Queued as t3code sends it: it starts now with no run going, or after the running turn. The app wrote it.
+        await live.current.queue.queue.mutateAsync({ text, typed: '' }).catch((error: unknown) => {
           throw refusal(error);
         });
       },

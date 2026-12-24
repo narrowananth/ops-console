@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
 import { dropdown, pick } from './dropdown';
-import { commandBody, type FakeSession, fakeSession } from './fixtures';
+import { commandBody, type FakeSession, fakeSession, readFromItsOwnTab, TOKEN_READER } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
@@ -326,6 +326,24 @@ test('an Approval that comes in while the operator types is held until a pause',
   // A pause lets it go.
   await expect(card).not.toHaveAttribute('data-held', '', { timeout: 5000 });
   await expect(card.getByRole('button', { name: 'Deny' })).toBeEnabled();
+});
+
+test('an attached SVG shows its picture, and opened by itself it reads nothing of the console', async ({ page }) => {
+  await open(page);
+  // A file that did not upload stays above the text with its picture.
+  await page.route(/\/api\/sessions\/s1\/attachments\?name=/, (route) =>
+    route.fulfill({ status: 500, json: { error: { code: 'internal', message: 'The disk is full.' } } }),
+  );
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'drawing.svg',
+    mimeType: 'image/svg+xml',
+    buffer: Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="#38c"/><script>${TOKEN_READER}</script></svg>`,
+    ),
+  });
+  const picture = page.locator('[data-file="drawing.svg"] img');
+  await expect.poll(() => picture.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(40);
+  expect(await readFromItsOwnTab(page, await picture.getAttribute('src'))).toBe('nothing');
 });
 
 test('a key or a paste with the focus on nothing lands in the composer', async ({ page }) => {

@@ -160,7 +160,11 @@ export const EFFORTS: DropdownOption<Effort>[] = [
 ];
 
 export const ACCESS_MODES: DropdownOption<AccessMode>[] = [
-  { value: AccessMode.Supervised, label: 'Supervised', description: 'Asks before every edit and command' },
+  {
+    value: AccessMode.Supervised,
+    label: 'Supervised',
+    description: 'Asks before every edit and command. Claude Code may save its own notes without asking.',
+  },
   {
     value: AccessMode.AcceptEdits,
     label: 'Auto-accept edits',

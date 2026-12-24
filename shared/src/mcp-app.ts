@@ -158,10 +158,14 @@ export function mcpAppFileName(app: Pick<McpApp, 'tool'>): string {
   return `${app.tool.replace(/[^\w.-]+/g, '-').slice(0, 80) || 'app'}.html`;
 }
 
-/** An app's note to the agent as it goes before a prompt: quoted outside input, tagged by the app's call. */
+/**
+ * An app's note to the agent as it goes before a prompt: quoted outside input, tagged by the app's call. A tag of this
+ * kind inside the note is escaped, so the note cannot end its own quotation.
+ */
 export function mcpAppNote(callId: string, text: string, updatedAt: string | null): string {
   const key = `mcp_app_${callId.replace(/[^\w.-]/g, '_')}`;
-  return `<external_${key}${updatedAt ? ` updated_at="${updatedAt}"` : ''}>${text}</external_${key}>`;
+  const quoted = text.replace(/<(?=[\s/]*external_)/gi, '&lt;');
+  return `<external_${key}${updatedAt ? ` updated_at="${updatedAt}"` : ''}>${quoted}</external_${key}>`;
 }
 
 const LEADING_NOTES = /^(?:\s*<external_(mcp_app_[\w.-]+)(?: updated_at="[^"]*")?>[\s\S]*?<\/external_\1>)+\s*/;

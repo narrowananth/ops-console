@@ -8,6 +8,7 @@ import {
   InteractionMode,
   MODEL_PICKER_JUMP_COMMANDS,
   type Model,
+  PLAN_MODE_UNAVAILABLE,
   type Session,
 } from '@ops-console/shared';
 import { type ComponentProps, type KeyboardEvent, type ReactElement, useEffect, useRef, useState } from 'react';
@@ -140,7 +141,14 @@ export function ComposerSettings({
   const mine = offered.filter((one) => one.agent === shown && !one.disabled);
   const matching = needle ? mine.filter((one) => one.label.toLowerCase().includes(needle)) : mine;
   const ModeIcon = MODE_ICON[session.access_mode];
-  const planning = session.interaction_mode === InteractionMode.Plan;
+  const plan = session.interaction_mode === InteractionMode.Plan;
+  const planning = plan && session.supports.plan;
+  // Why a Session set to plan works as usual: its agent has no plan mode.
+  const noPlan =
+    plan && !session.supports.plan
+      ? (PLAN_MODE_UNAVAILABLE[current] ??
+        `${AGENT_NAME[current]} runs on ${AGENT_NAME[session.harness]} through the Console relay, which offers no plan mode for it.`)
+      : null;
 
   useEffect(() => {
     if (!open) return;
@@ -233,7 +241,7 @@ export function ComposerSettings({
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label="Model, effort and access"
-        title={`${modelFullName(session.model, named)}, ${effort?.label ?? session.effort} effort. Access: ${mode?.label ?? session.access_mode}.${planning ? ' Plan mode.' : ''} A change applies from the Session's next run.${pickerKey ? ` (${pickerKey})` : ''}`}
+        title={`${modelFullName(session.model, named)}, ${effort?.label ?? session.effort} effort. Access: ${mode?.label ?? session.access_mode}.${planning ? ' Plan mode.' : ''}${noPlan ? ` ${noPlan}` : ''} A change applies from the Session's next run.${pickerKey ? ` (${pickerKey})` : ''}`}
         onClick={() => {
           setQuery('');
           setOpen((now) => !now);
@@ -465,6 +473,7 @@ export function ComposerSettings({
                   ))}
                 </div>
               )}
+              {noPlan && <p className="m-0 text-xs text-neutral-700">{noPlan}</p>}
               <div className="flex items-center justify-end gap-2">
                 <button
                   type="button"

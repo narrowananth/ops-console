@@ -95,3 +95,55 @@ test('a proposed plan shows as a card: Edit changes it, Save writes it, Approve 
     ['/api/sessions/s1/plan/approve', { markdown: `${PLAN}\n3. Add a test.` }],
   ]);
 });
+
+for (const [agent, harness, model, reason] of [
+  ['cursor', 'cursor', 'cursor-composer-2', 'Cursor runs through ACP, which has no plan mode.'],
+  [
+    'grok',
+    'claude',
+    'grok-4.5',
+    'Grok runs on Claude Code through the Console relay, which offers no plan mode for it.',
+  ],
+  [
+    'codex',
+    'claude',
+    'gpt-5.6-sol',
+    'Codex runs on Claude Code through the Console relay, which offers no plan mode for it.',
+  ],
+] as const) {
+  test(`a Session set to plan says why ${agent} works without plan mode, and shows no Plan pill`, async ({ page }) => {
+    await open(page, {
+      agent,
+      harness,
+      model,
+      supports: { edit: true, warm: false, steer: 'native', plan: false, goals: 'native', compact: true },
+    });
+    const pill = page.getByRole('button', { name: 'Model, effort and access' });
+    await expect(pill).toBeVisible();
+    await expect(pill.getByText('Plan', { exact: true })).toHaveCount(0);
+    await expect(pill).toHaveAttribute('title', new RegExp(reason));
+    await pill.click();
+    const picker = page.getByRole('dialog', { name: 'Model, effort and access' });
+    await expect(picker.getByText(reason)).toBeVisible();
+    if (process.env.PLAN_SHOTS) await page.screenshot({ path: `${process.env.PLAN_SHOTS}/no-plan-mode-${agent}.png` });
+  });
+}
+
+test('an agent with plan mode keeps its Plan pill and gives no reason', async ({ page }) => {
+  await open(page);
+  const pill = page.getByRole('button', { name: 'Model, effort and access' });
+  await expect(pill.getByText('Plan', { exact: true })).toBeVisible();
+  await pill.click();
+  await expect(page.getByRole('dialog', { name: 'Model, effort and access' })).not.toContainText('no plan mode');
+});
+
+test('a Session not set to plan says nothing of plan mode for an agent without it', async ({ page }) => {
+  await open(page, {
+    agent: 'cursor',
+    harness: 'cursor',
+    interaction_mode: 'default',
+    supports: { edit: true, warm: false, steer: 'native', plan: false, goals: 'native', compact: true },
+  });
+  await page.getByRole('button', { name: 'Model, effort and access' }).click();
+  await expect(page.getByRole('dialog', { name: 'Model, effort and access' })).not.toContainText('no plan mode');
+});
