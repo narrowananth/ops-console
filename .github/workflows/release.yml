@@ -302,6 +302,8 @@ jobs:
           - { os: linux, runner: ubuntu-22.04 }
           - { os: win32, runner: windows-latest }
     runs-on: ${{ matrix.runner }}
+    env:
+      SIGNED: ${{ secrets.MAC_CSC_LINK != '' }}
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
@@ -315,8 +317,9 @@ jobs:
       - name: Package
         shell: bash
         env:
-          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          # Only on macOS: electron-builder signs Windows installers with CSC_LINK too when WIN_CSC_LINK is missing.
+          CSC_LINK: ${{ matrix.os == 'darwin' && secrets.MAC_CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ matrix.os == 'darwin' && secrets.MAC_CSC_KEY_PASSWORD || '' }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -325,6 +328,13 @@ jobs:
           # electron-builder looks for a keychain identity unless told not to; only the secrets above sign.
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: pnpm --filter @ops-console/desktop package "$VERSION"
+      # With a certificate, each app's signature; with Apple's credentials too, its notarization.
+      - name: Check the macOS signature
+        if: matrix.os == 'darwin' && env.SIGNED == 'true'
+        shell: bash
+        env:
+          NOTARIZED: ${{ secrets.APPLE_ID != '' && secrets.APPLE_APP_SPECIFIC_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' && 'notarized' || '' }}
+        run: sh desktop/scripts/verify-macos.sh desktop/out "$NOTARIZED"
       # Both installers, each unpacked app built for its own architecture (this x64 runner cross-builds arm64), the
       # update feed's sizes and sha512s at this version, and with a signing certificate a valid signature on each.
       - name: Check the Windows build
@@ -332,11 +342,10 @@ jobs:
         shell: bash
         env:
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
-          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
         run: |
           set -eu
           signed=""
-          if [ -n "${WIN_CSC_LINK:-}${CSC_LINK:-}" ]; then signed=--signed; fi
+          if [ -n "${WIN_CSC_LINK:-}" ]; then signed=--signed; fi
           node scripts/desktop/verify-windows.mjs desktop/out "$VERSION" $signed
       - uses: actions/upload-artifact@v6
         with:

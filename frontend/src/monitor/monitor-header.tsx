@@ -62,7 +62,7 @@ export function MonitorHeader({
         : `Read every failing log in ${names} now (HTTP status 400 or more, or an error level), group them into Alerts and mark each Route healthy, failing or rapid. The schedule also scans on its own.`;
 
   return (
-    <header className="flex flex-wrap items-center gap-x-4 gap-y-2.5 px-7 pt-5 pb-3.5 max-[1180px]:px-5">
+    <header className="window-drag flex flex-wrap items-center gap-x-4 gap-y-2.5 px-7 pt-5 pb-3.5 max-[1180px]:px-5">
       <div className="flex min-w-0 flex-1 basis-80 items-baseline gap-x-3.5">
         <h2 className="m-0 flex-none text-[22px] font-bold tracking-tight">Monitor</h2>
         <StatusLine

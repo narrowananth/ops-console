@@ -1,9 +1,8 @@
 import { type PendingComment, PrReviewEvent, type PullRequestDetail, pendingCommentSchema } from '@ops-console/shared';
-import { useState } from 'react';
 import { z } from 'zod';
 import { Button, Spinner } from '../components/ui/button';
 import { useReviewPullRequest } from '../lib/queries';
-import { setStored, useStoredValue } from '../lib/remember';
+import { setStored, useStored, useStoredValue } from '../lib/remember';
 import { writeError } from './pr-merge';
 
 const PENDING = z.array(pendingCommentSchema);
@@ -57,24 +56,29 @@ export function PendingCommentCard({ comment, onRemove }: { comment: PendingComm
 export function PendingReviewBar({ pr }: { pr: PullRequestDetail }) {
   const pending = usePendingReview(pr);
   const review = useReviewPullRequest(pr.repo_id, pr.number);
-  const [summary, setSummary] = useState('');
+  const [summary, setSummary] = useStored(
+    `workspace.draft.${pr.repo_id}#${pr.number}.summary`,
+    z.string(),
+    '',
+    'typing',
+  );
   const count = pending.comments.length;
   if (count === 0) return null;
   const send = (event: PrReviewEvent) =>
-    review.mutate(
-      {
+    void review
+      .mutateAsync({
         event,
         ...(summary.trim() ? { body: summary.trim() } : {}),
         comments: pending.comments,
         expected_head_sha: pr.head_sha,
-      },
-      {
-        onSuccess: () => {
+      })
+      .then(
+        () => {
           pending.clear();
           setSummary('');
         },
-      },
-    );
+        () => {}, // The bar shows the error.
+      );
   const BTN = 'px-2.5 py-1 text-xs';
   const error = writeError(review.error);
   return (

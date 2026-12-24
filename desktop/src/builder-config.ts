@@ -80,6 +80,7 @@ export function builderConfig(env: Env, platform: NodeJS.Platform, version: stri
     mac: {
       category: 'public.app-category.developer-tools',
       extendInfo: {
+        NSAppleEventsUsageDescription: 'Ops Console asks which window is in front when you attach a window snapshot.',
         CFBundleDocumentTypes: [
           {
             CFBundleTypeName: 'Web page',
@@ -99,6 +100,8 @@ export function builderConfig(env: Env, platform: NodeJS.Platform, version: stri
       // `-` signs ad hoc: no Developer ID, but Apple silicon runs it.
       identity: signed ? undefined : '-',
       hardenedRuntime: signed,
+      entitlements: 'resources/entitlements.mac.plist',
+      entitlementsInherit: 'resources/entitlements.mac.plist',
       notarize,
     },
     win: {

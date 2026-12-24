@@ -72,6 +72,7 @@
     "windowsTitle": "Windows",
     "windowsRequires": "Windows 10 1809 oder neuer.",
     "windowsX64": "x64-Installer (.exe)",
+    "windowsArm64": "arm64-Installer (.exe)",
     "terminal": "Im Terminal",
     "powershell": "In PowerShell",
     "brewOr": "Oder mit Homebrew: <a href=\"/docs/install/\">Installationsanleitung</a>.",

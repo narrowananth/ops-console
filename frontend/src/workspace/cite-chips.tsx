@@ -1,6 +1,5 @@
-import { useState } from 'react';
 import { PencilIcon, TerminalIcon } from '../components/ui/icons';
-import { type Cite, citeLabel, removeCite, updateCite } from './cites';
+import { type Cite, citeLabel, removeCite, updateCite, useCiteNote } from './cites';
 import { CHIP_CLASS } from './mentions';
 
 /** Scrolls the conversation to the reply a cite came from and marks it for a moment. */
@@ -20,12 +19,12 @@ export function showCiteSource(messageId: string): boolean {
  * adds or edits a comment, and × drops it. They go with the next message, before the operator's words.
  */
 export function CiteChips({ sessionId, cites }: { sessionId: string; cites: Cite[] }) {
-  const [editing, setEditing] = useState<string | null>(null);
-  const [comment, setComment] = useState('');
-  const open = cites.find((one) => one.id === editing) ?? null;
+  const [note, setNote] = useCiteNote(sessionId);
+  const open = cites.find((one) => one.id === note?.id) ?? null;
+  const comment = note?.comment ?? '';
   const save = () => {
     if (open) updateCite(sessionId, open.id, comment.trim());
-    setEditing(null);
+    setNote(null);
   };
   return (
     <div className="mb-1.5 flex flex-col gap-1.5">
@@ -63,8 +62,10 @@ export function CiteChips({ sessionId, cites }: { sessionId: string; cites: Cite
               aria-label={cite.comment ? 'Edit the comment' : 'Add a comment'}
               title={cite.comment ? 'Edit the comment' : 'Add a comment'}
               onClick={() => {
-                setComment(cite.comment);
-                setEditing(cite.id);
+                if (open?.id === cite.id) return;
+                // One comment is open at a time: the one being written is saved as it stands.
+                if (open) updateCite(sessionId, open.id, comment.trim());
+                setNote({ id: cite.id, comment: cite.comment });
               }}
               className="ml-1 flex cursor-pointer items-center border-0 bg-transparent p-0 text-neutral-600 hover:text-text [&>svg]:size-3"
             >
@@ -99,11 +100,11 @@ export function CiteChips({ sessionId, cites }: { sessionId: string; cites: Cite
             aria-label="Comment"
             value={comment}
             placeholder="What about this passage?"
-            onChange={(event) => setComment(event.target.value)}
+            onChange={(event) => setNote({ id: open.id, comment: event.target.value })}
             onKeyDown={(event) => {
               if (event.key === 'Escape') {
                 event.preventDefault();
-                setEditing(null);
+                setNote(null);
               } else if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
                 save();
@@ -115,7 +116,7 @@ export function CiteChips({ sessionId, cites }: { sessionId: string; cites: Cite
           <span className="flex justify-end gap-1.5">
             <button
               type="button"
-              onClick={() => setEditing(null)}
+              onClick={() => setNote(null)}
               className="cursor-pointer rounded-full border border-line bg-card px-3 py-1 text-xs text-text hover:bg-neutral-200"
             >
               Cancel

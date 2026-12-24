@@ -16,6 +16,19 @@ describe('the installers', () => {
     expect(withoutBlankSigning(env)).toEqual({ WIN_CSC_LINK: 'cert.pfx', PATH: '/usr/bin' });
   });
 
+  it('let a signed macOS app run Electron and ask System Events for the front window', () => {
+    const { mac } = builderConfig({ CSC_LINK: 'cert.p12' }, 'darwin', '2.3.0');
+    expect(mac?.entitlementsInherit).toBe(mac?.entitlements);
+    const plist = readFileSync(new URL(`../${mac?.entitlements}`, import.meta.url), 'utf8');
+    expect([...plist.matchAll(/<key>com\.apple\.security\.(.+)<\/key>\s*<true\/>/g)].map(([, key]) => key)).toEqual([
+      'cs.allow-jit',
+      'cs.allow-unsigned-executable-memory',
+      'cs.disable-library-validation',
+      'automation.apple-events',
+    ]);
+    expect(mac?.extendInfo).toHaveProperty('NSAppleEventsUsageDescription');
+  });
+
   it('sign with the identity the environment names, and notarize on macOS only with Apple credentials too', () => {
     const signedOnly = builderConfig({ CSC_LINK: 'cert.p12' }, 'darwin', '2.3.0');
     expect(signedOnly.mac).toMatchObject({ identity: undefined, notarize: false, hardenedRuntime: true });

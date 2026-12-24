@@ -7,6 +7,7 @@ import {
 } from '@ops-console/shared';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { z } from 'zod';
 import { Section } from '../app/page';
 import { Button, Spinner } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
@@ -20,6 +21,7 @@ import {
   useSaveFeedbackSetting,
   useStartTriage,
 } from '../lib/feedback-queries';
+import { useStored } from '../lib/remember';
 import { sessionPath } from '../workspace/links';
 
 const SMALL = 'px-3 py-1.25 text-xs';
@@ -55,6 +57,20 @@ const SOURCE_LABEL: Record<FeedbackSource, string> = {
   [FeedbackSource.Console]: 'you',
 };
 
+const reportSchema = z.object({
+  kind: z.enum(FeedbackKind),
+  subject: z.string(),
+  expected: z.string(),
+  actual: z.string(),
+  workaround: z.string(),
+});
+type Report = z.infer<typeof reportSchema>;
+const BLANK: Report = { kind: FeedbackKind.Bug, subject: '', expected: '', actual: '', workaround: '' };
+
+/** The report being written, kept until it is filed or cancelled; null while the form is closed. */
+const useReportDraft = () =>
+  useStored<Report | null>('settings.feedback-report', reportSchema.nullable(), null, 'typing');
+
 /**
  * Settings › Diagnostics › Feedback: when the agent may file a report, a form to write one, the reports kept on this
  * machine and a Triage Session. Nothing is sent; each report opens a GitHub issue the operator files or not.
@@ -63,7 +79,7 @@ export function FeedbackSection() {
   const setting = useFeedbackSetting();
   const save = useSaveFeedbackSetting();
   const reports = useFeedbackReports();
-  const [writing, setWriting] = useState(false);
+  const [draft, setDraft] = useReportDraft();
   return (
     <Section
       title="Feedback"
@@ -71,7 +87,7 @@ export function FeedbackSection() {
       aside={
         <div className="flex items-end gap-2">
           <TriageButton />
-          <Button className={SMALL} disabled={writing} onClick={() => setWriting(true)}>
+          <Button className={SMALL} disabled={draft !== null} onClick={() => setDraft(BLANK)}>
             Write a report
           </Button>
         </div>
@@ -100,7 +116,7 @@ export function FeedbackSection() {
           )}
         </div>
         {save.isError && <p className="m-0 px-5 py-2 text-xs text-accent-700">{save.error.message}</p>}
-        {writing && <ReportForm onDone={() => setWriting(false)} />}
+        {draft && <ReportForm draft={draft} onChange={setDraft} />}
         {reports.isPending ? (
           <Empty>Loading reports…</Empty>
         ) : reports.isError ? (
@@ -139,13 +155,10 @@ function TriageButton() {
   );
 }
 
-function ReportForm({ onDone }: { onDone: () => void }) {
+function ReportForm({ draft, onChange }: { draft: Report; onChange: (next: Report | null) => void }) {
   const file = useFileFeedback();
-  const [kind, setKind] = useState(FeedbackKind.Bug);
-  const [subject, setSubject] = useState('');
-  const [expected, setExpected] = useState('');
-  const [actual, setActual] = useState('');
-  const [workaround, setWorkaround] = useState('');
+  const { kind, subject, expected, actual, workaround } = draft;
+  const change = (next: Partial<Report>) => onChange({ ...draft, ...next });
   const ready = subject.trim() !== '' && actual.trim() !== '';
   return (
     <form
@@ -154,11 +167,17 @@ function ReportForm({ onDone }: { onDone: () => void }) {
       onSubmit={(event) => {
         event.preventDefault();
         if (!ready) return;
-        file.mutate({ kind, subject, expected, actual, workaround }, { onSuccess: onDone });
+        file.mutate(draft, { onSuccess: () => onChange(null) });
       }}
     >
       <div className="flex flex-wrap items-end gap-3">
-        <Dropdown label="Kind" className="min-w-32" value={kind} options={KINDS} onChange={setKind} />
+        <Dropdown
+          label="Kind"
+          className="min-w-32"
+          value={kind}
+          options={KINDS}
+          onChange={(next) => change({ kind: next })}
+        />
         <label className="flex min-w-60 flex-1 flex-col gap-1.5 text-xs font-semibold">
           About
           <input
@@ -166,16 +185,16 @@ function ReportForm({ onDone }: { onDone: () => void }) {
             value={subject}
             maxLength={100}
             placeholder="A page, a tool or an ops-console command"
-            onChange={(event) => setSubject(event.target.value)}
+            onChange={(event) => change({ subject: event.target.value })}
           />
         </label>
       </div>
-      <TextBox label="What happened" value={actual} onChange={setActual} />
-      <TextBox label="What you expected" value={expected} onChange={setExpected} />
-      <TextBox label="What you did instead" value={workaround} onChange={setWorkaround} />
+      <TextBox label="What happened" value={actual} onChange={(next) => change({ actual: next })} />
+      <TextBox label="What you expected" value={expected} onChange={(next) => change({ expected: next })} />
+      <TextBox label="What you did instead" value={workaround} onChange={(next) => change({ workaround: next })} />
       <div className="flex items-center justify-end gap-2">
         {file.isError && <span className="text-xs text-accent-700">{file.error.message}</span>}
-        <Button type="button" variant="plain" className={SMALL} onClick={onDone}>
+        <Button type="button" variant="plain" className={SMALL} onClick={() => onChange(null)}>
           Cancel
         </Button>
         <Button type="submit" variant="primary" className={SMALL} disabled={!ready || file.isPending}>

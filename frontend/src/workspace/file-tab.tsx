@@ -1,5 +1,6 @@
 import { ErrorCode } from '@ops-console/shared';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { z } from 'zod';
 import { AttachmentViewer } from '../components/ui/attachment-viewer';
 import { contextMenuHandlers } from '../components/ui/context-menu';
 import { TokenText } from '../components/ui/diff-tokens';
@@ -8,6 +9,10 @@ import { previewable } from '../components/ui/viewer/kinds';
 import { ApiError } from '../lib/api';
 import { useCopy } from '../lib/clipboard';
 import { EditorMark, type FileOpener, fileMenuEntries, useSaveSessionFile, useSessionFile } from '../lib/editors';
+import { useStored } from '../lib/remember';
+
+const EDIT = z.object({ text: z.string(), base: z.string().nullable() }).nullable();
+type Edit = z.infer<typeof EDIT>;
 
 /**
  * A file of the Session's folder in the right panel (t3code's file tab): its lines numbered and highlighted, the line a
@@ -48,8 +53,13 @@ export function FileTab({
   }, [line, lines.length]);
   const menu = contextMenuHandlers(`File ${path}`, () => fileMenuEntries(opener, target, { absolute }));
   const save = useSaveSessionFile(sessionId);
-  // The edit while the box is open, and the version of the file it started from.
-  const [draft, setDraft] = useState<{ text: string; base: string | null } | null>(null);
+  // The edit while the box is open, and the version of the file it started from: kept until Save or Cancel.
+  const [draft, setDraft] = useStored<Edit>(
+    `workspace.file-edit.${sessionId}.${repoId ?? ''}:${path}`,
+    EDIT,
+    null,
+    'typing',
+  );
   const editable = file.data !== undefined && !file.data.binary && !file.data.truncated;
   const changedOnDisk =
     draft !== null &&
@@ -57,9 +67,12 @@ export function FileTab({
       (file.data !== undefined && file.data.version !== draft.base));
   const write = (force: boolean) => {
     if (draft === null) return;
-    save.mutate(
-      { path, ...(repoId ? { repo_id: repoId } : {}), text: draft.text, base_version: draft.base, force },
-      { onSuccess: () => setDraft(null) },
+    const { text: sent, base } = draft;
+    void save.mutateAsync({ path, ...(repoId ? { repo_id: repoId } : {}), text: sent, base_version: base, force }).then(
+      // Words typed while it saved stay open, as an edit of the version saved.
+      (saved) =>
+        setDraft((now) => (now === null || now.text === sent ? null : { text: now.text, base: saved.version })),
+      () => {}, // The tab shows the error.
     );
   };
   const [previewing, setPreviewing] = useState(false);

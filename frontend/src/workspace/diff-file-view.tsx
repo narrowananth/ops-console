@@ -1,6 +1,8 @@
 import { type SessionDiffFile, SessionDiffStatus } from '@ops-console/shared';
-import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { z } from 'zod';
 import { TokenText, useDiffTokens } from '../components/ui/diff-tokens';
+import { useStored } from '../lib/remember';
 import type { ReviewComment } from './review-comments';
 
 type Sign = '+' | '-' | ' ';
@@ -119,6 +121,37 @@ export function rangeLabel(rows: DiffRow[]): string {
   return from === to ? `${marker}${from}` : `${marker}${from} to ${marker}${to}`;
 }
 
+/**
+ * Where the picked rows are in `after`, a new drawing of the file: the same lines nearest to where they were, or null
+ * when they are gone.
+ */
+export function movedPick(
+  before: DiffRow[],
+  after: DiffRow[],
+  pick: { from: number; to: number },
+): { from: number; to: number } | null {
+  const start = Math.min(pick.from, pick.to);
+  const picked = before.slice(start, Math.max(pick.from, pick.to) + 1);
+  if (picked.length === 0) return null;
+  const same = (row: DiffRow, other: DiffRow | undefined) =>
+    other !== undefined &&
+    row.hunk === other.hunk &&
+    (row.hunk || (row.sign === other.sign && row.text === other.text));
+  // Lines above that came or went move the numbers, so the place is measured in line numbers where there are some.
+  const place = (row: DiffRow | undefined, index: number) => row?.new ?? row?.old ?? index;
+  const from = place(picked[0], start);
+  let best: number | null = null;
+  let distance = Number.POSITIVE_INFINITY;
+  for (let at = 0; at + picked.length <= after.length; at++) {
+    const away = Math.abs(place(after[at], at) - from);
+    if (away < distance && picked.every((row, index) => same(row, after[at + index]))) {
+      best = at;
+      distance = away;
+    }
+  }
+  return best === null ? null : { from: best + pick.from - start, to: best + pick.to - start };
+}
+
 const excerptOf = (rows: DiffRow[]) => rows.map((row) => `${row.sign}${row.text}`).join('\n');
 
 const LOOK: Record<Sign, { row: string; gutter: string; sign: string }> = {
@@ -148,6 +181,7 @@ export function DiffFileView({
   layout,
   wrap,
   comments,
+  draftKey,
   find,
   context,
   onComment,
@@ -158,6 +192,8 @@ export function DiffFileView({
   wrap: boolean;
   /** This file's comments in this diff. */
   comments: ReviewComment[];
+  /** Where the words of a comment not added yet are kept: they are there when lines of this file are picked again. */
+  draftKey: string;
   /** The text to mark, and the line of the file (its place in `file.lines`) Find is on. */
   find: { query: string; current: number | null };
   /** The file's new side, for the hidden lines between hunks: read once the operator asks to see some. */
@@ -190,11 +226,13 @@ export function DiffFileView({
   const [picked, setPicked] = useState<{ from: number; to: number } | null>(null);
   const [drafting, setDrafting] = useState(false);
   const dragging = useRef<number | null>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new version of the file drops a pick on its old lines
-  useEffect(() => {
-    setPicked(null);
-    setDrafting(false);
-  }, [file.lines]);
+  // The agent changed the file, or hidden lines opened: the pick and its comment box follow their lines.
+  const drawn = useRef(rows);
+  useLayoutEffect(() => {
+    const before = drawn.current;
+    drawn.current = rows;
+    if (before !== rows) setPicked((now) => now && movedPick(before, rows, now));
+  }, [rows]);
   useEffect(() => {
     const up = () => {
       if (dragging.current === null) return;
@@ -276,6 +314,7 @@ export function DiffFileView({
   const draftBox =
     drafting && last ? (
       <CommentBox
+        draftKey={draftKey}
         label={rangeLabel(pickedRows)}
         onCancel={() => {
           setPicked(null);
@@ -598,15 +637,25 @@ function Marked({ text, query, current }: { text: string; query: string; current
 
 /** The comment box under picked lines: Comment sends words with them, Quote sends the lines alone. */
 function CommentBox({
+  draftKey,
   label,
   onCancel,
   onSubmit,
 }: {
+  draftKey: string;
   label: string;
   onCancel: () => void;
   onSubmit: (text: string) => void;
 }) {
-  const [words, setWords] = useState('');
+  const [words, setWords] = useStored(draftKey, z.string(), '', 'typing');
+  const cancel = () => {
+    setWords('');
+    onCancel();
+  };
+  const submit = () => {
+    setWords('');
+    onSubmit(words);
+  };
   const box = useRef<HTMLTextAreaElement>(null);
   useEffect(() => box.current?.focus(), []);
   return (
@@ -615,7 +664,7 @@ function CommentBox({
       className="flex flex-col gap-2"
       onSubmit={(event) => {
         event.preventDefault();
-        if (words.trim()) onSubmit(words);
+        if (words.trim()) submit();
       }}
     >
       <span className="text-xs text-neutral-700">Lines {label}</span>
@@ -630,24 +679,24 @@ function CommentBox({
           // T3 Code's comment shortcut: mod+Enter comments, Escape cancels.
           if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey) {
             event.preventDefault();
-            if (words.trim()) onSubmit(words);
+            if (words.trim()) submit();
           }
           if (event.key === 'Escape') {
             event.preventDefault();
             event.stopPropagation();
-            onCancel();
+            cancel();
           }
         }}
         className="w-full resize-y rounded-md border border-divider bg-card px-2 py-1.5 font-body text-xs text-text outline-none focus:border-accent-400"
       />
       <div className="flex justify-end gap-1.5">
-        <button type="button" onClick={onCancel} className={BOX_BUTTON}>
+        <button type="button" onClick={cancel} className={BOX_BUTTON}>
           Cancel
         </button>
         <button
           type="button"
           title="Send these lines to the agent as they are, with any words typed"
-          onClick={() => onSubmit(words)}
+          onClick={submit}
           className={BOX_BUTTON}
         >
           Quote

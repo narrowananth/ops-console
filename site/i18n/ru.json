@@ -72,6 +72,7 @@
     "windowsTitle": "Windows",
     "windowsRequires": "Windows 10 1809 или новее.",
     "windowsX64": "Установщик x64 (.exe)",
+    "windowsArm64": "Установщик arm64 (.exe)",
     "terminal": "В терминале",
     "powershell": "В PowerShell",
     "brewOr": "Или через Homebrew: <a href=\"/docs/install/\">руководство по установке</a>.",

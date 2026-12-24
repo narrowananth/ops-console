@@ -1,16 +1,22 @@
 import { DiffSource, GIT_ACTION_LABELS, type GitAction } from '@ops-console/shared';
 import { useEffect, useRef, useState } from 'react';
+import { z } from 'zod';
 import { Button } from '../components/ui/button';
 import { Checkbox } from '../components/ui/checkbox';
 import { useSessionDiff } from '../lib/queries';
+import { useStored } from '../lib/remember';
 
 /** What the operator confirmed: the message, the files kept ticked (all when undefined), and a new branch or not. */
 export type CommitChoice = { message: string; file_paths?: string[]; new_branch: boolean };
 
+/** Where the message being written for a checkout's next commit is kept. */
+export const commitMessageKey = (sessionId: string, repoId: string | null) =>
+  `workspace.commit-message.${sessionId}.${repoId ?? ''}`;
+
 /**
  * Commits what the agent or the operator changed in the checkout, and runs the rest of the chain (push, pull request)
  * after it. Each uncommitted file is listed ticked; the operator unticks what to leave out. A blank message is written
- * from the file names. "Commit on new branch" makes a branch first, named by Branch naming;
+ * from the file names; the typed one is kept until the commit is made. "Commit on new branch" makes a branch first, named by Branch naming;
  * on the default branch with a push in the chain, that is the only way through.
  */
 export function CommitDialog({
@@ -35,7 +41,7 @@ export function CommitDialog({
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useStored(commitMessageKey(sessionId, repoId), z.string(), '', 'typing');
   const changes = useSessionDiff(sessionId, true, { source: DiffSource.Uncommitted, repo_id: repoId });
   const files = changes.data?.files ?? [];
   // Unticked files, by path: a file that appears later is ticked.

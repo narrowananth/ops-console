@@ -1,6 +1,7 @@
 import { nextZoom, type PatchTabBody, type Tab, TabAction } from '@ops-console/shared';
 import type { RefObject } from 'react';
 import { useCommand } from '../keybindings/commands';
+import { latestZoom } from '../lib/queries';
 
 /**
  * The keys of a tab while the Browser panel or a tab's window has the focus (t3code's `preview.*`): reload, the
@@ -19,7 +20,7 @@ export function useTabShortcuts({
   onFind?: () => void;
 }): void {
   const zoomTo = (zoom: number) => {
-    if (!tab || Math.abs(zoom - tab.zoom) < 0.001) return;
+    if (!tab || Math.abs(zoom - latestZoom(tab)) < 0.001) return;
     change({ zoom });
   };
   useCommand('browser.refresh', () => {
@@ -34,11 +35,11 @@ export function useTabShortcuts({
   });
   useCommand('browser.zoomIn', () => {
     if (!tab) return false;
-    zoomTo(nextZoom(tab.zoom, 1));
+    zoomTo(nextZoom(latestZoom(tab), 1));
   });
   useCommand('browser.zoomOut', () => {
     if (!tab) return false;
-    zoomTo(nextZoom(tab.zoom, -1));
+    zoomTo(nextZoom(latestZoom(tab), -1));
   });
   useCommand('browser.resetZoom', () => {
     if (!tab) return false;

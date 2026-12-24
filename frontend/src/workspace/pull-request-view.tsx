@@ -14,9 +14,9 @@ import { Button, Spinner } from '../components/ui/button';
 import { Empty } from '../components/ui/empty';
 import { Markdown } from '../components/ui/markdown';
 import { usePullRequest, useReviewPullRequest, useStartPrAction } from '../lib/queries';
-import { useStored } from '../lib/remember';
+import { dropStored, useStored } from '../lib/remember';
 import { AddressCommentsDialog } from './address-comments';
-import { AgentReviewDialog } from './agent-review-dialog';
+import { AgentReviewDialog, reviewNoteKey } from './agent-review-dialog';
 import { pullRequestRefs, sessionPath } from './links';
 import { PrActionsMenu } from './pr-actions-menu';
 import { PrActivity } from './pr-activity';
@@ -62,10 +62,19 @@ function Loaded(props: {
   // Starting opens the new Session, as New Session does.
   const startAction = (input: Parameters<typeof start.mutate>[0]) =>
     start.mutate(input, { onSuccess: (session) => navigate(sessionPath(session.id)) });
+  const startReview = (note: string) =>
+    void start.mutateAsync({ action: PrAction.Review, ...(note ? { note } : {}) }).then(
+      (session) => {
+        dropStored(reviewNoteKey(`${pr.repo_id}#${pr.number}`));
+        navigate(sessionPath(session.id));
+      },
+      () => {}, // The page shows the error.
+    );
   const [changes, setChanges] = useStored(
     `workspace.draft.${pr.repo_id}#${pr.number}.changes`,
     z.string().nullable(),
     null,
+    'typing',
   );
   const [confirmMerge, setConfirmMerge] = useState(false);
   const [picking, setPicking] = useState(false);
@@ -303,7 +312,7 @@ function Loaded(props: {
   return (
     <div className="@container flex h-full min-h-0 flex-col">
       <header className="flex max-h-[65%] flex-none flex-col gap-3.5 overflow-y-auto border-b border-line px-6 pt-5">
-        <div className="flex flex-wrap items-start gap-3">
+        <div className="window-drag flex flex-wrap items-start gap-3">
           <Avatar name={pr.author} />
           <div className="flex min-w-0 flex-1 flex-col gap-1.5">
             <h2 className="m-0 text-xl leading-snug font-bold tracking-[-0.01em]">
@@ -339,10 +348,12 @@ function Loaded(props: {
                 title="Post this as a review that requests changes on the Git host"
                 disabled={changes.trim() === '' || review.isPending}
                 onClick={() =>
-                  review.mutate(
-                    { event: PrReviewEvent.RequestChanges, body: changes, expected_head_sha: pr.head_sha },
-                    { onSuccess: () => setChanges(null) },
-                  )
+                  void review
+                    .mutateAsync({ event: PrReviewEvent.RequestChanges, body: changes, expected_head_sha: pr.head_sha })
+                    .then(
+                      () => setChanges(null),
+                      () => {}, // The page shows the error.
+                    )
                 }
               >
                 Send
@@ -371,10 +382,11 @@ function Loaded(props: {
       <ThreadActionsContext.Provider value={threadActions}>
         {noting && (
           <AgentReviewDialog
+            pr={`${pr.repo_id}#${pr.number}`}
             onCancel={() => setNoting(false)}
             onStart={(note) => {
               setNoting(false);
-              startAction({ action: PrAction.Review, ...(note ? { note } : {}) });
+              startReview(note);
             }}
           />
         )}

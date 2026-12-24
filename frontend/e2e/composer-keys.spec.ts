@@ -289,6 +289,27 @@ test('Edit opens a queued message in the composer, keeps the draft aside, and En
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
 });
 
+test('words typed while a queued edit saves stay in the open edit', async ({ page }) => {
+  const daemonState = await open(page, { queued: ['check the totals'] });
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route(/\/api\/sessions\/s1\/queue\/(?!resume$)[^/]+$/, async (route) => {
+    await held;
+    return route.fallback();
+  });
+  await queueCard(page).getByRole('button', { name: 'Edit queued message' }).click();
+  const edit = page.getByRole('textbox', { name: 'Edit queued message' });
+  await edit.press('End');
+  await page.keyboard.type(' twice');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type(' and the tax');
+  answer();
+  await expect.poll(() => daemonState.queued[0]?.text).toBe('check the totals twice');
+  await expect(edit).toHaveText('check the totals twice and the tax');
+});
+
 test('Alt+Up at the start of the box edits the newest queued message; mod+Shift+Enter sends the oldest now', async ({
   page,
 }) => {

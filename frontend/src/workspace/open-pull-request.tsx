@@ -1,18 +1,29 @@
 import { changeRequestNoun, ErrorCode, GitHost } from '@ops-console/shared';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { z } from 'zod';
 import { Button, Spinner } from '../components/ui/button';
 import { Checkbox } from '../components/ui/checkbox';
 import { ApiError } from '../lib/api';
 import { useDraftPullRequest, useOpenPullRequest } from '../lib/queries';
+import { useStored } from '../lib/remember';
 import { PushHookDialog } from './git-actions';
 
 const FIELD =
   'w-full rounded-md border border-line bg-card px-2.5 py-1.5 text-sm text-text read-only:bg-neutral-200 focus-visible:outline-2 focus-visible:outline-accent';
 
+const formSchema = z.object({
+  title: z.string(),
+  description: z.string(),
+  base: z.string(),
+  asDraft: z.boolean(),
+  labels: z.string(),
+});
+type Form = z.infer<typeof formSchema>;
+
 /**
  * The form that opens a pull request for the Session's branch. The agent drafts the title and description; the
- * operator edits them. The console pushes the branch and opens the pull request, so the agent never pushes.
+ * operator edits them, and what they wrote is kept until it opens or Cancel. The console pushes the branch and opens the pull request, so the agent never pushes.
  */
 export function OpenPullRequestForm({
   sessionId,
@@ -33,42 +44,64 @@ export function OpenPullRequestForm({
   const noun = changeRequestNoun(host);
   const draft = useDraftPullRequest(sessionId);
   const open = useOpenPullRequest(sessionId);
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [base, setBase] = useState(baseBranch);
-  const [asDraft, setAsDraft] = useState(false);
-  const [labels, setLabels] = useState('');
+  const [kept, setKept] = useStored<Form | null>(
+    `workspace.pull-request.${sessionId}`,
+    formSchema.nullable(),
+    null,
+    'typing',
+  );
+  // The agent's text is not stored: the next opening asks for it again, unless the operator changed the form.
+  const [drafted, setDrafted] = useState<Partial<Form>>({});
+  const blank: Form = { title: '', description: '', base: baseBranch, asDraft: false, labels: '', ...drafted };
+  const { title, description, base, asDraft, labels } = kept ?? blank;
+  const change = (next: Partial<Form>) => setKept((now) => ({ ...(now ?? blank), ...next }));
   // The push runs the Repo's pre-push hook, which the operator approves first.
   const [hookOpen, setHookOpen] = useState(false);
   const asked = useRef(false);
   const { mutate: ask } = draft;
-  // One draft turn per opening of the form.
+  // One draft turn per opening of the form, and none when it opens with words the operator left in it.
+  const [reopened] = useState(kept !== null && (kept.title.trim() !== '' || kept.description.trim() !== ''));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: asks once
   useEffect(() => {
-    if (asked.current) return;
+    if (asked.current || reopened) return;
     asked.current = true;
     ask(baseBranch, {
-      onSuccess: (drafted) => {
-        setTitle(drafted.title ?? '');
-        setDescription(drafted.description ?? '');
+      onSuccess: (written) => {
+        const words = { title: written.title ?? '', description: written.description ?? '' };
+        setDrafted(words);
+        // The form changed while the agent wrote: its text fills only what the operator left empty.
+        setKept(
+          (now) =>
+            now && {
+              ...now,
+              title: now.title.trim() === '' ? words.title : now.title,
+              description: now.description.trim() === '' ? words.description : now.description,
+            },
+        );
       },
     });
   }, [ask, baseBranch]);
 
   // The form is read-only from the first render until the draft ends, so a typed word is never overwritten by it.
-  const drafting = draft.isIdle || draft.isPending;
+  const drafting = !reopened && (draft.isIdle || draft.isPending);
   const error = open.error ?? draft.error;
   const confirm = () => {
     const named = [...new Set(labels.split(',').map((one) => one.trim()))].filter(Boolean);
-    open.mutate(
-      {
+    void open
+      .mutateAsync({
         title,
         description,
         base_branch: base,
         ...(asDraft ? { draft: true } : {}),
         ...(named.length > 0 ? { labels: named } : {}),
-      },
-      { onSuccess: onClose },
-    );
+      })
+      .then(
+        () => {
+          setKept(null);
+          onClose();
+        },
+        () => {}, // The form shows the error.
+      );
   };
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -115,7 +148,7 @@ export function OpenPullRequestForm({
             value={title}
             readOnly={drafting}
             placeholder={drafting ? 'Reading the commits…' : 'Title'}
-            onChange={(event) => setTitle(event.target.value)}
+            onChange={(event) => change({ title: event.target.value })}
           />
         </label>
         <label className="flex flex-col gap-1 text-xs text-neutral-700">
@@ -125,7 +158,7 @@ export function OpenPullRequestForm({
             value={description}
             readOnly={drafting}
             placeholder={drafting ? 'Reading the commits…' : 'Description'}
-            onChange={(event) => setDescription(event.target.value)}
+            onChange={(event) => change({ description: event.target.value })}
           />
         </label>
         <label className="flex flex-col gap-1 text-xs text-neutral-700">
@@ -133,7 +166,7 @@ export function OpenPullRequestForm({
           <input
             className={`${FIELD} max-w-80 font-mono`}
             value={base}
-            onChange={(event) => setBase(event.target.value)}
+            onChange={(event) => change({ base: event.target.value })}
           />
         </label>
         <label className="flex flex-col gap-1 text-xs text-neutral-700">
@@ -142,11 +175,11 @@ export function OpenPullRequestForm({
             className={`${FIELD} max-w-80`}
             value={labels}
             placeholder="Comma between labels"
-            onChange={(event) => setLabels(event.target.value)}
+            onChange={(event) => change({ labels: event.target.value })}
           />
         </label>
         <label className="flex w-max cursor-pointer items-center gap-2 text-xs text-text">
-          <Checkbox checked={asDraft} onChange={setAsDraft} />
+          <Checkbox checked={asDraft} onChange={(on) => change({ asDraft: on })} />
           Open as a draft
         </label>
         {uncommittedFiles > 0 && (
@@ -180,7 +213,14 @@ export function OpenPullRequestForm({
               <Spinner /> The agent is drafting
             </span>
           )}
-          <Button className="px-3 py-1.5 text-xs" disabled={open.isPending} onClick={onClose}>
+          <Button
+            className="px-3 py-1.5 text-xs"
+            disabled={open.isPending}
+            onClick={() => {
+              setKept(null);
+              onClose();
+            }}
+          >
             Cancel
           </Button>
           <Button

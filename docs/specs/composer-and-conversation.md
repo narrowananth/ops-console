@@ -104,11 +104,18 @@ operator rewind any prompt, with the files, from Turn checkpoints.
     Save), which uploads the drawing in place.
 29. The agent gets each sent file as a line under "Attached files" with its path, type and size, in a folder its run may
     read; the conversation shows the files as chips under the text.
-30. The Draft keeps its words, files, skill, Cites and picked elements per Session through page switches and reloads. A
-    file stays until its × or a send: a chip cut out of the text leaves its file in the row, and Undo or pasting the words
+30. The Draft keeps its words, files, skill, Cites and picked elements per Session through page switches, reloads and
+    closing the app, and shows the same in every window: the desktop app, a browser and each of its tabs. The page writes
+    it as the operator types and sends it to the daemon (`PUT /drafts`); the newer change wins, and one made while the
+    daemon was away goes out when it is back. The same holds for the edit of a sent prompt or a queued message, answers
+    to an Agent question, the commit message, the Open pull request fields, line, Cite and pull request comments and an
+    edited plan. The text of a file open to edit and of a pasted text is kept in this browser
+    only, and a draft holding a stored secret stays in the window it was typed in:
+    the daemon keeps it as cleared. A file stays until its × or a send: a chip cut out of the text leaves its file in the row, and Undo or pasting the words
     puts it back. Words pasted with a file the box already places bring a copy under a new name (`shot (2).png`). A file
     removed mid-upload stays removed; one still uploading when the page reloads is lost.
-31. Deleting a Session, its Repo with its Sessions, or Sessions from Privacy leaves nothing of them in this browser.
+31. Deleting a Session, its Repo with its Sessions, or Sessions from Privacy leaves nothing of them in this browser or the
+    daemon's drafts.
 
 ### Cite
 
@@ -117,7 +124,7 @@ operator rewind any prompt, with the files, from Turn checkpoints.
 33. A Cite is a chip above the box naming the passage's first words, the whole passage in its tip; clicking it scrolls to
     the reply. Its pencil adds a comment (Enter or Save keeps, Escape or Cancel leaves). Cites go with the next message,
     Steer and Queue included, as `> ` lines before the operator's words with the comment under each; a message of cites
-    alone sends. A refused send puts them back. Editing a queued message neither shows nor sends them.
+    alone sends. A comment still open goes with its Cite. A refused send puts them back. Editing a queued message neither shows nor sends them.
 34. Add to chat on a terminal selection makes a Cite naming the terminal and its line numbers.
 
 ### Prompt stash and recall
@@ -131,7 +138,12 @@ operator rewind any prompt, with the files, from Turn checkpoints.
 37. An entry with files or picked elements restores only in its Session. Restore appends to the box after a blank line,
     leaves out a file no longer there (named in a note), and takes the entry out. The badge on the composer's top edge
     counts entries and opens the menu: first line, file count, age, ×; Up, Down, Enter, mod+Backspace, Escape.
-38. mod+s while a queued message is edited moves it to the stash and out of the queue.
+38. mod+s while a queued message is edited moves it to the stash and out of the queue. Words the page would replace go
+    to the stash too, with a note: the Draft when Edit from here brings a prompt back, a changed queued edit when its
+    message leaves the queue and the Draft holds text or another queued message is edited, and the edit of a prompt that
+    is no longer the last. With the stash full, or a file of the Draft still uploading or failed, the
+    Draft stays above the prompt Edit from here brings back, and a
+    queued edit stays open when another is asked for.
 39. Prompt recall: ArrowUp in an empty box on its first line brings back the Session's earlier prompts, newest first,
     with skill and mention chips and without files; ArrowDown goes forward and past the newest empties the box. Equal
     prompts in a row are one step. A box holding files, elements, a queued edit or an open question keeps its arrows.
@@ -388,6 +400,8 @@ Masking.
 
 See `backend/src/db/schema.ts`:
 
+- `drafts`: `key`, `session_id` (its rows go with the Session), `value` (JSON, null once sent or cleared),
+  `changed_at`.
 - `queued_messages`: `session_id`, `text` (as sent, files and element blocks appended), `position` (lowest first).
 - `sessions.interaction_mode` (`default`, `plan`), `sessions.goal` (JSON SessionGoal), `sessions.context_tokens` (JSON
   tokens per store at the last request), `sessions.last_run_agent`, `last_run_harness`, `codex_thread_id`,
@@ -408,6 +422,9 @@ Errors: 400 `validation_failed`, 404 `not_found`, 409 `invalid_state`, 409 `sess
 - `POST /sessions/:id/queue`, `/steer` `{ text }`: 200 `{ data: FollowUp }` (`steered`, `queued`, `id`, `note`).
   `PATCH /queue/:mid` `{ text }`, `DELETE /queue/:mid` (204), `POST /queue/:mid/move` `{ before_id }` (204),
   `POST /queue/:mid/send` (FollowUp), `POST /queue/resume` (204).
+- `GET /drafts`: every draft, one sent or cleared with a null `value`. `PUT /drafts` `{ key, value, changed_at }`:
+  `{ saved }`, false when a newer change is kept or the Session is gone; 400 for a key that is no draft's. WebSocket
+  `draft.changed` carries the same body.
 - `POST /sessions/:id/side-chats` `{ text? }`: 201 Session.
 - `POST /sessions/:id/agent/restart` (204), `POST /sessions/:id/warm` (204).
 - `POST /sessions/:id/plan/approve` `{ markdown }` (202), `/plan/save` (201 OutputFile).
@@ -437,6 +454,7 @@ not draw and Could not open.
 ## Tests
 
 - `backend/test/agent-sessions.test.ts`: 40, 42 to 45, 63, 66. `backend/test/agent-guards.test.ts`: 56 to 59.
+- `backend/test/drafts.test.ts`, `frontend/e2e/drafts.spec.ts`: 30, 31.
 - `backend/test/goals-and-compact.test.ts`: 47, 49 to 51. `transcripts-compaction.test.ts`: 49. `backend/test/turn-checkpoints.test.ts`,
   `checkpoint-git.test.ts`: 60 to 65. `backend/test/side-chats.test.ts`: 85 to 87, 97.
 - `backend/test/skill-kinds.test.ts`: 9, 63 (skill). `backend/test/workspace.test.ts`: 10. `codex-driver` and

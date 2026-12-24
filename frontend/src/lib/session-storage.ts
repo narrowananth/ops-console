@@ -1,14 +1,11 @@
+import { sessionOfDraft } from '@ops-console/shared';
 import { dropStored, storedKeys } from './remember';
 
-/**
- * What this browser keeps for a Session, under keys that hold its id: the Draft with its files and picked elements, the
- * picks waiting for its box, and edits of its last prompt with theirs.
- */
-const SESSION_KEY =
-  /^(?:workspace\.draft\.session|workspace\.attachments|workspace\.element-picks|browser\.element-picks|workspace\.edit|workspace\.edit-attachments|workspace\.edit-picks)\.([^.]+)/;
+/** Kept in this browser alone: elements picked in the Browser panel, the text of files open to edit, and a prompt on its way back to the box. */
+const LOCAL = /^(?:browser\.element-picks|workspace\.(?:file-edit|pasted-edit|restored))\.([^.]+)/;
 
 /** The Session a stored key belongs to, or null for a key of no Session. */
-export const sessionOfKey = (key: string): string | null => SESSION_KEY.exec(key)?.[1] ?? null;
+export const sessionOfKey = (key: string): string | null => sessionOfDraft(key) ?? LOCAL.exec(key)?.[1] ?? null;
 
 const forgetters = new Set<(gone: (id: string) => boolean) => void>();
 

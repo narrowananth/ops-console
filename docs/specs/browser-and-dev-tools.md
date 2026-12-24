@@ -47,7 +47,7 @@ operator's databases through Connections and hand rows back as tables.
 10. `browser.zoomIn` (mod+= or mod++), `browser.zoomOut` (mod+-) and `browser.resetZoom` (mod+0) zoom the tab while it
     has the focus, in Chrome's steps from 25% to 500%. A zoom other than 100% shows as a toolbar chip that resets on a
     click; a change shows the zoom over the page for a moment. The zoom is the tab's; Settings › Browser sets what a new
-    tab starts with.
+    tab starts with. Each press is one step, however quickly they follow.
 11. `browser.find` (mod+F with the page focused) opens Find over the page: it marks every match, scrolls to the first and
     shows `n/m`; Enter and Shift+Enter step round the ends; Aa matches case; Escape or × closes it and removes the marks.
     A page that loads again is searched again.

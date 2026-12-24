@@ -119,9 +119,11 @@ export function Shell() {
       <ThemeEditorHost />
       <BackgroundSessionAnnouncer />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <VersionSkewNotice />
-        <KeychainWaitBanner />
-        <AdminAccessBanner />
+        <div className="window-end flex-none">
+          <VersionSkewNotice />
+          <KeychainWaitBanner />
+          <AdminAccessBanner />
+        </div>
         <main className="flex min-h-0 min-w-0 flex-1">
           <Routes>
             <Route
@@ -137,7 +139,7 @@ export function Shell() {
             <Route
               path="/sessions"
               element={
-                <Page title="Sessions" sub="Your conversations with the agent in your Repos">
+                <Page title="Sessions" sub="Your conversations with the agent in your Repos" ownTop>
                   <Loading>
                     <SessionsPage />
                   </Loading>

@@ -21,6 +21,7 @@ import {
   RecordIcon,
 } from '../components/ui/icons';
 import { useShortcutLabel } from '../keybindings/commands';
+import { latestZoom } from '../lib/queries';
 import { clampSide, customViewport, isFill, presetViewport, rotateViewport, viewportLabel } from './geometry';
 import { forgetVisit, suggest, useFavicons, useHistory } from './history';
 import { isLoopbackUrl } from './loopback';
@@ -164,6 +165,7 @@ export function Toolbar({
               <DeviceMenu
                 zoom={tab?.zoom ?? 1}
                 onZoom={onZoom}
+                onStep={(direction) => tab && onZoom(nextZoom(latestZoom(tab), direction))}
                 viewport={viewport}
                 custom={custom}
                 setCustom={setCustom}
@@ -483,6 +485,7 @@ function SuggestionIcon({ src }: { src: string | null }) {
 function DeviceMenu({
   zoom,
   onZoom,
+  onStep,
   viewport,
   custom,
   setCustom,
@@ -490,6 +493,7 @@ function DeviceMenu({
 }: {
   zoom: number;
   onZoom: (zoom: number) => void;
+  onStep: (direction: 1 | -1) => void;
   viewport: Viewport | undefined;
   custom: boolean;
   setCustom: (custom: boolean) => void;
@@ -550,13 +554,21 @@ function DeviceMenu({
         Rotate
       </MenuItem>
       <MenuHeading>Zoom</MenuHeading>
-      <ZoomRow zoom={zoom} onZoom={onZoom} />
+      <ZoomRow zoom={zoom} onZoom={onZoom} onStep={onStep} />
     </>
   );
 }
 
 /** Zoom out, the zoom (a click puts it back to 100%) and zoom in, as Chrome's menu has them. */
-function ZoomRow({ zoom, onZoom }: { zoom: number; onZoom: (zoom: number) => void }) {
+function ZoomRow({
+  zoom,
+  onZoom,
+  onStep,
+}: {
+  zoom: number;
+  onZoom: (zoom: number) => void;
+  onStep: (direction: 1 | -1) => void;
+}) {
   const outKey = useShortcutLabel('browser.zoomOut');
   const inKey = useShortcutLabel('browser.zoomIn');
   const step =
@@ -569,7 +581,7 @@ function ZoomRow({ zoom, onZoom }: { zoom: number; onZoom: (zoom: number) => voi
         aria-label="Zoom out"
         title={outKey ? `Zoom out (${outKey})` : 'Zoom out'}
         disabled={zoom <= MIN_ZOOM + 0.001}
-        onClick={() => onZoom(nextZoom(zoom, -1))}
+        onClick={() => onStep(-1)}
         className={step}
       >
         −
@@ -590,7 +602,7 @@ function ZoomRow({ zoom, onZoom }: { zoom: number; onZoom: (zoom: number) => voi
         aria-label="Zoom in"
         title={inKey ? `Zoom in (${inKey})` : 'Zoom in'}
         disabled={zoom >= MAX_ZOOM - 0.001}
-        onClick={() => onZoom(nextZoom(zoom, 1))}
+        onClick={() => onStep(1)}
         className={step}
       >
         +

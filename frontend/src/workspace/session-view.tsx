@@ -71,7 +71,7 @@ import type { ComposerCommand } from './composer-menus';
 import { ConversationMap, ScrollToEnd, useFollowLatest } from './conversation';
 import { DeleteSessionDialog } from './delete-session-dialog';
 import { PROACTIVE_FILES, PROACTIVE_LINES, proactiveDiffs } from './diff-settings';
-import { closeEdit, EditPrompt, openEdit, useEditOpen } from './edit-prompt';
+import { closeEdit, EditPrompt, openEdit, stashOldEdits, useEditOpen } from './edit-prompt';
 import { FileTab } from './file-tab';
 import { FilesTab } from './files-tab';
 import { FindBar } from './find-bar';
@@ -82,7 +82,7 @@ import { PanelTabs, tabLabel } from './panel-tabs';
 import { fileRestore, RewindDialog } from './rewind-dialog';
 import { type PanelKind, type PanelTab, tabKey, useRightPanel } from './right-panel';
 import { type ReplySelection, type SelectionAction, SelectionActions } from './selection-actions';
-import { type Reverted, SessionComposer } from './session-composer';
+import { type Restored, type Reverted, restoredSchema, SessionComposer } from './session-composer';
 import { DIFF_PANEL, DiffPanel, showLatestTurn } from './session-diff';
 import { heldUnread, settleBlocker, showNotice, useLifecycleAct } from './session-lifecycle';
 import { type PullRequestRow, SessionPanel, SubagentWait, type Surface, workingSubagents } from './session-panel';
@@ -187,13 +187,19 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
   // The prompt Edit from here asked about, while its question is open.
   const [rewinding, setRewinding] = useState<Message | null>(null);
   const rewind = useRewindMessage(id);
-  // The prompt an Edit from here put back, for the composer to take into its box.
-  const [restored, setRestored] = useState<{ at: number; message: Message } | null>(null);
+  // The prompt an Edit from here put back, stored until the composer takes it into its box: the operator may have left
+  // the page before the daemon answered.
+  const [restored, setRestored] = useStored<Restored | null>(`workspace.restored.${id}`, restoredSchema, null);
   const startRewind = useCallback((message: Message) => setRewinding(message), []);
   const latest = useFollowLatest();
   const [timeline, setTimeline] = useState<TimelineHandle | null>(null);
   const lastAsked = messages.data?.findLast((message) => message.role === 'user')?.id;
   const editOpen = useEditOpen(id, lastAsked);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when another prompt becomes the last
+  useEffect(() => {
+    if (lastAsked === undefined) return;
+    stashOldEdits(id, (one) => one !== lastAsked && (messages.data?.some((message) => message.id === one) ?? false));
+  }, [id, lastAsked]);
   // Settings › Chat › Open Sessions at your last message: the view opens with the operator's last prompt at the top
   // and the reply under it, once, instead of at the end.
   const openAtLast = useOpenAtLastMessage();
@@ -667,7 +673,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
         <ActionCommands sessionId={session.id} onRan={showTerminals} />
       )}
       <div className="flex h-full min-h-0 flex-col">
-        <header className="flex items-center gap-2.5 border-b border-line px-6 py-2.5">
+        <header className="window-drag window-end flex min-h-(--window-row,0px) items-center gap-2.5 border-b border-line px-6 py-2.5">
           <span className="flex-none text-sm text-neutral-700">{repo ? `${repo.name} /` : 'No Repo /'}</span>
           <h2 className="m-0 min-w-0 truncate text-sm font-semibold" title={session.title}>
             {session.title}
@@ -766,15 +772,15 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
             pending={rewind.isPending}
             error={rewind.isError ? rewind.error.message : null}
             onRewind={(restoreFiles) =>
-              rewind.mutate(
-                { messageId: rewinding.id, restoreFiles },
-                {
-                  onSuccess: (result) => {
-                    closeEdit(id, rewinding.id);
-                    setReverted({ result, deleted: false, rewound: true });
-                    setRestored({ at: Date.now(), message: rewinding });
-                    setRewinding(null);
-                  },
+              rewind.mutateAsync({ messageId: rewinding.id, restoreFiles }).then(
+                (result) => {
+                  closeEdit(id, rewinding.id);
+                  setReverted({ result, deleted: false, rewound: true });
+                  setRestored({ at: Date.now(), message: rewinding });
+                  setRewinding(null);
+                },
+                () => {
+                  // The dialog shows why.
                 },
               )
             }
@@ -912,6 +918,7 @@ export function SessionView({ id, onGone, onPopOut }: { id: string; onGone: () =
                 commands={commands}
                 reverted={reverted}
                 restored={restored}
+                onRestored={() => setRestored(null)}
                 takesPicks={!editOpen}
                 onSent={() => setReverted(null)}
                 onRevertedClose={() => setReverted(null)}

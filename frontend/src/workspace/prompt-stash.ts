@@ -1,6 +1,7 @@
 import { skillRefSchema } from '@ops-console/shared';
 import { useSyncExternalStore } from 'react';
 import { z } from 'zod';
+import { randomId } from '../lib/random-id';
 import { citeSchema } from './cites';
 import { pickedSchema } from './picked-elements';
 
@@ -92,6 +93,31 @@ export function stashEntry(entry: StashEntry): StashResult {
   if (!written) return { full: false, written: false, durable: false };
   publish(next);
   return { full: false, written: true, durable };
+}
+
+/**
+ * Puts aside words the page is about to replace, so they are not lost; false when the stash took none. An `id` of its
+ * own keeps two windows that see the same change from stashing it twice; other words under it are an entry of their own.
+ */
+export function stashAside(
+  sessionId: string,
+  {
+    id: wanted = randomId(),
+    ...words
+  }: Pick<StashEntry, 'text' | 'skills' | 'carried'> & Partial<Pick<StashEntry, 'id' | 'files' | 'picks'>>,
+): boolean {
+  const now = latest();
+  let id = wanted;
+  for (let n = 2; ; n++) {
+    const kept = now.find((entry) => entry.id === id);
+    if (kept?.text === words.text) return true;
+    if (!kept) break;
+    id = `${wanted}-${n}`;
+  }
+  const { files = [], picks = [] } = words;
+  const session_id = files.length > 0 || picks.length > 0 ? sessionId : null;
+  return stashEntry({ id, created_at: new Date().toISOString(), session_id, cites: [], ...words, files, picks })
+    .written;
 }
 
 /** Takes the entry out of the stash; `durable` false when storage refused, so a reload could bring it back. */

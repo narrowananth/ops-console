@@ -15,7 +15,7 @@ import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { Markdown } from '../components/ui/markdown';
 import { useEditComment, useReact } from '../lib/pr-host-queries';
 import { useDeleteComment, usePostComment, useResolveComment } from '../lib/queries';
-import { useStored } from '../lib/remember';
+import { dropStored, useStored } from '../lib/remember';
 import { ago } from '../monitor/scan-scope';
 import { pullRequestRefs } from './links';
 import { Avatar } from './pr-meta';
@@ -38,7 +38,7 @@ export function CommentComposer(props: {
   /** A second way to send, such as Add to review: given the text, and `done` to clear the box. */
   secondary?: { label: string; title: string; onSubmit: (body: string, done: () => void) => void };
 }) {
-  const [body, setBody] = useStored(`workspace.draft.${props.draft}`, z.string(), '');
+  const [body, setBody] = useStored(`workspace.draft.${props.draft}`, z.string(), '', 'typing');
   const cancel = () => {
     setBody('');
     props.onCancel?.();
@@ -165,19 +165,31 @@ function CommentMenu({ onEdit, onDelete }: { onEdit?: () => void; onDelete: () =
 
 /** A comment's text in a box to change it; Save posts it to the host, Escape or Cancel leaves it as it was. */
 function CommentEditor({
+  draft,
   comment,
   pending,
   error,
   onSave,
   onCancel,
 }: {
+  /** The pull request the edit is kept under, as `<repo>#<n>`. */
+  draft: string;
   comment: PrComment;
   pending: boolean;
   error: Error | null;
   onSave: (body: string) => void;
   onCancel: () => void;
 }) {
-  const [body, setBody] = useState(comment.body);
+  const [body, setBody] = useStored(
+    `workspace.draft.${draft}.edit-comment.${comment.id}`,
+    z.string(),
+    comment.body,
+    'typing',
+  );
+  const cancel = () => {
+    setBody(comment.body);
+    onCancel();
+  };
   const save = () => {
     if (body.trim() !== '' && !pending) onSave(body);
   };
@@ -191,7 +203,7 @@ function CommentEditor({
         onChange={(event) => setBody(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) save();
-          if (event.key === 'Escape') onCancel();
+          if (event.key === 'Escape') cancel();
         }}
         className="field-sizing-content min-h-14 w-full resize-y rounded-md border border-divider bg-card px-2 py-1.5 font-body text-[13px] leading-relaxed text-text outline-none focus:border-accent-400"
       />
@@ -202,7 +214,7 @@ function CommentEditor({
           </span>
         )}
         <span className="ml-auto flex gap-1.5">
-          <Button className="px-2.5 py-1 text-xs" onClick={onCancel}>
+          <Button className="px-2.5 py-1 text-xs" onClick={cancel}>
             Cancel
           </Button>
           <Button
@@ -333,7 +345,12 @@ export function Thread({
   const remove = useDeleteComment(repoId, number);
   const edit = useEditComment(repoId, number);
   const react = useReact(repoId, number);
-  const [editing, setEditing] = useState<string | null>(null);
+  // The comment open to edit, kept with its words.
+  const [editing, setEditing] = useStored(
+    `workspace.editing.${repoId}#${number}.${root.id}`,
+    z.string().nullable(),
+    null,
+  );
   const editable = pr.capabilities.includes(PrCapability.EditComment);
   const reactable = pr.capabilities.includes(PrCapability.Reactions);
   const actions = useContext(ThreadActionsContext);
@@ -426,12 +443,19 @@ export function Thread({
                 </div>
                 {editing === comment.id ? (
                   <CommentEditor
+                    draft={`${repoId}#${number}`}
                     comment={comment}
                     pending={edit.isPending}
                     error={edit.error}
                     onCancel={() => setEditing(null)}
                     onSave={(body) =>
-                      edit.mutate({ comment_id: comment.id, body }, { onSuccess: () => setEditing(null) })
+                      void edit.mutateAsync({ comment_id: comment.id, body }).then(
+                        () => {
+                          dropStored(`workspace.draft.${repoId}#${number}.edit-comment.${comment.id}`);
+                          setEditing(null);
+                        },
+                        () => {}, // The box shows the error.
+                      )
                     }
                   />
                 ) : (
@@ -459,14 +483,12 @@ export function Thread({
                 autoFocus
                 onCancel={() => setReplying(false)}
                 onSubmit={(body, done) =>
-                  post.mutate(
-                    { body, parent_id: root.id },
-                    {
-                      onSuccess: () => {
-                        done();
-                        setReplying(false);
-                      },
+                  void post.mutateAsync({ body, parent_id: root.id }).then(
+                    () => {
+                      done();
+                      setReplying(false);
                     },
+                    () => {}, // The box shows the error.
                   )
                 }
               />

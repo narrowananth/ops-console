@@ -221,6 +221,19 @@ test('Cite puts a selected passage in the composer as a chip with a comment, and
   await expect(cites).toHaveCount(0);
 });
 
+test('a Cite comment still open goes with the message', async ({ page }) => {
+  const state = await open(page);
+  await selectInReply(page, 'per order, not per line');
+  await page.getByRole('toolbar', { name: 'Selected text' }).getByRole('button', { name: 'Cite' }).click();
+  await page.getByRole('button', { name: 'Add a comment' }).click();
+  await page.getByRole('textbox', { name: 'Comment' }).fill('this is the bug');
+  await box(page).click();
+  await page.keyboard.type('fix it');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => state.sent).toEqual(['> per order, not per line\n\nthis is the bug\n\nfix it']);
+  await expect(page.getByRole('textbox', { name: 'Comment' })).toHaveCount(0);
+});
+
 test('a pasted Session link and a Session dragged from the list go in as Session chips', async ({ page }) => {
   const state = await open(page);
   const editor = box(page);

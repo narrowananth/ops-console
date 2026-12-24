@@ -3,13 +3,14 @@ import { useEffect, useRef } from 'react';
 import { z } from 'zod';
 import { type Placement, placedProps } from '../agents/timeline-context';
 import { Button } from '../components/ui/button';
-import { useStored, useStoredValue, writeStored } from '../lib/remember';
-import { clearAttachments, keepAttachments, useAttachments } from './attachments';
+import { readStored, storedKeys, useStored, useStoredValue, writeStored } from '../lib/remember';
+import { clearAttachments, keepAttachments, readAttachments, useAttachments } from './attachments';
 import type { ComposerCommand } from './composer-menus';
 import { listedAsSaved, MessageBox, type MessageDraft, outgoing } from './message-box';
 import type { MessageEditorHandle } from './message-editor';
 import { overBy } from './message-length';
-import { type Picked, useElementPicks } from './picked-elements';
+import { type Picked, pickedSchema, useElementPicks } from './picked-elements';
+import { stashAside } from './prompt-stash';
 import { unpackMessage } from './queued-message';
 
 /**
@@ -40,9 +41,11 @@ export function useEditOpen(sessionId: string, messageId: string | undefined): b
 
 /**
  * Opens the edit of a sent prompt as the operator wrote it: their words with a chip where each file sat, every file it
- * listed, its skill and the elements it carried. The list of paths the console appended is rebuilt on rerun.
+ * listed, its skill and the elements it carried. The list of paths the console appended is rebuilt on rerun. An edit
+ * kept for the prompt opens as it was left.
  */
 export function openEdit(sessionId: string, message: Message): void {
+  if (readStored(editKey(sessionId, message.id), editSchema, null) !== null) return;
   const { text, files, picks } = unpackMessage(
     message.parts.map((part) => ('text' in part ? part.text : '')).join('\n'),
   );
@@ -50,6 +53,22 @@ export function openEdit(sessionId: string, message: Message): void {
   writeStored<Picked[]>(picksKey(sessionId, message.id), [], []);
   const skills = message.skill ? [{ kind: message.skill.kind, name: message.skill.name }] : [];
   writeStored<EditDraft | null>(editKey(sessionId, message.id), { text, skills, carried: picks, error: null }, null);
+}
+
+/** An edit of a prompt that is no longer the last has no place in the conversation: it goes to the stash. */
+export function stashOldEdits(sessionId: string, isOld: (messageId: string) => boolean): void {
+  const start = editKey(sessionId, '');
+  for (const key of storedKeys()) {
+    const messageId = key.slice(start.length);
+    if (!key.startsWith(start) || !isOld(messageId)) continue;
+    const edit = readStored(key, editSchema, null);
+    if (edit === null) continue;
+    const files = readAttachments(filesKey(sessionId, messageId));
+    const picks = readStored(picksKey(sessionId, messageId), z.array(pickedSchema), []);
+    const { text, skills, carried } = edit;
+    if (stashAside(sessionId, { id: `edit-${messageId}`, text, skills, carried, files, picks }))
+      closeEdit(sessionId, messageId);
+  }
 }
 
 /** Closes the edit and forgets it. The files it attached stay in the Session's folder. */

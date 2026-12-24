@@ -8,6 +8,8 @@
 # OPS_CONSOLE_NO_ADMIN      turn Administrator access off (`ops-console admin off`); it stays off until `ops-console admin on`
 # OPS_CONSOLE_DESKTOP       1 installs the desktop app too without asking; OPS_CONSOLE_NO_DESKTOP skips the question
 # OPS_CONSOLE_NO_OPEN       leave the console closed after the first install
+# OPS_CONSOLE_STALL_SECONDS try a download again once it stands still this long (30)
+# OPS_CONSOLE_PROGRESS      show download progress outside a terminal too, as the desktop app does
 #
 # Administrator access is on unless turned off. In a terminal the first install asks for the sudo password; with none,
 # it waits, and the first `ops-console start` in a terminal asks. A first install in a terminal at the machine (not over
@@ -23,6 +25,69 @@ bin_dir=$HOME/.local/bin
 fail() {
   echo "ops-console install: $*" >&2
   exit 1
+}
+
+# The folder this runs from may be gone, and every command below would complain about it.
+cd "$HOME"
+
+# Prints a byte count in MB.
+megabytes() {
+  awk -v bytes="$1" 'BEGIN { printf "%.0f MB", bytes / 1048576 }'
+}
+
+# Prints the size of the file at a URL, or nothing when the server does not say.
+remote_size() {
+  curl -fsSIL --connect-timeout 20 --max-time 30 "$1" 2>/dev/null |
+    tr -d '\r' | awk '/^HTTP/ { ok = $2 == 200; size = 0 } ok && tolower($1) == "content-length:" { size = $2 } END { if (size > 0) print size }'
+}
+
+# Downloads a URL to a file. In a terminal it shows a progress bar; elsewhere only errors print. A connection that drops
+# or stands still is tried again from the byte it reached.
+stall=${OPS_CONSOLE_STALL_SECONDS:-30}
+tries=5
+download() {
+  url=$1 dest=$2 try=1 meter=-sS
+  case $url in file:*) ;; *) if [ -t 2 ] || [ -n "${OPS_CONSOLE_PROGRESS:-}" ]; then meter=--progress-bar; fi ;; esac
+  while :; do
+    status=0
+    http=$(curl -fL "$meter" -C - --connect-timeout 20 --speed-limit 1024 --speed-time "$stall" \
+      -w '%{http_code}' -o "$dest" "$url") || status=$?
+    [ "$status" -ne 0 ] || return 0
+    # A missing file, a refused request and a full disk stay as they are however often they are tried.
+    case $status/$http in
+      # The server cannot resume from this byte: start over.
+      33/* | 22/416) reason="the server cannot resume"; rm -f "$dest" ;;
+      22/429 | 22/5*) reason="the server answered $http" ;;
+      22/*) reason="the server answered $http"; break ;;
+      23/*) reason="the file could not be written; check the free disk space"; break ;;
+      3/* | 37/*) reason="there is no such file"; break ;;
+      28/*) reason="the connection stalled" ;;
+      *) reason="the connection failed" ;;
+    esac
+    [ "$try" -lt "$tries" ] || break
+    try=$((try + 1))
+    got=0
+    if [ -f "$dest" ]; then got=$(wc -c <"$dest"); fi
+    echo "$reason; trying again from $(megabytes "$got") (try $try of $tries)" >&2
+    sleep 2
+  done
+  echo "could not download $url: $reason" >&2
+  return 1
+}
+
+sha256() {
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{ print $1 }'
+  else
+    sha256sum "$1" | awk '{ print $1 }'
+  fi
+}
+
+# Names a release file and its size, then downloads it into the work folder.
+fetch_release_file() {
+  size=$(remote_size "$base/$1")
+  echo "Downloading $1${size:+ ($(megabytes "$size"))}"
+  download "$base/$1" "$work/$1"
 }
 
 os=$(uname -s)
@@ -86,22 +151,20 @@ tarball=ops-console-$platform-$arch.tar.gz
 mkdir -p "$install_dir/versions"
 work=$(mktemp -d "$install_dir/.install.XXXXXX")
 trap 'rm -rf "$work"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
-echo "Downloading $tarball"
-curl -fsSL "$base/$tarball" -o "$work/$tarball" || fail "could not download $base/$tarball"
-curl -fsSL "$base/checksums.txt" -o "$work/checksums.txt" || fail "could not download $base/checksums.txt"
+download "$base/checksums.txt" "$work/checksums.txt" || fail "nothing was installed; check the connection and run this again"
+fetch_release_file "$tarball" || fail "nothing was installed; check the connection and run this again"
 
 expected=$(awk -v file="$tarball" '$2 == file { print $1 }' "$work/checksums.txt")
 [ -n "$expected" ] || fail "checksums.txt has no entry for $tarball"
-if command -v shasum >/dev/null 2>&1; then
-  actual=$(shasum -a 256 "$work/$tarball" | awk '{ print $1 }')
-else
-  actual=$(sha256sum "$work/$tarball" | awk '{ print $1 }')
-fi
-[ "$expected" = "$actual" ] || fail "checksum mismatch for $tarball; nothing was installed"
+echo "Checking the download"
+[ "$expected" = "$(sha256 "$work/$tarball")" ] || fail "checksum mismatch for $tarball; nothing was installed"
 
+echo "Unpacking"
 mkdir "$work/unpacked"
-tar -xzf "$work/$tarball" -C "$work/unpacked"
+tar -xzf "$work/$tarball" -C "$work/unpacked" || fail "could not unpack $tarball; check the free disk space. Nothing was installed"
 version=$(cat "$work/unpacked/VERSION")
 [ -n "$version" ] || fail "$tarball has no VERSION"
 
@@ -171,18 +234,12 @@ install_desktop() {
     # electron-builder names an x64 AppImage x86_64.
     file=ops-console-desktop-linux-$( [ "$arch" = x64 ] && echo x86_64 || echo arm64 ).AppImage
   fi
-  echo "Downloading $file"
-  if ! curl -fsSL "$base/$file" -o "$work/$file"; then
+  if ! fetch_release_file "$file"; then
     echo "The desktop app could not be downloaded; get it from https://github.com/$repo/releases"
     return 0
   fi
   expected=$(awk -v file="$file" '$2 == file { print $1 }' "$work/checksums.txt")
-  if command -v shasum >/dev/null 2>&1; then
-    actual=$(shasum -a 256 "$work/$file" | awk '{ print $1 }')
-  else
-    actual=$(sha256sum "$work/$file" | awk '{ print $1 }')
-  fi
-  if [ -z "$expected" ] || [ "$expected" != "$actual" ]; then
+  if [ -z "$expected" ] || [ "$expected" != "$(sha256 "$work/$file")" ]; then
     echo "The desktop app did not match its checksum and was not installed."
     return 0
   fi

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { randomId } from '../lib/random-id';
-import { setStored, useStored } from '../lib/remember';
+import { readStored, setStored, useStored, writeStored } from '../lib/remember';
 
 /** The terminal lines a cite came from: the terminal's name and its buffer lines, from 1. */
 const terminalSourceSchema = z.object({ name: z.string(), from: z.number().int(), to: z.number().int() });
@@ -54,6 +54,23 @@ export function updateCite(sessionId: string, id: string, comment: string): void
 
 export function removeCite(sessionId: string, id: string): void {
   setStored(keyOf(sessionId), listSchema, NONE, (now) => now.filter((one) => one.id !== id));
+}
+
+const noteSchema = z.object({ id: z.string(), comment: z.string() }).nullable();
+type Note = z.infer<typeof noteSchema>;
+const noteKey = (sessionId: string) => `workspace.cite-comment.${sessionId}`;
+
+/** The comment being written on a cite, kept with the Draft until it is saved or cancelled. */
+export function useCiteNote(sessionId: string) {
+  return useStored<Note>(noteKey(sessionId), noteSchema, null, 'typing');
+}
+
+/** `cites` as they go with a message: a comment still open is on its cite, and closes. */
+export function takeCiteNote(sessionId: string, cites: Cite[]): Cite[] {
+  const note = readStored<Note>(noteKey(sessionId), noteSchema, null);
+  if (note === null) return cites;
+  writeStored<Note>(noteKey(sessionId), null, null);
+  return cites.map((one) => (one.id === note.id ? { ...one, comment: note.comment.trim() } : one));
 }
 
 export function clearCites(sessionId: string): void {

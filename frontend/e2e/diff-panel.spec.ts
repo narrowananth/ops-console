@@ -426,6 +426,36 @@ test('Edit from here rewinds to any prompt with or without the files and puts th
   await expect(page.getByRole('status').filter({ hasText: 'Put back 1 file' })).toContainText('src/auth/token.ts');
 });
 
+test('a prompt Edit from here brings back is in the box when the operator left the page meanwhile', async ({
+  page,
+}) => {
+  const seen = await routes(page);
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route(/\/rewind$/, async (route) => {
+    await held;
+    return route.fallback();
+  });
+  await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);
+  const go = (path: string) =>
+    page.evaluate((to) => {
+      history.pushState(null, '', to);
+      dispatchEvent(new PopStateEvent('popstate'));
+    }, path);
+  const prompts = page.getByRole('listitem', { name: 'Your message' });
+  await prompts.last().hover();
+  await prompts.last().getByRole('button', { name: 'Edit from here' }).click();
+  await page.getByRole('button', { name: 'Revert files too' }).click();
+  await go('/settings');
+  await expect(prompts).toHaveCount(0);
+  answer();
+  await expect.poll(() => seen.rewound.length).toBe(1);
+  await go('/sessions?session=s1');
+  await expect(page.getByRole('textbox', { name: 'Message' })).toContainText('longer token ttl');
+});
+
 test('Revert files too is off, with why, while another Session works in the folder', async ({ page }) => {
   await routes(page, { refused: 'File restore needs a folder only this Session works in.' });
   await page.goto(`${daemon.url}/sessions?session=s1#token=${daemon.token}`);

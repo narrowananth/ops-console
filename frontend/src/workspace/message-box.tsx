@@ -552,6 +552,7 @@ export function MessageBox({
       )}
       {editing && (
         <PastedTextEditor
+          sessionId={id}
           pasted={editing}
           onClose={() => setEditing(null)}
           onSave={(next) => {

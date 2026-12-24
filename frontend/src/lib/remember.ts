@@ -40,7 +40,8 @@ export function readStored<T>(key: string, schema: z.ZodType<T>, fallback: T): T
   return parseStored(rawStored(key), schema, fallback);
 }
 
-function rawStored(key: string): string | null {
+/** The JSON stored under `key`, without a typed value still waiting for its write. */
+export function rawStored(key: string): string | null {
   try {
     return localStorage.getItem(PREFIX + key);
   } catch {
@@ -99,8 +100,34 @@ export function dropStored(key: string): void {
   for (const watcher of watchers) watcher(key);
 }
 
+/**
+ * Takes a value another window wrote, given as its JSON: into storage when `raw` is passed, else read from there. False
+ * while the operator types in this one, whose own write comes next.
+ */
+export function takeStored(key: string, raw?: string | null): boolean {
+  if (queued.has(key)) return false;
+  try {
+    if (raw === null) localStorage.removeItem(PREFIX + key);
+    else if (raw !== undefined) localStorage.setItem(PREFIX + key, raw);
+  } catch {
+    return false;
+  }
+  held.delete(key);
+  for (const watcher of watchers) watcher(key);
+  return true;
+}
+
+/** Calls `listener` with the key of each value another tab of this browser wrote; returns the way to stop. */
+export function subscribeOtherTabs(listener: (key: string) => void): () => void {
+  const onStorage = ({ key }: StorageEvent) => {
+    if (key?.startsWith(PREFIX)) listener(key.slice(PREFIX.length));
+  };
+  window.addEventListener('storage', onStorage);
+  return () => window.removeEventListener('storage', onStorage);
+}
+
 /** The value last set under `key` on this page, written or not; else the stored one. */
-function latestStored<T>(key: string, schema: z.ZodType<T>, fallback: T): T {
+export function latestStored<T>(key: string, schema: z.ZodType<T>, fallback: T): T {
   // Only `setStored` and `writeStored` hold a value, both under the type its key is read with.
   return held.has(key) ? (held.get(key) as T) : parseStored(rawStored(key), schema, fallback);
 }

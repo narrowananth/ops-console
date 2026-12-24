@@ -15,7 +15,7 @@ test.afterEach(async ({ request }) => {
 test('Diagnostics sets when the agent files Feedback, keeps a report the operator writes, and deletes it', async ({
   page,
 }) => {
-  await page.goto(`${daemon.url}/settings?tab=diagnostics#token=${daemon.token}`);
+  await page.goto(`${daemon.url}/settings?tab=diagnostics&view=setup#token=${daemon.token}`);
   const section = page.getByRole('region', { name: 'Feedback' });
   await expect(section.getByText('No reports yet.')).toBeVisible();
 

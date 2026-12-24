@@ -413,7 +413,14 @@ test('the download page offers the command for each OS and the desktop app, and 
   const download = await page('/download/');
   assert.match(download, /install\.sh \| sh/);
   assert.match(download, /install\.ps1 \| iex/);
-  for (const file of ['mac-arm64.dmg', 'mac-x64.dmg', 'linux-x86_64.AppImage', 'linux-arm64.AppImage', 'win-x64.exe']) {
+  for (const file of [
+    'mac-arm64.dmg',
+    'mac-x64.dmg',
+    'linux-x86_64.AppImage',
+    'linux-arm64.AppImage',
+    'win-x64.exe',
+    'win-arm64.exe',
+  ]) {
     assert.match(download, new RegExp(`releases/latest/download/ops-console-desktop-${file.replace('.', '\\.')}`));
   }
   const releases = await page('/releases/');

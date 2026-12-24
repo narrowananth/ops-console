@@ -562,14 +562,14 @@ Pressing a row's Settle or Reopen button and dragging down or up to act on the r
 
 **Draft**:
 Text in a Session's composer that was not sent, with the files and picked elements attached to it. The console keeps it
-per Session, across a reload, and the Sessions inbox marks the row of a Session other than the open one with a Draft
+per Session, the same in every window and browser, and the Sessions inbox marks the row of a Session other than the open one with a Draft
 badge until the text is sent or cleared. A file stays in it until its × removes it or the message is sent. An Edit draft
 is not a Draft.
 
 **Edit draft**:
 The edit of a Session's last prompt, in the composer's own message box drawn in place of the prompt: its text, files,
-skill and picked elements. The console keeps it per Session and message, across a page switch and a reload, until
-Cancel or Revert and rerun. It marks no row.
+skill and picked elements. The console keeps it per Session and message, the same in every window and browser,
+until Cancel or Revert and rerun; when another prompt becomes the last, it goes to the stash. It marks no row.
 
 **Delete prompt**:
 The action on a Session's last prompt while no run is going: the prompt and the agent's reply after it leave the
@@ -1275,10 +1275,15 @@ tinted and ticked. Every choice from a list uses it; no page shows the OS's own 
 _Avoid_: select, combo box
 
 **Diagnostics**:
-The Settings tab that shows the daemon's own health: its log, Trace spans, Recent failures, CPU and memory, Child
-processes, Logging, OTLP export and Feedback, and Daemon errors: requests that failed, failed runs and failed Scans
-since the daemon started. Agent runs stay on the Activity page's Failed runs and Insights, which it links to.
+The Settings tab that shows the daemon's own health in five views: Problems, Log, Traces, Machine (CPU, memory and Child
+processes) and Setup (Logging, OTLP export and Feedback). Agent runs stay on the Activity page's Failed runs and Insights, which it links to.
 _Avoid_: maintenance, debug page
+
+**Problem**:
+On Diagnostics, one thing that went wrong since the daemon started, however many times: a request, agent run or Scan that
+failed with the same cause, or a warning or error logged with the same message. It opens to each time it happened, and
+can go to an agent or be hidden until it happens again.
+_Avoid_: daemon error, incident, Alert
 
 **Trace span**:
 One timed piece of the daemon's work, an API request, an agent run or a Scan, with a name, a start, a duration and, when
@@ -1354,7 +1359,7 @@ the page in a `#token=` fragment.
 The Electron app that shows the console on this machine in a window of its own. It attaches to the daemon, starting it
 through the installed command if needed and again whenever the daemon stops answering, opens Desktop links, has native
 menus and updates itself from GitHub Releases, downloading in the background unless the connection is metered. It may
-load a Custom frontend for UI development. It holds no daemon of its own (ADR 0016). Its main window has the Window bar in place of the system's title bar.
+load a Custom frontend for UI development. It holds no daemon of its own (ADR 0016). Its main window has a Window row and no title bar.
 _Avoid_: Electron app, desktop client
 
 **Custom frontend**:
@@ -1367,11 +1372,11 @@ Stable or Nightly: which releases an update installs. The daemon follows the tra
 Desktop app keeps its own per device (ADR 0028).
 _Avoid_: channel (in prose), branch
 
-**Window bar**:
-The title bar the Desktop app's main window draws in place of the system's, as t3code's: a 40 px strip across the top
-that drags the window, with the macOS traffic lights inset on its left, or the Windows and Linux window buttons on its
-right in the page's theme. Session windows and browser tabs have the system's bar or none.
-_Avoid_: title bar, drag region
+**Window row**:
+The page's own top rows in the Desktop app's main window, which drag it in place of a title bar: the sidebar's, with the
+macOS traffic lights on it, and the open page's, which on Windows and Linux leaves room at its right for the window
+buttons. Session windows and browser tabs have the system's bar or none.
+_Avoid_: title bar, window bar, drag region
 
 **Appearance mode**:
 Light, Dark or System, which follows the machine's setting as it changes. Set in Settings › Appearance; the sidebar's

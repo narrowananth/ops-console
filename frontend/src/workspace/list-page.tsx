@@ -116,10 +116,12 @@ export function ListPage({
             moving.current = false;
           }}
           className={`flex w-80 flex-none flex-col border-r border-line ${
-            narrow ? 'fixed inset-y-0 left-17 z-40 max-w-[calc(100vw-4.25rem)] bg-surface shadow-xl' : ''
+            narrow
+              ? 'fixed inset-y-0 left-(--sidebar-icons) z-40 max-w-[calc(100vw-var(--sidebar-icons))] bg-surface shadow-xl'
+              : ''
           }`}
         >
-          <div className="mx-3 mt-3.5 mb-2 flex items-center gap-1.5">
+          <div className="window-drag flex items-center gap-1.5 px-3 pt-3.5 pb-2">
             <h2 title={tip} className="m-0 flex-1 text-[15px]">
               {title}
             </h2>

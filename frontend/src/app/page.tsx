@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { ManagedSetting } from '../settings/managed-setting';
+import { windowOs } from './window-frame';
 
 type Width = 'full' | 'narrow' | 'wide' | 'xwide';
 
@@ -9,25 +10,30 @@ const WIDTH: Record<Width, string> = { full: '', narrow: 'max-w-250', wide: 'max
  * A sidebar page. The sidebar already names the page, so a page with no actions has no bar: its title stays as a
  * hidden h1 and the body takes the whole height. A page with actions gets one slim bar, the title small on the left
  * (the line under it is the tooltip) and the actions on the right. A page whose body is one centered column passes
- * its width, so the bar lines up with the column.
+ * its width, so the bar lines up with the column. In the Desktop app on Windows and Linux every page has the bar, for
+ * the window buttons at its right, unless its own top row leaves room for them (`ownTop`).
  */
 export function Page({
   title,
   sub,
   actions,
   width = 'full',
+  ownTop = false,
   children,
 }: {
   title: string;
   sub: string;
   actions?: ReactNode;
   width?: Width;
+  ownTop?: boolean;
   children: ReactNode;
 }) {
+  const os = windowOs();
+  const underButtons = !ownTop && os !== null && os !== 'darwin';
   return (
     <div data-slot="page" className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {actions ? (
-        <header className="h-10 flex-none border-b border-line">
+      {actions || underButtons ? (
+        <header className="window-drag window-end h-10 min-h-(--window-row,0px) flex-none border-b border-line">
           <div className={`mx-auto flex h-full w-full items-center gap-2 px-8 ${WIDTH[width]}`}>
             <h1 title={sub} className="m-0 flex-none text-[13px] whitespace-nowrap">
               {title}

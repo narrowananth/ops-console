@@ -18,6 +18,8 @@ jobs:
   build:
     runs-on: macos-latest
     timeout-minutes: 45
+    env:
+      SIGNED: ${{ secrets.MAC_CSC_LINK != '' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -44,6 +46,13 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: pnpm --filter @ops-console/desktop package "${{ steps.version.outputs.version }}"
+      # With a certificate, each app's signature; with Apple's credentials too, its notarization.
+      - name: Check the macOS signature
+        if: env.SIGNED == 'true'
+        shell: bash
+        env:
+          NOTARIZED: ${{ secrets.APPLE_ID != '' && secrets.APPLE_APP_SPECIFIC_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' && 'notarized' || '' }}
+        run: sh desktop/scripts/verify-macos.sh desktop/out "$NOTARIZED"
       - uses: actions/upload-artifact@v6
         with:
           name: ops-console-desktop-macos-preview
