@@ -219,9 +219,9 @@ export class AdminAccessService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Turns it on or off and keeps the choice. Linux and macOS: off deletes the stored password; on with a password
-   * checks it with sudo and stores it. Windows: the installed command raises UAC, re-registers the task and restarts the
-   * daemon, unless `recordOnly` says the CLI did that already.
+   * Turns it on or off and keeps the choice. Linux and macOS: off deletes the stored password first, and it stays on
+   * when that fails; on with a password checks it with sudo and stores it. Windows: the installed command raises UAC,
+   * re-registers the task and restarts the daemon, unless `recordOnly` says the CLI did that already.
    */
   async turn(on: boolean, password: string | undefined, recordOnly = false): Promise<AdminAccess> {
     if (!this.sudo && !recordOnly) {
@@ -235,9 +235,9 @@ export class AdminAccessService implements OnModuleInit, OnModuleDestroy {
         );
       }
     }
+    if (this.sudo && !on) await this.keychain.delete(ADMIN_PASSWORD_KEY);
     this.settings.update({ [ADMIN_SETTING]: on ? 'on' : 'off' });
     this.current = null;
-    if (this.sudo && !on) await this.keychain.delete(ADMIN_PASSWORD_KEY);
     if (this.sudo && on && password !== undefined) {
       if (!(await sudoAccepts(password))) {
         throw new ApiError(409, ErrorCode.InvalidState, 'sudo did not accept that password');

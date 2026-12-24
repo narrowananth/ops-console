@@ -131,7 +131,7 @@ const keychain = new LoginKeychain(process.env.OPS_CONSOLE_KEYCHAIN_SERVICE || u
 function adoptOnUpdate(handover: KeychainHandoverTracker): Promise<boolean> {
   if (process.platform !== 'darwin') {
     if (keychain.manifest() === null) {
-      mkdirSync(dataDir, { recursive: true });
+      mkdirSync(dataDir, { recursive: true, mode: 0o700 });
       keychain.confirmManifest();
     }
     return Promise.resolve(false);
@@ -141,7 +141,7 @@ function adoptOnUpdate(handover: KeychainHandoverTracker): Promise<boolean> {
   if (version === 'dev' || !self.startsWith(`${versionDir}/`)) return Promise.resolve(false);
   const log = (level: string, text: string) =>
     process.stdout.write(`${new Date().toISOString()} ${level} [keychain] ${text}\n`);
-  mkdirSync(dataDir, { recursive: true });
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   return adoptKeychainItems({
     self,
     previous: otherVersionApps(versionDir, path.relative(versionDir, self)),

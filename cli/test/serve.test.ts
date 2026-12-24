@@ -1,6 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DaemonSpec } from '../src/daemon-spec';
 import { serve } from '../src/serve';
 import { tempDir } from './helpers';
@@ -36,9 +36,15 @@ function host(spec: DaemonSpec, running: { pid: number; port: number } | null = 
   };
 }
 
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
 describe('ops-console serve', () => {
   it('runs the daemon in the foreground with the service environment, without the service log', async () => {
     const daemon = await fakeDaemon();
+    // As in a terminal the running console opened.
+    vi.stubEnv('OPS_CONSOLE_LOG_FILE', '/tmp/of-the-running-daemon.log');
     const { host: h, out } = host(daemon.spec);
     expect(await serve(['--port', '4999'], h)).toBe(0);
     const env = await daemon.seen();

@@ -129,7 +129,8 @@ export async function answersOn(deps: GuardDeps, to: string): Promise<boolean> {
   const sleep = deps.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
   const deadline = Date.now() + deps.deadlineMs;
   while (Date.now() < deadline) {
-    const running = await deps.running();
+    // One the OS can't vouch for yet is asked about again.
+    const running = await deps.running().catch(() => null);
     if (running?.version === to) return true;
     await sleep(1000);
   }

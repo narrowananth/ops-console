@@ -1,3 +1,6 @@
+import { spawnSync } from 'node:child_process';
+import { readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type AdminStateName, cli, cliOnTerminal, fakeAdminDaemon, RIGHT } from './admin-daemon';
 
@@ -34,6 +37,39 @@ describe.skipIf(process.platform === 'win32')('ops-console admin', () => {
     expect(daemon.state.state).toBe('waiting_for_password');
   });
 
+  it('takes no password when the daemon crashed and another program answers on its port', async () => {
+    const daemon = await started();
+    const pid = spawnSync(process.execPath, ['-e', '']).pid;
+    const file = path.join(daemon.dataDir, 'runtime.json');
+    await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, 'utf8')), pid }));
+    await writeFile(path.join(daemon.dataDir, 'daemon.lock'), `${pid}\n`);
+
+    const result = await cli(daemon.dataDir, ['admin', 'on', '--password-stdin'], `${RIGHT}\n`);
+
+    expect(result.code).toBe(1);
+    // It takes the crashed daemon as gone and starts one, which this test's empty HOME has no program for.
+    expect(result.stderr).toContain('The daemon did not answer');
+    expect(daemon.state).toMatchObject({ requests: 0, passwords: [] });
+  });
+
+  // Linux reads /proc and starts no program for it.
+  it.skipIf(process.platform === 'linux')(
+    'says in one line that it cannot check the daemon, and sends it nothing',
+    async () => {
+      const daemon = await started();
+      await writeFile(path.join(daemon.dataDir, 'daemon.lock'), `${process.pid}\n${Date.now()}\n`);
+
+      // A PATH with no `ps` on it.
+      const result = await cli(daemon.dataDir, ['admin', 'on', '--password-stdin'], `${RIGHT}\n`, {
+        PATH: daemon.dataDir,
+      });
+
+      expect(result.code).toBe(1);
+      expect(result.stderr).toMatch(/^Could not check that process \d+ is the Ops Console daemon.*\n$/);
+      expect(daemon.state).toMatchObject({ requests: 0, passwords: [] });
+    },
+  );
+
   it('asks nothing and says to run it in a terminal when there is none', async () => {
     const daemon = await started();
 
@@ -54,6 +90,13 @@ describe.skipIf(process.platform === 'win32')('ops-console admin', () => {
     const result = await cli(daemon.dataDir, ['admin', 'status']);
     expect(result.code).toBe(code);
     expect(result.stdout).toMatch(line);
+  });
+
+  it("admin status shows control characters in the daemon's reason and sends none to the terminal", async () => {
+    const daemon = await started('not_working');
+    daemon.state.problem = 'sudo said \u001b]0;gone\u0007';
+    const { stdout } = await cli(daemon.dataDir, ['admin', 'status']);
+    expect(stdout).toContain('problem    sudo said \\u001b]0;gone\\u0007\n');
   });
 
   it('admin off turns it off and asks nothing', async () => {

@@ -83,6 +83,25 @@ describe('http transport', () => {
     expect(own.status).toBe(200);
   });
 
+  it('lets a tab open the home page from a file, as `ops-console open` does, and no other address', async () => {
+    const daemon = await start();
+    const from = (method: 'get' | 'post', path: string, dest: string, mode = 'navigate') =>
+      request(daemon.url)
+        [method](path)
+        .set({ 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': mode, 'Sec-Fetch-Dest': dest });
+    expect((await from('get', '/', 'document')).body.error?.code).not.toBe('cross_site');
+    for (const refused of [
+      await from('get', '/settings', 'document'),
+      await from('get', '/api/health', 'document').set(local(daemon)),
+      await from('post', '/', 'document'),
+      await from('get', '/', 'iframe'),
+      await from('get', '/', 'empty', 'no-cors'),
+    ]) {
+      expect(refused.status).toBe(403);
+      expect(refused.body.error.code).toBe('cross_site');
+    }
+  });
+
   it('refuses a socket another site opens', async () => {
     const daemon = await start();
     const socket = new WebSocket(`${daemon.url.replace('http', 'ws')}/ws`, ['ops-console', daemon.token], {

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { codexBinary, pinnedCodex } from '../src/agent/drivers/codex-app-server';
 import { cliEnv } from '../src/agent/integration-cli';
 import { setupInstructions } from '../src/agent/setup-tools';
-import { findChrome, missingLibrary } from '../src/browser/browser-options';
+import { chromeSandbox, findChrome, missingLibrary } from '../src/browser/browser-options';
 import {
   defaultShell,
   execProgram,
@@ -561,6 +561,13 @@ describe('the Chrome the browser panel runs', () => {
     const message = 'dyld: Library not loaded: @rpath/Google Chrome Framework';
     expect(missingLibrary(message, 'darwin')).toBe(true);
     expect(missingLibrary(message, 'linux')).toBe(false);
+  });
+
+  it('keeps its sandbox, except as root on Linux, where Chrome refuses to start with it', () => {
+    expect(chromeSandbox('linux', 0)).toBe(false);
+    expect(chromeSandbox('linux', 1000)).toBe(true);
+    expect(chromeSandbox('darwin', 0)).toBe(true);
+    expect(chromeSandbox('win32', undefined)).toBe(true);
   });
 });
 

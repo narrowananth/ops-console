@@ -1,8 +1,8 @@
 import { execFile, spawn } from 'node:child_process';
 import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import path from 'node:path';
-import { runningDaemon } from '@ops-console/cli/daemon';
+import { runningDaemon as findDaemon } from '@ops-console/cli/daemon';
 import { cliPaths, LOG_FILE, PLATFORM } from '@ops-console/cli/paths';
 import { readUpdatePolicy } from '@ops-console/cli/releases';
 import {
@@ -123,6 +123,9 @@ import {
  * named by OPS_CONSOLE_DATA_DIR, never starting a daemon.
  */
 const DEV_UI = process.env.OPS_CONSOLE_DESKTOP_UI?.trim() || null;
+
+/** The running daemon. One the OS can't vouch for counts as none here: `ops-console start` then says why. */
+const runningDaemon = (patienceMs?: number) => findDaemon(patienceMs).catch(() => null);
 
 app.setName('Ops Console');
 // Its own folder, apart from the daemon's data folder and from a development run's.
@@ -470,17 +473,6 @@ async function snapShot(withText: boolean): Promise<void> {
           (process.env.PATH ?? '')
             .split(path.delimiter)
             .some((dir) => dir !== '' && isRegularFile(path.join(dir, program))),
-        tempFile: () => path.join(tmpdir(), `ops-console-snapshot-${process.pid}-${Date.now()}.png`),
-        takeFile: (file) => {
-          try {
-            const bytes = readFileSync(file);
-            return bytes.length > 0 ? bytes : null;
-          } catch {
-            return null;
-          } finally {
-            rmSync(file, { force: true });
-          }
-        },
         permissions: () => ({
           screen: systemPreferences.getMediaAccessStatus('screen') === 'granted',
           accessibility: systemPreferences.isTrustedAccessibilityClient(false),

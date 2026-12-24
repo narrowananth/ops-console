@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises';
 import type { Readable, Writable } from 'node:stream';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
@@ -21,8 +20,8 @@ import {
   ResourceListChangedNotificationSchema,
   ToolListChangedNotificationSchema,
 } from '@modelcontextprotocol/sdk/types.js';
-import { runtimeSchema } from '@ops-console/shared';
 import { z } from 'zod';
+import { provenRuntime } from '../common/data-dir';
 
 /** What the bridge gets from the Keychain through `mcp-exec`, as the Google bridge gets its sign-in. */
 export const BRIDGE_ENV = {
@@ -78,12 +77,8 @@ export async function runHostedBridge(
 
   /** An access token from the daemon; `refused` is one the server just turned away. */
   async function token(refused?: string): Promise<string> {
-    let runtime: z.infer<typeof runtimeSchema>;
-    try {
-      runtime = runtimeSchema.parse(JSON.parse(await readFile(runtimeFile as string, 'utf8')));
-    } catch {
-      throw new Error('Ops Console is not running: start it, then try again');
-    }
+    const runtime = await provenRuntime(runtimeFile as string);
+    if (runtime === null) throw new Error('Ops Console is not running: start it, then try again');
     const answer = await fetch(
       `http://127.0.0.1:${runtime.port}/api/mcp-servers/${encodeURIComponent(name as string)}/bridge-token`,
       {

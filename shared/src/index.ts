@@ -10,6 +10,7 @@ export * from './cli-args';
 export * from './connections';
 export * from './connectors';
 export * from './css-color';
+export * from './daemon-lock';
 export * from './desktop-app';
 export * from './desktop-bridge';
 export * from './desktop-links';

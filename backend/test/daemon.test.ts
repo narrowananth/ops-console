@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import request from 'supertest';
@@ -90,6 +90,22 @@ describe('daemon', () => {
     await expect(stat(file)).rejects.toThrow(/ENOENT/);
   });
 
+  // Windows keeps no POSIX mode.
+  it.skipIf(process.platform === 'win32')(
+    'keeps the data folder to the operator, a new one and an open one',
+    async () => {
+      const mode = async (dir: string) => (await stat(dir)).mode & 0o777;
+      const fresh = path.join(await tempDir(), 'data');
+      await start({ dataDir: fresh });
+      expect(await mode(fresh)).toBe(0o700);
+
+      const open = await tempDir();
+      await chmod(open, 0o755);
+      await start({ dataDir: open });
+      expect(await mode(open)).toBe(0o700);
+    },
+  );
+
   it('issues a new token on every start', async () => {
     const dataDir = await tempDir();
     const first = await startTestDaemon({ dataDir });
@@ -112,8 +128,8 @@ describe('daemon', () => {
 
   it('logs why a start failed and frees the data folder even when a cleanup throws', async () => {
     const dataDir = await tempDir();
-    // A folder where the runtime file goes fails the start after every part is up.
-    await mkdir(path.join(dataDir, 'runtime.json'));
+    // A folder where the runtime file is first written fails the start after every part is up.
+    await mkdir(path.join(dataDir, 'runtime.json.tmp'));
     const stop = vi.spyOn(Scheduler.prototype, 'stop').mockImplementation(() => {
       throw new Error('close went wrong');
     });
@@ -125,8 +141,25 @@ describe('daemon', () => {
     expect(log.join('\n')).toContain('close went wrong');
     expect(log.at(-1)).toMatch(/failed to start: .*runtime\.json/);
     await expect(stat(path.join(dataDir, 'daemon.lock'))).rejects.toThrow(/ENOENT/);
-    await rm(path.join(dataDir, 'runtime.json'), { recursive: true });
+    await rm(path.join(dataDir, 'runtime.json.tmp'), { recursive: true });
     await start({ dataDir });
+  });
+
+  it('removes the token a crashed daemon left behind before it listens', async () => {
+    const dataDir = await tempDir();
+    await writeFile(path.join(dataDir, 'runtime.json'), '{"token":"dummy"}');
+    await mkdir(path.join(dataDir, 'open-pages'));
+    await writeFile(path.join(dataDir, 'open-pages', 'a.html'), 'dummy');
+    const blocker = net.createServer();
+    await new Promise<void>((resolve) => blocker.listen(0, '127.0.0.1', resolve));
+    const port = (blocker.address() as net.AddressInfo).port;
+
+    // The port is taken, so the daemon gets as far as listening and no further.
+    await expect(startTestDaemon({ dataDir, port })).rejects.toThrow(String(port));
+    blocker.close();
+
+    await expect(stat(path.join(dataDir, 'runtime.json'))).rejects.toThrow(/ENOENT/);
+    await expect(stat(path.join(dataDir, 'open-pages'))).rejects.toThrow(/ENOENT/);
   });
 
   it('refuses to start on a data folder another running daemon holds, and names it', async () => {

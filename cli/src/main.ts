@@ -32,13 +32,14 @@ import {
   rememberBrowser,
   rememberedBrowser,
 } from './browser';
-import { runningDaemon } from './daemon';
+import { runningDaemon, UnprovenDaemon } from './daemon';
 import { call } from './daemon-call';
 import { daemonSpec } from './daemon-spec';
 import { runDoctor } from './doctor';
 import { feedback, triage } from './feedback';
 import { followLog } from './follow-log';
 import { launchd } from './launchd';
+import { pageOpener, removePageLater, takesOpenPage, writeOpenPage } from './open-page';
 import {
   BIN_LINK,
   DATA_DIR,
@@ -50,6 +51,7 @@ import {
   SERVICE_NAME,
   VERSION_ROOT,
 } from './paths';
+import { plain } from './plain';
 import { policyCommand } from './policy';
 import { policyIo } from './policy-io';
 import { powershellEnv } from './powershell';
@@ -241,8 +243,13 @@ async function launch(replacing?: number): Promise<number> {
 /** Waits until a daemon other than the one `replacing` names answers; stops the job and shows the log if none does. */
 async function answered(replacing?: number, notice?: string): Promise<number> {
   const deadline = Date.now() + START_TIMEOUT_MS;
+  let doubt: unknown = null;
   while (Date.now() < deadline) {
-    const running = await runningDaemon();
+    doubt = null;
+    const running = await runningDaemon().catch((error: unknown) => {
+      doubt = error;
+      return null;
+    });
     if (running && running.pid !== replacing) {
       console.log(
         `ops-console ${running.version} is running on http://127.0.0.1:${running.port} (pid ${running.pid}).`,
@@ -252,6 +259,8 @@ async function answered(replacing?: number, notice?: string): Promise<number> {
     }
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
+  // It may well run: stopping it would be no answer to a check that failed.
+  if (doubt !== null) throw doubt;
   await manager.unload();
   console.error(
     `The daemon did not answer within ${Math.round(START_TIMEOUT_MS / 1000)} seconds. Last lines of ${LOG_FILE}:`,
@@ -483,18 +492,31 @@ async function openOn(running: Runtime, args: string[], page: string): Promise<n
     if (PLATFORM === 'darwin') return spawnSync('open', ['-a', target.app], { stdio: 'inherit' }).status ?? 1;
     return runDetached(target.app, []);
   }
-  const url = `http://127.0.0.1:${running.port}${page}#token=${running.token}`;
   const browser = target.browser;
-  console.log(`Opening http://127.0.0.1:${running.port}${page === '/' ? '' : page}${browser ? ` in ${browser}` : ''}`);
-  if (PLATFORM === 'darwin') {
-    return spawnSync('open', browser ? ['-a', browser, url] : [url], { stdio: 'inherit' }).status ?? 1;
+  // A full disk takes no page; the link still signs the operator in.
+  const file = (await takesOpenPage(running.port))
+    ? await writeOpenPage(DATA_DIR, running, page).catch(() => null)
+    : null;
+  const opener = file && pageOpener(browser, file, PLATFORM);
+  if (!file || !opener) {
+    if (file) await rm(file, { force: true });
+    console.log(`Open this link in ${browser ?? 'your browser'} to sign in:\n${signedInLink(running, page)}`);
+    return 0;
   }
-  // A browser named on Linux or Windows is a program on PATH, given the URL as its one argument.
-  if (browser) return runDetached(browser, [url]);
-  // rundll32 takes the URL as one argument and runs no shell, so the `&` and `#` in it reach the browser.
-  const [opener, ...openerArgs] = PLATFORM === 'linux' ? ['xdg-open'] : ['rundll32', 'url.dll,FileProtocolHandler'];
-  return spawnSync(opener ?? '', [...openerArgs, url], { stdio: 'inherit' }).status ?? 1;
+  console.log(`Opening http://127.0.0.1:${running.port}${page === '/' ? '' : page}${browser ? ` in ${browser}` : ''}`);
+  removePageLater(file);
+  const [program = '', ...openerArgs] = opener;
+  const code =
+    // A browser named on Linux, and any on Windows, is a program that keeps running.
+    PLATFORM === 'win32' || (browser && PLATFORM !== 'darwin')
+      ? await runDetached(program, openerArgs)
+      : (spawnSync(program, openerArgs, { stdio: 'inherit' }).status ?? 1);
+  if (code !== 0) console.error(`The browser did not open. Open this link yourself:\n${signedInLink(running, page)}`);
+  return code;
 }
+
+/** For a browser that `open` can't start: a terminal shows it to the operator alone. */
+const signedInLink = ({ port, token }: Runtime, page: string) => `http://127.0.0.1:${port}${page}#token=${token}`;
 
 /** Starts a browser that may keep running long after this command returns. */
 function runDetached(program: string, args: string[]): Promise<number> {
@@ -616,7 +638,7 @@ async function browserOpen(args: string[]): Promise<number> {
     }
     const answer = await call(running, 'POST', `/processes/${encodeURIComponent(processId)}/open-url`, null, { url });
     if (!answer.ok) {
-      console.error(`Ops Console could not open ${url}: ${answer.message}`);
+      console.error(`Ops Console could not open ${url}: ${plain(answer.message)}`);
       return 1;
     }
     console.log(`Opened ${url} in the Session's Browser panel.`);
@@ -940,7 +962,7 @@ async function admin(): Promise<number> {
     console.error(
       answer.code === 'invalid_state' && action === 'on'
         ? 'sudo did not accept that password; nothing was stored.'
-        : `Administrator access did not change: ${answer.message}`,
+        : `Administrator access did not change: ${plain(answer.message)}`,
     );
     return 1;
   }
@@ -987,11 +1009,11 @@ async function adminStatus(): Promise<number> {
   }
   const answer = await adminCall(running);
   if (!answer.ok) {
-    console.error(`Could not read Administrator access: ${answer.message}`);
+    console.error(`Could not read Administrator access: ${plain(answer.message)}`);
     return 1;
   }
   const state = stateOf(answer.state);
-  const problem = answer.state.problem ? `\nproblem    ${answer.state.problem}` : '';
+  const problem = answer.state.problem ? `\nproblem    ${plain(answer.state.problem)}` : '';
   console.log(`${STATE_LINES[state]}\nmechanism  ${mechanismName(answer.state)}${problem}`);
   return state === 'on' ? 0 : state === 'off' ? 3 : 4;
 }
@@ -1088,7 +1110,13 @@ const commands: Record<string, () => Promise<number> | number> = {
 
 const command = commands[process.argv[2] ?? ''];
 if (command) {
-  process.exitCode = await command();
+  try {
+    process.exitCode = await command();
+  } catch (error) {
+    if (!(error instanceof UnprovenDaemon)) throw error;
+    console.error(error.message);
+    process.exitCode = 1;
+  }
 } else {
   console.error(USAGE);
   process.exitCode = 2;

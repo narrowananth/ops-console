@@ -239,6 +239,28 @@ describe('the frontend the window shows', () => {
     expect(questions.at(-1)).toMatchObject({ changed: true });
   });
 
+  it('takes a server on this machine unasked, and asks when its saved address answers with another identity', async () => {
+    const { frontend, settings } = host(memorySettings(), devServer().get);
+    const local = { kind: 'server' as const, url: 'http://127.0.0.1:4555' };
+    expect(await frontend.use(local, never)).toBe(true);
+    const saved = settings.customFrontend;
+
+    const swapped = devServer();
+    const questions: TrustQuestion[] = [];
+    const answer = (yes: boolean) => async (question: TrustQuestion) => {
+      questions.push(question);
+      return yes;
+    };
+    const other = host(settings, swapped.get);
+    expect(await other.frontend.use(local, answer(false))).toBe(false);
+    expect(settings.customFrontend).toEqual(saved);
+    expect(questions).toEqual([
+      { url: local.url, fingerprint: fingerprint(swapped.key), changed: true, plainHttp: false },
+    ]);
+    expect(await other.frontend.use(local, answer(true))).toBe(true);
+    expect(settings.customFrontend).toMatchObject({ public_key: swapped.key });
+  });
+
   it('refuses what is not a server or a build folder with the line to show', async () => {
     const { frontend } = host();
     await expect(frontend.use({ kind: 'server', url: 'https://example.com' }, never)).rejects.toThrow(BAD_URL);

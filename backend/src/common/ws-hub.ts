@@ -42,7 +42,8 @@ export class WsHub {
     http.on('upgrade', (request: IncomingMessage, socket: Duplex, head: Buffer) => {
       // Node hands the socket over with no error listener: a client that resets it while refused would end the daemon.
       socket.on('error', () => socket.destroy());
-      const pathname = new URL(request.url ?? '/', 'http://localhost').pathname;
+      // An address that does not parse, such as `//`, is an unknown path; a throw here would end the daemon.
+      const pathname = URL.parse(request.url ?? '/', 'http://localhost')?.pathname ?? '';
       const routed = this.routes.map((route) => ({ route, match: route.pattern.exec(pathname) })).find((r) => r.match);
       if (pathname !== WS_PATH && !routed) {
         socket.destroy();

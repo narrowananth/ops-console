@@ -8,6 +8,7 @@ import {
 } from '@ops-console/shared';
 import { z } from 'zod';
 import { call } from './daemon-call';
+import { plain, plainJson, plainLine } from './plain';
 
 export const FEEDBACK_USAGE = `Usage: ops-console feedback [--kind bug|confusing|missing|other] [--about <what>]
          [--expected <text>] [--workaround <text>] [--session <id> [--turns <n>]] <what happened>
@@ -47,13 +48,13 @@ export async function feedback(
     const listed = await call(runtime, 'GET', '/feedback', z.array(feedbackReportSchema));
     if (!listed.ok) return fail(err, listed.message);
     if (args.includes('--json')) {
-      out(JSON.stringify(listed.data, null, 2));
+      out(plainJson(listed.data));
       return 0;
     }
     if (listed.data.length === 0) out('No Feedback reports on this machine.');
     for (const report of listed.data) {
       out(
-        `${report.created_at}  ${report.kind.padEnd(9)} ${report.subject}  (${report.source})\n  ${report.issue_url}`,
+        `${report.created_at}  ${report.kind.padEnd(9)} ${plainLine(report.subject)}  (${report.source})\n  ${report.issue_url}`,
       );
     }
     return 0;
@@ -106,12 +107,12 @@ export async function triage(
   const started = await call(runtime, 'POST', '/triage', triageStartedSchema, { description: args.join(' ') });
   if (!started.ok) return fail(err, started.message);
   out(
-    `Started "${started.data.title}". Open it in the console (ops-console open), or at:\nhttp://127.0.0.1:${runtime.port}${sessionPagePath(started.data.session_id)}`,
+    `Started "${plainLine(started.data.title)}". Open it in the console (ops-console open), or at:\nhttp://127.0.0.1:${runtime.port}${sessionPagePath(started.data.session_id)}`,
   );
   return 0;
 }
 
 function fail(err: (text: string) => void, message: string): number {
-  err(message);
+  err(plain(message));
   return 1;
 }

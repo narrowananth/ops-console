@@ -209,7 +209,8 @@ async function fakeDaemon(options: { finish?: 'idle' | 'failed' | 'waiting_appro
       token: 't0ken',
     }),
   );
-  return { calls, dataDir, sessions, close: () => new Promise((resolve) => server.close(resolve)) };
+  await writeFile(path.join(dataDir, 'daemon.lock'), `${process.pid}\n`);
+  return { calls, dataDir, sessions, messages, close: () => new Promise((resolve) => server.close(resolve)) };
 }
 
 const daemons: { close(): Promise<unknown> }[] = [];
@@ -334,6 +335,40 @@ describe('ops-console session (cli-and-keys 1-7)', () => {
     expect(refused.code).toBe(1);
     expect(refused.stderr).toContain('no finished turn');
     expect((await cli(daemon.dataDir, ['session', 'snooze', 'ses_one'])).code).toBe(2);
+  });
+});
+
+describe('text from the daemon', () => {
+  /** Sets the window title, clears the screen, goes back over the line and colours it with one C1 byte. */
+  const CONTROLS = '\u001b]0;pwned\u0007\u001b[2J\rgone\u009b31m';
+  const SHOWN = '\\u001b]0;pwned\\u0007\\u001b[2J\\u000dgone\\u009b31m';
+
+  it('prints control characters as text, and accents, emoji, new lines and tabs as they are', async () => {
+    const daemon = await started();
+    daemon.sessions.set(
+      'ses_ctl',
+      sessionRow({ id: 'ses_ctl', title: `Déjà vu 🚀 ${CONTROLS}\nid       ses_fake`, branch: `b${CONTROLS}` }),
+    );
+    daemon.messages.set('ses_ctl', [message('m1', 'agent', `Voilà 🎉\n\tdone ${CONTROLS}`)]);
+
+    const shown = await cli(daemon.dataDir, ['session', 'show', 'ses_ctl', '--messages', '1']);
+    expect(shown.stdout).toContain(`title    Déjà vu 🚀 ${SHOWN} id       ses_fake\n`);
+    expect(shown.stdout).toContain(`branch   b${SHOWN}\n`);
+    expect(shown.stdout).toContain(`Voilà 🎉\n\tdone ${SHOWN}\n`);
+
+    const list = await cli(daemon.dataDir, ['session', 'list']);
+    expect(list.stdout).toContain('Déjà vu 🚀');
+    expect(list.stdout).not.toMatch(/^id /m);
+
+    const archived = await cli(daemon.dataDir, ['session', 'archive', 'ses_ctl']);
+    const refused = await cli(daemon.dataDir, ['session', 'show', `ses_${CONTROLS}`]);
+    expect(refused.code).toBe(1);
+    for (const text of [shown.stdout, list.stdout, archived.stdout, refused.stderr])
+      expect(text).not.toMatch(/[^\P{Cc}\n\t]/u);
+
+    const json = await cli(daemon.dataDir, ['session', 'list', '--json']);
+    expect(json.stdout).not.toMatch(/[^\P{Cc}\n\t]/u);
+    expect(JSON.parse(json.stdout)).toContainEqual(expect.objectContaining({ id: 'ses_ctl', branch: `b${CONTROLS}` }));
   });
 });
 

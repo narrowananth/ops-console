@@ -2,7 +2,17 @@ import { spawn } from 'node:child_process';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { cleanup, freePort, HOST_ARCH, install, type Machine, machine, makeRelease, opsConsole } from './helpers';
+import {
+  cleanup,
+  freePort,
+  HOST_ARCH,
+  install,
+  type Machine,
+  machine,
+  makeRelease,
+  openedPage,
+  opsConsole,
+} from './helpers';
 
 // The CLI picks its service manager from the OS it runs on; this is the Linux suite, cli.test.ts the Mac's.
 const onLinux = process.platform === 'linux';
@@ -159,20 +169,25 @@ describe.runIf(onLinux)('on Linux with no systemd user manager', () => {
 });
 
 describe.runIf(onLinux)('ops-console open on Linux', () => {
-  it('opens the console URL with xdg-open, the token never printed', async () => {
+  it('opens the console through a private page with xdg-open, the token on no command line and never printed', async () => {
     const m = await installed();
     await opsConsole(m, 'start');
     const { token } = await runtime(m);
+    const entries = path.join(m.home, '.local/share/applications');
+    await mkdir(entries, { recursive: true });
+    await writeFile(path.join(entries, 'browser.desktop'), '[Desktop Entry]\nExec=browser %u\n');
 
     const result = await opsConsole(m, 'open');
 
     expect(result.code).toBe(0);
-    const [opened] = await m.opened();
-    expect(opened).toBe(`http://127.0.0.1:${m.env.OPS_CONSOLE_PORT}/#token=${token}`);
-    expect(result.stdout).not.toContain(token);
+    const [opened = ''] = await m.opened();
+    expect(opened).toMatch(/^file:\/\/\S+\.html$/);
+    expect(opened + result.stdout + result.stderr).not.toContain(token);
+    expect((await stat(openedPage(opened))).mode & 0o777).toBe(0o600);
+    expect(await readFile(openedPage(opened), 'utf8')).toContain(token);
   });
 
-  it('runs the browser program named with the URL', async () => {
+  it('runs the browser program named with the page', async () => {
     const m = await installed();
     await opsConsole(m, 'start');
     const { token } = await runtime(m);
@@ -182,7 +197,9 @@ describe.runIf(onLinux)('ops-console open on Linux', () => {
     expect(result.code).toBe(0);
     const deadline = Date.now() + 5000;
     while ((await m.opened()).length === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
-    expect(await m.opened()).toEqual([`firefox http://127.0.0.1:${m.env.OPS_CONSOLE_PORT}/#token=${token}`]);
+    const [opened = ''] = await m.opened();
+    expect(opened).toMatch(/^firefox file:\/\/\S+\.html$/);
+    expect(await readFile(openedPage(opened), 'utf8')).toContain(token);
     expect(result.stdout).toContain('in firefox');
   });
 });

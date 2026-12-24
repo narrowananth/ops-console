@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { existsSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { chmod, mkdir } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
@@ -14,7 +14,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { AppModule } from './app.module';
 import { bundledClaudeBin } from './claude-cli/bundled-claude';
 import { DaemonAddress } from './common/daemon-address';
-import { lockDataDir, writeRuntimeFile } from './common/data-dir';
+import { lockDataDir, removeLeftoverTokens, writeRuntimeFile } from './common/data-dir';
 import { heapSnapshotDir, heapSnapshotOnSignal, watchDefects } from './common/defects';
 import { httpGuard, tuneListener } from './common/http-guard';
 import { watchLogSize } from './common/log-rotation';
@@ -122,10 +122,16 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     if (policy.loaded !== null) {
       log.log(`managed policy from ${policy.loaded.source} applies (${policy.loaded.document.organization})`);
     }
-    await mkdir(options.dataDir, { recursive: true });
+    // The operator's alone: `state.db` holds conversations and log lines. A folder made before may be open to others.
+    await mkdir(options.dataDir, { recursive: true, mode: 0o700 });
+    await chmod(options.dataDir, 0o700).catch((error) =>
+      log.warn(`could not close ${options.dataDir} to other users of this computer: ${errorText(error)}`),
+    );
     if (options.logFile) cleanups.push(watchLogSize(options.logFile, (message) => log.warn(message)));
     cleanups.push(heapSnapshotOnSignal(heapSnapshotDir(options.dataDir), (message) => log.log(message)));
     cleanups.push(await lockDataDir(options.dataDir));
+    // Before this daemon listens, so nothing sends the token of the one before it to a port it no longer has.
+    await removeLeftoverTokens(options.dataDir);
 
     const sqlite: Database.Database = openSqlite(options.dataDir);
     cleanups.push(() => {

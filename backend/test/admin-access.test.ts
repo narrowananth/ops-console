@@ -3,6 +3,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { LocalToolsNote } from '../src/agent/local-tools-note';
 import { adminBin, setAdminBin } from '../src/common/admin-path';
+import { KeychainTimeout } from '../src/keychain/keychain';
 import { sudoAccepts } from '../src/machine/admin-access';
 import { ADMIN_PASSWORD_KEY, answerAskpass } from '../src/machine/admin-key';
 import { MachineHost } from '../src/machine/local-tools';
@@ -140,6 +141,23 @@ describe.runIf(POSIX)('Administrator access with sudo', () => {
 
     const again = await http.put('/machine/admin', { on: true });
     expect(again.body.data).toMatchObject({ on: true, state: 'on' });
+  });
+
+  it('stays on, with an error, when the stored password cannot be deleted, and goes off once it can', async () => {
+    const { keychain, http, bin } = await start();
+    await http.put('/machine/admin', { on: true, password: 'right' });
+    const remove = keychain.delete.bind(keychain);
+    keychain.delete = () => Promise.reject(new KeychainTimeout());
+
+    const failed = await http.put('/machine/admin', { on: false });
+    expect(failed.status).toBe(503);
+    expect(failed.body.error.code).toBe('keychain_timeout');
+    expect((await http.get('/machine/admin')).body.data).toMatchObject({ on: true, state: 'on' });
+    expect(adminBin()).toBe(bin);
+
+    keychain.delete = remove;
+    expect((await http.put('/machine/admin', { on: false })).body.data).toMatchObject({ on: false, state: 'off' });
+    expect(keychain.values.has(ADMIN_PASSWORD_KEY)).toBe(false);
   });
 
   it('works with no stored password where sudo needs none, through the same wrapper', async () => {

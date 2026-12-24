@@ -24,9 +24,20 @@ const hostname = (host: string): string => {
 };
 
 /**
+ * A tab opening `/`. The page `ops-console open` hands the browser is a file, so the browser calls its step to the
+ * console cross-site. The home page is the same for everyone and holds no data.
+ */
+const opensHomePage = ({ method, url, headers }: IncomingMessage): boolean =>
+  method === 'GET' &&
+  url === '/' &&
+  headers['sec-fetch-mode'] === 'navigate' &&
+  headers['sec-fetch-dest'] === 'document';
+
+/**
  * The DNS-rebinding and cross-site checks. The `Host` must name this machine, since a page whose domain now resolves to
- * 127.0.0.1 sends its own domain; a browser request another site started is refused. Clients that send no `Origin` or
- * `Sec-Fetch-Site` (the CLI, the desktop app's main process, agents) are held to the token alone.
+ * 127.0.0.1 sends its own domain; a browser request another site started is refused, all but opening the home page.
+ * Clients that send no `Origin` or `Sec-Fetch-Site` (the CLI, the desktop app's main process, agents) are held to the
+ * token alone.
  */
 export function refusal(request: IncomingMessage): Refusal | null {
   const host = request.headers.host ?? '';
@@ -37,7 +48,7 @@ export function refusal(request: IncomingMessage): Refusal | null {
       message: 'The console answers only to addresses that name this machine.',
     };
   }
-  if (request.headers['sec-fetch-site'] === 'cross-site') {
+  if (request.headers['sec-fetch-site'] === 'cross-site' && !opensHomePage(request)) {
     return { status: 403, code: ErrorCode.CrossSite, message: 'Another site may not call the console.' };
   }
   const origin = request.headers.origin;

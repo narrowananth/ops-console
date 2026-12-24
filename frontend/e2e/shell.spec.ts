@@ -1,5 +1,10 @@
 import { readFileSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { expect, type Page, test } from '@playwright/test';
+import { writeOpenPage } from '../../cli/src/open-page';
 import { fakeSession } from './fixtures';
 import { DAEMON_FILE } from './global-setup';
 
@@ -26,6 +31,25 @@ test('the URL from ops-console open signs in, hides the token and shows the shel
   await page.close();
   await again.goto(daemon.url);
   await expect(again.getByRole('navigation').getByRole('link', { name: 'Monitor' })).toBeVisible();
+});
+
+test('the page ops-console open writes signs in, at the page it names', async ({ page }) => {
+  const dataDir = await mkdtemp(path.join(tmpdir(), 'ops-console-open-'));
+  const running = {
+    pid: 1,
+    port: Number(new URL(daemon.url).port),
+    version: '',
+    started_at: '',
+    token: daemon.token,
+  };
+  await page.goto(pathToFileURL(await writeOpenPage(dataDir, running, '/repos?from=open')).href);
+
+  await expect(page.getByRole('heading', { name: 'Repos', exact: true })).toBeVisible();
+  expect(page.url()).toBe(`http://127.0.0.1:${running.port}/repos?from=open`);
+  expect(await page.evaluate(() => localStorage.getItem('ops-console.token'))).toBe(daemon.token);
+  // The page itself is no step to go back to.
+  expect(await page.evaluate(() => history.length)).toBeLessThanOrEqual(2);
+  await rm(dataDir, { recursive: true });
 });
 
 test('the sidebar holds every page, and Setup and Connections are no page of it', async ({ page }) => {
@@ -513,6 +537,21 @@ test('without a token the shell asks to sign in', async ({ page }) => {
 test('a token the daemon refuses asks to sign in', async ({ page }) => {
   await page.goto(`${daemon.url}/#token=not-the-token`);
   await expect(page.getByRole('status')).toHaveText(SIGN_IN);
+});
+
+test('a link with a token the daemon refuses leaves a signed-in console signed in, at its own page', async ({
+  page,
+}) => {
+  await page.goto(`${daemon.url}/#token=${daemon.token}`);
+  const monitor = page.getByRole('navigation').getByRole('link', { name: 'Monitor' });
+  await expect(monitor).toBeVisible();
+
+  // Any website can lead the browser to this address.
+  await page.goto('about:blank');
+  await page.goto(`${daemon.url}/#token=not-the-token&page=/settings`);
+  await expect(monitor).toBeVisible();
+  expect(page.url()).not.toMatch(/token|settings/);
+  expect(await page.evaluate(() => localStorage.getItem('ops-console.token'))).toBe(daemon.token);
 });
 
 test('a daemon that does not answer says to start it', async ({ page }) => {

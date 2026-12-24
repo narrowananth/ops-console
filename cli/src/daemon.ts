@@ -1,18 +1,121 @@
+import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
-import { healthSchema, type Runtime, runtimeSchema } from '@ops-console/shared';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import {
+  DAEMON_LOCK_FILE,
+  healthSchema,
+  type LockHolder,
+  parseLock,
+  type Runtime,
+  runtimeSchema,
+  startedAsHolder,
+  startTicks,
+} from '@ops-console/shared';
 import { z } from 'zod';
-import { RUNTIME_FILE } from './paths';
+import { DATA_DIR } from './paths';
+import { powershellEnv } from './powershell';
 
+const execFileAsync = promisify(execFile);
 const healthBodySchema = z.object({ data: healthSchema });
 
-/** Whether `pid` is a live process this user may signal. */
+/**
+ * Whether `pid` is a live process that may be the operator's daemon. One this user may not signal is another user's on
+ * macOS and Linux; on Windows it can be the daemon, elevated.
+ */
 function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
+    return process.platform === 'win32' && (error as NodeJS.ErrnoException).code === 'EPERM';
   }
+}
+
+/**
+ * The OS did not say when the process in the lock started, so it may be another program with a crashed daemon's pid.
+ * An error and no `null`: a caller told that no daemon runs would restart one that does.
+ */
+export class UnprovenDaemon extends Error {
+  constructor(pid: number, reason: string) {
+    super(
+      `Could not check that process ${pid} is the Ops Console daemon, so nothing was sent to it and nothing was changed: ${reason}`,
+    );
+  }
+}
+
+/** When `pid` started, in epoch ms, from `ps` on macOS and PowerShell on Windows, elevated processes included. */
+async function processStartedAt(pid: number): Promise<number> {
+  const windows = process.platform === 'win32';
+  const [program, args, env] = windows
+    ? [
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          `([DateTimeOffset](Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}').CreationDate).ToUnixTimeMilliseconds()`,
+        ],
+        powershellEnv(),
+      ]
+    : ['ps', ['-o', 'lstart=', '-p', String(pid)], { ...process.env, LC_ALL: 'C' }];
+  let text: string;
+  try {
+    text = (await execFileAsync(program, args, { env, timeout: 10_000, windowsHide: true })).stdout.trim();
+  } catch (error) {
+    throw new UnprovenDaemon(pid, errorLine(error));
+  }
+  const at = windows ? Number.parseInt(text, 10) : Date.parse(text);
+  if (Number.isNaN(at)) throw new UnprovenDaemon(pid, `${program} did not say when it started.`);
+  return at;
+}
+
+const errorLine = (error: unknown) => (error instanceof Error ? error.message : String(error)).split('\n')[0] ?? '';
+
+/**
+ * Whether the live process with the holder's pid is the one that took the lock, not a later one the OS gave the pid to.
+ * A lock an older daemon wrote without its start time goes by pid alone, so updating from that version works.
+ */
+async function stillHolder(holder: LockHolder): Promise<boolean> {
+  if (process.platform === 'linux') {
+    if (holder.ticks === null) return true;
+    const stat = await readFile(`/proc/${holder.pid}/stat`, 'utf8').catch(() => null);
+    return stat !== null && startTicks(stat) === holder.ticks;
+  }
+  if (holder.started_at === null) return true;
+  return startedAsHolder(holder.started_at, await processStartedAt(holder.pid));
+}
+
+/** The lock `stillHolder` last said yes to: its daemon answers health since, so the OS is not asked again. */
+let proven: string | null = null;
+
+/** Whether `pid` is alive and is the process that holds the data folder's `daemon.lock`. */
+async function holdsLock(dataDir: string, pid: number): Promise<boolean> {
+  const text = await readFile(path.join(dataDir, DAEMON_LOCK_FILE), 'utf8').catch(() => '');
+  const holder = parseLock(text);
+  if (holder?.pid !== pid || !alive(pid)) return false;
+  if (text === proven) return true;
+  if (!(await stillHolder(holder))) return false;
+  proven = text;
+  return true;
+}
+
+async function readRuntime(dataDir: string): Promise<Runtime | null> {
+  try {
+    return runtimeSchema.parse(JSON.parse(await readFile(path.join(dataDir, 'runtime.json'), 'utf8')));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The daemon `runtime.json` names, or null when that process no longer holds the data folder. A crash leaves the file
+ * behind and its port free for any program, another user's included, so nothing secret goes there before this says yes.
+ * Throws `UnprovenDaemon` when the OS can't tell.
+ */
+export async function daemonOf(dataDir: string): Promise<Runtime | null> {
+  const runtime = await readRuntime(dataDir);
+  return runtime !== null && (await holdsLock(dataDir, runtime.pid)) ? runtime : null;
 }
 
 async function answersHealth(runtime: Runtime): Promise<boolean> {
@@ -28,20 +131,19 @@ async function answersHealth(runtime: Runtime): Promise<boolean> {
 }
 
 /**
- * The running daemon, or `null` when no runtime file exists or the daemon does not answer health. With `patienceMs`, a
+ * The running daemon, or `null` when none holds the data folder or it does not answer health. With `patienceMs`, a
  * daemon whose process is alive but busy, as in its first seconds, gets that long to answer before it counts as down.
+ * Throws `UnprovenDaemon` when the OS can't tell whether the process is the daemon.
  */
 export async function runningDaemon(patienceMs = 0): Promise<Runtime | null> {
-  let runtime: Runtime;
-  try {
-    runtime = runtimeSchema.parse(JSON.parse(await readFile(RUNTIME_FILE, 'utf8')));
-  } catch {
-    return null;
-  }
+  const runtime = await readRuntime(DATA_DIR);
+  if (runtime === null) return null;
   const deadline = Date.now() + patienceMs;
-  for (;;) {
+  while (await holdsLock(DATA_DIR, runtime.pid)) {
     if (await answersHealth(runtime)) return runtime;
-    if (Date.now() >= deadline || !alive(runtime.pid)) return null;
+    proven = null;
+    if (Date.now() >= deadline) return null;
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
+  return null;
 }

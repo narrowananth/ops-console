@@ -80,6 +80,43 @@ describe('WebSocket', () => {
     expect(broken).toEqual([]);
   });
 
+  it('closes an upgrade whose address does not parse, and keeps running', async () => {
+    const daemon = await start();
+    const broken: unknown[] = [];
+    const onBroken = (cause: unknown) => broken.push(cause);
+    process.on('uncaughtException', onBroken);
+    try {
+      const { hostname, port } = new URL(daemon.url);
+      const closed = new Promise<string>((resolve) => {
+        let answer = '';
+        const socket = connect(Number(port), hostname, () => {
+          socket.write(
+            'GET // HTTP/1.1\r\nHost: example.com\r\nOrigin: https://example.com\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n',
+          );
+        });
+        socket.on('data', (chunk) => {
+          answer += String(chunk);
+        });
+        socket.on('error', () => {});
+        socket.once('close', () => resolve(answer));
+      });
+      const waited = new Promise<string>((resolve) => setTimeout(() => resolve('still open'), 2000));
+      expect(await Promise.race([closed, waited])).toBe('');
+    } finally {
+      process.off('uncaughtException', onBroken);
+    }
+    expect(broken).toEqual([]);
+
+    const { events, socket } = await listen(daemon);
+    await request(daemon.url)
+      .patch('/api/settings')
+      .set('Authorization', `Bearer ${daemon.token}`)
+      .send({ theme: 'dark' });
+    await settle();
+    expect(events.map((event) => event.event)).toEqual(['settings.updated']);
+    socket.close();
+  });
+
   it('sends settings.updated after a settings change commits', async () => {
     const daemon = await start();
     const { events, socket } = await listen(daemon);

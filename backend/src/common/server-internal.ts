@@ -1,12 +1,15 @@
 import { realpathSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { ErrorCode, SERVICE_ENV_FILE } from '@ops-console/shared';
+import { DB_BACKUP_DIR, ErrorCode, OPEN_PAGES_DIR, SERVICE_ENV_FILE } from '@ops-console/shared';
 import { RUNTIME_FILE } from './data-dir';
 import { ApiError } from './errors';
 
 /** The daemon's own state in the data folder: its address and session token, its start settings and its database. */
 const INTERNAL_NAMES = new Set([RUNTIME_FILE, SERVICE_ENV_FILE, 'state.db', 'state.db-wal', 'state.db-shm']);
+
+/** Its internal folders: the database copy an update keeps, and the pages `ops-console open` signs a browser in with. */
+const INTERNAL_FOLDERS = [DB_BACKUP_DIR, OPEN_PAGES_DIR];
 
 /** Paths that reopen a file the daemon holds open, whatever it is. */
 const DESCRIPTOR_FOLDERS = ['/dev/fd', '/proc/self/fd', '/dev/stdin'];
@@ -31,14 +34,17 @@ function under(file: string, folder: string): boolean {
 }
 
 /**
- * Whether `file`, an absolute path, is a Server-internal file: one of the daemon's own state files in `dataDir`, or a
- * path under `/dev/fd`. Pass the path both as named and with its links resolved; either matching refuses it.
+ * Whether `file`, an absolute path, is a Server-internal file: one of the daemon's own state files in `dataDir`, a
+ * file of its internal folders, or a path under `/dev/fd`. Pass the path both as named and with its links resolved;
+ * either matching refuses it.
  */
 export function isServerInternal(file: string, dataDir: string): boolean {
   if (DESCRIPTOR_FOLDERS.some((folder) => under(file, folder))) return true;
-  const dir = path.dirname(file);
-  if (!INTERNAL_NAMES.has(path.basename(file))) return false;
-  return dir === realDir(dataDir) || dir === path.resolve(dataDir);
+  return [realDir(dataDir), path.resolve(dataDir)].some(
+    (dir) =>
+      (path.dirname(file) === dir && INTERNAL_NAMES.has(path.basename(file))) ||
+      INTERNAL_FOLDERS.some((folder) => under(file, path.join(dir, folder))),
+  );
 }
 
 /** Refuses a Server-internal file with 403 `server_internal_file`, after resolving its links. */

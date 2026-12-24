@@ -14,10 +14,15 @@ afterEach(() => {
   vi.resetModules();
 });
 
-/** A daemon's health route that answers nothing sooner than `delayMs` from now, and the runtime file naming it with `pid`. */
-async function daemonAnsweringAfter(delayMs: number, pid: number): Promise<void> {
+/**
+ * A daemon's health route that answers nothing sooner than `delayMs` from now, the runtime file naming it with `pid`,
+ * and the lock. The Authorization header of each request it gets is in `tokens`.
+ */
+async function daemonAnsweringAfter(delayMs: number, pid: number, lock: string | null = `${pid}\n`) {
   const readyAt = Date.now() + delayMs;
-  const server = createServer((_request, response) => {
+  const tokens: (string | undefined)[] = [];
+  const server = createServer((request, response) => {
+    tokens.push(request.headers.authorization);
     setTimeout(
       () => {
         response.setHeader('content-type', 'application/json');
@@ -36,7 +41,9 @@ async function daemonAnsweringAfter(delayMs: number, pid: number): Promise<void>
     path.join(dataDir, 'runtime.json'),
     JSON.stringify({ pid, port, token: 't', version: '1.3.0', started_at: new Date().toISOString() }),
   );
+  if (lock !== null) await writeFile(path.join(dataDir, 'daemon.lock'), lock);
   vi.stubEnv('OPS_CONSOLE_DATA_DIR', dataDir);
+  return { dataDir, tokens };
 }
 
 /** The pid of a process that has already exited. */
@@ -61,4 +68,40 @@ describe('the running daemon', () => {
     expect(await runningDaemon(15_000)).toBeNull();
     expect(Date.now() - started).toBeLessThan(5000);
   }, 30_000);
+
+  it('sends nothing to the port of a daemon that crashed, though another program answers there', async () => {
+    const { tokens } = await daemonAnsweringAfter(0, await deadPid());
+    const { runningDaemon } = await import('../src/daemon');
+    expect(await runningDaemon()).toBeNull();
+    expect(tokens).toEqual([]);
+  });
+
+  it.each([
+    // The start time in ms, then Linux's ticks since boot: no process runs since 2020, or since the first tick.
+    ['took the pid after a crash', () => `${process.pid}\n${Date.parse('2020-01-01T00:00:00Z')}\n1\n`],
+    ['is not the one the lock names', () => `${process.ppid}\n`],
+    ['holds no lock', () => null],
+  ])('sends nothing when the live process %s', async (_case, lock) => {
+    const { tokens } = await daemonAnsweringAfter(0, process.pid, lock());
+    const { runningDaemon } = await import('../src/daemon');
+    expect(await runningDaemon()).toBeNull();
+    expect(tokens).toEqual([]);
+  });
+
+  // Linux reads /proc and starts no program for it.
+  it.skipIf(process.platform === 'linux')('sends nothing when the OS cannot say when the process started', async () => {
+    const { dataDir, tokens } = await daemonAnsweringAfter(0, process.pid, `${process.pid}\n${Date.now()}\n`);
+    // No `ps` and no PowerShell there.
+    vi.stubEnv('PATH', dataDir);
+    const { runningDaemon } = await import('../src/daemon');
+    await expect(runningDaemon()).rejects.toThrow(/Could not check that process \d+ is the Ops Console daemon/);
+    expect(tokens).toEqual([]);
+  });
+
+  it('knows the holder by the start time a daemon writes in its lock', async () => {
+    const startedAt = Date.now() - Math.round(process.uptime() * 1000);
+    await daemonAnsweringAfter(0, process.pid, `${process.pid}\n${startedAt}\n`);
+    const { runningDaemon } = await import('../src/daemon');
+    expect(await runningDaemon()).toMatchObject({ pid: process.pid });
+  });
 });

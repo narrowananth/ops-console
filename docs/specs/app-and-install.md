@@ -90,10 +90,18 @@ optional window onto that daemon.
 19. `ops-console status` prints running or stopped with pid, version, port and health; it exits 0 running, 3 stopped.
     `--json` prints one object: `running`, `pid`, `version`, `port`, `health`, `data_dir`, `log_file`, `service`
     (`manager`, `state`) and `resources` (the daemon's resource levels, or null).
-20. `ops-console open [app] [--browser]` opens `http://127.0.0.1:<port>/#token=<token>` from the runtime file. It opens
-    the Desktop app when one is installed; a browser app named, `--browser`, `OPS_CONSOLE_BROWSER` or the browser saved
-    with `ops-console browser <name>` opens a browser instead. It never prints the token. With the daemon stopped it
-    says to run `start` and exits 1.
+20. `ops-console open [app] [--browser]` opens the console signed in with the Session token from the runtime file. It
+    opens the Desktop app when one is installed; a browser app named, `--browser`, `OPS_CONSOLE_BROWSER` or the browser
+    saved with `ops-console browser <name>` opens a browser instead. With the daemon stopped it says to run `start` and
+    exits 1.
+    - Every user of the computer can read a command line, so the token is on none. The browser gets a page in
+      `open-pages/` in the data folder (mode 0600), which sends it on to
+      `http://127.0.0.1:<port>/#token=<token>&page=<path>` and holds nothing else. The page is deleted after a minute;
+      one left behind goes at the next `open` or daemon start.
+    - `open` prints the signed-in link to open by hand when the browser may not read the page: a snap or a Flatpak, a
+      default browser it can't tell or that does not open HTML files, the `$BROWSER` of a Session's terminal, or a
+      running daemon of an older version. It prints the link too when the page can't be written or the browser does not
+      start.
 21. `ops-console browser [<name>|default|show]` remembers, forgets or shows that browser (`browser.json`).
     `browser setup [--yes]` checks for a Chrome the Browser panel can run; on Linux with none it prints the package
     manager's install command and with `--yes` runs it under sudo. `browser open <url>` inside a Session's terminal
@@ -102,8 +110,9 @@ optional window onto that daemon.
 22. `ops-console logs` follows the daemon log. `ops-console --version` prints the installed version.
 23. `ops-console uninstall` turns Administrator access off, stops the daemon, removes the Service manager entry, the
     install folder and the link, and prints the data and log folders it left.
-24. `ops-console serve [--port <n>]` runs the installed daemon in the terminal with the service's environment, forwards
-    Ctrl-C and SIGTERM, exits with the daemon's code, and refuses while a daemon holds the data folder.
+24. `ops-console serve [--port <n>]` runs the installed daemon in the terminal with the service's environment, less
+    `OPS_CONSOLE_LOG_FILE`, since it leaves the service's log alone. It forwards Ctrl-C and SIGTERM, exits with the
+    daemon's code, and refuses while a daemon holds the data folder.
 25. `ops-console service install|status|restart|uninstall`: `install` registers and starts the daemon as `start` does
     (or says it is already installed and current); `status` prints `Status:`, `Unit:` and `Logs:`, on Linux also
     `Memory protection:` and `OOM score:`, plus `[<state>] <detail>` and a `Next:` fix for a problem, exiting 0 only when
@@ -122,7 +131,9 @@ optional window onto that daemon.
     `UV_THREADPOOL_SIZE`; the daemon logs the names it ignored. The CLI reads `OPS_CONSOLE_PORT` from it before the
     shell's. It survives installs, updates and uninstall.
 29. Work commands call the running daemon's API with the Session token and exit 1 when it is down; `--json` prints the
-    daemon's answer.
+    daemon's answer. In text from the daemon each control character prints as its code (`\u001b`), in `--json` too, so a
+    title or a reply can't control the terminal; new lines and tabs stay in longer text. `feedback`, `theme` and `admin`
+    print the daemon's text the same way.
     - `session list [--repo] [--archived] [--limit] [--json]`, `session start <repo|path|none> [--branch]
       [--new-branch] [--title] [--model] [<message>|-] [--wait]`, `session send <id> <message|-> [--wait]` (a working
       Session queues it), `session show <id> [--messages <n>]`, `session configure <id> [--model] [--effort] [--access]
@@ -142,14 +153,22 @@ optional window onto that daemon.
     path the built UI with unknown routes falling back to `index.html`. A taken port ends the daemon with a log line
     naming it.
 32. A request whose `Host` is not a loopback name gets 403 `host_not_allowed`; one with `Sec-Fetch-Site: cross-site` or
-    a non-loopback `Origin` gets 403 `cross_site`. A request with no Session token gets 401 `unauthorized`; a socket
-    without it is refused. Routes that read a file a client names refuse Server-internal files with
-    `server_internal_file`.
+    a non-loopback `Origin` gets 403 `cross_site`, except a browser tab that opens `/`, as the page of 20 does, since a
+    browser counts a file as another site. A request with no Session token gets 401 `unauthorized`; a socket without it
+    is refused. Routes that read a file a client names refuse Server-internal files with `server_internal_file`.
 33. At start the daemon writes `runtime.json` (`pid`, `port`, `version`, `started_at`, a new Session token) with mode
-    `0600` once the port is open; a clean stop removes it.
-34. `daemon.lock` holds the pid and that process's start time. A live holder stops the new daemon before it opens
+    `0600` once the port is open; a clean stop removes it. One a crash left is deleted, with `open-pages/`, once the new
+    daemon holds the lock and before it listens.
+34. `daemon.lock` holds the pid and when that process started. A live holder stops the new daemon before it opens
     `state.db`, with a log line naming the folder and the pid. A dead pid, or a live pid that started at another time,
     is taken over. A clean stop removes the lock.
+    - The CLI, the Desktop app, the Hosted bridge, the helper that hands Codex and Cursor the console's tools and a
+      Linux terminal's `$BROWSER` program send the Session token, and the CLI the sudo password, only while the process
+      `runtime.json` names is alive and is the one that took the lock. Otherwise no daemon runs, as far as they can say.
+      A lock from an older version that lacks the start time goes by pid alone.
+    - When the OS can't say when that process started, a CLI command sends and changes nothing, prints "Could not check
+      that process <pid> is the Ops Console daemon, so nothing was sent to it and nothing was changed:" with the reason,
+      and exits 1.
 35. An empty data folder gets `state.db` with every migration; a later start applies only new ones. A failing migration
     rolls back, the daemon exits and the log names it. A `state.db` that is corrupt or not a database stops the start
     with one line: the file, how to start over, where the pre-update copy is, and `ops-console doctor`.
@@ -183,8 +202,8 @@ optional window onto that daemon.
     characters a part), read back whole and deleted together. On Linux with no Secret Service, saving a secret fails
     503 `keychain_unavailable` naming GNOME Keyring or KWallet.
 46. Any stored secret, or a string inside a stored JSON secret, may be an `op://vault/item/field` Secret reference. The
-    Keychain keeps the reference; each reader gets the secret through the 1Password CLI, held in memory five minutes
-    and masked from then on.
+    Keychain keeps the reference, also when the rest of its item is saved again; each reader gets the secret through the
+    1Password CLI, held in memory five minutes and masked from then on.
 47. Keychain handover, macOS only: the first start of a new version runs the previous version's app to take its items
     and writes them under the new app. The previous app is the one `keychain-owner.json` records, else the candidate in
     another `versions/` folder whose executable changed last. Before anything is taken it must pass three checks: its
@@ -203,10 +222,14 @@ optional window onto that daemon.
 
 50. Data and logs: macOS `~/Library/Application Support/ops-console` and `~/Library/Logs/ops-console`; Linux
     `$XDG_DATA_HOME/ops-console` (`~/.local/share`) and `$XDG_STATE_HOME/ops-console` (`~/.local/state`); Windows
-    `%LOCALAPPDATA%\ops-console\data` and `\logs`. `OPS_CONSOLE_DATA_DIR` wins.
-51. Openers: `open`, `xdg-open` (under systemd through `systemd-run --user --scope`, so `stop` leaves it), and
-    `rundll32 url.dll,FileProtocolHandler` on Windows. A failed open shows the link to copy. Choose folder uses
-    `osascript`, `zenity` or `kdialog`, or the PowerShell dialog; with none it says to type the path.
+    `%LOCALAPPDATA%\ops-console\data` and `\logs`. `OPS_CONSOLE_DATA_DIR` wins. On macOS and Linux the data folder has
+    mode 0700: the daemon creates it so and sets it on an existing one at each start. When that fails it logs a warning
+    and starts.
+51. Openers: `open`, `xdg-open` (under systemd through `systemd-run --user --scope`, so `stop` leaves it), and `rundll32
+    url.dll,FileProtocolHandler` on Windows. A failed open shows the link to copy. For its page (20) the CLI names the
+    default browser to `open`, which it reads with `osascript`, on Linux reads which browser `xdg-open` would start
+    with `xdg-mime`, and on Windows starts the default browser's program, which it reads from the registry. Choose
+    folder uses `osascript`, `zenity` or `kdialog`, or the PowerShell dialog; with none it says to type the path.
 52. Terminals run `$SHELL` (zsh on macOS, bash on Linux when unset), on Windows `pwsh` when found, else Windows
     PowerShell. Every `powershell.exe` the console starts gets no `PSModulePath`.
 53. Claude Code's sign-in is read from its Keychain item on macOS and from `<config dir>/.credentials.json` on Linux and
@@ -225,8 +248,10 @@ optional window onto that daemon.
 
 ### Administrator access
 
-57. Administrator access is on by default for every install. `ops-console admin off`, Turn off, or `OPS_CONSOLE_NO_ADMIN`
-    at install turns it off, and that holds across updates until `admin on`.
+57. Administrator access is on by default for every install. `ops-console admin off`, Turn off, or
+    `OPS_CONSOLE_NO_ADMIN` at install turns it off, and that holds across updates until `admin on`. On Linux and macOS
+    turning it off deletes the stored password first; when the Keychain does not delete it, Administrator access stays
+    on and the error says so.
 58. Linux and macOS: the grant is the sudo password, checked with `sudo -S -k -v` and stored as `admin:sudo-password`.
     Where `sudo -n true` already works, none is stored. With no terminal at install the state is
     `waiting_for_password`: the next `start` or `open` in a terminal asks, and a banner with a Masked field shows on
@@ -269,12 +294,13 @@ optional window onto that daemon.
 
 ### Desktop app
 
-69. Launching the Desktop app attaches to the daemon from the runtime file and loads its UI signed in, as `ops-console
-    open` does. With none answering it runs the installed `current` command's `start` with the login shell's PATH (read
-    with `$SHELL -ilc` within 5 seconds; Windows skips it), showing "Starting Ops Console…". No console installed shows
-    Install, the install command to run by hand, and Try again; a start that fails shows what `start` printed. Install
-    runs the same script without a terminal, so it asks nothing, shows its progress and last lines, then attaches as
-    above; a failed install shows all it printed and can be tried again. Quitting the app stops a running install.
+69. Launching the Desktop app attaches to the daemon from the runtime file (34) and loads its UI signed in, as
+    `ops-console open` does. With none answering it runs the installed `current` command's `start` with the login
+    shell's PATH (read with `$SHELL -ilc` within 5 seconds; Windows skips it), showing "Starting Ops Console…". No
+    console installed shows Install, the install command to run by hand, and Try again; a start that fails shows what
+    `start` printed. Install runs the same script without a terminal, so it asks nothing, shows its progress and last
+    lines, then attaches as above; a failed install shows all it printed and can be tried again. Quitting the app stops
+    a running install.
 70. Once attached, the app asks the daemon's health every 5 seconds. A daemon that stops answering is started again
     through the installed command, after half a second doubling to at most 10 seconds, without end. From the third failed
     start a recovery window says why, shows what `start` printed, offers Try again, Copy details, Quit and the app's own
@@ -312,16 +338,19 @@ optional window onto that daemon.
     browser on this machine shows "Desktop app on <machine>" while a report is under 15 seconds old, with Check,
     Download or Restart; the app runs each action on its next report.
 80. Custom frontend (View › Use Custom Frontend…): the UI from a development server on this machine, the LAN or the
-    tailnet, which must prove the Ops Console Vite plugin's key (its fingerprint shown in a native trust prompt), or
-    from a build folder with `index.html`. Only the UI's files change source: `/api`, `/ws`, `/terminals`, `/browser`,
-    `/processes`, `/mcp`, `/oauth` and `/.well-known` stay the daemon's. A server that goes away shows a page with Try
-    again and Use bundled frontend; a folder reloads when its `index.html` changes. Restore Bundled Frontend goes back.
+    tailnet, which must prove the Ops Console Vite plugin's key, or from a build folder with `index.html`. A native
+    trust prompt shows the key's fingerprint for a new address off this machine, and for a saved address, a loopback one
+    too, that answers with another key; the first use of a loopback address asks nothing. Only the UI's files change
+    source: `/api`, `/ws`, `/terminals`, `/browser`, `/processes`, `/mcp`, `/oauth` and `/.well-known` stay the
+    daemon's. A server that goes away shows a page with Try again and Use bundled frontend; a folder reloads when its
+    `index.html` changes. Restore Bundled Frontend goes back.
 81. On macOS the app can be the default browser. A web page it gets opens a pull request of an imported Repo on its page
     (Settings › Diffs & pull requests › Open pull requests in Ops Console, on by default), else a tab in the open
     Session's Browser panel, else a new Session with no Repo browsing it. Links wait until the page is ready.
 82. SnapShot (Cmd+Shift+Option+S, Ctrl+Shift+Alt+S; Settings › General, Desktop app only, on by default) opens the OS's
     screenshot tool and puts the capture in the open Session's Draft, with the front window's accessibility text as
-    `snapshot-text.txt` on macOS and Windows (cut at 200,000 characters). macOS missing Screen Recording or
+    `snapshot-text.txt` on macOS and Windows (cut at 200,000 characters). A tool that saves the capture to a file gets a
+    path in a temporary folder only the operator can open, deleted afterwards. macOS missing Screen Recording or
     Accessibility shows the console's own dialog with Open System Settings and Take without text. No open Session says
     to open one.
 83. A right click in a text field opens the console's own menu with up to five spelling suggestions, Add to Dictionary,
@@ -333,10 +362,11 @@ optional window onto that daemon.
 
 ### Sign-in, shell and display
 
-85. Opening `/#token=<token>` stores the token in local storage and removes it from the address bar. A refused token is
-    cleared. With no token, or a refused one, the page shows "Run `ops-console open` to sign in."; with no daemon
-    answering, "The console daemon is not running. Run `ops-console start`.". The page reloads when the daemon's version
-    changes.
+85. Opening `/#token=<token>` stores the token in local storage and removes it from the address bar; `&page=<path>`
+    names the page to show. In a browser that already has a token, one the daemon does not accept changes neither that
+    token nor the page. A stored token the daemon refuses is cleared. With no token, or a refused one, the page shows
+    "Run `ops-console open` to sign in."; with no daemon answering, "The console daemon is not running. Run `ops-console
+    start`.". The page reloads when the daemon's version changes.
 86. The sidebar groups Work (Sessions, Pull requests, Monitor) and Set up (Repos, Integrations, Skills), with the
     Resource notice, the Update card, Running, the account usage card, Settings, the theme and collapse buttons and the
     version line at its foot. A page link opens the address it had when last left; `/` opens the last page visited.
@@ -352,17 +382,21 @@ optional window onto that daemon.
 
 89. A `v*.*.*` tag builds `ops-console-darwin-arm64.tar.gz`, `-darwin-x64`, `-linux-x64`, `-linux-arm64`,
     `ops-console-win32-x64.zip` and `-win32-arm64.zip` with one `checksums.txt`, installs and starts each on its own OS's
-    runner, and only then publishes. Nothing else starts a build by itself: running the workflow by hand is a dry run,
-    or with `nightly` set publishes a nightly from that commit. The Desktop installers (dmg and zip per Mac architecture, NSIS for Windows x64 and
-    arm64, AppImage for Linux x64 and arm64) and electron-updater's feed join the same release; signing comes from the
-    environment, else macOS is signed ad hoc. The `MAC_CSC_LINK` and `MAC_CSC_KEY_PASSWORD` secrets sign the macOS app
-    with a Developer ID under the hardened runtime; `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID` beside
-    them notarize it; `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD` sign the Windows installers. The job checks what it signed. When the only failed jobs of a tag's run are ones GitHub found no runner
-    for, `release-retry.yml` re-runs them, up to the run's fifth attempt; a run started by hand is not retried. The
-    `MAC_RUNNER`
-    repository variable moves the darwin-arm64 build and the macOS Desktop job to a self-hosted runner with that label,
-    run by a macOS user of its own that never logs in, with `OPS_CONSOLE_PORT` set and `node` on its login shell's
-    PATH; unset, they run on `macos-latest`.
+    runner, and only then publishes. The packages in each archive are the versions and hashes `pnpm-lock.yaml` pins,
+    only those `pnpm-workspace.yaml` allows run an install script, and a build that installed any other version fails.
+    Only the jobs that publish the release or push a branch can write to the repository, and every action runs at a
+    pinned commit. Nothing else starts a build by itself: running the workflow by hand is a dry run, or with `nightly`
+    set publishes a nightly from that commit. The Desktop installers (dmg and zip per Mac architecture, NSIS for Windows
+    x64 and arm64, AppImage for Linux x64 and arm64) and electron-updater's feed join the same release; signing comes
+    from the environment, else macOS is signed ad hoc. The `MAC_CSC_LINK` and `MAC_CSC_KEY_PASSWORD` secrets sign the
+    macOS app with a Developer ID under the hardened runtime; `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and
+    `APPLE_TEAM_ID` beside them notarize it; `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD` sign the Windows installers. Each
+    of these secrets reaches only the step that signs, on the OS it signs for. The job checks what it signed. When the
+    only failed jobs of a tag's run are ones GitHub found no runner for, `release-retry.yml` re-runs them, up to the
+    run's fifth attempt; a run started by hand is not retried. The `MAC_RUNNER` repository variable moves the
+    darwin-arm64 build and the macOS Desktop job to a self-hosted runner with that label, run by a macOS user of its own
+    that never logs in, with `OPS_CONSOLE_PORT` set and `node` on its login shell's PATH; unset, they run on
+    `macos-latest`.
     That user has no launchd GUI domain and no login keychain, so there the arm64 smoke makes an unlocked keychain of
     its own and starts the installed daemon directly, without launchd or admin access.
 90. Before publishing, each Windows installer is checked for its architecture, feed size and sha512 (and signature when
@@ -421,6 +455,7 @@ optional window onto that daemon.
 - The install scripts need no sudo, write only under the home folder, and install nothing without a matching checksum.
 - The daemon binds loopback, checks `Host` and `Origin`, and needs the Session token on every route and socket. The
   token is in `runtime.json` (mode 0600), which an agent run's commands can read as the operator (ADR 0003, ADR 0006).
+  Other users of the computer can open no file in the data folder, and the token is on no command line.
 - `POST /api/daemon/stop` sits behind the token, so a run that reads it can stop the daemon.
 - Administrator access widens what a run may do: system packages, files and services, with nothing asked first. The
   password is a stored secret, masked wherever it would show; each command keeps its Action Log row.
@@ -432,7 +467,8 @@ optional window onto that daemon.
 
 `settings` (`key`, `value` JSON, `updated_at`): a row only once a key is changed. Files in the data folder this area owns:
 `runtime.json`, `daemon.lock`, `daemon.pid` (detached Linux), `stop-requested` (Windows), `service.env`,
-`keychain-owner.json`, `keychain-manifest.json`, `admin-bin/`, `db-backup/`, `update-rollback.json`, `browser.json`.
+`keychain-owner.json`, `keychain-manifest.json`, `admin-bin/`, `db-backup/`, `open-pages/`, `update-rollback.json`,
+`browser.json`.
 See `backend/src/db/schema.ts`.
 
 ## API
@@ -445,7 +481,7 @@ never holds a secret.
 | 400 | `validation_failed` | bad body, query or params; `message` names the fields |
 | 401 | `unauthorized` | missing or wrong token |
 | 403 | `host_not_allowed` | `Host` not a loopback name |
-| 403 | `cross_site` | cross-site `Sec-Fetch-Site` or a foreign `Origin` |
+| 403 | `cross_site` | cross-site `Sec-Fetch-Site`, except a tab opening `/`, or a foreign `Origin` |
 | 404 | `not_found` | no such row or `/api` path |
 | 409 | `invalid_state` | the state does not allow the action |
 | 409 | `setting_locked` | the Managed policy locks the key |
@@ -495,12 +531,13 @@ never holds a secret.
 ## Tests
 
 - `cli/test/install.test.ts`, `install-ps1.test.ts`: 1-8. `brew-entry.test.ts`, `brew-formula.test.ts`,
-  `scoop-manifest.test.ts`: 9-15. `release-scripts.test.ts`: 16, 91-92. `scripts/pipeline.test.mjs`: 94.
+  `scoop-manifest.test.ts`: 9-15. `release-scripts.test.ts`: 16, 91-92. `scripts/pipeline.test.mjs`: 89, 94.
 - `cli/test/cli.test.ts`, `cli-linux.test.ts`, `task-scheduler.test.ts`, `service-files.test.ts`: 17-23.
-  `serve.test.ts`: 24. `service-env.test.ts`, `protect.test.ts`: 25-28. `work-commands.test.ts`: 21, 29.
+  `open-page.test.ts`: 20. `daemon.test.ts`: 34. `serve.test.ts`: 24. `service-env.test.ts`, `protect.test.ts`: 25-28.
+  `work-commands.test.ts`: 21, 29. `feedback.test.ts`, `theme.test.ts`: 29.
   `admin.test.ts`: 57-60. `update-channels.test.ts`: 20, 64, 67-68. `paths.test.ts`, `powershell.test.ts`: 50, 52.
 - `backend/test/daemon.test.ts`, `api.test.ts`, `ws.test.ts`, `startup-queue.test.ts`, `scheduler.test.ts`,
-  `defects.test.ts`: 31-41. `daemon-stop.test.ts`: 18.
+  `defects.test.ts`: 31-41. `daemon-stop.test.ts`: 18. `http-transport.test.ts`: 32. `crashed-daemon.test.ts`: 34.
 - `backend/test/keychain-timeouts.test.ts`, `keychain-wait.test.ts`, `keychain-platforms.test.ts`,
   `secret-references.test.ts`: 42-46. `keychain-handover.test.ts`, `keychain-handover-state.test.ts`: 47-49.
 - `backend/test/platform.test.ts`, `listeners.test.ts`, `os-keychains.test.ts`, `install-routes.test.ts`,

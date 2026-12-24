@@ -1,3 +1,5 @@
+import { existsSync, statSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { SNAPSHOT_TEXT_LIMIT } from '@ops-console/shared';
 import { describe, expect, it } from 'vitest';
 import {
@@ -15,33 +17,33 @@ const PNG = Buffer.from('png');
 
 function deps(platform: NodeJS.Platform, patch: Partial<SnapShotDeps> = {}) {
   const ran: string[] = [];
-  const files = new Map<string, Buffer>();
+  /** The folder of each file a tool was given, and its mode while the tool ran. */
+  const folders: { folder: string; mode: number }[] = [];
   const base: SnapShotDeps = {
     platform,
     run: async (file, args) => {
-      ran.push([file, ...args.filter((arg) => !arg.includes('\n') && arg.length < 80)].join(' '));
+      const shot = args.find((arg) => arg.endsWith('.png'));
+      const shown = args.map((arg) => (arg === shot ? '<file>' : arg));
+      ran.push([file, ...shown.filter((arg) => !arg.includes('\n') && arg.length < 80)].join(' '));
       if (file === 'osascript' || file === 'powershell.exe')
         return { code: 0, stdout: Buffer.from('Inbox\n\nInbox\nHello') };
-      const target = args.at(-1);
       if (file === 'slurp') return { code: 0, stdout: Buffer.from('10,10 200x100\n') };
       if (file === 'flameshot') return { code: 0, stdout: PNG };
-      if (target) files.set(target, PNG);
+      if (shot) {
+        const folder = path.dirname(shot);
+        folders.push({ folder, mode: statSync(folder).mode & 0o777 });
+        writeFileSync(shot, PNG);
+      }
       return { code: 0, stdout: Buffer.alloc(0) };
     },
     has: () => true,
-    tempFile: () => '/tmp/shot.png',
-    takeFile: (file) => {
-      const bytes = files.get(file) ?? null;
-      files.delete(file);
-      return bytes;
-    },
     permissions: () => ({ screen: true, accessibility: true }),
     clipboardImage: async () => null,
     openClip: () => ran.push('ms-screenclip:'),
     wait: async () => undefined,
     ...patch,
   };
-  return { deps: base, ran };
+  return { deps: base, ran, folders };
 }
 
 describe('SnapShot', () => {
@@ -49,7 +51,7 @@ describe('SnapShot', () => {
     const { deps: d, ran } = deps('darwin');
     const shot = await takeSnapShot(d);
     expect(shot).toEqual({ kind: 'captured', image: PNG, text: 'Inbox\nHello' });
-    expect(ran).toEqual(['osascript -e', 'screencapture -i -x -t png /tmp/shot.png']);
+    expect(ran).toEqual(['osascript -e', 'screencapture -i -x -t png <file>']);
   });
 
   it('on macOS asks for the missing permission instead of capturing; without text needs Screen Recording only', async () => {
@@ -62,7 +64,7 @@ describe('SnapShot', () => {
   });
 
   it('adds nothing when the capture is cancelled', async () => {
-    const { deps: d } = deps('darwin', { takeFile: () => null });
+    const { deps: d } = deps('darwin', { run: async () => ({ code: 1, stdout: Buffer.alloc(0) }) });
     expect(await takeSnapShot(d)).toEqual({ kind: 'cancelled' });
   });
 
@@ -91,15 +93,24 @@ describe('SnapShot', () => {
   it('on Linux runs the first tool it finds, with no window text', async () => {
     const { deps: d, ran } = deps('linux', { has: (program) => program === 'scrot' || program === 'spectacle' });
     expect(await takeSnapShot(d)).toEqual({ kind: 'captured', image: PNG, text: null });
-    expect(ran).toEqual(['spectacle -r -b -n -o /tmp/shot.png']);
+    expect(ran).toEqual(['spectacle -r -b -n -o <file>']);
   });
 
   it('on Linux picks the region with slurp for grim, and reads flameshot’s image from its output', async () => {
     const grim = deps('linux', { has: (program) => program === 'grim' || program === 'slurp' });
     await takeSnapShot(grim.deps);
-    expect(grim.ran).toEqual(['slurp', 'grim -g 10,10 200x100 /tmp/shot.png']);
+    expect(grim.ran).toEqual(['slurp', 'grim -g 10,10 200x100 <file>']);
     const flameshot = deps('linux', { has: (program) => program === 'flameshot' });
     expect(await takeSnapShot(flameshot.deps)).toMatchObject({ kind: 'captured', image: PNG });
+  });
+
+  it.runIf(process.platform !== 'win32')('hands a tool a file no other user can open, and removes it', async () => {
+    for (const platform of ['darwin', 'linux'] as const) {
+      const { deps: d, folders } = deps(platform);
+      expect(await takeSnapShot(d)).toMatchObject({ kind: 'captured', image: PNG });
+      expect(folders.map(({ mode }) => mode)).toEqual([0o700]);
+      expect(folders.filter(({ folder }) => existsSync(folder))).toEqual([]);
+    }
   });
 
   it('on Linux with no tool says which to install', async () => {
