@@ -1,20 +1,17 @@
 name: CI
 
+# Every check runs on the machine that pushes, from the pre-push hook. This runs them on macOS, Linux and Windows runners
+# when asked: from the Actions tab or `gh workflow run ci.yml --ref <branch>`.
 on:
-  pull_request:
-  push:
-    branches: [main]
-  # A run again by hand, from the Actions tab or `gh workflow run ci.yml`.
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# macOS runners are scarce: a new push to a pull request cancels its older run, so a stale run holds no runner. Runs on
-# main are never cancelled.
+# macOS runners are scarce: a new run on a branch cancels its older one, so a stale run holds no runner.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   check:
@@ -74,7 +71,7 @@ jobs:
       - if: ${{ !cancelled() }}
         run: pnpm --filter ./cli test
 
-  # The daemon a pull request builds, started straight from backend/dist and driven end to end through its REST API on
+  # The daemon this branch builds, started straight from backend/dist and driven end to end through its REST API on
   # Linux and Windows (scripts/smoke/e2e.mjs): terminals through the OS's shell, local servers, the OS secret store and
   # the rest, with no packaging. The release workflow drives the installed app the same way.
   cross-platform-e2e:

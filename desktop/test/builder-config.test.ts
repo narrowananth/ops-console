@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { builderConfig, withoutBlankSigning } from '../src/builder-config';
 
@@ -46,6 +47,25 @@ describe('what the installers register', () => {
     expect(builderConfig({}, 'linux', '2.3.0').linux?.protocols).toEqual([
       { name: 'Ops Console', schemes: ['ops-console'] },
     ]);
+  });
+});
+
+describe("the app's name", () => {
+  it('is Ops Console on macOS and Windows, where an executable name would replace it', () => {
+    for (const platform of ['darwin', 'win32'] as const) {
+      const config = builderConfig({}, platform, '2.3.0');
+      expect(config).toMatchObject({ productName: 'Ops Console', extraMetadata: { name: 'Ops Console' } });
+      expect(config.executableName).toBeUndefined();
+      expect(config.mac?.executableName).toBeUndefined();
+      expect(config.win?.executableName).toBeUndefined();
+    }
+  });
+
+  it("matches a Linux window to install.sh's entry, which names it Ops Console", () => {
+    const { desktopName } = builderConfig({}, 'linux', '2.3.0').extraMetadata as { desktopName: string };
+    const installer = readFileSync(new URL('../../install.sh', import.meta.url), 'utf8');
+    expect(installer).toContain(`$entries/${desktopName}`);
+    expect(installer).toContain('Name=Ops Console\n');
   });
 });
 

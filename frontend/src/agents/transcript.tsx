@@ -179,6 +179,16 @@ function SkillChip({ skill }: { skill: NonNullable<Message['skill']> }) {
   );
 }
 
+/** What an agent's message says, for Copy response: its words, plans, code and questions, without its tool steps. */
+function replyText(message: Message): string {
+  return message.parts
+    .flatMap((part) => {
+      if (part.kind === 'code') return [`\`\`\`${part.lang}\n${part.text}\n\`\`\``];
+      return part.kind === 'text' || part.kind === 'plan' || part.kind === 'question' ? [part.text] : [];
+    })
+    .join('\n\n');
+}
+
 const sameFiles = (a: OutputFile[], b: OutputFile[]) =>
   a === b || (a.length === b.length && a.every((file, at) => file === b[at]));
 
@@ -335,15 +345,17 @@ function MessageItem({
           {message.status !== 'streaming' && <OutputChips sessionId={sessionId} files={files} />}
           {message.status === 'done' && (
             <div className="flex items-center gap-1 pt-1 text-xs text-neutral-600">
-              <button
-                type="button"
-                aria-label={copyLabel(copied, 'Copy response')}
-                title={copied === 'failed' ? COPY_FAILED : 'Copy this response'}
-                onClick={() => copy(text)}
-                className={responseAction}
-              >
-                <CopyIcon />
-              </button>
+              {replyText(message) !== '' && (
+                <button
+                  type="button"
+                  aria-label={copyLabel(copied, 'Copy response')}
+                  title={copied === 'failed' ? COPY_FAILED : 'Copy this response'}
+                  onClick={() => copy(replyText(message))}
+                  className={responseAction}
+                >
+                  <CopyIcon />
+                </button>
+              )}
               {copied !== 'idle' && <span className="text-neutral-700">{copyLabel(copied, '')}</span>}
               {onFork && (
                 <button
@@ -640,6 +652,7 @@ function WorkFold({
     <div data-work-fold={segment.label} className="flex flex-col gap-1.5">
       <button
         type="button"
+        data-tool-work=""
         aria-expanded={open}
         aria-controls={open ? panel : undefined}
         aria-label={segment.failed ? `${segment.label}, a tool call failed` : segment.label}

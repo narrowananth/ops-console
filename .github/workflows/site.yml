@@ -1,0 +1,33 @@
+name: Site
+
+# opsconsole.org is built by Cloudflare from the `site` branch. A push to main that changed the site moves the branch
+# to it, unless the app changed with it: that one waits, and the release that ships it moves the branch once it is
+# published (release.yml's site job).
+on:
+  push:
+    branches: [main]
+    paths: ["site/**", "PRIVACY.md", "TERMS.md", "wrangler.jsonc"]
+  workflow_dispatch:
+
+concurrency:
+  group: site
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  site:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Move the site branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/move-site.sh

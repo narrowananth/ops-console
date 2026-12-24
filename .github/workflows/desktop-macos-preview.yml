@@ -1,34 +1,23 @@
 name: Desktop macOS preview
 
-# A pull request that touches the Desktop app gets a macOS build to try before it merges: the dmg for Apple silicon and
-# for Intel, kept as a workflow artifact for 14 days, and a comment on the pull request linking the run. Versioned
-# `<version>-pr.<number>.<run>`, a prerelease of the version it builds on, so a signed one moves to the next stable
-# release when it comes out. It is signed and
-# notarized when the repository's signing secrets reach the run; a pull request from a fork gets none, and its build is
-# ad hoc signed, which Apple silicon runs after the operator allows it in System Settings › Privacy & Security.
+# A macOS build of the Desktop app to try before it merges, when asked: `gh workflow run desktop-macos-preview.yml --ref
+# <branch>`. The dmg for Apple silicon and for Intel are kept as a workflow artifact for 14 days. Versioned
+# `<version>-preview.<run>`, a prerelease of the version it builds on, so a signed one moves to the next stable release
+# when it comes out. It is signed and notarized when the repository has the signing secrets.
 on:
-  pull_request:
-    paths:
-      - "desktop/**"
-      - "shared/src/**"
-      - "patches/**"
-      - "pnpm-lock.yaml"
-      - ".github/workflows/desktop-macos-preview.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: desktop-preview-${{ github.event.pull_request.number || github.ref }}
+  group: desktop-preview-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
     runs-on: macos-latest
     timeout-minutes: 45
-    outputs:
-      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -44,7 +33,7 @@ jobs:
         run: |
           set -eu
           base=$(node -p "require('./package.json').version")
-          echo "version=${base}-pr.${{ github.event.pull_request.number || 0 }}.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          echo "version=${base}-preview.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
       - name: Package
         shell: bash
         env:
@@ -61,30 +50,3 @@ jobs:
           path: desktop/out/ops-console-desktop-mac-*.dmg
           if-no-files-found: error
           retention-days: 14
-
-  # Forks get a read-only token, so only a branch of this repository gets the comment.
-  comment:
-    needs: build
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
-    permissions:
-      pull-requests: write
-    steps:
-      - name: Link the build from the pull request
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-          VERSION: ${{ needs.build.outputs.version }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          set -eu
-          body="<!-- desktop-macos-preview -->
-          **Desktop macOS preview** $VERSION: download \`ops-console-desktop-macos-preview\` from [the run]($RUN_URL). The dmg for Apple silicon and for Intel are inside; kept 14 days."
-          body=$(printf '%s\n' "$body" | sed 's/^          //')
-          existing=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
-            -q '[.[] | select(.body | startswith("<!-- desktop-macos-preview -->"))][0].id // empty')
-          if [ -n "$existing" ]; then
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$existing" -f body="$body" >/dev/null
-          else
-            gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "$body"
-          fi

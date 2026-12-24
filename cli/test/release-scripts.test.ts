@@ -8,8 +8,6 @@ import { REPO } from './helpers';
 const nightly = async () =>
   (await import(path.join(REPO, 'scripts/nightly.mjs'))) as {
     nightlyVersion(base: string, date: string, run: number): string;
-    shouldPublish(input: { lastPublishedAt: string | null; ahead: boolean; now: number }): { publish: boolean };
-    MINIMUM_GAP_MS: number;
   };
 const cask = async () =>
   (await import(path.join(REPO, 'scripts/homebrew/render-cask.mjs'))) as {
@@ -20,24 +18,11 @@ const scoop = async () =>
     renderDesktopManifest(input: { version: string; sha256: string; arm64Sha256?: string }): string;
   };
 
-describe('the nightly job', () => {
-  it('versions a nightly after the last stable release, by date and run', async () => {
+describe('a nightly', () => {
+  it('is versioned after the last stable release, by date and run', async () => {
     const { nightlyVersion } = await nightly();
     expect(nightlyVersion('2.2.0', '20261221', 412)).toBe('2.2.1-nightly.20261221.412');
     expect(() => nightlyVersion('2.2.0', '2026-12-21', 1)).toThrow();
-  });
-
-  it('publishes only with new commits and six hours after the last nightly', async () => {
-    const { shouldPublish, MINIMUM_GAP_MS } = await nightly();
-    const now = Date.parse('2026-12-21T12:00:00Z');
-    expect(shouldPublish({ lastPublishedAt: null, ahead: true, now }).publish).toBe(true);
-    expect(shouldPublish({ lastPublishedAt: '2026-12-21T01:00:00Z', ahead: false, now }).publish).toBe(false);
-    expect(
-      shouldPublish({ lastPublishedAt: new Date(now - MINIMUM_GAP_MS + 1).toISOString(), ahead: true, now }).publish,
-    ).toBe(false);
-    expect(
-      shouldPublish({ lastPublishedAt: new Date(now - MINIMUM_GAP_MS).toISOString(), ahead: true, now }).publish,
-    ).toBe(true);
   });
 });
 
@@ -64,7 +49,7 @@ describe('the Desktop app in Homebrew and Scoop', () => {
       'https://github.com/narrowananth/ops-console/releases/download/v2.3.0/ops-console-desktop-win-x64.exe#/dl.7z',
     );
     expect(manifest.depends).toBe('ops-console');
-    expect(manifest.shortcuts).toEqual([['ops-console-desktop.exe', 'Ops Console']]);
+    expect(manifest.shortcuts).toEqual([['Ops Console.exe', 'Ops Console']]);
     expect(manifest.architecture['64bit'].installer.script[0]).toContain('app-64.7z');
     expect(manifest.architecture.arm64).toBeUndefined();
   });
@@ -231,7 +216,7 @@ describe('the Windows Desktop app check', () => {
       const installer = Buffer.from(`installer ${arch}`);
       writeFileSync(path.join(dir, `ops-console-desktop-win-${arch}.exe`), installer);
       mkdirSync(path.join(dir, folder));
-      writeFileSync(path.join(dir, folder, 'ops-console-desktop.exe'), peFile(machine));
+      writeFileSync(path.join(dir, folder, 'Ops Console.exe'), peFile(machine));
       const sum = change.wrongSum && arch === 'x64' ? sha512(Buffer.from('other')) : sha512(installer);
       entries.push(`  - url: ops-console-desktop-win-${arch}.exe\n    sha512: ${sum}\n    size: ${installer.length}`);
     }
@@ -266,7 +251,7 @@ describe('the Windows Desktop app check', () => {
   it('names each problem: a wrong architecture, version, checksum or a missing installer', async () => {
     const { windowsProblems } = await verifyWindows();
     expect(windowsProblems({ dir: windowsOut({ arm64Machine: 0x8664 }), version: '3.2.0' })).toEqual([
-      'win-arm64-unpacked/ops-console-desktop.exe is built for x64, not arm64',
+      'win-arm64-unpacked/Ops Console.exe is built for x64, not arm64',
     ]);
     expect(windowsProblems({ dir: windowsOut({ feedVersion: '3.1.0' }), version: '3.2.0' })).toEqual([
       'latest.yml says version 3.1.0, not 3.2.0',
@@ -293,7 +278,7 @@ describe('the Windows Desktop app check', () => {
     expect(windowsProblems({ dir, version: '3.2.0', signature })).toEqual([]);
     expect(read).toEqual([]);
     expect(windowsProblems({ dir, version: '3.2.0', signed: true, signature })).toEqual([
-      `${path.join('win-arm64-unpacked', 'ops-console-desktop.exe')} signature is NotSigned`,
+      `${path.join('win-arm64-unpacked', 'Ops Console.exe')} signature is NotSigned`,
     ]);
   });
 });

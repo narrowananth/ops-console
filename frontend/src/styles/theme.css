@@ -1,4 +1,4 @@
-/* Theme tokens ported from design/ops-console.html. Light values live in @theme; dark overrides the ramps. */
+/* Theme tokens. Light values live in @theme; dark overrides the ramps. */
 @import "tailwindcss";
 @import "@fontsource/archivo/400.css";
 @import "@fontsource/archivo/600.css";

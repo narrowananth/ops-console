@@ -40,6 +40,8 @@ export class WsHub {
   /** Answers upgrades on the daemon's listener. A socket needs the session token, as the second subprotocol, out of URLs. */
   attach(http: Server): void {
     http.on('upgrade', (request: IncomingMessage, socket: Duplex, head: Buffer) => {
+      // Node hands the socket over with no error listener: a client that resets it while refused would end the daemon.
+      socket.on('error', () => socket.destroy());
       const pathname = new URL(request.url ?? '/', 'http://localhost').pathname;
       const routed = this.routes.map((route) => ({ route, match: route.pattern.exec(pathname) })).find((r) => r.match);
       if (pathname !== WS_PATH && !routed) {

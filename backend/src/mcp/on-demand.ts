@@ -120,6 +120,7 @@ export class ToolsWatch {
   private initializeId: Message['id'] | undefined;
   private listId: Message['id'] | undefined;
   private initialize: Record<string, unknown> | null = null;
+  private writing: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly dir: string,
@@ -149,12 +150,14 @@ export class ToolsWatch {
   async keep(result: unknown): Promise<void> {
     const list = result as { tools?: unknown; nextCursor?: unknown };
     if (!Array.isArray(list.tools) || list.nextCursor !== undefined || this.initialize === null) return;
-    await writeKept(this.dir, this.name, {
-      at: Date.now(),
-      argv: this.argv,
-      initialize: this.initialize,
-      tools: list.tools,
-    }).catch(() => {});
+    const kept = { at: Date.now(), argv: this.argv, initialize: this.initialize, tools: list.tools };
+    this.writing = this.writing.then(() => writeKept(this.dir, this.name, kept)).catch(() => {});
+    await this.writing;
+  }
+
+  /** Resolves once the list it is writing is on disk: the launcher's process ends right after its server. */
+  written(): Promise<void> {
+    return this.writing;
   }
 }
 

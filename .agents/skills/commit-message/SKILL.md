@@ -20,7 +20,7 @@ Every change the message names, in subject or body, is one that diff makes.
 
 Subject: `<Module>: <lowercase imperative verb phrase>`, under 50 chars when possible, hard cap 72.
 Module is the area affected: `Frontend`, `Backend`, `Shared` for `shared/`, `Docs` for `docs/` and
-specs, `Design` for `design/`, `Skills` for `.agents/`, `Chore` for CI, tooling, and repo-wide
+specs, `Skills` for `.agents/`, `Chore` for CI, tooling, and repo-wide
 config. A change inside one backend module may name it instead (`Monitor`, `Terminal`). When the
 mapping isn't obvious, pick a short descriptive label and say why so the user can adjust.
 

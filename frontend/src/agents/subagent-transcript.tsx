@@ -1,6 +1,7 @@
 import type { Subagent } from '@ops-console/shared';
 import { useEffect, useRef } from 'react';
 import { Button, Spinner } from '../components/ui/button';
+import { copyConversation } from '../components/ui/markdown-copy';
 import { useSubagentMessages } from '../lib/queries';
 import { isRunning } from './subagent-look';
 import { MessageView } from './transcript';
@@ -66,7 +67,11 @@ export function SubagentTranscript({
         ) : messages.data.length === 0 ? (
           <p className="px-5 text-sm text-neutral-700">It has said nothing yet.</p>
         ) : (
-          <ul aria-label="Subagent transcript" className="m-0 flex list-none flex-col gap-3 p-0">
+          <ul
+            aria-label="Subagent transcript"
+            onCopy={copyConversation}
+            className="m-0 flex list-none flex-col gap-3 p-0"
+          >
             {messages.data.map((message) => (
               <MessageView
                 key={message.id}

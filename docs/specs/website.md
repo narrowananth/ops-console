@@ -6,7 +6,7 @@ opsconsole.org is the project's public home. A visitor learns what Ops Console d
 
 ## Behavior
 
-1. `node site/build.mjs` builds the site from `site/` into `site/dist` with no dependencies and no framework. Cloudflare Workers Builds deploys `site/dist` from `main` with `wrangler.jsonc`, and answers a missing page with `404.html`.
+1. `node site/build.mjs` builds the site from `site/` into `site/dist` with no dependencies and no framework. Cloudflare Workers Builds deploys `site/dist` from the `site` branch with `wrangler.jsonc`, and answers a missing page with `404.html`. `scripts/move-site.sh` moves that branch along `main`. A commit that changed the site and not the app goes out when it reaches `main` (`site.yml`). One that changed both waits, with every commit after it, until a stable release holding it is published (`release.yml`).
 2. The pages are the home page, the download page (`/download/`), the docs (`/docs/` and one page per entry in `site/pages.mjs`), the release notes (`/releases/`), `/privacy/`, `/terms/` and a 404 page. The build also writes `sitemap.xml`, `robots.txt`, `_headers` and `_redirects`.
 3. The site is dark only and has no theme switch. Colours come from the app's dark tokens. Body text keeps WCAG AA contrast, every control shows a focus ring, and motion stops under `prefers-reduced-motion`. The tab shows the light or dark favicon by the OS colour scheme.
 4. The home page shows, in order: a version pill linking the release notes, one headline, a short lead, the install box, and links to the Quick start and the docs. Below them sit a drawn product window, six feature tiles each with an inline SVG icon, and three platform cards. The install box has tabs for macOS and Linux, Windows, Homebrew and Scoop. Copy copies the tab in view, and every command it copies also appears on the Install docs page.
@@ -31,7 +31,7 @@ opsconsole.org is the project's public home. A visitor learns what Ops Console d
 
 - **Host and domain**: Cloudflare, where `opsconsole.org` is registered.
 - **Dark only**: one palette is easier to keep polished than two, and it suits a product site. The app keeps its own light and dark themes.
-- **A drawn product window**: the screenshots in `design/screens/` are light and show retired screens. A drawn window follows the current sidebar and needs no image.
+- **A drawn product window**: it follows the current sidebar and needs no image. A screenshot goes stale when a screen changes.
 - **Which pages are translated**: the home and download pages only. The docs change with every release, and a stale translation of a how-to does more harm than English.
 - **Docs size**: one page per area a user works in. Reference detail that only a developer needs stays in the repository's `README.md` and `docs/`.
 - **Builds name their folder**: `build(dir)` writes into the folder it is given, `site/dist` by default, so test files that `node --test` runs at once don't delete each other's output.

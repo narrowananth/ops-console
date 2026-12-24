@@ -136,6 +136,53 @@ test('a finished turn folds its work under Worked for, each call opens to its ou
   );
 });
 
+test('a copied reply or selection holds what was said, not the tool steps', async ({ page }) => {
+  await openSession(page, [
+    { ...agent('u1', 'Which port?'), role: 'user' },
+    WORKED,
+    agent('a2', 'Restart it to apply.'),
+  ]);
+  const read = () => page.evaluate(() => navigator.clipboard.readText());
+  await page.getByRole('button', { name: 'Copy response' }).first().click();
+  await expect.poll(read).toBe(asClipboardText('Looking at the config first.\n\nThe port is **3000**.'));
+
+  const fold = page.getByRole('button', { name: 'Worked for 1m 5s, a tool call failed' });
+  await fold.click();
+  const group = page.getByRole('button', { name: /^Read 1 file, ran 1 command/ });
+  await group.click();
+  await page.getByRole('button', { name: 'Failed pnpm test, tool call failed' }).click();
+  const select = (from: string, to: string) =>
+    page.evaluate(
+      ([start, end]) => {
+        const textNode = (words: string) => {
+          const walk = document.createTreeWalker(
+            document.querySelector('[data-timeline]') as Node,
+            NodeFilter.SHOW_TEXT,
+          );
+          while (walk.nextNode()) if (walk.currentNode.textContent?.includes(words)) return walk.currentNode as Text;
+          throw new Error(`no text ${words}`);
+        };
+        const last = textNode(end);
+        window.getSelection()?.setBaseAndExtent(textNode(start), 0, last, last.length);
+      },
+      [from, to] as const,
+    );
+  // From the prompt, and from inside a reply: each starts the copy in another element.
+  for (const from of ['Which port?', 'Looking at the config first.']) {
+    await select(from, 'Restart it to apply.');
+    await page.keyboard.press('ControlOrMeta+c');
+    await expect.poll(read).toContain('Restart it to apply.');
+    const copied = await read();
+    expect(copied.startsWith(from)).toBe(true);
+    expect(copied).toContain('The port is **3000**.');
+    expect(copied).not.toMatch(/pnpm test|1 failed|Read 1 file|Worked for/);
+  }
+  // Inside one step, its own text copies.
+  await select('1 failed', '1 failed');
+  await page.keyboard.press('ControlOrMeta+c');
+  await expect.poll(read).toContain('1 failed');
+});
+
 test('a code block has its language, wrap, copy and Run in terminal', async ({ page }) => {
   await openSession(page, [agent('a1', 'Run:\n\n```bash\npnpm install\n```\n\nAnd read:\n\n```ts\nconst a = 1;\n```')]);
   const shell = page.locator('[data-code-block="bash"]');

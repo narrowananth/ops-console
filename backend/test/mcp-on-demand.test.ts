@@ -9,6 +9,16 @@ import { argvHash, onDemandPlaces, readKept, TOOLS_TTL_MS, writeStartList } from
 import { FakeKeychain } from './fakes/keychain';
 import { tempDir } from './helpers';
 
+// A slow disk: a launcher that ends before the tools it keeps are written loses them for the next Session.
+vi.mock('node:fs/promises', async (original) => {
+  const fs = await original<typeof import('node:fs/promises')>();
+  const rename: typeof fs.rename = async (...args) => {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await fs.rename(...args);
+  };
+  return { ...fs, rename };
+});
+
 const SERVER = path.join(import.meta.dirname, 'fakes', 'mcp-stdio-server.mjs');
 const tool = (name: string) => ({ name, description: `${name} tool`, inputSchema: { type: 'object' } });
 

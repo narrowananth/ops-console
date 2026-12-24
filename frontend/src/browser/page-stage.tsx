@@ -7,6 +7,7 @@ import type {
   Viewport,
 } from '@ops-console/shared';
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { consolePx, consoleRect } from '../app/ui-store';
 import { dispatchPress } from '../keybindings/commands';
 import { useChooseFiles } from '../lib/queries';
 import { createPainter, frameCache } from './frame-painter';
@@ -125,8 +126,8 @@ export function PageStage({
         const holder = stage.current;
         const size = pageRef.current;
         if (!target || !holder || !size || size.width <= 0 || size.height <= 0) return;
-        const drawnBox = target.getBoundingClientRect();
-        const stageBox = holder.getBoundingClientRect();
+        const drawnBox = consoleRect(target.getBoundingClientRect());
+        const stageBox = consoleRect(holder.getBoundingClientRect());
         setAgentPointer((last) => ({
           left: drawnBox.left - stageBox.left + (message.x * drawnBox.width) / size.width,
           top: drawnBox.top - stageBox.top + (message.y * drawnBox.height) / size.height,
@@ -235,8 +236,8 @@ export function PageStage({
     const holder = stage.current;
     const size = pageRef.current;
     if (!target || !holder || !size || size.width <= 0 || size.height <= 0) return null;
-    const drawnBox = target.getBoundingClientRect();
-    const stageBox = holder.getBoundingClientRect();
+    const drawnBox = consoleRect(target.getBoundingClientRect());
+    const stageBox = consoleRect(holder.getBoundingClientRect());
     const kx = drawnBox.width / size.width;
     const ky = drawnBox.height / size.height;
     return {
@@ -883,8 +884,8 @@ function ResizeHandles({
     handle.setPointerCapture(event.pointerId);
     const from = { x: event.clientX, y: event.clientY };
     const sizeAt = (next: PointerEvent): Size => ({
-      width: edge === 'bottom' ? page.width : clampSide(page.width + ((next.clientX - from.x) * 2) / scale),
-      height: edge === 'right' ? page.height : clampSide(page.height + ((next.clientY - from.y) * 2) / scale),
+      width: edge === 'bottom' ? page.width : clampSide(page.width + (consolePx(next.clientX - from.x) * 2) / scale),
+      height: edge === 'right' ? page.height : clampSide(page.height + (consolePx(next.clientY - from.y) * 2) / scale),
     });
     let last: Size = page;
     const move = (next: PointerEvent) => {

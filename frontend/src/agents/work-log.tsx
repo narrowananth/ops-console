@@ -216,7 +216,7 @@ export function WorkGroup({
   if (rows.length === 1 && !running) {
     const [only] = rows;
     return only ? (
-      <ul aria-label="Work log" className="m-0 flex list-none flex-col p-0">
+      <ul data-tool-work="" aria-label="Work log" className="m-0 flex list-none flex-col p-0">
         <WorkRow part={only.part} root={root} />
       </ul>
     ) : null;
@@ -227,7 +227,7 @@ export function WorkGroup({
   const now = running?.kind === 'step' ? rowWords(running, root) : null;
   const label = now ? [now.verb, now.subject].filter(Boolean).join(' ') : summary;
   return (
-    <div data-work-group={rows.length} className="flex min-w-0 flex-col">
+    <div data-tool-work="" data-work-group={rows.length} className="flex min-w-0 flex-col">
       <button
         type="button"
         aria-expanded={open}

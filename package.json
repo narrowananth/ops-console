@@ -1,6 +1,6 @@
 {
   "name": "ops-console",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@11.22.0",
@@ -13,6 +13,8 @@
     "dev:sync-db": "node scripts/dev-sync-db.mjs",
     "build": "pnpm -r build",
     "check": "biome check . && node --test --test-concurrency=1 \"site/*.test.mjs\" \"scripts/*.test.mjs\" && pnpm -r typecheck && pnpm -r --workspace-concurrency=1 test",
+    "check:site": "biome check . && node --test --test-concurrency=1 \"site/*.test.mjs\"",
+    "prepare": "husky && (git config core.sshCommand || git config core.sshCommand \"ssh -o ServerAliveInterval=30\")",
     "db:generate": "pnpm --filter @ops-console/backend db:generate",
     "devtools-frontend": "node scripts/devtools-frontend.mjs",
     "package": "node scripts/package.mjs",
@@ -23,6 +25,7 @@
   "devDependencies": {
     "@biomejs/biome": "^2.6.4",
     "esbuild": "^0.28.2",
+    "husky": "^9.1.7",
     "typescript": "^7.0.2"
   }
 }

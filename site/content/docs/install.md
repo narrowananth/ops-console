@@ -123,7 +123,7 @@ ops-console update
 
 With Homebrew or Scoop, run `brew upgrade ops-console` or `scoop update ops-console`.
 
-Stable takes tagged releases. Nightly takes builds from main several times a day. Switch in Settings › About › Update track, or with `ops-console update --channel nightly`. Going back to Stable needs `ops-console update --channel stable --allow-downgrade`.
+Stable takes tagged releases. Nightly takes builds of `main` made between releases. Switch in Settings › About › Update track, or with `ops-console update --channel nightly`. Going back to Stable needs `ops-console update --channel stable --allow-downgrade`.
 
 Before an update the console copies its database into `db-backup` in the data folder. If the new version does not answer within 10 minutes, it goes back to the old one and restores the copy.
 

@@ -17,7 +17,7 @@ const PAGE = injectHtmlRenderBootstrap(
  */
 const APP = `<!doctype html><html><body>
 <p id="input">no input</p><p id="result">no result</p><p id="answer">no answer</p><p id="theme"></p>
-<button id="save">Save</button><button id="show">Show</button><button id="send">Send</button><button id="leave">Leave</button>
+<button id="save">Save</button><button id="show">Show</button><button id="send">Send</button><button id="leave">Leave</button><button id="full">Full</button>
 <script>
 var next = 10;
 var waiting = {};
@@ -39,7 +39,8 @@ document.getElementById("save").onclick = function () { ask("tools/call", { name
 document.getElementById("show").onclick = function () { ask("tools/call", { name: "show", arguments: {} }).then(show); };
 document.getElementById("send").onclick = function () { ask("ui/message", { role: "user", content: [{ type: "text", text: "Card 7 is done" }] }).then(show); };
 document.getElementById("leave").onclick = function () { location.href = "data:text/html,<p>elsewhere</p>"; };
-ask("ui/initialize", { appCapabilities: {} }).then(function (m) {
+document.getElementById("full").onclick = function () { ask("ui/request-display-mode", { mode: "fullscreen" }).then(show); };
+ask("ui/initialize", { appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] } }).then(function (m) {
   document.getElementById("theme").textContent = m.result.hostContext.theme;
   parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} }, "*");
   parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 260 } }, "*");
@@ -236,4 +237,23 @@ test('an app that leaves its page is stopped', async ({ page }) => {
   await expect(app(page).locator('#input')).toHaveText('{"board":7}');
   await app(page).locator('#leave').click();
   await expect(page.getByText('The demo app left its page and was stopped')).toBeVisible();
+});
+
+test('a full-screen MCP App covers the whole window at Medium, the default display size', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('ops-console-ui-scale', 'medium'));
+  await openSession(page, [
+    { kind: 'step', text: 'demo · show', call_id: 'a-1' },
+    { kind: 'mcp_app', call_id: 'a-1', server: 'demo', tool: 'show' },
+  ]);
+  await expect(app(page).locator('#theme')).toHaveText(/light|dark/);
+  // The console refuses full screen within 5 seconds of input on its own page, and the test's page load counts as one.
+  await page.waitForTimeout(5_100);
+  // By key: the test driver's click misses inside the frame of a zoomed page.
+  await app(page).getByRole('button', { name: 'Full' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: 'Exit full screen' })).toBeVisible();
+  const box = await page.locator('[data-mcp-app-fullscreen]').boundingBox();
+  const view = page.viewportSize();
+  expect(Math.round(box?.width ?? 0)).toBe(view?.width);
+  expect(Math.round(box?.height ?? 0)).toBe(view?.height);
 });
