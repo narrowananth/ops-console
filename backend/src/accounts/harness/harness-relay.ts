@@ -1,6 +1,6 @@
 import { once } from 'node:events';
 import type { ServerResponse } from 'node:http';
-import { AGENT_MODELS, AGENT_NAME, type Agent } from '@ops-console/shared';
+import { AGENT_MODELS, AGENT_NAME, Agent } from '@ops-console/shared';
 import { openEventStream } from '../../common/event-stream';
 import type { AccountSettingsStore } from '../account-settings';
 import type { AccountRow, AccountsService } from '../accounts.service';
@@ -60,7 +60,8 @@ export type Served = { ok: true; events: AsyncIterable<AnthropicEvent> } | Refus
  * through the agent's route, and the answer comes back as Anthropic's, as it streams. The account the run started on
  * goes first. A rate limit moves the request to the next account of the agent with room, and the limited one is skipped
  * until its wait passes; a refused key is skipped as a refused Claude account is. With none left the answer is
- * Anthropic's own for a used-up or refused account, so the run ends as a limit or a sign-in failure.
+ * Anthropic's own for a used-up or refused account, so the run ends as a limit or a sign-in failure. A run started on
+ * an account with a Custom endpoint stays on it.
  */
 export class HarnessRelay {
   constructor(
@@ -112,7 +113,7 @@ export class HarnessRelay {
    * agent's next with room: Anthropic's streamed events, or why no account would serve it. A rate limit moves the
    * request on and limits the account until its wait passes; a refused sign-in is skipped; a token that may only have
    * run out is refreshed once first. A refresh the network cut is no refusal: the account stays, and the request fails
-   * as an overloaded one, for the agent program to retry.
+   * as an overloaded one, for the agent program to retry. A run on a Custom endpoint has no next account.
    */
   async serve(key: RelayKey, request: Json, signal: AbortSignal): Promise<Served> {
     const agent = key.agent;
@@ -123,14 +124,18 @@ export class HarnessRelay {
     }
     // A request on a Custom model goes only on the accounts that list it.
     const tried = this.accounts.notServing(typeof request.model === 'string' ? request.model : undefined);
+    const pinned = this.pinned(key);
     let limitedUntil: number | null = null;
     let refused: string | null = null;
     for (let account = this.pick(key, tried); ; account = this.pick(key, tried)) {
       if (account === null) {
-        if (limitedUntil !== null) return limitedAnswer(name, limitedUntil);
+        if (limitedUntil !== null) {
+          const who = pinned === null ? `Every ${name} account` : `The Custom endpoint of ${pinned.label}`;
+          return limitedAnswer(who, limitedUntil);
+        }
         // The provider's own reason ends the run at once: Claude Code retries a 401 for minutes, and a refusal such as
         // an empty balance or a retired client is no sign-in it could mend.
-        const reason = refused ?? this.skippedReason(agent);
+        const reason = refused ?? this.skippedReason(agent, pinned);
         if (reason !== null) {
           return {
             ok: false,
@@ -143,15 +148,30 @@ export class HarnessRelay {
           ok: false,
           status: 401,
           type: 'authentication_error',
-          message: `no ${name} account is signed in and enabled`,
+          message:
+            pinned === null
+              ? `no ${name} account is signed in and enabled`
+              : `${pinned.label}, the account of this run, is signed out, off or does not list the model`,
         };
       }
       tried.add(account.id);
-      // An account on a Custom endpoint sends to that address, with the endpoint's key, else with its own sign-in's.
       const endpoint = await this.settings.endpointFor(account);
-      const accountRoute = endpoint === null ? route : (this.routes.atEndpoint(agent, endpoint.baseUrl) ?? route);
+      const accountRoute = endpoint === null ? route : this.routes.atEndpoint(agent, endpoint);
+      if (accountRoute === null) {
+        // Never the provider's own address: the endpoint's key and the run's prompts are not for it (ADR 0005).
+        return {
+          ok: false,
+          status: 400,
+          type: 'invalid_request_error',
+          message: `${name} models on Claude Code cannot use the Custom endpoint of ${account.label}`,
+        };
+      }
+      // An endpoint gets its own key. With none saved it gets the account's own key, except a ChatGPT sign-in, which is
+      // no key and goes to ChatGPT alone.
       const tokens =
-        endpoint?.key != null ? endpointTokens(endpoint.key, account) : await this.tokensOf(agent, account);
+        endpoint !== null && (endpoint.key !== null || agent === Agent.Codex)
+          ? endpointTokens(endpoint.key ?? '', account)
+          : await this.tokensOf(agent, account);
       if (tokens === 'network') return networkDown(name);
       if (tokens === null) continue;
       let answer = await accountRoute.messages(request, tokens, signal);
@@ -175,7 +195,8 @@ export class HarnessRelay {
           this.accounts.noteLimited(account.id, failure.until);
           limitedUntil = limitedUntil === null ? failure.until : Math.min(limitedUntil, failure.until);
         } else {
-          this.hooks.skip(account, failure.reason);
+          // A Custom endpoint's run has no other account to go to, so its next request tries the key again.
+          if (pinned === null) this.hooks.skip(account, failure.reason);
           refused = `${account.label}: ${failure.reason}`;
         }
         continue;
@@ -209,9 +230,10 @@ export class HarnessRelay {
     this.hooks.skip(account, reason);
   }
 
-  /** The reason of an account of `agent` the relay skips now, as the provider gave it. */
-  private skippedReason(agent: Agent): string | null {
+  /** The reason of an account of `agent` the relay skips now, as the provider gave it; of `only` when it is given. */
+  private skippedReason(agent: Agent, only: AccountRow | null): string | null {
     for (const id of this.hooks.skipped()) {
+      if (only !== null && id !== only.id) continue;
       const account = this.accounts.get(id);
       const reason = this.hooks.skipReason(id);
       if (account.agent === agent && reason !== null) return `${account.label}: ${reason}`;
@@ -219,26 +241,35 @@ export class HarnessRelay {
     return null;
   }
 
+  /** The account the run started on when it sends to a Custom endpoint; null for every other run. */
+  private pinned(key: RelayKey): AccountRow | null {
+    const bound = key.accountId === null ? null : this.accounts.find(key.accountId);
+    return bound?.agent === key.agent && bound.endpointBaseUrl !== null ? bound : null;
+  }
+
   /**
    * The account a request goes on: the one the run started on while it can take requests, else the agent's best other
-   * one with room, without making it active.
+   * one with room, without making it active. A run started on a Custom endpoint stays on it, limited or not, and no
+   * other run lands on one (ADR 0005).
    */
   pick(key: RelayKey, tried: ReadonlySet<string>): AccountRow | null {
+    const pinned = this.pinned(key);
+    if (pinned !== null) return pinned.signedIn && pinned.enabled && !tried.has(pinned.id) ? pinned : null;
     const skip = new Set([...tried, ...this.hooks.skipped()]);
     const bound = key.accountId === null ? null : this.accounts.find(key.accountId);
     if (bound?.agent === key.agent && bound.signedIn && bound.enabled && !skip.has(bound.id)) {
       if (!this.accounts.isLimited(bound.id)) return bound;
     }
-    return this.accounts.bestOther(skip, key.agent);
+    return this.accounts.bestOther(new Set([...skip, ...this.accounts.onEndpoints()]), key.agent);
   }
 }
 
-/** Every account of the agent is at its rate limit, with when the first one has room. */
-const limitedAnswer = (name: string, until: number): Refusal => ({
+/** `who`, every account the run could use, is at its rate limit, with when the first one has room. */
+const limitedAnswer = (who: string, until: number): Refusal => ({
   ok: false,
   status: 429,
   type: 'rate_limit_error',
-  message: `Every ${name} account is at its rate limit`,
+  message: `${who} is at its rate limit`,
   until,
 });
 

@@ -301,7 +301,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     return row ? this.accountSettings.pinned(row) : null;
   }
 
-  /** The accounts on a Custom endpoint: each serves only the runs started on it. */
+  /** The accounts on a Custom endpoint: each serves only the runs started on it, so no automatic pick takes one. */
   onEndpoints(): Set<string> {
     return new Set(
       this.store.db
@@ -388,16 +388,13 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   /**
    * The signed-in, enabled account a run of `agent` goes under, not in `exclude`: the active account when it is
    * `agent`'s, else `agent`'s best ranked, then one with no usage read, then the one with most room, then any, used up
-   * or not. Null when `agent` has none. It is not made active.
+   * or not, one on a Custom endpoint last. Null when `agent` has none. It is not made active.
    */
   private runAccount(agent: Agent, exclude: ReadonlySet<string> = new Set()): AccountRow | null {
     const active = this.activeRow();
     if (active?.agent === agent && active.signedIn && active.enabled && !exclude.has(active.id)) return active;
-    return (
-      this.bestOther(exclude, agent) ??
-      this.rows(agent).find((row) => !exclude.has(row.id) && row.signedIn && row.enabled) ??
-      null
-    );
+    const usable = this.rows(agent).filter((row) => !exclude.has(row.id) && row.signedIn && row.enabled);
+    return this.bestOther(exclude, agent) ?? usable.find((row) => row.endpointBaseUrl === null) ?? usable[0] ?? null;
   }
 
   /**
@@ -442,6 +439,15 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     }));
   }
 
+  /** The Codex homes in the data folder: the one every run shares, and each Codex account's folder. */
+  codexHomes(): string[] {
+    const accounts = path.join(this.dataDir, 'accounts');
+    const own = this.rows(Agent.Codex).flatMap(({ configDir }) =>
+      configDir !== null && path.dirname(configDir) === accounts ? [configDir] : [],
+    );
+    return [path.join(this.dataDir, 'codex-home'), ...own];
+  }
+
   /** The account's `CLAUDE_CONFIG_DIR`. */
   configDir(account: AccountRow): string {
     if (account.configDir === null) throw new Error(`Claude account ${account.id} has no config dir`);
@@ -463,7 +469,8 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     const rows = this.rows();
     const now = new Date();
     const active = this.activeRow();
-    const { ranked, notes } = smartRank(rows.map(usageOf), setting.threshold, now);
+    const ordinary = rows.filter((row) => row.endpointBaseUrl === null);
+    const { ranked, notes } = smartRank(ordinary.map(usageOf), setting.threshold, now);
     const settings = this.accountSettings.all();
     const top = ranked[0];
     const smartPick =
@@ -479,7 +486,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
           ? {
               ...this.view(row, now, settings.get(row.id)),
               is_active: row.id === active?.id,
-              ...(setting.smart_usage ? { smart_note: notes.get(row.id) ?? '' } : {}),
+              ...(setting.smart_usage ? { smart_note: notes.get(row.id) ?? 'Custom endpoint, skipped' } : {}),
             }
           : { ...this.view(row, now, settings.get(row.id)), is_active: false },
       ),
@@ -933,9 +940,14 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   /** An active account that signed out hands over to the next signed-in one of any agent with a driver, or leaves none active. */
   private handOver(id: string): void {
     if (id !== this.activeRow()?.id) return;
-    const next = this.rows().find((row) => row.id !== id && row.signedIn && row.enabled);
+    const next = this.successor(id);
     if (next) this.switchTo(next.id, SwitchReason.Manual);
     else this.clearActive();
+  }
+
+  /** The first signed-in, enabled account to take the active role from `id`; none on a Custom endpoint. */
+  private successor(id: string): AccountRow | undefined {
+    return this.rows().find((row) => row.id !== id && row.signedIn && row.enabled && row.endpointBaseUrl === null);
   }
 
   /** Signs the account out of its config dir. */
@@ -1005,7 +1017,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     });
     if (!RUNNABLE_AGENTS.includes(account.agent)) return this.one(id);
     if (!enabled && id === this.activeRow()?.id) {
-      const next = this.candidate(id) ?? this.rows().find((row) => row.id !== id && row.signedIn && row.enabled)?.id;
+      const next = this.candidate(id) ?? this.successor(id)?.id;
       if (next) this.switchTo(next, SwitchReason.Disabled);
       else this.clearActive();
     } else if (enabled && account.signedIn && this.activeRow() === null) {
@@ -1269,7 +1281,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
    * since the operator or another run picked it; then the best-ranked; then the accounts with no usage read yet; once
    * every one is past the threshold, the one with the most room left below 100%. A live read of each account comes
    * first, so a limit stored before a reset does not count. Moving makes the account active with reason
-   * `rate_limited` while the active one is `agent`'s; an active account of another agent stays.
+   * `rate_limited` while the active one is `agent`'s; an active account of another agent or on a Custom endpoint stays.
    */
   async switchAfterRejection(
     given: ReadonlySet<string>,
@@ -1284,7 +1296,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     // Every account is past the threshold: the second pass spends what each has left.
     const open = ranked.length + unread.length > 0 ? [...ranked, ...unread] : this.spare(tried, new Date(), agent);
     const active = this.activeRow();
-    const own = active?.agent === agent ? active.id : null;
+    const own = active?.agent === agent && active.endpointBaseUrl === null ? active.id : null;
     const next = own !== null && open.includes(own) ? own : (open[0] ?? null);
     if (next === null) return null;
     if (next !== own && (active === null || own !== null)) this.switchTo(next, SwitchReason.RateLimited);
@@ -1310,9 +1322,9 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   /**
    * The account a Session of `agent` moves to before its run starts: when Auto-switch or Smart usage is on and no
    * account of `agent` can take a run (each is used up, at its limit, signed out, off, or `refused` by its provider now),
-   * the active account if it is
-   * another agent's with room, else the best account of another agent; null when `agent` can run or none can take it.
-   * Nothing is made active (docs/specs/composer-and-conversation.md).
+   * the active account if it is another agent's with room, else the best account of another agent; null when `agent`
+   * can run, when the run would go on a Custom endpoint, or when none can take it. Nothing is made active
+   * (docs/specs/composer-and-conversation.md).
    */
   carrierFor(agent: Agent, given: ReadonlySet<string> = new Set(), model?: string): AccountRow | null {
     if (!this.switching() || this.cliProxy.enabled()) return null;
@@ -1320,6 +1332,8 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     const now = new Date();
     const own = this.order(refused, now, agent);
     if (own.ranked.length + own.unread.length > 0 || this.spare(refused, now, agent).length > 0) return null;
+    const stays = this.runAccount(agent, this.accountSettings.notServing(model));
+    if (stays !== null && stays.endpointBaseUrl !== null) return null;
     const skip = new Set([...refused, ...this.rows(agent).map((row) => row.id)]);
     const { ranked, unread } = this.order(skip, now);
     const open = [...ranked, ...unread];
@@ -1348,15 +1362,15 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   /**
-   * For a run of `agent` resuming at a reset: the active account when it is `agent`'s and has room at `now`, else
-   * `agent`'s best account with room, made active with reason `auto` unless the active account is another agent's.
-   * Null when every account of `agent` is still used up; one with no usage read does not count.
+   * For a run of `agent` resuming at a reset: the active account when it is `agent`'s and has room at `now` or is on a
+   * Custom endpoint, else `agent`'s best account with room, made active with reason `auto` unless the active account is
+   * another agent's. Null when every account of `agent` is still used up; one with no usage read does not count.
    */
   roomAt(now: Date, agent: Agent = Agent.Claude): AccountRow | null {
     const { ranked } = this.order(new Set(), now, agent);
     const open = ranked.length > 0 ? ranked : this.spare(new Set(), now, agent);
     const active = this.activeRow();
-    if (active?.agent === agent && open.includes(active.id)) return active;
+    if (active?.agent === agent && (open.includes(active.id) || active.endpointBaseUrl !== null)) return active;
     const next = open[0];
     if (next === undefined) return null;
     if (active === null || active.agent === agent) this.switchTo(next, SwitchReason.Auto);
@@ -1382,12 +1396,14 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
     });
     if (accountId === this.activeRow()?.id) {
       // The account Auto-switch would pick, else any signed-in one: one under its limit beats the first in the list.
-      const next =
-        this.candidate(accountId) ?? this.rows().find((row) => row.id !== accountId && row.signedIn && row.enabled)?.id;
+      const next = this.candidate(accountId) ?? this.successor(accountId)?.id;
       if (next) this.switchTo(next, SwitchReason.SignInFailed);
       else this.clearActive();
     }
-    return this.runAccount(agent, new Set([accountId, ...this.accountSettings.notServing(model)]));
+    return this.runAccount(
+      agent,
+      new Set([accountId, ...this.accountSettings.notServing(model), ...this.onEndpoints()]),
+    );
   }
 
   /**
@@ -1401,7 +1417,12 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
         throw new ApiError(409, ErrorCode.InvalidState, 'a run on this account is still going');
       this.signIns.cancel(id);
       this.handOver(id);
+      // The row goes last: a token or a folder that could not be deleted leaves the account in the list, to remove again.
+      const home = this.configDir(account);
+      // Its Environment may name a secret that can't be read now; the provider's sign-out goes without it.
+      await this.signIns.signOut(account.agent, id, home, await this.cliRun(account).catch(() => ({})));
       await this.accountSettings.drop(id);
+      await rm(home, { recursive: true, force: true });
       this.store.write((tx, emit) => {
         // Its Sessions keep their conversation; their next run goes on the agent's best account.
         const updated = tx
@@ -1419,8 +1440,6 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
         }
         emit('account.removed', { account_id: id, reason: this.removalReasons.get(id) ?? null });
       });
-      await this.signIns.drop(account.agent, id);
-      await rm(this.configDir(account), { recursive: true, force: true });
       return;
     }
     if (this.runs.onAccount(id))
@@ -1514,7 +1533,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
 
   /**
    * The second pass, once every account is past the threshold: the signed-in, enabled accounts not in `exclude` with
-   * room left below 100%, most room first.
+   * room left below 100%, most room first. None on a Custom endpoint.
    */
   private spare(exclude: ReadonlySet<string>, now = new Date(), agent?: Agent): string[] {
     return this.rows(agent)
@@ -1523,6 +1542,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
           !exclude.has(row.id) &&
           row.signedIn &&
           row.enabled &&
+          row.endpointBaseUrl === null &&
           !this.signInRefused(row.id) &&
           row.fiveHourPct !== null &&
           !usedUp(usageOf(row), 100, now),
@@ -1560,7 +1580,8 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
   }
 
   /**
-   * The signed-in, enabled accounts not in `exclude` and not used up, of `agent` or of every agent with a driver.
+   * The signed-in, enabled accounts not in `exclude` and not used up, of `agent` or of every agent with a driver. One on
+   * a Custom endpoint is left out, the active one too: it serves only the runs started on it (ADR 0005).
    * `ranked` holds those with usage read, best first: the Smart rank when Smart usage is on, otherwise lowest 5-hour
    * usage first. `unread` holds the rest.
    */
@@ -1571,6 +1592,7 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
         !exclude.has(row.id) &&
         row.signedIn &&
         row.enabled &&
+        row.endpointBaseUrl === null &&
         !this.signInRefused(row.id) &&
         !this.isLimited(row.id, now) &&
         !usedUp(usageOf(row), setting.threshold, now),

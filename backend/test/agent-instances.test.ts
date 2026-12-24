@@ -257,6 +257,7 @@ describe('the Environment reaches the processes the console starts for the accou
       value: 'http://proxy.example.com:3128',
       secret: false,
     });
+    await api(daemon).put(`/agent-accounts/${id}/variables/NO_PROXY`, { value: 'git.example.com', secret: false });
     await api(daemon).put(`/agent-accounts/${id}/variables/COMPANY_TOKEN`, { value: 'tok-run-1', secret: true });
     daemon.sdk.script({ text: 'Done.' });
     await converse(daemon, daemon.createSession({ access_mode: AccessMode.Full }), 'hi');
@@ -266,6 +267,9 @@ describe('the Environment reaches the processes the console starts for the accou
       HTTPS_PROXY: 'http://proxy.example.com:3128',
       COMPANY_TOKEN: 'tok-run-1',
       CLAUDE_CONFIG_DIR: daemon.home,
+      // The relay and CLIProxy are on this machine, so a run reaches them past the proxy.
+      NO_PROXY: 'localhost,127.0.0.1,::1,git.example.com',
+      no_proxy: 'localhost,127.0.0.1,::1,git.example.com',
     });
   });
 

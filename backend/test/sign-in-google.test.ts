@@ -160,6 +160,9 @@ describe('Gemini sign-in', () => {
 
     const wrong = await redirectBack(pending, { code: 'good-code', state: 'someone-else' });
     expect(wrong.status).toBe(400);
+    // An address that does not parse is an unknown page.
+    const redirect = new URL(pending.url).searchParams.get('redirect_uri') ?? '';
+    expect((await fetch(`http://127.0.0.1:${new URL(redirect).port}//`)).status).toBe(404);
     expect(google.tokenForms).toHaveLength(0);
 
     await redirectBack(pending, { code: 'good-code', state });

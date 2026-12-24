@@ -3,7 +3,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AccessMode, Agent, Model, type WsEvent } from '@ops-console/shared';
+import { AccessMode, Agent, EndpointAuth, Model, type WsEvent } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AccountsService } from '../src/accounts/accounts.service';
@@ -299,6 +299,107 @@ describe('one sign-in serves every agent program', () => {
       async () => (await api(daemon).get(`/sessions/${id}`)).body.data.state,
       (state) => state === 'idle',
     );
+  });
+});
+
+describe('an account on a Custom endpoint', () => {
+  const KEY = 'sk-endpoint-dummy';
+
+  /** A signed-in ChatGPT account that sends to a second stand-in, with the endpoint's own key unless it is null. */
+  async function withEndpoint(auth: EndpointAuth = EndpointAuth.Bearer, apiKey: string | null = KEY) {
+    const started = await start();
+    const { daemon } = started;
+    const endpoint = new FakeChatgpt();
+    await endpoint.start();
+    running.push({ stop: () => endpoint.close() });
+    const endpointId = await addChatgpt(daemon, 'at-endpoint');
+    const put = await api(daemon).put(`/agent-accounts/${endpointId}/endpoint`, {
+      base_url: `${endpoint.url}/backend-api/codex`,
+      auth,
+      ...(apiKey === null ? {} : { api_key: apiKey }),
+    });
+    expect(put.status).toBe(200);
+    return { ...started, endpoint, endpointId };
+  }
+
+  /** One request of a Claude Code run started on the account, as Claude Code sends it to the relay. */
+  async function ask(daemon: AgentDaemon, accountId: string) {
+    const relay = daemon.app.get(ConsoleRelay);
+    const env = await relay.envFor('probe', { agent: Agent.Codex, accountId });
+    const response = await fetch(`${env.ANTHROPIC_BASE_URL}/v1/messages`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${env.ANTHROPIC_AUTH_TOKEN}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: Model.GptAstra,
+        max_tokens: 1000,
+        messages: [{ role: 'user', content: 'a private prompt' }],
+      }),
+    });
+    const text = await response.text();
+    relay.end('probe');
+    return { status: response.status, text };
+  }
+
+  it('gets a Claude Code run’s requests with its own key in the header it takes, and ChatGPT gets none', async () => {
+    for (const auth of [EndpointAuth.ApiKey, EndpointAuth.Bearer]) {
+      const { daemon, chatgpt, endpoint, endpointId } = await withEndpoint(auth);
+
+      const answer = await ask(daemon, endpointId);
+      expect(answer).toMatchObject({ status: 200, text: expect.stringContaining('From ChatGPT.') });
+      const [sent] = endpoint.responses();
+      expect(JSON.stringify(sent?.body)).toContain('a private prompt');
+      expect(sent?.headers['x-api-key']).toBe(auth === EndpointAuth.ApiKey ? KEY : undefined);
+      expect(sent?.headers.authorization).toBe(auth === EndpointAuth.Bearer ? `Bearer ${KEY}` : undefined);
+      expect(sent?.headers).not.toHaveProperty('chatgpt-account-id');
+      expect(chatgpt.responses()).toEqual([]);
+      expect(JSON.stringify(chatgpt.seen)).not.toContain(KEY);
+    }
+  });
+
+  it('gets no ChatGPT sign-in when no key is saved for it', async () => {
+    const { daemon, chatgpt, endpoint, endpointId } = await withEndpoint(EndpointAuth.Bearer, null);
+
+    expect((await ask(daemon, endpointId)).status).toBe(200);
+    expect(endpoint.responses()).toHaveLength(1);
+    expect(JSON.stringify(endpoint.seen)).not.toContain('at-endpoint');
+    expect(chatgpt.responses()).toEqual([]);
+  });
+
+  it('keeps its runs when it is limited or refuses the key, says so each time, and serves once that is over', async () => {
+    const { daemon, chatgpt, endpoint, endpointId } = await withEndpoint();
+    await addChatgpt(daemon, 'at-other');
+
+    endpoint.limited.add(KEY);
+    for (let i = 0; i < 2; i++) {
+      const limited = await ask(daemon, endpointId);
+      expect(limited.status).toBe(429);
+      expect(limited.text).toContain('The Custom endpoint of');
+      expect(limited.text).toContain('is at its rate limit');
+    }
+    endpoint.limited.delete(KEY);
+    expect((await ask(daemon, endpointId)).status).toBe(200);
+
+    endpoint.refused.add(KEY);
+    for (let i = 0; i < 2; i++) {
+      const refused = await ask(daemon, endpointId);
+      expect(refused.status).toBe(400);
+      expect(refused.text).toContain(`${new URL(endpoint.url).host} answered 403`);
+    }
+    endpoint.refused.delete(KEY);
+    expect((await ask(daemon, endpointId)).status).toBe(200);
+    expect(chatgpt.responses()).toEqual([]);
+  });
+
+  it('gets no request of a run started on another account', async () => {
+    const { daemon, chatgpt, endpoint } = await withEndpoint();
+    const other = await addChatgpt(daemon, 'at-other');
+    chatgpt.limited.add('at-other');
+
+    const answer = await ask(daemon, other);
+    expect(answer.status).toBe(429);
+    expect(answer.text).toContain('Every Codex account is at its rate limit');
+    expect(chatgpt.responses()).toHaveLength(1);
+    expect(endpoint.seen).toEqual([]);
   });
 });
 

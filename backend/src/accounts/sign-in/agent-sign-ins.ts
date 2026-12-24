@@ -73,7 +73,6 @@ type SignInAt = SignInGiven & { home?: string; account?: AccountCli };
 @Injectable()
 export class AgentSignIns {
   private readonly pending = new Map<string, PendingSignIn>();
-  private readonly held = new Map<string, ProviderTokens>();
   private readonly refreshing = new Map<string, Promise<ProviderTokens | null>>();
   /** Bumped by each sign-out, so a refresh that was under way then keeps nothing it gets back. */
   private readonly signOuts = new Map<string, number>();
@@ -159,7 +158,6 @@ export class AgentSignIns {
 
   async save(agent: Agent, accountId: string, tokens: ProviderTokens): Promise<void> {
     await this.keychain.set(keyOf(agent, accountId), JSON.stringify(tokens));
-    this.held.set(accountId, tokens);
     // The client secret signed an account in, so Google takes it: kept for every sign-in and refresh after.
     const given = this.givenSecrets.get(accountId);
     this.givenSecrets.delete(accountId);
@@ -172,8 +170,6 @@ export class AgentSignIns {
   }
 
   async read(agent: Agent, accountId: string): Promise<ProviderTokens | null> {
-    const kept = this.held.get(accountId);
-    if (kept) return kept;
     const text = await this.keychain.get(keyOf(agent, accountId));
     if (text === null) return null;
     let parsed: unknown;
@@ -182,9 +178,7 @@ export class AgentSignIns {
     } catch {
       return null;
     }
-    const tokens = tokensSchema.safeParse(parsed).data ?? null;
-    if (tokens) this.held.set(accountId, tokens);
-    return tokens;
+    return tokensSchema.safeParse(parsed).data ?? null;
   }
 
   /** Signs the account out where its provider's CLI keeps the sign-in (Cursor's, in `home`), then drops its tokens. */
@@ -198,7 +192,6 @@ export class AgentSignIns {
   async drop(agent: Agent, accountId: string): Promise<void> {
     this.signOuts.set(accountId, (this.signOuts.get(accountId) ?? 0) + 1);
     this.refreshing.delete(accountId);
-    this.held.delete(accountId);
     await this.keychain.delete(keyOf(agent, accountId));
   }
 

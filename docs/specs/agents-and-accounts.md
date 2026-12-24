@@ -91,7 +91,8 @@ sign-ins, so an integration signed in once serves every account.
 22. Signing out (`POST /:id/logout`) runs the agent's sign-out and checks the account; a run going on it refuses with
     `invalid_state`. Removing (`DELETE /:id`) signs out, deletes the row, its folder, its Account settings and their
     Keychain items, keeps its email in `removed_claude_accounts` for Usage, and sends `account.removed`; with a run
-    going it is `invalid_state`. Removing the active account hands over as in 18.
+    going it is `invalid_state`. For every agent but Claude Code the row goes last, so an account whose Keychain item or
+    folder could not be deleted stays in the list to remove again. Removing the active account hands over as in 18.
 23. `POST /agent-accounts/:id/checks` reads one account's sign-in status, `POST /agent-accounts/checks` every signed-in
     account's (Check all); both forget the cached model lists.
 
@@ -159,7 +160,8 @@ sign-ins, so an integration signed in once serves every account.
     `originator: codex_cli_rs`, `store: false`), stripped of `max_output_tokens`, `previous_response_id`,
     `prompt_cache_retention` and `safety_identifier`. A Codex request for any other agent becomes a Messages request at
     the door, goes on that agent's route, and its answer becomes Responses events. A Claude Code request for a ChatGPT
-    account is translated to the Responses API and back.
+    account is translated to the Responses API and back. On a Custom endpoint either request goes to that endpoint with
+    its own key, or with none when none is saved; the ChatGPT sign-in is sent only to ChatGPT.
 40. A harness agent's request goes to the agent's route (`accounts/harness/`): DeepSeek's OpenAI-compatible chat, Grok
     CLI's chat proxy (Responses API), Google Code Assist for Gemini, Cloud Code's daily endpoint for Antigravity. A 429
     limits the account until the wait the provider names (a minute without one; a day when xAI says its free usage is
@@ -210,7 +212,9 @@ sign-ins, so an integration signed in once serves every account.
     refused with 422 `reserved_variable`: `HOME`, `PATH` and `OPS_CONSOLE_*` for all; for Claude Code and harness agents
     `CLAUDE_CONFIG_DIR`, the Anthropic credential and address variables, `CLAUDE_CODE_RESUME_INTERRUPTED_TURN`,
     `CLAUDE_CODE_MCP_STARTUP_WAIT_MS`, the default-model variables, `GH_TOKEN` and `BROWSER`; `CODEX_HOME` for Codex;
-    `AGENT_CLI_CREDENTIAL_STORE` and `NO_OPEN_BROWSER` for Cursor.
+    `AGENT_CLI_CREDENTIAL_STORE` and `NO_OPEN_BROWSER` for Cursor. A run whose environment names a proxy
+    (`HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY`, in either case) reaches this machine past it: the console adds
+    `localhost`, `127.0.0.1` and `::1` to `NO_PROXY` and `no_proxy` and keeps the hosts set there.
 53. Custom models (`PUT /:id/models`, up to 100) each have an id, an optional name and the efforts it takes. An id the
     agent already lists is 409 `model_exists`; one shaped like another agent's is 422. The id is sent without the
     console's prefix.
@@ -224,8 +228,12 @@ sign-ins, so an integration signed in once serves every account.
 56. An account with a Custom endpoint counts as signed in by it: its plan reads Custom endpoint, its row shows a CUSTOM
     ENDPOINT chip, and no usage is read for it. Every run on it goes through the relay whatever the hub, which sends to
     the endpoint with its key and moves none of its requests to another account; runs on other accounts never land on
-    it. With the relay not listening such a run does not start: "sends to a Custom endpoint through the Console relay,
-    which is not listening".
+    it. The key goes to no other address: a request the endpoint's API cannot take is refused. A run on it that hits a
+    limit or has its key refused ends there: it moves to no other account or agent and is not armed to resume, and the
+    account stays signed in and active. Every automatic pick leaves the account out: the Smart pick, Auto-switch, the
+    move after a limit or a refused sign-in, and the hand-over from an account that signs out, is disabled or is
+    removed. It becomes active by Use. An agent whose only usable account it is still runs on it. With the relay not
+    listening such a run does not start: "sends to a Custom endpoint through the Console relay, which is not listening".
 57. Settings are read when a run, sign-in or check starts; a process already running keeps what it started with.
 
 ### Switching
@@ -243,7 +251,7 @@ sign-ins, so an integration signed in once serves every account.
 61. The Held account stays active until it is used up or a run on it hits a limit. Use of the Smart pick, or a change
     to Smart usage, Auto-switch or the threshold, ends the hold.
 62. A run moves between accounts and agents on limits as `agent-runs.md` describes. A run that fails to authenticate
-    marks its account signed out and moves on with reason `sign_in_failed`.
+    marks its account signed out and moves on with reason `sign_in_failed`. A run on a Custom endpoint does neither (56).
 
 ## Settled
 
@@ -359,8 +367,9 @@ WebSocket: `account.updated` (`account_id`, `signed_in`, `enabled`, percents, `u
 ## Tests
 
 - `backend/test/agent-accounts.test.ts`, `one-active-account.test.ts`, `account-depth.test.ts`: 15 to 23, 58 to 62.
-- `agent-sign-ins.test.ts`, `sign-in-codex.test.ts`, `sign-in-google.test.ts`, `sign-in-xai-deepseek.test.ts`: 24 to 31.
-- `agent-instances.test.ts`: 48 to 57. `codex-driver.test.ts`, `cursor-driver.test.ts`: 4 to 6, 29, 50, 51.
+- `agent-sign-ins.test.ts`, `sign-in-codex.test.ts`, `sign-in-google.test.ts`, `sign-in-xai-deepseek.test.ts`: 22, 24
+  to 31.
+- `agent-instances.test.ts`: 48 to 57. `codex-driver.test.ts`, `cursor-driver.test.ts`: 4 to 6, 22, 29, 50, 51.
 - `console-relay.test.ts`, `relay-shared-accounts.test.ts`: 7 to 10, 32 to 43, 55, 56.
 - `harness-deepseek.test.ts`, `harness-grok.test.ts`, `harness-gemini.test.ts`, `harness-antigravity.test.ts`: 40, 41.
 - `cliproxy.test.ts`: 12, 44 to 47. `smart-rank.test.ts`: 59.

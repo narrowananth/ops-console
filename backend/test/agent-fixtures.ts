@@ -1,11 +1,11 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { type DynamicModule, Inject, Injectable, Module } from '@nestjs/common';
-import { GitHost, SessionKind, WS_PROTOCOL, type WsEvent } from '@ops-console/shared';
+import { Agent, GitHost, SessionKind, WS_PROTOCOL, type WsEvent } from '@ops-console/shared';
 import request from 'supertest';
 import WebSocket from 'ws';
 import type { RelayConfig } from '../src/accounts/console-relay';
-import type { SignInEndpointsByAgent } from '../src/accounts/sign-in/agent-sign-ins';
+import { AgentSignIns, type SignInEndpointsByAgent } from '../src/accounts/sign-in/agent-sign-ins';
 import { AgentModule } from '../src/agent/agent.module';
 import type { CodexCommand } from '../src/agent/drivers/codex-app-server';
 import { SessionKinds } from '../src/agent/session-kinds';
@@ -13,9 +13,10 @@ import { type NewSession, SessionsService } from '../src/agent/sessions.service'
 import { repos } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import type { KeychainHandoverTracker } from '../src/keychain/handover-state';
-import type { Keychain } from '../src/keychain/keychain';
+import { KEYCHAIN, type Keychain } from '../src/keychain/keychain';
 import type { KeychainWaitTracker } from '../src/keychain/keychain-wait';
 import { FakeAgentSdk, type Step } from './fakes/agent-sdk';
+import { FakeCloudCode } from './fakes/cloud-code';
 import { FakeUsageSource } from './fakes/usage-source';
 import { startTestDaemon, type TestDaemon, tempDir } from './helpers';
 
@@ -169,6 +170,38 @@ export async function startAgentDaemon(
       return daemon.app.get(SessionsService).create({ kind, ...fields, ...input }).id;
     },
   });
+}
+
+/** A daemon with its Claude account active and a signed-in Gemini account, `gemini`, with room. `stop` stops it all. */
+export async function startWithGeminiAccount(): Promise<{
+  daemon: AgentDaemon;
+  gemini: string;
+  stop: () => Promise<void>;
+}> {
+  const google = new FakeCloudCode();
+  await google.start();
+  const daemon = await startAgentDaemon({
+    signIns: { [Agent.Gemini]: { codeAssistUrl: google.url, tokenUrl: `${google.url}/token` } },
+  });
+  await daemon.app.get<Keychain>(KEYCHAIN).set(`oauth-client:${Agent.Gemini}`, 'test-client-secret');
+  const added = await api(daemon).post('/agent-accounts', { agent: Agent.Gemini });
+  const gemini: string = added.body.data.account.id;
+  await daemon.app.get(AgentSignIns).save(Agent.Gemini, gemini, {
+    access_token: 'g-one',
+    refresh_token: 'refresh-g-one',
+    expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+    email: 'gemini@example.com',
+    plan: null,
+    account_id: 'sub-g-one',
+    extra: {},
+  });
+  await api(daemon).post(`/agent-accounts/${gemini}/checks`);
+  await api(daemon).post(`/agent-accounts/${path.basename(daemon.home)}/activate`);
+  const stop = async () => {
+    await daemon.stop();
+    await google.close();
+  };
+  return { daemon, gemini, stop };
 }
 
 export async function until<T>(

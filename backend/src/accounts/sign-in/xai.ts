@@ -305,8 +305,8 @@ async function startBrowser(endpoints: Endpoints): Promise<PendingSignIn> {
   };
 
   const server = createServer((req, res) => {
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-    const ours = url.pathname === '/callback' && callback(url.searchParams);
+    const url = URL.parse(req.url ?? '/', 'http://127.0.0.1');
+    const ours = url?.pathname === '/callback' && callback(url.searchParams);
     res.writeHead(ours ? 200 : 400, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end(ours ? 'xAI sign-in received. You can close this tab.' : 'This is not an xAI sign-in callback.');
   });

@@ -158,6 +158,8 @@ describe('browser sign-in', () => {
     const callback = `http://127.0.0.1:${openai.endpoints.callbackPort}/auth/callback`;
 
     expect((await fetch(`${callback}?code=code-1&state=forged`)).status).toBe(400);
+    // An address that does not parse is an unknown page.
+    expect((await fetch(`http://127.0.0.1:${openai.endpoints.callbackPort}//`)).status).toBe(404);
     expect(openai.seen).toEqual([]);
     expect((await fetch(`${callback}?code=code-1&state=${authorize.searchParams.get('state')}`)).status).toBe(200);
     expect((await signIn.done).email).toBe('operator@example.com');

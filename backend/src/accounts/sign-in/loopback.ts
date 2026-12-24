@@ -39,8 +39,8 @@ export async function listenForCallback(options: {
 
   const handler = (server: Server) =>
     server.on('request', (req, res) => {
-      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-      if (answered || req.method !== 'GET' || url.pathname !== options.path) {
+      const url = URL.parse(req.url ?? '/', 'http://127.0.0.1');
+      if (url === null || answered || req.method !== 'GET' || url.pathname !== options.path) {
         res.writeHead(404).end();
         return;
       }

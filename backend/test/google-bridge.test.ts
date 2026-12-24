@@ -79,6 +79,22 @@ function session(product: string, google: FakeGoogle, env: Record<string, string
 
 const refreshes = (google: FakeGoogle) => google.tokenCalls.filter((call) => call.grant_type === 'refresh_token');
 
+describe('the Google sign-in', () => {
+  it('answers a callback address that does not parse with 404 and keeps waiting', async () => {
+    const google = await FakeGoogle.start();
+    open.push(google);
+    const auth = new LoopbackGoogleAuth(google.client, google.endpoints, 5_000);
+    const statuses: number[] = [];
+    const signed = await auth.signIn(['openid'], new AbortController().signal, async (url) => {
+      const redirect = new URL(url).searchParams.get('redirect_uri') ?? '';
+      statuses.push((await fetch(`${new URL(redirect).origin}//`)).status);
+      await google.visit(url);
+    });
+    expect(statuses).toEqual([404]);
+    expect(signed.refreshToken).toBe(google.refreshToken);
+  });
+});
+
 describe('the Google bridge', () => {
   it("answers Claude Code's handshake and lists the product's tools, marking the ones that only read", async () => {
     const { google, env } = await signedIn();

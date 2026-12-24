@@ -104,13 +104,13 @@ export class LoopbackGoogleAuth implements GoogleAuth {
     try {
       const code = new Promise<string>((resolve, reject) => {
         server.on('request', (request, response) => {
-          const url = new URL(request.url ?? '/', redirect);
+          const url = URL.parse(request.url ?? '/', redirect);
           const reply = (status: number, message: string) => {
             response.writeHead(status, { 'content-type': 'text/html; charset=utf-8' });
             response.end(PAGE(message));
           };
           // The browser also asks for an icon; only Google's redirect carries the state.
-          if (url.searchParams.get('state') !== state) return reply(404, 'Not a sign-in for Ops Console.');
+          if (url?.searchParams.get('state') !== state) return reply(404, 'Not a sign-in for Ops Console.');
           const error = url.searchParams.get('error');
           const given = url.searchParams.get('code');
           if (error !== null || given === null) {
