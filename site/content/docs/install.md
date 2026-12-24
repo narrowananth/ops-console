@@ -97,7 +97,7 @@ Run `ops-console admin on`, `ops-console admin off` or `ops-console admin status
 
 ## Desktop app
 
-The desktop app shows the console in a window of its own and updates itself. It attaches to the console that `ops-console start` runs, and starts it when none answers.
+The desktop app shows the console in a window of its own. It updates itself on Linux and Windows. It attaches to the console that `ops-console start` runs, and starts it when none answers.
 
 | OS | Add it |
 | -- | ------ |
@@ -107,13 +107,35 @@ The desktop app shows the console in a window of its own and updates itself. It 
 
 The installers are also on the [Download](/download/) page. On macOS you can make the app your default browser: pull request links of your Repos then open in the console.
 
+### The first open on macOS
+
+The app is not notarized by Apple yet, so macOS stops a copy that came from a browser or Homebrew with `Apple could not verify "Ops Console" is free of malware`. To open it:
+
+1. Open Ops Console from Applications and press Done on the warning.
+2. In System Settings › Privacy & Security, scroll to Security and press Open Anyway beside Ops Console.
+3. Confirm with your password or Touch ID.
+
+Or clear the download mark in a terminal, then open the app:
+
+```
+xattr -dr com.apple.quarantine "/Applications/Ops Console.app"
+```
+
+The installer's own download carries no such mark. On a Mac without Ops Console, this adds the console and the app with no warning:
+
+```
+curl -fsSL https://raw.githubusercontent.com/narrowananth/ops-console/main/install.sh | OPS_CONSOLE_DESKTOP=1 sh
+```
+
+The app cannot update itself on macOS until it is signed. Get each new version from the [Download](/download/) page and open it the same way.
+
 ### Custom frontend
 
 View › Use Custom Frontend… shows the console's web UI from a development server or a build folder of your own checkout, such as `http://127.0.0.1:4555` or `frontend/dist`. A Custom frontend runs with your access, so use only code you trust. View › Restore Bundled Frontend goes back.
 
 ## Update
 
-Click the version at the foot of the sidebar, then Update. The console restarts and the page reconnects; runs it stopped carry on after the restart. Update everything in Settings › About also updates the agent CLIs and the desktop app.
+Click the version at the foot of the sidebar, then Update. The console restarts and the page reconnects; runs it stopped carry on after the restart. Update everything in Settings › About also updates the agent CLIs and, on Linux and Windows, the desktop app.
 
 From a terminal:
 
