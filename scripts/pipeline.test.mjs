@@ -6,6 +6,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { onlySite } from './changed-parts.mjs';
+import { pinnedInstall, unpinned } from './pinned-packages.mjs';
 import { nextSite } from './site-branch.mjs';
 
 let dir;
@@ -54,6 +55,50 @@ describe('the commit the site is built from', () => {
   it('stays where it is when it shows everything already', () => {
     const start = commit('site/index.html');
     assert.equal(next(start, start), null);
+  });
+});
+
+describe('the packages in the release archive', () => {
+  const lockfile = `
+lockfileVersion: '9.0'
+importers:
+  backend:
+    dependencies:
+      left: { specifier: ^1.0.0, version: 1.2.0(peer@3.0.0) }
+      other: { specifier: ^5.0.0, version: 5.0.0 }
+packages:
+  left@1.2.0: { resolution: { integrity: sha512-left } }
+  '@scope/tool@2.0.0-mac': { resolution: { integrity: sha512-tool } }
+  peer@3.0.0: { resolution: { integrity: sha512-peer } }
+  other@5.0.0: { resolution: { integrity: sha512-other } }
+snapshots:
+  left@1.2.0(peer@3.0.0):
+    dependencies: { peer: 3.0.0 }
+    optionalDependencies: { '@scope/tool-mac': '@scope/tool@2.0.0-mac' }
+  '@scope/tool@2.0.0-mac': {}
+  peer@3.0.0: {}
+  other@5.0.0: {}
+`;
+  const files = pinnedInstall(lockfile, 'allowBuilds: { left: true }', ['left']);
+  /** Lays down a package as an install does: `name` at `version`, in `folder`. */
+  function place(folder, name, version) {
+    mkdirSync(path.join(dir, folder), { recursive: true });
+    writeFileSync(path.join(dir, folder, 'package.json'), JSON.stringify({ name, version }));
+  }
+
+  it('come from the lockfile at the exact version, with what they need and nothing else', () => {
+    assert.deepEqual(JSON.parse(files['package.json']).dependencies, { left: '1.2.0' });
+    for (const hash of ['sha512-left', 'sha512-tool', 'sha512-peer']) assert.ok(files['pnpm-lock.yaml'].includes(hash));
+    assert.ok(!files['pnpm-lock.yaml'].includes('sha512-other'));
+  });
+
+  it('are refused when one is at a version the lockfile does not name', async () => {
+    place('node_modules/left', 'left', '1.2.0');
+    place('node_modules/@scope/tool-mac', '@scope/tool', '2.0.0-mac');
+    place('node_modules/left/node_modules/peer', 'peer', '3.0.0');
+    assert.deepEqual(await unpinned(files['pnpm-lock.yaml'], dir), []);
+    place('node_modules/left/node_modules/peer', 'peer', '3.0.1');
+    assert.deepEqual(await unpinned(files['pnpm-lock.yaml'], dir), ['peer@3.0.1']);
   });
 });
 

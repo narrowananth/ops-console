@@ -21,7 +21,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   # What this run builds: the tag's version, a nightly's, or a dry run's; and whether it publishes.
@@ -32,10 +32,11 @@ jobs:
       channel: ${{ steps.plan.outputs.channel }}
       publish: ${{ steps.plan.outputs.publish }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v6
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24
       - id: plan
@@ -66,19 +67,21 @@ jobs:
     outputs:
       artifact: ${{ steps.name.outputs.artifact }}
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24
       - name: Chrome DevTools frontend, kept per pin
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: frontend/public/devtools-frontend
           key: devtools-frontend-${{ hashFiles('scripts/devtools-frontend.json') }}
       - run: node scripts/devtools-frontend.mjs
       - id: name
         run: echo "artifact=devtools-frontend-${{ hashFiles('scripts/devtools-frontend.json') }}" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: ${{ steps.name.outputs.artifact }}
           path: frontend/public/devtools-frontend
@@ -102,7 +105,7 @@ jobs:
           - { os: linux, arch: arm64, runner: ubuntu-22.04-arm, artifact: ops-console-linux-arm64.tar.gz }
           - { os: win32, arch: x64, runner: windows-latest, artifact: ops-console-win32-x64.zip }
           - { os: win32, arch: arm64, runner: windows-11-arm, artifact: ops-console-win32-arm64.zip }
-    # GitHub's runner of the build's own OS and architecture: npm builds the native modules for it. Linux builds on
+    # GitHub's runner of the build's own OS and architecture: pnpm builds the native modules for it. Linux builds on
     # Ubuntu 22.04, so they link against glibc 2.35 and run there and on anything newer. The MAC_RUNNER repository
     # variable names a self-hosted Apple silicon runner's label for the arm64 build and the macOS desktop job, which
     # GitHub's own macOS arm64 runners leave unacquired when short of capacity; unset, they run on macos-latest. That
@@ -111,17 +114,19 @@ jobs:
     # for the commands a Session starts.
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24
-      # node-pty ships no Linux prebuilds: npm builds it with node-gyp, which needs Python, make and a C++ compiler.
+      # node-pty ships no Linux prebuilds: pnpm builds it with node-gyp, which needs Python, make and a C++ compiler.
       - name: Native module build tools
         if: matrix.os == 'linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends python3 make g++
       - run: pnpm install --frozen-lockfile
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: ${{ needs.devtools.outputs.artifact }}
           path: frontend/public/devtools-frontend
@@ -282,7 +287,7 @@ jobs:
           cat "$HOME/Library/Logs/ops-console/daemon.log" "$HOME/.local/state/ops-console/daemon.log" \
             "${LOCALAPPDATA:-/nonexistent}/ops-console/logs/daemon.log" 2>/dev/null || true
       # Kept on a dry run as well, to download and inspect.
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: ${{ matrix.artifact }}
           path: out/${{ matrix.artifact }}
@@ -305,9 +310,11 @@ jobs:
     env:
       SIGNED: ${{ secrets.MAC_CSC_LINK != '' }}
     steps:
-      - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24
       - run: pnpm install --frozen-lockfile
@@ -317,14 +324,15 @@ jobs:
       - name: Package
         shell: bash
         env:
-          # Only on macOS: electron-builder signs Windows installers with CSC_LINK too when WIN_CSC_LINK is missing.
+          # Each OS gets its own signing secrets alone; electron-builder would sign Windows installers with CSC_LINK too
+          # when WIN_CSC_LINK is missing.
           CSC_LINK: ${{ matrix.os == 'darwin' && secrets.MAC_CSC_LINK || '' }}
           CSC_KEY_PASSWORD: ${{ matrix.os == 'darwin' && secrets.MAC_CSC_KEY_PASSWORD || '' }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
-          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ matrix.os == 'darwin' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ matrix.os == 'darwin' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ matrix.os == 'darwin' && secrets.APPLE_TEAM_ID || '' }}
+          WIN_CSC_LINK: ${{ matrix.os == 'win32' && secrets.WIN_CSC_LINK || '' }}
+          WIN_CSC_KEY_PASSWORD: ${{ matrix.os == 'win32' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
           # electron-builder looks for a keychain identity unless told not to; only the secrets above sign.
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: pnpm --filter @ops-console/desktop package "$VERSION"
@@ -341,13 +349,9 @@ jobs:
         if: matrix.os == 'win32'
         shell: bash
         env:
-          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
-        run: |
-          set -eu
-          signed=""
-          if [ -n "${WIN_CSC_LINK:-}" ]; then signed=--signed; fi
-          node scripts/desktop/verify-windows.mjs desktop/out "$VERSION" $signed
-      - uses: actions/upload-artifact@v6
+          WIN_SIGNED: ${{ secrets.WIN_CSC_LINK != '' && '--signed' || '' }}
+        run: node scripts/desktop/verify-windows.mjs desktop/out "$VERSION" $WIN_SIGNED
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: desktop-${{ matrix.os }}
           path: |
@@ -367,11 +371,13 @@ jobs:
           - { arch: arm64, runner: windows-11-arm }
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: desktop-win32
           path: out
@@ -403,15 +409,18 @@ jobs:
     # A tag or a nightly: a dry run publishes nothing.
     if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     outputs:
       url: ${{ steps.attach.outputs.url }}
     steps:
       # The source, for the release notes from its commits and tags; beside the artifacts, not under them.
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           path: source
           fetch-depth: 0
-      - uses: actions/setup-node@v6
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24
       - name: Release notes
@@ -421,16 +430,16 @@ jobs:
           set -eu
           (cd source && node scripts/release-notes.mjs "$VERSION") > notes.md
           cat notes.md
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: release-notes
           path: notes.md
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           path: release
           pattern: ops-console-*
           merge-multiple: true
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           path: desktop
           pattern: desktop-*
@@ -492,15 +501,17 @@ jobs:
     needs: [plan, publish]
     if: needs.plan.outputs.channel == 'stable' && needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     concurrency:
       group: site
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: main
           fetch-depth: 0
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24
       - name: Move the site branch
@@ -517,10 +528,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24
       # The formula carries the macOS and Linux tarballs; the Scoop manifest, Windows' equivalent, the zip.
@@ -548,7 +559,7 @@ jobs:
           mkdir -p "$tap/Casks"
           cp ops-console-desktop.rb "$tap/Casks/ops-console-desktop.rb"
           brew style --cask local/ops-console/ops-console-desktop
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: main
           path: main
@@ -582,10 +593,10 @@ jobs:
       # npm's provenance statement is signed with the run's OIDC token.
       id-token: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
@@ -609,10 +620,10 @@ jobs:
     if: needs.plan.outputs.channel == 'stable' && needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24
       - name: Render and push the package
@@ -652,13 +663,13 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: release-notes
       - name: Announce the release

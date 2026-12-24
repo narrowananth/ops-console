@@ -1,13 +1,14 @@
 // Builds the release artifact for the machine it runs on:
 //   node scripts/package.mjs [version]
 // out/ops-console-darwin-<arch>.tar.gz, out/ops-console-linux-<arch>.tar.gz or out/ops-console-win32-<arch>.zip. It holds
-// this Node's own build from nodejs.org, the daemon, the UI, the CLI and the native modules npm builds on this OS for
+// this Node's own build from nodejs.org, the daemon, the UI, the CLI and the native modules pnpm builds on this OS for
 // that Node, so the version running here must be the version shipped.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { buildAppBundle } from './app-bundle.mjs';
+import { pinnedInstall, unpinned } from './pinned-packages.mjs';
 
 const repo = path.resolve(import.meta.dirname, '..');
 const version = process.argv[2] ?? JSON.parse(await readFile(path.join(repo, 'package.json'), 'utf8')).version;
@@ -21,9 +22,9 @@ const name = `ops-console-${platform}-${arch}`;
 const artifact = `${name}${windows ? '.zip' : '.tar.gz'}`;
 const out = path.join(repo, 'out');
 const stage = path.join(out, name);
-// pnpm and npm are .cmd scripts on Windows, which only cmd runs; the arguments here are fixed.
+// pnpm is a .cmd script on Windows, which only cmd runs; the arguments here are fixed.
 const sh = (command, args, cwd = repo) =>
-  windows && (command === 'pnpm' || command === 'npm')
+  windows && command === 'pnpm'
     ? execFileSync('cmd.exe', ['/d', '/s', '/c', command, ...args], { cwd, stdio: 'inherit' })
     : execFileSync(command === 'node' ? process.execPath : command, args, { cwd, stdio: 'inherit' });
 // Windows' own bsdtar reads and writes zip; Git's GNU tar, often first on PATH, does neither.
@@ -66,23 +67,29 @@ if (googleId && googleSecret) {
 }
 
 // Native modules, the Agent SDK and the Codex CLI with their platform binaries, at the versions the backend was tested with.
-const nativeVersion = async (pkg) =>
-  JSON.parse(await readFile(path.join(repo, 'backend/node_modules', pkg, 'package.json'), 'utf8')).version;
-const natives = {
-  'better-sqlite3': await nativeVersion('better-sqlite3'),
-  '@napi-rs/keyring': await nativeVersion('@napi-rs/keyring'),
-  'node-pty': await nativeVersion('node-pty'),
-  '@anthropic-ai/claude-agent-sdk': await nativeVersion('@anthropic-ai/claude-agent-sdk'),
-  // The Codex CLI with its platform binary: Codex runs start its app-server.
-  '@openai/codex': await nativeVersion('@openai/codex'),
-  // Drives the operator's own Chrome; it downloads no browser.
-  'playwright-core': await nativeVersion('playwright-core'),
-};
-await writeFile(
-  path.join(stage, 'app/package.json'),
-  `${JSON.stringify({ name: 'ops-console-daemon', private: true, type: 'module', dependencies: natives }, null, 2)}\n`,
+const app = path.join(stage, 'app');
+const install = pinnedInstall(
+  await readFile(path.join(repo, 'pnpm-lock.yaml'), 'utf8'),
+  await readFile(path.join(repo, 'pnpm-workspace.yaml'), 'utf8'),
+  [
+    'better-sqlite3',
+    '@napi-rs/keyring',
+    'node-pty',
+    '@anthropic-ai/claude-agent-sdk',
+    // The Codex CLI with its platform binary: Codex runs start its app-server.
+    '@openai/codex',
+    // Drives the operator's own Chrome; it downloads no browser.
+    'playwright-core',
+  ],
 );
-sh('npm', ['install', '--omit=dev', '--no-package-lock', '--no-audit', '--no-fund'], path.join(stage, 'app'));
+for (const [file, text] of Object.entries(install)) await writeFile(path.join(app, file), text);
+sh('pnpm', ['install', '--prod', '--frozen-lockfile'], app);
+const strays = await unpinned(install['pnpm-lock.yaml'], app);
+if (strays.length > 0) throw new Error(`not the versions pnpm-lock.yaml pins: ${strays.join(', ')}`);
+// pnpm's own files name this machine's folders.
+for (const file of await readdir(path.join(app, 'node_modules'))) {
+  if (file.startsWith('.')) await rm(path.join(app, 'node_modules', file), { recursive: true });
+}
 
 // This Node's own build for this OS, checked against nodejs.org's published sums.
 const nodeOs = { darwin: 'darwin', linux: 'linux', win32: 'win' }[platform];
