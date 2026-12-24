@@ -35,7 +35,7 @@ const INJECTION = [
   /<\s*script/,
   /javascript\s*:/,
   /\bonerror\s*=/,
-  /\$\{[^}]*jndi\s*:/,
+  /\$\{(?:(?!\$\{)[^}])*jndi\s*:/,
   /\{\{\s*\d+\s*\*\s*\d+\s*\}\}/,
   /;\s*cat\s+\/etc/,
   /\|\s*(?:sh|bash)\b/,

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { redact } from '../src/action-log/redact';
+import { cpuTime } from './helpers';
 
 describe('redaction', () => {
   it.each([
@@ -20,6 +21,11 @@ describe('redaction', () => {
     ['ANTHROPIC_API_KEY=sk-ant-api03-abcdefghijklmnop claude', 'ANTHROPIC_API_KEY=[redacted] claude'],
     ['mysql -u root -pS3cret shop', 'mysql -u root -p[redacted] shop'],
     ['execute_sql {"sql":"select 1","password":"pa\\"ss"}', 'execute_sql {"sql":"select 1","password":"[redacted]"}'],
+    ['my.service.db_password=hunter22', 'my.service.db_password=[redacted]'],
+    [`${'long_name_'.repeat(7)}password=hunter22`, `${'long_name_'.repeat(7)}password=[redacted]`],
+    [`run ${'long-name-'.repeat(7)}-token abc123`, `run ${'long-name-'.repeat(7)}-token [redacted]`],
+    ['x-eyJhbGciOiJI.eyJzdWIiOiIx.c2lnbmF0dXJl', 'x-[redacted]'],
+    ['pull docker+https://ci:s3cr3t@registry.example.com', 'pull docker+https://ci:[redacted]@registry.example.com'],
   ])('redacts %s', (command, expected) => {
     expect(redact(command)).toBe(expected);
   });
@@ -32,4 +38,12 @@ describe('redaction', () => {
   ])('leaves %s as it is', (command) => {
     expect(redact(command)).toBe(command);
   });
+
+  it.each(['pass.', 'pwd-', '--token', '"token', 'a.', '-eyJ', 'mysql '])(
+    'reads 200,000 characters of %s in little time',
+    async (part) => {
+      const text = part.repeat(200_000 / part.length);
+      expect(await cpuTime(() => expect(redact(text)).toBe(text))).toBeLessThan(1_000);
+    },
+  );
 });

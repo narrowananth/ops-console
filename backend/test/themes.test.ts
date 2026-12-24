@@ -10,11 +10,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import { ConsoleTools } from '../src/agent/drivers/console-tools';
 import { SET_THEME_TOOL, themeTools } from '../src/agent/theme-tools';
+import { parsePlistTheme } from '../src/themes/open-vsx';
 import { ThemesModule } from '../src/themes/themes.module';
 import { ThemesService } from '../src/themes/themes.service';
 import { ZipFile } from '../src/themes/zip';
 import { startAgentDaemon } from './agent-fixtures';
-import { removeDir, startTestDaemon, type TestDaemon, tempDir } from './helpers';
+import { cpuTime, removeDir, startTestDaemon, type TestDaemon, tempDir } from './helpers';
 
 const running: { daemon: TestDaemon; dataDir: string }[] = [];
 const servers: Server[] = [];
@@ -269,6 +270,17 @@ describe('Open VSX', () => {
       .auth(request(themes.daemon.url).post('/api/themes/open-vsx/imports'))
       .send({ id: 'acme.gpl' });
     expect(gpl.status).toBe(502);
+  });
+
+  it('reads the rules of a TextMate theme file, and gives up on a damaged one in a moment', async () => {
+    const rules = '<dict><key>scope</key><string>a &amp; b</string><!-- <dict> --><key>settings</key><dict/></dict>';
+    const file = (body: string) =>
+      `<?xml version="1.0"?><!DOCTYPE plist><plist><dict><key>settings</key><array>${body}</array></dict></plist>`;
+    expect(parsePlistTheme(file(rules))).toEqual([{ scope: 'a & b', settings: {} }]);
+    for (const open of ['<', '<!--', '<?', '<!DOCTYPE'])
+      expect(await cpuTime(() => expect(() => parsePlistTheme(open.repeat(100_000))).toThrow()), open).toBeLessThan(
+        1000,
+      );
   });
 
   it('reads stored ZIP entries and refuses a buffer with no directory', () => {

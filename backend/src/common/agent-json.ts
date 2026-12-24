@@ -10,7 +10,7 @@ export function parseAgentJson<T extends z.ZodType>(text: string, schema: T): z.
   const blocks = [...text.matchAll(/```json/g)].reverse().map((match) => text.slice(match.index + match[0].length));
   const candidates = [
     ...blocks.flatMap((block) => [
-      block.match(/^\s*([\s\S]*?)```/)?.[1],
+      block.slice(0, Math.max(block.indexOf('```'), 0)).trimStart(),
       block.slice(block.indexOf('{'), block.lastIndexOf('}') + 1),
     ]),
     text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1),

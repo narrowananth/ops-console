@@ -55,6 +55,14 @@ export async function writeProgram(file: string, script: string): Promise<string
   return `${file}.cmd`;
 }
 
+/** The CPU time `run` takes on this thread in milliseconds, which other work on the machine does not stretch. */
+export async function cpuTime(run: () => unknown): Promise<number> {
+  const before = process.threadCpuUsage();
+  await run();
+  const { user, system } = process.threadCpuUsage(before);
+  return (user + system) / 1000;
+}
+
 /** A stdio server as the console registers it with Claude Code: through the launcher, which starts it on demand. */
 export const launched = (launcher: string, name: string, command: string, ...args: string[]) => ({
   command: launcher,

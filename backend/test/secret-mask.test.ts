@@ -1,5 +1,22 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { AccessMode, type Message, RunOutcome, TOOL_OUTPUT_LIMIT } from '@ops-console/shared';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { withBackgroundOutput } from '../src/agent/claude-tasks';
+import { threadMessages } from '../src/agent/drivers/codex-items';
+import { StdioRpc } from '../src/agent/drivers/stdio-rpc';
+import { runCli } from '../src/agent/integration-cli';
+import { toMessages } from '../src/agent/parts';
+import { failureOf } from '../src/agent/run-failure';
+import { classifyFailure } from '../src/agent/run-insight';
+import { BROWSER_EVALUATE_TOOL } from '../src/agent/session-tools';
+import { callSummary } from '../src/agent/tool-classes';
+import { BrowserModule } from '../src/browser/browser.module';
+import { LocalServerInstaller } from '../src/connections/server-installer';
+import { actionLog, runAgents, runSteps } from '../src/db/schema';
+import { STORE, type Store } from '../src/db/store';
 import type { Keychain } from '../src/keychain/keychain';
+import { NpmPackages } from '../src/mcp/npm-packages';
 import { maskKeychainValues, rememberKeychainValue } from '../src/secrets/keychain-secrets';
 import {
   forgetSecrets,
@@ -8,8 +25,10 @@ import {
   maskSecrets,
   rememberSecret,
   SecretStream,
+  scrubValues,
 } from '../src/secrets/secret-values';
-import { type AgentDaemon, api, startAgentDaemon, until } from './agent-fixtures';
+import { type AgentDaemon, api, converse, startAgentDaemon, until } from './agent-fixtures';
+import { cpuTime, tempDir, writeProgram } from './helpers';
 
 const SECRET = 'pa"ss/word+example-1';
 
@@ -17,6 +36,7 @@ const running: AgentDaemon[] = [];
 afterEach(async () => {
   for (const daemon of running.splice(0)) await daemon.stop();
   forgetSecrets();
+  vi.unstubAllEnvs();
 });
 
 describe('masking stored secrets', () => {
@@ -125,6 +145,73 @@ describe('masking stored secrets', () => {
     expect(out).not.toContain('split-sec');
   });
 
+  it('masks a secret with a quote, a backslash or several lines in JSON text held in the strings of JSON', () => {
+    const lines = '-----BEGIN KEY-----\nZXhhbXBsZS1rZXk\n-----END KEY-----';
+    const windows = 'first\\example-line\r\nsecond"example"line';
+    for (const secret of [SECRET, lines, windows]) rememberSecret(secret);
+    const parts = ['ss/word', 'BEGIN KEY', 'ZXhhbXBsZS1rZXk', 'example-line', 'example'];
+    let text = JSON.stringify({ a: SECRET, b: lines, c: windows });
+    for (let depth = 1; depth <= 3; depth++) {
+      const event = { type: 'tool_result', output: text };
+      for (const masked of [maskJsonText(JSON.stringify(event)), JSON.stringify(maskJsonValue(event))]) {
+        for (const part of parts) expect(masked, `depth ${depth}`).not.toContain(part);
+        // The text inside is still JSON all the way down.
+        let inner: unknown = JSON.parse(masked).output;
+        for (let level = 1; level < depth; level++) inner = JSON.parse(inner as string).inner;
+        expect(JSON.parse(inner as string)).toEqual({ a: '[redacted]', b: '[redacted]', c: '[redacted]' });
+      }
+      text = JSON.stringify({ inner: text });
+    }
+  });
+
+  it('masks a secret of several lines with the line ends a terminal prints, whole and in pieces', () => {
+    const key = '-----BEGIN KEY-----\nZXhhbXBsZS1rZXk\nbW9yZS1leGFtcGxl\n-----END KEY-----';
+    rememberSecret(key);
+    const printed = `$ cat key\r\n${key.replaceAll('\n', '\r\n')}\r\n$ `;
+    expect(maskSecrets(printed)).toBe('$ cat key\r\n[redacted]\r\n$ ');
+    for (let cut = 0; cut <= printed.length; cut++) {
+      const stream = new SecretStream();
+      const out = stream.push(printed.slice(0, cut)) + stream.push(printed.slice(cut)) + stream.end();
+      expect(out, `cut at ${cut}`).toBe('$ cat key\r\n[redacted]\r\n$ ');
+    }
+  });
+
+  it.each([1_000, 24_000, 100_000])('masks a secret of %i characters and the ones beside it', (length) => {
+    const long = `"${Array.from({ length: Math.ceil(length / 9) }, (_, n) => `${n}`.padStart(8, 'k')).join('\n')}`;
+    rememberSecret('short-example-secret');
+    rememberSecret(long);
+    const forms = [
+      long,
+      long.replaceAll('\n', '\r\n'),
+      JSON.stringify(long).slice(1, -1),
+      JSON.stringify(JSON.stringify(long)).slice(3, -3),
+      encodeURIComponent(long),
+      Buffer.from(long).toString('base64').replace(/=+$/, ''),
+    ];
+    for (const form of forms) {
+      expect(maskSecrets(`a ${form} b short-example-secret c`)).toBe('a [redacted] b [redacted] c');
+      const stream = new SecretStream();
+      const out = [stream.push(`a ${form.slice(0, 700)}`), stream.push(`${form.slice(700)} b`), stream.end()].join('');
+      expect(out).toBe('a [redacted] b');
+    }
+    expect(maskJsonValue({ note: `a ${long} b`, other: 'short-example-secret' })).toEqual({
+      note: 'a [redacted] b',
+      other: '[redacted]',
+    });
+    expect(scrubValues(`a ${long} b pw12 c`, [long, 'pw12'])).toBe('a *** b *** c');
+  });
+
+  it('takes several thousand secrets, each the start of the next, in little time', async () => {
+    const spent = await cpuTime(() => {
+      for (let n = 1; n <= 5_000; n++) rememberSecret(`list-example-${'x'.repeat(n)}`);
+      for (let n = 1; n <= 20_000; n++) rememberSecret(`${n}-numbered-example`);
+      expect(maskSecrets(`a list-example-${'x'.repeat(4_000)} b 777-numbered-example c`)).toBe(
+        'a [redacted] b [redacted] c',
+      );
+    });
+    expect(spent).toBeLessThan(2_000);
+  });
+
   it('masks every Keychain value it sees, then reads the rest once the handover is done', async () => {
     const items = new Map([
       ['connection:a', 'conn-example-secret'],
@@ -168,5 +255,192 @@ describe('masking stored secrets', () => {
     const id = daemon.createSession();
     await api(daemon).patch(`/sessions/${id}`, { title: 'deploy with api-example-secret' });
     expect((await api(daemon).get(`/sessions/${id}`)).body.data.title).toBe('deploy with [redacted]');
+  });
+});
+
+describe('a text cut to a length', () => {
+  const TOKEN = 'dummyA1-dummyB2-dummyC3-dummyD4';
+  /** Whether any eight characters of the token are left. */
+  const leaks = (text: string) =>
+    [...TOKEN].some((_, at) => at + 8 <= TOKEN.length && text.includes(TOKEN.slice(at, at + 8)));
+  /** The token's last character falls outside a cut that keeps the start; its first, outside one that keeps the end. */
+  const startKept = `${'a'.repeat(TOOL_OUTPUT_LIMIT - TOKEN.length + 1)}${TOKEN}${'b'.repeat(200)}`;
+  const endKept = `${'a'.repeat(200)}${TOKEN}${'b'.repeat(TOOL_OUTPUT_LIMIT - TOKEN.length + 1)}`;
+  const toolOutput = (messages: Message[]) =>
+    messages.flatMap((message) => message.parts.flatMap((part) => (part.kind === 'step' ? [part.tool?.output] : [])));
+
+  it("masks a stored secret at the cut of a tool's output and of a Codex command's", () => {
+    rememberSecret(TOKEN);
+    const claude = (name: string, input: object, content: string) =>
+      toolOutput(
+        toMessages(
+          [
+            { type: 'user', uuid: 'u1', message: { content: 'go' } },
+            { type: 'assistant', uuid: 'a1', message: { content: [{ type: 'tool_use', id: 't1', name, input }] } },
+            { type: 'user', uuid: 'r1', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content }] } },
+          ].map((entry) => ({ ...entry, parent_tool_use_id: null, timestamp: '2026-12-01T10:00:00.000Z' })),
+        ),
+      );
+    const codex = toolOutput(
+      threadMessages(
+        [
+          {
+            id: 'turn-1',
+            status: 'completed',
+            startedAt: 1,
+            completedAt: 2,
+            items: [
+              {
+                type: 'commandExecution',
+                id: 'c1',
+                command: 'cat log',
+                cwd: '/work',
+                status: 'completed',
+                aggregatedOutput: endKept,
+                exitCode: 0,
+              },
+            ],
+          },
+        ],
+        false,
+      ),
+    );
+    const read = claude('Read', { file_path: 'log' }, startKept);
+    const command = claude('Bash', { command: 'cat log' }, endKept);
+    for (const outputs of [read, command, codex]) {
+      expect(outputs).toEqual([expect.stringMatching(/a|b/)]);
+      expect(leaks(String(outputs[0]))).toBe(false);
+    }
+  });
+
+  /** What a background shell shows of what it `printed`. */
+  async function shellOutput(printed: string, status: 'running' | 'done'): Promise<string> {
+    const root = await tempDir();
+    const tasks = path.join(root, '-work', 'sdk-1', 'tasks');
+    await mkdir(tasks, { recursive: true });
+    await writeFile(path.join(tasks, 'b1.output'), printed);
+    const [message] = await withBackgroundOutput(
+      [
+        {
+          id: 'a1',
+          role: 'agent',
+          status: 'done',
+          created_at: '2026-12-01T10:00:00.000Z',
+          parts: [{ kind: 'background', task_id: 'b1', command: 'cat log', output: '', status }],
+        },
+      ],
+      'sdk-1',
+      root,
+    );
+    const [part] = message?.parts ?? [];
+    return part?.kind === 'background' ? part.output : '';
+  }
+
+  it("masks a stored secret at the cut of a background shell's output", async () => {
+    rememberSecret(TOKEN);
+    const output = await shellOutput(endKept, 'done');
+    expect(output.length).toBeGreaterThan(1000);
+    expect(leaks(output)).toBe(false);
+  });
+
+  it('holds back the first half of a stored secret while the background shell still runs', async () => {
+    rememberSecret(TOKEN);
+    const half = `key: ${TOKEN.slice(0, 15)}`;
+    expect(await shellOutput(half, 'running')).toBe('key: ');
+    expect(await shellOutput(half, 'done')).toBe(half);
+  });
+
+  /** The token's last character falls outside a cut that keeps the first `length` characters. */
+  const cutAt = (length: number) => `${'a'.repeat(length - TOKEN.length + 1)}${TOKEN}`;
+
+  it("masks a stored secret at the cut of a Result's cell and of the line for a finished task", () => {
+    rememberSecret(TOKEN);
+    const table = JSON.stringify({ connection: 'orders', columns: ['note'], rows: [[cutAt(200)]] });
+    const notice = `<task-notification> <task-id>b1</task-id> <summary>${cutAt(139)}</summary> </task-notification>`;
+    const parts = toMessages(
+      [
+        {
+          type: 'assistant',
+          uuid: 'a1',
+          message: { content: [{ type: 'text', text: `\`\`\`ops-result\n${table}\n\`\`\`` }] },
+        },
+        { type: 'user', uuid: 'u1', message: { content: notice } },
+      ].map((entry) => ({ ...entry, parent_tool_use_id: null, timestamp: '2026-12-01T10:00:00.000Z' })),
+    ).flatMap((message) => message.parts);
+    expect(parts.map((part) => part.kind)).toEqual(['result', 'step']);
+    for (const text of parts.map((part) => JSON.stringify(part))) {
+      expect(text).toContain('aaaa');
+      expect(leaks(text)).toBe(false);
+    }
+  });
+
+  it("masks a stored secret at the cut of a run's error, a call's input, an install's error and a CLI's output", async () => {
+    rememberSecret(TOKEN);
+    const error = { message: cutAt(500), code: null };
+    const failure = failureOf({ outcome: RunOutcome.Failed, error, step: null });
+    const card = classifyFailure({ outcome: RunOutcome.Failed, lastError: cutAt(500), steps: [] });
+    const packages = new NpmPackages(await tempDir(), { npm: () => Promise.reject(new Error(cutAt(300))) });
+    const install = await new LocalServerInstaller(packages)
+      .install({ runner: 'npx', package: 'example-server' }, () => {})
+      .catch((reason: Error) => reason.message);
+    const folder = await tempDir();
+    await writeProgram(
+      path.join(folder, 'pup'),
+      `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(cutAt(100_000))})`,
+    );
+    vi.stubEnv('PATH', `${folder}${path.delimiter}${process.env.PATH}`);
+    const cli = await runCli('pup', ['logs'], folder);
+    for (const text of [
+      failure?.message,
+      card?.raw,
+      callSummary('github', 'create_issue', { title: cutAt(120) }),
+      install,
+      cli.text,
+    ]) {
+      expect(text).toContain('aaaa');
+      expect(leaks(String(text))).toBe(false);
+    }
+  });
+
+  it('keeps no half of a stored secret in a run step, a subagent or the Action Log', async () => {
+    rememberSecret(TOKEN);
+    const daemon = await startAgentDaemon({ modules: [BrowserModule.forRoot({ chromePath: process.execPath })] });
+    running.push(daemon);
+    const command = cutAt(298);
+    daemon.sdk.script(
+      { task: { id: 'g1', description: cutAt(200) } },
+      { tool: 'Bash', input: { command }, fails: cutAt(500) },
+      { taskEnds: { id: 'g1', status: 'completed' } },
+      { tool: BROWSER_EVALUATE_TOOL, input: { script: cutAt(500) } },
+    );
+    const id = daemon.createSession({ access_mode: AccessMode.Full });
+    await converse(daemon, id, 'go');
+    const { db } = daemon.app.get<Store>(STORE);
+    const [step] = await until(
+      () => db.select().from(runSteps).all(),
+      (rows) => typeof rows[0]?.error === 'string',
+      'the step to be kept',
+    );
+    const [agent] = db.select().from(runAgents).all();
+    const logged = db.select().from(actionLog).all();
+    for (const text of [
+      step?.summary,
+      step?.error,
+      agent?.description,
+      logged.find((row) => row.errorMessage !== null)?.errorMessage,
+      logged.find((row) => row.command.startsWith('browser_evaluate'))?.command,
+    ]) {
+      expect(text).toContain('aaaa');
+      expect(leaks(String(text))).toBe(false);
+    }
+  });
+
+  it("masks a stored secret at the cut of what an agent's server printed before it ended", async () => {
+    rememberSecret(TOKEN);
+    const line = `${TOKEN}${'b'.repeat(4000 - TOKEN.length + 1)}`;
+    const program = `process.stderr.write(${JSON.stringify(line)})`;
+    const ended = await StdioRpc.spawn(process.execPath, ['-e', program], {}, 'the server', false).exited;
+    expect(ended.length).toBeGreaterThan(1000);
+    expect(leaks(ended)).toBe(false);
   });
 });

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { documentText } from '../src/agent/document-text';
 import { zipOf } from './fakes/zip';
+import { cpuTime } from './helpers';
 
 let dir = '';
 beforeAll(async () => {
@@ -104,6 +105,68 @@ describe('documentText', () => {
     expect(notebook).toBe(
       '## Cell 1 (markdown)\n\n# Load\n\n## Cell 2 (code)\n\n```python\nprint(1)\n```\n\nOutput:\n\n```\n1\n```',
     );
+  });
+
+  /** A workbook of one sheet with these rows. */
+  const workbook = (rows: string, strings = '') =>
+    zipOf({
+      'xl/workbook.xml': '<workbook><sheets><sheet name="Far" sheetId="1" r:id="rId1"/></sheets></workbook>',
+      'xl/_rels/workbook.xml.rels':
+        '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>',
+      'xl/sharedStrings.xml': `<sst><si><t>${strings}</t></si></sst>`,
+      'xl/worksheets/sheet1.xml': `<worksheet><sheetData>${rows}</sheetData></worksheet>`,
+    });
+
+  it('reads a cell in the last column of a sheet, and skips one past it', async () => {
+    const last = await textOf('last.xlsx', workbook('<row><c r="XFD1"><v>7</v></c></row>'));
+    expect(last).toBe(`## Sheet: Far\n\n${'\t'.repeat(16_383)}7`);
+
+    const past = '<c r="XFE1"><v>8</v></c><c r="AAAAAAA1"><v>9</v></c>';
+    const first = await textOf('past.xlsx', workbook(`<row><c r="A1"><v>7</v></c>${past}</row>`));
+    expect(first).toBe('## Sheet: Far\n\n7');
+  });
+
+  it('stops reading a workbook at the text limit', async () => {
+    const files = {
+      'columns.xlsx': workbook('<row><c r="XFD1"><v>7</v></c></row>'.repeat(5000)),
+      'empty.xlsx': workbook('<row><c r="A1"><v>7</v></c><c r="XFD1"/></row>'.repeat(5000)),
+      'strings.xlsx': workbook(`<row>${'<c t="s"><v>0</v></c>'.repeat(10_000)}</row>`, 'word '.repeat(10_000)),
+    };
+    for (const [name, body] of Object.entries(files)) {
+      let text: string | null = null;
+      expect(
+        await cpuTime(async () => {
+          text = await textOf(name, body);
+        }),
+        name,
+      ).toBeLessThan(1500);
+      expect(text, name).toMatch(
+        name === 'empty.xlsx' ? /^## Sheet: Far(\n+7)+$/ : /\[Text cut at 2000000 characters\]$/,
+      );
+    }
+  });
+
+  it('reads long runs of spaces, tabs and unclosed marks in a moment', async () => {
+    const odt = (body: string) => zipOf({ 'content.xml': `<office:body>${body}` });
+    const files = {
+      'spaces.odt': odt(`<text:p>${' '.repeat(100_000)}x</text:p>`),
+      'spaces.rtf': `{\\rtf1 ${' '.repeat(100_000)}x}`,
+      'cells.odt': odt(`${'<table:table-cell/>'.repeat(100_000)}<text:p>x</text:p>`),
+      'counted.odt': odt('<text:p>x<text:s text:c="500000000"/></text:p>'),
+      'comments.odt': odt(`<text:p>x</text:p>${'<!--a>'.repeat(100_000)}`),
+      'tags.odt': odt(`<text:p>x</text:p>${'<a '.repeat(100_000)}`),
+      'declarations.odt': odt(`<text:p>x</text:p>${'<?'.repeat(100_000)}`),
+    };
+    for (const [name, body] of Object.entries(files)) {
+      let text: string | null = null;
+      expect(
+        await cpuTime(async () => {
+          text = await textOf(name, body);
+        }),
+        name,
+      ).toBeLessThan(1000);
+      expect(text, name).toMatch(/^x/);
+    }
   });
 
   it('gives nothing for a damaged document or a file of another kind', async () => {

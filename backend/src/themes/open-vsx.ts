@@ -333,10 +333,12 @@ function loadTheme(
 
 /**
  * A TextMate `.tmTheme` plist's `settings` array. Reads `dict`, `array`, `key` and `string` elements, which is all a
- * colour theme holds.
+ * colour theme holds. A comment or declaration left open runs to the end of the file.
  */
 export function parsePlistTheme(source: string): unknown[] {
-  const tokens = source.replace(/<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!DOCTYPE[^>]*>/g, '').match(/<[^>]+>|[^<]+/g) ?? [];
+  const tokens =
+    source.replace(/<!--[\s\S]*?(?:-->|$)|<\?[\s\S]*?(?:\?>|$)|<!DOCTYPE[^>]*(?:>|$)/g, '').match(/<[^<>]+>|[^<]+/g) ??
+    [];
   let at = 0;
   const decode = (text: string) =>
     text

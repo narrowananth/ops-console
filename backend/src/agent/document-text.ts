@@ -44,13 +44,12 @@ export async function documentText(file: string): Promise<string | null> {
   }
   if (text === null) return null;
   const tidy = text
-    .replace(/[ \t]+\n/g, '\n')
+    .slice(0, MAX_DOCUMENT_TEXT)
+    .replace(/(?<![ \t])[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
   if (tidy === '') return null;
-  return tidy.length > MAX_DOCUMENT_TEXT
-    ? `${tidy.slice(0, MAX_DOCUMENT_TEXT)}\n\n[Text cut at ${MAX_DOCUMENT_TEXT} characters]`
-    : tidy;
+  return text.length > MAX_DOCUMENT_TEXT ? `${tidy}\n\n[Text cut at ${MAX_DOCUMENT_TEXT} characters]` : tidy;
 }
 
 async function textOf(ext: string, bytes: Buffer): Promise<string | null> {
@@ -124,9 +123,13 @@ export function decodeEntities(text: string): string {
 
 type Tag = { name: string; closing: boolean; selfClosing: boolean; attributes: string };
 
-/** Walks XML: each tag and each run of text between tags, decoded. Comments, CDATA and declarations are skipped. */
+/**
+ * Walks XML: each tag and each run of text between tags, decoded. Comments, CDATA and declarations are skipped. One left
+ * open runs to the end, so its end is looked for once.
+ */
 function walkXml(xml: string, onTag: (tag: Tag) => void, onText: (text: string) => void): void {
-  const token = /<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<[?!][^>]*>|<(\/?)([\w:.-]+)([^>]*?)(\/?)>|([^<]+)/g;
+  const token =
+    /<!--[\s\S]*?(?:-->|$)|<!\[CDATA\[([\s\S]*?)(?:\]\]>|$)|<[?!][^>]*(?:>|$)|<(\/?)([\w:.-]+)([^>]*?)(\/?)(?:>|$)|([^<]+)/g;
   for (const match of xml.matchAll(token)) {
     if (match[1] !== undefined) onText(match[1]);
     else if (match[3] !== undefined) {
@@ -221,6 +224,9 @@ async function pptxText(zip: Zip): Promise<string | null> {
 
 // ---- Excel ----
 
+/** The columns of a sheet, A to XFD; a cell past them is not Excel's. */
+const MAX_COLUMNS = 16_384;
+
 /** The zero-based column of a cell reference: `A1` is 0, `AB7` is 27. */
 const columnOf = (reference: string) =>
   [...(/^[A-Z]+/.exec(reference)?.[0] ?? '')].reduce((sum, letter) => sum * 26 + letter.charCodeAt(0) - 64, 0) - 1;
@@ -275,11 +281,17 @@ async function xlsxText(zip: Zip): Promise<string | null> {
     );
   }
   const parts: string[] = [];
+  // Each cell's text and the tabs before it. Past the limit no cell is read: a few bytes of file can stand for a long
+  // shared string or a far column.
+  let size = 0;
   for (const sheet of sheets) {
+    if (size > MAX_DOCUMENT_TEXT) break;
     const xml = await zip.read(sheet.file);
     if (xml === null) continue;
     const rows: string[] = [];
     let row: string[] = [];
+    // The columns of the row up to its last cell, empty ones too.
+    let width = 0;
     let cell: { column: number; type: string; value: string } | null = null;
     let inValue = false;
     walkXml(
@@ -287,14 +299,15 @@ async function xlsxText(zip: Zip): Promise<string | null> {
       (tag) => {
         if (tag.name === 'row') {
           if (tag.closing || tag.selfClosing) {
-            if (row.some((value) => value !== '')) rows.push(row.join('\t').replace(/\t+$/, ''));
+            if (row.length > 0) rows.push(row.join('\t'));
             row = [];
+            width = 0;
           }
         } else if (tag.name === 'c') {
           if (!tag.closing) {
             const reference = attribute(tag.attributes, 'r') ?? '';
             cell = {
-              column: reference ? columnOf(reference) : row.length,
+              column: reference ? columnOf(reference) : width,
               type: attribute(tag.attributes, 't') ?? 'n',
               value: '',
             };
@@ -308,8 +321,12 @@ async function xlsxText(zip: Zip): Promise<string | null> {
                     ? 'TRUE'
                     : 'FALSE'
                   : cell.value;
-            while (row.length < cell.column) row.push('');
-            row[cell.column] = shown.replace(/[\t\n]+/g, ' ');
+            width = Math.max(width, cell.column + 1);
+            if (shown !== '' && cell.column < MAX_COLUMNS && size <= MAX_DOCUMENT_TEXT) {
+              size += Math.max(cell.column - row.length, 0) + shown.length + 1;
+              while (row.length < cell.column) row.push('');
+              row[cell.column] = shown.replace(/[\t\n]+/g, ' ');
+            }
             cell = null;
           }
         } else if (tag.name === 'v' || tag.name === 't') inValue = !tag.closing && !tag.selfClosing;
@@ -335,7 +352,7 @@ async function odfText(zip: Zip): Promise<string | null> {
     xml,
     (tag) => {
       if (tag.name === 'office:body') inBody = !tag.closing;
-      if (!inBody) return;
+      if (!inBody || out.length > MAX_DOCUMENT_TEXT) return;
       // Notes' citations and annotations sit inside a paragraph; their words would break into its sentence.
       if (tag.name === 'text:note-citation' || tag.name === 'office:annotation') {
         if (!tag.selfClosing) skip += tag.closing ? -1 : 1;
@@ -345,7 +362,7 @@ async function odfText(zip: Zip): Promise<string | null> {
       else if (tag.name === 'text:tab' && !tag.closing) out += '\t';
       else if (tag.name === 'text:line-break' && !tag.closing) out += '\n';
       else if (tag.name === 'text:s' && !tag.closing)
-        out += ' '.repeat(Number(attribute(tag.attributes, 'text:c') ?? 1));
+        out += ' '.repeat(Math.min(Number(attribute(tag.attributes, 'text:c') ?? 1), MAX_DOCUMENT_TEXT));
       else if (tag.name === 'table:table-cell' && (tag.closing || tag.selfClosing)) out += '\t';
       else if (tag.name === 'table:table-row' && tag.closing) out += '\n';
       else if (tag.name === 'draw:page' && !tag.closing)
@@ -359,7 +376,7 @@ async function odfText(zip: Zip): Promise<string | null> {
       if (inBody && skip === 0) out += text;
     },
   );
-  return out.replace(/\t+\n/g, '\n');
+  return out.replace(/(?<!\t)\t+\n/g, '\n');
 }
 
 // ---- EPUB ----

@@ -98,8 +98,8 @@ async function checked<T>(
  */
 @Injectable()
 export class SetupToolsService implements SetupTools {
-  /** Placeholder `{{secret:<n>}}` is `secrets.get(session)[n - 1]`. Daemon memory only. */
-  private readonly secrets = new Map<string, string[]>();
+  /** Each Session's secrets with the number of their placeholder `{{secret:<n>}}`, from 1 in order. Daemon memory only. */
+  private readonly secrets = new Map<string, Map<string, number>>();
   private readonly requests = new Map<string, Pending>();
 
   constructor(
@@ -393,7 +393,7 @@ export class SetupToolsService implements SetupTools {
   }
 
   private substitute(sessionId: string, value: string): string {
-    const list = this.secrets.get(sessionId) ?? [];
+    const list = [...(this.secrets.get(sessionId)?.keys() ?? [])];
     return value.replace(PLACEHOLDER, (_all, n: string) => {
       const secret = list[Number(n) - 1];
       if (secret === undefined) throw validationFailed(`unknown placeholder {{secret:${n}}}: ask with request_secret`);
@@ -403,11 +403,10 @@ export class SetupToolsService implements SetupTools {
 
   private keep(sessionId: string, value: string): number {
     rememberSecret(value);
-    const list = this.secrets.get(sessionId) ?? [];
-    this.secrets.set(sessionId, list);
-    const known = list.indexOf(value);
-    if (known !== -1) return known + 1;
-    list.push(value);
-    return list.length;
+    const known = this.secrets.get(sessionId) ?? new Map<string, number>();
+    this.secrets.set(sessionId, known);
+    const number = known.get(value) ?? known.size + 1;
+    known.set(value, number);
+    return number;
   }
 }

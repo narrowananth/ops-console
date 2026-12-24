@@ -39,72 +39,156 @@ const isFixed = (key: string, value: unknown): boolean =>
 
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** The value as it is, and as JSON, a URL and base64 (without padding) carry it. */
+/** JSON text in a string of JSON text and so on, three deep, and once more for the event or answer around it. */
+const JSON_DEPTH = 4;
+
+/**
+ * The value as it is and with the CR LF line ends a terminal prints, both also as JSON carries them, and the value as a
+ * URL and base64 (without padding) carry it.
+ */
 function formsOf(value: string): string[] {
+  const forms: string[] = [];
+  for (let form of [value, value.replace(/\r?\n/g, '\r\n')]) {
+    forms.push(form);
+    for (let depth = 0; depth < JSON_DEPTH; depth++) {
+      form = JSON.stringify(form).slice(1, -1);
+      forms.push(form);
+    }
+  }
   return [
-    ...new Set([
-      value,
-      JSON.stringify(value).slice(1, -1),
-      encodeURIComponent(value),
-      Buffer.from(value).toString('base64').replace(/=+$/, ''),
-    ]),
+    ...forms,
+    // Through a Buffer, as `encodeURIComponent` throws on half a surrogate pair.
+    encodeURIComponent(Buffer.from(value).toString()),
+    Buffer.from(value).toString('base64').replace(/=+$/, ''),
   ];
 }
+
+/** A hash of the last `MIN_LENGTH` (6) characters read: 5 of its 30 bits go with each new one. */
+const rolled = (hash: number, code: number) => ((hash << 5) ^ code) & 0x3fffffff;
+/** The hash's place in a table of 2^20. */
+const slot = (hash: number) => Math.imul(hash, 0x9e3779b1) >>> 12;
+
+/** Much faster than the string method when both are long. */
+const startsWith = (text: string, start: string) => text.slice(0, start.length) === start;
 
 /**
  * The secret values the daemon holds: the Keychain items it read or wrote and the secrets of Anonymous Sessions. Text
  * that leaves the daemon for the operator goes through `maskSecrets`. Memory only.
+ *
+ * Forms are found by a sorted list, not a regular expression: one of a long value, or of many, can fail to compile,
+ * and then nothing is masked.
  */
 class SecretValues {
   private readonly values = new Set<string>();
-  /** Every form of every value, longest first. */
+  /** Whether `values` changed since the fields below were built from it. */
+  private stale = false;
+  /** Every form of every value, in the order `<` gives. */
   private forms: string[] = [];
-  private global: RegExp | null = null;
-  private single: RegExp | null = null;
+  /** For each form, the place of the longest other form it starts with, or -1. */
+  private within: number[] = [];
+  /** 1 at the slot of each form's first `MIN_LENGTH` characters. */
+  private starts = new Uint8Array(0);
+  private longest = 0;
 
   add(value: string): void {
     const kept = value.trim();
     // A Secret reference names where a secret lives, not the secret.
     if (kept.length < MIN_LENGTH || this.values.has(kept) || isSecretReference(kept)) return;
     this.values.add(kept);
-    this.forms = [...new Set([...this.forms, ...formsOf(kept)])].sort((a, b) => b.length - a.length);
-    const source = this.forms.map(literal).join('|');
-    this.global = new RegExp(source, 'g');
-    this.single = new RegExp(source);
+    this.stale = true;
   }
 
   clear(): void {
     this.values.clear();
     this.forms = [];
-    this.global = null;
-    this.single = null;
+    this.stale = true;
   }
 
   mask(text: string): string {
-    return this.global ? text.replace(this.global, REDACTED) : text;
+    let masked = '';
+    let done = 0;
+    for (let hit = this.find(text, 0); hit; hit = this.find(text, done)) {
+      masked += text.slice(done, hit.at) + REDACTED;
+      done = hit.at + hit.form.length;
+    }
+    return done === 0 ? text : masked + text.slice(done);
   }
 
   get empty(): boolean {
-    return this.single === null;
+    return this.values.size === 0;
   }
 
   contains(text: string): boolean {
-    return this.single?.test(text) ?? false;
+    return this.find(text, 0) !== null;
   }
 
   /** How many characters at the end of `text` could be the start of a secret. */
   heldTail(text: string): number {
-    let held = 0;
-    const last = text.charCodeAt(text.length - 1);
-    for (const form of this.forms) {
-      for (let size = Math.min(form.length - 1, text.length); size > held; size--) {
-        if (form.charCodeAt(size - 1) === last && text.endsWith(form.slice(0, size))) {
-          held = size;
-          break;
-        }
-      }
+    if (this.empty) return 0;
+    this.build();
+    const first = Math.max(0, text.length - this.longest + 1);
+    for (let at = this.start(text, first); at < text.length; at = this.start(text, at + 1)) {
+      const rest = text.slice(at);
+      // The forms that go on from `rest` come right after it.
+      if (startsWith(this.forms[this.upTo(rest)] ?? '', rest)) return rest.length;
     }
-    return held;
+    return 0;
+  }
+
+  /** Once for all the values added since the last read, so a page full of them costs one build. */
+  private build(): void {
+    if (!this.stale) return;
+    this.forms = [...new Set([...this.values].flatMap(formsOf))].sort();
+    this.within = [];
+    this.starts = new Uint8Array(2 ** 20);
+    this.longest = 0;
+    for (const [index, form] of this.forms.entries()) {
+      let shorter = index - 1;
+      while (shorter >= 0 && !startsWith(form, this.forms[shorter] ?? '')) shorter = this.within[shorter] ?? -1;
+      this.within.push(shorter);
+      let hash = 0;
+      for (let at = 0; at < MIN_LENGTH; at++) hash = rolled(hash, form.charCodeAt(at));
+      this.starts[slot(hash)] = 1;
+      this.longest = Math.max(this.longest, form.length);
+    }
+    this.stale = false;
+  }
+
+  /** The first form in `text` from `from` on, the longest of those that start there. */
+  private find(text: string, from: number): { at: number; form: string } | null {
+    if (this.empty) return null;
+    this.build();
+    for (let at = this.start(text, from); at <= text.length - MIN_LENGTH; at = this.start(text, at + 1)) {
+      const here = text.slice(at, at + this.longest);
+      // Every form `here` starts with is the last one up to `here`, or one that form starts with.
+      let index = this.upTo(here) - 1;
+      while (index >= 0 && !startsWith(here, this.forms[index] ?? '')) index = this.within[index] ?? -1;
+      const form = this.forms[index];
+      if (form !== undefined) return { at, form };
+    }
+    return null;
+  }
+
+  /** The first place from `from` on where a form may start, or where the text is too short to tell. */
+  private start(text: string, from: number): number {
+    let hash = 0;
+    for (let at = from; at < text.length; at++) {
+      hash = rolled(hash, text.charCodeAt(at));
+      if (this.starts[slot(hash)] === 1 && at - from >= MIN_LENGTH - 1) return at - MIN_LENGTH + 1;
+    }
+    return Math.max(from, text.length - MIN_LENGTH + 1);
+  }
+
+  /** How many forms come before `text` or are the same. */
+  private upTo(text: string): number {
+    let low = 0;
+    let high = this.forms.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if ((this.forms[middle] ?? '') <= text) low = middle + 1;
+      else high = middle;
+    }
+    return low;
   }
 }
 
@@ -117,14 +201,13 @@ const secrets = new SecretValues();
  */
 export function scrubValues(text: string, values: Iterable<string>): string {
   const kept = [...new Set(values)].filter((value) => value !== '').sort((a, b) => b.length - a.length);
-  if (kept.length === 0) return text;
-  const form = (value: string) => {
-    if (value.length >= MIN_LENGTH) return literal(value);
+  return kept.reduce((shown, value) => {
+    // A regular expression of a very long value can fail to compile.
+    if (value.length >= MIN_LENGTH) return shown.replaceAll(value, '***');
     const before = /^[A-Za-z0-9]/.test(value) ? '(?<![A-Za-z0-9])' : '';
     const after = /[A-Za-z0-9]$/.test(value) ? '(?![A-Za-z0-9])' : '';
-    return `${before}${literal(value)}${after}`;
-  };
-  return text.replace(new RegExp(kept.map(form).join('|'), 'g'), '***');
+    return shown.replace(new RegExp(`${before}${literal(value)}${after}`, 'g'), '***');
+  }, text);
 }
 
 /** Masks `value` from now on; a JSON object adds the values of its secret fields instead. */

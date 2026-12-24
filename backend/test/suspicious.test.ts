@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { suspicionOf } from '../src/monitor/suspicious';
+import { cpuTime } from './helpers';
 
 const probe = (path: string, message = 'Cannot GET') => suspicionOf({ method: 'GET', path, message });
 
@@ -122,6 +123,23 @@ describe('suspicionOf', () => {
     'bad percent escape 100%',
   ])('does not read the message "%s" as suspicious', (message) => {
     expect(suspicionOf({ method: 'GET', path: '/api/admin/users', message })).toBeNull();
+  });
+
+  it('reads a message with a long run of `${` in a moment', async () => {
+    const run = '${'.repeat(100_000);
+    let reason: string | null = null;
+    expect(
+      await cpuTime(() => {
+        reason = suspicionOf({ method: 'GET', path: '/api/admin/users', message: `${run}jndi:ldap://example.com/a` });
+      }),
+    ).toBeLessThan(1000);
+    expect(reason).toBe('Injection attempt');
+    expect(
+      await cpuTime(() => {
+        reason = suspicionOf({ method: 'GET', path: '/api/admin/users', message: run });
+      }),
+    ).toBeLessThan(1000);
+    expect(reason).toBeNull();
   });
 
   it('survives a path that is not valid percent encoding', () => {
