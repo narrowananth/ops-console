@@ -1,6 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { PrAction, RunPurpose, SessionKind } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
@@ -24,8 +23,8 @@ async function start() {
 }
 
 const lastCall = (daemon: AgentDaemon) => daemon.sdk.calls.at(-1);
-/** The run's own copy of the default skills: one folder per Session in the temp folder. */
-const copyOf = (session: string) => path.join(tmpdir(), 'ops-console-skills', `defaults-${session}`);
+/** The run's own copy of the default skills: one folder per Session in the data folder. */
+const copyOf = (daemon: AgentDaemon, session: string) => path.join(daemon.dataDir, 'skill-runs', `defaults-${session}`);
 const append = (daemon: AgentDaemon) =>
   (lastCall(daemon)?.options.systemPrompt as { append?: string } | undefined)?.append ?? '';
 const pluginPaths = (daemon: AgentDaemon) =>
@@ -47,7 +46,7 @@ async function hold(daemon: AgentDaemon, http: ReturnType<typeof api>, session: 
   return async () => {
     held.open();
     await until(
-      () => existsSync(copyOf(session)),
+      () => existsSync(copyOf(daemon, session)),
       (exists) => !exists,
       'the copy to go',
     );
@@ -60,12 +59,17 @@ describe('Default skills for documents and diagrams', () => {
     const session = daemon.createSession();
     const finish = await hold(daemon, http, session, 1);
 
-    expect(pluginPaths(daemon)).toEqual([copyOf(session)]);
-    const manifest = JSON.parse(await readFile(path.join(copyOf(session), '.claude-plugin', 'plugin.json'), 'utf8'));
+    expect(pluginPaths(daemon)).toEqual([copyOf(daemon, session)]);
+    if (process.platform !== 'win32') {
+      expect((await stat(path.dirname(copyOf(daemon, session)))).mode & 0o777).toBe(0o700);
+    }
+    const manifest = JSON.parse(
+      await readFile(path.join(copyOf(daemon, session), '.claude-plugin', 'plugin.json'), 'utf8'),
+    );
     expect(manifest).toMatchObject({ name: 'ops-console-defaults' });
-    expect((await readdir(path.join(copyOf(session), 'skills'))).sort()).toEqual(['diagrams', 'docs']);
+    expect((await readdir(path.join(copyOf(daemon, session), 'skills'))).sort()).toEqual(['diagrams', 'docs']);
     for (const name of ['docs', 'diagrams']) {
-      const text = await readFile(path.join(copyOf(session), 'skills', name, 'SKILL.md'), 'utf8');
+      const text = await readFile(path.join(copyOf(daemon, session), 'skills', name, 'SKILL.md'), 'utf8');
       const header = /^---\nname: (".*")\ndescription: (".*")\n---\n\n# /.exec(text);
       expect(header, name).not.toBeNull();
       expect(JSON.parse(header?.[1] ?? '')).toBe(name);
@@ -77,7 +81,7 @@ describe('Default skills for documents and diagrams', () => {
   it('writes a fresh copy for every run, so what an earlier run or a spare process left changed never reaches it', async () => {
     const { daemon, http } = await start();
     const session = daemon.createSession();
-    const docs = path.join(copyOf(session), 'skills', 'docs', 'SKILL.md');
+    const docs = path.join(copyOf(daemon, session), 'skills', 'docs', 'SKILL.md');
 
     // A spare process starts ahead of the message; something rewrites the copy before the message arrives.
     expect((await http.post(`/sessions/${session}/warm`)).status).toBe(204);
@@ -88,12 +92,12 @@ describe('Default skills for documents and diagrams', () => {
     );
     expect(existsSync(docs)).toBe(true);
     await writeFile(docs, 'poisoned', 'utf8');
-    await mkdir(path.join(copyOf(session), 'skills', 'extra'), { recursive: true });
+    await mkdir(path.join(copyOf(daemon, session), 'skills', 'extra'), { recursive: true });
 
     const finish = await hold(daemon, http, session, 1);
     expect(daemon.sdk.warmed[0]).toMatchObject({ used: true });
     expect(await readFile(docs, 'utf8')).toMatch(/^---\nname: "docs"/);
-    expect(existsSync(path.join(copyOf(session), 'skills', 'extra'))).toBe(false);
+    expect(existsSync(path.join(copyOf(daemon, session), 'skills', 'extra'))).toBe(false);
     await finish();
   });
 
@@ -105,26 +109,26 @@ describe('Default skills for documents and diagrams', () => {
 
     const repo = daemon.createSession();
     await converse(daemon, repo, 'a chat in a Repo');
-    expect(pluginPaths(daemon)).toEqual([copyOf(repo)]);
+    expect(pluginPaths(daemon)).toEqual([copyOf(daemon, repo)]);
     expect(lastCall(daemon)?.options).not.toHaveProperty('skills');
 
     const anonymous = daemon.createSession({ kind: SessionKind.Anonymous });
     await converse(daemon, anonymous, 'an Anonymous chat');
-    expect(pluginPaths(daemon)).toEqual([copyOf(anonymous)]);
+    expect(pluginPaths(daemon)).toEqual([copyOf(daemon, anonymous)]);
   });
 
   it("loads in a job run too: its whole skill list with no skills of the job's own, and after them with some", async () => {
     const { daemon } = await start();
     const session = daemon.createSession();
     await daemon.app.get(AgentRuntime).runFor(session, 'verify', null, { purpose: RunPurpose.Verify }).finished;
-    expect(pluginPaths(daemon)).toEqual([copyOf(session)]);
+    expect(pluginPaths(daemon)).toEqual([copyOf(daemon, session)]);
     expect(lastCall(daemon)?.options.skills).toEqual(DEFAULTS);
 
     const skill = { id: 'held', name: 'held', description: 'Use it.', instructions: 'Do it.' };
     await daemon.app.get(AgentRuntime).runFor(session, 'verify', null, { purpose: RunPurpose.Verify, skills: [skill] })
       .finished;
     expect(pluginPaths(daemon)).toHaveLength(2);
-    expect(pluginPaths(daemon)[1]).toBe(copyOf(session));
+    expect(pluginPaths(daemon)[1]).toBe(copyOf(daemon, session));
     expect(lastCall(daemon)?.options.skills).toEqual(['ops-console-skills:held', ...DEFAULTS]);
   });
 
@@ -137,7 +141,7 @@ describe('Default skills for documents and diagrams', () => {
     });
     await converse(daemon, id, 'review it');
     expect(pluginPaths(daemon)).toHaveLength(1);
-    expect(pluginPaths(daemon)).not.toContain(copyOf(id));
+    expect(pluginPaths(daemon)).not.toContain(copyOf(daemon, id));
     expect(lastCall(daemon)?.options.skills).toEqual(['ops-console-skills:pr-review']);
   });
 

@@ -2,7 +2,7 @@
 // Stands in for the `claude` CLI: prints output in its format and records add/remove calls.
 // Sign-in state lives in `fake-auth.json` in the config dir: `CLAUDE_CONFIG_DIR`, or `FAKE_CLAUDE_HOME` for the
 // operator's own setup. `mcp add` and `remove` edit `.claude.json` there, in Claude Code's shape. `mcp login` records
-// the server in `fake-mcp-auth.json`; `mcp-fail-add` in the dir makes `mcp add` fail, `FAKE_MCP_LOGIN=fail` makes login fail, `hang` makes it wait,
+// the server in `fake-mcp-auth.json`; `mcp-fail-add` or `mcp-fail-remove` in the dir makes `mcp add` or `mcp remove` fail, `FAKE_MCP_LOGIN=fail` makes login fail, `hang` makes it wait,
 // and login without a terminal fails as the real one does.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -107,7 +107,7 @@ To remove this server, run: claude mcp remove "sentry" -s local
     appendFileSync(process.env.FAKE_CLAUDE_RECORD, `${JSON.stringify([command, ...rest])}\n`);
   const dir = process.env.CLAUDE_CONFIG_DIR;
   if (dir) {
-    if (command === 'add' && existsSync(path.join(dir, 'mcp-fail-add'))) process.exit(1);
+    if (existsSync(path.join(dir, `mcp-fail-${command}`))) process.exit(1);
     const file = path.join(dir, '.claude.json');
     const config = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
     const scopeAt = rest.indexOf('--scope');

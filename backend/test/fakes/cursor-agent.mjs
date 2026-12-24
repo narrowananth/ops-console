@@ -81,7 +81,10 @@ function acp() {
           kind: step.tool.kind,
           rawInput: step.tool.rawInput ?? {},
         };
-        update(params.sessionId, { sessionUpdate: 'tool_call', status: 'pending', ...call });
+        // `late` holds the input back from the first message, as Cursor does while it still writes the call.
+        const first = step.tool.late ? { ...call, rawInput: {} } : call;
+        update(params.sessionId, { sessionUpdate: 'tool_call', status: 'pending', ...first });
+        if (step.tool.late) update(params.sessionId, { sessionUpdate: 'tool_call_update', ...call });
         let allowed = true;
         if (step.tool.ask) {
           const answer = await ask('session/request_permission', {

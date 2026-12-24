@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { redact } from '../action-log/redact';
 import { execProgram } from '../common/platform';
+import { maskSecrets } from '../secrets/secret-values';
 
 const exec = execProgram;
 
@@ -97,6 +98,6 @@ export async function runCli(
 }
 
 function cap(text: string): string {
-  const safe = redact(text);
+  const safe = redact(maskSecrets(text));
   return safe.length > OUTPUT_CHARS ? `${safe.slice(0, OUTPUT_CHARS)}\n… cut at ${OUTPUT_CHARS} characters.` : safe;
 }

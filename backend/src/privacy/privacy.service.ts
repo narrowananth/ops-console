@@ -134,9 +134,10 @@ export class PrivacyService {
       (await fileBytes(`${this.store.file}-wal`)) +
       (await fileBytes(`${this.store.file}-shm`));
     const transcriptBytes = async () => {
-      const each = await Promise.all(
-        this.accounts.all().map((account) => diskUse(path.join(account.configDir, 'projects'))),
-      );
+      const each = await Promise.all([
+        ...this.accounts.all().map((account) => diskUse(path.join(account.configDir, 'projects'))),
+        ...this.accounts.codexHomes().map((home) => diskUse(path.join(home, 'sessions'))),
+      ]);
       return each.reduce((sum, bytes) => sum + bytes, 0);
     };
     const perSession = async (kind: PerSession) => {

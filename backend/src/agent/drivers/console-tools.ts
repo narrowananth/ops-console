@@ -1,8 +1,11 @@
 import type { McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-sdk';
 import { Inject, Injectable } from '@nestjs/common';
 import { AccessMode, ActionKind, FeedbackMode, type LogSource, RunPurpose } from '@ops-console/shared';
+import { eq } from 'drizzle-orm';
 import { redact } from '../../action-log/redact';
+import { sessions } from '../../db/schema';
 import { STORE, type Store } from '../../db/store';
+import { maskSecrets } from '../../secrets/secret-values';
 import {
   ANSWER_SESSION_QUESTION_TOOL,
   CANCEL_SESSIONS_TOOL,
@@ -52,6 +55,8 @@ import { SET_THEME_TOOL, setThemeInputSchema, type ThemeTools } from '../theme-t
 export type RunConsoleTools = {
   /** The tool groups offered, for a run's options key. */
   names: string[];
+  /** The tools the server lists, each as `mcp__ops-console__<tool>`. */
+  toolNames: string[];
   /** Whether the Setup tools are among them, so the run is told about them. */
   setup: boolean;
   /** The `ops-console` MCP server with those tools; null when the run gets none. */
@@ -129,9 +134,11 @@ export class ConsoleTools {
       this.spawner?.offers(run.sessionId)
         ? this.spawner
         : null;
-    // The browser and the Session's processes: only a chat the operator started, never a job (ADR 0007).
-    const browser = operatorChat && this.browserTools?.offers(run.sessionId) ? this.browserTools : null;
-    const processes = operatorChat && this.processTools?.offers(run.sessionId) ? this.processTools : null;
+    // The browser and the Session's processes: only a chat the operator started, never a job (ADR 0007), nor a run on a
+    // pull request's code (ADR 0002).
+    const ownCode = operatorChat && !this.onPullRequestCode(run.sessionId);
+    const browser = ownCode && this.browserTools?.offers(run.sessionId) ? this.browserTools : null;
+    const processes = ownCode && this.processTools?.offers(run.sessionId) ? this.processTools : null;
     const saver = outputFolder === null ? null : this.outputs;
     // The integration CLIs run in the daemon, as the operator, in the Session's output folder.
     const integrations =
@@ -179,23 +186,29 @@ export class ConsoleTools {
     const names = Object.entries(offered)
       .filter(([, one]) => one)
       .map(([name]) => name);
-    return {
-      names,
-      setup: setup !== null,
-      server:
-        names.length === 0
-          ? null
-          : consoleToolsServer(
-              { ...offered, spawnCallId: () => run.spawnCallIds.shift() ?? '', signal: run.abort.signal },
-              run.sessionId,
-            ),
-    };
+    if (names.length === 0) return { names, toolNames: [], setup: false, server: null };
+    const { server, toolNames } = consoleToolsServer(
+      { ...offered, spawnCallId: () => run.spawnCallIds.shift() ?? '', signal: run.abort.signal },
+      run.sessionId,
+    );
+    return { names, toolNames, setup: setup !== null, server };
+  }
+
+  /** Whether the Session works on a pull request's code. A side chat works in its Session's folder. */
+  private onPullRequestCode(sessionId: string): boolean {
+    const session = this.store.db
+      .select({ prNumber: sessions.prNumber, sideChatOf: sessions.sideChatOf })
+      .from(sessions)
+      .where(eq(sessions.id, sessionId))
+      .get();
+    if (session?.sideChatOf) return this.onPullRequestCode(session.sideChatOf);
+    return session !== undefined && session.prNumber !== null;
   }
 
   /**
    * What the Action Log records for a call to one of the console's own tools (`toolName` as `mcp__ops-console__<tool>`);
-   * null for a call it does not record here: opening a pull request (the opener records its push), joining a Repo,
-   * spawning Sessions, saving a file, and a call whose input the tool refuses. `stepId` is the call's step, which the
+   * null for a call it does not record here: opening a pull request (the opener records its push), a tool that only
+   * reads what the console holds, and a call whose input the tool refuses. `stepId` is the call's step, which the
    * Sessions a `spawn_sessions` call starts are tied to.
    */
   loggedCall(run: Run, toolName: string, toolInput: Record<string, unknown>, stepId: string): ConsoleToolCall | null {
@@ -213,7 +226,7 @@ export class ConsoleTools {
         ? {
             kind: ActionKind.Message,
             target: `session ${parsed.data.session_id}`,
-            command: `send_to_session ${parsed.data.session_id}: ${redact(parsed.data.text).slice(0, 500)}`,
+            command: `send_to_session ${parsed.data.session_id}: ${redact(maskSecrets(parsed.data.text)).slice(0, 500)}`,
           }
         : null;
     }
@@ -292,7 +305,7 @@ export class ConsoleTools {
         ? {
             kind: ActionKind.Query,
             target: 'session browser',
-            command: `browser_evaluate ${parsed.data.script.slice(0, 500)}`,
+            command: `browser_evaluate ${redact(maskSecrets(parsed.data.script)).slice(0, 500)}`,
           }
         : null;
     }

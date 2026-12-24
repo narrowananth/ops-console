@@ -273,7 +273,10 @@ export async function runSpawnSessions(
   }
 }
 
-/** The console's tools for one run. Each runs at once in every Access mode; the runtime's PreToolUse hook logs the calls. */
+/**
+ * The console's tools for one run and their names as `mcp__ops-console__<tool>`. Each runs at once in every Access mode;
+ * the run's driver logs the calls.
+ */
 export function consoleToolsServer(
   tools: {
     opener: PullRequestOpener | null;
@@ -307,7 +310,7 @@ export function consoleToolsServer(
     signal?: AbortSignal;
   },
   sessionId: string,
-): McpSdkServerConfigWithInstance {
+): { server: McpSdkServerConfigWithInstance; toolNames: string[] } {
   const {
     opener,
     prAction = null,
@@ -328,7 +331,7 @@ export function consoleToolsServer(
     feedback = null,
     signal,
   } = tools;
-  return createSdkMcpServer({
+  const config = {
     name: CONSOLE_TOOLS_SERVER,
     tools: [
       ...(opener
@@ -404,7 +407,11 @@ export function consoleToolsServer(
       ...(theme ? themeTools(theme) : []),
       ...(feedback ? [sendFeedbackTool(feedback, sessionId)] : []),
     ],
-  });
+  };
+  return {
+    server: createSdkMcpServer(config),
+    toolNames: config.tools.map(({ name }) => `mcp__${CONSOLE_TOOLS_SERVER}__${name}`),
+  };
 }
 
 /** The tool that ends a Round of this action. */

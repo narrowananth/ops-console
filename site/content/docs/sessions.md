@@ -51,7 +51,7 @@ When the agent needs you, the Session moves to Needs you and the request opens a
 
 ## Plan mode and goals
 
-Turn on Plan in the composer's settings popover. The agent reads and thinks, and asks before any edit or command. Its plan shows as a Plan card with Edit, Approve, Copy and Save. Approve turns plan mode off and sends the plan as your next message. Claude Code and Codex have plan mode.
+Turn on Plan in the composer's settings popover. The agent reads and thinks, and asks before any edit or command. Claude Code may save its own notes for the Repo without asking. Its plan shows as a Plan card with Edit, Approve, Copy and Save. Approve turns plan mode off and sends the plan as your next message. Claude Code and Codex have plan mode.
 
 `/goal <criteria>` sets a goal the agent works toward over as many turns as it takes. `/goal clear` removes it.
 

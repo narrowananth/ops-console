@@ -91,6 +91,17 @@ function routeOf(sample: Sample): { method: string; path: string } {
 }
 
 /**
+ * A Route's path in a Datadog query: `:id` matches any segment, and a character the query syntax gives a meaning is
+ * escaped. A `-` inside a value has none.
+ */
+function pathQuery(path: string): string {
+  return path
+    .split('/')
+    .map((segment) => (segment === ':id' ? '*' : segment.replace(/[\s!&|<>=(){}[\]"*?:\\#]/g, '\\$&')))
+    .join('/');
+}
+
+/**
  * The logs of one Service, newest first, as groups: one per Route and masked message. `scope` is the query that read
  * them; each group's query narrows it to its Route.
  */
@@ -99,7 +110,7 @@ export function groupLogs(logs: Sample[], scope: string): LogGroup[] {
   return groupEntries(entries, ({ statusCode, method, path }) => {
     const parts = [scope];
     if (statusCode !== null) parts.push(`@http.status_code:${statusCode}`);
-    if (method) parts.push(`@http.method:${method} @http.url_details.path:${path.replaceAll(':id', '*')}`);
+    if (method) parts.push(`@http.method:${method} @http.url_details.path:${pathQuery(path)}`);
     return parts.join(' ');
   });
 }

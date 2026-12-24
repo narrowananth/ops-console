@@ -4,18 +4,22 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   AccessMode,
+  PrAction,
   type ProjectAction,
   parseProjectFile,
   projectFileJsonSchema,
   type Repo,
   SessionKind,
   type SessionProcess,
+  Severity,
   stripLenientJson,
 } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SessionKinds } from '../src/agent/session-kinds';
 import { SessionsService } from '../src/agent/sessions.service';
 import { ConnectorsModule } from '../src/connectors/connectors.module';
+import { alerts, routes, services } from '../src/db/schema';
+import { STORE, type Store } from '../src/db/store';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { ProcessesModule } from '../src/processes/processes.module';
 import { ReposModule } from '../src/repos/repos.module';
@@ -417,6 +421,80 @@ describe('a settle', () => {
       (found) => found.some((one) => one.state === 'exited'),
     );
     expect(list).toEqual([expect.objectContaining({ name: 'Clean', role: 'settle', exit_code: 4 })]);
+  });
+
+  /** A Session on a pull request's head commit, one of an Alert and one an agent started below Full access. */
+  async function unattendedSessions({ daemon, dir, repo }: Awaited<ReturnType<typeof start>>) {
+    const sessions = daemon.app.get(SessionsService);
+    const workspace = daemon.app.get(WorkspaceSessionsService);
+    const alertId = crypto.randomUUID();
+    daemon.app.get<Store>(STORE).write((tx) => {
+      const [serviceId, routeId, at] = [crypto.randomUUID(), crypto.randomUUID(), new Date().toISOString()];
+      tx.insert(services).values({ id: serviceId, name: 'shop', env: 'prod' }).run();
+      tx.insert(routes).values({ id: routeId, serviceId, method: 'GET', path: '/v1/items/:id' }).run();
+      tx.insert(alerts)
+        .values({
+          id: alertId,
+          routeId,
+          fingerprint: 'fingerprint',
+          severity: Severity.Low,
+          title: 'GET /v1/items/:id fails',
+          sourceQuery: 'status:error',
+          logLine: 'NullPointerException in OrderService',
+          eventCount: 1,
+          firstSeenAt: at,
+          lastSeenAt: at,
+        })
+        .run();
+    });
+    const onBranch = { kind: SessionKind.Repo, repoId: repo.id, branch: 'main' };
+    const pullRequest = sessions.create({
+      kind: SessionKind.Repo,
+      repoId: repo.id,
+      prNumber: 7,
+      prAction: { action: PrAction.Review, headSha: git(dir, 'rev-parse', 'HEAD'), threads: null },
+    });
+    const alert = sessions.write(sessions.create(onBranch).id, { alertId });
+    const parent = sessions.create({ kind: SessionKind.Anonymous });
+    const spawned = sessions.create({
+      ...onBranch,
+      access_mode: AccessMode.AcceptEdits,
+      spawnedBy: { sessionId: parent.id, callId: 'call' },
+    });
+    const ids = { pullRequest: pullRequest.id, alert: alert.id, spawned: spawned.id };
+    for (const row of [pullRequest, alert, spawned]) await workspace.ensure(row);
+    return ids;
+  }
+
+  it('runs no Settle script of the Project file for a pull request, an Alert or an agent below Full access', async () => {
+    const h = await start({
+      'ops-console.json': file({ scripts: [{ name: 'Clean', command: 'exit 4', runOnSettle: true }] }),
+    });
+    const ids = Object.values(await unattendedSessions(h));
+    // The operator's own Session settles last, and its script runs.
+    const own = (await h.session()).body.data.id as string;
+    for (const id of [...ids, own]) expect((await h.http.post(`/sessions/${id}/settle`, {})).status).toBe(200);
+    await until(
+      () => h.processes(own),
+      (list) => list.some((one) => one.state === 'exited'),
+    );
+    for (const id of ids) expect(await h.processes(id)).toEqual([]);
+  });
+
+  it("runs the Repo's own Settle Action for every one of them", async () => {
+    const h = await start({
+      'ops-console.json': file({ scripts: [{ name: 'Clean', command: 'exit 4', runOnSettle: true }] }),
+    });
+    const actions = [{ name: 'Own', command: 'exit 5', run_on_settle: true }];
+    expect((await h.http.put(`/repos/${h.repo.id}/actions`, { actions })).status).toBe(200);
+    for (const id of Object.values(await unattendedSessions(h))) {
+      await h.http.post(`/sessions/${id}/settle`, {});
+      const list = await until(
+        () => h.processes(id),
+        (found) => found.some((one) => one.state === 'exited'),
+      );
+      expect(list).toEqual([expect.objectContaining({ name: 'Own', role: 'settle', exit_code: 5 })]);
+    }
   });
 });
 

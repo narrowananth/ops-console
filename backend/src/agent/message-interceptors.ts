@@ -3,8 +3,11 @@ import type { SessionRow } from './sessions.service';
 /** What a message the console handled itself answers with: the message's id, and the side chat `/side` started. */
 export type Intercepted = { message_id: string; side_chat_id?: string };
 
-/** Returns what it did when it handled the message itself; the message then starts no run in its Session. */
-export type MessageInterceptor = (session: SessionRow, text: string) => Intercepted | null;
+/**
+ * Returns what it did when it handled the message itself; the message then starts no run in its Session. `queuedAt` is
+ * when the operator sent a message that waited in the queue; null for one sent now.
+ */
+export type MessageInterceptor = (session: SessionRow, text: string, queuedAt: string | null) => Intercepted | null;
 
 /**
  * Lets a kind's spec, and the console's own slash commands (`/side`, `/goal`, `/compact`, `/clear`), act on an operator
@@ -17,9 +20,9 @@ export class MessageInterceptors {
     this.all.push(interceptor);
   }
 
-  handle(session: SessionRow, text: string): Intercepted | null {
+  handle(session: SessionRow, text: string, queuedAt: string | null): Intercepted | null {
     for (const interceptor of this.all) {
-      const done = interceptor(session, text);
+      const done = interceptor(session, text, queuedAt);
       if (done !== null) return done;
     }
     return null;

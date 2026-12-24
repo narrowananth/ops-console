@@ -7,7 +7,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { AccessMode, Agent, Model, PrAction, ReviewVerdict } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConsoleRelay } from '../src/accounts/console-relay';
 import { AgentSignIns } from '../src/accounts/sign-in/agent-sign-ins';
 import { CONSOLE_BRIDGE_ENV } from '../src/agent/console-tools-bridge';
@@ -19,7 +19,7 @@ import { STORE, type Store } from '../src/db/store';
 import { ProcessesModule } from '../src/processes/processes.module';
 import { ProcessesService } from '../src/processes/processes.service';
 import { type AgentDaemon, api, converse, startAgentDaemon } from './agent-fixtures';
-import { tempDir } from './helpers';
+import { tempDir, writeProgram } from './helpers';
 import { node, writeFixtures } from './process-fixtures';
 
 const BACKEND = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -46,6 +46,7 @@ type Logged = {
 const running: AgentDaemon[] = [];
 afterEach(async () => {
   for (const daemon of running.splice(0)) await daemon.stop();
+  vi.unstubAllEnvs();
 });
 
 /** A daemon with a Claude account and a signed-in ChatGPT account, the browser and process tools, and the fake Codex. */
@@ -150,6 +151,42 @@ describe("a Codex run reaches the console's own tools through the Console tools 
     expect(rows).toEqual([expect.objectContaining({ command, outcome: 'ok' })]);
     expect((await api(ctx.daemon).get('/approvals')).body.data).toEqual([]);
     await ctx.daemon.app.get(ProcessesService).stopByName(id, 'api');
+  });
+
+  it('logs a saved file and an integration command once each, with how they ended', async () => {
+    const programs = await tempDir();
+    await writeProgram(
+      path.join(programs, 'gh'),
+      "#!/usr/bin/env node\nconsole.error('no such PR'); process.exit(1);\n",
+    );
+    vi.stubEnv('PATH', `${programs}${path.delimiter}${process.env.PATH}`);
+    const ctx = await start();
+    const id = ctx.codexSession();
+    const outputs = path.join(ctx.daemon.dataDir, 'outputs', id);
+    await mkdir(outputs, { recursive: true });
+    await writeFile(path.join(outputs, 'report.txt'), 'dummy report');
+    const folder = await tempDir();
+    await ctx.script([
+      [
+        call('save_file', { name: 'report.txt', folder }),
+        call('run_integration', { cli: 'gh', args: ['pr', 'comment', '1', '--body', 'dummy'] }),
+      ],
+    ]);
+    await converse(ctx.daemon, id, 'save the report and comment');
+
+    expect(await readFile(path.join(folder, 'report.txt'), 'utf8')).toBe('dummy report');
+    const rows = (await api(ctx.daemon).get(`/action-log?session_id=${id}`)).body.data;
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ command: `save_file report.txt to ${folder}`, outcome: 'ok' }),
+        expect.objectContaining({
+          command: 'in the console: gh pr comment 1 --body dummy',
+          outcome: 'failed',
+          error_message: 'no such PR',
+        }),
+      ]),
+    );
   });
 
   it("reads the Session's own conversation with read_session, as the page shows it", async () => {

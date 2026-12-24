@@ -83,6 +83,7 @@ export type NewSession = {
   access_mode?: AccessMode;
   repoId?: string;
   branch?: string;
+  /** The pull request whose code the Session works on: a `pr_review` or PR Session, or one a Fix button made. */
   prNumber?: number;
   /** A PR Session: the button its first Round was started from, the pull request's head commit it works at, and what it keeps. */
   prAction?: { action: PrAction; headSha: string; threads: string | null };
@@ -244,11 +245,18 @@ export function emitSessionUpdated(emit: Emit, row: SessionRow): void {
   });
 }
 
+/** Hears of a deleted Session: its row, and the agent's own stores of the conversations `/clear` closed. */
+type RemovedListener = (
+  id: string,
+  row: SessionRow,
+  cleared: Pick<SessionRow, 'sdkSessionId' | 'codexThreadId'>[],
+) => Promise<void> | void;
+
 @Injectable()
 export class SessionsService {
   /** Why each Session's last run failed; a restart or the next run clears it. */
   private readonly failures = new Map<string, string>();
-  private readonly removedListeners: ((id: string, row: SessionRow, cleared: string[]) => Promise<void> | void)[] = [];
+  private readonly removedListeners: RemovedListener[] = [];
   /**
    * The model a Session that names none starts on, from a Repo's own model (`repoOwn`) or the Session defaults' model,
    * moved to an agent that has an account to run on; Accounts sets it.
@@ -294,11 +302,14 @@ export class SessionsService {
     if (input.model !== undefined) this.policy.refuseAgent(agentOf(input.model));
     const repoId = input.repoId ?? null;
     const defaults = this.defaultsFor(repoId);
-    // A Repo's own default model and effort come before the console's (t3code's project default model).
+    // A Repo's own default model and effort come before the console's (t3code's project default model), except one the
+    // Managed policy locks.
     const own =
       repoId === null
         ? undefined
         : this.store.db.select().from(repoSessionDefaults).where(eq(repoSessionDefaults.repoId, repoId)).get();
+    const ownModel = this.settings.locked('session_defaults.model') ? null : own?.model;
+    const ownEffort = this.settings.locked('session_defaults.effort') ? null : own?.effort;
     return this.store.write((tx) =>
       tx
         .insert(sessions)
@@ -307,8 +318,8 @@ export class SessionsService {
           kind: input.kind,
           title: NEW_SESSION_TITLE,
           model:
-            input.model ?? (own?.model ? this.defaultModel(own.model, true) : this.defaultModel(defaults.model, false)),
-          effort: input.effort ?? own?.effort ?? defaults.effort,
+            input.model ?? (ownModel ? this.defaultModel(ownModel, true) : this.defaultModel(defaults.model, false)),
+          effort: input.effort ?? ownEffort ?? defaults.effort,
           accessMode: input.access_mode ?? withinCeiling(this.policy, defaults.access_mode),
           repoId: input.repoId ?? null,
           branch: input.branch ?? null,
@@ -731,18 +742,22 @@ export class SessionsService {
 
   /**
    * The Session's other Repos once the imported Repos its operator's message tags with `&name` are added, after the ones
-   * it has; null when that adds none. The Session's own Repo and a removed one are not added.
+   * it has; null when that adds none. The Session's own Repo and a removed one are not added, nor one that `before`, the
+   * message's text before an edit, tags too.
    */
-  withRepoMentions(row: SessionRow, text: string): string[] | null {
-    const names = mentionedRepoNames(text);
+  withRepoMentions(row: SessionRow, text: string, before = ''): string[] | null {
+    const had = mentionedRepoNames(before);
+    const names = mentionedRepoNames(text).filter((name) => !had.includes(name));
     if (names.length === 0) return null;
-    const have = extraRepoIds(row);
-    const added = this.store.db
+    const known = this.store.db
       .select({ id: repos.id, name: repos.name })
       .from(repos)
-      .where(and(inArray(repos.name, names), isNull(repos.removedAt)))
-      .all()
-      .filter((repo) => repo.id !== row.repoId && !have.includes(repo.id))
+      .where(isNull(repos.removedAt))
+      .all();
+    // One removed since it was opened is left out: a Session takes no removed Repo.
+    const have = extraRepoIds(row).filter((id) => known.some((repo) => repo.id === id));
+    const added = known
+      .filter((repo) => names.includes(repo.name) && repo.id !== row.repoId && !have.includes(repo.id))
       .sort((a, b) => names.indexOf(a.name) - names.indexOf(b.name))
       .map((repo) => repo.id);
     return added.length === 0 ? null : [...have, ...added];
@@ -779,7 +794,7 @@ export class SessionsService {
   }
 
   /** Runs after a Session is deleted, for what lives outside the database: browser tabs, processes, the transcript. */
-  onRemoved(listener: (id: string, row: SessionRow, cleared: string[]) => Promise<void> | void): void {
+  onRemoved(listener: RemovedListener): void {
     this.removedListeners.push(listener);
   }
 
@@ -795,11 +810,10 @@ export class SessionsService {
     for (const chat of sideChats) this.remove(chat.id);
     // The transcripts of conversations `/clear` closed, which go with the Session.
     const cleared = this.store.db
-      .select({ sdkSessionId: clearedConversations.sdkSessionId })
+      .select({ sdkSessionId: clearedConversations.sdkSessionId, codexThreadId: clearedConversations.codexThreadId })
       .from(clearedConversations)
       .where(eq(clearedConversations.sessionId, id))
-      .all()
-      .flatMap((one) => (one.sdkSessionId === null ? [] : [one.sdkSessionId]));
+      .all();
     this.store.write((tx) => tx.delete(sessions).where(eq(sessions.id, id)).run());
     void this.kinds
       .get(row.kind)
@@ -821,7 +835,7 @@ function checkKindFields(input: NewSession): void {
     input.kind === SessionKind.Repo
       ? input.prAction !== undefined
         ? hasRepo && hasPr && !hasBranch
-        : hasRepo && hasBranch && !hasPr
+        : hasRepo && hasBranch
       : input.kind === SessionKind.PrReview
         ? hasRepo && hasPr && !hasBranch
         : input.kind === SessionKind.Anonymous

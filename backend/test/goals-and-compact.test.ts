@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AccessMode, Agent, Model } from '@ops-console/shared';
+import { AccessMode, Agent, InteractionMode, Model } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AgentSignIns } from '../src/accounts/sign-in/agent-sign-ins';
 import { type AgentDaemon, api, converse, gate, startAgentDaemon, until } from './agent-fixtures';
@@ -225,6 +225,17 @@ describe('goals and /compact on Codex', () => {
     const long = await api(daemon).post(`/sessions/${id}/messages`, { text: `/goal ${'x'.repeat(4001)}` });
     expect(long.status).toBe(409);
     expect(long.body.error.message).toMatch(/at most 4000/);
+  });
+
+  it('refuses to set or resume a goal in plan mode, whose turns would work outside it', async () => {
+    const { daemon, codex, id } = await codexDaemon();
+    await api(daemon).patch(`/sessions/${id}`, { interaction_mode: InteractionMode.Plan });
+    for (const text of ['/goal ship it', '/goal resume']) {
+      const refused = await api(daemon).post(`/sessions/${id}/messages`, { text });
+      expect(refused.status).toBe(409);
+      expect(refused.body.error.message).toMatch(/Leave plan mode, then send \/goal again/);
+    }
+    expect(await codex.sent('thread/goal/set')).toHaveLength(0);
   });
 
   it('compacts the thread with thread/compact/start', async () => {

@@ -2,15 +2,29 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   AccessMode,
+  Agent,
   InteractionMode,
   Model,
   PLAN_IMPLEMENTATION_PROMPT_PREFIX,
   planFileName,
+  planTitle,
 } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
-import { type AgentDaemon, api, converse, startAgentDaemon, until } from './agent-fixtures';
+import { AccountsService } from '../src/accounts/accounts.service';
+import { ResumeAtReset } from '../src/agent/resume-at-reset';
+import {
+  type AgentDaemon,
+  api,
+  converse,
+  signIn,
+  startAgentDaemon,
+  startWithGeminiAccount,
+  until,
+} from './agent-fixtures';
+import type { Step } from './fakes/agent-sdk';
+import { cpuTime } from './helpers';
 
-const running: AgentDaemon[] = [];
+const running: { stop: () => Promise<void> }[] = [];
 afterEach(async () => {
   for (const daemon of running.splice(0)) await daemon.stop();
 });
@@ -130,11 +144,113 @@ describe('plan mode on Claude Code (plan-mode)', () => {
   });
 });
 
+describe('a plan run and the accounts that run out', () => {
+  const EDIT = { tool: 'Edit', input: { file_path: '/repo/a.ts', old_string: 'a', new_string: 'b' } };
+  /** The account's 5-hour window fills, resets in an hour, and the next request is refused. */
+  const LIMIT: Step[] = [
+    { rateLimit: { status: 'rejected', five_hour: { pct: 100, resetsInHours: 1 } } },
+    { rejected: true },
+  ];
+
+  async function startWithGemini() {
+    const started = await startWithGeminiAccount();
+    running.push(started);
+    return started;
+  }
+
+  it('ends at its limit on Claude Code and starts again in plan mode after the reset', async () => {
+    const { daemon } = await startWithGemini();
+    const id = await planSession(daemon);
+    daemon.sdk.script(...LIMIT);
+    const ended = await converse(daemon, id, 'why does checkout fail?');
+    expect(ended).toMatchObject({ state: 'failed', agent: Agent.Claude, interaction_mode: 'plan' });
+    expect(daemon.sdk.calls.map((call) => call.options.permissionMode)).toEqual(['plan']);
+
+    daemon.sdk.script(EDIT);
+    await daemon.app.get(ResumeAtReset).tick(new Date(Date.now() + 3_700_000));
+    const [pending] = await until(
+      async () => (await api(daemon).get('/approvals?status=pending')).body.data as { id: string }[],
+      (list) => list.length === 1,
+      'the Approval of the resumed run',
+    );
+    expect(daemon.sdk.calls.at(-1)?.options.permissionMode).toBe('plan');
+    await api(daemon).post(`/approvals/${pending?.id}/decision`, { decision: 'denied' });
+    expect(daemon.sdk.ran).toEqual([]);
+  });
+
+  it.each([{ ranBefore: true }, { ranBefore: false }])(
+    'starts on Claude Code with every Claude account spent (ran before: $ranBefore)',
+    async ({ ranBefore }) => {
+      const { daemon } = await startWithGemini();
+      const id = await planSession(daemon);
+      if (ranBefore) await converse(daemon, id, 'first');
+      const resetsAt = new Date(Date.now() + 3_600_000).toISOString();
+      daemon.usage.set(daemon.home, { fiveHour: { pct: 100, resetsAt }, weekly: { pct: 20, resetsAt } });
+      await daemon.app.get(AccountsService).pollUsage();
+      daemon.sdk.script(...LIMIT);
+      const ended = await converse(daemon, id, 'why does checkout fail?');
+      expect(ended).toMatchObject({ state: 'failed', agent: Agent.Claude });
+      expect(daemon.sdk.calls.at(-1)?.options.permissionMode).toBe('plan');
+    },
+  );
+
+  it('moves to another Claude account in plan mode, and a run in default mode moves to the other agent', async () => {
+    const { daemon, gemini } = await startWithGemini();
+    const second = (await api(daemon).post('/agent-accounts')).body.data.account.id as string;
+    const secondDir = path.join(daemon.dataDir, 'accounts', second);
+    await signIn(secondDir, 'second@example.com');
+    await api(daemon).post(`/agent-accounts/${second}/checks`);
+    const id = await planSession(daemon);
+    daemon.sdk.script(...LIMIT);
+    daemon.sdk.script({ text: 'planned' });
+    expect(await converse(daemon, id, 'plan it')).toMatchObject({ state: 'idle', agent: Agent.Claude });
+    expect(daemon.sdk.calls.map((call) => [call.configDir, call.options.permissionMode])).toEqual([
+      [daemon.home, 'plan'],
+      [secondDir, 'plan'],
+    ]);
+
+    daemon.sdk.script(...LIMIT);
+    daemon.sdk.script({ text: 'done' });
+    const ordinary = await converse(daemon, daemon.createSession({ access_mode: AccessMode.Full }), 'fix it');
+    expect(ordinary).toMatchObject({ state: 'idle', agent: Agent.Gemini, account_id: gemini });
+  });
+});
+
 describe('planFileName', () => {
   it('slugs the first heading, and falls back to plan.md', () => {
     expect(planFileName('Intro\n\n## Ship *the* Café fix!\nbody')).toBe('ship-the-cafe-fix.md');
     expect(planFileName('no heading here')).toBe('plan.md');
     expect(planFileName('# CON')).toBe('con-plan.md');
     expect(planFileName(`# ${'a'.repeat(400)}`)).toBe(`${'a'.repeat(240)}.md`);
+    expect(planFileName(`# ${'я'.repeat(400)}`)).toBe(`${'я'.repeat(120)}.md`);
+  });
+
+  it('names a plan with a very long heading in a moment', async () => {
+    let name = '';
+    expect(
+      await cpuTime(() => {
+        name = planFileName(`# ${'a'.repeat(100_000)}`);
+      }),
+    ).toBeLessThan(1000);
+    expect(name).toBe(`${'a'.repeat(240)}.md`);
+  });
+});
+
+describe('planTitle', () => {
+  it('reads the heading without its marks', () => {
+    expect(planTitle('intro\n  ##  Ship *it*  ##  \nbody')).toBe('Ship it');
+    expect(planTitle('# Use C#')).toBe('Use C#');
+    expect(planTitle('# #\n')).toBe('#');
+    expect(planTitle('#hashtag\n####### seven')).toBeNull();
+  });
+
+  it('reads a heading with a long run of spaces in a moment', async () => {
+    let title: string | null = null;
+    expect(
+      await cpuTime(() => {
+        title = planTitle(`# a${' '.repeat(100_000)}b`);
+      }),
+    ).toBeLessThan(1000);
+    expect(title).toBe(`a${' '.repeat(100_000)}b`);
   });
 });

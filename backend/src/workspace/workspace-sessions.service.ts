@@ -176,7 +176,8 @@ export class WorkspaceSessionsService {
     for (const row of rows) this.gitChanged(row.id);
   }
 
-  async create(input: CreateRepoSession): Promise<Session> {
+  /** `prNumber` marks a Session a pull request's Fix button makes: it works on that pull request's code. */
+  async create(input: CreateRepoSession, prNumber?: number): Promise<Session> {
     const folder = this.folder(input.repo_id);
     const repoRow = this.repoRow(input.repo_id);
     const mode = input.workspace_mode ?? WorkspaceMode.Worktree;
@@ -206,13 +207,15 @@ export class WorkspaceSessionsService {
       }
     }
     if (mode === WorkspaceMode.Folder) await this.checkOutInFolder(folder, input.branch);
+    const repoAccess = this.settings.locked('session_defaults.access_mode') ? null : repoRow?.defaultAccessMode;
     const row = this.sessions.create({
       kind: SessionKind.Repo,
       repoId: input.repo_id,
       branch: input.branch,
+      prNumber,
       model: input.model,
       effort: input.effort,
-      access_mode: input.access_mode ?? repoRow?.defaultAccessMode ?? undefined,
+      access_mode: input.access_mode ?? repoAccess ?? undefined,
       workspaceMode: mode,
     });
     if (mode === WorkspaceMode.Folder) return this.sessions.view(row);

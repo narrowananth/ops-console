@@ -233,15 +233,16 @@ _Avoid_: auto-continue
 **Access mode**:
 What the agent may do in a Session without asking: Full access (the default), Supervised, Auto-accept edits or Auto.
 Full access asks nothing, except in plan mode. In the other three, and in Full access while the Interaction mode is
-plan, Claude Code's own edit and command prompts reach the operator as Approvals. The console asks nothing on its own
-account in any mode: its tools run at once.
+plan, Claude Code's own edit and command prompts reach the operator as Approvals. Claude Code may save its own notes for
+a Repo with no Approval in any mode. The console asks nothing on its own account in any mode: its tools run at once.
 _Avoid_: permission mode (Claude Code's own setting, which the Access mode and the Interaction mode pick together)
 
 **Interaction mode**:
-How the agent works through a Session's next messages, beside its Access mode: default (work as usual) or plan (read
-and propose a plan, change nothing). It is set through `PATCH /sessions/:id` (`interaction_mode`) and applies from the
-next message the operator sends; the composer shows it but has no switch for it now. A Trigger, a Verification and a PR
-Round always run in default. Claude Code and Codex have plan mode; Cursor and the harness agents do not.
+How the agent works through a Session's next messages, beside its Access mode: default (work as usual) or plan (read and
+propose a plan, change nothing, though Claude Code may save its own notes). It is set through `PATCH /sessions/:id`
+(`interaction_mode`) and applies from the next message the operator sends; the composer shows it but has no switch for
+it now. A Trigger, a Verification and a PR Round always run in default. Claude Code and Codex have plan mode; Cursor and
+the harness agents do not.
 _Avoid_: plan permission, planning mode
 
 **Plan card**:
@@ -740,7 +741,8 @@ the Session is deleted or the daemon exits, and shows in the Terminals dock.
 **Project file**:
 A Repo's checked-in `ops-console.json`, t3code's `t3.json` under the console's name: the Repo's Actions, how a Session
 worktree is checked out (sparse patterns, ignored files to copy), its icon, and repositories an import of its folder
-leaves out. The console reads it each time it needs it; an invalid one is ignored whole. PR Sessions never run it.
+leaves out. The console reads it each time it needs it; an invalid one is ignored whole. PR Sessions and a pull
+request's Fix sessions never run it.
 _Avoid_: t3.json, project config
 
 **Action**:
@@ -869,8 +871,9 @@ them. A row's own Reset puts back one. A Repo's own settings stay.
 **Repo override**:
 A Repo's own value of one of the daemon settings a Repo can set: its default model, effort and Access mode, its text
 generation choices, its auto-settle rules and Carry on runs after a restart. It
-wins over the console's value for the Repo's Sessions. Settings shows a Repo's values when it is picked in Settings
-for; each row there is Overridden or Inherited, and Reset makes it inherit again.
+wins over the console's value for the Repo's Sessions, unless the Managed policy locks the setting. Settings shows a
+Repo's values when it is picked in Settings for; each row there is Overridden or Inherited, and Reset makes it inherit
+again.
 _Avoid_: project setting, scoped setting
 
 **Sidebar**:
@@ -1349,7 +1352,8 @@ no header, so a video streams and seeks without loading whole.
 
 **Server-internal file**:
 A file in the console's own data that no route naming a file, and no `read_local_file`, will read: `runtime.json`,
-`service.env`, the database files in the data folder, and `/dev/fd`.
+`service.env`, the database files in the data folder and the copy an update keeps in `db-backup/`, the pages
+`ops-console open` writes to `open-pages/`, and `/dev/fd`.
 
 **Session token**:
 The per-start credential in the runtime file. Every API request and socket carries it; `ops-console open` brings it to

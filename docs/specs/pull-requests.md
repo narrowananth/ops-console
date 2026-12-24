@@ -61,7 +61,8 @@ and Viewed ticks on hosts that keep none.
 14. Posting a comment, a reply, a resolve or a delete goes to the host and, on success, into the kept list and detail.
     An inline comment attaches to the current head commit. Resolve takes a thread's first comment (a reply is
     `invalid_state`). Delete and Edit take only an `is_mine` comment (the operator's or the agent's), else `invalid_state`
-    before the host is asked; an unknown id is `not_found`.
+    before the host is asked; an unknown id is `not_found`. A stored secret in what the operator writes goes to the host
+    masked: in a comment, a reply, a review with its line comments, and an edit of a comment, title or description.
 15. A review (`POST .../reviews`) needs a body unless it approves or carries pending comments. Approve and request changes
     on the operator's own pull request are `invalid_state`. With `expected_head_sha` a moved head is `head_moved`.
     Pending line comments go with the review in one batch on a host with batch review, else one by one before it.
@@ -77,7 +78,10 @@ and Viewed ticks on hosts that keep none.
 18. Viewed ticks go to the host where it keeps them, else to `pr_viewed_files`, so every browser sees them.
 19. Fix sessions (`POST .../fix-sessions`, open pull requests only) start a `repo` Session on the pull request's branch
     with a prompt the console writes: `failing_checks` names the failing checks and their links, `conflicts` the
-    conflicting files, `finding` a review finding. The agent commits and is told not to push.
+    conflicting files, `finding` a review finding. The agent commits and is told not to push. The Session names the pull
+    request (`pr_number`) and works on its code: it starts no Setup or Settle script of the branch's Project file, and no
+    message in it loads the branch's settings, hooks, servers or CLAUDE.md, or gives the agent a browser or process tool.
+    Auto-settle follows the pull request.
 20. A pull request link of an imported Repo in agent text shows a hover card (`GET /pull-request-preview`): title, slug
     and number, state, branch into base, checks and review, read once and kept a minute.
 
@@ -270,7 +274,7 @@ and Viewed ticks on hosts that keep none.
 - The console posts for the agent only after a button press for that Round or a reply in a thread the agent started,
   and pushes only the pull request's own branch, never forced, with an Action Log row before each post, push and git step.
 - In an Address comments Round only, the ticked comments are change requests; everywhere else pull request text is
-  data. The PR Session loads nothing from the pull request's code.
+  data. The PR Session and a Fix session load nothing from the pull request's code.
 - Text from a pull request, a bot or the agent renders with no script or style: `script`, `style` and `iframe` drop with
   their content, other unknown tags keep their text, `on*` and `style` attributes drop, and `javascript:` and `data:`
   addresses never reach the page.
@@ -279,7 +283,7 @@ and Viewed ticks on hosts that keep none.
 
 `backend/src/db/schema.ts` holds the tables. Not obvious from it:
 
-- `sessions.pr_number`: the pull request of a `pr_review` or PR Session. `sessions.pr_action`, `pr_action_head_sha`,
+- `sessions.pr_number`: the pull request of a `pr_review`, PR or Fix session. `sessions.pr_action`, `pr_action_head_sha`,
   `pr_action_threads` (JSON: per thread `comment_id`, `file_path`, `line`, `author`, `excerpt`, `outcome`, `reply`,
   `reply_comment_id`, `resolved`; for a review `{ note, base_branch, base_sha }`), `pr_action_commit_sha` and
   `pr_action_submitted_at` describe the current Round and are overwritten when one starts. A PR Session is found by the
@@ -364,9 +368,9 @@ session_id, state }`.
 ## Tests
 
 - `backend/test/workspace.test.ts`: 5 to 16, 40. `bitbucket-host.test.ts`: the Bitbucket adapter against a fake `bkt`.
-- `backend/test/pr-host-actions.test.ts`, `pr-comment-fields.test.ts`: 2, 15 to 20.
+- `backend/test/pr-host-actions.test.ts`, `pr-comment-fields.test.ts`: 2, 14 to 20.
 - `backend/test/pull-request-opening.test.ts`: 21 to 28.
-- `backend/test/pr-actions.test.ts`: 29 to 39, 41.
+- `backend/test/pr-actions.test.ts`: 19, 29 to 39, 41.
 - `frontend/e2e/pr-thread-actions.spec.ts`: 45, 49 to 53, 55. `pr-host-actions.spec.ts`, `pr-checks.spec.ts`,
   `pr-people-and-comments.spec.ts`, `pr-pending-review.spec.ts`, `pr-viewed.spec.ts`, `pr-stack.spec.ts`: 46, 47, 51,
   52, 54, 55. `pr-link-preview.spec.ts`: 20. `pr-html-rendering.spec.ts`, `viewer-parsers.spec.ts`: 58. `pr-scroll.spec.ts`:

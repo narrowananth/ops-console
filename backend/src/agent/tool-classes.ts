@@ -1,6 +1,7 @@
 import { CONNECTOR_SERVERS, ConnectorId } from '@ops-console/shared';
 import { mcpTool } from '../action-log/classify';
 import { redact } from '../action-log/redact';
+import { maskSecrets } from '../secrets/secret-values';
 
 /**
  * The Connector servers whose calls carry page content: a page, a story, a document. The Action Log records each call
@@ -111,7 +112,7 @@ function microsoft365Pieces(input: Record<string, unknown>): string[] {
   const to = ['toRecipients', 'ccRecipients', 'bccRecipients', 'attendees'].flatMap((key) =>
     addressesOf(fieldOf(message, key)),
   );
-  if (to.length > 0) out.push(`to ${cap(redact(to.join(', ')))}`);
+  if (to.length > 0) out.push(`to ${cap(to.join(', '))}`);
   const requests = fieldOf(body, 'requests');
   const searches = [
     input.$search,
@@ -225,7 +226,11 @@ const MAIN_INPUT =
   /^(?:.*_ids?|.*[a-z]Ids?|ids?|.*_name|run_type|title|name|text|content|new_str|comment|rich_text|query|sql|command|archived|archive)$/;
 const IS_ID = /(?:^|_)ids?$|[a-z]Ids?$/;
 
-const cap = (text: string) => (text.length > CAP ? `${text.slice(0, CAP)}…` : text);
+/** Masked, then cut: a cut first could leave half a secret. */
+const cap = (text: string) => {
+  const safe = redact(maskSecrets(text));
+  return safe.length > CAP ? `${safe.slice(0, CAP)}…` : safe;
+};
 
 /** The names of a list of `{ key, value }` pairs, such as environment variables; null for any other value. */
 function pairNames(value: unknown): string[] | null {
@@ -241,14 +246,14 @@ function pairNames(value: unknown): string[] | null {
 
 /** One input as the row shows it: an id with its name, anything else quoted; capped and redacted. */
 const piece = (key: string, value: string | number | boolean): string =>
-  IS_ID.test(key) ? `${key} ${cap(redact(String(value)))}` : `"${cap(redact(String(value)))}"`;
+  IS_ID.test(key) ? `${key} ${cap(String(value))}` : `"${cap(String(value))}"`;
 
 function mainInputs(value: unknown, key: string, depth: number, out: string[]): void {
   if (out.length >= PIECES) return;
   const names = pairNames(value);
   if (names) {
     // A list of pairs shows its names only: the values are the secrets.
-    out.push(`${key} ${cap(redact(names.join(', ')))}`);
+    out.push(`${key} ${cap(names.join(', '))}`);
   } else if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
     if (MAIN_INPUT.test(key)) out.push(piece(key, value));
   } else if (Array.isArray(value)) {
@@ -270,7 +275,7 @@ export function callSummary(server: string, tool: string, input: Record<string, 
       if (typeof value === 'string' || typeof value === 'number') inputs.push(piece(key, value));
       else if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
         const names = Object.keys(value);
-        if (names.length > 0) inputs.push(`${key} ${cap(redact(names.join(', ')))}`);
+        if (names.length > 0) inputs.push(`${key} ${cap(names.join(', '))}`);
       }
     }
   } else mainInputs(input, '', 0, inputs);

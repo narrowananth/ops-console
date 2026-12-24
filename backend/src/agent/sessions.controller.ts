@@ -338,8 +338,8 @@ export class SessionsController {
   @HttpCode(200)
   async queue(@Param() params: unknown, @Body() body: unknown): Promise<{ data: FollowUp }> {
     const { id } = parseInput(idParams, params, 'params');
-    const { text, command_id } = parseInput(followUpBodySchema, body, 'body');
-    return { data: await this.receipts.once(command_id, `queue ${id}`, () => this.runtime.queue(id, text)) };
+    const { text, typed = text, command_id } = parseInput(followUpBodySchema, body, 'body');
+    return { data: await this.receipts.once(command_id, `queue ${id}`, () => this.runtime.queue(id, text, typed)) };
   }
 
   /** Steer: puts the message into the running turn, or queues it with why. */
@@ -347,8 +347,8 @@ export class SessionsController {
   @HttpCode(200)
   async steer(@Param() params: unknown, @Body() body: unknown): Promise<{ data: FollowUp }> {
     const { id } = parseInput(idParams, params, 'params');
-    const { text, command_id } = parseInput(followUpBodySchema, body, 'body');
-    return { data: await this.receipts.once(command_id, `steer ${id}`, () => this.runtime.steer(id, text)) };
+    const { text, typed = text, command_id } = parseInput(followUpBodySchema, body, 'body');
+    return { data: await this.receipts.once(command_id, `steer ${id}`, () => this.runtime.steer(id, text, typed)) };
   }
 
   /** Resume on a held queue: the oldest Queued message starts. */
@@ -362,8 +362,8 @@ export class SessionsController {
   @Patch(':id/queue/:message_id')
   editQueued(@Param() params: unknown, @Body() body: unknown): { data: QueuedMessage } {
     const { id, message_id } = parseInput(editParams, params, 'params');
-    const { text } = parseInput(followUpBodySchema, body, 'body');
-    return { data: this.runtime.editQueued(id, message_id, text) };
+    const { text, typed = text } = parseInput(followUpBodySchema, body, 'body');
+    return { data: this.runtime.editQueued(id, message_id, text, typed) };
   }
 
   /** Removes a Queued message; one already gone is no error. */
@@ -602,9 +602,11 @@ export class SessionsController {
     @Body() body: unknown,
   ): Promise<{ data: { message_id: string; side_chat_id?: string } }> {
     const { id } = parseInput(idParams, params, 'params');
-    const { text, skill, command_id } = parseInput(sendMessageSchema, body, 'body');
+    const { text, typed = text, skill, command_id } = parseInput(sendMessageSchema, body, 'body');
     return {
-      data: await this.receipts.once(command_id, `send ${id}`, () => this.runtime.sendOperator(id, text, skill)),
+      data: await this.receipts.once(command_id, `send ${id}`, () =>
+        this.runtime.sendOperator(id, text, skill, { typed }),
+      ),
     };
   }
 
@@ -616,9 +618,11 @@ export class SessionsController {
   @HttpCode(202)
   async fanOutSend(@Param() params: unknown, @Body() body: unknown): Promise<{ data: FanOutResult }> {
     const { id } = parseInput(idParams, params, 'params');
-    const { models, text, skill, command_id } = parseInput(fanOutSchema, body, 'body');
+    const { models, text, typed = text, skill, command_id } = parseInput(fanOutSchema, body, 'body');
     return {
-      data: await this.receipts.once(command_id, `fan-out ${id}`, () => this.fanOut.send(id, models, text, skill)),
+      data: await this.receipts.once(command_id, `fan-out ${id}`, () =>
+        this.fanOut.send(id, models, text, skill, typed),
+      ),
     };
   }
 

@@ -105,6 +105,21 @@ export const commandText = (command: string) => stepText('Bash', { command });
 export const mcpCallText = (server: string, tool: string, args: unknown, label?: ServerLabel | null) =>
   stepText(mcpToolName(server, tool), asRecord(args), label);
 
+/** What a request for more access grants, a line each: the network, each path, and anything else as Codex sent it. */
+export function accessLines(permissions: { network?: unknown; fileSystem?: unknown }): string[] {
+  const { enabled, ...network } = asRecord(permissions.network);
+  const { read, write, ...files } = asRecord(permissions.fileSystem);
+  const paths = (verb: string, list: unknown) => (Array.isArray(list) ? list.map((one) => `${verb} ${one}`) : []);
+  return [
+    ...(enabled === true ? ['Use the network'] : []),
+    ...paths('Read', read),
+    ...paths('Write', write),
+    ...Object.entries({ ...network, ...files }).flatMap(([name, value]) =>
+      value === null ? [] : [`${name}: ${JSON.stringify(value)}`],
+    ),
+  ];
+}
+
 /** The files a change touches, for its step and its Approval. */
 export const changedFiles = (item: FileChangeItem) => item.changes.map((change) => change.path).join(', ');
 

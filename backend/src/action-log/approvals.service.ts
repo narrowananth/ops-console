@@ -14,6 +14,7 @@ import { ApiError } from '../common/errors';
 import { afterCursor, toPage } from '../common/pagination';
 import { actionLog, approvals, nowIso } from '../db/schema';
 import { STORE, type Store } from '../db/store';
+import { maskSecrets } from '../secrets/secret-values';
 import { ActionLogService } from './action-log.service';
 import { redact } from './redact';
 
@@ -32,6 +33,15 @@ export type ApprovalRequest = {
   subagentId?: string | null;
 };
 
+const HIDDEN_TEXT_WARNING =
+  'Part of this is hidden as a secret, and it runs as written. Deny it unless you know what the hidden part is.';
+
+/** The summary with its secrets masked. A mask can hide a script inside a secret-looking value: say so. */
+function shownSummary(summary: string): string {
+  const shown = redact(maskSecrets(summary));
+  return shown === summary ? summary : `${shown}\n${HIDDEN_TEXT_WARNING}`;
+}
+
 @Injectable()
 export class ApprovalsService {
   /** The agent's call waits on these until the operator decides. */
@@ -45,7 +55,7 @@ export class ApprovalsService {
   /** Creates a `pending` Approval and resolves with the operator's decision. */
   request(request: ApprovalRequest): Promise<Decision> {
     const id = crypto.randomUUID();
-    const summary = redact(request.summary);
+    const summary = shownSummary(request.summary);
     const decision = new Promise<Decision>((resolve) => this.waiting.set(id, resolve));
     this.store.write((tx, emit) => {
       tx.insert(approvals)

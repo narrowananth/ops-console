@@ -69,7 +69,7 @@ The Monitor finds failing requests in the operator's log sources before customer
 39. The agent's brief names the Alert's log source and the tool it may read more logs with ([log-sources](log-sources.md)). An Alert of any source but Datadog is told to use no `pup` and no Datadog MCP Server.
 40. `POST /alerts/:id/review` on a `verified` Alert with a ready Report: `confirmed` with a `kind` creates a Review and a Fix and moves the Alert to `fixing`; `dismissed` with `kind: null` creates a dismissal and moves it to `dismissed`. Anything else is `invalid_state`. A Fix makes no Jira issue.
 41. `DELETE /alerts/:id/review` undoes a dismissal and returns the Alert to `verified`; any other Review is `invalid_state`.
-42. In an Alert Session, a message whose whole text is `go`, `yes`, `start`, `do it` or `ok` (any case), sent while the Alert is `verified`, confirms it with the latest ready Report's kind. It starts no run and answers 202 as a send does. In any other state it is an ordinary message.
+42. In an Alert Session, a message whose whole text is `go`, `yes`, `start`, `do it` or `ok` (any case), sent while the Alert is `verified`, confirms it with the latest ready Report's kind. It starts no run and answers 202 as a send does. In any other state, or queued before that Report was ready, it is an ordinary message.
 
 ### Fix
 

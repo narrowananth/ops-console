@@ -21,7 +21,16 @@ import { ApiError, validationFailed } from '../common/errors';
 import { ConnectorsService } from '../connectors/connectors.service';
 import { repos } from '../db/schema';
 import { STORE, type Store } from '../db/store';
-import { BranchMoved, GIT, Git, GitFailed, HookFailed, type PushHooks, RebaseConflict } from '../repos/git';
+import {
+  BranchMoved,
+  GIT,
+  Git,
+  GitFailed,
+  HookFailed,
+  type PushHooks,
+  PushHooksChanged,
+  RebaseConflict,
+} from '../repos/git';
 import { maskSecrets } from '../secrets/secret-values';
 import { GIT_HOSTS, type GitHosts } from './git-host';
 import { PullRequestsService } from './pull-requests.service';
@@ -340,6 +349,13 @@ export class PullRequestOpeningService implements PullRequestOpener {
             }
           } catch (error) {
             if (error instanceof HookFailed) throw new ApiError(409, ErrorCode.HookFailed, error.message);
+            if (error instanceof PushHooksChanged) {
+              throw new ApiError(
+                409,
+                ErrorCode.PushHooksUnapproved,
+                `The pre-push hook on ${input.branch} changed and has not been approved as it is now: nothing was pushed, review it first`,
+              );
+            }
             if (error instanceof RebaseConflict) {
               throw new ApiError(
                 409,

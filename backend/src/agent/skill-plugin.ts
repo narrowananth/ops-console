@@ -1,5 +1,4 @@
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { SkillCopy } from '@ops-console/shared';
 import { DEFAULT_SKILLS } from '../skills/default-skills';
@@ -8,8 +7,8 @@ import { SKILL_CATALOG } from '../skills/skill-catalog';
 /** The plugin a run loads its skills from. Claude Code names a plugin's skills `<plugin>:<skill>`. */
 export const SKILL_PLUGIN = 'ops-console-skills';
 
-/** Where a run's Skill folders live: the temp folder, which the operating system clears, outside the data folder. */
-export const skillRunsDir = (): string => path.join(tmpdir(), 'ops-console-skills');
+/** Where a run's Skill folders live: in the data folder, since any user of the computer can write to `/tmp`. */
+export const skillRunsDir = (dataDir: string): string => path.join(dataDir, 'skill-runs');
 
 /** The plugin the default skills load from; its skills are `ops-console-defaults:docs` and so on. */
 const DEFAULT_SKILL_PLUGIN = 'ops-console-defaults';
@@ -54,7 +53,7 @@ export async function writeSkillPlugin(
   skills: SkillText[],
   plugin: { name: string; description: string } = RUN_PLUGIN,
 ): Promise<void> {
-  await mkdir(path.join(folder, '.claude-plugin'), { recursive: true });
+  await mkdir(path.join(folder, '.claude-plugin'), { recursive: true, mode: 0o700 });
   await writeFile(
     path.join(folder, '.claude-plugin', 'plugin.json'),
     JSON.stringify({ name: plugin.name, version: '1.0.0', description: plugin.description }),
@@ -72,7 +71,8 @@ export async function writeSkillPlugin(
  * Where a Session's run keeps its own copy of the default skills. The folder is named by the Session so that a spare
  * Claude Code process started ahead of the message (`warm`) and the run it serves load the same path.
  */
-export const defaultSkillsFolder = (sessionId: string): string => path.join(skillRunsDir(), `defaults-${sessionId}`);
+export const defaultSkillsFolder = (dataDir: string, sessionId: string): string =>
+  path.join(skillRunsDir(dataDir), `defaults-${sessionId}`);
 
 /** The names the SDK's `skills` option takes for the default skills. */
 export const defaultSkillNames = (): string[] => DEFAULT_SKILLS.map((skill) => `${DEFAULT_SKILL_PLUGIN}:${skill.name}`);
@@ -104,6 +104,6 @@ export function bundledSkillDenials(held: SkillCopy[]): string[] {
   return BUNDLED_SKILLS.filter((name) => !names.has(name)).map((name) => `Skill(${name})`);
 }
 
-/** Cleanup never hides why a run failed: a folder that cannot be removed stays in the temp folder. */
+/** Cleanup never hides why a run failed: a folder that cannot be removed is left to the start-up sweep. */
 export const removeSkillPlugin = (folder: string): Promise<void> =>
   rm(folder, { recursive: true, force: true }).catch(() => {});

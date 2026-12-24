@@ -24,6 +24,7 @@ log({
     toolsKey: process.env.OPS_CONSOLE_TOOLS_KEY ?? null,
     cliproxyKey: process.env.OPS_CONSOLE_CLIPROXY_KEY ?? null,
     relayKey: process.env.OPS_CONSOLE_RELAY_KEY ?? null,
+    noProxy: [process.env.NO_PROXY ?? null, process.env.no_proxy ?? null],
   },
 });
 
@@ -267,14 +268,18 @@ async function playTurn(threadId, turnId, steps, input, model) {
       };
       if (step.approval) {
         const answer = await ask('item/commandExecution/requestApproval', {
-          kind: 'command',
+          kind: step.input ? 'writeStdin' : 'command',
           threadId,
           turnId,
           itemId: id,
           startedAtMs: Date.now(),
           environmentId: null,
-          command: step.command,
+          // Codex names the host alone when it asks about one.
+          command: step.host ? null : step.command,
           cwd: '/work',
+          reason: step.reason ?? null,
+          networkApprovalContext: step.host ?? null,
+          additionalPermissions: step.access ?? null,
         });
         if (answer.result?.decision !== 'accept') {
           completed({ ...base, status: 'declined', aggregatedOutput: null, exitCode: null, durationMs: null });
@@ -302,10 +307,23 @@ async function playTurn(threadId, turnId, steps, input, model) {
           turnId,
           itemId: id,
           startedAtMs: Date.now(),
+          reason: step.reason ?? null,
+          grantRoot: step.grantRoot ?? null,
         });
         decision = answer.result?.decision;
       }
       completed({ type: 'fileChange', id, changes, status: decision === 'accept' ? 'completed' : 'declined' });
+    } else if (step.permissions !== undefined) {
+      const answer = await ask('item/permissions/requestApproval', {
+        threadId,
+        turnId,
+        itemId: itemId(),
+        startedAtMs: Date.now(),
+        cwd: '/work',
+        reason: step.reason ?? null,
+        permissions: step.permissions,
+      });
+      log({ granted: answer });
     } else if (step.mcp !== undefined) {
       const id = itemId();
       const base = {
@@ -318,7 +336,21 @@ async function playTurn(threadId, turnId, steps, input, model) {
       started({ ...base, status: 'inProgress', error: null, result: null });
       let result = null;
       let failure = null;
+      let action = 'accept';
+      if (step.approval) {
+        const answer = await ask('mcpServer/elicitation/request', {
+          threadId,
+          turnId,
+          serverName: step.mcp.server,
+          mode: 'form',
+          message: `Allow the ${step.mcp.server} MCP server to run tool "${step.mcp.tool}"?`,
+          requestedSchema: { type: 'object', properties: {} },
+          _meta: { codex_approval_kind: 'mcp_tool_call' },
+        });
+        action = answer.result?.action;
+      }
       try {
+        if (action !== 'accept') throw new Error('user rejected MCP tool call');
         result = await callMcp(step.mcp);
       } catch (error) {
         failure = error instanceof Error ? error.message : String(error);

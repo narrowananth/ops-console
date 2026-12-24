@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { type Message, type Part, TOOL_OUTPUT_LIMIT } from '@ops-console/shared';
 import { z } from 'zod';
+import { maskSecrets, SecretStream } from '../secrets/secret-values';
 
 type BackgroundPart = Extract<Part, { kind: 'background' }>;
 type WorkflowPart = Extract<Part, { kind: 'workflow' }>;
@@ -48,9 +49,11 @@ export function taskNotificationOf(
   };
 }
 
-/** The last `TOOL_OUTPUT_LIMIT` characters of `text`, where a command's latest lines and its errors are. */
-export const outputTail = (text: string) =>
-  text.length <= TOOL_OUTPUT_LIMIT ? text : text.slice(text.length - TOOL_OUTPUT_LIMIT);
+/**
+ * The last `TOOL_OUTPUT_LIMIT` characters of `masked`, where a command's latest lines and its errors are. Its secrets
+ * are masked already, as a mask misses one that was cut short.
+ */
+export const outputTail = (masked: string) => masked.slice(-TOOL_OUTPUT_LIMIT);
 
 const AGENT_STATES: Record<string, WorkflowPart['agents'][number]['state']> = {
   queued: 'queued',
@@ -166,7 +169,10 @@ export async function withBackgroundOutput(
           if (part.kind !== 'background') return part;
           const file = await fileOf(part.task_id);
           const read = file === null ? null : await readFrom(file, 0);
-          return read === null ? part : { ...part, output: outputTail(read.text) };
+          if (read === null) return part;
+          // A running task may have printed only the first half of a secret so far.
+          const masked = part.status === 'running' ? new SecretStream().push(read.text) : maskSecrets(read.text);
+          return { ...part, output: outputTail(masked) };
         }),
       );
       return { ...message, parts };
@@ -177,7 +183,13 @@ export async function withBackgroundOutput(
 /** What the tracker needs of a run: its parts, and a way to say one changed. */
 type TaskRun = { parts: Part[] };
 
-type Tail = { file: string; offset: number; timer: NodeJS.Timeout | null; reading: Promise<void> };
+type Tail = {
+  file: string;
+  offset: number;
+  timer: NodeJS.Timeout | null;
+  reading: Promise<void>;
+  output: SecretStream;
+};
 
 /**
  * The live side of Claude Code's background work in a run: a shell the agent left running shows what it prints as it
@@ -259,7 +271,10 @@ export class ClaudeTasks<R extends TaskRun = TaskRun> {
     }
     const now = run.parts[index];
     if (now?.kind !== 'background' && now?.kind !== 'workflow') return;
-    run.parts[index] = { ...now, status };
+    run.parts[index] =
+      now.kind === 'background' && tail
+        ? { ...now, status, output: outputTail(now.output + tail.output.end()) }
+        : { ...now, status };
     this.changed(run, index);
   }
 
@@ -284,7 +299,7 @@ export class ClaudeTasks<R extends TaskRun = TaskRun> {
       tails = new Map();
       this.tails.set(run, tails);
     }
-    const tail: Tail = { file, offset: 0, timer: null, reading: Promise.resolve() };
+    const tail: Tail = { file, offset: 0, timer: null, reading: Promise.resolve(), output: new SecretStream() };
     tails.set(taskId, tail);
     const tick = () => {
       tail.reading = this.read(run, taskId, tail).finally(() => {
@@ -301,7 +316,9 @@ export class ClaudeTasks<R extends TaskRun = TaskRun> {
     const index = this.indexOf(run, taskId);
     const part = run.parts[index];
     if (part?.kind !== 'background') return;
-    run.parts[index] = { ...part, output: outputTail(read.reset ? read.text : part.output + read.text) };
+    if (read.reset) tail.output = new SecretStream();
+    const masked = tail.output.push(read.text);
+    run.parts[index] = { ...part, output: outputTail(read.reset ? masked : part.output + masked) };
     this.changed(run, index);
   }
 }

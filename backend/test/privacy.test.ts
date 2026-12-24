@@ -1,14 +1,15 @@
 import { existsSync } from 'node:fs';
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { AlertStatus, PRIVACY_SETTING } from '@ops-console/shared';
+import { Agent, AlertStatus, PRIVACY_SETTING } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
-import { alerts, routes, services, sessions } from '../src/db/schema';
+import { AccountsService } from '../src/accounts/accounts.service';
+import { alerts, clearedConversations, routes, services, sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { PrivacyModule } from '../src/privacy/privacy.module';
 import { PrivacyService } from '../src/privacy/privacy.service';
-import { type AgentDaemon, api, converse, gate, startAgentDaemon } from './agent-fixtures';
+import { type AgentDaemon, api, converse, gate, startAgentDaemon, until } from './agent-fixtures';
 import { tempDir } from './helpers';
 
 const running: AgentDaemon[] = [];
@@ -39,6 +40,15 @@ const held = (daemon: AgentDaemon, folder: (typeof folders)[number], id: string)
   existsSync(path.join(daemon.dataDir, folder, id));
 
 const NOT_A_SESSION = '11111111-2222-3333-4444-555555555555';
+
+/** Writes a thread as Codex does, under `home`. */
+async function codexThread(home: string, id: string) {
+  const day = path.join(home, 'sessions', '2026', '12', '20');
+  await mkdir(day, { recursive: true });
+  const file = path.join(day, `rollout-2026-12-20T10-00-00-${id}.jsonl`);
+  await writeFile(file, `${JSON.stringify({ type: 'session_meta', payload: { id, source: 'vscode' } })}\n`.repeat(200));
+  return file;
+}
 
 describe('Privacy: what the console keeps', () => {
   it('reports each kind of data with its bytes, the Sessions it holds, and what belongs to no Session', async () => {
@@ -78,6 +88,21 @@ describe('Privacy: what the console keeps', () => {
     );
     expect(body.data.sessions).toEqual({ total: 1, running: 0 });
     expect(body.data.alerts).toEqual({ resolved_with_samples: 0, resolved_sample_bytes: 0 });
+  });
+
+  it('counts the Codex threads under Agent transcripts, in the shared home and in a Codex account’s folder', async () => {
+    const daemon = await start();
+    const { account } = await daemon.app.get(AccountsService).add(Agent.Codex);
+    const transcripts = async () => {
+      const { body } = await api(daemon).get('/privacy/storage');
+      return body.data.items.find((one: { id: string }) => one.id === 'transcripts').bytes as number;
+    };
+    const none = await transcripts();
+    await codexThread(path.join(daemon.dataDir, 'codex-home'), NOT_A_SESSION);
+    const shared = await transcripts();
+    expect(shared).toBeGreaterThan(none);
+    await codexThread(path.join(daemon.dataDir, 'accounts', account.id), NOT_A_SESSION);
+    expect(await transcripts()).toBeGreaterThan(shared);
   });
 
   it('shows a Session whose run is going as running', async () => {
@@ -168,6 +193,79 @@ describe('Privacy: deleting Sessions', () => {
     const res = await api(daemon).post('/privacy/sessions/delete', { scope: 'all' });
     expect(res.body.data.deleted).toBe(1);
     expect((await api(daemon).get(`/sessions/${id}`)).status).toBe(404);
+  });
+
+  it('deletes the Codex threads of a Session, of its cleared conversations and of another agent’s run on Codex', async () => {
+    const daemon = await start();
+    const store = daemon.app.get<Store>(STORE);
+    const home = path.join(daemon.dataDir, 'codex-home');
+    const { account } = await daemon.app.get(AccountsService).add(Agent.Codex);
+    const accountHome = path.join(daemon.dataDir, 'accounts', account.id);
+    const threadId = (n: number) => `019b0000-0000-7000-8000-00000000000${n}`;
+    const current = threadId(1);
+    const cleared = threadId(2);
+    const deepseek = threadId(3);
+    const kept = threadId(4);
+    const onCodex = daemon.createSession();
+    const onDeepseek = daemon.createSession();
+    const other = daemon.createSession();
+    store.write((tx) => {
+      const thread = (id: string, codexThreadId: string, agent: Agent) =>
+        tx.update(sessions).set({ codexThreadId, agent, harness: Agent.Codex }).where(eq(sessions.id, id)).run();
+      thread(onCodex, current, Agent.Codex);
+      thread(onDeepseek, deepseek, Agent.DeepSeek);
+      thread(other, kept, Agent.Codex);
+      const closed = { id: 'closed', sessionId: onCodex, messages: '[]', clearedAt: new Date().toISOString() };
+      tx.insert(clearedConversations)
+        .values({ ...closed, codexThreadId: cleared })
+        .run();
+    });
+    const gone = await Promise.all([
+      codexThread(home, current),
+      codexThread(accountHome, current),
+      codexThread(home, cleared),
+      codexThread(home, deepseek),
+    ]);
+    const stays = await codexThread(home, kept);
+
+    for (const id of [onCodex, onDeepseek]) expect((await api(daemon).delete(`/sessions/${id}`)).status).toBe(204);
+    await until(
+      () => gone.filter((file) => existsSync(file)),
+      (left) => left.length === 0,
+      'the threads to go',
+    );
+    expect(existsSync(stays)).toBe(true);
+  });
+
+  it('deletes no file by a thread id of another shape, and follows no link out of the Codex home', async () => {
+    const daemon = await start();
+    const store = daemon.app.get<Store>(STORE);
+    const home = path.join(daemon.dataDir, 'codex-home');
+    const own = await tempDir();
+    const linked = '019b0000-0000-7000-8000-000000000001';
+    const outside = await codexThread(own, linked);
+    const inside = await codexThread(home, '019b0000-0000-7000-8000-000000000002');
+    const note = path.join(path.dirname(inside), 'notes.jsonl');
+    await writeFile(note, 'not a thread');
+    await symlink(path.join(own, 'sessions', '2026'), path.join(home, 'sessions', '2025'));
+    const ids = [linked, '', '.', '../../notes', 'notes', '000000000002', '*'];
+    for (const codexThreadId of ids) {
+      const id = daemon.createSession();
+      store.write((tx) => tx.update(sessions).set({ codexThreadId }).where(eq(sessions.id, id)).run());
+    }
+    expect((await api(daemon).post('/privacy/sessions/delete', { scope: 'all' })).body.data.deleted).toBe(ids.length);
+    // One more, with a real thread: once its file is gone, the deletes before it are over too.
+    const codexThreadId = '019b0000-0000-7000-8000-000000000003';
+    const last = await codexThread(home, codexThreadId);
+    const id = daemon.createSession();
+    store.write((tx) => tx.update(sessions).set({ codexThreadId }).where(eq(sessions.id, id)).run());
+    expect((await api(daemon).delete(`/sessions/${id}`)).status).toBe(204);
+    await until(
+      () => existsSync(last),
+      (there) => !there,
+      'the last thread to go',
+    );
+    expect([outside, inside, note].map((file) => existsSync(file))).toEqual([true, true, true]);
   });
 });
 

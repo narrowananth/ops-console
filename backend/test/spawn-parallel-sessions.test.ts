@@ -3,7 +3,12 @@ import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { AccessMode, Effort, Model, SessionKind, splitAttachments } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
-import { runSpawnSessions, SPAWN_SESSIONS_TOOL, spawnSessionsInputSchema } from '../src/agent/pull-request-tool';
+import {
+  runSpawnSessions,
+  SPAWN_LIMIT,
+  SPAWN_SESSIONS_TOOL,
+  spawnSessionsInputSchema,
+} from '../src/agent/pull-request-tool';
 import { AgentRuntime } from '../src/agent/runtime';
 import { ConnectorsModule } from '../src/connectors/connectors.module';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
@@ -77,6 +82,7 @@ async function start() {
     idle,
     call,
     childRuns,
+    repo,
     spawner: daemon.app.get(SessionSpawnService),
   };
 }
@@ -348,5 +354,42 @@ describe('spawn parallel Sessions', () => {
       ctx.spawner.spawn(child?.id ?? '', { sessions: [{ repo: 'billing', task: 'x' }] }, 'call-b'),
     ).rejects.toThrow(/cannot start other Sessions/);
     expect(ctx.spawner.offers(parent)).toBe(true);
+  });
+
+  it.each(['/side', '/btw'])('runs a task that opens with %s in its own Session, under the limit', async (command) => {
+    const ctx = await start();
+    const parent = await ctx.anonymous();
+    const names = [...Array(SPAWN_LIMIT + 1).keys()].map((n) => `service-${n}`);
+    for (const name of names) await ctx.repo(name);
+    const hold = gate();
+    for (const _ of names) ctx.daemon.sdk.script({ wait: hold.promise }, { text: 'done' });
+    const sessions = names.slice(0, SPAWN_LIMIT).map((repo) => ({ repo, task: `${command} fix ${repo}` }));
+    expect((await runSpawnSessions(ctx.spawner, parent, { sessions }, 'call-a')).isError).toBeUndefined();
+
+    const { spawned } = await ctx.session(parent);
+    expect(spawned).toHaveLength(SPAWN_LIMIT);
+    for (const child of spawned as { id: string }[]) {
+      expect(await ctx.session(child.id)).toMatchObject({ state: 'working', side_chats: [] });
+    }
+    await expect(
+      ctx.spawner.spawn(parent, { sessions: [{ repo: `service-${SPAWN_LIMIT}`, task: `${command} fix it` }] }, 'b'),
+    ).rejects.toThrow(/at most 8 started Sessions work at once/);
+    hold.open();
+  });
+
+  it('offers a side chat what its own Session may start', async () => {
+    const ctx = await start();
+    const parent = await ctx.anonymous();
+    await runSpawnSessions(ctx.spawner, parent, { sessions: [{ repo: 'web', task: 'one' }] }, 'call-a');
+    const [child] = (await ctx.session(parent)).spawned as { id: string }[];
+    const sideChat = async (id: string) =>
+      (await ctx.http.post(`/sessions/${id}/messages`, { text: '/side what changed?' })).body.data.side_chat_id;
+    const beside = await sideChat(child?.id ?? '');
+    expect(ctx.spawner.offers(beside)).toBe(false);
+    await expect(ctx.spawner.spawn(beside, { sessions: [{ repo: 'billing', task: 'x' }] }, 'call-b')).rejects.toThrow(
+      /cannot start other Sessions/,
+    );
+    expect(ctx.spawner.offers(await sideChat(beside))).toBe(false);
+    expect(ctx.spawner.offers(await sideChat(parent))).toBe(true);
   });
 });

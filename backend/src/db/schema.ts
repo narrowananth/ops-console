@@ -228,6 +228,7 @@ export const sessions = sqliteTable(
     /** `repo` and `pr_review` Sessions run in a Repo; the service enforces which kind has which column. */
     repoId: text('repo_id').references((): AnySQLiteColumn => repos.id, { onDelete: 'restrict' }),
     branch: text(),
+    /** The pull request whose code the Session works on: a `pr_review` or PR Session's, or a Fix session's. */
     prNumber: integer('pr_number'),
     /** The button the current Round of a PR Session was started from; null for any other Session. */
     prAction: text('pr_action').$type<PrAction>(),

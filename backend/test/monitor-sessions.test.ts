@@ -5,13 +5,13 @@ import { ConnectorId, HealthStatus } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ConnectorsModule } from '../src/connectors/connectors.module';
-import { connectors, sessions } from '../src/db/schema';
+import { connectors, services, sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { MonitorModule } from '../src/monitor/monitor.module';
 import { ReposModule } from '../src/repos/repos.module';
 import { WorkspaceModule } from '../src/workspace/workspace.module';
-import { type AgentDaemon, api, skillRun, startAgentDaemon, until } from './agent-fixtures';
+import { type AgentDaemon, api, converse, gate, skillRun, startAgentDaemon, until } from './agent-fixtures';
 import type { Step } from './fakes/agent-sdk';
 import { AWS_BIN } from './fakes/aws-logs';
 import { FakeCodeHosts } from './fakes/code-hosts';
@@ -86,7 +86,7 @@ async function start() {
   git(dir, 'remote', 'set-url', 'origin', bare);
   git(dir, 'push', '-q', 'origin', 'main');
   await http.patch(`/services/${alert.service.id}`, { repo_id: repo.body.data.id });
-  return { daemon, store, http, alertId: alert.id as string };
+  return { daemon, store, http, alertId: alert.id as string, serviceId: alert.service.id as string, bare };
 }
 
 type Ctx = Awaited<ReturnType<typeof start>>;
@@ -102,6 +102,18 @@ const verify = async (ctx: Ctx) => {
     () => ctx.http.get(`/alerts/${ctx.alertId}`).then((res) => res.body.data.status),
     (status) => status !== 'verifying',
     'the Verification to end',
+  );
+};
+
+/** Confirms the Alert's Report and runs its Fix to the end. */
+const fix = async (ctx: Ctx) => {
+  ctx.daemon.sdk.script(...skillRun());
+  ctx.daemon.sdk.script(json({ description: 'Defaults the order total.' }));
+  const confirmed = await ctx.http.post(`/alerts/${ctx.alertId}/review`, { decision: 'confirmed', kind: 'bug' });
+  await until(
+    () => ctx.http.get(`/fixes/${confirmed.body.data.fix.id}`).then((res) => res.body.data.status),
+    (status) => status !== 'running',
+    'the Fix to end',
   );
 };
 
@@ -173,5 +185,81 @@ describe('the Alert Session', () => {
         expect.arrayContaining(['Skill(ship)', 'Skill(steward)', 'Skill(verify)', 'Skill(run)', 'Skill(code-review)']),
       );
     }
+  });
+
+  it('loads no settings from a clone of a Git URL in any run: the Verification, the Fix, a message, a side chat', async () => {
+    const ctx = await start();
+    ctx.store.write((tx) =>
+      tx
+        .update(services)
+        .set({ repoId: null, repoUrl: `file://${ctx.bare}` })
+        .where(eq(services.id, ctx.serviceId))
+        .run(),
+    );
+    await verify(ctx);
+    await fix(ctx);
+    const session = await alertSession(ctx);
+    const calls = ctx.daemon.sdk.calls;
+    expect(calls).toHaveLength(4);
+    ctx.daemon.sdk.script({ text: 'It reads a missing total.' });
+    await converse(ctx.daemon, session as string, 'Why did it fail?');
+    ctx.daemon.sdk.script({ text: 'The sum of its lines.' });
+    await ctx.http.post(`/sessions/${session}/side-chats`, { text: 'What is an order total?' });
+    await until(
+      async () => calls.length,
+      (count) => count === 6,
+      'the side chat to answer',
+    );
+    expect(calls.map((call) => call.options.settingSources)).toEqual(calls.map(() => ['user']));
+  });
+
+  it('takes go as the answer to a Report only when it was sent after that Report', async () => {
+    const ctx = await start();
+    const { sdk } = ctx.daemon;
+    const status = () => ctx.http.get(`/alerts/${ctx.alertId}`).then((res) => res.body.data.status);
+    const working = gate();
+    sdk.script(...skillRun({ wait: working.promise }));
+    sdk.script(json(REPORT));
+    await ctx.http.post(`/alerts/${ctx.alertId}/verifications`);
+    await until(
+      async () => sdk.calls.length,
+      (count) => count === 1,
+      'the Verification to run',
+    );
+    const session = await alertSession(ctx);
+    sdk.script({ text: 'Two so far.' });
+    sdk.script({ text: 'Carrying on.' });
+    for (const text of ['How many orders failed?', 'go']) {
+      expect((await ctx.http.post(`/sessions/${session}/queue`, { text })).status).toBe(200);
+    }
+    working.open();
+    await until(
+      async () => sdk.calls.map((call) => call.prompt),
+      (prompts) => prompts.at(-1) === 'go',
+      'the queued messages to run',
+    );
+    expect(await status()).toBe('verified');
+
+    await until(
+      () => ctx.http.get(`/sessions/${session}`).then((res) => res.body.data.state),
+      (state) => state === 'idle',
+      'the last run to end',
+    );
+    sdk.script(...skillRun());
+    sdk.script(json({ description: 'Defaults the order total.' }));
+    await ctx.http.post(`/sessions/${session}/messages`, { text: 'go' });
+    await until(status, (now) => now === 'fixing' || now === 'fixed', 'the Fix to start');
+    await until(
+      async () => sdk.calls.length,
+      (count) => count === 6,
+      'the Fix to run',
+    );
+  });
+
+  it("loads an imported Repo's settings in its Fix", async () => {
+    const ctx = await start();
+    await verify(ctx);
+    await fix(ctx);
+    expect(ctx.daemon.sdk.calls.map((call) => call.options.settingSources)).toEqual(Array(4).fill(undefined));
   });
 });

@@ -22,22 +22,26 @@ import { type AccountRow, AccountsService } from '../../accounts/accounts.servic
 import { ConsoleRelay } from '../../accounts/console-relay';
 import { ActionLogService } from '../../action-log/action-log.service';
 import { classifyCall } from '../../action-log/classify';
+import { redact } from '../../action-log/redact';
 import { DATA_DIR, RUNTIME_FILE } from '../../common/data-dir';
 import { alerts, cursorTurns } from '../../db/schema';
 import { STORE, type Store } from '../../db/store';
 import { defaultLauncher, helperArgv } from '../../mcp/launcher';
+import { maskSecrets } from '../../secrets/secret-values';
 import { AGENT_CONFIG, type AgentConfig } from '../agent-config';
 import { CONSOLE_BRIDGE_COMMAND, CONSOLE_BRIDGE_ENV, CONSOLE_TOOLS_SERVER } from '../console-tools-bridge';
-import { ConsoleToolsBridges } from '../console-tools-bridges';
+import { type CallRecorder, ConsoleToolsBridges } from '../console-tools-bridges';
 import { handoffText } from '../handoff';
 import { HandoffSettings } from '../handoff-settings';
 import { LocalToolsNote } from '../local-tools-note';
 import { OutputFiles } from '../output-files';
+import { commandSummary } from '../parts';
 import { ReachableConnections } from '../reachable-connections';
 import { runMcpServers } from '../run-mcp-servers';
 import { RunStepsLog } from '../run-steps';
 import type { Run } from '../runs';
 import { SessionKinds } from '../session-kinds';
+import { START_PROCESS_TOOL } from '../session-tools';
 import { type SessionRow, SessionsService } from '../sessions.service';
 import { SETUP_INSTRUCTIONS } from '../setup-tools';
 import { type AgentDriver, type AttemptResult, modelsOf, SUPPORTS } from './agent-driver';
@@ -120,7 +124,16 @@ function commandOf(rawInput: unknown): string | null {
 }
 
 /** What one attempt tracks: the text part streaming now, and the steps it opened. */
-type Attempt = { account: AccountRow; text: number | null; opened: Set<string>; replaying: boolean };
+type Attempt = {
+  account: AccountRow;
+  text: number | null;
+  opened: Set<string>;
+  /** The command of each call Cursor named one for, by the call's id. */
+  commands: Map<string, string>;
+  /** The commands of the `start_process` calls the bridge is running and has a row for. */
+  starting: Set<string>;
+  replaying: boolean;
+};
 
 const isHttp = (server: unknown): boolean =>
   typeof server === 'object' && server !== null && (server as { type?: unknown }).type === 'http';
@@ -229,7 +242,18 @@ export class CursorDriver implements AgentDriver {
     const outputFolder = run.onFinish === null && !run.readOnly ? this.outputs.ensure(run.sessionId) : null;
     const logSource = this.logSourceOf(session);
     const consoleTools = this.tools.forRun(run, outputFolder, logSource);
-    const bridge = consoleTools.server === null ? null : await this.bridges.start(consoleTools.server);
+    const state: Attempt = {
+      account,
+      text: null,
+      opened: new Set(),
+      commands: new Map(),
+      starting: new Set(),
+      replaying: false,
+    };
+    const bridge =
+      consoleTools.server === null
+        ? null
+        : await this.bridges.start(consoleTools.server, this.consoleCallRecorder(run, state));
     const servers = await this.mcpServers(run, bridge?.key ?? null, logSource);
     const server = StdioRpc.spawn(
       cli.command,
@@ -238,7 +262,6 @@ export class CursorDriver implements AgentDriver {
       "Cursor's ACP server",
       true,
     );
-    const state: Attempt = { account, text: null, opened: new Set(), replaying: false };
     let sessionId: string | null = null;
     server.onNotification((method, params) => {
       run.lastMessageAt = Date.now();
@@ -459,7 +482,7 @@ export class CursorDriver implements AgentDriver {
       case 'tool_call_update': {
         if (!update.toolCallId) return;
         // Cursor may name the call, and its command, only in an update.
-        if (!state.opened.has(update.toolCallId) && (update.title || update.rawInput)) {
+        if (update.title || update.rawInput) {
           this.open(run, state, update.toolCallId, update.title, update.kind, update.rawInput);
         }
         if (update.status === 'completed') this.close(run, update.toolCallId, 'ok');
@@ -469,7 +492,32 @@ export class CursorDriver implements AgentDriver {
     }
   }
 
-  /** Opens a tool call's run step and, for a command, its Action Log row; once. */
+  /**
+   * Keeps the Action Log rows of the console's own tools. Cursor's messages do not tell which tool a call is for, so the
+   * row starts where the call reaches the console. A `start_process` call whose command Cursor also names has one row.
+   */
+  private consoleCallRecorder(run: Run, state: Attempt): CallRecorder {
+    return (name, args) => {
+      const id = crypto.randomUUID();
+      const toolName = `mcp__${CONSOLE_TOOLS_SERVER}__${name}`;
+      const call = this.tools.loggedCall(run, toolName, args, id);
+      const command = toolName === START_PROCESS_TOOL ? call?.command : undefined;
+      const named = [...state.commands].some(([callId, one]) => one === command && run.toolRows.has(callId));
+      if (call === null || named) return () => {};
+      if (command !== undefined) state.starting.add(command);
+      run.toolRows.set(id, this.actionLog.start({ sessionId: run.sessionId, ...call }));
+      return (error) => {
+        if (command !== undefined) state.starting.delete(command);
+        const row = run.toolRows.get(id);
+        run.toolRows.delete(id);
+        if (!row) return;
+        if (error === null) this.actionLog.finish(row, ActionOutcome.Ok);
+        else this.actionLog.finish(row, ActionOutcome.Failed, redact(maskSecrets(error)).slice(0, 500));
+      };
+    };
+  }
+
+  /** Opens a tool call's run step and, once a message names its command, its Action Log row; each once. */
   private open(
     run: Run,
     state: Attempt,
@@ -478,13 +526,16 @@ export class CursorDriver implements AgentDriver {
     kind: string | undefined,
     rawInput: unknown,
   ): void {
+    const command = commandOf(rawInput);
+    if (command !== null && !state.commands.has(id)) {
+      state.commands.set(id, command.trim());
+      const call = state.starting.has(command.trim()) ? null : classifyCall('Bash', { command }, run.workingDir);
+      if (call) run.toolRows.set(id, this.actionLog.start({ sessionId: run.sessionId, ...call }));
+    }
     if (state.opened.has(id)) return;
     state.opened.add(id);
-    const command = commandOf(rawInput);
     const tool = kind === 'execute' ? 'Bash' : kind === 'edit' ? 'Edit' : (title ?? kind ?? 'Tool');
     this.steps.start(run, { id, agentId: null, tool, summary: title ?? command ?? tool });
-    const call = command === null ? null : classifyCall('Bash', { command }, run.workingDir);
-    if (call) run.toolRows.set(id, this.actionLog.start({ sessionId: run.sessionId, ...call }));
   }
 
   private close(run: Run, id: string, outcome: 'ok' | 'denied' | 'failed'): void {
@@ -524,6 +575,7 @@ export class CursorDriver implements AgentDriver {
     const kind = toolCall.kind ?? 'other';
     // A turn the operator stopped answers no permission: ACP takes `cancelled` after `session/cancel`.
     if (run.stopped) return { outcome: { outcome: 'cancelled' } };
+    this.open(run, state, toolCall.toolCallId, toolCall.title, toolCall.kind, toolCall.rawInput);
     if (
       run.accessMode === AccessMode.Full ||
       READ_KINDS.has(kind) ||
@@ -531,15 +583,21 @@ export class CursorDriver implements AgentDriver {
     ) {
       return answer(true);
     }
-    this.open(run, state, toolCall.toolCallId, toolCall.title, toolCall.kind, toolCall.rawInput);
     const command = commandOf(toolCall.rawInput);
+    const name = toolCall.title ?? `Cursor asks to ${kind}`;
     const decision = await this.waits.ask(
       run,
       {
         actionLogId: run.toolRows.get(toolCall.toolCallId) ?? null,
         sessionId: run.sessionId,
         kind: kind === 'edit' ? ApprovalKind.Edit : ApprovalKind.Command,
-        summary: command ?? toolCall.title ?? `Cursor asks to ${kind}`,
+        // The title is text the agent writes, so the input stands beside it. An edit is read in the Session's changes.
+        summary:
+          command !== null && kind === 'execute'
+            ? commandSummary('Bash', { command })
+            : (command === null && kind === 'edit') || toolCall.rawInput === undefined
+              ? name
+              : `${name}\n${JSON.stringify(toolCall.rawInput)}`,
       },
       toolCall.toolCallId,
     );

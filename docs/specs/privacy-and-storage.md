@@ -13,7 +13,8 @@ file's free space back to the disk. Every automatic cleanup is off until the ope
 ### What this machine keeps
 
 1. `GET /privacy/storage` reports the bytes of eight kinds, measured live when asked: Session worktrees, Agent
-   transcripts (each account's `projects` folder), Attached files, Sessions without a Repo, Files the agent made, the
+   transcripts (each Claude account's `projects` folder, and the `sessions` folder of the Codex home and of each Codex
+   account's folder), Attached files, Sessions without a Repo, Files the agent made, the
    Database (file, log and shared memory), Browser data and MCP packages. Folders are measured with `du -sk` (60 second
    cap; a failure reads 0), and on Windows by adding up file sizes without following links.
 2. For Attached files, Sessions without a Repo and Files the agent made, which are kept in one folder per Session id
@@ -31,10 +32,16 @@ file's free space back to the disk. Every automatic cleanup is off until the ope
    first stops each run going and waits up to 10 seconds for it to end; a run that will not end leaves its Session in
    place, counted as `skipped`. A Session whose removal throws is skipped too and logged.
 6. A deleted Session takes its row, its side chats, its worktree (through the Repo Session's removal hook), its
-   conversation in the Claude Code home and every account folder, its attached files, the files the agent made, its
-   Browser tabs, profile folders and processes, and, for a Session with no Repo, its working folder. Its runs' steps,
-   subagents, usage and Run outcomes stay for their 90 days, and Usage history stays. The answer is `{ deleted, skipped,
-   freed_bytes }`, the bytes the Session's own folders held.
+   conversation in the Claude Code home and every account folder, its Codex threads and those of its conversations
+   closed by `/clear` in the Codex home and every Codex account's folder, its attached files, the files the agent made,
+   its Browser tabs, profile folders and processes, and, for a Session with no Repo, its working folder. A thread goes
+   whichever agent ran on Codex. What a program keeps beyond that stays: Codex's list of threads holds a thread's title
+   and first message, the thread of a Codex subagent goes in the daily sweep ([usage.md](usage.md) 15), and Cursor's own
+   copy of a conversation stays in the Cursor account's folder until the account is removed, which the delete dialogs
+   say. Its runs' steps, subagents, usage and Run outcomes stay for their 90 days, and Usage history stays. The notes
+   Claude Code may keep for each Repo (`projects/<folder>/memory` in the Claude Code home) stay too, also when the Repo
+   or a Claude account goes; an account's own folder is deleted with the account, notes included. The answer is
+   `{ deleted, skipped, freed_bytes }`, the bytes the Session's own folders held.
 7. Deleting one Session from Sessions (`DELETE /sessions/:id[?worktree=remove|keep]`) does the same for it and its side
    chats, attached files and agent files included. A Session or side chat with a run going is 409 `session_busy`.
 
@@ -123,9 +130,12 @@ file's free space back to the disk. Every automatic cleanup is off until the ope
 ## Safety
 
 Only paths built from a Session id inside the data folder are deleted: the id is checked against the Session table, and
-a folder name counts as a Session's only when it is a Session id. Storage cleanup deletes only rotated log files under
-`traces/` and `logs/` and folders under `browser/`. Nothing is built from a request body, which is `ended` or `all`, a
-whole number of days, or nothing. Delete every Session needs the word typed. The agent has no tool for any of it.
+a folder name counts as a Session's only when it is a Session id. A Codex thread's file is found by the thread id in its
+own name, which must have the exact form Codex gives it, and only in the console's own Codex home and Codex account
+folders. No link is followed, and the operator's own `~/.codex` and `~/.cursor` are never touched. Storage cleanup
+deletes only rotated log files under `traces/` and `logs/` and folders under `browser/`. Nothing is built from a request
+body, which is `ended` or `all`, a whole number of days, or nothing. Delete every Session needs the word typed. The
+agent has no tool for any of it.
 
 ## Database
 
@@ -152,9 +162,9 @@ database:" with the error; a failed reclaim shows its message under the row.
 
 ## Tests
 
-- `backend/test/privacy.test.ts` (real folders, a held-open run): 1 to 3, 5, 6, 8, 9, 11.
+- `backend/test/privacy.test.ts` (real folders, a held-open run): 1 to 3, 5, 6, 8, 9, 11, Safety.
 - `backend/test/anonymous-session-folder.test.ts`: 6, 7.
 - `backend/test/storage-cleanup.test.ts`: 12 to 15.
 - `backend/test/maintenance.test.ts`: 16 to 18.
-- `frontend/e2e/privacy.spec.ts` (API mocked): 4, 20 to 22, 24.
+- `frontend/e2e/privacy.spec.ts` (API mocked): 4, 6, 20 to 22, 24. `frontend/e2e/workspace.spec.ts`: 6 (what stays).
 - `frontend/e2e/storage-and-background.spec.ts`: 23. `frontend/e2e/maintenance.spec.ts`: 19, 20.

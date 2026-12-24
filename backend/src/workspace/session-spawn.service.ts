@@ -57,9 +57,13 @@ export class SessionSpawnService implements SessionSpawner {
     runtime.setSessionSpawner(this);
   }
 
-  /** A chat in an Anonymous or `repo` Session that no Alert made and no other Session spawned. */
+  /**
+   * A chat in an Anonymous or `repo` Session that no Alert made and no other Session spawned. A side chat may start
+   * Sessions only when its own Session may.
+   */
   offers(sessionId: string): boolean {
     const session = this.sessions.get(sessionId);
+    if (session.sideChatOf !== null && !this.offers(session.sideChatOf)) return false;
     return (
       (session.kind === SessionKind.Anonymous || session.kind === SessionKind.Repo) &&
       session.alertId === null &&

@@ -41,14 +41,20 @@ export class SessionFanOut {
       source.kind !== SessionKind.Repo ||
       source.repoId === null ||
       source.branch === null ||
-      source.prAction !== null ||
+      source.prNumber !== null ||
       started
     )
       return 'Several models need a new Session in a Repo: each gets its own worktree.';
     return null;
   }
 
-  async send(sessionId: string, models: ModelId[], text: string, skill?: SkillRef): Promise<FanOutResult> {
+  async send(
+    sessionId: string,
+    models: ModelId[],
+    text: string,
+    skill?: SkillRef,
+    typed?: string,
+  ): Promise<FanOutResult> {
     const why = this.blocked(sessionId);
     if (why !== null) throw new ApiError(409, ErrorCode.InvalidState, why);
     const source = this.sessions.get(sessionId);
@@ -67,7 +73,9 @@ export class SessionFanOut {
           effort: source.effort,
           access_mode: source.accessMode,
         });
-        await this.runtime.sendOperator(created.id, await this.withOwnFiles(sessionId, created.id, text), skill);
+        await this.runtime.sendOperator(created.id, await this.withOwnFiles(sessionId, created.id, text), skill, {
+          typed,
+        });
         return { model, session_id: created.id, error: null };
       } catch (error) {
         return { model, session_id: null, error: error instanceof Error ? error.message : String(error) };
@@ -76,7 +84,7 @@ export class SessionFanOut {
     if (first !== undefined) {
       try {
         this.sessions.update(sessionId, { model: first });
-        await this.runtime.sendOperator(sessionId, text, skill);
+        await this.runtime.sendOperator(sessionId, text, skill, { typed });
         started.push({ model: first, session_id: sessionId, error: null });
       } catch (error) {
         started.push({ model: first, session_id: null, error: error instanceof Error ? error.message : String(error) });

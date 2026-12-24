@@ -17,9 +17,10 @@ import { CLIPROXY_KEY } from '../src/accounts/cliproxy.service';
 import { AgentSignIns } from '../src/accounts/sign-in/agent-sign-ins';
 import { AgentRuntime } from '../src/agent/runtime';
 import { SessionsService } from '../src/agent/sessions.service';
-import { runUsage } from '../src/db/schema';
+import { actionLog, runUsage } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { KEYCHAIN, type Keychain } from '../src/keychain/keychain';
+import { rememberSecret } from '../src/secrets/secret-values';
 import { type AgentDaemon, api, converse, listen, startAgentDaemon, until } from './agent-fixtures';
 import { tempDir, writeProgram } from './helpers';
 
@@ -632,7 +633,9 @@ describe("Codex models come from the account's catalog", () => {
 describe("a Codex account's own Program, Launch arguments and Custom endpoint", () => {
   const starts = async (codex: { log: () => Promise<Logged[]> }) =>
     (await codex.log()).flatMap((one) =>
-      'start' in one ? [one.start as { args: string[]; relayKey: string | null }] : [],
+      'start' in one
+        ? [one.start as { args: string[]; relayKey: string | null; noProxy: [string | null, string | null] }]
+        : [],
     );
 
   it("starts the account's Program, with its Launch arguments after app-server", async () => {
@@ -656,6 +659,18 @@ describe("a Codex account's own Program, Launch arguments and Custom endpoint", 
     expect(last?.args.slice(-3)).toEqual(['app-server', '--listen', 'stdio://']);
   });
 
+  it("reaches the relay past the account's proxy, whose own exempt hosts stay", async () => {
+    const { daemon, accountId, codex } = await start();
+    const variable = (name: string, value: string) =>
+      api(daemon).put(`/agent-accounts/${accountId}/variables/${name}`, { value, secret: false });
+    await variable('ALL_PROXY', 'http://proxy.example.com:3128');
+    await variable('NO_PROXY', 'git.example.com');
+    await codex.script([[{ text: 'Direct.' }]]);
+    await converse(daemon, daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full }), 'hi');
+    const exempt = 'localhost,127.0.0.1,::1,git.example.com';
+    expect((await starts(codex)).at(-1)?.noProxy).toEqual([exempt, exempt]);
+  });
+
   it('sends a run on a Custom endpoint through the Console relay, which listens with or without Anthropic upstream', async () => {
     const on = await start();
     await api(on.daemon).put(`/agent-accounts/${on.accountId}/endpoint`, {
@@ -672,6 +687,175 @@ describe("a Codex account's own Program, Launch arguments and Custom endpoint", 
     expect(started?.args.join(' ')).not.toContain('sk-endpoint');
     // No ChatGPT sign-in goes to an endpoint run.
     expect(await on.codex.sent('account/login/start')).toHaveLength(0);
+  });
+});
+
+describe('an Approval on Codex', () => {
+  type Shown = { id: string; kind: string; summary: string; command: string | null };
+  /** Sends a message to a new Session in `mode` and returns it with the Approval its run waits on. */
+  async function asked(on: Awaited<ReturnType<typeof start>>, mode: AccessMode, plan = false) {
+    const id = on.daemon.createSession({ model: Model.GptAstra, access_mode: mode });
+    if (plan) await api(on.daemon).patch(`/sessions/${id}`, { interaction_mode: InteractionMode.Plan });
+    await api(on.daemon).post(`/sessions/${id}/messages`, { text: 'go' });
+    const [approval] = await until(
+      async (): Promise<Shown[]> => (await api(on.daemon).get('/approvals?status=pending')).body.data,
+      (list) => list.length === 1,
+      'the Approval',
+    );
+    return { id, approval: approval as Shown };
+  }
+  /** Decides it, and waits for the run to end. */
+  async function decide(daemon: AgentDaemon, id: string, approval: Shown, decision: 'approved' | 'denied') {
+    await api(daemon).post(`/approvals/${approval.id}/decision`, { decision });
+    await until(
+      () => session(daemon, id).state,
+      (state) => state === 'idle',
+      'the run to end',
+    );
+  }
+  const rowsOf = async (daemon: AgentDaemon, id: string) =>
+    (await api(daemon).get(`/action-log?session_id=${id}`)).body.data as { command: string; outcome: string }[];
+  const HIDDEN = 'Part of this is hidden as a secret, and it runs as written.';
+
+  it('shows the command and its reason, and says when a part of it is masked', async () => {
+    const on = await start();
+    rememberSecret('dummy-stored-secret');
+    const command = 'API_TOKEN="$(echo HIDDEN-PART)" deploy --key dummy-stored-secret';
+    await on.codex.script([
+      [{ command, approval: true, reason: 'Deploys the build.' }],
+      [{ command: 'pnpm test', approval: true }],
+    ]);
+    const masked = await asked(on, AccessMode.Supervised);
+    expect(masked.approval.summary).toMatch(/^\$ API_TOKEN=.*\[redacted\].*deploy --key \[redacted\]\n/);
+    expect(masked.approval.summary).toContain(HIDDEN);
+    expect(masked.approval.summary).toContain('Deploys the build.');
+    expect(masked.approval.summary).not.toMatch(/HIDDEN-PART|dummy-stored-secret/);
+    await decide(on.daemon, masked.id, masked.approval, 'denied');
+
+    const plain = await asked(on, AccessMode.Supervised);
+    expect(plain.approval.summary).toBe('$ pnpm test');
+    await decide(on.daemon, plain.id, plain.approval, 'approved');
+  });
+
+  it('lists the network and every path a request for more access names', async () => {
+    const on = await start();
+    const permissions = {
+      network: { enabled: true },
+      fileSystem: { read: ['/dummy/shared'], write: ['/dummy/outside-the-worktree'] },
+    };
+    await on.codex.script([[{ permissions, reason: 'Needs a package.' }]]);
+    const { id, approval } = await asked(on, AccessMode.Supervised);
+    expect(approval.summary.split('\n')).toEqual([
+      'Allow Codex more access until its turn ends: Needs a package.',
+      'Use the network',
+      'Read /dummy/shared',
+      'Write /dummy/outside-the-worktree',
+    ]);
+    await decide(on.daemon, id, approval, 'denied');
+  });
+
+  it('shows the access, host or folder a request names, and says when it is input for a running command', async () => {
+    const on = await start();
+    const access = { network: { enabled: true }, fileSystem: { read: null, write: ['/dummy/outside-the-worktree'] } };
+    await on.codex.script([
+      [{ command: 'pnpm install', approval: true, access, reason: 'Needs a package.' }],
+      [{ command: 'pnpm fetch', approval: true, access: { network: { enabled: true } } }],
+      [{ command: 'pnpm install', approval: true, host: { host: 'registry.example.com', protocol: 'https' } }],
+      [{ command: 'yes', approval: true, input: true }],
+      [{ fileChange: { path: 'src/a.ts', diff: '+one' }, approval: true, grantRoot: '/dummy/outside-the-worktree' }],
+    ]);
+    for (const summary of [
+      '$ pnpm install\nUse the network\nWrite /dummy/outside-the-worktree\nNeeds a package.',
+      '$ pnpm fetch\nUse the network',
+      'Reach registry.example.com (https)',
+      'Send input to a command that is already running\n$ yes',
+      'Edit src/a.ts\nWrite anything under /dummy/outside-the-worktree from now on',
+    ]) {
+      const { id, approval } = await asked(on, AccessMode.Supervised);
+      expect(approval.summary).toBe(summary);
+      await decide(on.daemon, id, approval, 'denied');
+    }
+  });
+
+  it('says when a part of the folder or the MCP server a request names is masked', async () => {
+    const on = await start();
+    rememberSecret('dummy-stored-secret');
+    await on.codex.script([
+      [{ fileChange: { path: 'src/a.ts', diff: '+one' }, approval: true, grantRoot: '/dummy-stored-secret' }],
+      [{ mcp: { server: 'orders', tool: 'dummy-stored-secret', arguments: {} }, approval: true }],
+    ]);
+    for (const shown of ['Write anything under /[redacted] from now on', 'run tool "[redacted]"']) {
+      const { id, approval } = await asked(on, AccessMode.Supervised);
+      expect(approval.summary).toContain(shown);
+      expect(approval.summary).toContain(HIDDEN);
+      await decide(on.daemon, id, approval, 'denied');
+    }
+  });
+
+  it('keeps no half of a stored secret in the Action Log error of a failed command or MCP tool call', async () => {
+    const on = await start();
+    const secret = 'dummyA1-dummyB2-dummyC3-dummyD4';
+    rememberSecret(secret);
+    // The console keeps an output's last 500 characters and an error's first 500: each cut falls inside the secret.
+    const output = `${secret}${'b'.repeat(500 - secret.length + 1)}`;
+    const server = `${'a'.repeat(500 - 'no MCP server '.length - secret.length + 1)}${secret}`;
+    await on.codex.script([
+      [{ command: 'deploy', output, exitCode: 1 }, { mcp: { server, tool: 'run', arguments: {} } }],
+    ]);
+    const id = on.daemon.createSession({ model: Model.GptAstra });
+    await converse(on.daemon, id, 'go');
+    const rows = on.daemon.app.get<Store>(STORE).db.select().from(actionLog).orderBy(actionLog.at).all();
+    expect(rows.map((row) => row.errorMessage)).toEqual([
+      expect.stringMatching(/^exit 1: (?!.*dummy).*b{400}$/),
+      expect.stringMatching(/^no MCP server a{400}(?!.*dummy)/),
+    ]);
+  });
+
+  it('marks the Action Log row of a declined MCP tool call denied', async () => {
+    const on = await start();
+    await on.codex.script([
+      [{ mcp: { server: 'orders', tool: 'execute_sql', arguments: { sql: 'select 1' } }, approval: true }],
+    ]);
+    const { id, approval } = await asked(on, AccessMode.Supervised);
+    expect(approval.command).toContain('select 1');
+    await decide(on.daemon, id, approval, 'denied');
+    expect(await rowsOf(on.daemon, id)).toEqual([expect.objectContaining({ outcome: 'denied' })]);
+  });
+
+  it('asks for a file change in Auto-accept edits only while the Session is in plan mode', async () => {
+    const on = await start();
+    const change = { fileChange: { path: 'src/a.ts', diff: '+one' }, approval: true };
+    await on.codex.script([[change], [change]]);
+    const planned = await asked(on, AccessMode.AcceptEdits, true);
+    expect(planned.approval).toMatchObject({ kind: 'edit', summary: expect.stringContaining('src/a.ts') });
+    await decide(on.daemon, planned.id, planned.approval, 'denied');
+
+    const usual = on.daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.AcceptEdits });
+    await converse(on.daemon, usual, 'edit it');
+    expect((await api(on.daemon).get('/approvals')).body.data).toHaveLength(1);
+    const answers = (await on.codex.log()).flatMap((one) =>
+      one.result && 'decision' in one.result ? [one.result.decision] : [],
+    );
+    expect(answers).toEqual(['decline', 'accept']);
+  });
+});
+
+describe('a Codex run on pull request code', () => {
+  it('trusts nothing in its folder and reads no project document, unlike a chat', async () => {
+    const { daemon, codex } = await start();
+    await codex.script([[{ text: 'Hello.' }], [{ text: 'Reviewed.' }]]);
+    const argsOfLast = async () =>
+      (await codex.log()).flatMap((one) => ('start' in one ? [one.start as { args: string[] }] : [])).at(-1)?.args;
+    const id = daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full });
+    await converse(daemon, id, 'hi');
+    expect((await argsOfLast())?.join('\n')).not.toMatch(/trust_level|project_doc_max_bytes/);
+
+    const review = daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full });
+    await daemon.app.get(AgentRuntime).runFor(review, 'review', null, { projectSettings: false }).finished;
+    const [opened] = (await codex.sent('thread/start')).slice(-1);
+    const args = await argsOfLast();
+    expect(args).toContain('project_doc_max_bytes=0');
+    expect(args).toContain(`projects={${JSON.stringify(opened?.params?.cwd)} = {"trust_level" = "untrusted"}}`);
   });
 });
 

@@ -10,6 +10,7 @@ import {
   agentOf,
   ErrorCode,
   GoalStatus,
+  InteractionMode,
   type LogSource,
   type Message,
   type Part,
@@ -25,11 +26,13 @@ import { AgentSignIns } from '../../accounts/sign-in/agent-sign-ins';
 import type { UsageReading } from '../../accounts/usage-source';
 import { ActionLogService } from '../../action-log/action-log.service';
 import { classifyCall } from '../../action-log/classify';
+import { redact } from '../../action-log/redact';
 import { DATA_DIR, RUNTIME_FILE } from '../../common/data-dir';
 import { ApiError } from '../../common/errors';
 import { alerts } from '../../db/schema';
 import { STORE, type Store } from '../../db/store';
 import { defaultLauncher, helperArgv } from '../../mcp/launcher';
+import { maskSecrets } from '../../secrets/secret-values';
 import { AGENT_CONFIG, type AgentConfig } from '../agent-config';
 import { ConnectionLookup } from '../connection-lookup';
 import { CONSOLE_BRIDGE_COMMAND, CONSOLE_BRIDGE_ENV, CONSOLE_TOOLS_SERVER } from '../console-tools-bridge';
@@ -59,6 +62,7 @@ import { callSummary, isClassedTool } from '../tool-classes';
 import { type AgentDriver, type AttemptResult, modelsOf, SUPPORTS } from './agent-driver';
 import { CodexAppServer, CodexRpcError, codexHome, EPHEMERAL_AUTH, openSession } from './codex-app-server';
 import {
+  accessLines,
   type CodexItem,
   changedFiles,
   codexAppResourceUri,
@@ -109,7 +113,7 @@ type SandboxMode = 'workspace-write' | 'danger-full-access';
 
 /**
  * Access modes on Codex (`agent-platform` Settled). Accept edits asks as Supervised does; the driver accepts each file
- * change at once.
+ * change at once, outside plan mode.
  */
 const POLICIES: Record<AccessMode, { approvalPolicy: ApprovalPolicy; sandbox: SandboxMode }> = {
   [AccessMode.Supervised]: { approvalPolicy: 'untrusted', sandbox: 'workspace-write' },
@@ -157,17 +161,29 @@ const tokenUsageSchema = z.object({
   tokenUsage: z.object({ last: breakdownSchema, modelContextWindow: z.number().nullable().optional() }),
 });
 const errorNoteSchema = z.object({ error: turnErrorSchema, willRetry: z.boolean() });
+const accessSchema = z.object({ network: z.unknown().optional(), fileSystem: z.unknown().optional() });
 const commandApprovalSchema = z.object({
   itemId: z.string(),
+  /** `writeStdin` for text sent to a command that already runs. */
+  kind: z.string().optional(),
+  /** Null when Codex asks about a host the running command reaches. */
   command: z.string().nullable().optional(),
   cwd: z.string().nullable().optional(),
   reason: z.string().nullable().optional(),
+  networkApprovalContext: z.object({ host: z.string(), protocol: z.string() }).nullable().optional(),
+  /** What the command gets past the sandbox. */
+  additionalPermissions: accessSchema.nullable().optional(),
 });
-const fileApprovalSchema = z.object({ itemId: z.string(), reason: z.string().nullable().optional() });
+const fileApprovalSchema = z.object({
+  itemId: z.string(),
+  reason: z.string().nullable().optional(),
+  /** A folder Codex asks to write under from now on. */
+  grantRoot: z.string().nullable().optional(),
+});
 const permissionsSchema = z.object({
   itemId: z.string(),
   reason: z.string().nullable(),
-  permissions: z.object({ network: z.unknown().nullable(), fileSystem: z.unknown().nullable() }),
+  permissions: accessSchema,
 });
 const questionSchema = z.object({
   itemId: z.string(),
@@ -201,6 +217,8 @@ type Attempt = {
   shown: Set<string>;
   /** The files each file change touches, for its Approval. */
   files: Map<string, string>;
+  /** The MCP Server of each MCP tool call that has not ended. */
+  mcpCalls: Map<string, string>;
   /** The text part each agent message streams into. */
   texts: Map<string, number>;
   /** The last windows the app-server reported. */
@@ -419,6 +437,10 @@ export class CodexDriver implements AgentDriver {
     const bridge = consoleTools.server === null ? null : await this.bridges.start(consoleTools.server);
     const config = [
       EPHEMERAL_AUTH,
+      // A checkout of a pull request's code gives the run none of its own settings, hooks or AGENTS.md (ADR 0002).
+      ...(run.projectSettings
+        ? []
+        : [`projects=${toml({ [run.workingDir]: { trust_level: 'untrusted' } })}`, 'project_doc_max_bytes=0']),
       ...(outputFolder === null ? [] : [`sandbox_workspace_write=${toml({ writable_roots: [outputFolder] })}`]),
       ...mcp.config,
       ...(bridge === null ? [] : [`mcp_servers.${CONSOLE_TOOLS_SERVER}=${toml(this.bridgeEntry())}`]),
@@ -461,6 +483,7 @@ export class CodexDriver implements AgentDriver {
       opened: new Set(),
       shown: new Set(),
       files: new Map(),
+      mcpCalls: new Map(),
       texts: new Map(),
       limits: { primary: null, secondary: null },
       usageCount: 0,
@@ -761,12 +784,12 @@ export class CodexDriver implements AgentDriver {
     const folders: string[] = [];
     try {
       if (run.skills.length > 0) {
-        const folder = path.join(skillRunsDir(), crypto.randomUUID());
+        const folder = path.join(skillRunsDir(this.dataDir), crypto.randomUUID());
         folders.push(folder);
         await writeSkillPlugin(folder, run.skills);
       }
       if (run.prAction === null) {
-        const folder = defaultSkillsFolder(run.sessionId);
+        const folder = defaultSkillsFolder(this.dataDir, run.sessionId);
         folders.push(folder);
         await writeDefaultSkills(folder);
       }
@@ -982,7 +1005,7 @@ export class CodexDriver implements AgentDriver {
         this.show(run, state, item);
         this.finishTool(run, item);
         const ok = item.status === 'completed' && (item.exitCode === null || item.exitCode === 0);
-        const output = (item.aggregatedOutput ?? '').trim().slice(-500);
+        const output = redact(maskSecrets((item.aggregatedOutput ?? '').trim())).slice(-500);
         this.close(
           run,
           item.id,
@@ -1001,6 +1024,7 @@ export class CodexDriver implements AgentDriver {
         return;
       case 'mcpToolCall': {
         this.openMcpCall(run, state, item);
+        state.mcpCalls.delete(item.id);
         this.show(run, state, item);
         this.finishTool(run, item);
         const failed = item.status !== 'completed';
@@ -1049,6 +1073,7 @@ export class CodexDriver implements AgentDriver {
   }
 
   private openMcpCall(run: Run, state: Attempt, item: Extract<CodexItem, { type: 'mcpToolCall' }>): void {
+    state.mcpCalls.set(item.id, item.server);
     const name = mcpToolName(item.server, item.tool);
     const input =
       typeof item.arguments === 'object' && item.arguments !== null && !Array.isArray(item.arguments)
@@ -1103,7 +1128,7 @@ export class CodexDriver implements AgentDriver {
       if (row) this.actionLog.finish(row, ActionOutcome.Denied);
     } else {
       this.steps.finish(id, { ok: false, error: outcome });
-      if (row) this.actionLog.finish(row, ActionOutcome.Failed, outcome.slice(0, 500));
+      if (row) this.actionLog.finish(row, ActionOutcome.Failed, redact(maskSecrets(outcome)).slice(0, 500));
     }
   }
 
@@ -1112,15 +1137,21 @@ export class CodexDriver implements AgentDriver {
     switch (method) {
       case 'item/commandExecution/requestApproval': {
         const asked = commandApprovalSchema.parse(params);
-        const command = asked.command ?? '';
-        this.openCommand(run, state, asked.itemId, command, asked.cwd ?? run.workingDir);
+        const { command, networkApprovalContext: host, additionalPermissions: access } = asked;
+        if (command) this.openCommand(run, state, asked.itemId, command, asked.cwd ?? run.workingDir);
         const decision = await this.waits.ask(
           run,
           {
             actionLogId: run.toolRows.get(asked.itemId) ?? null,
             sessionId: run.sessionId,
             kind: ApprovalKind.Command,
-            summary: [commandText(command), asked.reason].filter(Boolean).join('\n'),
+            summary: [
+              ...(asked.kind === 'writeStdin' ? ['Send input to a command that is already running'] : []),
+              ...(command ? [`$ ${command}`] : []),
+              ...(host ? [`Reach ${host.host} (${host.protocol})`] : []),
+              ...(access ? accessLines(access) : []),
+              ...(asked.reason ? [asked.reason] : []),
+            ].join('\n'),
           },
           asked.itemId,
         );
@@ -1128,14 +1159,19 @@ export class CodexDriver implements AgentDriver {
       }
       case 'item/fileChange/requestApproval': {
         const asked = fileApprovalSchema.parse(params);
-        if (run.accessMode === AccessMode.AcceptEdits) return { decision: 'accept' };
+        if (run.accessMode === AccessMode.AcceptEdits && run.interactionMode !== InteractionMode.Plan)
+          return { decision: 'accept' };
         const decision = await this.waits.ask(
           run,
           {
             actionLogId: null,
             sessionId: run.sessionId,
             kind: ApprovalKind.Edit,
-            summary: `Edit ${state.files.get(asked.itemId) ?? 'files'}${asked.reason ? `\n${asked.reason}` : ''}`,
+            summary: [
+              `Edit ${state.files.get(asked.itemId) ?? 'files'}`,
+              ...(asked.grantRoot ? [`Write anything under ${asked.grantRoot} from now on`] : []),
+              ...(asked.reason ? [asked.reason] : []),
+            ].join('\n'),
           },
           asked.itemId,
         );
@@ -1149,7 +1185,10 @@ export class CodexDriver implements AgentDriver {
             actionLogId: null,
             sessionId: run.sessionId,
             kind: ApprovalKind.Command,
-            summary: `Allow Codex more access${asked.reason ? `: ${asked.reason}` : ''}`,
+            summary: [
+              `Allow Codex more access until its turn ends${asked.reason ? `: ${asked.reason}` : ''}`,
+              ...accessLines(asked.permissions),
+            ].join('\n'),
           },
           asked.itemId,
         );
@@ -1194,15 +1233,18 @@ export class CodexDriver implements AgentDriver {
         if (asked._meta?.codex_approval_kind === 'mcp_tool_call') {
           // The console's own tools run at once in every Access mode, as on Claude.
           if (asked.serverName === CONSOLE_TOOLS_SERVER) return { action: 'accept', content: null, _meta: null };
+          // The request names the server and no call, so it takes the server's open call when there is only one.
+          const open = [...state.mcpCalls].flatMap(([id, server]) => (server === asked.serverName ? [id] : []));
+          const callId = open.length === 1 ? open[0] : undefined;
           const decision = await this.waits.ask(
             run,
             {
-              actionLogId: null,
+              actionLogId: callId === undefined ? null : (run.toolRows.get(callId) ?? null),
               sessionId: run.sessionId,
               kind: ApprovalKind.Command,
               summary: `${run.serverLabel?.(asked.serverName) ?? asked.serverName}: ${asked.message ?? 'run a tool'}`,
             },
-            crypto.randomUUID(),
+            callId ?? crypto.randomUUID(),
           );
           return { action: decision === ApprovalStatus.Approved ? 'accept' : 'decline', content: null, _meta: null };
         }

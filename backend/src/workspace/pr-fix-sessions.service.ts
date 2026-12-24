@@ -20,8 +20,9 @@ const FAILED: PrCheckState[] = [PrCheckState.Failed, PrCheckState.Cancelled];
 
 /**
  * Fix failing checks, Resolve conflicts and Fix this finding on a pull request page: each opens a Repo Session on the
- * pull request's branch and sends the agent what to fix. The operator reads the Session and pushes from it as from any
- * other; nothing is pushed for them.
+ * pull request's branch and sends the agent what to fix. The branch holds pull request code, so the Session names its
+ * pull request and nothing in it runs the branch's scripts or loads its settings (ADR 0002). The operator reads the
+ * Session and pushes from it as from any other; nothing is pushed for them.
  */
 @Injectable()
 export class PrFixSessionsService {
@@ -77,7 +78,7 @@ export class PrFixSessionsService {
         'Fix it on this branch and commit. Do not push; I will review first.',
       ].join('\n');
     }
-    const session = await this.workspace.create({ repo_id: repoId, branch: pr.branch, from_origin: true });
+    const session = await this.workspace.create({ repo_id: repoId, branch: pr.branch, from_origin: true }, number);
     this.sessions.update(session.id, { title });
     this.runtime.send(session.id, prompt);
     return this.sessions.view(this.sessions.get(session.id));

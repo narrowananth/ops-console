@@ -31,9 +31,10 @@ The Running tray in the sidebar follows every run that is going or ended unfinis
 8. A Session is named by its first message's first sentence; until then it reads "New session". `PATCH` may rename it.
 9. When a run in a `repo` Session ends, an idle or failed Session follows the branch its worktree is on. A detached HEAD
    leaves the Session on the branch it has. `session.updated` carries the move.
-10. Deleting a Session (`DELETE /sessions/:id`, `worktree=remove|keep`) is refused with `session_busy` while its run or a
-    side chat's run goes. It deletes its side chats, outputs, attachments, the transcripts `/clear` closed, its
-    checkpoint refs and the Remembered views this browser holds for it. Its branch, Agent Reviews and agent comments stay.
+10. Deleting a Session (`DELETE /sessions/:id`, `worktree=remove|keep`) is refused with `session_busy` while its run or
+    a side chat's run goes. It deletes its side chats, outputs, attachments, the transcripts and Codex threads `/clear`
+    closed, its checkpoint refs and the Remembered views this browser holds for it. Its branch, Agent Reviews and agent
+    comments stay.
 
 ### Sessions inbox
 
@@ -84,7 +85,12 @@ The Running tray in the sidebar follows every run that is going or ended unfinis
     newest Session in the Repo. The picked branch is kept per Repo. An error from Start shows under it and clears on the
     next pick.
 27. For No Repo: Start alone. A prompt link that opened the panel puts its prompt in the new Session's Draft and sets its
-    model, with a notice when the model is not available.
+    model, with a notice when the model is not available. A prompt link for a Session puts its prompt in that Session's
+    Draft. A link never sends. When its prompt holds a chip, or would replace a Draft, a dialog first shows the whole
+    prompt as plain text, and nothing changes unless the operator agrees. A prompt with no chip and no Draft to replace
+    asks nothing. Characters the message box would draw as nothing are taken out: format and control characters, tag
+    characters and variation selectors. Those that draw an emoji, a flag or a joined letter stay. The dialog and a
+    notice say when any were taken out.
 
 ### Lifecycle
 
@@ -122,9 +128,9 @@ The Running tray in the sidebar follows every run that is going or ended unfinis
     pull request merged or closed after its last run started.
 40. It never settles a Session archived, settled, pinned, reopened since its last message, with its switch at Never,
     holding a Queued message, or working or waiting on the operator.
-41. The pull requests are those the console opened for the Session plus a PR Session's own. While any is open, or the Git
-    host did not answer for one, only inactivity settles it. Otherwise the one that finished last decides: closed
-    settles, merged settles while "Settle when the pull request merges" is on.
+41. The pull requests are those the console opened for the Session plus a PR Session's or a pull request's Fix session's
+    own. While any is open, or the Git host did not answer for one, only inactivity settles it. Otherwise the one that
+    finished last decides: closed settles, merged settles while "Settle when the pull request merges" is on.
 42. Rules (Settings › Sessions, each a Repo override): days of inactivity 1 to 90 or off (7), settle on merge (on), keep
     Sessions with a pull request (off; on, such a Session is never settled for inactivity). The per-Session switch,
     Auto-settle On or Never, is in the command palette's Session actions.
@@ -150,11 +156,12 @@ The Running tray in the sidebar follows every run that is going or ended unfinis
     gets a new `repo` Session on the same Repo, branch, effort and Access mode, with its own copy of the files, all started
     at once. The answer lists each model's Session id or error. Any other Session is `invalid_state`.
 48. **Spawned Sessions** (`spawn_sessions`): offered in an operator's chat in a `repo` or Anonymous Session that no Alert
-    made and no Session spawned. Each entry names a Repo (name, path or Git URL of an imported Repo), a task, and
-    optionally a model, a Spawn role (implementation by default) and up to 20 files attached to the Session or in its
-    output folder. The whole call is refused, nothing started, when an entry matches no Repo, two Repos, the Session's
-    own Repo, a Repo listed twice, a bad file, or when it would make more than 8 of the Session's Spawned Sessions work at
-    once.
+    made and no Session spawned. A side chat may start Sessions only when its Session may. Each entry names a Repo (name,
+    path or Git URL of an imported Repo), a task, and optionally a model, a Spawn role (implementation by default) and up
+    to 20 files attached to the Session or in its output folder. The task is plain text: a `/side` or `/btw` at its start
+    starts no side chat. The whole call is refused, nothing started, when an entry matches no Repo, two Repos, the
+    Session's own Repo, a Repo listed twice, a bad file, or when it would make more than 8 of the Session's Spawned
+    Sessions work at once.
 49. Each Spawned Session is a `repo` Session on the Repo's default branch, with the starter's effort and Access mode, its
     first message the task plus a note: it is one of a batch, its role's duty (Implementation works on a new branch,
     commits with hooks and calls `open_pull_request`; Research, Review and Test change nothing and report), and that its
@@ -300,7 +307,8 @@ Errors: 404 `not_found`, 409 `invalid_state`, 409 `session_busy`, 400 `validatio
 - `backend/test/agent-sessions.test.ts`: 58, 61.
 - `frontend/e2e/session-lifecycle.spec.ts`: 14, 30, 31, 35, 36, 42, 44. `frontend/e2e/session-list-actions.spec.ts`,
   `sessions-list.spec.ts`, `session-card.spec.ts`: 16 to 22. `frontend/e2e/workspace.spec.ts`, `shell.spec.ts`: 15, 25
-  to 27, 53, 54, 56. `frontend/e2e/multiple-model-send.spec.ts`: 47. `frontend/e2e/spawn-sessions.spec.ts`: 49.
+  to 27, 53, 54, 56. `frontend/e2e/prompt-links.spec.ts`: 27 (prompt links).
+  `frontend/e2e/multiple-model-send.spec.ts`: 47. `frontend/e2e/spawn-sessions.spec.ts`: 49.
   `frontend/e2e/history-import.spec.ts`, `welcome.spec.ts`: 52. `frontend/e2e/session-links.spec.ts`,
   `monitor-lists.spec.ts`: 59 to 62.
 

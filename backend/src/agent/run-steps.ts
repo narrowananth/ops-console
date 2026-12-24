@@ -4,6 +4,7 @@ import { and, desc, eq, gte, inArray, isNull, notInArray, or, sql } from 'drizzl
 import { redact } from '../action-log/redact';
 import { runAgents, runOutcomes, runSteps, runUsage, sessions } from '../db/schema';
 import { type Db, STORE, type Store, type Tx } from '../db/store';
+import { maskSecrets } from '../secrets/secret-values';
 import { mergeLines, sumTokens, type UsageLine } from './pricing';
 import { failureOf, keptError, type RunError } from './run-failure';
 import { phaseOf, type StepFacts } from './run-insight';
@@ -93,7 +94,7 @@ export class RunStepsLog implements OnModuleDestroy {
           taskId: agent.id,
           parentId: agent.parent_id,
           type: agent.type,
-          description: redact(agent.description).slice(0, 200),
+          description: redact(maskSecrets(agent.description)).slice(0, 200),
           status: SubagentStatus.Working,
           startedAt: agent.started_at,
           toolUseId,
@@ -199,7 +200,7 @@ export class RunStepsLog implements OnModuleDestroy {
       runStartedAt: run.createdAt,
       agentId: step.agentId,
       tool: step.tool,
-      summary: redact(step.summary).slice(0, 300),
+      summary: redact(maskSecrets(step.summary)).slice(0, 300),
       phase: phaseOf(step.tool),
       startedAt: new Date().toISOString(),
     };
@@ -210,7 +211,7 @@ export class RunStepsLog implements OnModuleDestroy {
     const set = {
       finishedAt: new Date().toISOString(),
       ok: outcome.ok,
-      error: outcome.error === undefined ? null : redact(outcome.error).slice(0, 500),
+      error: outcome.error === undefined ? null : keptError(outcome.error),
     };
     this.queue((tx) =>
       tx

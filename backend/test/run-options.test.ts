@@ -9,6 +9,7 @@ import {
   GitHost,
   PrAction,
   RunPurpose,
+  withElementPicks,
 } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -17,7 +18,7 @@ import { AgentRuntime } from '../src/agent/runtime';
 import { repos, sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { KEYCHAIN, type Keychain } from '../src/keychain/keychain';
-import { type AgentDaemon, api, converse, startAgentDaemon, until } from './agent-fixtures';
+import { type AgentDaemon, api, converse, gate, startAgentDaemon, until } from './agent-fixtures';
 import { tempDir } from './helpers';
 
 const running: AgentDaemon[] = [];
@@ -184,12 +185,14 @@ describe('&name in a message', () => {
   async function tell(daemon: AgentDaemon, sessionId: string, text: string): Promise<void> {
     daemon.sdk.script({ text: 'ok' });
     expect((await api(daemon).post(`/sessions/${sessionId}/messages`, { text })).status).toBe(202);
-    await until(
+    await idle(daemon, sessionId);
+  }
+  const idle = (daemon: AgentDaemon, sessionId: string) =>
+    until(
       async () => (await api(daemon).get(`/sessions/${sessionId}`)).body.data.state,
       (state) => state === 'idle' || state === 'failed',
       'the run to end',
     );
-  }
   const opened = async (daemon: AgentDaemon, sessionId: string): Promise<string[]> =>
     (await api(daemon).get(`/sessions/${sessionId}`)).body.data.extra_repo_ids;
 
@@ -236,6 +239,29 @@ describe('&name in a message', () => {
     expect(await opened(daemon, id)).toEqual([]);
   });
 
+  it('leaves out an opened Repo that was removed since, and still opens the one a queued message tags', async () => {
+    const daemon = await start();
+    const id = daemon.createSession();
+    const billing = await addRepo(daemon, 'billing', null);
+    const orders = await addRepo(daemon, 'orders', null);
+    await api(daemon).patch(`/sessions/${id}`, { extra_repo_ids: [billing.id] });
+    const { db } = daemon.app.get<Store>(STORE);
+    db.update(repos).set({ removedAt: '2026-01-01T00:00:00.000Z' }).where(eq(repos.id, billing.id)).run();
+    const hold = gate();
+    daemon.sdk.script({ wait: hold.promise }, { text: 'ok' });
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'go' });
+    await api(daemon).post(`/sessions/${id}/queue`, { text: 'then &orders' });
+    daemon.sdk.script({ text: 'ok' });
+    hold.open();
+    await until(
+      async () => daemon.sdk.calls.length,
+      (count) => count === 2,
+      'the queued message to go',
+    );
+    await idle(daemon, id);
+    expect(await opened(daemon, id)).toEqual([orders.id]);
+  });
+
   it('does not list the Session’s own Repo as another', async () => {
     const daemon = await start();
     const id = daemon.createSession();
@@ -243,6 +269,110 @@ describe('&name in a message', () => {
     const name = daemon.app.get<Store>(STORE).db.select().from(repos).where(eq(repos.id, own)).get()?.name ?? '';
     await tell(daemon, id, `look at &${name}`);
     expect(await opened(daemon, id)).toEqual([]);
+  });
+
+  it('opens no Repo for a name in a link, a picked element or text the composer added, and opens a typed one beside them', async () => {
+    const daemon = await start();
+    const id = daemon.createSession();
+    await addRepo(daemon, 'billing', null);
+    const typed = await Promise.all(['orders', 'search.api', 'web'].map((name) => addRepo(daemon, name, null)));
+    const pull = '[#12 Fix a typo &billing](https://example.com/pull/12)';
+    const session = '[@Ask &billing](session:abc-1)';
+    const picked = (text: string) =>
+      withElementPicks(text, [
+        {
+          crop: null,
+          capture: {
+            page_url: 'https://example.com/',
+            page_title: 'Pay &billing',
+            selector: '#pay',
+            id: 'pay',
+            classes: [],
+            tag: 'button',
+            role: 'button',
+            name: 'Ask &billing',
+            text: 'Ask &billing',
+            attributes: { title: '&billing' },
+            box: { x: 0, y: 0, width: 10, height: 10 },
+            styles: {},
+            html: '<button> &billing</button>',
+          },
+        },
+      ]);
+    await tell(daemon, id, `look at ${pull} and ${session}, ${pull}&web`);
+    await tell(daemon, id, picked('why is this grey?'));
+    // A cited passage, a review comment's lines and an app's message: the page says what the operator typed.
+    for (const [text, words] of [
+      ['> see &billing\n\nis this right?', 'is this right?'],
+      ['Order &billing', ''],
+    ]) {
+      daemon.sdk.script({ text: 'ok' });
+      await api(daemon).post(`/sessions/${id}/queue`, { text, typed: words });
+      await idle(daemon, id);
+    }
+    expect(await opened(daemon, id)).toEqual([]);
+
+    await tell(daemon, id, picked(`&orders ${pull} (&search.api) ${session}\n> &web`));
+    expect(await opened(daemon, id)).toEqual(typed.map((repo) => repo.id));
+  });
+
+  it('opens the Repos a queued message tags and the ones an edit of it adds, but none another Session’s words name', async () => {
+    const daemon = await start();
+    const id = daemon.createSession();
+    const billing = await addRepo(daemon, 'billing', null);
+    const orders = await addRepo(daemon, 'orders', null);
+    await addRepo(daemon, 'search', null);
+    const hold = gate();
+    daemon.sdk.script({ wait: hold.promise }, { text: 'ok' });
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'go' });
+    await api(daemon).post(`/sessions/${id}/queue`, { text: 'then &billing' });
+    daemon.app.get(AgentRuntime).queue(id, 'and &search');
+    const [, other] = (await api(daemon).get(`/sessions/${id}`)).body.data.queued_messages;
+    await api(daemon).patch(`/sessions/${id}/queue/${other.id}`, { text: 'and &search with &orders' });
+    daemon.sdk.script({ text: 'ok' });
+    daemon.sdk.script({ text: 'ok' });
+    hold.open();
+    await until(
+      async () => daemon.sdk.calls.length,
+      (count) => count === 3,
+      'both queued messages to go',
+    );
+    await idle(daemon, id);
+    expect(await opened(daemon, id)).toEqual([billing.id, orders.id]);
+  });
+
+  it('opens no Repo for an approved plan, or for a subagent’s words in Play and Resume', async () => {
+    const daemon = await start();
+    // Made first: a fixture Session takes a Repo the store has as its own.
+    const [planned, played, resumed] = [daemon.createSession(), daemon.createSession(), daemon.createSession()];
+    await addRepo(daemon, 'billing', null);
+    const after: Record<string, string[]> = {};
+    daemon.sdk.script({ text: 'ok' });
+    await api(daemon).post(`/sessions/${planned}/plan/approve`, { markdown: 'Read &billing first.' });
+    await idle(daemon, planned);
+    expect(daemon.sdk.calls.at(-1)?.prompt).toContain('Read &billing first.');
+    after.plan = await opened(daemon, planned);
+
+    for (const [id, again] of [
+      [played, 'resume'],
+      [resumed, 'subagents/t1/resume'],
+    ] as const) {
+      daemon.sdk.script({ task: { id: 't1', description: 'Read &billing' } }, { wait: gate().promise });
+      await api(daemon).post(`/sessions/${id}/messages`, { text: 'look around' });
+      await until(
+        async () => (await api(daemon).get(`/sessions/${id}`)).body.data.subagents,
+        (subagents) => subagents.length === 1,
+        'the subagent',
+      );
+      await api(daemon).post(`/sessions/${id}/stop`, {});
+      await idle(daemon, id);
+      daemon.sdk.script({ task: { id: 't1', description: 'done' } }, { taskEnds: { id: 't1', status: 'completed' } });
+      expect((await api(daemon).post(`/sessions/${id}/${again}`, {})).status).toBe(202);
+      await idle(daemon, id);
+      expect(daemon.sdk.calls.at(-1)?.prompt).toContain('Read &billing');
+      after[again] = await opened(daemon, id);
+    }
+    expect(after).toEqual({ plan: [], resume: [], 'subagents/t1/resume': [] });
   });
 
   it('opens nothing in a PR Session, for a job the console starts, or from a message the agent sent to a Session it spawned', async () => {

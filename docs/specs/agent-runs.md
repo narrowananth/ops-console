@@ -31,9 +31,12 @@ over a range.
    out for the account is named in the prompt, with the line to tell the operator rather than retry.
 6. Effort passes to the SDK as it is, except `ultrathink`, which goes as a prompt keyword on the models that take it
    there and as `max` elsewhere. Model options (thinking, the 1M window, fast mode) come from the Session's model.
-7. A run on pull request code (a PR Session, a reply in a review thread) and a Verification on a clone of a URL the
-   operator never imported load only the user's settings (`settingSources: ['user']`): no `.claude` settings, hooks,
-   `.mcp.json` or CLAUDE.md from that code. A Repo Session or Fix loads its project settings.
+7. A run on pull request code (a PR Session, a Session a pull request's Fix button made, a reply in a review thread) and
+   every run of an Alert Session on a clone of a URL the operator never imported (its Verification, its Fix, a message)
+   load only the user's settings (`settingSources: ['user']`): no `.claude` settings, hooks, `.mcp.json` or CLAUDE.md
+   from that code. On Codex such a run marks its folder untrusted (`projects.<folder>.trust_level`) and reads no project
+   document (`project_doc_max_bytes=0`). Cursor offers no option for it. A side chat follows its Session. Any other Repo
+   Session, and a Fix in an imported Repo, loads its project settings.
 8. A reply in a review thread runs read-only: no output folder and none of the console's own tools.
 9. Every run logs its start-up stages: set-up, the agent program with its MCP servers, the model.
 
@@ -88,17 +91,23 @@ over a range.
 
 ### Action Log and Approvals
 
-25. Before every Bash call, MCP tool call and Skill load runs, an Action Log row exists with outcome `pending`
-    (`PreToolUse` hook, which runs before every permission step), and so before each console tool that acts outside
-    the run. After it the row is `ok` or `failed`; a denied call is `denied`. Kind: `git …` is `git`, `gh pr …` and
-    `glab mr …` are `pr`, other Bash is `shell`, a Slack tool `message`, an Atlassian issue tool `ticket`, a Skill load
-    `skill`, any other MCP tool `query`. File reads and edits in the working folder are not logged; the diff shows them.
-    WebFetch and WebSearch are not logged.
-26. Commands are masked before they are stored. The Action Log has no update or delete route and is never pruned.
+25. Before every shell call (Claude Code's Bash, PowerShell and Monitor, a Codex or Cursor command), MCP tool call and
+    Skill load runs, an Action Log row exists with outcome `pending` (`PreToolUse` hook, which runs before every
+    permission step), and so before each console tool that acts outside the run. After it the row is `ok` or `failed`; a
+    denied call is `denied`. On Cursor a console tool's row starts when the call reaches the console, so a call denied
+    before that leaves none. Kind: `git …` is `git`, `gh pr …` and `glab mr …` are `pr`, any other command is `shell`, a
+    Slack tool `message`, an Atlassian issue tool `ticket`, a Skill load `skill`, any other MCP tool `query`. File reads
+    and edits in the working folder are not logged; the diff shows them. WebFetch and WebSearch are not logged.
+26. Commands are masked before they are stored. The Action Log has no update or delete route and is never pruned. A
+    stored secret of 6 characters or more is masked as it is, with the line ends a terminal prints, inside JSON text up
+    to four deep, URL-encoded and in base64.
 27. An Approval is only one of Claude Code's (or Codex's, Cursor's) own `command` or `edit` prompts. It sets the Session
     `waiting_approval`; Approve lets that one call run, Deny sets the row `denied` and tells the agent no. Deciding one
     that is not `pending` is `invalid_state`. No Approval offers "Don't ask again". `prod_write` and `crucial` stay in
-    the type for older rows only.
+    the type for older rows only. The card shows what will run: the command, the file of an edit, the access Codex asks for
+    (network, paths to read or write), the host a Codex command reaches, that Codex sends input to a command already
+    running, or a tool's name and input. Secrets in it are masked, and a card with a masked part says that part is hidden
+    and runs as written.
 
 ### Streaming and ending
 
@@ -129,12 +138,13 @@ over a range.
     then accounts with no usage read. Each move makes the account active, reason `rate_limited`, and the agent is told
     "Your last turn was cut short and now goes on under another Claude account. Carry on from where you stopped." Before
     it skips or picks an account the console reads usage live, at most once per account in 30 seconds. A run that fails
-    to authenticate marks its account signed out and moves the same way, reason `sign_in_failed`.
+    to authenticate marks its account signed out and moves the same way, reason `sign_in_failed`. A run on an account
+    with a Custom endpoint stays on it and ends there, and no other run moves to one (`agents-and-accounts.md`).
 34. Once every account of its agent is used up or refused, a run with Auto-switch or Smart usage on moves to the best
-    account of another agent (`composer-and-conversation.md`); otherwise it ends `rate_limited` or `signed_out`. A Session
-    resumes on its own at most 3 times in 5 minutes; the run that would pass that ends saying so, and Retry carries on.
-    Play after a stop or pause, and Retry or the carry-on after a restart, set `CLAUDE_CODE_RESUME_INTERRUPTED_TURN`; a
-    run that ended on a refused request does not.
+    account of another agent (`composer-and-conversation.md`); otherwise it ends `rate_limited` or `signed_out`. A run in
+    plan mode never moves to another agent. A Session resumes on its own at most 3 times in 5 minutes; the run that would
+    pass that ends saying so, and Retry carries on. Play after a stop or pause, and Retry or the carry-on after a restart,
+    set `CLAUDE_CODE_RESUME_INTERRUPTED_TURN`; a run that ended on a refused request does not.
 35. Resume at reset: a run that ended `rate_limited` with every account used up is armed (`pending_resumes`) to start
     again a minute past the first reset, as Retry does, while Auto-resume (`agent_runtime.auto_resume_limited`, on by
     default, Settings › Sessions) is on. A new message, a dismiss, a run going, the setting off, a reset a day overdue,
@@ -318,7 +328,7 @@ WebSocket: `session.output`, `session.finished` (`status`, `state`, `error_code`
 ## UI
 
 - **Session**: the streaming message with its timer and step parts; Approval cards with the kind, summary, command and
-  Approve and Deny ("Approving lets the agent run this once"), held by the Typing guard; "Retrying n/3 in Xs".
+  Approve ("Let the agent do what this asks") and Deny, held by the Typing guard; "Retrying n/3 in Xs".
 - **Access mode chip**: Full reads "Nothing asks: edits, commands and tools all run"; modes Claude's settings turn off
   are greyed with the reason.
 - **Settings › General › On this machine**: Full Disk Access, Start at login, Administrator access and Keychain, each
@@ -329,7 +339,9 @@ WebSocket: `session.output`, `session.finished` (`status`, `state`, `error_code`
 ## Tests
 
 - `backend/test/agent-sessions.test.ts`: 1 to 3, 25 to 32. `run-options.test.ts`: 4 to 7, 17 to 19.
-- `agent-guards.test.ts`: 12, 14, 18, 22, 23, 40. `claude-mode-limits.test.ts`: 21.
+- `agent-guards.test.ts`: 12, 14, 18, 22, 23, 25, 27, 40. `claude-mode-limits.test.ts`: 21. `codex-driver.test.ts`: 7,
+  25, 27. `cursor-driver.test.ts`, `console-tools-bridge.test.ts`: 25, 27. `secret-mask.test.ts`,
+  `session-delegation.test.ts`: 26.
 - `run-recovery.test.ts`: 32, 36 to 38. `resume-at-reset.test.ts`: 35. `agent-accounts.test.ts`: 33, 34.
 - `run-insight.test.ts`, `run-time.test.ts`: 42 to 47. `agent-runs-insights.test.ts`, `run-analytics.test.ts`: 48,
   50 to 56.

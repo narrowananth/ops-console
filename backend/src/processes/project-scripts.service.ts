@@ -34,6 +34,17 @@ type RepoRow = typeof repos.$inferSelect;
 export type SessionActions = { actions: ProjectAction[]; error: string | null };
 
 /**
+ * Whether the console starts scripts by itself from the Project file in the Session's worktree: for an operator's Session,
+ * or an agent's in Full access. Sessions on a pull request's code, an Alert's Verification and Fix, and runs below Full
+ * access that an agent started get none.
+ */
+const startsFileScripts = (session: SessionRow): boolean =>
+  session.kind === SessionKind.Repo &&
+  session.prNumber === null &&
+  session.alertId === null &&
+  (session.spawnedBySessionId === null || session.accessMode === AccessMode.Full);
+
+/**
  * Runs a Repo's Actions as Session processes (docs/specs/repos-and-worktrees.md): the Setup script when the console makes
  * a Session worktree, the Settle script when the Session settles, and any Action the operator runs from the Session
  * panel, the Terminals dock or its `script.<id>.run` command.
@@ -97,13 +108,9 @@ export class ProjectScriptsService implements ActionRunner {
     return this.start(this.sessions.get(sessionId), action, null, startedBy);
   }
 
-  /**
-   * The Setup script, when the console made a worktree for an operator's Session, or an agent's in Full access. PR
-   * Sessions, an Alert's Verification and Fix, and runs below Full access that an agent started run none of it.
-   */
+  /** The Setup script, when the console made a worktree for a Session that `startsFileScripts`. */
   private worktreeMade({ session, dir }: WorktreeMade): void {
-    if (session.kind !== SessionKind.Repo || session.prNumber !== null || session.alertId !== null) return;
-    if (session.spawnedBySessionId !== null && session.accessMode !== AccessMode.Full) return;
+    if (!startsFileScripts(session)) return;
     const work = (async () => {
       const repo = this.repoOf(session);
       if (repo === null) return;
@@ -124,7 +131,8 @@ export class ProjectScriptsService implements ActionRunner {
 
   /**
    * Stops the Session processes whose Action stops on settle, then runs the Settle script in the worktree, one settle at a
-   * time across the console. A Settle script that exits 0 leaves no terminal; one that fails stays for the operator.
+   * time across the console. A Settle script that exits 0 leaves no terminal; one that fails stays for the operator. A
+   * Session that gets no script of the Project file still runs a Settle Action the operator made for the Repo.
    */
   private async settled(row: SessionRow): Promise<void> {
     if (row.kind !== SessionKind.Repo || !this.processes.offers(row.id)) return;
@@ -133,7 +141,9 @@ export class ProjectScriptsService implements ActionRunner {
     const dir = await this.workspace?.existingWorktree(row.id);
     if (repo === null || !dir) return;
     const { actions } = await this.actionsOf(repo, dir);
-    const settle = settleActionOf(actions);
+    const settle = settleActionOf(
+      startsFileScripts(row) ? actions : actions.filter((action) => action.source === ActionSource.Repo),
+    );
     if (settle === null) return;
     const next = this.settleQueue.then(async () => {
       const started = await this.start(row, settle, ActionRole.Settle, TabOpener.Operator, dir);

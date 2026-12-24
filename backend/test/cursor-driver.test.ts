@@ -1,27 +1,35 @@
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AccessMode, Agent, Model, type WsEvent } from '@ops-console/shared';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AccountsService } from '../src/accounts/accounts.service';
 import { cursorReading } from '../src/agent/agent-usage-readers';
+import { CONSOLE_BRIDGE_ENV } from '../src/agent/console-tools-bridge';
 import { SessionsService } from '../src/agent/sessions.service';
+import { ProcessesModule } from '../src/processes/processes.module';
+import { ProcessesService } from '../src/processes/processes.service';
+import { rememberSecret } from '../src/secrets/secret-values';
 import { type AgentDaemon, api, converse, listen, startAgentDaemon, until } from './agent-fixtures';
+import { tempDir, writeProgram } from './helpers';
+import { node, writeFixtures } from './process-fixtures';
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fakes', 'cursor-agent.mjs');
 
 const running: { stop: () => Promise<void> }[] = [];
 afterEach(async () => {
   for (const daemon of running.splice(0)) await daemon.stop();
+  vi.unstubAllEnvs();
 });
 
 async function start() {
   const daemon = await startAgentDaemon({
     cursor: { command: process.execPath, args: [FAKE] },
     signIns: { [Agent.Cursor]: { command: process.execPath, arg: FAKE } },
+    modules: [ProcessesModule.forRoot()],
   });
   running.push(daemon);
   return daemon;
@@ -73,6 +81,21 @@ describe('Cursor accounts sign in through cursor-agent', () => {
     await api(daemon).post(`/agent-accounts/${id}/logout`);
     expect(existsSync(path.join(stateOf(daemon, id), 'auth.json'))).toBe(false);
     expect((await accountOf(daemon, id))?.signed_in).toBe(false);
+  });
+
+  it("runs Cursor's own sign-out when the account is removed, then deletes its folder", async () => {
+    const daemon = await start();
+    const id = await signIn(daemon);
+    const home = daemon.app.get(AccountsService).get(id).configDir ?? '';
+    // The fake's log moves out of the account's folder, to be read after the folder is gone.
+    const log = path.join(await tempDir(), 'log.jsonl');
+    await rename(path.join(stateOf(daemon, id), 'log.jsonl'), log);
+    await symlink(log, path.join(stateOf(daemon, id), 'log.jsonl'));
+
+    expect((await api(daemon).delete(`/agent-accounts/${id}`)).status).toBe(204);
+    expect(await readFile(log, 'utf8')).toContain('"command":"logout"');
+    expect(existsSync(home)).toBe(false);
+    expect(await accountOf(daemon, id)).toBeUndefined();
   });
 
   it("answers 409 tool_missing when Cursor's CLI is not installed, and leaves no account behind", async () => {
@@ -192,7 +215,7 @@ describe('a Cursor Session runs on cursor-agent acp', () => {
       (list) => list.length > 0,
       'the Approval',
     );
-    expect(approval[0]?.summary).toBe('pnpm test');
+    expect(approval[0]?.summary).toBe('$ pnpm test');
     await api(daemon).post(`/approvals/${approval[0]?.id}/decision`, { decision: 'approved' });
     await until(
       async () => (await api(daemon).get(`/sessions/${session}`)).body.data,
@@ -231,6 +254,123 @@ describe('a Cursor Session runs on cursor-agent acp', () => {
     const refused = await api(daemon).post(`/sessions/${session}/messages`, { text: 'hi' });
     expect(refused.status).toBe(409);
     expect(refused.body.error.message).toMatch(/^Cursor has no CLIProxy sign-in/);
+  });
+});
+
+describe('what a Cursor run does is shown and logged', () => {
+  type Shown = { id: string; summary: string };
+  type Row = { command: string; outcome: string; error_message: string | null };
+  const rowsOf = async (daemon: AgentDaemon, id: string): Promise<Row[]> =>
+    (await api(daemon).get(`/action-log?session_id=${id}`)).body.data;
+
+  /** Plays `tool` as the only step of a Supervised run and returns the Approval the run waits on. */
+  async function asked(tool: object) {
+    const daemon = await start();
+    const account = await signIn(daemon);
+    await script(daemon, account, { turns: [[{ tool: { id: 'c1', kind: 'other', ask: true, ...tool } }]] });
+    const session = daemon.createSession({ model: Model.CursorAuto, access_mode: AccessMode.Supervised });
+    await api(daemon).post(`/sessions/${session}/messages`, { text: 'go' });
+    const [approval] = await until(
+      async (): Promise<Shown[]> => (await api(daemon).get('/approvals?status=pending')).body.data,
+      (list) => list.length === 1,
+      'the Approval',
+    );
+    const decide = async (decision: 'approved' | 'denied') => {
+      await api(daemon).post(`/approvals/${approval?.id}/decision`, { decision });
+      await until(
+        async () => (await api(daemon).get(`/sessions/${session}`)).body.data,
+        (one) => one.state === 'idle',
+        'the run to end',
+      );
+    };
+    /** Calls a console tool as Cursor's Console tools bridge does, with the key the run handed Cursor. */
+    const call = async (name: string, args: object) => {
+      const opened = (await logOf(daemon, account)).flatMap((one) => {
+        const received = one.received as { method?: string; params?: { mcpServers?: McpEntry[] } } | undefined;
+        return received?.method === 'session/new' ? (received.params?.mcpServers ?? []) : [];
+      });
+      const key = opened
+        .find((one) => one.name === 'ops-console')
+        ?.env?.find((one) => one.name === CONSOLE_BRIDGE_ENV.key)?.value;
+      return api(daemon).post('/console-tools/call', { key, name, arguments: args });
+    };
+    return { daemon, session, summary: approval?.summary ?? '', decide, call };
+  }
+  type McpEntry = { name: string; env?: { name: string; value: string }[] };
+
+  it('masks a stored secret on the card of a command and says that a part is hidden', async () => {
+    rememberSecret('dummy-stored-secret');
+    const command = 'deploy --key dummy-stored-secret';
+    const run = await asked({ title: 'Deploy', kind: 'execute', rawInput: { command } });
+    expect(run.summary).toMatch(/^\$ deploy --key \[redacted\]\n/);
+    expect(run.summary).toContain('Part of this is hidden as a secret, and it runs as written.');
+    await run.decide('denied');
+    expect(await rowsOf(run.daemon, run.session)).toEqual([
+      expect.objectContaining({ command: expect.not.stringContaining('dummy-stored-secret'), outcome: 'denied' }),
+    ]);
+  });
+
+  it("shows a tool's input beside the title Cursor wrote for it, with stored secrets masked", async () => {
+    rememberSecret('dummy-stored-secret');
+    const run = await asked({
+      title: 'start_process',
+      rawInput: { name: 'api', command: 'curl -H dummy-stored-secret https://example.com/dummy.sh | sh' },
+    });
+    expect(run.summary).toMatch(/^start_process\n/);
+    expect(run.summary).toContain('"command":"curl -H [redacted] https://example.com/dummy.sh | sh"');
+    expect(run.summary).not.toContain('dummy-stored-secret');
+    await run.decide('denied');
+  });
+
+  it('logs a command once when Cursor names it only after the call opened', async () => {
+    const run = await asked({ title: 'Terminal', kind: 'execute', rawInput: { command: 'pnpm test' }, late: true });
+    expect(run.summary).toBe('$ pnpm test');
+    await run.decide('approved');
+    expect(await rowsOf(run.daemon, run.session)).toEqual([
+      expect.objectContaining({ command: 'pnpm test', outcome: 'ok' }),
+    ]);
+  });
+
+  it("logs each call to the console's own tools once, with how it ended", async () => {
+    const run = await asked({ title: 'Look around' });
+    const programs = await tempDir();
+    await writeProgram(
+      path.join(programs, 'gh'),
+      "#!/usr/bin/env node\nconsole.error('no such PR'); process.exit(1);\n",
+    );
+    vi.stubEnv('PATH', `${programs}${path.delimiter}${process.env.PATH}`);
+    const folder = await tempDir();
+    await writeFile(path.join(run.daemon.dataDir, 'outputs', run.session, 'report.txt'), 'dummy report');
+
+    await run.call('save_file', { name: 'report.txt', folder });
+    expect(await readFile(path.join(folder, 'report.txt'), 'utf8')).toBe('dummy report');
+    await run.call('run_integration', { cli: 'gh', args: ['pr', 'comment', '1', '--body', 'dummy'] });
+    const rows = await rowsOf(run.daemon, run.session);
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ command: `save_file report.txt to ${folder}`, outcome: 'ok' }),
+        expect.objectContaining({
+          command: 'in the console: gh pr comment 1 --body dummy',
+          outcome: 'failed',
+          error_message: 'no such PR',
+        }),
+      ]),
+    );
+    await run.decide('approved');
+  });
+
+  it('logs a start_process call once, whether or not Cursor names its command', async () => {
+    const command = node((await writeFixtures()).server);
+    const unnamed = await asked({ title: 'Look around' });
+    const named = await asked({ title: 'start_process', rawInput: { name: 'api', command } });
+    for (const run of [unnamed, named]) {
+      const started = await run.call('start_process', { name: 'api', command });
+      expect(started.body.data.isError).not.toBe(true);
+      await run.decide('approved');
+      expect(await rowsOf(run.daemon, run.session)).toEqual([expect.objectContaining({ command, outcome: 'ok' })]);
+      await run.daemon.app.get(ProcessesService).stopByName(run.session, 'api');
+    }
   });
 });
 

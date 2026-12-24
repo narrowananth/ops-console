@@ -11,8 +11,9 @@ import {
   withoutUltrathink,
 } from '@ops-console/shared';
 import { z } from 'zod';
-import { mcpTool } from '../action-log/classify';
+import { mcpTool, shellCommand } from '../action-log/classify';
 import { redact } from '../action-log/redact';
+import { maskSecrets } from '../secrets/secret-values';
 import { backgroundStartOf, taskNotificationOf } from './claude-tasks';
 import { isGoalAcknowledgement } from './goals';
 import { HTML_RENDER_TOOL_NAME } from './html-render-tool';
@@ -87,7 +88,8 @@ const compareBlockSchema = z.object({
 function cell(value: unknown): Cell {
   if (value === null || value === undefined) return null;
   if (typeof value === 'number' || typeof value === 'boolean') return value;
-  return (typeof value === 'string' ? value : JSON.stringify(value)).slice(0, MAX_CELL);
+  // Masked before the cut: a mask misses a secret that was cut short.
+  return maskSecrets(typeof value === 'string' ? value : JSON.stringify(value)).slice(0, MAX_CELL);
 }
 
 function nonEmpty(value: unknown): string | null {
@@ -158,12 +160,22 @@ const lines = (text: unknown, sign: '+' | '-') =>
 export type ServerLabel = (server: string) => string | null;
 
 export function stepText(name: string, input: Record<string, unknown>, label?: ServerLabel | null): string {
-  if (name === 'Bash') return `$ ${redact(String(input.command ?? ''))}`;
+  const command = shellCommand(name, input);
+  if (command !== null) return `$ ${redact(command)}`;
   if (name === 'Skill' && typeof input.skill === 'string') return `Skill ${skillNameOf(input.skill)}`;
-  const mcp = mcpTool(name);
+  const mcp = mcpTool(name, (server) => (label?.(server) ?? null) !== null);
   if (mcp) return `${label?.(mcp.server) ?? mcp.server}: ${mcp.tool}`;
   const subject = input.file_path ?? input.pattern ?? input.url ?? input.query ?? input.description;
   return typeof subject === 'string' ? `${name} ${subject}` : name;
+}
+
+/** What an Approval shows for a call: its command, or the whole input of a tool the console has no words for. */
+export function commandSummary(toolName: string, input: Record<string, unknown>): string {
+  const command = shellCommand(toolName, input);
+  if (command !== null) return `$ ${command}`;
+  return toolName !== 'Skill' && toolCallOf(toolName, input, '').kind === ToolCallKind.Other
+    ? `${toolName} ${JSON.stringify(input)}`
+    : stepText(toolName, input);
 }
 
 const word = (value: unknown) => (typeof value === 'string' && value.trim() !== '' ? value : undefined);
@@ -171,11 +183,12 @@ const word = (value: unknown) => (typeof value === 'string' && value.trim() !== 
 /** The call behind a tool step, before its result: what kind it is and what it ran, read or searched. */
 export function toolCallOf(name: string, input: Record<string, unknown>, id: string): ToolCall {
   const base = { id, name, status: ToolCallStatus.Running };
-  if (name === 'Bash') {
+  const command = shellCommand(name, input);
+  if (command !== null) {
     return {
       ...base,
       kind: ToolCallKind.Command,
-      command: redact(String(input.command ?? '')),
+      command: redact(command),
       description: word(input.description),
     };
   }
@@ -232,7 +245,7 @@ function resultOf(content: unknown, keep?: KeepImage): { text: string; images: s
             })
             .join('\n')
         : '';
-  return { text: text.replace(REMINDER, '').replace(/\s+$/, ''), images };
+  return { text: text.replace(REMINDER, '').trimEnd(), images };
 }
 
 /** A tool result's text: its text blocks joined, an image named, Claude Code's reminders to the model left out. */
@@ -240,8 +253,12 @@ export function resultText(content: unknown): string {
   return resultOf(content).text;
 }
 
-/** `output` cut to `TOOL_OUTPUT_LIMIT`: a command keeps its end, where the result and the error are. */
-export function keptOutput(kind: ToolCallKind, output: string): { output: string; truncated?: true } {
+/**
+ * `text` cut to `TOOL_OUTPUT_LIMIT`: a command keeps its end, where the result and the error are. Secrets are masked
+ * before the cut, as a mask misses one that was cut short.
+ */
+export function keptOutput(kind: ToolCallKind, text: string): { output: string; truncated?: true } {
+  const output = maskSecrets(text);
   if (output.length <= TOOL_OUTPUT_LIMIT) return { output };
   return kind === ToolCallKind.Command
     ? { output: output.slice(output.length - TOOL_OUTPUT_LIMIT), truncated: true }
@@ -402,7 +419,7 @@ function notificationStep(text: string): string | null {
   if (!NOTIFICATION.test(text)) return null;
   const summary = /<summary>([\s\S]*?)<\/summary>/.exec(text)?.[1] ?? '';
   const plain = summary.replace(/&(?:amp|lt|gt|quot|#39);/g, (entity) => ENTITIES[entity] ?? entity).trim();
-  const line = plain.replace(/\s+/g, ' ');
+  const line = maskSecrets(plain.replace(/\s+/g, ' '));
   if (!line) return 'Background task finished';
   return line.length > STEP_LIMIT ? `${line.slice(0, STEP_LIMIT - 1)}…` : line;
 }
