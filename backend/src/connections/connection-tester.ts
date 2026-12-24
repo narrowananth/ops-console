@@ -124,7 +124,8 @@ export class McpConnectionTester implements ConnectionTester {
     const transport = new StdioClientTransport({
       command: prepared.command,
       args: prepared.args,
-      env: { ...getDefaultEnvironment(), ...QUIET_NPM, ...ready.env },
+      env: { ...getDefaultEnvironment(), ...QUIET_NPM, ...ready.env, ...prepared.env },
+      cwd: prepared.cwd,
       stderr: 'pipe',
     });
     let stderr = '';
@@ -209,5 +210,5 @@ function firstText(result: object): string {
 
 /** No response carries a secret (Behavior 10). */
 function scrub(text: string, launch: Launch): string {
-  return scrubValues(text.slice(0, 300), Object.values(launch.env));
+  return scrubValues(text, Object.values(launch.env)).slice(0, 300);
 }

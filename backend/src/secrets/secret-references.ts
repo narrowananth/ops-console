@@ -21,19 +21,21 @@ export function referencesIn(value: string): string[] {
   if (isSecretReference(value)) return [value.trim()];
   if (!/^\s*[{[]/.test(value) || !value.includes('op://')) return [];
   try {
-    const found = new Set<string>();
-    const walk = (inner: unknown): void => {
-      if (typeof inner === 'string') {
-        if (isSecretReference(inner)) found.add(inner.trim());
-      } else if (inner !== null && typeof inner === 'object') {
-        for (const each of Object.values(inner)) walk(each);
-      }
-    };
-    walk(JSON.parse(value));
-    return [...found];
+    const references = stringsIn(JSON.parse(value)).filter(isSecretReference);
+    return [...new Set(references.map((reference) => reference.trim()))];
   } catch {
     return [];
   }
+}
+
+function stringsIn(value: unknown): string[] {
+  if (typeof value === 'string') return [value];
+  return value !== null && typeof value === 'object' ? Object.values(value).flatMap(stringsIn) : [];
+}
+
+/** Whether a string in `answer` names a Secret reference, on its own or inside longer text. */
+export function holdsReference(answer: unknown): boolean {
+  return stringsIn(answer).some((text) => /\bop:\/\/[^/\s]+\/[^/\s]+\/[^/\s]/.test(text));
 }
 
 function substitute(value: string, secrets: ReadonlyMap<string, string>): string {
@@ -117,6 +119,10 @@ export class ResolvingKeychain implements Keychain {
     return this.resolver.resolve(value);
   }
 
+  getStored(key: string): Promise<string | null> {
+    return storedText(this.inner, key);
+  }
+
   delete(key: string): Promise<void> {
     return this.inner.delete(key);
   }
@@ -128,6 +134,11 @@ export class ResolvingKeychain implements Keychain {
   watchValues(listener: (key: string, value: string) => void): void {
     this.inner.watchValues?.(listener);
   }
+}
+
+/** An item as stored, for a value that is changed and saved again: it keeps its Secret references. */
+export function storedText(keychain: Keychain, key: string): Promise<string | null> {
+  return keychain.getStored ? keychain.getStored(key) : keychain.get(key);
 }
 
 /** Wraps `keychain` so Secret references in its items resolve through 1Password's `op`, found by `findOp`. */

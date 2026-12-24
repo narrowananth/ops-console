@@ -32,8 +32,10 @@ Connectors and the servers they register are in [connectors](connectors.md); ser
    account's once its kept Probe is 10 minutes old (its first comes when it becomes active).
 7. Probes run one at a time across accounts, wait for the Keychain handover, and give servers 30 seconds to connect; a
    server still starting then reads "did not finish starting". A Probe sets `OPS_CONSOLE_MCP_START_NOW`, so every
-   on-demand server really starts. It never starts a project `.mcp.json` server on the folder's say-so
-   (`enabledMcpjsonServers: []`).
+   on-demand server really starts. Of a Repo's `.mcp.json` it starts only the servers the operator approved in their own
+   Claude settings: the account's `settings.json`, or the Repo's `.claude/settings.local.json`, where Claude Code saves
+   the answer to its approval question. A settings file git tracks came with the Repo: it approves nothing, and a Probe
+   runs no program it names.
 8. The first Probe of the active account runs on the Start-up queue, after every folder got the servers it lacks.
 9. Each server whose reading moves sends `connection.checked` with target `mcp_server`, and the list reads again.
 10. A project server Claude Code does not list for an account reads `auth`, "pending approval in Claude Code".
@@ -45,8 +47,8 @@ Connectors and the servers they register are in [connectors](connectors.md); ser
 12. `POST /mcp-servers` takes name, transport, target (command line or URL), scope, `repo_id` for project scope, and
     `env` (stdio) or `headers` (http, sse). It refuses with `validation_failed`: env on http or sse, headers on stdio,
     an http or sse target that is not a URL, a stdio target with no command, project scope with no `repo_id` or an
-    unknown one, a name with characters other than letters, digits, dot, dash and underscore, an `OPS_CONSOLE_` env
-    key, and a stdio command that is the console's own `ops-console` or launcher.
+    unknown one, a name with characters other than letters, digits, dot, dash and underscore or with two underscores in
+    a row, an `OPS_CONSOLE_` env key, and a stdio command that is the console's own `ops-console` or launcher.
 13. A name already listed, removed or used by a Connection is refused with `duplicate`.
 14. A stdio server is registered as `ops-console mcp-exec <name> -- <command>` (the launcher), except a project
     server with no env vars, which keeps its own command in the shared `.mcp.json`. The console's own helpers
@@ -126,16 +128,19 @@ Connectors and the servers they register are in [connectors](connectors.md); ser
 34. It waits while a start moves the Keychain items (the handover flag in the data folder).
 35. An env key `@file:<name>` holds a file: the launcher writes it to a private folder under `mcp-files/` in the data
     folder (folder 700, file 600) while the server runs, fills `{{files}}` in args and env values with that folder, and
-    removes it after.
+    removes it after. An env key `@secret` holds a Secret reference for a server that reads its secret inside an address
+    or a config file: the launcher fills the secret in at `{{secret_url}}` and `{{secret_json}}` in the other values,
+    and the server never gets the key.
 36. The launcher path is `OPS_CONSOLE_LAUNCHER`, else the installed `current/bin/ops-console`; on Windows the installed
     `node.exe`, which runs each helper's script.
 
 ### Package installs
 
-37. A server whose command is `npx -y <package>@latest` or `npx <package>` runs from an installed version under
-    `mcp-packages/<package>/<version>/` in the data folder, in the launcher and in the Connection check alike. The bin
-    is the package's `bin` (a string, else the entry named like the package, else the first). Any other command, a
-    pinned version, `--package` or a path starts as written.
+37. A server whose command is `npx <package>`, `npx -y <package>@latest` or `npx -y <package>@<exact version>` runs
+    from an installed version under `mcp-packages/<package>/<version>/` in the data folder, in the launcher and in the
+    Connection check alike. An exact version has its own `mcp-packages/<package>@<version>/`. The bin is the package's
+    `bin` (a string, else the entry named like the package, else the first). Any other `npx` command starts as in 42,
+    and any other program as written.
 38. A start uses the version `current.json` names, with no network. The first start installs under a lock folder
     every process shares; a second start waits, then uses that install.
 39. A version folder is built in a temporary sibling and renamed into place, then never changes. A failed or killed
@@ -143,9 +148,15 @@ Connectors and the servers they register are in [connectors](connectors.md); ser
 40. A lock held by a dead process or for over 10 minutes is taken over.
 41. Once `current.json` is 24 hours old the next start refreshes it in the background (at most once a day, also on
     failure) and switches `current.json` after the new install; running servers keep their folder. The lock holder
-    removes version folders older than the newest two.
+    removes version folders older than the newest two. An exact version is never refreshed.
 42. When npm is missing, nothing is installed and the registry is unreachable, the package has no `bin`, or the lock
-    stays held for 120 seconds, the server starts with its own `npx` command.
+    stays held for 120 seconds, the server starts with its own `npx` command. So does one with a version range, another
+    tag or `--package`. `npx` starts in the empty folder `mcp-packages/.empty/`, since it takes settings and programs
+    from the folder it starts in, and a Repo's `.npmrc` and `node_modules` must not choose what gets the server's
+    secrets. On macOS and Linux it starts the server through `mcp-packages/.npx-shell`, which goes back to the Session's
+    folder first and exits 1 when it cannot. On Windows the server stays in the empty folder, so a relative path in its
+    arguments is read from there. A package named by its path (`./server`, `file:`) starts as written, in the Session's
+    folder.
 43. A server that exits within 10 seconds, before answering, with `MODULE_NOT_FOUND` or `Cannot find module` on stderr
     has its install removed (the version folder, or the `_npx/<hash>` folder the error names) and is started once more
     with what it was sent. A second failure is the result.
@@ -211,8 +222,8 @@ Connectors and the servers they register are in [connectors](connectors.md); ser
     `OPS_CONSOLE_POLICY_FILE` names another file. A policy deployed later applies at the next start.
 59. A policy that does not parse, has a key this build does not know, or manages a setting no Settings key takes stops
     the daemon with exit code 78 and a message naming the source and the first problem.
-60. A managed setting with `locked: true` reads as the policy says and refuses changes with 409 `setting_locked`; one
-    not locked replaces the default until the operator changes it.
+60. A managed setting with `locked: true` reads as the policy says and refuses changes with 409 `setting_locked`, a
+    Repo's own value included; one not locked replaces the default until the operator changes it.
 61. Limits: `maxAccessMode` caps every Session's Access mode; `agents.allowed` keeps the other agents out of pickers,
     runs and moves (403 `policy_denied`); `agents.accounts` pins Program, Launch arguments and Environment on an
     agent's accounts, locked or as a default; `otlpExport: false` turns OTLP export off; `updates` turns updates off,
@@ -274,7 +285,8 @@ Connectors and the servers they register are in [connectors](connectors.md); ser
 - `disabled_mcp_servers`: `name` (key), `disabled_at`. Left out of every run.
 
 Files in the data folder: `mcp-local/` (local scope folder), `mcp-files/`, `mcp-packages/<pkg>/<version>/` with
-`current.json` (`version`, `checkedAt`), `mcp-tools/<name>.json` (kept tool lists), `mcp-start-with-session.json`.
+`current.json` (`version`, `checkedAt`), `mcp-packages/.empty/` and `mcp-packages/.npx-shell` (42),
+`mcp-tools/<name>.json` (kept tool lists), `mcp-start-with-session.json`.
 Keychain: `mcp:<name>` (env JSON), `mcp-argv:<name>` (bound argv). Local tools and the Managed policy keep nothing.
 
 ## API
@@ -354,7 +366,7 @@ WebSocket:
 - `backend/test/mcp-exec.test.ts`: 33 to 35, 37, 42, 43.
 - `backend/test/mcp-on-demand.test.ts`: 26, 27.
 - `backend/test/npm-packages.test.ts`: 37 to 42.
-- `backend/test/setup-tools.test.ts`: 44.
+- `backend/test/setup-tools.test.ts`: 12, 44.
 - `backend/test/local-tools.test.ts`: 47 to 54, 56.
 - `backend/test/managed-policy.test.ts`: 58 to 63.
 - `frontend/e2e/integrations-groups.spec.ts`, `frontend/e2e/integrations-sign-in.spec.ts`: Integrations UI.

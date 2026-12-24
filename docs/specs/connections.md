@@ -64,8 +64,8 @@ How a Connection is saved and checked, how Results and Comparisons show in a Ses
    - Redshift sets `ACCESS_MODE=read-only`. At write (`read-write`) the server asks for confirmation of each statement that could change data.
 8. The types without read say why in their `accessNote`: Redis and StarRocks servers have no read-only mode; Databend's safe mode still creates sandbox objects; libSQL's check lets `WITH … INSERT` through; the Cloudflare server runs any SQL and loads Workers, KV and R2 tools; Trino's read tool lets `EXECUTE IMMEDIATE` and `COMMENT ON` through; HANA's server refuses only INSERT, UPDATE, DELETE and TRUNCATE; Teradata's read-only label is a hint. At write, StarRocks, Databend, libSQL, Trino, HANA, DM8 and BigQuery start with their write switches on.
 9. Presto and R2 SQL have no Recipe: they save at `none`, unchecked, and never launch.
-10. TLS: network engines take an optional `tls` of `disable`, `require` or `verify-full`, passed as `sslmode`. With none set, MySQL connects with `require` (MySQL 8's `caching_sha2_password` fails over plain TCP with dbhub), Postgres, CockroachDB, PGlite and KingbaseES with `disable`, Databend with `sslmode=disable`, and the rest take their driver's default.
-11. A server that reads its key or config from a file (Firebase's key and `.firebaserc`, the Toolbox allowlist, Snowflake's service config, Kafka's config) gets it written into the launcher's private folder for that server from env entries the launcher holds.
+10. TLS: network engines take an optional `tls` of `disable`, `require` or `verify-full`, passed as `sslmode`. With none set, MySQL connects with `require` (MySQL 8's `caching_sha2_password` fails over plain TCP with dbhub), Postgres, CockroachDB, PGlite and KingbaseES with `disable`, Databend with `sslmode=disable`, and the rest take their driver's default. Redis gets `REDIS_SSL` and `REDIS_SSL_CERT_REQS` when `tls` is `require` or `verify-full`, ClickHouse `CLICKHOUSE_SECURE` and `CLICKHOUSE_VERIFY`; only `verify-full` checks the server's certificate. With none set, both connect without TLS.
+11. A server that reads its key or config from a file (Firebase's key and `.firebaserc`, the Toolbox allowlist, Snowflake's service config, Kafka's config) gets it written into the launcher's private folder for that server from env entries the launcher holds. A secret saved as a Secret reference stays one in `connection:<id>` and `mcp:<name>` through every rename, edit and restart; where a server reads its secret inside an address or a config file, the launcher fills it in at start ([mcp-servers](mcp-servers.md)).
 12. StarRocks starts with `fastmcp~=2.14`, since `mcp-server-starrocks` imports a module fastmcp 3 removed.
 13. A Connection with no host (a URL, endpoint, account or region) keeps that in its config, and `list_connections` gives it to the agent there.
 
@@ -81,7 +81,7 @@ How a Connection is saved and checked, how Results and Comparisons show in a Ses
 
 ### Connection URLs
 
-21. `importConnectionUrl` in the catalog reads a pasted URL with the entry whose schemes include its scheme, filling config and, where the URL carries one, the secret. A missing port takes the engine's usual one. A MongoDB URL is kept whole as the secret, with its path as the database. `sqlite:`, `duckdb:` and `md:` URLs without `//` are read too. A scheme no entry reads gives `No Connection type reads <scheme>:// yet.`; text that is not a URL gives an example of one.
+21. `importConnectionUrl` in the catalog reads a pasted URL with the entry whose schemes include its scheme, filling config and, where the URL carries one, the secret. A missing port takes the engine's usual one. A MongoDB URL is kept whole as the secret, with its path as the database. `sqlite:`, `duckdb:` and `md:` URLs without `//` are read too. `sslmode` in a SQL database's URL fills `tls`; `rediss:`, and `secure=true` in a ClickHouse URL, set it to `verify-full`. A scheme no entry reads gives `No Connection type reads <scheme>:// yet.`; text that is not a URL gives an example of one.
 22. No route or tool calls `importConnectionUrl`. The agent's instructions list every scheme the catalog reads, and the agent works out the fields itself.
 
 ### Setup tools for Connections
@@ -90,9 +90,9 @@ How a Connection is saved and checked, how Results and Comparisons show in a Ses
 24. Each Setup tool runs at once in every Access mode with no Approval, and writes an Action Log row before it runs. The row holds no secret: a save logs `save_connection <name> <type> <host:port/db>`.
 25. `save_connection` with `check` on, the default, runs one real read with the settings and stores them only when it reads ok: the secret in the Keychain under `connection:<id>`, the rest in `state.db`, and the MCP Server registered at its Access Level. A failed check stores nothing and returns the check with `Nothing was stored.` With `check: false` it stores at once. A type with no server stores unchecked.
 26. A save of a database that is a Connection already changes that Connection and adds none. The same database is the same type and the same place: every one of `host`, `port`, `http_port`, `database`, `db_index`, `path`, `url`, `database_url`, `database_id`, `project_id`, `account_id`, `account`, `instance`, `cluster`, `catalog`, `bucket`, `endpoint` and `bootstrap_servers` equal. At least one key other than port, database and index must be given, so a MongoDB Connection, whose host is in its secret, never matches. The existing Connection keeps its name, takes the new config, and changes Access Level and secret only when given; the answer names it in `updated`. A failed check keeps its old settings.
-27. Otherwise a save under a name another Connection has is refused with 409 `duplicate`, saying it is a Connection to another database. A name an MCP Server already uses is refused with 409 too. Names are letters, digits, dot, dash and underscore.
+27. Otherwise a save under a name another Connection has is refused with 409 `duplicate`, saying it is a Connection to another database. A name an MCP Server already uses is refused with 409 too. Names are letters, digits, dot, dash and underscore. A new name or a rename has no two underscores in a row, which is what parts a server from its tool in a tool's name.
 28. `update_connection` names a Connection and changes any of its name (`rename`), config fields (merged into the stored ones), Access Level and secret; the stored secret stays when no new one is given. With `check` on, a new config or secret is tested first against the merged settings, and a failed test keeps the old ones. A rename or an Access Level change alone stores at once.
-29. `delete_connection` removes the Keychain item, the row and the MCP Server from every account, and `connection.removed` goes out. A wrong name answers 404 with the names there are.
+29. `delete_connection` removes the MCP Server and its env vars from every account, then the Keychain item and the row, and `connection.removed` goes out. It answers once that is done. When an account cannot remove the server it answers why and the Connection stays, without the env vars its server needs; a second delete finishes it. An edit still waiting registers nothing for a deleted Connection. A wrong name answers 404 with the names there are.
 30. `check_connection` checks a saved Connection again and records it as any check does: the row's status, detail, latency and time, and `connection.checked`.
 31. `list_connections` returns each Connection's name, type, Access Level, non-secret config, status, status detail and last check time, never a secret.
 32. `test_connection` starts the server with the given settings at read and runs the check read. It stores nothing.
@@ -189,9 +189,9 @@ DELETE /machine/local-databases/ignore/:key  204
 
 `Connection` carries `secret_stored` and never a secret. `ConnectionTypeState` is `{ id, server: { runner, package } | null, install, detail, output }` with `install` one of `installed`, `missing`, `installing`, `failed`, `none`. `FoundDatabase` is in `shared/src/local-databases.ts`.
 
-`POST` and `PATCH /connections` store at once with no check, register the server in the background and then check it. A create or edit answers before Claude Code registers the server.
+`POST` and `PATCH /connections` store at once with no check, register the server in the background and then check it. A create or edit answers before Claude Code registers the server. `DELETE` answers after every account has removed it.
 
-Errors: 400 `validation_failed` (config, missing required secret, wrong key, Access Level the type refuses, type with no server to install); 404 `not_found` (no such Connection or type); 409 `duplicate` (name taken by a Connection or an MCP Server).
+Errors: 400 `validation_failed` (config, missing required secret, wrong key, Access Level the type refuses, type with no server to install); 404 `not_found` (no such Connection or type); 409 `duplicate` (name taken by a Connection or an MCP Server); 502 `upstream_failed` (a delete whose server an account could not remove).
 
 WebSocket, server to client: `connection.checked` `{ target, id, status, detail, latency_ms }` after every check, a failed registration included; `connection.removed` `{ id }`; `connection_type.install` `ConnectionTypeState` on each installer line and at the end.
 
@@ -209,8 +209,8 @@ Setup tools (the console's `ops-console` MCP server) for Connections: `test_conn
 ## Tests
 
 - `backend/test/connection-catalog.test.ts`: 1 to 13, 21, and install 14 to 17.
-- `backend/test/connections.test.ts`: 3 to 5, 25's storage, 27, 29, 40's `env`, 49 to 50, masking of a `postgres` password.
-- `backend/test/connection-tester.test.ts`: 51, a check starting the installed npm package.
+- `backend/test/connections.test.ts`: 3 to 5, 11's Secret reference, 25's storage, 27, 29, 40's `env`, 49 to 50, masking of a `postgres` password.
+- `backend/test/connection-tester.test.ts`: 51, a check starting the installed npm package or one `npx` fetches.
 - `backend/test/setup-tools.test.ts`: 23 to 38, 47.
 - `backend/test/session-connections.test.ts`: 39 to 46.
 - `backend/test/local-databases.test.ts`: 52 to 58.

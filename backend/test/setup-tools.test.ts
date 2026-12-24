@@ -11,7 +11,7 @@ import { setupToolId } from '../src/agent/setup-tools';
 import { ConnectionsModule } from '../src/connections/connections.module';
 import { ConnectionsService } from '../src/connections/connections.service';
 import { ConnectorsModule } from '../src/connectors/connectors.module';
-import { repos } from '../src/db/schema';
+import { actionLog, connections, repos } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import type { LocalToolsHost } from '../src/machine/local-tools';
 import { MachineModule } from '../src/machine/machine.module';
@@ -742,6 +742,86 @@ describe('the agent creates, changes and deletes Connections', () => {
       'events',
     ]);
   });
+
+  it('refuses a new Connection or MCP Server name with two underscores in a row', async () => {
+    const ctx = await start();
+    const id = await ctx.session(AccessMode.Full);
+    await ctx.http.post('/connections', { ...SAVE, secret: 'pw-123456' });
+    const refused: [string, Record<string, unknown>][] = [
+      ['save_connection', { ...SAVE, name: 'ops-console__orders', secret: 'pw-123456' }],
+      ['update_connection', { name: 'pg-orders', rename: 'ops-console__orders' }],
+      ['add_mcp_server', { name: 'ops-console__docs', url: 'https://mcp.example.com/mcp' }],
+    ];
+    for (const [tool, input] of refused) {
+      const answer = await (await ctx.call(id, tool, input)).run();
+      expect(answer.isError, tool).toBe(true);
+      expect(answer.content[0]?.text, tool).toContain('name');
+    }
+    const names = async (list: string) =>
+      ((await ctx.http.get(list)).body.data as { name: string }[]).map((row) => row.name);
+    expect(await names('/connections')).toEqual(['pg-orders']);
+    expect(await names('/mcp-servers')).not.toContain('ops-console__docs');
+  });
+
+  it('still renames and deletes a Connection saved earlier with two underscores in its name', async () => {
+    const ctx = await start();
+    const id = await ctx.session(AccessMode.Full);
+    await savedAs(ctx, 'ops-console__orders');
+    expect((await ctx.http.get('/connections')).body.data).toEqual([
+      expect.objectContaining({ name: 'ops-console__orders' }),
+    ]);
+    expect(
+      json(await (await ctx.call(id, 'update_connection', { name: 'ops-console__orders', rename: 'orders' })).run()),
+    ).toMatchObject({ updated: true, connection: { name: 'orders' } });
+    await ctx.daemon.app.get(ConnectionsService).settled();
+    await rename(ctx, 'ops-console__orders');
+    expect(
+      (await (await ctx.call(id, 'delete_connection', { name: 'ops-console__orders' })).run()).isError,
+    ).toBeFalsy();
+    expect((await ctx.http.get('/connections')).body.data).toEqual([]);
+  });
+});
+
+/** Gives the one saved Connection a name the API no longer takes, as an earlier version stored it. */
+async function rename(ctx: Awaited<ReturnType<typeof start>>, name: string): Promise<string> {
+  await ctx.daemon.app.get(ConnectionsService).settled();
+  ctx.daemon.app.get<Store>(STORE).write((tx) => tx.update(connections).set({ name }).run());
+  return ((await ctx.http.get('/connections')).body.data as { id: string }[])[0]?.id ?? '';
+}
+
+async function savedAs(ctx: Awaited<ReturnType<typeof start>>, name: string): Promise<string> {
+  await ctx.http.post('/connections', { ...SAVE, secret: 'pw-123456' });
+  return rename(ctx, name);
+}
+
+describe('a Connection whose name starts like the console', () => {
+  const step = {
+    tool: 'mcp__ops-console__orders__execute_sql',
+    input: { sql: 'delete from orders' },
+  };
+
+  it.each([AccessMode.Supervised, AccessMode.AcceptEdits])(
+    'asks about its tools and logs them for the Connection, in %s',
+    async (mode) => {
+      const ctx = await start();
+      const connection = await savedAs(ctx, 'ops-console__orders');
+      const id = await ctx.session(mode);
+      ctx.daemon.sdk.script(step);
+      await ctx.http.post(`/sessions/${id}/messages`, { text: 'go' });
+      const [approval] = await until(ctx.pending, (list) => list.length === 1, 'the Approval');
+      expect(ctx.daemon.sdk.ran).toEqual([]);
+      await ctx.http.post(`/approvals/${approval?.id}/decision`, { decision: 'denied' });
+      await ctx.idle(id);
+      expect(ctx.daemon.app.get<Store>(STORE).db.select().from(actionLog).all()).toEqual([
+        expect.objectContaining({
+          kind: 'query',
+          target: 'ops-console__orders',
+          connectionId: connection,
+          outcome: 'denied',
+        }),
+      ]);
+    },
+  );
 });
 
 describe('the agent saves a database it is given or finds, without asking first', () => {

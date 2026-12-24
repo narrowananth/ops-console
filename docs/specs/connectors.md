@@ -83,7 +83,9 @@ and only their shared lifecycle is here.
 21. An http or sse server signed in with OAuth, with no pinned client and not refused, gets the Daemon sign-in: the
     console registers its own client with the server, the browser sign-in opens, and the tokens go to the Keychain. The
     console then registers the Hosted bridge in its place in every Claude account and the Claude Code home, so every
-    account and CLIProxy use the one sign-in. The row still shows the hosted server's transport and URL.
+    account and CLIProxy use the one sign-in. The row still shows the hosted server's transport and URL. Only the
+    operator writes a Secret reference: a registration, token or refresh answer that holds one is refused, and what was
+    stored before it stays.
 22. A server that turns the console's client away is kept refused in the `hosted_sign_ins` setting until the operator
     removes it, and the same Connect goes on with Claude Code's sign-in. New Relic and Vercel are refused by name; Slack
     pins its client and never tries.

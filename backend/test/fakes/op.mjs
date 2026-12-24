@@ -7,6 +7,12 @@ const VAULT = {
   'op://Dev/db/password': 's3cr3t-pass-1',
   'op://Dev/db/user': 'admin-user',
   'op://Dev/key/private': 'line one\nline two',
+  'op://Dev/odd/password': 'p@ss/w:rd "1" 100%',
+  'op://Dev/google/key': JSON.stringify({
+    project_id: 'demo',
+    client_email: 'reader@demo.iam.example.com',
+    private_key: 'k',
+  }),
 };
 const args = process.argv.slice(2);
 if (process.env.FAKE_OP_LOG) appendFileSync(process.env.FAKE_OP_LOG, `${JSON.stringify(args)}\n`);

@@ -1,10 +1,10 @@
 import { ErrorCode } from '@ops-console/shared';
 import { describe, expect, it } from 'vitest';
 import { parseGVariant } from '../src/setup-tools/gvariant';
+import { type RunTool, SecurityCliKeychain } from '../src/setup-tools/local-sources';
 import {
   CredentialManagerKeychain,
   decodeCredentialBlob,
-  type RunTool,
   SecretServiceKeychain,
 } from '../src/setup-tools/os-keychains';
 
@@ -67,6 +67,46 @@ describe('GVariant text', () => {
   it('refuses text that is not one value', () => {
     expect(() => parseGVariant("('open")).toThrow();
     expect(() => parseGVariant('(1,) extra')).toThrow();
+  });
+});
+
+/** One generic item as `security dump-keychain` prints it. */
+const dumped = (service: string, account: string) => `keychain: "/Users/op/Library/Keychains/login.keychain-db"
+version: 512
+class: "genp"
+attributes:
+    "acct"<blob>="${account}"
+    "svce"<blob>="${service}"
+`;
+
+/** `security` over those items; every secret it hands over is `pw`. */
+function loginKeychain(dump: string) {
+  const calls: string[][] = [];
+  const run: RunTool = async (_file, args) => {
+    calls.push(args);
+    return args[0] === 'dump-keychain' ? dump : 'pw\n';
+  };
+  return { keychain: new SecurityCliKeychain(run, { OPS_CONSOLE_KEYCHAIN_SERVICE: 'my-console' }, 'darwin'), calls };
+}
+
+describe('login Keychain import (macOS)', () => {
+  const OWN = ['ops-console', 'ops-console-dev', 'my-console'];
+
+  it("lists other apps' items, never the console's own, which take no place in the list", async () => {
+    const own = Array.from({ length: 200 }, (_, n) => dumped(OWN[n % OWN.length] as string, `connection:${n}`));
+    const { keychain } = loginKeychain([...own, dumped('other-app', 'reader')].join(''));
+    expect(await keychain.items('')).toEqual([{ kind: 'generic', service: 'other-app', account: 'reader', label: '' }]);
+    expect(await keychain.items('console')).toEqual([]);
+  });
+
+  it("reads another app's secret, and asks for none of the console's own or for an item with no service", async () => {
+    const { keychain, calls } = loginKeychain('');
+    for (const service of [...OWN, 'OPS-Console', '']) {
+      expect(await keychain.read({ kind: 'generic', service, account: '' })).toBeNull();
+    }
+    expect(calls).toEqual([]);
+    expect(await keychain.read({ kind: 'generic', service: 'other-app', account: 'reader' })).toBe('pw');
+    expect(calls).toEqual([['find-generic-password', '-s', 'other-app', '-a', 'reader', '-w']]);
   });
 });
 

@@ -4,14 +4,7 @@ import { ApiError, validationFailed } from '../common/errors';
 import { mapLimit } from '../common/map-limit';
 import { execProgram } from '../common/platform';
 import { type GValue, parseGVariant } from './gvariant';
-import { type KeychainItem, type LocalKeychain, SecurityCliKeychain } from './local-sources';
-
-/** Runs a program and resolves to its stdout. A failure carries `code` (exit code, or `ENOENT`) and `stderr`. */
-export type RunTool = (
-  file: string,
-  args: string[],
-  options?: { env?: NodeJS.ProcessEnv; timeout?: number },
-) => Promise<string>;
+import { type KeychainItem, type LocalKeychain, ownServices, type RunTool, SecurityCliKeychain } from './local-sources';
 
 const runTool: RunTool = async (file, args, options = {}) =>
   (
@@ -28,15 +21,6 @@ const SCANNED_ITEMS = 2000;
 const LIST_MS = 15_000;
 /** Long enough for the operator to answer an unlock prompt. */
 const READ_MS = 120_000;
-
-/** The console's own items: other apps' secrets are imported, never the console's own (ADR 0004). */
-function ownServices(env: NodeJS.ProcessEnv): Set<string> {
-  return new Set([
-    'ops-console',
-    'ops-console-dev',
-    ...(env.OPS_CONSOLE_KEYCHAIN_SERVICE ? [env.OPS_CONSOLE_KEYCHAIN_SERVICE] : []),
-  ]);
-}
 
 const matches = (item: KeychainItem, filter: string) =>
   `${item.service} ${item.account} ${item.label}`.toLowerCase().includes(filter.toLowerCase());

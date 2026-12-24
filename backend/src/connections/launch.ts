@@ -1,7 +1,7 @@
 import path from 'node:path';
-import { AccessLevel, type ConnectionType, FirebaseService } from '@ops-console/shared';
+import { AccessLevel, type ConnectionType, FirebaseService, isSecretReference } from '@ops-console/shared';
 import { joinCommand } from '../mcp/command-line';
-import { FILE_PREFIX, FILES_DIR } from '../mcp/launcher';
+import { FILE_PREFIX, FILES_DIR, SECRET_ENTRY, SECRET_IN_JSON, SECRET_IN_URL } from '../mcp/launcher';
 
 /** How a Connection's MCP Server starts: a command line, and the env vars the launcher reads from the Keychain. */
 export type Launch = {
@@ -31,9 +31,18 @@ type Recipe = {
 
 const str = (config: Record<string, unknown>, key: string): string => String(config[key] ?? '');
 
-/** `user:password`, each encoded for a URL. */
+const isReference = (secret: string | null): secret is string => secret !== null && isSecretReference(secret);
+
+/** `user:password`, each encoded for a URL. A Secret reference leaves a mark there, filled in when the server starts. */
 const login = (config: Record<string, unknown>, secret: string | null): string =>
-  `${encodeURIComponent(str(config, 'user'))}:${encodeURIComponent(secret ?? '')}`;
+  `${encodeURIComponent(str(config, 'user'))}:${isReference(secret) ? SECRET_IN_URL : encodeURIComponent(secret ?? '')}`;
+
+/** The entry the marks of `login` and `kafkaYaml` are filled from. */
+const byReference = (secret: string | null): Record<string, string> =>
+  isReference(secret) ? { [SECRET_ENTRY]: secret } : {};
+
+/** Whether a Connection asks for TLS; one with no `tls` set does not. */
+const asksTls = (config: Record<string, unknown>): boolean => !['', 'disable'].includes(str(config, 'tls'));
 
 /**
  * A dbhub DSN for a database on the network. dbhub reads `sslmode` for every scheme; `fallback` is the mode a
@@ -67,7 +76,7 @@ function dbhub(
           : ` ${joinCommand(['--config', path.join(launchDir, 'dbhub-readonly.toml')])}`;
       return {
         target: `npx -y @bytebase/dbhub@latest --transport stdio${readOnly}`,
-        env: { DSN: dsn(config, secret) },
+        env: { DSN: dsn(config, secret), ...byReference(secret) },
       };
     },
   };
@@ -157,10 +166,14 @@ function firebasePing(config: Record<string, unknown>, services: FirebaseService
   return undefined;
 }
 
+/** What the key file holds: the key's JSON, or the Secret reference it is read through when the server starts. */
+const keyFile = (secret: string | null): string | undefined =>
+  isReference(secret) ? secret : parseServiceAccount(secret ?? '')?.json;
+
 /** A service-account key as the file Google's client libraries read; without one they use Application Default Credentials. */
 function googleKey(secret: string | null): Record<string, string> {
-  const key = secret ? parseServiceAccount(secret) : null;
-  return key ? { [`${FILE_PREFIX}key.json`]: key.json, GOOGLE_APPLICATION_CREDENTIALS: `${FILES_DIR}/key.json` } : {};
+  const key = keyFile(secret);
+  return key ? { [`${FILE_PREFIX}key.json`]: key, GOOGLE_APPLICATION_CREDENTIALS: `${FILES_DIR}/key.json` } : {};
 }
 
 /** Google's MCP Toolbox on one of its prebuilt tool sets, over stdio. */
@@ -219,7 +232,7 @@ function kafkaYaml(config: Record<string, unknown>, secret: string | null, acces
       '      auth:',
       '        type: api_key',
       `        key: ${JSON.stringify(user)}`,
-      `        secret: ${JSON.stringify(secret)}`,
+      `        secret: ${isReference(secret) ? SECRET_IN_JSON : JSON.stringify(secret)}`,
     );
     if (mechanism && mechanism.toUpperCase() !== 'PLAIN')
       lines.push('      extra_properties:', `        sasl.mechanisms: ${JSON.stringify(mechanism.toUpperCase())}`);
@@ -334,6 +347,7 @@ const RECIPES: Record<ConnectionType, Recipe | null> = {
         env: {
           DATABEND_DSN: `databend://${login(config, secret)}@${str(config, 'host')}:${str(config, 'port')}/${encodeURIComponent(str(config, 'database'))}${query}`,
           DATABEND_MCP_SAFE_MODE: 'false',
+          ...byReference(secret),
         },
       };
     },
@@ -357,6 +371,9 @@ const RECIPES: Record<ConnectionType, Recipe | null> = {
           REDIS_HOST: str(config, 'host'),
           REDIS_PORT: str(config, 'port'),
           REDIS_DB: str(config, 'db_index'),
+          ...(asksTls(config)
+            ? { REDIS_SSL: 'true', REDIS_SSL_CERT_REQS: config.tls === 'verify-full' ? 'required' : 'none' }
+            : {}),
           ...(secret ? { REDIS_PWD: secret } : {}),
         },
       };
@@ -384,7 +401,7 @@ const RECIPES: Record<ConnectionType, Recipe | null> = {
         ping: firebasePing(config, services),
         target: `npx -y firebase-tools@latest mcp --dir ${FILES_DIR} ${pick}`,
         env: {
-          [`${FILE_PREFIX}key.json`]: (secret && parseServiceAccount(secret)?.json) ?? '',
+          [`${FILE_PREFIX}key.json`]: keyFile(secret) ?? '',
           [`${FILE_PREFIX}.firebaserc`]: JSON.stringify({ projects: { default: str(config, 'project_id') } }),
           GOOGLE_APPLICATION_CREDENTIALS: `${FILES_DIR}/key.json`,
         },
@@ -401,8 +418,8 @@ const RECIPES: Record<ConnectionType, Recipe | null> = {
           CLICKHOUSE_PORT: str(config, 'http_port'),
           CLICKHOUSE_USER: str(config, 'user'),
           CLICKHOUSE_DATABASE: str(config, 'database'),
-          CLICKHOUSE_SECURE: 'false',
-          CLICKHOUSE_VERIFY: 'false',
+          CLICKHOUSE_SECURE: String(asksTls(config)),
+          CLICKHOUSE_VERIFY: String(config.tls === 'verify-full'),
           CLICKHOUSE_ALLOW_WRITE_ACCESS: access === AccessLevel.Write ? 'true' : 'false',
           ...(secret ? { CLICKHOUSE_PASSWORD: secret } : {}),
         },
@@ -415,7 +432,11 @@ const RECIPES: Record<ConnectionType, Recipe | null> = {
     build({ config, secret, access }) {
       return {
         target: `npx -y @confluentinc/mcp-confluent@latest -c ${FILES_DIR}/config.yaml`,
-        env: { [`${FILE_PREFIX}config.yaml`]: kafkaYaml(config, secret, access), DO_NOT_TRACK: 'true' },
+        env: {
+          [`${FILE_PREFIX}config.yaml`]: kafkaYaml(config, secret, access),
+          DO_NOT_TRACK: 'true',
+          ...byReference(secret),
+        },
       };
     },
   },
@@ -515,7 +536,7 @@ const RECIPES: Record<ConnectionType, Recipe | null> = {
           TRINO_USER: str(config, 'user'),
           ...(config.catalog ? { TRINO_CATALOG: str(config, 'catalog') } : {}),
           ...(config.schema ? { TRINO_SCHEMA: str(config, 'schema') } : {}),
-          TRINO_HTTP_SCHEME: str(config, 'tls') && str(config, 'tls') !== 'disable' ? 'https' : 'http',
+          TRINO_HTTP_SCHEME: asksTls(config) ? 'https' : 'http',
           ...(secret ? { AUTH_METHOD: 'PASSWORD', TRINO_PASSWORD: secret } : { AUTH_METHOD: 'NONE' }),
           ALLOW_WRITE_QUERIES: 'true',
         },
@@ -557,6 +578,7 @@ const RECIPES: Record<ConnectionType, Recipe | null> = {
         env: {
           DATABASE_URI: `teradata://${login(config, secret)}@${str(config, 'host')}:${str(config, 'port')}/${encodeURIComponent(str(config, 'database'))}`,
           NO_FILE_LOGS: '1',
+          ...byReference(secret),
         },
       };
     },

@@ -18,6 +18,7 @@ import {
   createMcpServerSchema,
   ErrorCode,
   HealthStatus,
+  isSecretReference,
   McpAuth,
   type McpOAuthClient,
   McpScope,
@@ -46,6 +47,7 @@ import { KEYCHAIN_HANDOVER, type KeychainHandoverTracker } from '../keychain/han
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
 import { ReposService } from '../repos/repos.service';
 import { headerSecrets } from '../secrets/header-secrets';
+import { storedText } from '../secrets/secret-references';
 import { scrubValues } from '../secrets/secret-values';
 import {
   configFile,
@@ -1523,24 +1525,23 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     this.envs.set(name, {});
   }
 
-  /** The env vars the console holds for a server: a Connector reads its sign-in back from them. */
-  envOf(name: string): Promise<Record<string, string>> {
-    return this.storedEnv(name);
+  /** The env vars the console holds for a server, with the secrets: a Connector reads its sign-in back from them. */
+  async envOf(name: string): Promise<Record<string, string>> {
+    return parseEnv((await this.keychain.get(secretsKey(name))) ?? '');
   }
 
-  /** Read once from the Keychain, then from memory: every write to `mcp:<name>` goes through this service. */
+  /**
+   * The env vars as stored, Secret references and all, so an edit saves them as they were. Read once from the Keychain,
+   * then from memory: every write to `mcp:<name>` goes through this service.
+   */
   private async storedEnv(name: string): Promise<Record<string, string>> {
     const kept = this.envs.get(name);
     if (kept) return kept;
-    const env = await this.readEnv(name);
+    // Reads the secrets behind the references, which masks them from here on.
+    await this.envOf(name);
+    const env = parseEnv((await storedText(this.keychain, secretsKey(name))) ?? '');
     this.envs.set(name, env);
     return env;
-  }
-
-  private async readEnv(name: string): Promise<Record<string, string>> {
-    const stored = await this.keychain.get(secretsKey(name));
-    if (stored === null) return {};
-    return parseEnv(stored);
   }
 
   /** The list `mcp-exec` reads to start a server at once rather than at a Session's first call to it. */
@@ -1627,17 +1628,22 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     );
   }
 
-  /** Removes a Connection's server from every account and the Keychain; no row is kept. */
+  /**
+   * Removes a Connection's server from every account and the Keychain; no row is kept. Rejects when an account keeps
+   * its entry. The Keychain items go then too, so that entry starts with no secret and `fill` copies it nowhere.
+   */
   async unregisterConnectionServer(name: string): Promise<void> {
     await this.inTurn(async () => {
       // Each account has its own config file, so the removals cannot clash.
-      await Promise.all(
+      const results = await Promise.allSettled(
         (await this.registrations(name)).map(async ({ account, entry }) =>
           this.claude.mcpRemove(name, entry.scope, await this.target(account)),
         ),
       );
       await this.dropEnv(name);
       this.invalidate();
+      const failed = results.find((result) => result.status === 'rejected');
+      if (failed) throw failed.reason;
     });
   }
 
@@ -2087,9 +2093,9 @@ function nonBlank(values: Record<string, string>): Record<string, string> {
   return Object.fromEntries(Object.entries(values).filter(([, value]) => value !== ''));
 }
 
-/** The env var values to scrub, and the parts of a credential value a server may echo by itself. */
+/** The env var values to scrub, and the parts of a credential value a server may echo by itself. A Secret reference is no secret. */
 function envSecrets(env: Record<string, string>): string[] {
-  const values = Object.values(env);
+  const values = Object.values(env).filter((value) => !isSecretReference(value));
   return [...values, ...values.flatMap(headerSecrets)];
 }
 

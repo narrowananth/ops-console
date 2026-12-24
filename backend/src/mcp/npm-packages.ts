@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
@@ -13,8 +14,28 @@ export interface PackageDeps {
   lockTimeoutMs: number;
 }
 
-/** What to spawn. `dir` is the version folder it runs from; null when it is the plain command. */
-export type Prepared = { command: string; args: string[]; dir: string | null };
+/**
+ * What to spawn. `dir` is the version folder it runs from; null when it is the plain command. `cwd` is the folder to
+ * start it in, without one where the launcher stands, and `env` what to add to its environment.
+ */
+export type Prepared = {
+  command: string;
+  args: string[];
+  dir: string | null;
+  cwd?: string;
+  env?: Record<string, string>;
+};
+
+/**
+ * The shell `npx` starts a server with, on macOS and Linux: it goes back to the folder the server belongs in, then
+ * runs the system's own `sh`. The server gets neither variable, so an npm it runs uses its usual shell.
+ */
+const NPX_SHELL = `#!/bin/sh
+folder=$OPS_CONSOLE_SERVER_FOLDER
+unset OPS_CONSOLE_SERVER_FOLDER npm_config_script_shell
+cd "\${folder:?}" || exit 1
+exec /bin/sh "$@"
+`;
 
 /** A server that dies this fast with a missing module has a broken install. */
 export const QUICK_FAIL_MS = 10_000;
@@ -51,15 +72,27 @@ const manifestSchema = z.object({
   version: VERSION,
 });
 
-/** `-y <pkg>@latest …` or `<pkg> …`: the package and the arguments after it. Any other `npx` form is not ours. */
-function parseNpx(args: string[]): { name: string; rest: string[] } | null {
+const EXACT_VERSION = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/;
+
+/**
+ * `-y <pkg>@latest …`, `-y <pkg>@<exact version> …` or `<pkg> …`: the package, its version and the arguments after it.
+ * Any other `npx` form is not ours.
+ */
+function parseNpx(args: string[]): { name: string; version: string; rest: string[] } | null {
   let first = 0;
   while (args[first] === '-y' || args[first] === '--yes') first++;
   const spec = args[first] ?? '';
   const at = spec.lastIndexOf('@');
-  if (at > 0 && spec.slice(at + 1) !== 'latest') return null;
+  const version = at > 0 ? spec.slice(at + 1) : 'latest';
+  if (version !== 'latest' && !EXACT_VERSION.test(version)) return null;
   const name = at > 0 ? spec.slice(0, at) : spec;
-  return PACKAGE_NAME.test(name) ? { name, rest: args.slice(first + 1) } : null;
+  return PACKAGE_NAME.test(name) ? { name, version, rest: args.slice(first + 1) } : null;
+}
+
+/** Whether an `npx` call names its package by a path, which `npx` looks up from the folder it starts in. */
+function namesPath(args: string[]): boolean {
+  const named = args.map((arg) => arg.replace(/^--package=/, '')).find((arg) => !arg.startsWith('-'));
+  return named !== undefined && /^(\.|file:)/.test(named);
 }
 
 /** True when the stderr of a server says a module it needs is not there. */
@@ -79,7 +112,8 @@ export async function discardBroken(prepared: Prepared, stderr: string): Promise
 
 /**
  * Installs the npm packages that MCP servers start from, once per version, under `base`:
- * `<base>/<package>/<version>/` and `<base>/<package>/current.json`, which names the version a start uses. A version
+ * `<base>/<package>/<version>/` and `<base>/<package>/current.json`, which names the version a start uses. A package
+ * asked for at an exact version has a folder of its own, `<base>/<package>@<version>/`, laid out the same. A version
  * folder is built in a temporary sibling and renamed into place, then never changes, so a start that overlaps an
  * install or a refresh cannot see a half-written one the way it can in the shared `npx` cache.
  */
@@ -99,23 +133,44 @@ export class NpmPackages {
    * command, and any failure here, returns the call as it was.
    */
   async prepare(command: string, args: string[]): Promise<Prepared> {
-    const plain = { command, args, dir: null };
     const parsed = command === 'npx' ? parseNpx(args) : null;
-    if (!parsed) return plain;
-    const root = this.rootOf(parsed.name);
+    if (!parsed) return this.plain(command, args);
+    const root = this.rootOf(parsed.name, parsed.version);
     try {
-      const current = (await readCurrent(root)) ?? (await this.installFirst(parsed.name, root));
+      const current = (await readCurrent(root)) ?? (await this.installFirst(parsed.name, root, parsed.version));
       const bin = await binOf(current.dir, parsed.name);
-      if (!bin) return plain;
-      if (this.deps.now() - current.checkedAt >= REFRESH_MS) this.refreshLater(parsed.name, root);
+      if (!bin) return await this.plain(command, args);
+      if (parsed.version === 'latest' && this.deps.now() - current.checkedAt >= REFRESH_MS)
+        this.refreshLater(parsed.name, root);
       // Windows runs no script by its first line: the bundled Node runs it.
       if (process.platform === 'win32')
         return { command: process.execPath, args: [bin, ...parsed.rest], dir: current.dir };
       return { command: bin, args: parsed.rest, dir: current.dir };
     } catch {
-      // No npm, no network with nothing installed, or a lock that stayed held: start as before.
-      return plain;
+      // No npm, no network with nothing installed, or a lock that stayed held: npx may still manage.
+      return this.plain(command, args);
     }
+  }
+
+  /**
+   * The call as it was. `npx` takes its settings and its programs, `node` and `sh` included, from the folder it starts
+   * in, and the launcher stands in the Session's. So `npx` starts in an empty one, and a repository's files never choose
+   * what gets the server's secrets. The server itself goes back to the Session's folder through `NPX_SHELL`, a script
+   * Windows cannot run, so there it stays in the empty folder. A package named by its path is the operator's own choice
+   * and keeps the Session's folder.
+   */
+  private async plain(command: string, args: string[]): Promise<Prepared> {
+    if (command !== 'npx' || namesPath(args)) return { command, args, dir: null };
+    const cwd = path.join(this.base, '.empty');
+    await mkdir(cwd, { recursive: true });
+    if (process.platform === 'win32') return { command, args, dir: null, cwd };
+    const shell = path.join(this.base, '.npx-shell');
+    const temp = `${shell}.${randomUUID()}.tmp`;
+    await writeFile(temp, NPX_SHELL, { mode: 0o700 });
+    await rename(temp, shell);
+    const env = { OPS_CONSOLE_SERVER_FOLDER: process.cwd() };
+    // Before the operator's own options, so a `--script-shell` of theirs wins.
+    return { command, args: [`--script-shell=${shell}`, ...args], dir: null, cwd, env };
   }
 
   /** The version a start of the package would use; null when it is not installed here. */
@@ -130,12 +185,12 @@ export class NpmPackages {
   async ensure(name: string): Promise<string> {
     if (!PACKAGE_NAME.test(name)) throw new Error(`${name} is not an npm package name`);
     const root = this.rootOf(name);
-    const current = (await readCurrent(root)) ?? (await this.installFirst(name, root));
+    const current = (await readCurrent(root)) ?? (await this.installFirst(name, root, 'latest'));
     return path.basename(current.dir);
   }
 
-  private rootOf(name: string): string {
-    return path.join(this.base, name.replace('/', '_'));
+  private rootOf(name: string, version = 'latest'): string {
+    return path.join(this.base, `${name.replace('/', '_')}${version === 'latest' ? '' : `@${version}`}`);
   }
 
   /** Resolves when the background refreshes started so far are done. */
@@ -143,13 +198,13 @@ export class NpmPackages {
     while (this.refreshing.size > 0) await Promise.all([...this.refreshing]);
   }
 
-  private async installFirst(name: string, root: string) {
+  private async installFirst(name: string, root: string, version: string) {
     await mkdir(root, { recursive: true });
     const release = await this.lock(root, this.deps.lockTimeoutMs);
     if (!release) throw new Error('the install lock stayed held');
     try {
       // Another process may have finished while this one waited.
-      return (await readCurrent(root)) ?? (await this.install(name, root, 'latest'));
+      return (await readCurrent(root)) ?? (await this.install(name, root, version));
     } finally {
       await release();
     }
@@ -172,7 +227,7 @@ export class NpmPackages {
       const current = await readCurrent(root);
       if (!current || this.deps.now() - current.checkedAt < REFRESH_MS) return;
       await writePointer(root, { version: current.version, checkedAt: this.deps.now() });
-      const latest = VERSION.parse((await this.deps.npm(['view', name, 'version'])).trim());
+      const latest = VERSION.parse((await this.deps.npm(['view', name, 'version', '--prefix', root])).trim());
       if (latest !== current.version) await this.install(name, root, latest);
       await prune(root);
     } finally {

@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { Agent } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
+import { AgentSignIns } from '../src/accounts/sign-in/agent-sign-ins';
 import { OnePassword } from '../src/secrets/onepassword';
 import { ResolvingKeychain, referencesIn, SecretResolver } from '../src/secrets/secret-references';
 import { forgetSecrets, maskSecrets } from '../src/secrets/secret-values';
@@ -91,5 +93,21 @@ describe('Secret references', () => {
     expect(await keychain.get('mcp:postgres')).toBe('{"PGPASSWORD":"s3cr3t-pass-1"}');
     expect(stored.values.get('mcp:postgres')).toBe('{"PGPASSWORD":"op://Dev/db/password"}');
     expect(await keychain.get('connection:plain')).toBe('a-plain-password');
+  });
+
+  it('gives an account the secret for five minutes, then the one 1Password holds by then', async () => {
+    const stored = new FakeKeychain();
+    let now = 0;
+    let secret = 'first-secret-value';
+    const source = { prefix: 'op://', read: async (references: readonly string[]) => references.map(() => secret) };
+    const signIns = new AgentSignIns(new ResolvingKeychain(stored, new SecretResolver([source], () => now)));
+    const account = { refresh_token: null, expires_at: null, email: '', plan: null, account_id: null, extra: {} };
+    await signIns.save(Agent.DeepSeek, 'one', { ...account, access_token: 'op://Dev/deepseek/key' });
+    const key = async () => (await signIns.read(Agent.DeepSeek, 'one'))?.access_token;
+    expect(await key()).toBe('first-secret-value');
+    secret = 'second-secret-value';
+    expect(await key()).toBe('first-secret-value');
+    now = 5 * 60_000;
+    expect(await key()).toBe('second-secret-value');
   });
 });

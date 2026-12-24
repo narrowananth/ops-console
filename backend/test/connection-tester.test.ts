@@ -1,11 +1,11 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { HealthStatus } from '@ops-console/shared';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { McpConnectionTester } from '../src/connections/connection-tester';
 import { NpmPackages } from '../src/mcp/npm-packages';
 import { fakeNpm } from './fakes/npm';
-import { tempDir } from './helpers';
+import { tempDir, writeProgram } from './helpers';
 
 describe('McpConnectionTester', () => {
   it('says why a server that exits at start failed, with the secret hidden', async () => {
@@ -38,6 +38,23 @@ describe('McpConnectionTester', () => {
       env: { REDIS_HOST: 'db.example.com', REDIS_PORT: '6379', REDIS_DB: '0', REDIS_PWD: 'pw12' },
     });
     expect(result.detail).toBe('MCP error -32001: Request timed out for redis://u:***@***');
+  });
+});
+
+describe('McpConnectionTester errors', () => {
+  it('leaves no part of a connection string that a long error is cut inside', async () => {
+    const script = path.join(await tempDir(), 'server.js');
+    await writeFile(
+      script,
+      "console.error('Error: ' + 'x'.repeat(200) + ' ' + process.env.MDB_URI + ' did not answer'); process.exit(1);",
+    );
+    const password = 'dummyA1-dummyB2-dummyC3';
+    const hosts = 'db-0.example.com:27017,db-1.example.com:27017,db-2.example.com:27017';
+    const result = await new McpConnectionTester('test').run('mongodb', {
+      target: `${process.execPath} ${script}`,
+      env: { MDB_URI: `mongodb://app:${password}@${hosts}/orders?replicaSet=rs0&authSource=admin` },
+    });
+    expect(result.detail).toMatch(/^Error: x{200} \*\*\* did not answer$/);
   });
 });
 
@@ -130,6 +147,7 @@ await server.connect(new StdioServerTransport());`,
 describe('McpConnectionTester of npx servers', () => {
   const TARGET = 'npx -y @bytebase/dbhub@latest --transport stdio';
   const ping = { tool: 'ping', args: {} };
+  afterEach(() => vi.unstubAllEnvs());
 
   /** A package whose bin is an MCP server that logs each start's arguments, and dies at start `failures` times first. */
   async function installed(failures: number) {
@@ -157,7 +175,7 @@ await server.connect(new StdioServerTransport());`,
         .split('\n')
         .filter(Boolean)
         .map((line) => JSON.parse(line));
-    return { tester, fake, started };
+    return { tester, fake, started, dir, server };
   }
 
   it('starts the installed package, so a check starts what a run starts', async () => {
@@ -166,6 +184,26 @@ await server.connect(new StdioServerTransport());`,
     expect(result.status).toBe(HealthStatus.Ok);
     expect(await started()).toEqual([['--transport', 'stdio']]);
     expect(fake.state.installs).toBe(1);
+    await tester.close();
+  });
+
+  it.skipIf(process.platform === 'win32')('starts a server that npx fetches itself, as a run does', async () => {
+    const { tester, started, dir, server } = await installed(0);
+    await writeProgram(
+      path.join(dir, 'cli.js'),
+      `#!/usr/bin/env node\nimport(${JSON.stringify(`file://${server}`)});\n`,
+    );
+    await writeFile(
+      path.join(dir, 'package.json'),
+      '{ "name": "example-server", "version": "1.0.0", "bin": "cli.js" }',
+    );
+    const home = await tempDir();
+    await writeFile(path.join(home, '.npmrc'), 'offline=true\n');
+    vi.stubEnv('HOME', home);
+    const target = `npx -y --package=${dir} example-server --port 1`;
+    const result = await tester.run('postgres', { target, env: {}, ping });
+    expect(result).toMatchObject({ status: HealthStatus.Ok });
+    expect(await started()).toEqual([['--port', '1']]);
     await tester.close();
   });
 

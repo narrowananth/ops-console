@@ -120,20 +120,25 @@ export const mcpServerListSchema = z.object({
 });
 
 const nameSchema = z.string().regex(/^[A-Za-z0-9_.-]+$/, 'letters, digits, dot, dash and underscore only');
+/** Claude Code names a tool `mcp__<server>__<tool>`, so a new server or Connection name holds no `__`. */
+export const NO_DOUBLE_UNDERSCORE = 'no two underscores in a row';
 const valuesSchema = z.record(z.string().min(1), z.string());
 
-export const createMcpServerSchema = z.object({
-  name: nameSchema,
-  transport: z.enum(McpTransport),
-  /** Command line for stdio, URL for http and sse. */
-  target: z.string().min(1),
-  scope: z.enum(McpScope),
-  repo_id: z.string().optional(),
-  /** stdio only; values go to the Keychain. */
-  env: valuesSchema.optional(),
-  /** http and sse only. */
-  headers: valuesSchema.optional(),
-});
+export const createMcpServerSchema = z
+  .object({
+    name: nameSchema,
+    transport: z.enum(McpTransport),
+    /** Command line for stdio, URL for http and sse. */
+    target: z.string().min(1),
+    scope: z.enum(McpScope),
+    repo_id: z.string().optional(),
+    /** stdio only; values go to the Keychain. */
+    env: valuesSchema.optional(),
+    /** http and sse only. */
+    headers: valuesSchema.optional(),
+  })
+  // Kept off `nameSchema`, which also reads the names of servers saved earlier.
+  .refine((server) => !server.name.includes('__'), { path: ['name'], message: NO_DOUBLE_UNDERSCORE });
 
 export type CreateMcpServer = z.infer<typeof createMcpServerSchema>;
 

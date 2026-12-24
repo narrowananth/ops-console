@@ -128,6 +128,23 @@ export const FILE_PREFIX = '@file:';
 /** Stands for that folder in the server's args and env values. */
 export const FILES_DIR = '{{files}}';
 
+/**
+ * A stored env key `@secret` holds a Secret reference whose secret the server reads inside an address or a config file.
+ * The secret goes in at the two marks below when the server starts, and the server never gets this entry.
+ */
+export const SECRET_ENTRY = '@secret';
+/** Stands for that secret, encoded for a URL. */
+export const SECRET_IN_URL = '{{secret_url}}';
+/** Stands for that secret as a JSON string. */
+export const SECRET_IN_JSON = '{{secret_json}}';
+
+function withSecret({ [SECRET_ENTRY]: secret, ...env }: Record<string, string>): Record<string, string> {
+  if (secret === undefined) return env;
+  const fill = (value: string) =>
+    value.split(SECRET_IN_URL).join(encodeURIComponent(secret)).split(SECRET_IN_JSON).join(JSON.stringify(secret));
+  return Object.fromEntries(Object.entries(env).map(([key, value]) => [key, fill(value)]));
+}
+
 /** The data folder, where the daemon keeps `runtime.json`. */
 function dataDir(): string {
   return path.resolve(machinePaths().data);
@@ -148,12 +165,13 @@ export function packagesBase(): string {
 /** The file that exists while a start moves the Keychain items to its app. */
 const handoverFlag = (): string => path.join(dataDir(), HANDOVER_FLAG);
 
-/** The env vars and args with the files written out and `FILES_DIR` filled in; `cleanup` removes the folder. */
+/** The env vars and args with the secret, the files and `FILES_DIR` filled in; `cleanup` removes the files' folder. */
 export async function materialize(
-  env: Record<string, string>,
+  stored: Record<string, string>,
   args: string[],
   base: string = tmpdir(),
 ): Promise<{ env: Record<string, string>; args: string[]; cleanup: () => Promise<void> }> {
+  const env = withSecret(stored);
   const files = Object.entries(env).filter(([key]) => key.startsWith(FILE_PREFIX));
   if (files.length === 0) return { env, args, cleanup: async () => {} };
   await mkdir(base, { recursive: true, mode: 0o700 });
@@ -207,12 +225,13 @@ export function unwrapLauncher(
  * `ops-console mcp-exec <name> -- <command> [args]`: starts the command with the server's env vars from the
  * Keychain, so secrets reach that process and nothing else. They are handed only to the command the console registered
  * for the server, word for word; any other command gets nothing and the launcher exits 2. The environment loses
- * `NODE_OPTIONS`, `NODE_PATH` and `DYLD_*`, which would run code of the caller's choosing beside the secrets. Prints nothing: stdout belongs to the MCP protocol.
+ * `NODE_OPTIONS`, `NODE_PATH` and `DYLD_*`, which would run code of the caller's choosing beside the secrets. Prints
+ * nothing: stdout belongs to the MCP protocol.
  * While a start moves the Keychain items it waits for that, since an item the old app still holds would ask for the
- * password and one in between would read as missing. An `npx -y <package>@latest` command runs the package from its
- * installed version (`npm-packages.ts`). A server that dies within seconds for a missing module has that install
- * removed and is started once more. A server not on the Start with every Session list whose tools are kept starts on
- * demand (`on-demand.ts`). Resolves with the exit code.
+ * password and one in between would read as missing. An `npx -y <package>@latest` command, or one with an exact version,
+ * runs the package from its installed version (`npm-packages.ts`). A server that dies within seconds for a missing
+ * module has that install removed and is started once more. A server not on the Start with every Session list whose
+ * tools are kept starts on demand (`on-demand.ts`). Resolves with the exit code.
  */
 export async function runMcpExec(
   argv: string[],
@@ -277,7 +296,11 @@ function startPiped(
   let child: ChildProcessWithoutNullStreams | null = null;
   const run = (prepared: Prepared) => {
     const began = Date.now();
-    const one = spawnProgram(prepared.command, prepared.args, { stdio: ['pipe', 'pipe', 'pipe'], env });
+    const one = spawnProgram(prepared.command, prepared.args, {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...env, ...prepared.env },
+      cwd: prepared.cwd,
+    });
     child = one;
     let stderr = '';
     one.stdin.on('error', () => {});

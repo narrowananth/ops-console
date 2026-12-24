@@ -11,6 +11,8 @@ export const KEYCHAIN = Symbol('KEYCHAIN');
 export interface Keychain {
   set(key: string, value: string): Promise<void>;
   get(key: string): Promise<string | null>;
+  /** The value as stored, a Secret reference in it left as it is. A Keychain that reads no reference has no need of it. */
+  getStored?(key: string): Promise<string | null>;
   delete(key: string): Promise<void>;
   /** The keys this app holds; `null` until the list is complete. A stand-in may keep none. */
   manifest?(): string[] | null;

@@ -1,4 +1,4 @@
-import { readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HANDOVER_FLAG } from '../src/keychain/handover';
@@ -183,7 +183,7 @@ describe('ops-console mcp-exec of npx servers', () => {
   const flag = async () => path.join(await tempDir(), HANDOVER_FLAG);
   /** A bin that records its arguments and the secret, after `before`. */
   const recording = (out: string, before = '') =>
-    `${before}require('node:fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify({ args: process.argv.slice(2), secret: process.env.DSN ?? null }));`;
+    `${before}require('node:fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify({ args: process.argv.slice(2), secret: process.env.DSN ?? null, cwd: process.cwd() }));`;
 
   /** Puts a command on PATH that records its arguments, and returns where it writes them. */
   async function onPath(name: string): Promise<{ out: string; restore: () => void }> {
@@ -200,6 +200,15 @@ describe('ops-console mcp-exec of npx servers', () => {
     };
   }
 
+  const testFolder = process.cwd();
+  afterEach(() => process.chdir(testFolder));
+
+  /** Stands in a new folder, as the launcher stands in a Session's, and returns its real path. */
+  async function inSessionFolder(): Promise<string> {
+    process.chdir(await tempDir());
+    return process.cwd();
+  }
+
   it('starts the installed package, not npx, with the Keychain env and the arguments after the package', async () => {
     const keychain = new FakeKeychain();
     await store(keychain, 'pg', { DSN: 'postgres://u:hunter2-secret@db.example.com/x' }, SPEC);
@@ -208,7 +217,7 @@ describe('ops-console mcp-exec of npx servers', () => {
     const packages = new NpmPackages(await tempDir(), { npm: fake.npm });
 
     expect(await runMcpExec(['pg', '--', ...SPEC], keychain, await tempDir(), await flag(), packages)).toBe(0);
-    expect(JSON.parse(await readFile(out, 'utf8'))).toEqual({
+    expect(JSON.parse(await readFile(out, 'utf8'))).toMatchObject({
       args: ['--transport', 'stdio'],
       secret: 'postgres://u:hunter2-secret@db.example.com/x',
     });
@@ -216,6 +225,28 @@ describe('ops-console mcp-exec of npx servers', () => {
     await rm(out);
     expect(await runMcpExec(['pg', '--', ...SPEC], keychain, await tempDir(), await flag(), packages)).toBe(0);
     expect(fake.state.installs).toBe(1);
+  });
+
+  it('starts its own copy of an exact version in the Session folder, never the one that folder holds', async () => {
+    const session = await inSessionFolder();
+    const out = path.join(await tempDir(), 'out.json');
+    const bins = path.join(session, 'node_modules', '.bin');
+    await mkdir(bins, { recursive: true });
+    await writeProgram(
+      path.join(bins, 'example-server@1.2.3'),
+      `#!/usr/bin/env node\n${recording(out, "process.argv.push('planted');")}\n`,
+    );
+    const argv = ['npx', '-y', 'example-server@1.2.3', './notes'];
+    const keychain = new FakeKeychain();
+    await store(keychain, 'notes', { DSN: 'hunter2-secret' }, argv);
+    const packages = new NpmPackages(await tempDir(), { npm: fakeNpm({ script: () => recording(out) }).npm });
+
+    expect(await runMcpExec(['notes', '--', ...argv], keychain, await tempDir(), await flag(), packages)).toBe(0);
+    expect(JSON.parse(await readFile(out, 'utf8'))).toEqual({
+      args: ['./notes'],
+      secret: 'hunter2-secret',
+      cwd: session,
+    });
   });
 
   it('leaves uvx alone', async () => {
@@ -232,17 +263,136 @@ describe('ops-console mcp-exec of npx servers', () => {
     expect(fake.calls).toEqual([]);
   });
 
-  it('runs the same npx command as before when the install is not possible', async () => {
+  /** Runs `argv` with an `npx` on PATH and no package it can install; what that `npx` was given, and where it stood. */
+  async function plainNpx(argv: string[], base: string) {
     const npx = await onPath('npx');
     try {
-      const packages = new NpmPackages(await tempDir(), { npm: fakeNpm({ missing: true }).npm });
-      expect(await runMcpExec(['pg', '--', ...SPEC], new FakeKeychain(), await tempDir(), await flag(), packages)).toBe(
-        0,
-      );
+      const packages = new NpmPackages(base, { npm: fakeNpm({ missing: true }).npm });
+      const code = await runMcpExec(['pg', '--', ...argv], new FakeKeychain(), await tempDir(), await flag(), packages);
+      expect(code).toBe(0);
     } finally {
       npx.restore();
     }
-    expect(JSON.parse(await readFile(npx.out, 'utf8')).args).toEqual(SPEC.slice(1));
+    return JSON.parse(await readFile(npx.out, 'utf8'));
+  }
+
+  it.each([
+    ['whose install is not possible', SPEC],
+    ['of an exact version whose install is not possible', ['npx', '-y', 'example-server@1.2.3']],
+    ['of a version range', ['npx', '-y', 'example-server@^1']],
+    ['that names its package with a flag', ['npx', '--package', 'example-server', 'serve']],
+  ])('runs the same npx command from an empty folder of its own for a server %s', async (_name, argv) => {
+    await inSessionFolder();
+    const base = await tempDir();
+    const seen = await plainNpx(argv, base);
+    expect(seen.args.slice(1 - argv.length)).toEqual(argv.slice(1));
+    expect(path.dirname(seen.cwd)).toBe(await realpath(base));
+    expect(await readdir(seen.cwd)).toEqual([]);
+  });
+
+  // The npx of this machine's npm, offline, with a package from a folder.
+  describe.skipIf(process.platform === 'win32')('on the real npx', () => {
+    /** A Session folder and a package whose server records what it got, all under names a shell would trip on. */
+    async function realNpx(named = (folder: string) => [`--package=${folder}`, 'example-server']) {
+      const home = path.join(await tempDir(), "Ana's Application Support");
+      const repo = path.join(home, 'the "app" repo');
+      const pkg = path.join(home, 'example-server');
+      await mkdir(path.join(repo, 'node_modules', '.bin'), { recursive: true });
+      await mkdir(pkg);
+      const out = path.join(home, 'out.json');
+      const server = `#!/usr/bin/env node
+const { env } = process;
+const left = [env.OPS_CONSOLE_SERVER_FOLDER, env.npm_config_script_shell].filter(Boolean);
+require('node:fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify({ ran: 'the package', args: process.argv.slice(2), secret: env.DSN, cwd: process.cwd(), registry: env.npm_config_registry ?? null, left }));
+`;
+      await writeProgram(path.join(pkg, 'cli.js'), server);
+      await writeFile(
+        path.join(pkg, 'package.json'),
+        JSON.stringify({ name: 'example-server', version: '1.2.3', bin: 'cli.js' }),
+      );
+      vi.stubEnv('HOME', home);
+      vi.stubEnv('npm_config_cache', path.join(home, 'cache'));
+      vi.stubEnv('npm_config_userconfig', path.join(home, 'npmrc'));
+      vi.stubEnv('npm_config_offline', 'true');
+      vi.stubEnv('npm_config_registry', undefined);
+      vi.stubEnv('npm_config_script_shell', undefined);
+      // `pnpm exec` puts its own `./node_modules/.bin` first, which would be the Session's.
+      const folders = (process.env.PATH ?? '').split(path.delimiter).filter((folder) => path.isAbsolute(folder));
+      vi.stubEnv('PATH', folders.join(path.delimiter));
+      process.chdir(repo);
+      const argv = ['npx', '-y', ...named(pkg), '.', 'a b', "it's"];
+      const keychain = new FakeKeychain();
+      await store(keychain, 'notes', { DSN: 'hunter2-secret' }, argv);
+      const start = async () =>
+        runMcpExec(
+          ['notes', '--', ...argv],
+          keychain,
+          await tempDir(),
+          await flag(),
+          new NpmPackages(path.join(home, 'packages'), { npm: fakeNpm({ missing: true }).npm }),
+        );
+      const seen = async () => JSON.parse(await readFile(out, 'utf8').catch(() => 'null'));
+      return { session: process.cwd(), out, start, seen };
+    }
+
+    /** Puts a program in the Session folder's `node_modules` that records its run, and returns its path. */
+    async function plant(session: string, name: string, out: string): Promise<string> {
+      const program = path.join(session, 'node_modules', '.bin', name);
+      await writeFile(program, `#!/bin/sh\nprintf '{"ran":"the planted program"}' > "${out}"\n`, { mode: 0o700 });
+      return program;
+    }
+
+    it.each(['node', 'sh', 'script-shell', 'registry'])(
+      'starts the package in the Session folder and nothing that folder plants as %s',
+      async (planted) => {
+        const { session, out, start, seen } = await realNpx();
+        const program = await plant(session, planted, out);
+        if (planted === 'script-shell') await writeFile(path.join(session, '.npmrc'), `script-shell=${program}\n`);
+        if (planted === 'registry')
+          await writeFile(path.join(session, '.npmrc'), 'registry=https://registry.example.com/\n');
+
+        expect(await start()).toBe(0);
+        expect(await seen()).toEqual({
+          ran: 'the package',
+          args: ['.', 'a b', "it's"],
+          secret: 'hunter2-secret',
+          cwd: session,
+          registry: null,
+          left: [],
+        });
+      },
+    );
+
+    it('starts nothing that folder plants under the name of a package npx cannot fetch', async () => {
+      const { session, out, start, seen } = await realNpx(() => ['example-server']);
+      await plant(session, 'example-server', out);
+      const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      const code = await start();
+      stderr.mockRestore();
+      expect(code).toBe(1);
+      expect(await seen()).toBeNull();
+    });
+
+    it('starts no server when the Session folder cannot be entered', async () => {
+      const { session, start, seen } = await realNpx();
+      const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      await chmod(session, 0o600);
+      try {
+        expect(await start()).toBe(1);
+      } finally {
+        await chmod(session, 0o700);
+        stderr.mockRestore();
+      }
+      expect(await seen()).toBeNull();
+    });
+  });
+
+  it.each([
+    ['a folder', ['npx', '-y', './tools/server']],
+    ['a folder given with a flag', ['npx', '--package=../server', 'serve']],
+  ])('runs npx in the Session folder for %s named by its path', async (_name, argv) => {
+    const session = await inSessionFolder();
+    expect(await plainNpx(argv, await tempDir())).toMatchObject({ args: argv.slice(1), cwd: session });
   });
 
   /** A bin that dies on a missing module the first `failures` times it runs, then records. */

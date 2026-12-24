@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -6,18 +7,22 @@ import { McpTransport } from '@ops-console/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { signInOf } from '../src/connectors/claude-credentials';
+import { LOKI_OAUTH_KEY, LoopbackGrafanaAuth } from '../src/connectors/grafana-auth';
+import { HostedAuthError, hostedMcp } from '../src/connectors/hosted-mcp';
 import { runHostedBridge } from '../src/mcp/hosted-bridge';
 import { KeychainSignIn, RegistrationRefused } from '../src/mcp/hosted-sign-in';
 import { HostedSignIns } from '../src/mcp/hosted-sign-ins';
 import { argvKey, handsTo, parseEnv, runMcpExec, secretsKey } from '../src/mcp/launcher';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { McpServersService } from '../src/mcp/mcp-servers.service';
+import { resolvingKeychain } from '../src/secrets/secret-references';
 import { type AgentDaemon, api, converse, listen, signIn, startAgentDaemon, until } from './agent-fixtures';
 import { FakeClaudeCredentials } from './fakes/claude-credentials';
 import type { FakeKeychain } from './fakes/keychain';
 import { FakeKeychain as Keys } from './fakes/keychain';
 import { FakeMcpHost, failure, json, type ToolDef, text } from './fakes/oauth-mcp';
 import { FakeProbe } from './fakes/probe';
+import { fakeProgram, tempDir } from './helpers';
 
 const LAUNCHER = '/opt/ops-console/bin/ops-console';
 
@@ -506,6 +511,23 @@ describe('a refusal is kept only when the server is sure', () => {
     await expect(signInTo(host)).rejects.toBeInstanceOf(RegistrationRefused);
   });
 
+  it('answers a callback address that does not parse with 404 and keeps waiting', async () => {
+    const host = await FakeTracker.start();
+    running.push({ stop: () => host.close() });
+    const keys = new Keys();
+    const statuses: number[] = [];
+    await new KeychainSignIn(keys, 'mcp-sign-in:tracker', host.url, { label: 'tracker', timeoutMs: 5_000 }).signIn(
+      new AbortController().signal,
+      async (url) => {
+        const redirect = new URL(url).searchParams.get('redirect_uri') ?? '';
+        statuses.push((await fetch(`${new URL(redirect).origin}//`)).status);
+        await host.visit(url);
+      },
+    );
+    expect(statuses).toEqual([404]);
+    expect(await keys.get('mcp-sign-in:tracker')).not.toBeNull();
+  });
+
   it('opens no sign-in page that is neither https nor on this Mac', async () => {
     const host = await FakeTracker.start();
     running.push({ stop: () => host.close() });
@@ -531,6 +553,82 @@ describe('a refusal is kept only when the server is sure', () => {
     for (const dir of ctx.dirs)
       expect((await registered(dir)).tracker).toMatchObject({ type: 'http', url: ctx.host.url });
     expect(await ctx.keychain.get('mcp-sign-in:tracker')).toBeNull();
+  });
+});
+
+describe('a server that answers with a Secret reference', () => {
+  const REFERENCE = 'op://Dev/db/password';
+
+  /** The Keychain as the daemon reads it, with a 1Password that notes each run. */
+  async function vault() {
+    const log = path.join(await tempDir(), 'op.log');
+    vi.stubEnv('FAKE_OP_LOG', log);
+    running.push({ stop: async () => void vi.unstubAllEnvs() });
+    const keys = new Keys();
+    const op = fakeProgram(path.resolve(import.meta.dirname, 'fakes/op.mjs'));
+    return { keys, keychain: resolvingKeychain(keys, async () => op), opRan: () => existsSync(log) };
+  }
+
+  it('is refused at the sign-in, before its page opens when the registration carries it, and stores nothing', async () => {
+    const host = await FakeTracker.start();
+    running.push({ stop: () => host.close() });
+    const { keys, keychain, opRan } = await vault();
+    const hosted = new KeychainSignIn(keychain, 'mcp-sign-in:tracker', host.url, {
+      label: 'tracker',
+      timeoutMs: 5_000,
+    });
+    const grafana = new LoopbackGrafanaAuth(keychain, host.url, 5_000);
+    for (const signIn of [hosted, grafana]) {
+      let opened = 0;
+      const refused = async () => {
+        await expect(
+          signIn.signIn(new AbortController().signal, (url) => {
+            opened += 1;
+            void host.visit(url);
+          }),
+        ).rejects.toThrow('answered with a 1Password reference');
+        expect(await signIn.signedIn()).toBe(false);
+        expect(keys.values.size).toBe(0);
+      };
+      for (const field of ['client_id', 'client_secret', 'client_name']) {
+        host.registrationFields = { [field]: field === 'client_name' ? `Console (${REFERENCE})` : REFERENCE };
+        await refused();
+      }
+      expect(opened).toBe(0);
+      host.registrationFields = {};
+      for (const field of ['access_token', 'refresh_token', 'scope']) {
+        host.tokenFields = { [field]: field === 'scope' ? `read ${REFERENCE}` : REFERENCE };
+        await refused();
+      }
+      expect(opened).toBe(3);
+      host.tokenFields = {};
+    }
+    expect(opRan()).toBe(false);
+  });
+
+  it('is refused at a refresh, which keeps the tokens stored before it', async () => {
+    const host = await FakeTracker.start();
+    running.push({ stop: () => host.close() });
+    const { keys, keychain, opRan } = await vault();
+    const hosted = new KeychainSignIn(keychain, 'mcp-sign-in:tracker', host.url, { label: 'tracker' });
+    const grafana = new LoopbackGrafanaAuth(keychain, host.url);
+    for (const signIn of [hosted, grafana]) {
+      await signIn.signIn(new AbortController().signal, (url) => void host.visit(url));
+    }
+    const before = new Map(keys.values);
+    const refused = await hosted.accessToken();
+    host.expireAccessTokens();
+    host.tokenFields = { access_token: REFERENCE };
+    await expect(hosted.accessToken(refused)).rejects.toThrow(
+      new HostedAuthError('tracker answered with a 1Password reference, so its sign-in was not stored'),
+    );
+    await expect(hostedMcp(host.url, { provider: grafana.provider() })((tools) => tools.list())).rejects.toBeInstanceOf(
+      HostedAuthError,
+    );
+    expect(keys.values).toEqual(before);
+    expect([...before.keys()].sort()).toEqual([LOKI_OAUTH_KEY, 'mcp-sign-in:tracker'].sort());
+    expect(host.seenTokens).not.toContain('s3cr3t-pass-1');
+    expect(opRan()).toBe(false);
   });
 });
 

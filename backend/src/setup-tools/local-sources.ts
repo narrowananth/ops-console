@@ -173,11 +173,36 @@ export interface LocalKeychain {
   read(item: Pick<KeychainItem, 'kind' | 'service' | 'account'>): Promise<string | null>;
 }
 
+/** The console's own items: other apps' secrets are imported, never the console's own (ADR 0004). */
+export function ownServices(env: NodeJS.ProcessEnv): Set<string> {
+  return new Set([
+    'ops-console',
+    'ops-console-dev',
+    ...(env.OPS_CONSOLE_KEYCHAIN_SERVICE ? [env.OPS_CONSOLE_KEYCHAIN_SERVICE] : []),
+  ]);
+}
+
+/** Runs a program and resolves to its stdout. A failure carries `code` (exit code, or `ENOENT`) and `stderr`. */
+export type RunTool = (
+  file: string,
+  args: string[],
+  options?: { env?: NodeJS.ProcessEnv; timeout?: number },
+) => Promise<string>;
+
+const runSecurity: RunTool = async (file, args, options = {}) =>
+  (await run(file, args, { ...options, maxBuffer: 50 * 1024 * 1024 })).stdout;
+
 /** `security`, the macOS Keychain command. Linux and Windows have their own in `os-keychains`. */
 export class SecurityCliKeychain implements LocalKeychain {
+  constructor(
+    private readonly run: RunTool = runSecurity,
+    private readonly env: NodeJS.ProcessEnv = process.env,
+    private readonly platform: string = process.platform,
+  ) {}
+
   async items(filter: string): Promise<KeychainItem[]> {
     this.check();
-    const { stdout } = await run('security', ['dump-keychain'], { maxBuffer: 50 * 1024 * 1024 });
+    const stdout = await this.run('security', ['dump-keychain']);
     const wanted = filter.toLowerCase();
     const items: KeychainItem[] = [];
     for (const block of stdout.split(/^keychain: /m)) {
@@ -190,6 +215,7 @@ export class SecurityCliKeychain implements LocalKeychain {
         account: field('acct'),
         label: field('labl') || field('0x00000007'),
       } as const;
+      if (this.isOwn(item.service)) continue;
       if (`${item.service} ${item.account} ${item.label}`.toLowerCase().includes(wanted)) items.push(item);
       if (items.length === KEYCHAIN_ITEMS) break;
     }
@@ -198,10 +224,12 @@ export class SecurityCliKeychain implements LocalKeychain {
 
   async read(item: Pick<KeychainItem, 'kind' | 'service' | 'account'>): Promise<string | null> {
     this.check();
+    // `security` takes an empty service for any item's.
+    if (item.service === '' || this.isOwn(item.service)) return null;
     const command = item.kind === 'internet' ? 'find-internet-password' : 'find-generic-password';
     const args = [command, '-s', item.service, ...(item.account ? ['-a', item.account] : []), '-w'];
     try {
-      const { stdout } = await run('security', args, { timeout: KEYCHAIN_READ_MS });
+      const stdout = await this.run('security', args, { timeout: KEYCHAIN_READ_MS });
       return stdout.replace(/\n$/, '');
     } catch (error) {
       // 44: no such item. 51 or 128: the operator denied it.
@@ -213,8 +241,12 @@ export class SecurityCliKeychain implements LocalKeychain {
     }
   }
 
+  private isOwn(service: string): boolean {
+    return [...ownServices(this.env)].some((own) => own.toLowerCase() === service.toLowerCase());
+  }
+
   private check(): void {
-    if (process.platform !== 'darwin') {
+    if (this.platform !== 'darwin') {
       throw new ApiError(
         409,
         ErrorCode.InvalidState,
