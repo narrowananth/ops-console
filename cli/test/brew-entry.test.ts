@@ -58,10 +58,11 @@ describe.runIf(onMac)('the Brew entry command', () => {
     const m = await mac();
     const cellar = await makeCellar(release100, '1.0.0');
 
-    // Nothing is typed. The pipe keeps the terminal's input open, so a question is printed and waits.
+    // Nothing is typed. The terminal's input stays open past the install, so a question is printed and waits. Input
+    // that ends sooner makes the terminal print `^D` into the output.
     const result = await run(
       'bash',
-      ['-c', 'sleep 5 | script -q /dev/null sh "$@" & wait $!', 'bash', cellar.entry, '--version'],
+      ['-c', 'script -q /dev/null sh "$@" < <(sleep 30 2>/dev/null)', 'bash', cellar.entry, '--version'],
       m.env,
     );
 
