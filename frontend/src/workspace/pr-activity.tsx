@@ -110,7 +110,7 @@ export function PrActivity({ pr }: { pr: PullRequestDetail }) {
         submitLabel="Comment"
         pending={comment.isPending}
         error={comment.error}
-        onSubmit={(body, done) => comment.mutate({ body }, { onSuccess: done })}
+        onSubmit={(body, done) => void comment.mutateAsync({ body }).then(done, () => {})}
       />
       {threads.length === 0 && (
         <div className="text-[13px] text-neutral-700">

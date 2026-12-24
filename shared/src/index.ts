@@ -14,6 +14,7 @@ export * from './desktop-app';
 export * from './desktop-bridge';
 export * from './desktop-links';
 export * from './diagnostics';
+export * from './drafts';
 export * from './editors';
 export * from './errors';
 export * from './feedback';

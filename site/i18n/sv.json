@@ -72,6 +72,7 @@
     "windowsTitle": "Windows",
     "windowsRequires": "Windows 10 1809 eller senare.",
     "windowsX64": "x64-installationsprogram (.exe)",
+    "windowsArm64": "arm64-installationsprogram (.exe)",
     "terminal": "I en terminal",
     "powershell": "I PowerShell",
     "brewOr": "Eller med Homebrew: <a href=\"/docs/install/\">installationsguide</a>.",

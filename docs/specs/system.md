@@ -41,7 +41,7 @@ behavior is specified, and what the console stores. Each area's behavior lives i
 12. Backend modules and their specs:
     - `common`, `auth`, `db`, `settings`, `scheduler`, `updates`, `desktop-app`, `welcome`, `policy`: [app and install](app-and-install.md), [settings and appearance](settings-and-appearance.md).
     - `keychain`, `secrets`, `machine`: [app and install](app-and-install.md).
-    - `agent`, `action-log`, `triggers`, `skills`, `accounts`: [agent runs](agent-runs.md), [agents and accounts](agents-and-accounts.md), [skills and triggers](skills-and-triggers.md), [usage](usage.md), [sessions](sessions.md), [composer and conversation](composer-and-conversation.md).
+    - `agent`, `action-log`, `triggers`, `skills`, `accounts`, `drafts`: [agent runs](agent-runs.md), [agents and accounts](agents-and-accounts.md), [skills and triggers](skills-and-triggers.md), [usage](usage.md), [sessions](sessions.md), [composer and conversation](composer-and-conversation.md).
     - `workspace`, `repos`: [repos and worktrees](repos-and-worktrees.md), [git and diffs](git-and-diffs.md), [pull requests](pull-requests.md).
     - `monitor`: [monitor and fixes](monitor-and-fixes.md), [log sources](log-sources.md).
     - `connections`, `setup-tools`: [connections](connections.md), [browser and dev tools](browser-and-dev-tools.md) (saving, checks, Results, import).

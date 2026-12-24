@@ -10,7 +10,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { z } from 'zod';
 import { attachmentAddress, PaperClip } from '../components/ui/attachment-viewer';
 import { apiBlob, apiUpload } from '../lib/api';
-import { readStored, setStored, useStored, writeStored } from '../lib/remember';
+import { latestStored, readStored, setStored, subscribeStored, useStored, writeStored } from '../lib/remember';
 import { resizedForUpload } from '../lib/resize-image';
 import { onSessionsForgotten, sessionOfKey } from '../lib/session-storage';
 import { sessionDraftKey } from './links';
@@ -71,6 +71,14 @@ onSessionsForgotten((gone) => {
     const id = sessionOfKey(list);
     if (id !== null && gone(id)) dropLive(list, () => true);
   }
+});
+
+// A saved file that left the stored list was sent, removed or replaced in another window.
+subscribeStored((list) => {
+  if (!liveLists.get(list)?.some((item) => item.saved)) return;
+  const kept = new Set(latestStored(list, keptSchema, []).map((file) => file.path));
+  const left = (item: LiveItem) => item.saved !== null && !kept.has(item.saved.path);
+  if (liveLists.get(list)?.some(left)) dropLive(list, left);
 });
 
 const subscribeLive = (notify: () => void) => {
@@ -283,6 +291,9 @@ export function useAttachments(sessionId: string, list = draftFilesKey(sessionId
     remove,
   };
 }
+
+/** The saved files of a list, read now rather than from a render. */
+export const readAttachments = (list: string): Attachment[] => readStored(list, keptSchema, []);
 
 /** Drops a list's files, as Cancel on an edit does; the files the daemon saved stay in the Session's folder. */
 export function clearAttachments(list: string): void {

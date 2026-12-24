@@ -7,6 +7,8 @@
 # OPS_CONSOLE_NO_ADMIN      turn Administrator access off (`ops-console admin off`); it stays off until `ops-console admin on`
 # OPS_CONSOLE_DESKTOP       1 installs the desktop app too without asking; OPS_CONSOLE_NO_DESKTOP skips the question
 # OPS_CONSOLE_NO_OPEN       leave the console closed after the first install
+# OPS_CONSOLE_STALL_SECONDS try a download again once it stands still this long (30)
+# OPS_CONSOLE_PROGRESS      show download progress outside a terminal too, as the desktop app does
 #
 # Administrator access is on unless turned off. An interactive first install starts the console, which asks UAC once;
 # otherwise the first `ops-console start` asks. An interactive first install, not over SSH, also offers the desktop
@@ -92,17 +94,84 @@
     }
   }
 
+  $stallSeconds = if ($env:OPS_CONSOLE_STALL_SECONDS) { [int]$env:OPS_CONSOLE_STALL_SECONDS } else { 30 }
+  $inTerminal = -not [Console]::IsOutputRedirected
+
+  # Downloads what a file still lacks. .NET rather than Invoke-WebRequest, which cannot resume in Windows PowerShell and
+  # waits on a connection that stands still.
+  function Receive-File([string]$url, [string]$destination) {
+    [long]$done = 0
+    if (Test-Path -LiteralPath $destination) { $done = (Get-Item -LiteralPath $destination).Length }
+    $request = [Net.WebRequest]::Create($url)
+    $request.Timeout = $stallSeconds * 1000
+    if ($done -gt 0) { $request.AddRange($done) }
+    $response = $null
+    $to = $null
+    $shown = -1
+    try {
+      $response = $request.GetResponse()
+      # A server that cannot resume sends the whole file again.
+      if ([int]$response.StatusCode -ne 206) { $done = 0 }
+      [long]$total = 0
+      if ($response.ContentLength -gt 0) { $total = $done + $response.ContentLength }
+      $mode = if ($done -gt 0) { [IO.FileMode]::Append } else { [IO.FileMode]::Create }
+      $to = New-Object IO.FileStream($destination, $mode)
+      $from = $response.GetResponseStream()
+      $buffer = New-Object byte[] 1048576
+      while ($true) {
+        $read = $from.ReadAsync($buffer, 0, $buffer.Length)
+        if (-not $read.Wait($stallSeconds * 1000)) { throw 'the connection stalled' }
+        if ($read.Result -eq 0) { break }
+        $to.Write($buffer, 0, $read.Result)
+        $done += $read.Result
+        if ($total -lt 1048576) { continue }
+        $percent = [int][Math]::Floor(100 * $done / $total)
+        if ($percent -eq $shown) { continue }
+        $shown = $percent
+        $line = '  {0:N0} of {1:N0} MB, {2}%' -f ($done / 1MB), ($total / 1MB), $percent
+        if ($inTerminal) { [Console]::Write("`r$line ") } elseif ($env:OPS_CONSOLE_PROGRESS) { [Console]::WriteLine($line) }
+      }
+      if ($done -lt $total) { throw 'the connection dropped' }
+    } finally {
+      if ($inTerminal -and $shown -ge 0) { [Console]::WriteLine() }
+      if ($to) { $to.Dispose() }
+      # First, or closing the response would read the rest of it.
+      $request.Abort()
+      if ($response) { $response.Dispose() }
+    }
+  }
+
   function Get-ReleaseFile([string]$name, [string]$destination) {
     $url = "$base/$name"
-    try {
-      if ($url.StartsWith('file:', [StringComparison]::OrdinalIgnoreCase)) {
-        Copy-Item -LiteralPath ([Uri]$url).LocalPath -Destination $destination
-      } else {
-        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-        Invoke-WebRequest -Uri $url -OutFile $destination -UseBasicParsing
+    if ($url.StartsWith('file:', [StringComparison]::OrdinalIgnoreCase)) {
+      try { Copy-Item -LiteralPath ([Uri]$url).LocalPath -Destination $destination } catch { Fail "could not download $url" }
+      return
+    }
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $tries = 5
+    for ($try = 1; ; $try++) {
+      try {
+        Receive-File $url $destination
+        return
+      } catch {
+        $problem = $_.Exception
+        while ($problem.InnerException -and $problem -isnot [Net.WebException]) { $problem = $problem.InnerException }
+        $reason = $problem.Message
+        $status = 0
+        if ($problem -is [Net.WebException] -and $problem.Response) {
+          $status = [int]$problem.Response.StatusCode
+          $reason = "the server answered $status"
+        }
       }
-    } catch {
-      Fail "could not download $url"
+      # A missing file or a refused request stays as it is however often it is tried.
+      if ($try -ge $tries -or ($status -ge 400 -and $status -lt 500 -and $status -notin 416, 429)) {
+        Fail "could not download ${url}: $reason. Nothing was installed; check the connection and run this again"
+      }
+      # The server cannot resume from this byte: start over.
+      if ($status -eq 416) { Remove-Item -LiteralPath $destination -Force }
+      # The host, not the output: a caller that collects what a function returns would swallow it.
+      Write-Host "$reason; trying again (try $($try + 1) of $tries)"
+      Start-Sleep -Seconds 2
     }
   }
 
@@ -132,16 +201,18 @@
     $expected = $sums[$zip]
     Write-Output "Downloading $zip"
     Get-ReleaseFile $zip (Join-Path $work $zip)
+    Write-Output 'Checking the download'
     $actual = Get-Sha256 (Join-Path $work $zip)
     if ($expected -ne $actual) { Fail "checksum mismatch for $zip; nothing was installed" }
 
+    Write-Output 'Unpacking'
     $unpacked = Join-Path $work 'unpacked'
     New-Item -ItemType Directory -Path $unpacked | Out-Null
     # Windows' own tar unpacks the zip's thousands of files far faster than Expand-Archive.
     $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
     if (Test-Path -LiteralPath $tar) {
       & $tar -xf (Join-Path $work $zip) -C $unpacked
-      if ($LASTEXITCODE -ne 0) { Fail "could not unpack $zip" }
+      if ($LASTEXITCODE -ne 0) { Fail "could not unpack $zip; check the free disk space. Nothing was installed" }
     } else {
       Add-Type -AssemblyName System.IO.Compression.FileSystem
       [IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $work $zip), $unpacked)

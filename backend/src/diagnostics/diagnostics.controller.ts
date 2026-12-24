@@ -20,8 +20,10 @@ import {
   otlpExportSettingSchema,
   type ResourceHistory,
   resourcesQuerySchema,
+  type SpansPage,
   type SystemFootprint,
   signalProcessSchema,
+  spansQuerySchema,
   type TraceFileState,
   type TraceSummary,
 } from '@ops-console/shared';
@@ -38,7 +40,7 @@ import { OtlpExporter } from './otlp-exporter';
 import { ResourceMonitor } from './resource-monitor';
 import { readFootprint } from './system-footprint';
 import { TraceFile } from './trace-file';
-import { SpanKind, summarize, TraceSpans } from './trace-spans';
+import { findSpans, SpanKind, summarize, TraceSpans } from './trace-spans';
 
 /** Buckets in a window when the client names no size: about 60, never under a second. */
 const BUCKETS = 60;
@@ -130,6 +132,12 @@ export class DiagnosticsController {
   @Get('traces')
   traces(): { data: TraceSummary } {
     return { data: summarize(this.spans.all()) };
+  }
+
+  /** The spans kept, searched: how the tab goes from a failure to each time it happened. */
+  @Get('spans')
+  searchSpans(@Query() query: unknown): SpansPage {
+    return findSpans(this.spans.all(), parseInput(spansQuerySchema, query, 'query'));
   }
 
   @Get('resources')

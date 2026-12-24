@@ -15,16 +15,30 @@ fresh an Alert is and how close a Verification came to prod.
 
 ### Diagnostics tab
 
-1. Settings › Diagnostics shows, top to bottom: a line linking to Activity's Failed runs and Insights, a Refresh bar
-   (when the tab last read the machine, and Refresh), This machine, Daemon log, Logging, Daemon errors, Trace spans,
-   Resources, Child processes, OTLP export and Feedback. Each section has its own loading, empty and error state; one
-   failing leaves the others working.
+1. Settings › Diagnostics shows one view at a time: Problems (the default, with a count of them), Log, Traces, Machine
+   and Setup. The view (`view`), the moment the Log is open at (`at`) and the Traces search (`q`) are in the address. A
+   Refresh bar (when the tab last read the machine, and Refresh) stays above every view, and the links to Activity's
+   Failed runs and Insights below. Each section has its own loading, empty and error state; one failing leaves the
+   others working. The `#setting-otlp-export` address opens Setup.
+   - Problems lists what went wrong since the daemon started, latest first: failed spans by name and cause (the 50 most
+     common), and the log's warnings and errors by source and message, with ids and numbers left out of the match. A
+     failing process read and an OTLP signal whose last send failed come first, with a button to the view that settles
+     them. Each says how many times and how long ago.
+   - A Problem opens to its latest 20 times. The one picked shows its attributes, trace id and the log lines from 2
+     seconds before it started to 2 seconds after it ended, matched by time, as a log line carries no trace id. From
+     there: Ask an agent (a Triage Session with these details, at most 4,000 characters), Show in the log, Copy details,
+     Copy trace id, Open the Session when the span names one, and Hide.
+   - Hide and Hide all keep a Problem off the list in this browser until it happens again; a line counts the hidden and
+     shows them again.
+   - Machine holds This machine, Child processes and Resources; Setup holds Logging, OTLP export and Feedback.
 2. This machine shows the platform, CPUs and any CPU limit, load, free and total memory and any cgroup cap, the data
    folder and its disk, the daemon's pid, uptime, resident memory and heap, how the readings stand (with Retry, which
    reads the process table and the machine's power now) and the logs folder with an Open button.
 3. The daemon keeps its latest 2,000 log lines from this start in memory, each with a sequence number, time, level
    (`info`, `warn`, `error`), context and message, masked as the log file is. The Daemon log tails them every 2 seconds
-   from the last sequence it holds, filtered to All, Warnings and errors, or Errors, with Pause and Resume. A changed
+   from the last sequence it holds, searched by text and filtered by source and by level (All, Warnings and errors, or
+   Errors), with Pause, Resume and Copy shown. It opens at the latest line and follows new ones unless the operator
+   scrolled up; paused, it keeps the lines it had. A line's time opens the log 10 seconds either side of it, unfiltered. A changed
    daemon start time drops what it holds. It says `ops-console logs` shows the whole log.
 4. Logging sets the lowest level the daemon writes and whether it logs a line per pushed WebSocket event; both last
    across restarts (`daemon_log`, default `info`, events off).
@@ -33,9 +47,10 @@ fresh an Alert is and how close a Verification came to prod.
    connection a failure with `aborted`. It records a `run` span per agent run (working to `session.finished`, failed
    with the run's error code), one per Monitor Scan, and `browser` spans the web client posts for its requests and page
    views (a span from a clock more than 5 minutes off ends now). Each span carries the daemon's heap growth while it ran.
-6. The latest 5,000 spans stay in memory. Trace spans shows how many, how many failed, how many took 1 second or more,
-   the first and last end, the 10 names seen most (count, failures, average, longest, average heap growth) and the 10
-   slowest. Daemon errors shows the latest 20 failed spans and the 10 most common by name and cause.
+6. The latest 5,000 spans stay in memory. Trace spans lists the latest 100 that match a search (name, cause,
+   ids and attributes), a kind and All, Failed or Slow (1 second or more), each opening as a Problem's time does, with how
+   many were kept, failed and slow. Where the time goes shows the first and last end, the 10 names seen most (count,
+   failures, average, longest, average heap growth) and the 10 slowest; picking one searches for it.
 7. Each span is also appended as one JSON line to `traces/daemon.trace.ndjson` in the data folder (name, kind, trace and
    span ids, start and end in nanoseconds, duration, exit Success, Failure or Interrupted, cause), buffered and written
    once a second and at stop. At 10 MiB it rotates to `.1`, keeping 10. `OPS_CONSOLE_TRACE_FILE`,
@@ -53,7 +68,7 @@ fresh an Alert is and how close a Verification came to prod.
     agent's CLI; `mcp_server` for a command line naming MCP; else its parent's kind, or `other` under the daemon. The
     command line is read once per process to sort it and kept only as its shape (program, flag names, a script's file
     name, every value as `…`).
-11. Resources draws CPU and memory over 5, 15 or 60 minutes in buckets (average and peak CPU, peak memory, most processes
+11. Resources draws CPU and memory over 5, 15, 30 or 60 minutes in buckets (average and peak CPU, peak memory, most processes
     at once), and the 20 busiest processes. Heap snapshot writes a `.heapsnapshot` to the logs folder and says where;
     SIGUSR2 does the same. A failed process read shows its error; the history keeps what it had.
 12. Child processes lists the daemon and everything under it as a tree (name, kind, label, pid, CPU, memory, run time,
@@ -304,6 +319,8 @@ See `backend/src/db/schema.ts`.
 - `GET /diagnostics/logs?level&after&limit` (limit 1-2000, 500 by default) → lines oldest first, `meta { next_cursor,
   kept, started_at }`; `next_cursor` is the newest sequence written.
 - `GET /diagnostics/traces` → counts, `top_spans`, `slowest_spans`, `latest_failures`, `common_failures`.
+  `GET /diagnostics/spans?q&kind&status&name&cause&limit` (`status` `any`, `failed` or `slow`; limit 1-500, 100 by
+  default) → matching spans latest first, `meta { matched, kept }`.
   `POST /diagnostics/browser-spans` `{ spans }` (at most 100) → 204. `GET /diagnostics/trace-file` → its path, size
   and parse errors.
 - `GET /diagnostics/resources?window_ms&bucket_ms` → buckets and `top_processes`. `POST /diagnostics/resources/samples`
@@ -332,8 +349,8 @@ See `backend/src/db/schema.ts`.
 
 ## UI
 
-- **Settings › Diagnostics** (1-18). Empty states: "No log lines at this level yet.", no failed requests, runs or Scans
-  since start, "The first reading comes within a few seconds." A refused signal shows on its row.
+- **Settings › Diagnostics** (1-18). Empty states: "Nothing has gone wrong since the daemon started.", "No log lines match."
+  with Clear filters, "No spans match.", "The first reading comes within a few seconds." A refused signal shows on its row.
 - **Sidebar Resource notice** above the Update card: title, text and Hide per warning; nothing on loading, error or
   none.
 - **Settings › General › Background work** and **Settings › Storage & privacy › Database** (35-43); loading shows

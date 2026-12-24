@@ -148,6 +148,25 @@ test('Shift+Enter continues a list, Tab nests an item, an empty item lifts out, 
   await expect(box(page)).toHaveText('ship it');
 });
 
+test('Enter on an empty numbered item ends the list, and Enter after it only adds lines', async ({ page }) => {
+  await stored(page, { 'chat.send-shortcut': 'mod-enter' });
+  const state = await open(page);
+  await box(page).click();
+  await page.keyboard.type('1. one');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('two');
+  await page.keyboard.press('Enter');
+  await expect(box(page)).toContainText('3.');
+  await page.keyboard.press('Enter');
+  await expect(box(page)).not.toContainText('3.');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await expect(box(page)).not.toContainText('3.');
+  await page.keyboard.type('after');
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await expect.poll(() => state.sent.map((one) => one.text)).toEqual(['1. one\n2. two\n\n\nafter']);
+});
+
 test('$…$ is math, not a skill, and a message in Hebrew reads right to left', async ({ page }) => {
   const state = await open(page);
   await box(page).click();

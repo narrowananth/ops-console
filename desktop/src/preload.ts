@@ -3,6 +3,8 @@ import {
   CLI_CHANNEL,
   DRAG_OUT_CHANNEL,
   FRONTEND_CHANNEL,
+  INSTALL_CHANNEL,
+  INSTALL_PROGRESS_CHANNEL,
   LANGUAGE_CHANNEL,
   NOTIFICATION_BADGE_CHANNEL,
   OPEN_CHANNEL,
@@ -60,6 +62,9 @@ contextBridge.exposeInMainWorld('opsConsoleDesktop', {
   retry(): void {
     ipcRenderer.send(RETRY_CHANNEL);
   },
+  /** Installs the console from the status page; resolves with what the script printed when it failed. */
+  install: () => ipcRenderer.invoke(INSTALL_CHANNEL),
+  onInstallProgress: (listener: (progress: object) => void) => listen(INSTALL_PROGRESS_CHANNEL, isObject, listener),
   onWebLink(listener: (url: string) => void): () => void {
     const stop = listen(WEB_LINK_CHANNEL, isString, listener);
     ipcRenderer.send(WEB_LINK_READY_CHANNEL, true);

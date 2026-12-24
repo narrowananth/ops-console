@@ -46,9 +46,9 @@ export function apiSend<T extends z.ZodType>(
   body: unknown,
   schema: T,
   signal?: AbortSignal,
-  options?: { headers?: Record<string, string> },
+  options?: { headers?: Record<string, string>; keepalive?: boolean },
 ): Promise<z.infer<T>> {
-  return request(method, path, body, schema, undefined, signal, options?.headers);
+  return request(method, path, body, schema, undefined, signal, options?.headers, undefined, options?.keepalive);
 }
 
 /** How long a Session command waits before each resend after it got no answer. */
@@ -109,6 +109,8 @@ async function request<T extends z.ZodType>(
   signal?: AbortSignal,
   extraHeaders?: Record<string, string>,
   fileType = 'application/octet-stream',
+  /** The request outlives the page that sent it. */
+  keepalive = false,
 ): Promise<z.infer<T>> {
   let response: Response;
   const startMs = Date.now();
@@ -116,6 +118,7 @@ async function request<T extends z.ZodType>(
     response = await fetch(`/api${path}`, {
       method,
       signal,
+      keepalive,
       headers: {
         ...credentialHeaders(),
         ...extraHeaders,

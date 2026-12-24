@@ -6,7 +6,6 @@ import {
   daemonLogSettingSchema,
   heapSnapshotSchema,
   KEPT_LOG_LINES,
-  type LogLevel,
   type LogLine,
   logsPageSchema,
   type OtlpCheckBody,
@@ -15,17 +14,20 @@ import {
   otlpExportSchema,
   resourceHistorySchema,
   type SignalProcess,
+  spansPageSchema,
+  type spansQuerySchema,
   systemFootprintSchema,
   traceFileStateSchema,
   traceSummarySchema,
 } from '@ops-console/shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { apiGet, apiSend } from './api';
 import { queryKeys } from './queries';
 
 const keys = {
-  logs: (level: LogLevel) => ['diagnostics', 'logs', level] as const,
+  logs: ['diagnostics', 'logs'] as const,
+  spans: (search: SpanSearch) => ['diagnostics', 'spans', search] as const,
   traces: ['diagnostics', 'traces'] as const,
   resources: (windowMs: number) => ['diagnostics', 'resources', windowMs] as const,
   processes: ['diagnostics', 'processes'] as const,
@@ -35,27 +37,29 @@ const keys = {
   logSetting: ['diagnostics', 'daemon-log'] as const,
 };
 
+/** What to look for among the spans; what is left out matches all. */
+export type SpanSearch = z.input<typeof spansQuerySchema>;
+
 type Tail = { lines: LogLine[]; cursor: string | null; startedAt: string | null };
 
 /**
- * The daemon log at `level` and above, tailed every 2 seconds: each read asks only for lines after the last one held
- * and appends them. Paused, it stops asking.
+ * The daemon log, tailed every 2 seconds: each read asks only for lines after the last one held
+ * and appends them.
  */
-export function useDaemonLog(level: LogLevel, paused: boolean) {
+export function useDaemonLog() {
   const client = useQueryClient();
   return useQuery({
-    queryKey: keys.logs(level),
+    queryKey: keys.logs,
     queryFn: async (): Promise<Tail> => {
-      const held = client.getQueryData<Tail>(keys.logs(level));
+      const held = client.getQueryData<Tail>(keys.logs);
       const query = new URLSearchParams({
-        level,
         limit: String(KEPT_LOG_LINES),
         ...(held?.cursor ? { after: held.cursor } : {}),
       });
       const page = await apiGet(`/diagnostics/logs?${query}`, logsPageSchema);
       // A restarted daemon numbers its lines from 1 again: what this tab holds is from the one before.
       if (held && held.startedAt !== page.meta.started_at) {
-        const fresh = await apiGet(`/diagnostics/logs?level=${level}&limit=${KEPT_LOG_LINES}`, logsPageSchema);
+        const fresh = await apiGet(`/diagnostics/logs?limit=${KEPT_LOG_LINES}`, logsPageSchema);
         return { lines: fresh.data, cursor: fresh.meta.next_cursor, startedAt: fresh.meta.started_at };
       }
       return {
@@ -64,7 +68,24 @@ export function useDaemonLog(level: LogLevel, paused: boolean) {
         startedAt: page.meta.started_at,
       };
     },
-    refetchInterval: paused ? false : 2000,
+    refetchInterval: 2000,
+  });
+}
+
+/** The spans a search matches, latest first; the ones shown stay until the next search answers. */
+export function useSpans(search: SpanSearch) {
+  return useQuery({
+    queryKey: keys.spans(search),
+    queryFn: () => {
+      const query = new URLSearchParams(
+        Object.entries(search).flatMap(([name, value]) =>
+          value === undefined || value === '' ? [] : [[name, String(value)]],
+        ),
+      );
+      return apiGet(`/diagnostics/spans?${query}`, spansPageSchema);
+    },
+    refetchInterval: 5000,
+    placeholderData: keepPreviousData,
   });
 }
 

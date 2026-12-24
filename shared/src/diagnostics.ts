@@ -88,6 +88,52 @@ export const traceSummarySchema = z.object({
 });
 export type TraceSummary = z.infer<typeof traceSummarySchema>;
 
+/** What a Trace span timed. */
+export enum SpanKind {
+  Http = 'http',
+  Run = 'run',
+  Scan = 'scan',
+  /** Timed in the web client and sent to the daemon. */
+  Browser = 'browser',
+}
+
+/** Which spans a search returns: `slow` took the slow threshold or longer. */
+export enum SpanStatus {
+  Any = 'any',
+  Failed = 'failed',
+  Slow = 'slow',
+}
+
+export const spansQuerySchema = z.object({
+  /** Matched in the name, cause, trace id and attribute values, in any case. */
+  q: z.string().trim().max(200).default(''),
+  kind: z.enum(SpanKind).optional(),
+  status: z.enum(SpanStatus).default(SpanStatus.Any),
+  /** One failure's own spans: the exact name and cause. */
+  name: z.string().max(500).optional(),
+  cause: z.string().max(2000).optional(),
+  limit: z.coerce.number().int().min(1).max(500).default(100),
+});
+
+export const spanRowSchema = z.object({
+  ...spanRef,
+  name: z.string(),
+  kind: z.enum(SpanKind),
+  started_at: z.string(),
+  ended_at: z.string(),
+  duration_ms: z.number(),
+  /** Why it failed; null when it did not. */
+  cause: z.string().nullable(),
+  attributes: z.record(z.string(), z.union([z.string(), z.number()])),
+});
+export type SpanRow = z.infer<typeof spanRowSchema>;
+
+export const spansPageSchema = z.object({
+  data: z.array(spanRowSchema),
+  meta: z.object({ matched: z.number().int(), kept: z.number().int() }),
+});
+export type SpansPage = z.infer<typeof spansPageSchema>;
+
 /** What a Child process is, from where it sits under the daemon and what it runs. */
 export enum ProcessKind {
   Daemon = 'daemon',

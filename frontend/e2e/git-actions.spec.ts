@@ -418,3 +418,42 @@ test('a clone shows git’s progress, Cancel stops it, and Retry clones again (2
   expect(clones[1]).toMatchObject({ url: 'https://github.com/example/ledger' });
   expect(clones[1]?.clone_id).not.toBe(cloneId);
 });
+
+test('a commit message stays until its commit is made', async ({ page }) => {
+  const { sent } = await session(page, {
+    status: { uncommitted_files: 2 },
+    answer: (body, index) =>
+      index === 0
+        ? { status: 409, json: { error: { code: 'conflict', message: 'lint failed' } } }
+        : {
+            status: 200,
+            json: {
+              data: {
+                action: body.action,
+                branch: 'fix/total',
+                commit: { sha: 'abc1234def', message: 'Fix the total', files: 2 },
+                pushed: true,
+                pull_request: { number: 42, url: 'https://github.com/example/orders-api/pull/42', created: true },
+                pulled: null,
+              },
+            },
+          },
+  });
+  await open(page);
+  const start = card(page).getByRole('button', { name: 'Commit, push & PR', exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Commit changes' });
+  const go = dialog.getByRole('button', { name: 'Commit, push & PR', exact: true });
+
+  await start.click();
+  await dialog.getByRole('textbox').fill('Fix the total');
+  await go.click();
+  await expect.poll(() => sent.length).toBe(1);
+
+  await start.click();
+  await expect(dialog.getByRole('textbox')).toHaveValue('Fix the total');
+  await go.click();
+  await expect.poll(() => sent.length).toBe(2);
+
+  await start.click();
+  await expect(dialog.getByRole('textbox')).toHaveValue('');
+});

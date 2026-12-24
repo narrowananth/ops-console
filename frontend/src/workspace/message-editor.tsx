@@ -290,10 +290,17 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
     // Put in by the page (restored, recalled, stashed) is a step to undo; a box emptied by a send starts afresh.
     if (value === '') history.current = emptyHistory();
     else checkpoint();
+    // Words from another window that leave those before the cursor as they were leave the cursor too.
+    const selection = document.getSelection();
+    const caret =
+      document.activeElement === node && selection && selection.rangeCount > 0 && node.contains(selection.focusNode)
+        ? offsetOf(node, selection.getRangeAt(0).endContainer, selection.getRangeAt(0).endOffset)
+        : null;
+    const stays = caret !== null && value.startsWith(serialize(node).slice(0, caret));
     draw(node, value, true, namesRef.current);
     emitted.current = value;
     paint(node, richRef.current ? value : null);
-    if (document.activeElement === node) placeCaret(endOf(node));
+    if (document.activeElement === node) placeCaret(caret !== null && stays ? pointAt(node, caret) : endOf(node));
   }, [value, checkpoint]);
 
   // Back from another tab or window with the box still focused: the browser may have dropped the cursor.
@@ -657,8 +664,11 @@ function copy(event: React.ClipboardEvent<HTMLElement>, cut: boolean, onCopyText
   if (cut) document.execCommand('delete');
 }
 
-/** The message as text: each chip as its mention, each line break as `\n`. A last `<br>` only holds the cursor. */
-function serialize(node: Node): string {
+/**
+ * The message as text: each chip as its mention, each line break as `\n`. A last `<br>` only holds the cursor, unless
+ * `part` says the node is a piece of the box, where it is a line break like any other.
+ */
+function serialize(node: Node, part = false): string {
   let out = '';
   const walk = (parent: Node) => {
     parent.childNodes.forEach((child, index) => {
@@ -666,7 +676,7 @@ function serialize(node: Node): string {
       else if (child instanceof HTMLElement && child.hasAttribute(MENTION_ATTR))
         out += child.getAttribute(MENTION_ATTR) ?? '';
       else if (child.nodeName === 'BR') {
-        if (!(parent === node && index === parent.childNodes.length - 1)) out += '\n';
+        if (part || parent !== node || index < parent.childNodes.length - 1) out += '\n';
       } else if (child.nodeName === 'DIV' || child.nodeName === 'P') {
         if (out !== '' && !out.endsWith('\n')) out += '\n';
         walk(child);
@@ -859,7 +869,8 @@ function offsetOf(node: HTMLElement, container: Node, offset: number): number {
   const before = document.createRange();
   before.setStart(node, 0);
   before.setEnd(container, offset);
-  return serialize(before.cloneContents()).length;
+  // After the `<br>` that only holds the cursor is still the end of the message.
+  return Math.min(serialize(before.cloneContents(), true).length, serialize(node).length);
 }
 
 /** The point in the box at `target` characters into the message, as `serialize` counts them; a chip is not entered. */

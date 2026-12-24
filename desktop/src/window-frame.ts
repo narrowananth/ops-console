@@ -1,11 +1,10 @@
 /**
- * The main window draws its own title bar, as t3code's does: a strip across the top of the page that drags the window,
- * with the window's own buttons on it. macOS keeps its traffic lights, inset on the strip's left; Windows and Linux
- * keep their minimize, maximize and close buttons as an overlay on its right, in the page's colours. Session windows
- * keep the system's title bar.
+ * The main window has no title bar: the page reaches the window's top and its first rows drag the window. macOS keeps
+ * its traffic lights, on the sidebar's top row; Windows and Linux keep their minimize, maximize and close buttons as an
+ * overlay at the page's top right, in the page's colours. Session windows keep the system's title bar.
  */
 
-/** The strip's height in window pixels; the page draws its bar this tall. */
+/** The height of the row the window's buttons sit on, in window pixels. */
 export const WINDOW_BAR_HEIGHT = 40;
 
 /** The traffic lights' radius on macOS, so they sit centred on the strip. */
@@ -16,10 +15,10 @@ export const WINDOW_BAR_ARG = '--ops-console-window-bar=';
 
 export type BarTheme = 'light' | 'dark';
 
-/** The overlay's background and button colour in each theme: the sidebar's surface and the text colour. */
+/** The overlay's background and button colour in each theme: the page's own and the text colour. */
 export const BAR_COLORS: Record<BarTheme, { color: string; symbolColor: string }> = {
-  light: { color: '#ebe9e8', symbolColor: '#201e1d' },
-  dark: { color: '#221e1d', symbolColor: '#e9e5e4' },
+  light: { color: '#f3f2f2', symbolColor: '#201e1d' },
+  dark: { color: '#1d1a18', symbolColor: '#e9e5e4' },
 };
 
 type FrameOptions = {

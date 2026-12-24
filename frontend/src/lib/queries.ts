@@ -2800,14 +2800,28 @@ export function useCreateTab(sessionId: string) {
   });
 }
 
-/** An address, an action (back, forward, reload, stop) or a viewport for one tab. */
+/** The last zoom asked for each tab, until the daemon answers it. */
+const zoomAsked = new Map<string, PatchTabBody>();
+
+/** The zoom a step starts from: the one just asked for, so two quick presses take two steps. */
+export const latestZoom = (tab: Tab): number => zoomAsked.get(tab.id)?.zoom ?? tab.zoom;
+
+/** An address, an action (back, forward, reload, stop), a zoom or a viewport for one tab. */
 export function usePatchTab(sessionId: string) {
   const storeTab = useStoreTab(sessionId);
-  return useMutation({
+  const { mutate } = useMutation({
     mutationFn: ({ tabId, body }: { tabId: string; body: PatchTabBody }) =>
       apiSend('PATCH', `/browser/tabs/${tabId}`, body, tabResponse).then((b) => b.data),
     onSuccess: storeTab,
+    onSettled: (_tab, _error, { tabId, body }) => {
+      if (zoomAsked.get(tabId) === body) zoomAsked.delete(tabId);
+    },
   });
+  const patch: typeof mutate = (change, options) => {
+    if (change.body.zoom !== undefined) zoomAsked.set(change.tabId, change.body);
+    mutate(change, options);
+  };
+  return { mutate: patch };
 }
 
 export function useCloseTab(sessionId: string) {

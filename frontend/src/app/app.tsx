@@ -16,7 +16,7 @@ import { DesktopNative } from './desktop-native';
 import { followThemeInFavicon } from './favicon';
 import { Shell } from './shell';
 import { watchSystemTheme } from './ui-store';
-import { WindowBar } from './window-bar';
+import { useWindowFrame } from './window-frame';
 
 const BrowserWindow = lazy(async () => ({ default: (await import('../browser/browser-window')).BrowserWindow }));
 /** A Session's browser tab in a window of its own: it opens from the Browser panel and has no sidebar. */
@@ -147,12 +147,12 @@ function SignIn() {
 }
 
 export function App() {
+  useWindowFrame();
   useDiffColors();
   useEffect(watchSystemTheme, []);
   useEffect(followThemeInFavicon, []);
   return (
     <div className="theme-anim flex h-full min-h-160 flex-col bg-bg font-body text-text">
-      <WindowBar />
       <CrashBoundary>
         <Gate />
       </CrashBoundary>

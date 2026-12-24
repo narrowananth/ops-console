@@ -24,7 +24,7 @@ export function Segmented<T extends string>({
       <legend className={hideLabel ? 'sr-only' : 'flex items-center gap-1.5 p-0 text-xs font-semibold'}>
         {label} {hint && <Hint text={hint} />}
       </legend>
-      <div className="flex w-max gap-0.5 rounded-lg bg-neutral-200 p-1">
+      <div className="flex w-fit max-w-full flex-wrap gap-0.5 rounded-lg bg-neutral-200 p-1">
         {options.map((option) => (
           <label
             key={option.value}

@@ -1,5 +1,13 @@
 import { randomBytes } from 'node:crypto';
-import type { TraceSummary } from '@ops-console/shared';
+import {
+  SpanKind,
+  type SpanRow,
+  SpanStatus,
+  type SpansPage,
+  type spansQuerySchema,
+  type TraceSummary,
+} from '@ops-console/shared';
+import type { z } from 'zod';
 import { maskSecrets } from '../secrets/secret-values';
 
 /** Spans kept for the Diagnostics tab. */
@@ -10,14 +18,10 @@ const TOP_LIMIT = 10;
 /** The attribute a span's heap growth is in. */
 export const HEAP_DELTA = 'process.heap.delta_bytes';
 const RECENT_LIMIT = 20;
+/** Failures by name and cause: the Problems the tab lists. */
+const FAILURE_LIMIT = 50;
 
-export enum SpanKind {
-  Http = 'http',
-  Run = 'run',
-  Scan = 'scan',
-  /** Timed in the web client and sent to the daemon. */
-  Browser = 'browser',
-}
+export { SpanKind };
 
 /** One timed piece of the daemon's work. `failure` is the cause when it failed, masked. */
 export type Span = {
@@ -64,6 +68,43 @@ export class TraceSpans {
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const duration = (span: Span) => span.endMs - span.startMs;
+
+const row = (span: Span): SpanRow => ({
+  trace_id: span.traceId,
+  span_id: span.spanId,
+  name: span.name,
+  kind: span.kind,
+  started_at: iso(span.startMs),
+  ended_at: iso(span.endMs),
+  duration_ms: duration(span),
+  cause: span.failure,
+  attributes: span.attributes,
+});
+
+/** The spans a search matches, latest first, and how many matched in all. */
+export function findSpans(spans: Span[], query: z.infer<typeof spansQuerySchema>): SpansPage {
+  const text = query.q.toLowerCase();
+  const holds = (span: Span) =>
+    [span.name, span.failure ?? '', span.traceId, ...Object.values(span.attributes)].some((value) =>
+      String(value).toLowerCase().includes(text),
+    );
+  const matched = spans.filter(
+    (span) =>
+      (query.kind === undefined || span.kind === query.kind) &&
+      (query.status !== SpanStatus.Failed || span.failure !== null) &&
+      (query.status !== SpanStatus.Slow || duration(span) >= SLOW_SPAN_MS) &&
+      (query.name === undefined || span.name === query.name) &&
+      (query.cause === undefined || span.failure === query.cause) &&
+      (text === '' || holds(span)),
+  );
+  return {
+    data: matched
+      .sort((a, b) => b.endMs - a.endMs)
+      .slice(0, query.limit)
+      .map(row),
+    meta: { matched: matched.length, kept: spans.length },
+  };
+}
 
 /** Counts, the busiest and slowest span names, and the latest and most common failures (t3code's trace summary). */
 export function summarize(spans: Span[], now = Date.now()): TraceSummary {
@@ -139,7 +180,7 @@ export function summarize(spans: Span[], now = Date.now()): TraceSummary {
       })),
     common_failures: [...failures.values()]
       .sort((a, b) => b.count - a.count || b.last - a.last)
-      .slice(0, TOP_LIMIT)
+      .slice(0, FAILURE_LIMIT)
       .map((failure) => ({
         name: failure.name,
         cause: failure.cause,

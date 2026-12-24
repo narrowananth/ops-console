@@ -22,6 +22,7 @@ Session changed from one Diff source, and lets the operator comment on picked li
    up to date". The menu lists all six, each disabled with its reason.
 3. Commit and the chains that start with it open the commit dialog: the uncommitted files, each ticked, and an optional
    message. Only ticked files are committed (`file_paths`). A blank message becomes `Update a.ts, b.ts and N more`.
+   A typed message stays in the dialog until its commit is made.
 4. Commit, push & PR with no `pull_request` text writes the title and description as Create PR's form does (Behavior
    12) and opens without stopping. Create PR from the menu opens the form.
 5. A commit runs the checkout's `pre-commit`, `prepare-commit-msg`, `commit-msg` and `post-commit` hooks from

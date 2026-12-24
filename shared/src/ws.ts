@@ -14,6 +14,7 @@ import { backgroundActivitySchema } from './background-activity';
 import { sessionProcessSchema } from './browser';
 import { connectionTypeStateSchema, keychainWaitSchema } from './connections';
 import { desktopAppSchema } from './desktop-app';
+import { draftSchema } from './drafts';
 import { gitActionProgressSchema, worktreeSetupSchema } from './git-actions';
 import { HealthArea } from './health-watch';
 import { localToolSchema } from './local-tools';
@@ -41,6 +42,8 @@ export const wsEventSchema = z.discriminatedUnion('event', [
   event('process.removed', z.object({ session_id: z.string(), process_id: z.string() })),
   /** A program in a terminal opened an address through `$BROWSER`: a page showing the Session opens it in its Browser panel. */
   event('process.url_opened', z.object({ session_id: z.string(), process_id: z.string(), url: z.string() })),
+  /** An unsent message, edit, answer or comment changed in one window; the others follow. */
+  event('draft.changed', draftSchema),
   event('settings.updated', z.object({ keys: z.array(z.string()) })),
   /** A Repo override was set or reset; read `GET /settings/repo-overrides` again. */
   event('repo_settings.updated', z.object({ repo_ids: z.array(z.string()), setting_ids: z.array(z.string()) })),

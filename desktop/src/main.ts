@@ -55,6 +55,8 @@ import {
   CLI_CHANNEL,
   DRAG_OUT_CHANNEL,
   FRONTEND_CHANNEL,
+  INSTALL_CHANNEL,
+  INSTALL_PROGRESS_CHANNEL,
   LANGUAGE_CHANNEL,
   NOTIFICATION_BADGE_CHANNEL,
   OPEN_CHANNEL,
@@ -84,6 +86,7 @@ import { dragOutFile } from './drag-out';
 import { bringToFront } from './foreground';
 import { FrontendHost, type TrustQuestion } from './frontend-host';
 import { pickerAction, pickerPage } from './frontend-pages';
+import { installScript, runInstall } from './install-console';
 import {
   gnomeHourCycle,
   monitorPortal,
@@ -305,6 +308,7 @@ function wireIpc(): void {
   ipcMain.on(RETRY_CHANNEL, (event) => {
     if (fromMain(event)) void attach(pendingPath);
   });
+  ipcMain.handle(INSTALL_CHANNEL, (event) => (fromMain(event) ? installConsole() : null));
   ipcMain.on(WEB_LINK_READY_CHANNEL, (event, on: unknown) => {
     if (fromMain(event)) webLinks.setReady(on === true);
   });
@@ -575,11 +579,11 @@ const SOURCE_ICON =
   !app.isPackaged && process.platform !== 'darwin' ? { icon: path.join(__dirname, '..', 'resources', 'icon.png') } : {};
 const MAIN_MIN = { width: 960, height: 640 };
 
-/** The main windows whose page said it draws the title bar since it last loaded. */
+/** The main windows whose page said it leaves room for the window buttons since it last loaded. */
 const drawsBar = new Set<number>();
 
 /**
- * A page that draws no bar, as an older console's, gets room for one: the system's title bar area keeps every click
+ * A page that leaves no room for them, as an older console's, gets a strip above it: the system's title bar area keeps every click
  * on it, so whatever the page draws there could not be clicked.
  */
 function roomForBar(win: BrowserWindow): void {
@@ -607,7 +611,7 @@ function createMain(): BrowserWindow {
     title: 'Ops Console',
     show: false,
     ...SOURCE_ICON,
-    // The page draws the title bar: it drags the window and leaves room for the window's own buttons.
+    // No title bar: the page's top rows drag the window and leave room for its buttons.
     ...windowFrame(process.platform, nativeTheme.shouldUseDarkColors ? 'dark' : 'light'),
     webPreferences: {
       ...secure,
@@ -832,6 +836,29 @@ function attach(page: string): Promise<void> {
     attaching = null;
   });
   return attaching;
+}
+
+let installing: Promise<{ code: number; output: string }> | null = null;
+
+/** Installs the console with its own install script, then attaches, which starts it. */
+async function installConsole(): Promise<{ code: number; output: string }> {
+  if (installed() === null) {
+    installing ??= startEnv()
+      .then((env) => {
+        const run = runInstall(installScript(process.platform), env, (progress) => {
+          main?.webContents.send(INSTALL_PROGRESS_CHANNEL, progress);
+        });
+        app.once('will-quit', run.stop);
+        return run.done.finally(() => app.off('will-quit', run.stop));
+      })
+      .finally(() => {
+        installing = null;
+      });
+    const result = await installing;
+    if (installed() === null) return { code: result.code || 1, output: result.output };
+  }
+  void attach(pendingPath);
+  return { code: 0, output: '' };
 }
 
 /** The daemon answers: sign the main window in, close the recovery window, and watch it from now on. */

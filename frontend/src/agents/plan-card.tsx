@@ -1,14 +1,20 @@
 import { planBody, planTitle } from '@ops-console/shared';
 import { useState } from 'react';
+import { z } from 'zod';
 import { Button, Spinner } from '../components/ui/button';
 import { Markdown } from '../components/ui/markdown';
 import { copyLabel, useCopy } from '../lib/clipboard';
 import { useApprovePlan, useSavePlan } from '../lib/queries';
+import { useStored } from '../lib/remember';
 
 /** A plan this long folds to its first lines until the operator expands it (t3code's limits). */
 const FOLD_CHARS = 900;
 const FOLD_LINES = 20;
 const PREVIEW_LINES = 10;
+
+/** The operator's change to a plan, and the plan it changes: another plan in the Session shows as proposed. */
+const EDITED = z.object({ from: z.string(), plan: z.string() }).nullable();
+type Edited = z.infer<typeof EDITED>;
 
 /** The first `PREVIEW_LINES` lines with text, and `...` when more follow. */
 function preview(markdown: string): string {
@@ -28,8 +34,9 @@ function preview(markdown: string): string {
  * folder.
  */
 export function PlanCard({ text, sessionId }: { text: string; sessionId: string | null }) {
-  const [plan, setPlan] = useState(text);
-  const [editing, setEditing] = useState(false);
+  const [edited, setEdited] = useStored<Edited>(`workspace.plan.${sessionId ?? ''}`, EDITED, null, 'typing');
+  const plan = edited?.from === text ? edited.plan : text;
+  const [editing, setEditing] = useState(edited?.from === text);
   const [expanded, setExpanded] = useState(false);
   const [copied, copy] = useCopy();
   const approve = useApprovePlan(sessionId ?? '');
@@ -53,7 +60,7 @@ export function PlanCard({ text, sessionId }: { text: string; sessionId: string 
         <textarea
           aria-label="Edit the plan"
           value={plan}
-          onChange={(event) => setPlan(event.target.value)}
+          onChange={(event) => setEdited(event.target.value === text ? null : { from: text, plan: event.target.value })}
           rows={Math.min(24, Math.max(6, plan.split('\n').length + 1))}
           className="w-full resize-y rounded-md border border-divider bg-bg p-2.5 font-mono text-xs text-text outline-none focus:border-accent-400"
         />

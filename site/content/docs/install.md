@@ -82,6 +82,7 @@ Set these before the command, such as `curl … | OPS_CONSOLE_VERSION=1.2.0 sh`,
 | `OPS_CONSOLE_DESKTOP` | `1` adds the desktop app without asking |
 | `OPS_CONSOLE_NO_DESKTOP` | `1` never asks about the desktop app |
 | `OPS_CONSOLE_NO_ADMIN` | `1` leaves Administrator access off |
+| `OPS_CONSOLE_STALL_SECONDS` | Tries a download again once it stands still this many seconds, 30 by default |
 
 ## Administrator access
 

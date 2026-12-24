@@ -202,7 +202,7 @@ and Viewed ticks on hosts that keep none.
     agent's) and Address comment (open threads), the last two starting a Round for that thread. The operator's own
     comment has a ⋯ menu with Edit and Delete ("Delete this comment?"). Reactions show with counts and toggle. Agent
     comments are marked `agent`. ⌘ or Ctrl+Enter sends, Escape closes; each box keeps its draft per pull request,
-    thread, or file and line.
+    thread, or file and line, and a comment being edited stays open with its words, until the Git host takes them.
 52. The right-hand cards: Next steps ("N threads open · M resolved", Address comments with its thread list all ticked,
     Check replies with `· N`, or "Nothing for the agent to address."), Stack, Checks (failing first, Required, links,
     Fix in a Session, Approve and run for fork runs, Artifacts), People (approvals and reviewers to ask or drop), Labels,

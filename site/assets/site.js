@@ -78,14 +78,36 @@ for (const button of document.querySelectorAll('[data-copy]')) {
   button.addEventListener('click', () => copy(button, button.dataset.copy ?? ''));
 }
 
+const platform = `${navigator.userAgentData?.platform ?? ''} ${navigator.platform ?? ''} ${navigator.userAgent}`;
+const mine = /win/i.test(platform) ? 'windows' : /mac|iphone|ipad/i.test(platform) ? 'mac' : 'linux';
+
+// The download page on an ARM Linux or Windows machine: its arm64 build becomes the first button. A Mac's already is.
+const armBuild = document.querySelector(
+  { linux: 'a[href$="-linux-arm64.AppImage"]', windows: 'a[href$="-win-arm64.exe"]' }[mine] ?? 'a[data-none]',
+);
+if (armBuild) {
+  const steer = () => {
+    const other = armBuild.parentElement.querySelector('a.primary');
+    if (!other || other === armBuild) return;
+    armBuild.classList.replace('secondary', 'primary');
+    other.classList.replace('primary', 'secondary');
+    other.before(armBuild, ' ');
+  };
+  if (/aarch64|arm/i.test(platform)) steer();
+  else {
+    navigator.userAgentData
+      ?.getHighEntropyValues?.(['architecture'])
+      .then(({ architecture }) => architecture === 'arm' && steer())
+      .catch(() => {});
+  }
+}
+
 /**
  * OS tabs in the docs: each `.os-tabs` child with `data-os` becomes a tab named by it. The first pick is the reader's
  * own OS; a pick holds for every tab group on the page and is remembered for the next page.
  */
 const osGroups = [...document.querySelectorAll('.os-tabs')];
 if (osGroups.length > 0) {
-  const platform = `${navigator.userAgentData?.platform ?? ''} ${navigator.platform ?? ''} ${navigator.userAgent}`;
-  const mine = /win/i.test(platform) ? 'windows' : /mac|iphone|ipad/i.test(platform) ? 'mac' : 'linux';
   let saved = null;
   try {
     saved = localStorage.getItem('os-tab');

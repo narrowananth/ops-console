@@ -5,6 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { REPO, type Result, run, tempDir } from './helpers';
+import { serve } from './release-server';
 
 // install.ps1 runs on Windows only: junctions, the user's PATH in the registry, Windows' own tar.
 const onWindows = process.platform === 'win32';
@@ -96,6 +97,35 @@ describe.runIf(onWindows).each(['powershell', 'pwsh'])('install.ps1 under %s', (
     expect(await currentTarget(m)).toBe('1.0.0');
     const version = cmd(path.join(m.installDir, 'current/bin/ops-console.cmd'), '--version');
     expect(version.stdout.trim()).toBe('1.0.0');
+  });
+
+  it('resumes a download whose connection drops', async () => {
+    const m = await machine(release100);
+    const server = await serve(release100, 'drops');
+    try {
+      const result = await install(shell, m, { ...server.env, OPS_CONSOLE_PROGRESS: '1' });
+
+      expect(result.stdout).toContain('Installed ops-console 1.0.0');
+      expect(result.stdout).toMatch(/ of \d+ MB, 100%/);
+      expect(server.ranges.at(-1)).toMatch(/^bytes=[1-9]\d*-$/);
+    } finally {
+      server.close();
+    }
+  });
+
+  it('gives up on a connection that stands still, and installs nothing', async () => {
+    const m = await machine(release100);
+    const server = await serve(release100, 'stalls');
+    try {
+      const result = await install(shell, m, { ...server.env, OPS_CONSOLE_STALL_SECONDS: '1' });
+
+      expect(result.code).not.toBe(0);
+      expect(result.stderr).toMatch(/could not download/);
+      expect(server.ranges).toHaveLength(5);
+      expect(await readdir(path.join(m.installDir, 'versions'))).toEqual([]);
+    } finally {
+      server.close();
+    }
   });
 
   it('refuses a zip whose checksum does not match, and leaves current alone', async () => {

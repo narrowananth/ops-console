@@ -5,12 +5,14 @@ import {
   ErrorCode,
   FollowUpBehavior,
   type Message,
+  messageSchema,
   type QueuedMessage,
   type Session,
   SessionKind,
   SessionState,
   type SkillRef,
   sideChatCommand,
+  skillRefSchema,
 } from '@ops-console/shared';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -44,7 +46,7 @@ import {
 import { useStored } from '../lib/remember';
 import { useAttachments } from './attachments';
 import { CiteChips } from './cite-chips';
-import { addCites, clearCites, useCites, withCites } from './cites';
+import { addCites, clearCites, takeCiteNote, useCites, withCites } from './cites';
 import { ComposerContextStrip } from './composer-context';
 import type { ComposerCommand } from './composer-menus';
 import { ComposerSettings } from './composer-settings';
@@ -58,7 +60,15 @@ import { overBy } from './message-length';
 import { takesSeveralModels, useModelSelection } from './model-selection';
 import { draftPicksKey, useElementPicks } from './picked-elements';
 import { type RecallPosition, recallEntries, stepRecall } from './prompt-recall';
-import { closeQueuedEdit, openQueuedEdit, readQueuedEdit, useQueuedEdit } from './queued-edit';
+import { stashAside } from './prompt-stash';
+import {
+  carriedSchema,
+  closeQueuedEdit,
+  openQueuedEdit,
+  settleQueuedEdit,
+  stashQueuedEdit,
+  useQueuedEdit,
+} from './queued-edit';
 import { type UnpackedMessage, unpackMessage } from './queued-message';
 import { RemoveQueued } from './remove-queued';
 import {
@@ -100,11 +110,23 @@ export const typesCharacter = (event: KeyboardEvent) =>
   !event.altKey &&
   !event.isComposing;
 
+/** A prompt Edit from here brought back, on its way to the box. */
+export const restoredSchema = z.object({ at: z.number(), message: messageSchema });
+export type Restored = z.infer<typeof restoredSchema>;
+
 /**
  * What the last edit, delete or Edit from here (`rewound`) did to the files, until the operator closes it or sends
  * again.
  */
 export type Reverted = { result: Pick<EditedMessage, 'reverted' | 'unrestored'>; deleted: boolean; rewound?: boolean };
+
+/** The Draft's skills and the elements it carried, beside its words. */
+const partsSchema = z.object({ skills: z.array(skillRefSchema), carried: carriedSchema });
+const NO_PARTS: z.infer<typeof partsSchema> = { skills: [], carried: [] };
+type Change<T> = T | ((now: T) => T);
+
+/** How long an edit whose message left the queue waits before its words move. */
+const EDIT_GONE_MS = 500;
 
 /** A queue longer than this folds: its first rows show, and the rest sit under "Show all N queued" (t3code). */
 const QUEUE_VISIBLE_ROWS = 3;
@@ -124,6 +146,7 @@ export function SessionComposer({
   commands,
   reverted,
   restored = null,
+  onRestored,
   takesPicks,
   secondary = false,
   onSideChat,
@@ -138,7 +161,9 @@ export function SessionComposer({
   commands: ComposerCommand[];
   reverted: Reverted | null;
   /** The prompt an Edit from here rewound to: its words, files, skill and elements come back into the box. */
-  restored?: { at: number; message: Message } | null;
+  restored?: Restored | null;
+  /** The prompt is in the box: the page forgets it. */
+  onRestored?: () => void;
   /** False while a message is being edited, whose box takes the elements picked. */
   takesPicks: boolean;
   /**
@@ -164,8 +189,12 @@ export function SessionComposer({
   // pause or a failure until Resume or a new message.
   const queue = useRunQueue(id);
   const [text, setText] = useStored(sessionDraftKey(id), z.string(), '', 'typing');
-  const [skills, setSkills] = useState<SkillRef[]>([]);
-  const [carried, setCarried] = useState<UnpackedMessage['picks']>([]);
+  const [parts, setParts] = useStored(`workspace.draft-parts.${id}`, partsSchema, NO_PARTS);
+  const { skills, carried } = parts;
+  const setSkills = (next: Change<SkillRef[]>) =>
+    setParts((now) => ({ ...now, skills: typeof next === 'function' ? next(now.skills) : next }));
+  const setCarried = (next: Change<UnpackedMessage['picks']>) =>
+    setParts((now) => ({ ...now, carried: typeof next === 'function' ? next(now.carried) : next }));
   const attachments = useAttachments(id);
   const elements = useElementPicks(draftPicksKey(id), attachments);
   const draft: MessageDraft = { text, setText, skills, setSkills, carried, setCarried, attachments, elements };
@@ -179,11 +208,27 @@ export function SessionComposer({
   // biome-ignore lint/correctness/useExhaustiveDependencies: each Edit from here puts its prompt back once
   useEffect(() => {
     if (restored === null) return;
+    // What was typed and not sent makes way for the prompt: it waits in the stash, or above the prompt when the stash is
+    // full or a file has not finished uploading.
+    let above = '';
+    if (text.trim() !== '') {
+      const names = attachments.items.map((item) => item.name);
+      const files = attachments.saved(names);
+      const unfinished = attachments.items.some((item) => item.saved === null);
+      if (!unfinished && stashAside(id, { text, skills, carried, files, picks: elements.picks })) {
+        attachments.remove(names);
+        elements.drop(elements.picks.map((pick) => pick.id));
+        setNote({ text: 'Your unsent message is in the stash.', tone: 'info' });
+      } else above = `${text.trimEnd()}\n\n`;
+    }
     const back = unpackMessage(restored.message.parts.map((part) => ('text' in part ? part.text : '')).join('\n'));
     attachments.restore(listedAsSaved(back.files));
-    setCarried(back.picks);
-    setSkills(restored.message.skill ? [{ kind: restored.message.skill.kind, name: restored.message.skill.name }] : []);
-    setText(back.text);
+    setCarried((now) => (above ? [...now, ...back.picks] : back.picks));
+    const skill = restored.message.skill;
+    const its = skill ? [{ kind: skill.kind, name: skill.name }] : [];
+    setSkills((now) => (above ? [...now.filter((one) => one.name !== skill?.name), ...its] : its));
+    setText(above + back.text);
+    onRestored?.();
     requestAnimationFrame(() => editor.current?.focusEnd());
   }, [restored?.at]);
   // The view is made anew for each Session, so this runs when one opens: the cursor goes to the end of its draft,
@@ -265,32 +310,42 @@ export function SessionComposer({
   // Where ArrowUp recall stands; any edit of the recalled words ends it.
   const recall = useRef<RecallPosition | null>(null);
 
-  // An edit whose message left the queue (sent, removed elsewhere): a changed edit moves into an empty draft, else it
-  // is dropped, and the note says which (t3code `recoverQueuedMessageEdit`).
+  // An edit whose message left the queue (sent, removed elsewhere): a changed edit moves into an empty draft, else
+  // into the stash, and the note says which. It waits a moment: a window that sent, saved or stashed the edit closes it
+  // in the others, and an edit from another window can come before its message does.
   const editGone = edit !== null && !queued.some((one) => one.id === edit.message_id);
   const movingToStash = useRef(false);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once when the message leaves
   useEffect(() => {
-    if (!editGone || edit === null || movingToStash.current) return;
-    const changed = edit.text !== edit.original;
-    const keep = changed && text.trim() === '';
-    if (keep) {
+    if (!editGone) return;
+    const timer = setTimeout(() => recoverEdit.current(), EDIT_GONE_MS);
+    return () => clearTimeout(timer);
+  }, [editGone]);
+  const recoverEdit = useRef(() => {});
+  recoverEdit.current = () => {
+    if (edit === null || movingToStash.current) return;
+    const changed = edit.text !== edit.original && edit.text !== text;
+    const kept = changed && text.trim() === '';
+    if (kept) {
       setText(edit.text);
       setSkills(edit.skills);
       setCarried(edit.carried);
       attachments.restore(editDraft.attachments.saved(editDraft.attachments.items.map((item) => item.name)));
     }
+    const stashed = changed && !kept && stashQueuedEdit(id, edit);
     closeQueuedEdit(id);
     if (changed)
       setNote({
-        text: `The queued message is no longer queued. Your unsaved edit was ${keep ? 'kept in the composer' : 'discarded'}.`,
+        text: `The queued message is no longer queued. Your unsaved edit ${kept ? 'is in the composer' : stashed ? 'is in the stash' : 'was discarded: the stash is full'}.`,
         tone: 'warning',
       });
-  }, [editGone]);
+  };
 
   const startEdit = (one: QueuedMessage) => {
     if (question) return;
-    openQueuedEdit(id, one);
+    if (!openQueuedEdit(id, one)) {
+      setNote({ text: 'The stash is full. Save or cancel the open edit first.', tone: 'warning' });
+      return;
+    }
     requestAnimationFrame(() => editor.current?.focusEnd());
   };
   const cancelEdit = () => {
@@ -319,18 +374,15 @@ export function SessionComposer({
     if (tooLong) return false;
     if (edit) {
       if (empty || uploading) return false;
-      const messageId = edit.message_id;
-      queue.edit.mutate(
-        { messageId, text: message.text },
-        {
-          onSuccess: () => {
-            if (readQueuedEdit(id)?.message_id === messageId) closeQueuedEdit(id);
-            // Only the opposite-action shortcut asks a saved message to steer, as for a new follow-up.
-            if (alternate && running && steer) sendNow(messageId);
-          },
-          onError: (failure) =>
-            setNote({ text: `Could not save the queued message: ${failure.message}`, tone: 'warning' }),
+      const { message_id: messageId, text: written } = edit;
+      // A promise, so the edit closes also when the operator moved to another page meanwhile.
+      queue.edit.mutateAsync({ messageId, text: message.text }).then(
+        () => {
+          settleQueuedEdit(id, messageId, written);
+          // Only the opposite-action shortcut asks a saved message to steer, as for a new follow-up.
+          if (alternate && running && steer) sendNow(messageId);
         },
+        (failure: Error) => setNote({ text: `Could not save the queued message: ${failure.message}`, tone: 'warning' }),
       );
       requestAnimationFrame(() => editor.current?.focusEnd());
       return true;
@@ -365,7 +417,7 @@ export function SessionComposer({
     const sentFiles = attachments.saved(message.attached);
     const kept = skills;
     const sentComments = comments;
-    const sentCites = cites;
+    const sentCites = takeCiteNote(id, cites);
     const outgoingText = withReviewComments(withCites(message.text, sentCites), sentComments);
     clearReviewComments(id);
     clearCites(id);

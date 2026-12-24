@@ -1371,3 +1371,13 @@ export const feedbackReports = sqliteTable(
   },
   (table) => [index('feedback_reports_created_idx').on(table.createdAt)],
 );
+
+/** What the operator typed and has not sent, under the key the page stores it by (docs/specs/composer-and-conversation.md). */
+export const drafts = sqliteTable('drafts', {
+  key: text().primaryKey().notNull(),
+  /** Null for a comment on a pull request. */
+  sessionId: text('session_id').references(() => sessions.id, { onDelete: 'cascade' }),
+  /** JSON; null once sent or cleared, kept so a window that was away learns of it. */
+  value: text(),
+  changedAt: text('changed_at').notNull(),
+});

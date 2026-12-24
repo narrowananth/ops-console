@@ -158,7 +158,7 @@ export const TABS: { id: SettingsTab; group: SettingsGroup; label: string; sub: 
     id: 'diagnostics',
     group: MORE,
     label: 'Diagnostics',
-    sub: 'daemon log, traces, CPU and memory, OTLP export',
+    sub: 'problems, daemon log, traces, CPU and memory, OTLP export',
     icon: icon(
       <>
         <rect x="3" y="4" width="18" height="16" rx="2" />

@@ -867,6 +867,7 @@ function FileItem({
               layout={layout}
               wrap={wrap}
               comments={comments}
+              draftKey={`workspace.line-comment.${sessionId}.${file.name}`}
               find={find}
               context={context}
               onComment={onComment}

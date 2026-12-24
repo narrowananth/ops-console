@@ -186,9 +186,10 @@ The Running tray in the sidebar follows every run that is going or ended unfinis
     picked reads "Pick a Session, or start one on a branch." or "Pick a pull request."
 54. Each page's list pane folds to a strip, kept per page. The sidebar's Sessions item counts Sessions waiting on an
     answer or an Approval.
-55. Every page keeps its picked item in the address and its other choices (filters, folds, panels, widths, drafts per
-    target) in local storage, parsed by schema; a value that fails to parse reads as the default. Menus, confirm steps,
-    dropdowns and "Copied" flashes start closed. Picks do not sync live between tabs.
+55. Every page keeps its picked item in the address and its other choices (filters, folds, panels, widths) in local
+    storage, parsed by schema; a value that fails to parse reads as the default. Menus, confirm steps,
+    dropdowns and "Copied" flashes start closed. Picks do not sync live between tabs; drafts do
+    ([composer and conversation](composer-and-conversation.md), 30).
 56. A sidebar item opens its page at the address the operator last left; `/`, or an address that is no page, lands on the
     last page visited, `/monitor` the first time.
 57. The sign-in token is kept in local storage; a daemon answering `unauthorized` clears it and asks for

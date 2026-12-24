@@ -72,6 +72,7 @@
     "windowsTitle": "Windows",
     "windowsRequires": "Windows 10 1809 或更高版本。",
     "windowsX64": "x64 安装程序 (.exe)",
+    "windowsArm64": "arm64 安装程序 (.exe)",
     "terminal": "在终端中",
     "powershell": "在 PowerShell 中",
     "brewOr": "也可用 Homebrew：<a href=\"/docs/install/\">安装指南</a>。",

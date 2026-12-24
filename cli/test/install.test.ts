@@ -1,8 +1,11 @@
-import { readdir, readlink, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { mkdtemp, readdir, readlink, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { fakeAdminDaemon } from './admin-daemon';
-import { install, machine, makeRelease, opsConsole } from './helpers';
+import { install, machine, makeRelease, opsConsole, REPO } from './helpers';
+import { serve } from './release-server';
 
 let release100: string;
 let release110: string;
@@ -70,6 +73,71 @@ describe.skipIf(process.platform === 'win32')('install.sh', () => {
     const result = await install(m, { FAKE_UNAME_M: 'x86_64', FAKE_SYSCTL_TRANSLATED: '1' });
     expect(result.code).toBe(0);
     expect(await readlink(path.join(m.installDir, 'current'))).toBe('versions/1.0.0');
+  });
+
+  it.each([
+    ['resumes a download whose connection drops', 'drops', /^bytes=[1-9]\d*-$/],
+    ['starts over when the server cannot resume', 'drops, no resume', undefined],
+    ['tries again after a server error', 'errors once', undefined],
+  ] as const)('%s', async (_, trouble, lastRange) => {
+    const m = await machine(release100, 0);
+    const server = await serve(release100, trouble);
+    try {
+      const result = await install(m, server.env);
+      expect(result.code).toBe(0);
+      expect(result.stdout).toMatch(/Downloading ops-console-darwin-arm64\.tar\.gz \(\d+ MB\)/);
+      expect(result.stderr).toContain('trying again from');
+      if (lastRange) expect(server.ranges.at(-1)).toMatch(lastRange);
+      else expect(server.ranges.at(-1)).toBeUndefined();
+      expect((await opsConsole(m, '--version')).stdout.trim()).toBe('1.0.0');
+    } finally {
+      server.close();
+    }
+  });
+
+  it('gives up on a download that keeps standing still, and leaves nothing behind', async () => {
+    const m = await machine(release100, 0);
+    const server = await serve(release100, 'stalls');
+    try {
+      const result = await install(m, { ...server.env, OPS_CONSOLE_STALL_SECONDS: '1' });
+      expect(result.code).not.toBe(0);
+      expect(result.stderr).toContain('the connection stalled');
+      expect(result.stderr).toContain('nothing was installed');
+      expect(server.ranges).toHaveLength(5);
+      expect(await readdir(m.installDir)).toEqual(['versions']);
+    } finally {
+      server.close();
+    }
+  }, 60_000);
+
+  it('asks once for a file the release does not have', async () => {
+    const m = await machine(release100, 0);
+    const server = await serve(release100, 'missing');
+    try {
+      const result = await install(m, server.env);
+      expect(result.code).not.toBe(0);
+      expect(result.stderr).toContain('the server answered 404');
+      expect(server.ranges).toHaveLength(1);
+    } finally {
+      server.close();
+    }
+  });
+
+  it('installs from a folder that no longer exists', async () => {
+    const m = await machine(release100, 0);
+    const gone = await mkdtemp(path.join(tmpdir(), 'gone-'));
+    const child = spawn('sh', ['-c', 'rmdir "$PWD" && . "$0"', path.join(REPO, 'install.sh')], {
+      env: m.env,
+      cwd: gone,
+      detached: true,
+    });
+    let stderr = '';
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk;
+    });
+    expect(await new Promise((resolve) => child.on('exit', resolve))).toBe(0);
+    expect(stderr).toBe('');
+    await rm(gone, { recursive: true, force: true });
   });
 
   it('refuses a tarball whose checksum does not match, and leaves current alone', async () => {

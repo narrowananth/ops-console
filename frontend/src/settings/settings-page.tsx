@@ -68,12 +68,13 @@ export function SettingsPage() {
  * and More.
  */
 function SettingsTabs() {
-  const [address, setAddress] = useAddress('tab');
+  const [address, setAddress] = useAddress('tab', 'view', 'at', 'q');
   const tab = tabOf(address.tab);
   useScrollToSection(tab);
   const [isFolded, toggleFold] = useFolded('settings');
   const buttons = useRef<Partial<Record<SettingsTab, HTMLButtonElement | null>>>({});
-  const pick = (id: SettingsTab) => setAddress({ tab: id === FIRST_TAB ? null : id });
+  // A tab opens at its start: the view and search of Diagnostics go with it.
+  const pick = (id: SettingsTab) => setAddress({ tab: id === FIRST_TAB ? null : id, view: null, at: null, q: null });
   // Arrow keys move between the tabs, Home and End go to the first and last, and focus follows.
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const at = TABS.findIndex((one) => one.id === tab);

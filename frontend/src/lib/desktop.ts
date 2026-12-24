@@ -61,11 +61,11 @@ export type DesktopBridge = {
   /** Calls `listener` when the app cleared the badge; returns the way to stop. */
   onNotificationBadgeClear?: (listener: () => void) => () => void;
   /**
-   * The OS whose window buttons sit on the title bar this page draws, in the main window of a Desktop app that hides
-   * the system's; absent otherwise.
+   * The OS whose window buttons sit on this page's top rows, in the main window of a Desktop app with no title bar;
+   * absent otherwise.
    */
   windowBar?: 'darwin' | 'win32' | 'linux';
-  /** The page's theme, so the window buttons on its bar match it. */
+  /** The page's theme, so the window buttons on it match. */
   setWindowBarTheme?: (theme: 'light' | 'dark') => void;
   /** The OS's interface languages and regional locale; `navigator.languages` in the app is pinned to its own. */
   systemLocales?: () => unknown;

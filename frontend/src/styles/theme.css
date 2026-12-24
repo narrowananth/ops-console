@@ -519,13 +519,42 @@ html[data-theme-id]:not([data-theme-id=""]) .term {
   }
 }
 
-/* The Desktop app's own title bar drags the window; anything clickable on it stays clickable. */
-.window-bar {
+:root {
+  /* The sidebar's width with icons only: wide enough for the macOS traffic lights where they sit on it. */
+  --sidebar-icons: max(4.25rem, var(--window-lights, 0px));
+}
+
+/*
+ * The Desktop app's main window has no title bar: the rows along its top drag it. Anything clickable on them, and any
+ * overlay that lies over them, stays clickable.
+ */
+html[data-window-bar] .window-drag {
   -webkit-app-region: drag;
 }
 
-.window-bar :is(button, a, input, select, textarea) {
+html[data-window-bar]
+  :is(
+    .window-drag :is(button, a, input, select, textarea, [role="button"]),
+    dialog,
+    [role="dialog"],
+    [role="menu"],
+    [role="listbox"]
+  ) {
   -webkit-app-region: no-drag;
+}
+
+/* A screen with no sidebar, as Connecting to the daemon, has no such row: the top of the window drags it. */
+html[data-window-bar] body:not(:has([data-slot="sidebar"]))::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  height: var(--window-row);
+  -webkit-app-region: drag;
+}
+
+/* A row that reaches the window's top right: its last control stops before the Windows and Linux window buttons. */
+html:is([data-window-bar="win32"], [data-window-bar="linux"]) .window-end {
+  padding-right: calc(var(--window-controls) + 12px);
 }
 
 /* The Slider: a thin track filled with the accent up to `--fill`, and a white knob like the Toggle's. */

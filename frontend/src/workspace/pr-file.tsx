@@ -255,14 +255,12 @@ function ChangedFile({
                   : undefined
               }
               onSubmit={(body, done) =>
-                post.mutate(
-                  { body, file_path: file.name, line },
-                  {
-                    onSuccess: () => {
-                      done();
-                      setDrafting(null);
-                    },
+                void post.mutateAsync({ body, file_path: file.name, line }).then(
+                  () => {
+                    done();
+                    setDrafting(null);
                   },
+                  () => {}, // The box shows the error.
                 )
               }
             />

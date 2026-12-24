@@ -21,7 +21,11 @@ optional window onto that daemon.
 2. The release it takes: `OPS_CONSOLE_RELEASE_URL` (a folder), else `OPS_CONSOLE_VERSION`, else the newest release of
    `OPS_CONSOLE_CHANNEL` (`stable`, the default, or `nightly`). The newest nightly comes from the `update-feed`
    release's `nightly.json`, else the releases API.
-3. A missing or wrong checksum stops the script non-zero; nothing is extracted and `current` is unchanged.
+3. A missing or wrong checksum stops the script non-zero; nothing is extracted and `current` is unchanged. Each
+   download names its size and shows its progress in a terminal, or with `OPS_CONSOLE_PROGRESS` set. One that drops or
+   stands still for `OPS_CONSOLE_STALL_SECONDS` (30) goes on from where it stopped, five tries in all; then the script
+   stops non-zero and says why. A file the server refuses is asked for once. The script also runs from a folder that is
+   gone.
 4. Any other OS or CPU, musl Linux, or macOS before 13.5 stops the script non-zero and names the reason. A shell under
    Rosetta on Apple silicon installs the arm64 build.
 5. Installing over a version keeps the current and the previous version folders and removes older ones.
@@ -36,7 +40,7 @@ optional window onto that daemon.
 8. `irm <install url>/install.ps1 | iex` installs on Windows x64 or arm64 (arm64 takes its own build): the zip is
    checked against `checksums.txt`, unpacked to `%LOCALAPPDATA%\ops-console\versions\<version>`, `current` is a
    directory junction, and `%LOCALAPPDATA%\ops-console\bin` (holding `ops-console.cmd`) joins the user's PATH. It hashes
-   with .NET so Windows PowerShell 5.1 started from pwsh works.
+   with .NET so Windows PowerShell 5.1 started from pwsh works. Downloads behave as in 3.
 
 ### Package managers
 
@@ -268,7 +272,9 @@ optional window onto that daemon.
 69. Launching the Desktop app attaches to the daemon from the runtime file and loads its UI signed in, as `ops-console
     open` does. With none answering it runs the installed `current` command's `start` with the login shell's PATH (read
     with `$SHELL -ilc` within 5 seconds; Windows skips it), showing "Starting Ops Console…". No console installed shows
-    the install command and Try again; a start that fails shows what `start` printed.
+    Install, the install command to run by hand, and Try again; a start that fails shows what `start` printed. Install
+    runs the same script without a terminal, so it asks nothing, shows its progress and last lines, then attaches as
+    above; a failed install shows all it printed and can be tried again. Quitting the app stops a running install.
 70. Once attached, the app asks the daemon's health every 5 seconds. A daemon that stops answering is started again
     through the installed command, after half a second doubling to at most 10 seconds, without end. From the third failed
     start a recovery window says why, shows what `start` printed, offers Try again, Copy details, Quit and the app's own
@@ -349,7 +355,9 @@ optional window onto that daemon.
     runner, and only then publishes. Nothing else starts a build by itself: running the workflow by hand is a dry run,
     or with `nightly` set publishes a nightly from that commit. The Desktop installers (dmg and zip per Mac architecture, NSIS for Windows x64 and
     arm64, AppImage for Linux x64 and arm64) and electron-updater's feed join the same release; signing comes from the
-    environment, else macOS is signed ad hoc. When the only failed jobs of a tag's run are ones GitHub found no runner
+    environment, else macOS is signed ad hoc. The `MAC_CSC_LINK` and `MAC_CSC_KEY_PASSWORD` secrets sign the macOS app
+    with a Developer ID under the hardened runtime; `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID` beside
+    them notarize it; `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD` sign the Windows installers. The job checks what it signed. When the only failed jobs of a tag's run are ones GitHub found no runner
     for, `release-retry.yml` re-runs them, up to the run's fifth attempt; a run started by hand is not retried. The
     `MAC_RUNNER`
     repository variable moves the darwin-arm64 build and the macOS Desktop job to a self-hosted runner with that label,
@@ -399,7 +407,7 @@ optional window onto that daemon.
 
 ## Not required
 
-- **Signed or notarized builds**: releases are ad hoc; files fetched with `curl` carry no quarantine flag.
+- **Signed or notarized builds**: releases are ad hoc until the signing secrets exist; files fetched with `curl` carry no quarantine flag.
 - **Backups beyond the update copy**: the operator copies `state.db` while the daemon is stopped.
 - **Two first runs of an entry command at once**: the second may fail; the operator runs it again.
 - **Removing the app on `brew uninstall`**: Homebrew has no uninstall hook.

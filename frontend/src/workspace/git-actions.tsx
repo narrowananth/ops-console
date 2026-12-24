@@ -15,6 +15,7 @@ import {
   WorkspaceMode,
 } from '@ops-console/shared';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { z } from 'zod';
 import { Button, Spinner } from '../components/ui/button';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { Elapsed } from '../components/ui/elapsed';
@@ -39,7 +40,8 @@ import {
 } from '../lib/git-queries';
 import { useLiveEvent } from '../lib/live';
 import { randomId } from '../lib/random-id';
-import { type CommitChoice, CommitDialog } from './commit-dialog';
+import { setStored } from '../lib/remember';
+import { type CommitChoice, CommitDialog, commitMessageKey } from './commit-dialog';
 
 /** Lines of hook output the progress card keeps. */
 const CARD_LINES = 12;
@@ -205,22 +207,28 @@ export function GitActionsRow({
   const run = (request: Omit<GitActionRequest, 'action_id'>) => {
     const action_id = randomId();
     progress.start(action_id, request.action);
-    git.mutate(
-      {
+    void git
+      .mutateAsync({
         ...request,
         action_id,
         ...(repoId === null ? {} : { repo_id: repoId }),
         ...(status.branch ? { expected_branch: status.branch } : {}),
-      },
-      {
-        onError: (error) => {
+      })
+      .then(
+        (result) => {
+          // Words typed for the next commit while this one ran stay.
+          if (result.commit)
+            setStored(commitMessageKey(sessionId, repoId), z.string(), '', (now) =>
+              now === request.message ? '' : now,
+            );
+        },
+        (error: unknown) => {
           if (error instanceof ApiError && error.code === ErrorCode.PushHooksUnapproved) {
             progress.close();
             setHookFor(request);
           }
         },
-      },
-    );
+      );
   };
 
   /** Starts `action` the way it starts: a commit chain through the dialogs, the rest at once. */

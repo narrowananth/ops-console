@@ -12,6 +12,7 @@ import {
   RunOutcome,
   resourceHistorySchema,
   SessionState,
+  spansPageSchema,
   summarizeTraceLines,
   systemFootprintSchema,
   traceFileStateSchema,
@@ -152,6 +153,27 @@ describe('trace spans', () => {
       expect.objectContaining({ name: 'GET /api/broken', cause: 'internal', count: 1 }),
     ]);
     expect(summary.failure_count).toBe(1);
+  });
+
+  it('searches the spans by text, status and one failure, latest first', async () => {
+    const daemon = await start();
+    await get(daemon, '/settings').expect(200);
+    await get(daemon, '/broken').expect(500);
+    await get(daemon, '/broken').expect(500);
+    const find = async (query: string) =>
+      spansPageSchema.parse((await get(daemon, `/diagnostics/spans?${query}`).expect(200)).body);
+
+    const settings = await find('q=API/Settings');
+    expect(settings.data.map((span) => [span.name, span.cause])).toEqual([['GET /api/settings', null]]);
+    expect((await find(`q=${settings.data[0]?.trace_id}`)).data).toHaveLength(1);
+
+    const failed = await find('status=failed&kind=http&limit=1');
+    expect(failed.meta.matched).toBe(2);
+    expect(failed.data[0]?.attributes['http.response.status_code']).toBe(500);
+    const one = `name=${encodeURIComponent('GET /api/broken')}&cause=`;
+    expect((await find(`${one}internal`)).data).toHaveLength(2);
+    expect((await find(`${one}other`)).data).toHaveLength(0);
+    await get(daemon, '/diagnostics/spans?status=nope').expect(400);
   });
 
   it('keeps the heap growth of each request and the mean per name', async () => {

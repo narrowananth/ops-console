@@ -2,6 +2,7 @@ import { WS_PATH, WS_PROTOCOL, wsEventSchema } from '@ops-console/shared';
 import { type QueryKey, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { agentPageKeys } from './agent-pages-queries';
+import { syncDrafts, takeDraft } from './draft-sync';
 import { type Listener, listeners } from './live-bus';
 import { patchLocalTool, patchTranscript, queryKeys } from './queries';
 import { sessionToken, socketUrl } from './session';
@@ -83,6 +84,7 @@ export function useLiveEvents(): void {
       if (!parsed.success) return;
       const event = parsed.data;
       for (const listener of listeners) listener(event);
+      if (event.event === 'draft.changed') takeDraft(event.data);
       if (event.event === 'settings.updated') {
         refetch(queryKeys.settings);
         refetch(queryKeys.cliProxy);
@@ -206,6 +208,7 @@ export function useLiveEvents(): void {
       socket = next;
       next.addEventListener('open', () => {
         wait = RECONNECT_MIN_MS;
+        void syncDrafts();
         // Events sent while the socket was down are gone: read everything the pages show again.
         if (dropped) void client.invalidateQueries();
         dropped = false;
