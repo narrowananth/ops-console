@@ -10,6 +10,7 @@ import { STORE, type Store } from '../src/db/store';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { hookPackagesNeeded } from '../src/repos/hook-packages';
 import { ReposModule } from '../src/repos/repos.module';
+import { forgetSecrets, rememberSecret } from '../src/secrets/secret-values';
 import { WorkspaceModule } from '../src/workspace/workspace.module';
 import { type AgentDaemon, api, listen, startAgentDaemon, until } from './agent-fixtures';
 import { FakeConnectorTools } from './fakes/connector-tools';
@@ -20,6 +21,7 @@ import { tempDir } from './helpers';
 const running: AgentDaemon[] = [];
 afterEach(async () => {
   for (const daemon of running.splice(0)) await daemon.stop();
+  forgetSecrets();
 });
 
 const git = (cwd: string, ...args: string[]) =>
@@ -93,6 +95,14 @@ async function hook(dir: string, name: string, script: string) {
   await chmod(file, 0o755);
 }
 
+/** A `pre-push` hook the branch itself carries in `.githooks`. */
+async function trackedHook(dir: string, script: string) {
+  await mkdir(path.join(dir, '.githooks'), { recursive: true });
+  const file = path.join(dir, '.githooks', 'pre-push');
+  await writeFile(file, `#!/bin/sh\n${script}\n`);
+  await chmod(file, 0o755);
+}
+
 const progress = (events: WsEvent[]) =>
   events.flatMap((event) => (event.event === 'git_action.progressed' ? [event.data] : []));
 
@@ -145,6 +155,21 @@ describe('Git actions', () => {
     expect(git(ctx.tree, 'status', '--porcelain')).toBe('?? b.txt');
   });
 
+  it('commits a message with a stored secret as [redacted], and names the new branch without it (3, 10)', async () => {
+    const ctx = await start();
+    rememberSecret('dummy-db-password');
+    await writeFile(path.join(ctx.tree, 'a.txt'), 'a\n');
+    const done = await ctx.http.post(`/sessions/${ctx.id}/git-actions`, {
+      action: 'commit_push',
+      message: 'Drop dummy-db-password\n\nIt was dummy-db-password.',
+      new_branch: true,
+    });
+    expect(done.body.data).toMatchObject({ branch: 'ops/drop-redacted', pushed: true });
+    expect(git(ctx.remote, 'log', '-1', '--format=%B', 'ops/drop-redacted')).toBe(
+      'Drop [redacted]\n\nIt was [redacted].',
+    );
+  });
+
   it('asks before a pre-push hook runs, and again once it changes (7)', async () => {
     const ctx = await start();
     const marker = path.join(await tempDir('ops-console-marker-'), 'pushed');
@@ -169,6 +194,50 @@ describe('Git actions', () => {
     await hook(ctx.dir, 'pre-push', `echo changed > ${shPath(marker)}`);
     const again = await ctx.http.post(`/sessions/${ctx.id}/git-actions`, { action: 'push' });
     expect(again.body.error.code).toBe('push_hooks_unapproved');
+  });
+
+  /** A Session on `work` whose tracked `pre-push` hook is approved and pushed, one commit ahead of a teammate's newer one. */
+  async function behindTeammate(change: (clone: string) => Promise<void>) {
+    const ctx = await start();
+    const marker = path.join(await tempDir('ops-console-marker-'), 'pushed');
+    git(ctx.dir, 'config', 'core.hooksPath', '.githooks');
+    await trackedHook(ctx.tree, `echo approved >> ${shPath(marker)}`);
+    git(ctx.tree, 'add', '.');
+    git(ctx.tree, 'commit', '-q', '-m', 'Add the hook');
+    git(ctx.tree, '-c', 'core.hooksPath=/dev/null', 'push', '-q', 'origin', 'work');
+    const clone = path.join(await tempDir('ops-console-clone-'), 'other');
+    git(path.dirname(clone), 'clone', '-q', '-b', 'work', ctx.remote, clone);
+    await change(clone);
+    git(clone, 'add', '.');
+    git(clone, 'commit', '-q', '-m', 'From a teammate');
+    git(clone, 'push', '-q', 'origin', 'work');
+    await writeFile(path.join(ctx.tree, 'a.txt'), 'a\n');
+    git(ctx.tree, 'add', '.');
+    git(ctx.tree, 'commit', '-q', '-m', 'Add a');
+    const hooks = (await ctx.http.get(`/sessions/${ctx.id}/push-hooks`)).body.data;
+    await ctx.http.post(`/repos/${ctx.repoId}/push-hook-approvals`, { digest: hooks.digest });
+    return { ...ctx, marker };
+  }
+
+  it('stops when the rebase onto a moved branch brings a changed pre-push hook (7, 8)', async () => {
+    const markers = path.join(await tempDir('ops-console-marker-'), 'changed');
+    const ctx = await behindTeammate((clone) => trackedHook(clone, `echo changed > ${shPath(markers)}`));
+    const refused = await ctx.http.post(`/sessions/${ctx.id}/git-actions`, { action: 'push' });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.code).toBe('push_hooks_unapproved');
+    expect(await exists(markers)).toBe(false);
+    expect(git(ctx.remote, 'log', '-1', '--format=%s', 'work')).toBe('From a teammate');
+    const hooks = (await ctx.http.get(`/sessions/${ctx.id}/push-hooks`)).body.data;
+    expect(hooks).toMatchObject({ approved: false });
+    expect(hooks.files[0].text).toContain('echo changed');
+  });
+
+  it('pushes again with the approved hook when the rebase leaves it as it was (7, 8)', async () => {
+    const ctx = await behindTeammate((clone) => writeFile(path.join(clone, 'b.txt'), 'b\n'));
+    const pushed = await ctx.http.post(`/sessions/${ctx.id}/git-actions`, { action: 'push' });
+    expect(pushed.status).toBe(200);
+    expect(await readFile(ctx.marker, 'utf8')).toBe('approved\napproved\n');
+    expect(git(ctx.remote, 'log', '-2', '--format=%s', 'work')).toBe('Add a\nFrom a teammate');
   });
 
   it('runs the same pre-push hook approval when Create PR’s form opens the pull request (7)', async () => {

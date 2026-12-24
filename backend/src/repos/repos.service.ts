@@ -347,6 +347,7 @@ export class ReposService implements OnApplicationBootstrap {
    */
   async update(id: string, patch: RepoPatch): Promise<Repo> {
     const row = this.row(id);
+    if (patch.default_access_mode) this.settings.refuseRepoValue('session_defaults.access_mode');
     const now = new Date().toISOString();
     const columns = {
       ...(patch.name === undefined ? {} : { name: patch.name }),

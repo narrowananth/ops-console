@@ -20,7 +20,8 @@ type Row = typeof repoSettingOverrides.$inferSelect;
 
 /**
  * Repo overrides (docs/specs/settings-and-appearance.md): the daemon settings a Repo sets for itself. A value resolves as the
- * Repo's override, else the daemon's stored value, else the default, as t3code's project settings do.
+ * Repo's override, else the daemon's stored value, else the default, as t3code's project settings do. An override of a
+ * setting the Managed policy locks does not count; it stays stored until it is reset.
  */
 @Injectable()
 export class RepoSettingsService {
@@ -50,7 +51,7 @@ export class RepoSettingsService {
 
   /** A Repo's own value of `id`; undefined while it inherits. A stored value that no longer parses inherits. */
   override<T = unknown>(repoId: string | null, id: RepoSettingId): T | undefined {
-    if (repoId === null) return undefined;
+    if (repoId === null || this.settings.locked(id)) return undefined;
     const row = this.store.db
       .select()
       .from(repoSettingOverrides)
@@ -59,11 +60,16 @@ export class RepoSettingsService {
     return row ? (view(row)[0]?.value as T | undefined) : undefined;
   }
 
-  /** Every override a Repo has, by setting. */
+  /** Every override that counts in a Repo, by setting. */
   overrides(repoId: string | null): Partial<Record<RepoSettingId, unknown>> {
     if (repoId === null) return {};
+    const inForce = this.stored(repoId).filter((one) => !this.settings.locked(one.setting_id));
+    return Object.fromEntries(inForce.map((one) => [one.setting_id, one.value]));
+  }
+
+  private stored(repoId: string): RepoSettingOverride[] {
     const rows = this.store.db.select().from(repoSettingOverrides).where(eq(repoSettingOverrides.repoId, repoId)).all();
-    return Object.fromEntries(rows.flatMap(view).map((one) => [one.setting_id, one.value]));
+    return rows.flatMap(view);
   }
 
   /** `id` as it applies in the Repo, with each level of its chain. */
@@ -84,6 +90,7 @@ export class RepoSettingsService {
       const why = parsed.error.issues.map((issue) => `${issue.path.join('.') || 'value'} ${issue.message}`).join('; ');
       throw validationFailed(`invalid value for ${settingId} (${why})`);
     }
+    this.settings.refuseRepoValue(settingId);
     const value = JSON.stringify(parsed.data);
     const row = this.store.write((tx, emit) => {
       const written = writeOverride(tx, repoId, settingId, value);
@@ -121,7 +128,7 @@ export class RepoSettingsService {
   /** Reset all of one Repo: it inherits every setting again. */
   resetRepo(repoId: string): void {
     this.repoOrThrow(repoId);
-    const ids = Object.keys(this.overrides(repoId)) as RepoSettingId[];
+    const ids = this.stored(repoId).map((one) => one.setting_id);
     this.update(repoId, ids, (tx) => {
       tx.delete(repoSettingOverrides).where(eq(repoSettingOverrides.repoId, repoId)).run();
     });

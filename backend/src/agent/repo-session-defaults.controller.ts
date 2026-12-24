@@ -5,13 +5,17 @@ import { z } from 'zod';
 import { ApiError, parseInput } from '../common/errors';
 import { nowIso, repoSessionDefaults, repos } from '../db/schema';
 import { STORE, type Store } from '../db/store';
+import { SettingsService } from '../settings/settings.service';
 
 const idParams = z.object({ id: z.string().min(1) });
 
 /** A Repo's own model and effort for new Sessions; both null inherit the Session defaults. */
 @Controller('repos/:id/session-defaults')
 export class RepoSessionDefaultsController {
-  constructor(@Inject(STORE) private readonly store: Store) {}
+  constructor(
+    @Inject(STORE) private readonly store: Store,
+    @Inject(SettingsService) private readonly settings: SettingsService,
+  ) {}
 
   @Get()
   read(@Param() params: unknown): { data: RepoSessionDefaults } {
@@ -24,6 +28,8 @@ export class RepoSessionDefaultsController {
   write(@Param() params: unknown, @Body() body: unknown): { data: RepoSessionDefaults } {
     const repoId = this.repo(params);
     const { model, effort } = parseInput(repoSessionDefaultsSchema, body, 'body');
+    if (model !== null) this.settings.refuseRepoValue('session_defaults.model');
+    if (effort !== null) this.settings.refuseRepoValue('session_defaults.effort');
     this.store.write((tx, emit) => {
       if (model === null && effort === null) {
         tx.delete(repoSessionDefaults).where(eq(repoSessionDefaults.repoId, repoId)).run();

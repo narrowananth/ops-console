@@ -22,7 +22,8 @@ Session changed from one Diff source, and lets the operator comment on picked li
    up to date". The menu lists all six, each disabled with its reason.
 3. Commit and the chains that start with it open the commit dialog: the uncommitted files, each ticked, and an optional
    message. Only ticked files are committed (`file_paths`). A blank message becomes `Update a.ts, b.ts and N more`.
-   A typed message stays in the dialog until its commit is made.
+   A typed message stays in the dialog until its commit is made. A stored secret in it is masked in the commit and in
+   the name of a new branch.
 4. Commit, push & PR with no `pull_request` text writes the title and description as Create PR's form does (Behavior
    12) and opens without stopping. Create PR from the menu opens the form.
 5. A commit runs the checkout's `pre-commit`, `prepare-commit-msg`, `commit-msg` and `post-commit` hooks from
@@ -38,7 +39,9 @@ Session changed from one Diff source, and lets the operator comment on picked li
    `push_hooks_unapproved`; the panel shows the files (masked) and Approve and push. A push with its hook gets an
    hour, a commit 15 minutes.
 8. A push is never forced. A branch that moved on origin is rebased onto it and pushed again, up to 3 times; a rebase
-   that conflicts is aborted with `branch_moved` and nothing pushed.
+   that conflicts is aborted with `branch_moved` and nothing pushed. The hook is compared with the approved text before
+   each push. One the rebase changed stops the action with `push_hooks_unapproved` and nothing pushed; the branch stays
+   rebased, so the panel shows the new text.
 9. On the default branch, or on its detached HEAD, Push and Create PR are refused (`invalid_state`, "move the work to a
    new branch first"), and a commit needs `new_branch`. The UI offers to move the work to a new branch and run the same
    action there.

@@ -45,8 +45,8 @@ const PUSH_TIMEOUT_MS = 60 * 60_000;
 /** The commit hooks git starts on `git commit`, in the order it starts them. */
 export const COMMIT_HOOKS = ['pre-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit'] as const;
 
-/** How a push runs the Repo's `pre-push` hook: its environment and where its lines go. */
-export type PushHooks = { env: NodeJS.ProcessEnv; onLine?: (line: OutputLine) => void };
+/** How a push runs the Repo's `pre-push` hook: the approved digest, its environment and where its lines go. */
+export type PushHooks = { digest: string; env: NodeJS.ProcessEnv; onLine?: (line: OutputLine) => void };
 
 /** Lines a file's diff keeps; a lockfile's thousands are cut, with the file marked truncated. */
 const DIFF_LINES = 3000;
@@ -81,6 +81,9 @@ export class BranchMoved extends GitFailed {
 
 /** A Repo hook, or git itself on a Git action's commit or push, refused; the message is its last lines. */
 export class HookFailed extends GitFailed {}
+
+/** The `pre-push` hook on disk is not the one the operator approved. */
+export class PushHooksChanged extends GitFailed {}
 
 /** The branch moved on the remote and rebasing onto it conflicts. The rebase was aborted and the branch is as it was. */
 export class RebaseConflict extends BranchMoved {}
@@ -1122,11 +1125,14 @@ export class Git {
   /**
    * Pushes the commit `dir` is at to `branch` on `origin`, never with force. A branch that moved on the remote throws
    * `BranchMoved`. With `hooks`, the Repo's `pre-push` hook runs with `hooks.env`, each line it prints going to
-   * `hooks.onLine`, and a hook that refuses throws `HookFailed`.
+   * `hooks.onLine`, and a hook that refuses throws `HookFailed`. A hook whose text is not at `hooks.digest`, such as one
+   * a rebase just brought in, throws `PushHooksChanged` before anything runs.
    */
   async pushHead(dir: string, branch: string, source = 'HEAD', hooks?: PushHooks): Promise<void> {
     const args = ['-C', dir, 'push', '--quiet', 'origin', `${source}:refs/heads/${branch}`];
     if (hooks) {
+      const now = await this.pushHooks(dir);
+      if (now !== null && now.digest !== hooks.digest) throw new PushHooksChanged('the pre-push hook changed');
       const done = await streamProcess(this.bin, [...WITH_HOOKS, ...args], {
         cwd: dir,
         env: { ...hooks.env, GIT_TERMINAL_PROMPT: '0' },

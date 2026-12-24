@@ -45,7 +45,8 @@ does are daemon settings and hold in every browser. A Repo can set some daemon s
 8. The settings a Repo can set are fixed in `shared/src/repo-settings.ts` (8 of them, among them its default model,
    effort and Access mode, its auto-settle rules, Carry on runs after a restart and `browser.agent_access`). The value in
    force for a Repo is its override, else the daemon's stored value, else the default. A stored override that no longer
-   parses counts as inheriting.
+   parses counts as inheriting. So does one of a setting the Managed policy locks: a Repo cannot set it (409
+   `setting_locked`), and a value saved before the lock can only be cleared.
 9. The Settings for picker sits in the header of each tab whose rows hold a Repo setting: General, Accounts and
    Sessions. It lists Every Repo (the console's own value), then each Repo A to Z with "Sets N of its own" or "Inherits
    every setting". The pick is kept in the address as `?repo=<id>`, so it holds across those tabs and in a copied link. A
@@ -54,7 +55,8 @@ does are daemon settings and hold in every browser. A Repo can set some daemon s
     <Repo>, which makes the Repo inherit every setting. Restore defaults is hidden.
 11. Each such row shows the value in force for the Repo, marked Overridden (with Reset, which makes it inherit again) or
     Inherited. Changing a row saves the Repo's own value and marks it Overridden. Hovering the mark lists where the value
-    comes from, nearest first.
+    comes from, nearest first. A row whose setting is locked shows the Managed by note and its control is disabled; Reset
+    still works.
 12. On Every Repo, a row some Repos set themselves says how many ("2 Repos set their own"), naming them on hover. A click
     asks first, then makes each of them inherit it again.
 13. Every set and reset sends `repo_settings.updated`; every browser reads the overrides and the Repos again.
@@ -103,7 +105,8 @@ does are daemon settings and hold in every browser. A Repo can set some daemon s
     theme in this browser and puts it on. A theme keeps the id it was made with; renaming changes its label only.
     Editing a theme that is not the operator's own edits a copy.
 24. Custom CSS styles the page. `@import`, `image-set()` and any `url()` other than a `data:` address or a `#id` are left
-    out, and the editor says so.
+    out, and the editor says so. All of it is off while an Approval card, a secret request or a confirm dialog is on the
+    page, so it cannot hide or change what the operator is asked. The theme's colours and fonts stay on.
 25. A card offers Use, Edit, Duplicate, Export and Remove; Select ticks several Custom themes to remove at once.
 26. Import takes a pasted theme file or picked files: the console's own theme JSON or a VS Code colour theme, which is
     converted with a button hover colour that keeps 4.5:1 contrast. A name already here offers Update or Keep both
@@ -347,7 +350,8 @@ All routes sit under `/api` behind the session token.
 - `GET /settings/repo-overrides` (removed Repos left out). `PUT /repos/:id/settings/:setting_id` `{ value }`.
   `DELETE /repos/:id/settings/:setting_id`, `DELETE /repos/:id/settings`,
   `DELETE /settings/repo-overrides/:setting_id[?repo_id=…]` (repeatable): 204. 400 `validation_failed` for a bad value;
-  404 `not_found` for an unknown setting or Repo. `repo_settings.updated { repo_ids, setting_ids }`.
+  404 `not_found` for an unknown setting or Repo; 409 `setting_locked` on a `PUT` of a locked setting.
+  `repo_settings.updated { repo_ids, setting_ids }`.
 - `GET /themes` → `{ defaults: { theme, theme_set_at, appearance, appearance_set_at }, themes: [...], themes_dir }`; a
   theme's `background` is its image revision (`<size>-<mtime>`). `PUT /themes/defaults` `{ theme_id?, theme?,
   appearance? }`, `DELETE /themes/defaults`. `PUT /themes/:id`, `DELETE /themes/:id` (takes its image, and clears the
@@ -385,8 +389,9 @@ All routes sit under `/api` behind the session token.
 
 - `frontend/e2e/settings-infra.spec.ts`, `chat-settings.spec.ts`, `general-preferences.spec.ts`: 1 to 7, 16, 17.
 - `backend/test/repo-settings.test.ts`, `shared/src/repo-settings.test.ts`, `frontend/e2e/settings-scopes.spec.ts`: 8
-  to 12 (13's event is not pinned).
+  to 12 (13's event is not pinned). `backend/test/managed-policy.test.ts`: a locked setting in 8.
 - `backend/test/themes.test.ts`, `frontend/e2e/themes-appearance.spec.ts`, `display-size.spec.ts`: 19 to 37.
+  `frontend/e2e/theme-css-cards.spec.ts`: 24.
 - `frontend/e2e/interface-language-catalogs.spec.ts`, `interface-languages.spec.ts`: 38 to 43.
 - `backend/test/keybindings.test.ts`, `desktop/test/quit-hold.test.ts`, `frontend/e2e/keybindings.spec.ts`,
   `session-keys.spec.ts`, `composer-keys.spec.ts`: 44 to 54.

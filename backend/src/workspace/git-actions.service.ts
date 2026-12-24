@@ -26,7 +26,7 @@ import { GIT, Git, GitFailed, HookFailed } from '../repos/git';
 import type { OutputLine } from '../repos/stream-process';
 import { maskSecrets } from '../secrets/secret-values';
 import { HookCommits, type GitRun as Run } from './hook-commits';
-import { type Published, PullRequestOpeningService } from './pull-request-opening.service';
+import { type Published, type PublishInput, PullRequestOpeningService } from './pull-request-opening.service';
 import { type Checkout, WorkspaceSessionsService } from './workspace-sessions.service';
 
 /** Every branch the console makes starts with this. */
@@ -203,7 +203,7 @@ export class GitActionsService {
       result.branch = committed.branch;
     }
     const branch = result.branch;
-    let hooks: { env: NodeJS.ProcessEnv; onLine: (line: OutputLine) => void } | undefined;
+    let hooks: PublishInput['hooks'];
     if (steps.push || steps.pullRequest) hooks = await this.approvedPushHooks(run, checkout);
     const publish = {
       sessionId: run.sessionId,
@@ -250,7 +250,7 @@ export class GitActionsService {
     let branch = checkout.branch ?? repo.defaultBranch;
     // A blank message is written from the file names.
     this.phase(run, Phase.Commit, 'Committing');
-    const message = typed || commitMessage(wanted);
+    const message = maskSecrets(typed || commitMessage(wanted));
     if (input.new_branch) {
       const target = await this.newBranchName(dir, slugOf(message));
       this.phase(run, Phase.Branch, `Making branch ${target}`);
@@ -280,6 +280,7 @@ export class GitActionsService {
       );
     }
     return {
+      digest: hooks.digest,
       env: await this.hookCommits.env(checkout.dir),
       onLine: (line: OutputLine) => this.hookCommits.output(run, line),
     };
