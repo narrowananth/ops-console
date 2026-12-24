@@ -1250,6 +1250,8 @@ test('the Model popover works from the keyboard and gives the focus back', async
   await expect(popover.getByRole('option')).toHaveText([/^Fable 5\.1/]);
   await page.keyboard.press('Enter');
   await expect.poll(() => patches).toEqual([{ model: 'claude-fable-5-1' }]);
+  // The next pick is the model it had before, which counts as a change only once the page shows this one.
+  await expect(pill).toContainText('Fable 5.1');
   // Down arrows leave the search box and walk the list.
   await page.keyboard.press('ControlOrMeta+A');
   await page.keyboard.press('Backspace');

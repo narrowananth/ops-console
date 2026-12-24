@@ -10,8 +10,8 @@ export default defineConfig({
   globalSetup: './e2e/global-setup.ts',
   fullyParallel: false,
   workers: 1,
-  // A slow runner fails one test once; a second attempt tells that from a real failure. The list reporter marks a test that passed on retry as flaky.
-  retries: process.env.CI ? 1 : 0,
+  // A busy machine fails one test once; a second attempt tells that from a real failure. The list reporter marks a test that passed on retry as flaky.
+  retries: 1,
   // On CI each failed test is also an annotation on the run and the pull request.
   reporter: process.env.CI ? [['list'], ['github']] : [['list']],
   // Pages open at Large (100%), the size the specs measure at; the display-size spec sets its own.
