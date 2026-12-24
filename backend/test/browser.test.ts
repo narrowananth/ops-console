@@ -1279,14 +1279,16 @@ describe.skipIf(!chromePath)('Session browser in a real Chrome', () => {
 
 describe.skipIf(!chromePath)('Session browser idle', () => {
   it('closes a Chrome nobody watches, and keeps one a viewer holds open', async () => {
-    const h = await start({ idleMs: 1500 });
+    // Long enough for the viewer to attach on a busy machine before the first idle check.
+    const idleMs = 5000;
+    const h = await start({ idleMs });
     const dev = await devServer();
     const session = h.daemon.createSession();
     const profile = path.join(h.daemon.dataDir, 'browser', session);
     const watched = await openTab(h, session, `${dev.url}/blank`);
     const viewer = await watch(h.daemon, watched.id);
     await settled(h, session, watched.id);
-    await new Promise((resolve) => setTimeout(resolve, 4500));
+    await new Promise((resolve) => setTimeout(resolve, idleMs * 2.5));
     expect((await state(h, session)).tabs).toHaveLength(1);
     expect(await chromeRunning(profile)).toBe(true);
 

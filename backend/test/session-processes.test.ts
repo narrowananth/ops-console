@@ -479,8 +479,10 @@ describe('when processes end', () => {
 
     // The output each printed is there for a viewer and the agent until it runs again.
     await (await watch(second, job.id)).wait('job-said-bye');
-    // Bash as a login shell adds `logout` as `exit` ends it; the line the job printed comes first.
-    expect(await second.app.get(ProcessesService).outputOf(sessionId, 'job', 5)).toMatch(/^job-said-bye(\nlogout)?$/);
+    // The operator's rc files may print before the job's line, and Bash as a login shell adds `logout` after it.
+    expect(await second.app.get(ProcessesService).outputOf(sessionId, 'job', 5)).toMatch(
+      /(^|\n)job-said-bye(\nlogout)?$/,
+    );
 
     const restarted = await api(second).post(`/processes/${one.id}/restart`);
     expect(restarted.body.data.state).toBe('running');
