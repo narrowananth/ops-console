@@ -1570,19 +1570,15 @@ describe('the Agent runs page', () => {
         'the queue to run out',
       );
     /**
-     * Starts a run on `first` that waits on `hold`, then plays `after`. It returns once the agent has the prompt: the
-     * run is `working` from before its Turn checkpoint, and a stop then would end it before the agent got `first`.
+     * Starts a run on `first` that waits on `hold`, then plays `after`. It returns once the agent is at that wait: a stop
+     * before then could end the run before the agent got `first`, and a Steer before then is read as the turn starts.
      */
     const runningWith = async (daemon: AgentDaemon, id: string, hold: Promise<void>, ...after: Step[]) => {
-      daemon.sdk.script({ wait: hold }, ...after);
-      const before = daemon.sdk.calls.length;
+      const waiting = gate();
+      daemon.sdk.script({ act: () => waiting.open() }, { wait: hold }, ...after);
       await api(daemon).post(`/sessions/${id}/messages`, { text: 'first' });
+      await waiting.promise;
       await stateOf(daemon, id, 'working');
-      await until(
-        async () => daemon.sdk.calls.length,
-        (calls) => calls > before,
-        'the agent to get the prompt',
-      );
     };
 
     it('queues any number of messages in order, and the oldest goes out each time a run ends done', async () => {
