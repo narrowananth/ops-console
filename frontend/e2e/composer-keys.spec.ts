@@ -396,3 +396,22 @@ test('a Session whose agent has no account shows an alert naming that agent, wit
   await alert.getByRole('link', { name: 'Open Accounts' }).click();
   await expect(page).toHaveURL(/\/settings\?tab=accounts/);
 });
+
+for (const height of [420, 650, 1000]) {
+  test(`the settings popover shows whole over a tall draft in a window ${height}px high`, async ({ page }) => {
+    await page.setViewportSize({ width: 1000, height });
+    await open(page, { state: 'idle' });
+    const box = page.getByRole('textbox', { name: 'Message' });
+    await box.fill(Array.from({ length: 40 }, (_, line) => `line ${line}`).join('\n'));
+    await page.getByRole('button', { name: 'Model, effort and access' }).click();
+    const picker = page.getByRole('dialog', { name: 'Model, effort and access' });
+    const search = picker.getByRole('searchbox', { name: 'Search models' });
+    await expect(search).toBeFocused();
+    await expect(picker).toBeInViewport({ ratio: 1 });
+    // A real click fails when a pane clips the search or the page's header covers it.
+    await search.click();
+    await expect(picker.getByRole('option').first()).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Escape');
+    await expect(picker).toBeHidden();
+  });
+}

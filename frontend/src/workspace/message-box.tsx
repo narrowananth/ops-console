@@ -10,9 +10,7 @@ import {
   withAttachments,
   withElementPicks,
 } from '@ops-console/shared';
-import { type CSSProperties, type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { consoleRect, consoleWindow } from '../app/ui-store';
+import { type ComponentProps, type ReactNode, type RefObject, useRef, useState } from 'react';
 import { useIncomingFiles, useIncomingPicks } from '../browser/element-picks';
 import { AttachmentViewer, attachmentAddress, type Viewed } from '../components/ui/attachment-viewer';
 import { Dropdown } from '../components/ui/dropdown';
@@ -21,6 +19,7 @@ import { useComposerRichTextValue } from '../lib/composer-settings';
 import { keepPastedSecret, useRepoSessions } from '../lib/queries';
 import { AttachmentChips } from './attachment-chips';
 import { AttachButton, filesIn, type useAttachments } from './attachments';
+import { BoxLayer, LAYER_GAP } from './box-layer';
 import { CODE_LANGUAGES } from './composer-markdown';
 import { type ComposerCommand, useComposerMenus } from './composer-menus';
 import { type CopiedMessage, copiedFor, rememberCopy } from './copied-message';
@@ -404,7 +403,11 @@ export function MessageBox({
         }}
         className={`relative rounded-3xl border bg-card shadow-md transition-[border-color,box-shadow] focus-within:border-accent-400 focus-within:shadow-[0_0_0_3px_var(--color-accent-100)] ${dropping ? 'border-dashed border-accent-400 bg-accent-100' : 'border-divider'}`}
       >
-        {composerMenus.menu && <MenuLayer anchor={frame}>{composerMenus.menu}</MenuLayer>}
+        {composerMenus.menu && (
+          <BoxLayer anchor={frame} place={placeMenu} className="z-50">
+            {composerMenus.menu}
+          </BoxLayer>
+        )}
         {above}
         <PickedChips
           picks={elements.picks}
@@ -571,51 +574,19 @@ export function MessageBox({
   );
 }
 
-/** Room between a menu and the box, a menu's tallest, and the room above under which it opens below instead. */
-const MENU_GAP = 6;
+/** A menu's tallest, and the room above under which it opens below instead. */
 const MENU_MAX = 288;
 const MENU_FLIP = 200;
 
-/**
- * Draws a composer menu over the page, outside any list that scrolls, so it always shows whole: above the box when
- * there is room, else below it, no taller than the room, scrolling inside. It follows the box as it scrolls and grows.
- */
-function MenuLayer({ anchor, children }: { anchor: RefObject<HTMLElement>; children: ReactNode }) {
-  const [place, setPlace] = useState<CSSProperties | null>(null);
-  useLayoutEffect(() => {
-    const box = anchor.current;
-    if (!box) return;
-    const measure = () => {
-      // The page may be zoomed to the display size: place the menu in the console's own pixels.
-      const at = consoleRect(box.getBoundingClientRect());
-      const windowHeight = consoleWindow().height;
-      const above = at.top - MENU_GAP * 2;
-      const below = windowHeight - at.bottom - MENU_GAP * 2;
-      const up = above >= MENU_FLIP || above >= below;
-      setPlace({
-        position: 'fixed',
-        left: at.left,
-        width: at.width,
-        maxHeight: Math.max(0, Math.min(MENU_MAX, up ? above : below)),
-        ...(up ? { bottom: windowHeight - at.top + MENU_GAP } : { top: at.bottom + MENU_GAP }),
-      });
-    };
-    measure();
-    const grows = new ResizeObserver(measure);
-    grows.observe(box);
-    window.addEventListener('scroll', measure, true);
-    window.addEventListener('resize', measure);
-    return () => {
-      grows.disconnect();
-      window.removeEventListener('scroll', measure, true);
-      window.removeEventListener('resize', measure);
-    };
-  }, [anchor]);
-  if (place === null) return null;
-  return createPortal(
-    <div style={place} className="z-50 flex flex-col">
-      {children}
-    </div>,
-    document.body,
-  );
-}
+/** A composer menu as wide as the box: above it when there is room, else below, no taller than the room. */
+const placeMenu: ComponentProps<typeof BoxLayer>['place'] = (box, _around, view) => {
+  const above = box.top - LAYER_GAP * 2;
+  const below = view.height - box.bottom - LAYER_GAP * 2;
+  const up = above >= MENU_FLIP || above >= below;
+  return {
+    left: box.left,
+    width: box.width,
+    maxHeight: Math.max(0, Math.min(MENU_MAX, up ? above : below)),
+    ...(up ? { bottom: view.height - box.top + LAYER_GAP } : { top: box.bottom + LAYER_GAP }),
+  };
+};

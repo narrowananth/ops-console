@@ -24,6 +24,8 @@ operator rewind any prompt, with the files, from Turn checkpoints.
    (the efforts the model takes), and a footer chip for the Access mode with Supervised, Auto-accept edits, Auto and Full
    access in order of trust. A mode above the Managed policy's Access ceiling, or turned off by the agent's own settings,
    is shown and not pickable, with the reason. A pick saves at once and applies from the next run.
+   The popover opens above the box. When a tall draft leaves too little room there, it opens at the pill, over the box,
+   and scrolls inside: its search and first model are always on screen.
 4. Picking another agent's model moves the Session to that agent from its next run (ADR 0014); while a run goes that is
    refused with `session_busy`.
 5. In a new `repo` Session that never ran, Shift-click in the model list adds or removes models for a Multiple-model send;
