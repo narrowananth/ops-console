@@ -5,29 +5,29 @@ class OpsConsole < Formula
 
   on_macos do
     on_arm do
-      url "https://github.com/narrowananth/ops-console/releases/download/v3.0.0/ops-console-darwin-arm64.tar.gz",
+      url "https://github.com/narrowananth/ops-console/releases/download/v3.0.1/ops-console-darwin-arm64.tar.gz",
           using: :nounzip
-      sha256 "95b9aebd043d3528ee3bcf5f60a0b5ad1e125357bd79d7b1a9a237857f113470"
+      sha256 "c5197d7ce1645a895ee4050b9ec2d15727ea41e1e51ed81ac24374c6a3937b1f"
     end
 
     on_intel do
-      url "https://github.com/narrowananth/ops-console/releases/download/v3.0.0/ops-console-darwin-x64.tar.gz",
+      url "https://github.com/narrowananth/ops-console/releases/download/v3.0.1/ops-console-darwin-x64.tar.gz",
           using: :nounzip
-      sha256 "4a82c9816f3daff9630af528a5bbc55d008577e06b91fd0aca486c877fe418e1"
+      sha256 "58b94fd2f8eed556b80f31071f38173fee4ba06eb8f2feadd2f6cc30e8ab6cdd"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/narrowananth/ops-console/releases/download/v3.0.0/ops-console-linux-arm64.tar.gz",
+      url "https://github.com/narrowananth/ops-console/releases/download/v3.0.1/ops-console-linux-arm64.tar.gz",
           using: :nounzip
-      sha256 "9036c9f2d90160882a42399ff86f5b863638c0607f547043c0d96d2e59ff94c9"
+      sha256 "ce1218fac334e60c875ba8902610e2ed1fb116348ecb0eb63dbb2ac5b7c6aec1"
     end
 
     on_intel do
-      url "https://github.com/narrowananth/ops-console/releases/download/v3.0.0/ops-console-linux-x64.tar.gz",
+      url "https://github.com/narrowananth/ops-console/releases/download/v3.0.1/ops-console-linux-x64.tar.gz",
           using: :nounzip
-      sha256 "35d733cde5503c51b39a1fc667c6406e752d237749d07c215114397a733ba204"
+      sha256 "702fff90ec23bdadb8944b2a197469a421bf2f4030a07633c99334777f7c286d"
     end
   end
 

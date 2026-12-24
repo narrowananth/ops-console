@@ -1,18 +1,18 @@
 {
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "Local web console for production ops on top of Claude Code",
   "homepage": "https://opsconsole.org",
   "license": "MIT",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/narrowananth/ops-console/releases/download/v3.0.0/ops-console-win32-x64.zip#/ops-console.download",
-      "hash": "f40086087de6b0bc59bf6794b320de3c31aafbc0044ea616bd9b524d80a9a9ce",
+      "url": "https://github.com/narrowananth/ops-console/releases/download/v3.0.1/ops-console-win32-x64.zip#/ops-console.download",
+      "hash": "0d1e0cceabd6b399040582cfd3394d2d5abdc851ed7e89f0a8e876c39713b054",
       "installer": {
         "script": [
           "$release = Join-Path $dir 'release'",
           "New-Item -ItemType Directory -Force -Path $release | Out-Null",
           "Move-Item -LiteralPath (Join-Path $dir 'ops-console.download') -Destination (Join-Path $release 'ops-console-win32-x64.zip') -Force",
-          "[IO.File]::WriteAllText((Join-Path $release 'checksums.txt'), \"f40086087de6b0bc59bf6794b320de3c31aafbc0044ea616bd9b524d80a9a9ce  ops-console-win32-x64.zip`n\")",
+          "[IO.File]::WriteAllText((Join-Path $release 'checksums.txt'), \"0d1e0cceabd6b399040582cfd3394d2d5abdc851ed7e89f0a8e876c39713b054  ops-console-win32-x64.zip`n\")",
           "Add-Type -AssemblyName System.IO.Compression.FileSystem",
           "$zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $release 'ops-console-win32-x64.zip'))",
           "try {",
@@ -30,14 +30,14 @@
       }
     },
     "arm64": {
-      "url": "https://github.com/narrowananth/ops-console/releases/download/v3.0.0/ops-console-win32-arm64.zip#/ops-console.download",
-      "hash": "0c16f1c792c47bc5b4bc92c2e39cb0fdbb4ee0345bdf8f9fd6c4ef902763c92f",
+      "url": "https://github.com/narrowananth/ops-console/releases/download/v3.0.1/ops-console-win32-arm64.zip#/ops-console.download",
+      "hash": "4dea187db53a90dbfdb6277cf693e6ad847196e2b0940420c760b69fc0a59693",
       "installer": {
         "script": [
           "$release = Join-Path $dir 'release'",
           "New-Item -ItemType Directory -Force -Path $release | Out-Null",
           "Move-Item -LiteralPath (Join-Path $dir 'ops-console.download') -Destination (Join-Path $release 'ops-console-win32-arm64.zip') -Force",
-          "[IO.File]::WriteAllText((Join-Path $release 'checksums.txt'), \"0c16f1c792c47bc5b4bc92c2e39cb0fdbb4ee0345bdf8f9fd6c4ef902763c92f  ops-console-win32-arm64.zip`n\")",
+          "[IO.File]::WriteAllText((Join-Path $release 'checksums.txt'), \"4dea187db53a90dbfdb6277cf693e6ad847196e2b0940420c760b69fc0a59693  ops-console-win32-arm64.zip`n\")",
           "Add-Type -AssemblyName System.IO.Compression.FileSystem",
           "$zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $release 'ops-console-win32-arm64.zip'))",
           "try {",
