@@ -31,3 +31,7 @@ fetchRetries: 4
 # update, and for ARM64 PowerShell hanging the running-app check. Re-make the patch when electron-builder moves.
 patchedDependencies:
   app-builder-lib@26.18.0: patches/app-builder-lib@26.18.0.patch
+# electron-builder and electron-updater pin copies with published security advisories; these are the fixed releases.
+overrides:
+  "cross-spawn@<7.1.1": ^7.1.1
+  "semver@>=7.7.0 <7.8.6": ^7.8.6
