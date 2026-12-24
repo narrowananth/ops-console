@@ -373,7 +373,7 @@ test('each docs page lists its sections on this page, each h3 under its h2, with
   );
   assert.match(
     toc,
-    /class="toc-h2" href="#desktop-app">Desktop app<\/a><div class="toc-subs"><a class="toc-h3" href="#custom-frontend">/,
+    /class="toc-h2" href="#desktop-app">Desktop app<\/a><div class="toc-subs"><a class="toc-h3" href="#the-first-open-on-macos">/,
     'an h3 sits under its own h2',
   );
   assert.match(

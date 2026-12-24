@@ -12,6 +12,7 @@ Find the message you see, then follow the fix. Run `ops-console doctor` first: i
 | `checksum mismatch` | Nothing was installed. Run the installer again |
 | `this Homebrew is the Intel one` | Install the native Homebrew in `/opt/homebrew` |
 | `cannot be replaced while it runs` (Windows) | Run `ops-console stop`, install again, then `ops-console start` |
+| `Apple could not verify "Ops Console" is free of malware` (macOS) | Follow [The first open on macOS](/docs/install/#the-first-open-on-macos) |
 | `running scripts is disabled on this system` (Windows) | Use the one-line `irm` install |
 
 ### The command is not found
@@ -102,4 +103,4 @@ Not in Full access, the default. Supervised, Auto-accept edits and Auto ask befo
 
 ### Do I need the desktop app?
 
-No. `ops-console open` opens the console in your browser. The desktop app gives it a window of its own and updates itself.
+No. `ops-console open` opens the console in your browser. The desktop app gives it a window of its own.
