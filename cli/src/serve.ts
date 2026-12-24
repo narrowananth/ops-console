@@ -18,8 +18,9 @@ export type ServeHost = {
  * already runs, since both would hold the data folder. Exits with the daemon's code.
  */
 export async function serve(args: string[], host: ServeHost): Promise<number> {
-  const env: Record<string, string> = { ...host.spec.env };
-  // Nothing appends this run's output to the service log, so the daemon must not rotate it.
+  const env: NodeJS.ProcessEnv = { ...process.env, ...host.spec.env };
+  // Nothing appends this run's output to the service log, so the daemon must not rotate it. A shell the console started
+  // names that log too.
   delete env.OPS_CONSOLE_LOG_FILE;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -45,7 +46,7 @@ export async function serve(args: string[], host: ServeHost): Promise<number> {
   host.out('Serving in the foreground. Ctrl-C stops it.');
   const child = spawn(host.spec.program, host.spec.args, {
     cwd: host.spec.workingDir,
-    env: { ...process.env, ...env },
+    env,
     stdio: 'inherit',
   });
   const forward = (signal: NodeJS.Signals) => () => {
