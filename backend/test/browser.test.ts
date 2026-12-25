@@ -37,12 +37,13 @@ it.runIf(!chromePath && Boolean(process.env.CI))('finds Google Chrome, so the br
   throw new Error('No Google Chrome found: the browser tests would skip. Install it or set OPS_CONSOLE_CHROME_PATH.');
 });
 
+/** `fetch` fills in whenever its request fails, so it sits below what the tests click and moves none of it. */
 const PAGE = `<!doctype html><html><head><title>Dev app</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="/icon.png"><link rel="stylesheet" href="/app.css"><script src="/app.js" defer></script></head>
-<body><h1 id="js">pending</h1><p id="fetch"></p><a id="link" href="/other">Other page</a>
+<body><h1 id="js">pending</h1><a id="link" href="/other">Other page</a>
 <button id="btn" style="width:200px;height:50px">Press me</button><p id="out"></p>
-<input id="field" aria-label="Name"><div style="height:3000px"></div></body></html>`;
+<input id="field" aria-label="Name"><p id="fetch"></p><div style="height:3000px"></div></body></html>`;
 
 const APP_JS = `
 document.getElementById('js').textContent = 'ran';
