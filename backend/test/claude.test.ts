@@ -81,8 +81,6 @@ describe('claude CLI wrapper', () => {
       'local',
       '--transport',
       'http',
-      '--header',
-      'Authorization: Bearer abc',
       'sentry',
       'https://mcp.sentry.dev/mcp',
     ]);

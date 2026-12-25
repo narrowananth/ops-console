@@ -82,6 +82,7 @@ type Account = {
   id: string;
   agent: string;
   signed_in: boolean;
+  signing_in: boolean;
   email: string | null;
   label: string;
   plan: string | null;
@@ -241,6 +242,28 @@ describe('sign-ins the console runs itself', () => {
     expect(keychain.values.has(`agent:deepseek:${id}`)).toBe(false);
     expect((await api(daemon).delete(`/agent-accounts/${id}`)).status).toBe(204);
     expect(await accountOf(daemon, id)).toBeUndefined();
+  });
+
+  it('leaves no credential behind when the operator signs out while a sign-in is being saved', async () => {
+    const { daemon, keychain } = await start();
+    const id = await add(daemon, 'deepseek');
+    const item = `agent:deepseek:${id}`;
+    let written = () => {};
+    const slow = new Promise<void>((resolve) => {
+      written = resolve;
+    });
+    const write = keychain.set.bind(keychain);
+    const store = vi.spyOn(keychain, 'set').mockImplementation(async (key, value) => {
+      if (key === item) await slow;
+      await write(key, value);
+    });
+    await api(daemon).post(`/agent-accounts/${id}/logins`, { via: 'api_key', api_key: 'sk-good-1234' });
+    await vi.waitFor(() => expect(store).toHaveBeenCalledWith(item, expect.anything()));
+    expect((await api(daemon).post(`/agent-accounts/${id}/logout`)).status).toBeLessThan(300);
+    written();
+    await vi.waitFor(async () => expect((await accountOf(daemon, id))?.signing_in).toBe(false));
+    expect(keychain.values.has(item)).toBe(false);
+    expect(await accountOf(daemon, id)).toMatchObject({ signed_in: false });
   });
 
   it('keeps an account whose token could not be deleted in the list, and removes it on the next try', async () => {

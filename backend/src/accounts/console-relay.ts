@@ -27,6 +27,7 @@ import { z } from 'zod';
 import { DATA_DIR } from '../common/data-dir';
 import { StartupQueue } from '../common/startup-queue';
 import type { ClaudeCredentials, StoredToken } from '../connectors/claude-credentials';
+import { maskedStart } from '../secrets/secret-values';
 import { AccountSettingsStore } from './account-settings';
 import { type AccountRow, AccountsService, type RateLimitInfo } from './accounts.service';
 import { CliProxyService } from './cliproxy.service';
@@ -381,14 +382,15 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   /** The Session's live key, made on its run's first attempt, bound anew on each; what it served stays with it. */
-  private keyFor(sessionId: string, bind: Omit<RelayKey, 'sessionId' | 'served'>): string {
+  private keyFor(sessionId: string, bind: Omit<RelayKey, 'sessionId' | 'served' | 'endpoint'>): string {
     let key = this.bySession.get(sessionId);
     if (key === undefined) {
       key = `ocr-${randomBytes(32).toString('base64url')}`;
       this.bySession.set(sessionId, key);
     }
     const served = this.keys.get(key)?.served ?? new Map<string, number>();
-    this.keys.set(key, { sessionId, served, ...bind });
+    const account = bind.accountId === null ? null : this.accounts.find(bind.accountId);
+    this.keys.set(key, { sessionId, served, endpoint: account?.endpointBaseUrl != null, ...bind });
     return key;
   }
 
@@ -491,6 +493,9 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     // An account on a Custom endpoint sends to that endpoint, with its key, whatever the program.
     const bound = session.accountId === null ? null : this.accounts.find(session.accountId);
     const onEndpoint = bound !== null && bound.endpointBaseUrl !== null;
+    if (session.endpoint && !onEndpoint) {
+      return deny(response, 401, 'authentication_error', 'the account of this run has no Custom endpoint now');
+    }
     // A Codex run speaks OpenAI's Responses API; Claude Code, Anthropic's Messages API.
     if (session.program === Agent.Codex) {
       if (call !== 'POST /v1/responses' && call !== 'GET /v1/models') {
@@ -697,6 +702,8 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
         method: 'POST',
         headers,
         body: JSON.stringify(request),
+        // A followed redirect takes `x-api-key` along to any host.
+        redirect: 'manual',
         signal,
       });
     } catch (error) {
@@ -708,7 +715,7 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
       const error = errorSchema.safeParse(safeJson(text)).data?.error;
       return {
         ok: false,
-        status: answer.status,
+        status: answer.status >= 400 ? answer.status : 502,
         type: error?.type ?? 'api_error',
         message: error?.message ?? `${new URL(endpoint.baseUrl).host} answered ${answer.status}`,
       };
@@ -773,7 +780,7 @@ export class ConsoleRelay implements OnApplicationBootstrap, OnModuleDestroy {
     if (answer.status !== 401 && answer.status !== 403 && answer.status !== 400) return null;
     const body = await buffer(answer.body);
     const error = errorSchema.safeParse(safeJson(body.toString('utf8'))).data?.error;
-    const words = (error?.message ?? '').slice(0, 160);
+    const words = maskedStart(error?.message ?? '', 160);
     if (answer.status === 400 && !(error?.type === 'invalid_request_error' && AUTH_WORDS.test(words))) {
       // Any other bad request is Claude Code's own to read; the body goes back as it came.
       answer.body = Readable.from(body) as IncomingMessage;

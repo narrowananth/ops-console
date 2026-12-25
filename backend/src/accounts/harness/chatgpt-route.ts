@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { AGENT_MODELS, Agent, type AgentModel, agentOf, Effort, EndpointAuth, Model } from '@ops-console/shared';
 import { z } from 'zod';
+import { maskedStart } from '../../secrets/secret-values';
 import type { ProviderTokens, SignInEndpoints } from '../sign-in/provider-sign-in';
 import type { UsageReading } from '../usage-source';
 import { type AnthropicEvent, estimateTokens, type Json, num, parseJson, rec, str } from './anthropic';
@@ -101,7 +102,7 @@ export function backendWindows(headers: Headers): Omit<UsageReading, 'email'> | 
 export function classifyBackend(status: number, headers: Headers, text: string, name = 'ChatGPT'): RouteFailure {
   const body = rec(parseJson(text));
   const error = rec(body.error);
-  const said = (str(error.message) || str(body.detail) || str(body.message)).slice(0, 160);
+  const said = maskedStart(str(error.message) || str(body.detail) || str(body.message), 160);
   const reason = `${name} answered ${status}${said ? `: ${said}` : ''}`;
   if (status === 429) {
     const resetsAt = num(error.resets_at);
@@ -118,7 +119,7 @@ export function classifyBackend(status: number, headers: Headers, text: string, 
   }
   if (status === 401) return { kind: 'refused', reason, stale: true };
   if (status === 403) return { kind: 'refused', reason };
-  return { kind: 'other', status, reason };
+  return { kind: 'other', status: status >= 400 ? status : 502, reason };
 }
 
 const modelListSchema = z.object({
@@ -161,6 +162,8 @@ export class ChatgptRoute implements HarnessRoute {
       headers:
         this.endpoint === null ? backendHeaders(tokens, session) : endpointHeaders(tokens.access_token, this.endpoint),
       body: JSON.stringify(forBackend(body)),
+      // A followed redirect takes `x-api-key` along to any host.
+      redirect: 'manual',
       signal,
     });
   }

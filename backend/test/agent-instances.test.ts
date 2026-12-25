@@ -3,7 +3,7 @@ import { readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AccessMode, Agent, Model } from '@ops-console/shared';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AccountsService } from '../src/accounts/accounts.service';
 import { type AgentDaemon, api, converse, signIn, startAgentDaemon, until } from './agent-fixtures';
 import { FakeKeychain } from './fakes/keychain';
@@ -14,6 +14,7 @@ const FAKE_CURSOR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fak
 const running: AgentDaemon[] = [];
 afterEach(async () => {
   for (const daemon of running.splice(0)) await daemon.stop();
+  vi.unstubAllEnvs();
 });
 
 /** The login Keychain's stand-in that reports each value it holds, as the real one does for the masking of secrets. */
@@ -65,6 +66,9 @@ async function cursorProgram(): Promise<string> {
 }
 
 async function startCursor() {
+  // A run copies the operator's Cursor settings from here, so never from the real folder.
+  vi.stubEnv('XDG_CONFIG_HOME', await tempDir());
+  vi.stubEnv('CURSOR_CONFIG_DIR', '');
   const daemon = await startAgentDaemon({
     cursor: { command: process.execPath, args: [FAKE_CURSOR] },
     signIns: { [Agent.Cursor]: { command: process.execPath, arg: FAKE_CURSOR } },
@@ -271,6 +275,20 @@ describe('the Environment reaches the processes the console starts for the accou
       NO_PROXY: 'localhost,127.0.0.1,::1,git.example.com',
       no_proxy: 'localhost,127.0.0.1,::1,git.example.com',
     });
+  });
+
+  it('reaches this machine past a proxy that only the settings of Claude Code name', async () => {
+    const daemon = await startAgentDaemon();
+    running.push(daemon);
+    await writeFile(
+      path.join(daemon.home, 'settings.json'),
+      JSON.stringify({ env: { HTTPS_PROXY: 'http://proxy.example.com:3128' } }),
+    );
+    daemon.sdk.script({ text: 'Done.' });
+    await converse(daemon, daemon.createSession({ access_mode: AccessMode.Full }), 'hi');
+
+    const exempt = 'localhost,127.0.0.1,::1';
+    expect(daemon.sdk.calls.at(-1)?.options.env).toMatchObject({ NO_PROXY: exempt, no_proxy: exempt });
   });
 
   it('masks a secret value the agent prints', async () => {

@@ -74,7 +74,7 @@ type SignInAt = SignInGiven & { home?: string; account?: AccountCli };
 export class AgentSignIns {
   private readonly pending = new Map<string, PendingSignIn>();
   private readonly refreshing = new Map<string, Promise<ProviderTokens | null>>();
-  /** Bumped by each sign-out, so a refresh that was under way then keeps nothing it gets back. */
+  /** Bumped by each sign-out, so a sign-in or refresh that was under way then keeps nothing it gets back. */
   private readonly signOuts = new Map<string, number>();
   /** A client secret given with a sign-in under way, kept once that sign-in succeeds. */
   private readonly givenSecrets = new Map<string, { agent: Agent; secret: string }>();
@@ -157,7 +157,10 @@ export class AgentSignIns {
   }
 
   async save(agent: Agent, accountId: string, tokens: ProviderTokens): Promise<void> {
+    const signOuts = this.signOuts.get(accountId);
     await this.keychain.set(keyOf(agent, accountId), JSON.stringify(tokens));
+    // The account signed out during the write, whose delete may have come first.
+    if (this.signOuts.get(accountId) !== signOuts) await this.keychain.delete(keyOf(agent, accountId));
     // The client secret signed an account in, so Google takes it: kept for every sign-in and refresh after.
     const given = this.givenSecrets.get(accountId);
     this.givenSecrets.delete(accountId);
@@ -203,7 +206,7 @@ export class AgentSignIns {
   fresh(agent: ConsoleAgent, accountId: string, force = false): Promise<ProviderTokens | null> {
     const running = this.refreshing.get(accountId);
     if (running) return running;
-    const signOuts = this.signOuts.get(accountId) ?? 0;
+    const signOuts = this.signOuts.get(accountId);
     const work = (async () => {
       const tokens = await this.read(agent, accountId);
       const refresh = FLOWS[agent].refresh;
@@ -216,9 +219,9 @@ export class AgentSignIns {
           ...(clientSecret ? { clientSecret } : {}),
         });
         // The account signed out while the refresh was out: its new tokens are not kept.
-        if ((this.signOuts.get(accountId) ?? 0) !== signOuts) return null;
+        if (this.signOuts.get(accountId) !== signOuts) return null;
         await this.save(agent, accountId, next);
-        return next;
+        return this.signOuts.get(accountId) === signOuts ? next : null;
       } catch (error) {
         // The provider could not be reached: a token that has not ended yet still serves.
         if (isNetwork(error) && !force && Date.parse(tokens.expires_at) > Date.now()) return tokens;

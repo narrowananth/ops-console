@@ -13,11 +13,11 @@ export function outboundProxy(env: NodeJS.ProcessEnv): string | null {
 const THIS_MACHINE = ['localhost', '127.0.0.1', '::1'];
 
 /**
- * An agent run's environment. A run given a proxy still reaches this machine without it, so the relay's key and the
- * conversation never pass through the proxy. The hosts the operator exempted stay.
+ * An agent run's environment. A run with a proxy still reaches this machine without it, so the relay's key and the
+ * conversation never pass through the proxy. Every run gets this: Claude Code also takes a proxy from its settings
+ * files, which the console does not read. The hosts the operator exempted stay.
  */
 export function pastProxy(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  if (!Object.entries(env).some(([name, value]) => value && /^(https?|all)_proxy$/i.test(name))) return env;
   const exempt = (own = '') => (own.trim() === '*' ? own : [...THIS_MACHINE, own].filter(Boolean).join(','));
   // Programs differ in which of the two names they read first.
   return { ...env, NO_PROXY: exempt(env.NO_PROXY || env.no_proxy), no_proxy: exempt(env.no_proxy || env.NO_PROXY) };

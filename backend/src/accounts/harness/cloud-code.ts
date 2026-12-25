@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { AGENT_MODELS, type Agent, type AgentModel, Effort } from '@ops-console/shared';
+import { maskedStart } from '../../secrets/secret-values';
 import type { ProviderTokens } from '../sign-in/provider-sign-in';
 import type { UsageReading } from '../usage-source';
 import { type AnthropicEvent, arr, estimateTokens, isRecord, type Json, parseJson, rec, str } from './anthropic';
@@ -108,7 +109,7 @@ export function googleReset(headers: Headers, body: unknown, now: number): numbe
 export function classifyGoogle(name: string, status: number, headers: Headers, text: string): RouteFailure {
   const body = parseJson(text);
   const error = rec(rec(Array.isArray(body) ? body[0] : body).error);
-  const said = (str(error.message) || str(error.status)).slice(0, 160);
+  const said = maskedStart(str(error.message) || str(error.status), 160);
   const reason = `${name} answered ${status}${said ? `: ${said}` : ''}`;
   if (status === 429 || str(error.status) === 'RESOURCE_EXHAUSTED') {
     return { kind: 'limited', until: googleReset(headers, body, Date.now()), reason };

@@ -1,6 +1,7 @@
 import { query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { UsageError } from '@ops-console/shared';
 import { type AccountRun, accountEnv } from '../claude-cli/claude-cli';
+import { maskSecrets } from '../secrets/secret-values';
 
 export const USAGE_SOURCE = Symbol('USAGE_SOURCE');
 
@@ -53,7 +54,7 @@ const AUTH_FAILURE = new RegExp(
 /** Why a read failed, as the Accounts page shows it: the first line of the failure, and whether signing in again fixes it. */
 export function usageFailure(error: unknown): UsageError {
   const text = error instanceof Error ? error.message : String(error);
-  const message = text.split('\n')[0]?.trim().slice(0, 200) || 'Claude Code did not answer';
+  const message = maskSecrets(text).split('\n')[0]?.trim().slice(0, 200) || 'Claude Code did not answer';
   return { message, reason: AUTH_FAILURE.test(text) ? 'auth' : 'other' };
 }
 

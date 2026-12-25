@@ -39,6 +39,8 @@ export type RelayKey = {
   sessionId: string;
   agent: Agent;
   accountId: string | null;
+  /** The run was started on a Custom endpoint: its requests go to the one its account has now, or nowhere without one. */
+  endpoint: boolean;
   served: Map<string, number>;
   program: Agent;
 };

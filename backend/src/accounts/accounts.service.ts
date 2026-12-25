@@ -441,11 +441,20 @@ export class AccountsService implements OnApplicationBootstrap, OnModuleDestroy 
 
   /** The Codex homes in the data folder: the one every run shares, and each Codex account's folder. */
   codexHomes(): string[] {
+    return [path.join(this.dataDir, 'codex-home'), ...this.ownFolders(Agent.Codex)];
+  }
+
+  /** Each Cursor account's folder in the data folder, the home its CLI runs with. */
+  cursorHomes(): string[] {
+    return this.ownFolders(Agent.Cursor);
+  }
+
+  /** The folders of the agent's accounts that are in the data folder, so never one of the operator's own. */
+  private ownFolders(agent: Agent): string[] {
     const accounts = path.join(this.dataDir, 'accounts');
-    const own = this.rows(Agent.Codex).flatMap(({ configDir }) =>
+    return this.rows(agent).flatMap(({ configDir }) =>
       configDir !== null && path.dirname(configDir) === accounts ? [configDir] : [],
     );
-    return [path.join(this.dataDir, 'codex-home'), ...own];
   }
 
   /** The account's `CLAUDE_CONFIG_DIR`. */

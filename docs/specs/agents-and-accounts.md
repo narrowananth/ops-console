@@ -32,9 +32,9 @@ sign-ins, so an integration signed in once serves every account.
 5. The console's own tools reach Claude Code in process, and reach Codex and Cursor through the Console tools bridge, a
    stdio MCP server the daemon serves for that run only, proving itself with a per-run key. Its answers pass the
    daemon's masking.
-6. Every MCP server a Claude run of the same kind would get is handed to Codex in the run's config (`-c mcp_servers=…`)
-   and to Cursor in `session/new` or `session/load`. Header secrets reach the program through its environment, never
-   its arguments.
+6. Every MCP server a Claude run of the same kind would get is handed to Codex in the `config` of `thread/start` or
+   `thread/resume`, and to Cursor in `session/new` or `session/load`. Both requests go over stdin, so a server's
+   variables, headers and URL are never among the agent program's arguments.
 
 ### Harness
 
@@ -121,10 +121,16 @@ sign-ins, so an integration signed in once serves every account.
     `AGENT_CLI_CREDENTIAL_STORE=file`, so no sign-in reaches the Keychain. Browser sign-in is `cursor-agent login`, link
     sign-in the same with `NO_OPEN_BROWSER=1`; `cursor-agent status` names the email, `cursor-agent logout` signs out. A
     missing CLI answers 409 `tool_missing`; on macOS the dialog's Install runs Homebrew's `cursor-cli` cask, nothing
-    installs without that click, and elsewhere it says to install from Cursor's site.
+    installs without that click, and elsewhere it says to install from Cursor's site. A run also gets
+    `CURSOR_CONFIG_DIR`, the `.cursor` folder in the account's folder, so its conversation lies there
+    (`acp-sessions/<session id>`). Each run starts from a fresh copy of the operator's `cli-config.json`,
+    `permissions.json` and `acp-config.json`, taken from the folder Cursor would have used: `CURSOR_CONFIG_DIR` of the
+    account's Environment or the daemon's, else `cursor` in `XDG_CONFIG_HOME` (`~/.config`). The console writes nothing
+    there.
 30. Tokens and keys of the console's own sign-ins live in the Keychain as `agent:<agent>:<account id>` (ADR 0004). The
     daemon refreshes a token within 10 minutes of its end, one refresh per account at a time, writing the new tokens
-    before it uses them; a refresh the provider refuses signs the account out.
+    before it uses them; a refresh the provider refuses signs the account out. A sign-out while tokens are being saved
+    wins: they are deleted.
 31. Cancel (`DELETE /:id/logins`) stops a sign-in and deletes an account that never signed in, unless `?keep=true`
     (Skip for now). Closing the dialog keeps the sign-in waiting; the row's Show link or Show sign-in opens it again. An
     expired code or a page that never comes back also removes a never-signed-in account.
@@ -161,7 +167,8 @@ sign-ins, so an integration signed in once serves every account.
     `prompt_cache_retention` and `safety_identifier`. A Codex request for any other agent becomes a Messages request at
     the door, goes on that agent's route, and its answer becomes Responses events. A Claude Code request for a ChatGPT
     account is translated to the Responses API and back. On a Custom endpoint either request goes to that endpoint with
-    its own key, or with none when none is saved; the ChatGPT sign-in is sent only to ChatGPT.
+    its own key, or with none when none is saved; the ChatGPT sign-in is sent only to ChatGPT. The relay follows no
+    redirect, so the key reaches that address alone: a redirect is a 502 that names the endpoint.
 40. A harness agent's request goes to the agent's route (`accounts/harness/`): DeepSeek's OpenAI-compatible chat, Grok
     CLI's chat proxy (Responses API), Google Code Assist for Gemini, Cloud Code's daily endpoint for Antigravity. A 429
     limits the account until the wait the provider names (a minute without one; a day when xAI says its free usage is
@@ -177,12 +184,18 @@ sign-ins, so an integration signed in once serves every account.
 ### CLIProxy
 
 44. The `cliproxy` setting holds `enabled` and `address` (`http://127.0.0.1:8317` by default). An address off this
-    machine (`127.0.0.1`, `localhost` or `[::1]`, any port) is refused with `validation_failed` (ADR 0003).
+    machine (`127.0.0.1`, `localhost` or `[::1]`, any port) is refused with `validation_failed` (ADR 0003), and
+    `localhost` is read as `127.0.0.1`.
     `PUT /cliproxy/key` keeps CLIProxy's API key as `cliproxy:api-key`; no answer carries it. `DELETE /cliproxy/key`
-    removes it and turns CLIProxy off. `POST /cliproxy/checks` asks `<address>/v1/models` and stores `connected` (200),
-    `refused` (401, 403) or `unreachable`; `GET /cliproxy` reads `no_key` with no key and `unchecked` before the first
-    check. The daemon checks at start, on a key save and on a setting change.
+    removes it and turns CLIProxy off. `POST /cliproxy/checks` asks `<address>/v1/models`, following no redirect, and
+    keeps `connected` (200 with a model list), `refused` (401, 403) or `unreachable` (anything else);
+    `GET /cliproxy` reads `no_key` with no key and `unchecked` before the first check of that address. A key save checks
+    too. The daemon checks at start and on a setting change only while CLIProxy is on.
 45. Use CLIProxy turns on only once the last check is `connected`; turning it off never waits.
+    The key goes to no program of another user of this machine: the check is then `unreachable` and says so, and a run
+    fails with the same reason. macOS names the listener's user through `netstat` and `ps`, Linux in `/proc/net/tcp`;
+    root counts as the operator, since Docker's proxy runs as root. Where the OS does not say, as on Windows, the key is
+    sent.
 46. While it is on, every agent's runs send CLIProxy's key to it: Claude Code and the harness agents at its Messages API
     (Antigravity's prefix dropped), Codex with CLIProxy as its model provider (`/v1`, Responses API). DeepSeek, which
     CLIProxy has no sign-in for, does not run, and Cursor is paused. The console moves no run between accounts or agents
@@ -212,9 +225,9 @@ sign-ins, so an integration signed in once serves every account.
     refused with 422 `reserved_variable`: `HOME`, `PATH` and `OPS_CONSOLE_*` for all; for Claude Code and harness agents
     `CLAUDE_CONFIG_DIR`, the Anthropic credential and address variables, `CLAUDE_CODE_RESUME_INTERRUPTED_TURN`,
     `CLAUDE_CODE_MCP_STARTUP_WAIT_MS`, the default-model variables, `GH_TOKEN` and `BROWSER`; `CODEX_HOME` for Codex;
-    `AGENT_CLI_CREDENTIAL_STORE` and `NO_OPEN_BROWSER` for Cursor. A run whose environment names a proxy
-    (`HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY`, in either case) reaches this machine past it: the console adds
-    `localhost`, `127.0.0.1` and `::1` to `NO_PROXY` and `no_proxy` and keeps the hosts set there.
+    `AGENT_CLI_CREDENTIAL_STORE` and `NO_OPEN_BROWSER` for Cursor. Every run reaches this machine past an
+    outbound proxy, one that only Claude Code's own settings name too: the console adds `localhost`, `127.0.0.1` and
+    `::1` to `NO_PROXY` and `no_proxy` and keeps the hosts set there.
 53. Custom models (`PUT /:id/models`, up to 100) each have an id, an optional name and the efforts it takes. An id the
     agent already lists is 409 `model_exists`; one shaped like another agent's is 422. The id is sent without the
     console's prefix.
@@ -228,12 +241,13 @@ sign-ins, so an integration signed in once serves every account.
 56. An account with a Custom endpoint counts as signed in by it: its plan reads Custom endpoint, its row shows a CUSTOM
     ENDPOINT chip, and no usage is read for it. Every run on it goes through the relay whatever the hub, which sends to
     the endpoint with its key and moves none of its requests to another account; runs on other accounts never land on
-    it. The key goes to no other address: a request the endpoint's API cannot take is refused. A run on it that hits a
-    limit or has its key refused ends there: it moves to no other account or agent and is not armed to resume, and the
-    account stays signed in and active. Every automatic pick leaves the account out: the Smart pick, Auto-switch, the
-    move after a limit or a refused sign-in, and the hand-over from an account that signs out, is disabled or is
-    removed. It becomes active by Use. An agent whose only usable account it is still runs on it. With the relay not
-    listening such a run does not start: "sends to a Custom endpoint through the Console relay, which is not listening".
+    it. Once the endpoint or its account is removed, the run's requests are refused. The key goes to no other address: a
+    request the endpoint's API cannot take is refused. A run on it that hits a limit or has its key refused ends there:
+    it moves to no other account or agent and is not armed to resume, and the account stays signed in and active. Every
+    automatic pick leaves the account out: the Smart pick, Auto-switch, the move after a limit or a refused sign-in,
+    and the hand-over from an account that signs out, is disabled or is removed. It becomes active by Use. An agent
+    whose only usable account it is still runs on it. With the relay not listening such a run does not start: "sends to
+    a Custom endpoint through the Console relay, which is not listening".
 57. Settings are read when a run, sign-in or check starts; a process already running keeps what it started with.
 
 ### Switching

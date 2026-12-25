@@ -1,17 +1,20 @@
-import { createServer, type Server } from 'node:http';
+import { createServer, type RequestListener, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AccountsService } from '../src/accounts/accounts.service';
 import { CLIPROXY_KEY } from '../src/accounts/cliproxy.service';
 import { ResumeAtReset } from '../src/agent/resume-at-reset';
+import { StartupQueue } from '../src/common/startup-queue';
 import { KEYCHAIN, type Keychain } from '../src/keychain/keychain';
 import { type AgentDaemon, api, converse, startAgentDaemon } from './agent-fixtures';
+import { FakeKeychain } from './fakes/keychain';
 
 const KEY = 'sk-cliproxy-test';
 
 const running: AgentDaemon[] = [];
 const servers: Server[] = [];
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const daemon of running.splice(0)) await daemon.stop();
   for (const server of servers.splice(0)) await new Promise((resolve) => server.close(resolve));
 });
@@ -33,16 +36,22 @@ const SERVED = [
   { id: 'kimi-k3', owned_by: 'kimi' },
 ];
 
-/** A stand-in for CLIProxy: `/v1/models` answers 200 to `KEY` only. */
-async function fakeCliProxy(): Promise<string> {
-  const server = createServer((req, res) => {
+/** A program on a loopback port of its own; its address. */
+async function listenWith(answer: RequestListener): Promise<string> {
+  const server = createServer(answer);
+  servers.push(server);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
+/** A stand-in for CLIProxy: `/v1/models` answers 200 to `KEY` only. `asked` keeps the key of each request. */
+function fakeCliProxy(asked: (string | undefined)[] = []): Promise<string> {
+  return listenWith((req, res) => {
+    asked.push(req.headers['x-api-key'] as string | undefined);
     const ok = req.url === '/v1/models' && req.headers.authorization === `Bearer ${KEY}`;
     res.writeHead(ok ? 200 : 401, { 'content-type': 'application/json' });
     res.end(JSON.stringify(ok ? { data: SERVED } : { error: 'unauthorized' }));
   });
-  servers.push(server);
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
 const hub = async (daemon: AgentDaemon) => (await api(daemon).get('/cliproxy')).body.data;
@@ -70,6 +79,8 @@ describe('CLIProxy as the Claude account hub', () => {
       cliproxy: { enabled: false, address: 'http://localhost:9000' },
     });
     expect(local.status).toBe(200);
+    // `localhost` can lead to another listener than CLIProxy's: the key goes to 127.0.0.1.
+    expect((await hub(daemon)).address).toBe('http://127.0.0.1:9000');
   });
 
   it('keeps the key in the Keychain, never in an answer, and checks it against CLIProxy', async () => {
@@ -89,6 +100,75 @@ describe('CLIProxy as the Claude account hub', () => {
     expect(down.body.data).toMatchObject({
       status: 'unreachable',
       status_detail: 'Nothing answers at http://127.0.0.1:1',
+    });
+  });
+
+  it('sends the key while off only when the operator saves it or asks for a check', async () => {
+    const keychain = new FakeKeychain();
+    const first = await start({ keychain });
+    const asked: (string | undefined)[] = [];
+    const address = await fakeCliProxy(asked);
+    await api(first).put('/cliproxy/key', { key: KEY });
+    await api(first).patch('/settings', { cliproxy: { enabled: false, address } });
+    expect(await hub(first)).toMatchObject({ has_key: true, status: 'unchecked', checked_at: null });
+    await first.stop();
+
+    const again = await start({ keychain, dataDir: first.dataDir });
+    await new Promise<void>((resolve) => again.app.get(StartupQueue).add('test', resolve));
+    expect(await hub(again)).toMatchObject({ enabled: false, address, status: 'unchecked' });
+    expect((await api(again).post('/cliproxy/checks')).body.data.status).toBe('connected');
+    expect(asked).toEqual([KEY]);
+
+    // On, a change of the setting asks by itself.
+    await api(again).patch('/settings', { cliproxy: { enabled: true, address } });
+    await vi.waitFor(() => expect(asked).toEqual([KEY, KEY]));
+  });
+
+  // Windows does not say whose a listener is.
+  it.skipIf(process.platform === 'win32')(
+    "sends the key to no listener of another user's, in a check or a run",
+    async () => {
+      const daemon = await start();
+      const asked: (string | undefined)[] = [];
+      const address = await fakeCliProxy(asked);
+      await api(daemon).patch('/settings', { cliproxy: { enabled: true, address } });
+      // To the daemon, the stand-in's process now belongs to someone else.
+      vi.spyOn(process, 'getuid').mockReturnValue((process.getuid?.() ?? 0) + 1);
+
+      const saved = await api(daemon).put('/cliproxy/key', { key: KEY });
+      expect(saved.body.data).toMatchObject({
+        status: 'unreachable',
+        status_detail: `Another user of this machine listens at ${address}, so the key was not sent`,
+      });
+      expect((await converse(daemon, daemon.createSession(), 'hello')).state).toBe('failed');
+      expect(daemon.sdk.calls).toHaveLength(0);
+      expect((await api(daemon).get('/agent-accounts/models')).body.data).toEqual([]);
+      expect(asked).toEqual([]);
+
+      vi.restoreAllMocks();
+      expect((await api(daemon).post('/cliproxy/checks')).body.data.status).toBe('connected');
+    },
+  );
+
+  it('is connected only to a program that answers with a model list, and follows no redirect', async () => {
+    const daemon = await start();
+    const asked: (string | undefined)[] = [];
+    const elsewhere = await fakeCliProxy(asked);
+    const redirecting = await listenWith((req, res) =>
+      res.writeHead(307, { location: `${elsewhere}${req.url}` }).end(),
+    );
+    await api(daemon).patch('/settings', { cliproxy: { enabled: false, address: redirecting } });
+    const redirected = await api(daemon).put('/cliproxy/key', { key: KEY });
+    expect(redirected.body.data).toMatchObject({ status: 'unreachable', status_detail: 'CLIProxy answered 307' });
+    expect(asked).toEqual([]);
+
+    const page = await listenWith((_req, res) =>
+      res.writeHead(200, { 'content-type': 'text/html' }).end('<h1>Hi</h1>'),
+    );
+    await api(daemon).patch('/settings', { cliproxy: { enabled: false, address: page } });
+    expect((await api(daemon).post('/cliproxy/checks')).body.data).toMatchObject({
+      status: 'unreachable',
+      status_detail: `${page} answered with no model list, so it is not CLIProxy`,
     });
   });
 
