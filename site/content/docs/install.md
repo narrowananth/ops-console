@@ -132,6 +132,19 @@ curl -fsSL https://raw.githubusercontent.com/narrowananth/ops-console/main/insta
 
 The app cannot update itself on macOS until it is signed. Get each new version from the [Download](/download/) page and open it the same way.
 
+### The download warning on Windows
+
+The installer has no signing certificate yet, so Edge stops a copy you download with it and says it `isn't commonly downloaded`. To install it:
+
+1. In Edge's Downloads, open the menu beside the file and press Keep, then Show more and Keep anyway.
+2. Open the file. If Windows says `Windows protected your PC`, press More info, then Run anyway.
+
+The install script's own download gets no such warning. On a PC without Ops Console, this adds the console and the app:
+
+```
+$env:OPS_CONSOLE_DESKTOP = '1'; irm https://raw.githubusercontent.com/narrowananth/ops-console/main/install.ps1 | iex
+```
+
 ### Custom frontend
 
 View › Use Custom Frontend… shows the console's web UI from a development server or a build folder of your own checkout, such as `http://127.0.0.1:4555` or `frontend/dist`. A Custom frontend runs with your access, so use only code you trust. View › Restore Bundled Frontend goes back.

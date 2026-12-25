@@ -13,6 +13,7 @@ Find the message you see, then follow the fix. Run `ops-console doctor` first: i
 | `this Homebrew is the Intel one` | Install the native Homebrew in `/opt/homebrew` |
 | `cannot be replaced while it runs` (Windows) | Run `ops-console stop`, install again, then `ops-console start` |
 | `Apple could not verify "Ops Console" is free of malware` (macOS) | Follow [The first open on macOS](/docs/install/#the-first-open-on-macos) |
+| `isn't commonly downloaded` (Edge on Windows) | Follow [The download warning on Windows](/docs/install/#the-download-warning-on-windows) |
 | `running scripts is disabled on this system` (Windows) | Use the one-line `irm` install |
 
 ### The command is not found
