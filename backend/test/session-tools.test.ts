@@ -112,8 +112,9 @@ describe('the agent starts processes and uses the browser', () => {
     await ctx.idle(id);
     expect((await ctx.http.get('/approvals')).body.data).toEqual([]);
     expect(ctx.daemon.sdk.ran.map((call) => call.tool)).toEqual([PROCESS_OUTPUT_TOOL, STOP_PROCESS_TOOL]);
-    const log = (await ctx.http.get(`/action-log?session_id=${id}`)).body.data as { command: string }[];
+    const log = (await ctx.http.get(`/action-log?session_id=${id}`)).body.data as { command: string; target: string }[];
     expect(log.map((row) => row.command).join('\n')).toContain('process_output');
+    expect(log.map((row) => row.target)).toEqual(['session process', 'session process']);
   });
 
   it('runs browser_evaluate at once in every Access mode, with no Approval, and logs its script (23)', async () => {

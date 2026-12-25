@@ -77,6 +77,18 @@ describe('goals on Claude Code', () => {
     expect((await said(daemon, id)).join('\n')).toContain('[Compacted the conversation]');
   });
 
+  it('keeps plan mode through /compact and after it', async () => {
+    const daemon = await start();
+    const id = daemon.createSession({ access_mode: AccessMode.Full });
+    await api(daemon).patch(`/sessions/${id}`, { interaction_mode: InteractionMode.Plan });
+    await converse(daemon, id, 'plan the change');
+    daemon.sdk.script({ compactBoundary: true }, { text: 'Compacted.' });
+    await converse(daemon, id, '/compact');
+    await converse(daemon, id, 'go on with the plan');
+    expect(daemon.sdk.calls.map(({ options }) => options.permissionMode)).toEqual(['plan', 'plan', 'plan']);
+    expect((await view(daemon, id)).interaction_mode).toBe('plan');
+  });
+
   it('a goal command interrupts the running turn and starts next; Stop keeps a Claude goal', async () => {
     const daemon = await start();
     const id = daemon.createSession();
@@ -245,5 +257,25 @@ describe('goals and /compact on Codex', () => {
     const after = await converse(daemon, id, '/compact');
     expect(after.state).toBe('idle');
     expect(await codex.sent('thread/compact/start')).toHaveLength(1);
+  });
+
+  it('keeps plan mode through /compact and after it', async () => {
+    const { daemon, codex, id } = await codexDaemon();
+    await codex.script([[{ text: 'A plan.' }], [{ text: 'More of it.' }]]);
+    await api(daemon).patch(`/sessions/${id}`, { interaction_mode: InteractionMode.Plan });
+    await converse(daemon, id, 'plan the change');
+    await converse(daemon, id, '/compact');
+    await converse(daemon, id, 'go on with the plan');
+    expect(await codex.sent('thread/compact/start')).toHaveLength(1);
+    // The compaction and the message after it each resume the thread, which asks before a command or an edit.
+    expect((await codex.sent('thread/resume')).map((one) => one.params?.approvalPolicy)).toEqual([
+      'untrusted',
+      'untrusted',
+    ]);
+    expect((await codex.sent('turn/start')).map((one) => one.params?.collaborationMode)).toEqual([
+      expect.objectContaining({ mode: 'plan' }),
+      expect.objectContaining({ mode: 'plan' }),
+    ]);
+    expect((await view(daemon, id)).interaction_mode).toBe('plan');
   });
 });

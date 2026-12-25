@@ -20,7 +20,9 @@ export class MessageInterceptors {
     this.all.push(interceptor);
   }
 
-  handle(session: SessionRow, text: string, queuedAt: string | null): Intercepted | null {
+  /** A command or a confirm word is the operator's to give, so a message the console or an agent wrote is left alone. */
+  handle(session: SessionRow, text: string, byOperator: boolean, queuedAt: string | null): Intercepted | null {
+    if (!byOperator) return null;
     for (const interceptor of this.all) {
       const done = interceptor(session, text, queuedAt);
       if (done !== null) return done;

@@ -1,6 +1,7 @@
 import { readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
+import { Agent } from '@ops-console/shared';
 import { sql } from 'drizzle-orm';
 import { AccountsService } from '../accounts/accounts.service';
 import { ConsoleRelay } from '../accounts/console-relay';
@@ -9,6 +10,8 @@ import { StartupQueue } from '../common/startup-queue';
 import { clearedConversations, sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { sweepCodexThreads } from './codex-threads';
+import { sweepCursorSessions } from './cursor-sessions';
+import { AgentDrivers } from './drivers/agent-drivers';
 import { RunRegistry } from './runs';
 import { skillRunsDir } from './skill-plugin';
 import { Transcripts } from './transcripts';
@@ -74,6 +77,7 @@ export class Retention implements OnApplicationBootstrap, OnModuleDestroy {
     @Inject(RunRegistry) private readonly runs: RunRegistry,
     @Inject(ConsoleRelay) private readonly relay: ConsoleRelay,
     @Inject(DATA_DIR) private readonly dataDir: string,
+    @Inject(AgentDrivers) private readonly drivers: AgentDrivers,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -95,7 +99,8 @@ export class Retention implements OnApplicationBootstrap, OnModuleDestroy {
 
   /**
    * Deletes the transcripts of conversations no Session holds any more, such as one a first-message edit replaced, from
-   * the Console relay's home and every account folder, and the Codex threads from the Codex homes.
+   * the Console relay's home and every account folder, the Codex threads from the Codex homes and Codex's own database,
+   * and the Cursor conversations from the Cursor accounts' folders.
    */
   async sweepTranscripts(): Promise<number> {
     const held = new Set(
@@ -117,9 +122,20 @@ export class Retention implements OnApplicationBootstrap, OnModuleDestroy {
         .all()
         .flatMap((row) => (row.id === null ? [] : [row.id])),
     );
+    const onCursor = this.store.db
+      .select({ id: sessions.cursorSessionId })
+      .from(sessions)
+      .all()
+      .flatMap((row) => (row.id === null ? [] : [row.id]));
     const total =
       removed +
-      (await sweepCodexThreads(this.accounts.codexHomes(), new Set(threads), ORPHAN_TRANSCRIPT_DAYS * DAY_MS));
+      (await sweepCodexThreads(
+        this.accounts.codexHomes(),
+        new Set(threads),
+        ORPHAN_TRANSCRIPT_DAYS * DAY_MS,
+        async (ids) => this.drivers.of(Agent.Codex).deleteThreads?.(ids),
+      )) +
+      (await sweepCursorSessions(this.accounts.cursorHomes(), new Set(onCursor), ORPHAN_TRANSCRIPT_DAYS * DAY_MS));
     if (total > 0) this.logger.log(`deleted ${total} transcripts no Session holds`);
     return total;
   }

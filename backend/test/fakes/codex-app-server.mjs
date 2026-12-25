@@ -3,9 +3,9 @@
 // `node codex-app-server.mjs <state dir> [-c key=value]... app-server`.
 // The state dir holds `script.json` (the turns to play, in order, and the model catalog), `threads.json` (the threads
 // so far, kept between processes) and `log.jsonl` (every message the console sent, and each start).
-// An `mcp` step starts the stdio MCP server the `-c mcp_servers.<name>=…` override names, as Codex does: with only the
-// variables its `env_vars` lists forwarded, and calls one of its tools.
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+// An `mcp` step starts the stdio MCP server the thread's `config.mcp_servers` names, as Codex does: with its own `env` and
+// only the variables its `env_vars` lists forwarded, and calls one of its tools.
+import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -90,20 +90,8 @@ function parseToml(text) {
   return value();
 }
 
-/** The MCP servers the console handed this app-server, by name. */
-function mcpServers() {
-  const servers = {};
-  for (let index = 0; index < args.length - 1; index++) {
-    if (args[index] !== '-c') continue;
-    const entry = args[index + 1];
-    const eq = entry.indexOf('=');
-    const key = entry.slice(0, eq);
-    const value = parseToml(entry.slice(eq + 1));
-    if (key === 'mcp_servers') Object.assign(servers, value);
-    else if (key.startsWith('mcp_servers.')) servers[key.slice('mcp_servers.'.length)] = value;
-  }
-  return servers;
-}
+/** The MCP servers the console opened the thread with, by name. */
+let mcpServers = {};
 
 /** The `-c` override of `key`, parsed; undefined when the console set none. */
 function override(key) {
@@ -169,21 +157,38 @@ async function callProvider({ body, model, threadId, text }) {
   };
 }
 
-/** Starts the server as Codex does and calls one tool; `list` logs its tools first. */
-async function callMcp({ server, tool, arguments: input, list }) {
-  const config = mcpServers()[server];
+/** Starts the MCP server as Codex does, and closes it once `work` is done. */
+async function withMcp(server, work) {
+  const config = mcpServers[server];
   if (!config) throw new Error(`no MCP server ${server}`);
-  const env = { PATH: process.env.PATH, HOME: process.env.HOME };
+  const env = { PATH: process.env.PATH, HOME: process.env.HOME, ...config.env };
   for (const name of config.env_vars ?? []) if (process.env[name] !== undefined) env[name] = process.env[name];
   const client = new Client({ name: 'fake-codex', version: '0.178.0' });
   await client.connect(new StdioClientTransport({ command: config.command, args: config.args ?? [], env }));
   try {
-    if (list) log({ mcpTools: (await client.listTools()).tools });
-    return await client.callTool({ name: tool, arguments: input });
+    return await work(client);
   } finally {
     await client.close();
   }
 }
+
+/** Calls one tool; `list` logs its server's tools first. */
+const callMcp = ({ server, tool, arguments: input, list }) =>
+  withMcp(server, async (client) => {
+    if (list) log({ mcpTools: (await client.listTools()).tools });
+    return client.callTool({ name: tool, arguments: input });
+  });
+
+/** The approval policy the console opened the thread with. */
+let approvalPolicy = null;
+/** The folder it opened the thread in. */
+let threadCwd = '/work';
+/** Whether Codex asks before this MCP tool call: its policy asks, and the tool is not annotated read only. */
+const asksFirst = async ({ server, tool }) =>
+  approvalPolicy !== 'never' &&
+  (await withMcp(server, async (client) =>
+    (await client.listTools()).tools.every((one) => one.name !== tool || one.annotations?.readOnlyHint !== true),
+  ));
 
 const thread = (id, turns = []) => ({
   id,
@@ -267,21 +272,27 @@ async function playTurn(threadId, turnId, steps, input, model) {
         commandActions: [],
       };
       if (step.approval) {
-        const answer = await ask('item/commandExecution/requestApproval', {
-          kind: step.input ? 'writeStdin' : 'command',
-          threadId,
-          turnId,
-          itemId: id,
-          startedAtMs: Date.now(),
-          environmentId: null,
-          // Codex names the host alone when it asks about one.
-          command: step.host ? null : step.command,
-          cwd: '/work',
-          reason: step.reason ?? null,
-          networkApprovalContext: step.host ?? null,
-          additionalPermissions: step.access ?? null,
-        });
-        if (answer.result?.decision !== 'accept') {
+        // `parts` are the commands of a script Codex asks about one by one, all for the same item.
+        let decision = 'accept';
+        for (const command of step.parts ?? [step.command]) {
+          if (decision !== 'accept') break;
+          const answer = await ask('item/commandExecution/requestApproval', {
+            kind: step.input ? 'writeStdin' : 'command',
+            threadId,
+            turnId,
+            itemId: id,
+            startedAtMs: Date.now(),
+            environmentId: null,
+            // Codex names the host alone when it asks about one.
+            command: step.host ? null : command,
+            cwd: step.cwd ?? threadCwd,
+            reason: step.reason ?? null,
+            networkApprovalContext: step.host ?? null,
+            additionalPermissions: step.access ?? null,
+          });
+          decision = answer.result?.decision;
+        }
+        if (decision !== 'accept') {
           completed({ ...base, status: 'declined', aggregatedOutput: null, exitCode: null, durationMs: null });
           continue;
         }
@@ -324,45 +335,45 @@ async function playTurn(threadId, turnId, steps, input, model) {
         permissions: step.permissions,
       });
       log({ granted: answer });
-    } else if (step.mcp !== undefined) {
-      const id = itemId();
-      const base = {
-        type: 'mcpToolCall',
-        id,
-        server: step.mcp.server,
-        tool: step.mcp.tool,
-        arguments: step.mcp.arguments,
-      };
-      started({ ...base, status: 'inProgress', error: null, result: null });
-      let result = null;
-      let failure = null;
-      let action = 'accept';
-      if (step.approval) {
-        const answer = await ask('mcpServer/elicitation/request', {
-          threadId,
-          turnId,
-          serverName: step.mcp.server,
-          mode: 'form',
-          message: `Allow the ${step.mcp.server} MCP server to run tool "${step.mcp.tool}"?`,
-          requestedSchema: { type: 'object', properties: {} },
-          _meta: { codex_approval_kind: 'mcp_tool_call' },
+    } else if (step.mcp !== undefined || step.together !== undefined) {
+      // `together` holds the MCP calls of one message: each has started before Codex asks about the first.
+      const calls = (step.together ?? [step.mcp]).map((mcp) => ({
+        mcp,
+        base: { type: 'mcpToolCall', id: itemId(), server: mcp.server, tool: mcp.tool, arguments: mcp.arguments },
+      }));
+      for (const { base } of calls) started({ ...base, status: 'inProgress', error: null, result: null });
+      for (const { mcp, base } of calls) {
+        let result = null;
+        let failure = null;
+        let action = 'accept';
+        // `approval: 'policy'` asks when Codex itself would.
+        if (step.approval === 'policy' ? await asksFirst(mcp) : step.approval) {
+          const answer = await ask('mcpServer/elicitation/request', {
+            threadId,
+            turnId,
+            serverName: mcp.server,
+            mode: 'form',
+            message: `Allow the ${mcp.server} MCP server to run tool "${mcp.tool}"?`,
+            requestedSchema: { type: 'object', properties: {} },
+            _meta: { codex_approval_kind: 'mcp_tool_call', tool_name: mcp.tool, tool_params: mcp.arguments },
+          });
+          action = answer.result?.action;
+        }
+        try {
+          if (action !== 'accept') throw new Error('user rejected MCP tool call');
+          result = await callMcp(mcp);
+        } catch (error) {
+          failure = error instanceof Error ? error.message : String(error);
+        }
+        log({ mcpResult: result, mcpError: failure });
+        const failed = failure !== null || result?.isError === true;
+        completed({
+          ...base,
+          status: failed ? 'failed' : 'completed',
+          error: failed ? { message: failure ?? result.content?.[0]?.text ?? 'failed' } : null,
+          result,
         });
-        action = answer.result?.action;
       }
-      try {
-        if (action !== 'accept') throw new Error('user rejected MCP tool call');
-        result = await callMcp(step.mcp);
-      } catch (error) {
-        failure = error instanceof Error ? error.message : String(error);
-      }
-      log({ mcpResult: result, mcpError: failure });
-      const failed = failure !== null || result?.isError === true;
-      completed({
-        ...base,
-        status: failed ? 'failed' : 'completed',
-        error: failed ? { message: failure ?? result.content?.[0]?.text ?? 'failed' } : null,
-        result,
-      });
     } else if (step.exit !== undefined) {
       // The app-server dies mid-turn.
       process.exit(step.exit);
@@ -559,6 +570,9 @@ async function handle(message) {
       });
     }
     case 'thread/start': {
+      approvalPolicy = params.approvalPolicy;
+      threadCwd = params.cwd ?? threadCwd;
+      mcpServers = params.config?.mcp_servers ?? {};
       const threads = readJson('threads.json', {});
       const threadId = `thread-${Object.keys(threads).length + 1}`;
       threads[threadId] = [];
@@ -567,6 +581,9 @@ async function handle(message) {
     }
     case 'thread/resume':
     case 'thread/read': {
+      approvalPolicy = params.approvalPolicy ?? approvalPolicy;
+      threadCwd = params.cwd ?? threadCwd;
+      mcpServers = params.config?.mcp_servers ?? mcpServers;
       const threads = readJson('threads.json', {});
       const turns = threads[params.threadId];
       if (!turns) return fail(-32600, `no rollout found for thread id ${params.threadId}`);
@@ -582,6 +599,17 @@ async function handle(message) {
       threads[params.threadId] = turns.slice(0, at);
       writeFileSync(file('threads.json'), JSON.stringify(threads));
       return reply({ thread: thread(params.threadId, threads[params.threadId]) });
+    }
+    case 'thread/delete': {
+      // Codex finds a thread by its file, and takes it off its list with it.
+      const sessions = path.join(process.env.CODEX_HOME, 'sessions');
+      const files = existsSync(sessions) ? readdirSync(sessions, { recursive: true }) : [];
+      if (!files.some((name) => name.includes(params.threadId)))
+        return fail(-32600, `no rollout found for thread id ${params.threadId}`);
+      const threads = readJson('threads.json', {});
+      delete threads[params.threadId];
+      writeFileSync(file('threads.json'), JSON.stringify(threads));
+      return reply({});
     }
     case 'turn/start': {
       const script = readJson('script.json', { turns: [] });

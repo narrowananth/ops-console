@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { copyFile, mkdir, rename, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { MachineHost, onPath } from '../../machine/local-tools';
@@ -40,4 +42,32 @@ export function cursorEnv(home: string, own: Record<string, string> = {}): Recor
     HOME: home,
     AGENT_CLI_CREDENTIAL_STORE: 'file',
   };
+}
+
+/** Where Cursor keeps the operator's choices in its configuration folder: settings, allowlists and the ACP model. */
+const SETTINGS = ['cli-config.json', 'permissions.json', 'acp-config.json'];
+
+/**
+ * `cursorEnv` for a run. Cursor keeps its conversations in its configuration folder, so a run gets one in the account's
+ * folder, where deleting a Session finds them. The settings Cursor would have read stay the operator's: each run starts
+ * from a copy of them.
+ */
+export async function cursorRunEnv(home: string, own: Record<string, string> = {}): Promise<Record<string, string>> {
+  const env = cursorEnv(home, own);
+  const theirs =
+    env.CURSOR_CONFIG_DIR || process.env.CURSOR_CONFIG_DIR || path.join(env.XDG_CONFIG_HOME ?? '', 'cursor');
+  const folder = path.join(home, '.cursor');
+  await mkdir(folder, { recursive: true });
+  for (const name of SETTINGS) {
+    const copy = path.join(folder, name);
+    const next = `${copy}.${randomUUID()}`;
+    // Renamed into place, since another run of the account may be reading it. One the operator does not have goes.
+    const copied = await copyFile(path.join(theirs, name), next).then(
+      () => true,
+      () => false,
+    );
+    if (copied) await rename(next, copy);
+    else await rm(copy, { force: true });
+  }
+  return { ...env, CURSOR_CONFIG_DIR: folder };
 }

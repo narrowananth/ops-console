@@ -24,7 +24,8 @@ over a range.
    uses one.
 4. The Claude run's `env` carries `CLAUDE_CONFIG_DIR` (the Claude Code home through the relay, else the account's own
    folder), the relay or CLIProxy variables, the account's Environment, `GH_TOKEN` from the GitHub Connector when it
-   holds one, `CLAUDE_CODE_MCP_STARTUP_WAIT_MS` of 10 s (0 for a run that starts no MCP server), and
+   holds one, `CLAUDE_CODE_MCP_STARTUP_WAIT_MS` of 10 s (0 for a run that starts no MCP server),
+   `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` for a run that keeps no notes (Behavior 7), and
    `CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1` where Behavior 34 says.
 5. A run starts only the MCP servers its kind uses (`agent/mcp-scope.ts`). Servers the operator disabled and
    Connections with Access Level none are denied (`deniedMcpServers`). A server the last Signed-in check found signed
@@ -35,8 +36,14 @@ over a range.
    every run of an Alert Session on a clone of a URL the operator never imported (its Verification, its Fix, a message)
    load only the user's settings (`settingSources: ['user']`): no `.claude` settings, hooks, `.mcp.json` or CLAUDE.md
    from that code. On Codex such a run marks its folder untrusted (`projects.<folder>.trust_level`) and reads no project
-   document (`project_doc_max_bytes=0`). Cursor offers no option for it. A side chat follows its Session. Any other Repo
-   Session, and a Fix in an imported Repo, loads its project settings.
+   document (`project_doc_max_bytes=0`). Cursor offers no option for it: it loads the rules, AGENTS.md, CLAUDE.md, MCP
+   servers and permissions of the folder it starts in, so the console starts it outside the run's folder, whatever the
+   Session. A side chat follows its Session. Any other Repo Session, and a Fix in an imported Repo, loads its project
+   settings.
+   These runs and every Verification keep no notes, since every run of a Repo shares them. Claude Code loads and saves
+   none, and the notes folder it knows (`autoMemoryDirectory`) is one nothing reads, so a write to the Repo's notes
+   follows the Access mode like any other edit. Codex's memories are off (`features.memories=false`,
+   `memories.generate_memories=false`), whatever a config file says.
 8. A reply in a review thread runs read-only: no output folder and none of the console's own tools.
 9. Every run logs its start-up stages: set-up, the agent program with its MCP servers, the model.
 
@@ -76,14 +83,23 @@ over a range.
     Full `bypassPermissions` with `allowDangerouslySkipPermissions`. Full, the default, asks nothing. In the other three,
     Claude Code's own edit and command prompts reach the operator as Approvals. While the Interaction mode is plan the
     run uses `plan`, and every write it asks about is an Approval in any mode (`composer-and-conversation.md`).
-20. Codex and Cursor map their approval requests onto the same Access modes; Full allows at once.
+20. Codex and Cursor map their approval requests onto the same Access modes; Full allows at once. In plan mode Codex
+    gets Supervised's approval policy (`untrusted`) in every Access mode, so it asks before a command or an edit; the
+    first turn after plan mode gets the Access mode's own policy again. A Cursor call that carries a command is that
+    command, whatever kind Cursor gives it: a read with a command asks in the modes where a command does. Cursor may
+    send a command in parts, so the Approval and the Action Log row take the whole one from its permission request.
 21. Claude's own settings may turn modes off: `permissions.disableBypassPermissionsMode: "disable"` turns off Full,
     `disableAutoMode: "disable"` turns off Auto, read from the managed, user, remote and folder settings.
     `GET /sessions/:id/access-limits` lists them with the reason; the Access picker greys them, and a `PATCH` to one is
     409 `invalid_state`. The Access ceiling of a Managed policy also caps the mode.
-22. The console's own tools run at once in every mode, each with an Action Log row: `open_pull_request`,
+22. The console's own tools run at once in every Access mode, each with an Action Log row: `open_pull_request`,
     `start_process`, `join_repo`, `save_file`, `spawn_sessions`, `browser_evaluate`, `run_integration` and the Setup
-    tools. `save_file` writes anywhere the operator can and replaces a file of the same name.
+    tools. `save_file` writes anywhere the operator can and replaces a file of the same name. In plan mode Claude Code
+    and Codex ask before a console tool, and the question reaches the operator as an Approval. The tools annotated
+    `readOnlyHint` run at once there too: those that list or read, `query_new_relic`, `process_output`,
+    `wait_for_sessions` and the HTML render tools. `browser_wait_for` carries no such mark, because Claude Code runs
+    marked calls of one message side by side and the read after a wait needs the wait to be over. On Cursor a console
+    tool asks as Cursor's own permission request does (Behavior 20).
 23. `run_integration` runs any command of the five CLIs in the daemon, as the operator, in the Session's output folder,
     with an argument list and no shell. The CLI gets its home folder, PATH and, with Administrator access on,
     `SUDO_ASKPASS`; its output has stored secrets masked and is cut at 100,000 characters.
@@ -94,20 +110,29 @@ over a range.
 25. Before every shell call (Claude Code's Bash, PowerShell and Monitor, a Codex or Cursor command), MCP tool call and
     Skill load runs, an Action Log row exists with outcome `pending` (`PreToolUse` hook, which runs before every
     permission step), and so before each console tool that acts outside the run. After it the row is `ok` or `failed`; a
-    denied call is `denied`. On Cursor a console tool's row starts when the call reaches the console, so a call denied
-    before that leaves none. Kind: `git …` is `git`, `gh pr …` and `glab mr …` are `pr`, any other command is `shell`, a
-    Slack tool `message`, an Atlassian issue tool `ticket`, a Skill load `skill`, any other MCP tool `query`. File reads
-    and edits in the working folder are not logged; the diff shows them. WebFetch and WebSearch are not logged.
+    denied call is `denied`. On Cursor a console tool's row starts when the call reaches the console, or when the
+    operator denies it. A tool call from an MCP app's page has a row too, written before the daemon sends the call.
+    Kind: `git …` is `git`, `gh pr …` and `glab mr …` are `pr`, any other command is `shell`, a Slack tool `message`, an
+    Atlassian issue tool `ticket`, a Skill load `skill`, any other MCP tool `query`. File reads and edits in the working
+    folder are not logged; the diff shows them. WebFetch and WebSearch are not logged.
 26. Commands are masked before they are stored. The Action Log has no update or delete route and is never pruned. A
     stored secret of 6 characters or more is masked as it is, with the line ends a terminal prints, inside JSON text up
-    to four deep, URL-encoded and in base64.
+    to four deep (with the escapes of `JSON.stringify`, Go, Gson, Python, PHP or .NET), encoded for a URL or a form, and
+    in base64 or base64url, on its own or inside a longer text. Of a secret of several lines, each line of 20 or more
+    key characters is masked on its own too. Text that is cut, such as a title or a search snippet, is masked before the
+    cut, so no part of a secret is left at its end.
 27. An Approval is only one of Claude Code's (or Codex's, Cursor's) own `command` or `edit` prompts. It sets the Session
     `waiting_approval`; Approve lets that one call run, Deny sets the row `denied` and tells the agent no. Deciding one
     that is not `pending` is `invalid_state`. No Approval offers "Don't ask again". `prod_write` and `crucial` stay in
-    the type for older rows only. The card shows what will run: the command, the file of an edit, the access Codex asks for
-    (network, paths to read or write), the host a Codex command reaches, that Codex sends input to a command already
-    running, or a tool's name and input. Secrets in it are masked, and a card with a masked part says that part is hidden
-    and runs as written.
+    the type for older rows only. The card shows what will run: the command, the folder of a Codex command that runs
+    outside the Session's, the file of an edit, the access Codex asks for (network, paths to read or write), the host a
+    Codex command reaches, that Codex sends input to a command already running, or a tool's name and input. An edit on
+    Cursor shows each file's path with the removed and added lines, and says how many unchanged lines it leaves out. A
+    tool of another MCP Server shows its name alone, since its input may hold a secret the console does not know.
+    Secrets in a card are masked before any line is left out, and a card with a masked part says that part is hidden and
+    runs as written. Nothing on a card is out of sight: a character that is invisible or turns the text around shows as
+    its code (`\u202e`), and more than 3 blank lines or 80 blanks on a line show as `[200 blank lines]` or
+    `[3000 spaces]`.
 
 ### Streaming and ending
 
@@ -341,7 +366,8 @@ WebSocket: `session.output`, `session.finished` (`status`, `state`, `error_code`
 - `backend/test/agent-sessions.test.ts`: 1 to 3, 25 to 32. `run-options.test.ts`: 4 to 7, 17 to 19.
 - `agent-guards.test.ts`: 12, 14, 18, 22, 23, 25, 27, 40. `claude-mode-limits.test.ts`: 21. `codex-driver.test.ts`: 7,
   25, 27. `cursor-driver.test.ts`, `console-tools-bridge.test.ts`: 25, 27. `secret-mask.test.ts`,
-  `session-delegation.test.ts`: 26.
+  `session-delegation.test.ts`: 26. `agent-pages.test.ts`: 25 (an MCP app's call). `plain.test.ts`,
+  `frontend/e2e/composer-rich.spec.ts`: 27 (nothing out of sight).
 - `run-recovery.test.ts`: 32, 36 to 38. `resume-at-reset.test.ts`: 35. `agent-accounts.test.ts`: 33, 34.
 - `run-insight.test.ts`, `run-time.test.ts`: 42 to 47. `agent-runs-insights.test.ts`, `run-analytics.test.ts`: 48,
   50 to 56.

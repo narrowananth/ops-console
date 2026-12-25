@@ -84,7 +84,7 @@ operator rewind any prompt, with the files, from Turn checkpoints.
 21. Undo and redo step through the composer's own history: a word and its space, a pause of a second, a paste, a chip or
     a list or code edit are each one step. A send empties it.
 22. Send shortcut (Settings › Chat): Enter, mod+Enter once the message has a line break, or mod+Enter always. Hints and
-    placeholders name the key.
+    placeholders name the key. The repeats of a held key send nothing.
 23. Type-to-focus: a character typed or a paste made with the focus on nothing that takes text goes into the composer;
     keys a Keybinding claims, and keys in a terminal, panel, list, menu or dialog, stay. A side chat's composer leaves
     stray keys alone, and takes its shortcuts only while focused.
@@ -102,7 +102,8 @@ operator rewind any prompt, with the files, from Turn checkpoints.
     thumbnail or icon, name, size and ×. A file over 200 MB (413) or one that would leave the disk nearly full (507) is
     refused; an empty file is refused in its chip; a failed upload says why and the others stay.
 27. A file is kept in the Session's folder under the hash of its bytes; an image is served by the type its bytes show.
-    An Office, OpenDocument, RTF, EPUB or notebook file also gets its text read out beside it.
+    An Office, OpenDocument, RTF, EPUB or notebook file also gets its text read out beside it, unless it unpacks to
+    more than 128 MB in all, or a notebook is over 16 MB. The console keeps answering while it reads.
 28. A PNG, JPEG or WebP over 2000 px on its long edge is scaled down before upload unless Settings › Chat › Resize image
     attachments is off. An attached image opened from its chip offers Annotate (a pen in three colours, Undo, Clear,
     Save), which uploads the drawing in place.
@@ -176,8 +177,10 @@ operator rewind any prompt, with the files, from Turn checkpoints.
 
 ### Conversation commands
 
-46. `/side <question>` or `/btw <question>` starts a side chat and sends it the question; the Session gets no message and
-    its run goes on. A bare one starts an empty side chat.
+46. The console reads the commands below, and an Alert's confirm words (`monitor-and-fixes.md` 42), only in a message
+    the operator sends. A task, a reply or a report that an agent or the console writes goes to the agent as it is.
+    `/side <question>` or `/btw <question>` starts a side chat and sends it the question; the Session gets no message
+    and its run goes on. A bare one starts an empty side chat.
 47. `/goal <criteria>` sets the goal; `/goal` or `/goal edit` shows it; `/goal clear` removes it. On Claude Code (and the
     harness agents) the command is the prompt and the console follows Claude Code's replies ("Goal set", "Goal active",
     "Goal cleared", Stop hook checks); `/goal pause` and `/goal resume` are `invalid_state`. On Codex the console drives
@@ -191,7 +194,7 @@ operator rewind any prompt, with the files, from Turn checkpoints.
     what the last check found missing, with Clear and, on an agent that pauses goals, Resume.
 49. `/compact` goes to Claude Code as the prompt and shows "Compacted the conversation"; on Codex it calls
     `thread/compact/start`; Cursor refuses it. The messages before a compaction, typed or Claude Code's own, stay in the
-    conversation.
+    conversation. A Session in plan mode is still in it during and after a compaction, on both agents.
 50. `/clear` with no run going starts a fresh agent conversation in the same Session with no handoff; the goal goes, and
     what was said stays above a New session line. While a run goes it waits in the queue.
 51. Restart agent session (`/restart`, `session.restartAgent`) closes the spare agent process so the next message reads
@@ -209,8 +212,10 @@ operator rewind any prompt, with the files, from Turn checkpoints.
     with none left it ends at its limit, or does not start, and the operator can Retry.
 54. On Claude Code a plan run uses the `plan` permission mode and every edit or command reaches the operator as an
     Approval, Full access included. One exception: Claude Code may save its own notes for the Repo with no Approval, in
-    plan mode and in Supervised. `ExitPlanMode` is refused with t3code's message, the plan becomes a Plan card and the
-    run ends. On Codex every turn names its `collaborationMode`, and a completed `plan` item becomes the card.
+    plan mode and in Supervised, unless the run keeps no notes (`agent-runs.md` 7). `ExitPlanMode` is refused with
+    t3code's message, the plan becomes a Plan card and the run ends. On Codex every turn names its `collaborationMode`,
+    a plan turn asks before a command or an edit as in Supervised, and a completed `plan` item becomes the card. Both
+    agents ask before a console tool that does more than read (`agent-runs.md` 22).
 55. The Plan card shows the title from the plan's first heading ("Proposed plan" without one), the plan folded past 20
     lines or 900 characters to its first 10, Expand plan and Collapse plan, and Approve, Edit, Copy and Save. Approve sets
     default mode and sends `PLEASE IMPLEMENT THIS PLAN:` and the plan as the card holds it. Save writes it to the output
@@ -283,7 +288,8 @@ operator rewind any prompt, with the files, from Turn checkpoints.
 76. A move between agents shows a step "Moved from <agent> to <agent>"; its tip says how many items the Handoff left out.
     The page shows the operator's own words, never the Handoff.
 77. A version notice above every page names the page's and the daemon's versions when they differ.
-78. A message from another Session reads From Session with a link. A `spawn_sessions` call draws a Batch card: each
+78. A message from another Session reads From Session with a link, and shows its whole text also when that holds the tag
+    that marks such a message. A `spawn_sessions` call draws a Batch card: each
     Spawned Session with role, state, branch, pull request, result and whether its starter read it, open buttons, and
     Stop per run and for all.
 
@@ -312,9 +318,9 @@ operator rewind any prompt, with the files, from Turn checkpoints.
 84. A turn that changed at least 3 files or 50 lines opens the Diff panel on it when Settings › Diffs says so, unless the
     operator moved the panel during the turn.
 85. A side chat starts with the Session's Claude Code conversation up to its last finished reply (none when the Session
-    ran on Codex or Cursor or said nothing), in the Session's folder, model, effort, Access mode, harness and Opened Repos.
-    Every run is told which Session it asks beside, to change files only when asked, and to read the rest with
-    `read_session`. It is named "Side chat" until its first message names it.
+    ran on Codex or Cursor or said nothing), in the Session's folder, model, effort, Access mode, plan mode, harness and
+    Opened Repos. Every run is told which Session it asks beside, to change files only when asked, and to read the rest
+    with `read_session`. It is named "Side chat" until its first message names it.
 86. A side chat opens as a Right panel tab (or the main view, per Settings › Chat › Open side chats in, Cmd or Ctrl-click)
     with Context from, Add to chat (after its first message: a Session chip in the Session's next message), Open in main
     view, Delete side chat (asks first, off while it works) and Close side chat (which deletes one never used). Ask in
@@ -400,17 +406,20 @@ operator rewind any prompt, with the files, from Turn checkpoints.
 ## Safety
 
 The agent's reach does not change here. A pasted secret or a secret answer reaches the agent only as a Secret
-placeholder (ADR 0004). Plan mode narrows what Claude Code does without asking. Rewind writes only the Session's own
-folder and its hidden refs, never moves a branch or pushes. `save_file` writes anywhere the operator can, by copy, with an
-Action Log row. The Viewer never runs a file's script: the HTML frame is `sandbox="allow-scripts"` without
+placeholder (ADR 0004). Plan mode narrows what Claude Code and Codex do without asking. Rewind writes only the Session's
+own folder and its hidden refs, never moves a branch or pushes. `save_file` writes anywhere the operator can, by copy,
+with an Action Log row. The Viewer never runs a file's script: the HTML frame is `sandbox="allow-scripts"` without
 `allow-same-origin`, with a CSP admitting only the forwarder's hash and blocking every request, and the page's own
 refresh to another page is taken out. No address the console makes from a file of a Repo or an attached file runs the
 file's script when opened on its own: a picture in XML has a `data:` address, and Download has the type
 `application/octet-stream`. A page the agent shows with `html_render` or tries with `html_preview` runs its scripts and
 may load public `https` addresses. The daemon opens it in a headless Chrome of its own, in Chrome's sandbox except for a
-daemon that runs as root on Linux. No request there reaches a local or private address, also when a redirect leads to it
-or it is an IPv4 address written as IPv6, and the page cannot leave for another one. A WebSocket's address is not checked.
-`read_session` passes Masking.
+daemon that runs as root on Linux. That Chrome connects only through a proxy in the daemon, which looks up each name and
+connects to the address it checked, and it does not use the system's own proxy. No request, WebSocket or WebRTC call
+there reaches a local or private address, also when a redirect leads to it, the name changes its address or it is an
+IPv4 address written as IPv6. The page cannot leave for another one. An MCP app's request to call a tool or send a
+message waits in a dialog for the operator, and the dialog says when the console would read the message as a command or
+as an Alert's confirmation. The tool call has an Action Log row (`agent-runs.md` 25). `read_session` passes Masking.
 
 ## Database
 
@@ -473,17 +482,18 @@ not draw and Could not open.
 - `backend/test/drafts.test.ts`, `frontend/e2e/drafts.spec.ts`: 30, 31. `backend/test/document-text.test.ts`: the text
   of 27.
 - `backend/test/goals-and-compact.test.ts`: 47, 49 to 51. `transcripts-compaction.test.ts`: 49. `backend/test/turn-checkpoints.test.ts`,
-  `checkpoint-git.test.ts`: 60 to 65. `backend/test/side-chats.test.ts`: 85 to 87, 97.
+  `checkpoint-git.test.ts`: 60 to 65. `backend/test/side-chats.test.ts`: 46, 85 to 87, 97.
 - `backend/test/claude-tasks.test.ts`: 74's background shell. `backend/test/skill-kinds.test.ts`: 9, 63 (skill).
   `backend/test/workspace.test.ts`: 10. `codex-driver` and `cursor-driver` tests: 42, 47, 54, 65.
-- `frontend/e2e/composer-keys.spec.ts`: 1, 35 to 39, 41 to 44. `composer-rich.spec.ts`: 16 to 24.
+- `frontend/e2e/composer-keys.spec.ts`: 1, 22, 35 to 39, 41 to 44. `composer-rich.spec.ts`: 16 to 24.
   `context-chips.spec.ts`: 10 to 14, 32, 33. `skill-kinds.spec.ts`: 8, 9, 11. `question-panel.spec.ts`: 57 to 59.
   `plan-mode.spec.ts`: 3, 53, 55. `goals-and-compact.spec.ts`: 48, 50 to 52. `side-chats.spec.ts`: 85, 86.
   `output-viewer.spec.ts`, `code-blocks-and-outputs.spec.ts`, `viewer-parsers.spec.ts`: 71, 72, 82, 89 to 93.
   `workspace.spec.ts`: 1, 3, 26, 30, 63, 68 to 70. `workspace-wiring.spec.ts`: 73, 83, 88.
   `session-subagents.spec.ts`: 79, 80. `secret-request.spec.ts`: 58. `transcript-timeline.spec.ts`: 69, 70.
-- `backend/test/browser-html-preview.test.ts` (real Chrome), `agent-pages.test.ts`: the pages of `html_render` and
-  `html_preview` under Safety.
+- `backend/test/browser-html-preview.test.ts` (real Chrome), `agent-pages.test.ts`,
+  `frontend/e2e/html-renders-and-mcp-apps.spec.ts`: the pages of `html_render` and `html_preview`, and MCP apps, under
+  Safety.
 
 ## Rejected
 

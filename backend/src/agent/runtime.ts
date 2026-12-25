@@ -37,6 +37,7 @@ import {
   type Subagent,
   SubagentStatus,
   splitSessionMessage,
+  withMcpAppNotes,
 } from '@ops-console/shared';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
@@ -57,6 +58,7 @@ import { TriggersService } from '../triggers/triggers.service';
 import { refuseAboveCeiling } from './access-ceiling';
 import { AGENT_CONFIG, type AgentConfig } from './agent-config';
 import { removeCodexThreads } from './codex-threads';
+import { removeCursorSession } from './cursor-sessions';
 import type { SessionDelegation } from './delegation-tools';
 import {
   AGENT_EFFORTS,
@@ -158,8 +160,8 @@ export type RunOptions = {
   purpose?: RunPurpose;
   /** What the agent gets in place of the message text, for a message that names a skill. */
   prompt?: string;
-  /** The agent started this turn, not the operator: the kick-off message of a Session `spawn_sessions` made. */
-  spawned?: boolean;
+  /** The operator sent this message, so its commands and confirm words count; absent for text the console or an agent wrote. */
+  byOperator?: boolean;
   /** What the operator wrote of the message, whose `&name` opens a Repo; absent for text the console or an agent wrote. */
   typed?: string;
   /** When the operator sent a message that waited in the queue; absent for one sent now. */
@@ -299,7 +301,7 @@ function outcomeOf(result: RunResult, paused: boolean): RunOutcome {
 const joinLines = (one: string | null, two: string | null): string | null =>
   [one, two].filter((lines): lines is string => lines !== null && lines.trim() !== '').join('\n\n') || null;
 
-const firstLine = (text: string, max: number) => (text.trim().split('\n')[0] ?? '').slice(0, max);
+const firstLine = (text: string, max: number) => (maskSecrets(text).trim().split('\n')[0] ?? '').slice(0, max);
 
 /** Runs Sessions through their agents' drivers: one run per Session at a time, Sessions side by side. */
 /** Where an agent keeps a Session's conversation: Claude Code's transcript, Codex's thread or Cursor's turns. */
@@ -361,8 +363,9 @@ export class AgentRuntime implements OnModuleDestroy {
     resumes.use(async (sessionId) => {
       if (this.mayResume(sessionId)) await this.resumeRun(sessionId);
     });
-    // The conversation goes with its Session, from the Console relay's home, the Codex home and every account folder it
-    // was copied to, and so does a resume at the reset waiting for its run.
+    // The conversation goes with its Session, from the Console relay's home, the Codex home, Codex's own database, the
+    // Cursor account's folder and every account folder it was copied to, and so does a resume at the reset waiting for
+    // its run.
     sessions.onRemoved(async (id, row, cleared) => {
       for (const driver of this.drivers.all()) driver.dropWarm?.(id);
       this.resumes.cancel(id);
@@ -375,7 +378,9 @@ export class AgentRuntime implements OnModuleDestroy {
           ...this.accounts.all().map((account) => account.configDir),
         ]);
       }
+      if (row.cursorSessionId !== null) await removeCursorSession(this.accounts.cursorHomes(), row.cursorSessionId);
       const threads = conversations.flatMap((one) => (one.codexThreadId === null ? [] : [one.codexThreadId]));
+      await this.drivers.of(Agent.Codex).deleteThreads?.(threads);
       await removeCodexThreads(this.accounts.codexHomes(), new Set(threads));
     });
     this.slots = new RunSlots(config.jobRunLimit ?? DEFAULT_JOB_RUN_LIMIT);
@@ -664,8 +669,7 @@ export class AgentRuntime implements OnModuleDestroy {
         `This message is larger than ${modelName(session.model)} can take. Shorten it or pick a model with a larger window.`,
       );
     }
-    // A command is the operator's to type: a Spawned Session's task runs as text in that Session.
-    const intercepted = extra.spawned ? null : this.interceptors.handle(session, text, extra.queuedAt ?? null);
+    const intercepted = this.interceptors.handle(session, text, extra.byOperator ?? false, extra.queuedAt ?? null);
     if (intercepted !== null) return intercepted;
     this.openTagged(session, extra.typed);
     return { message_id: this.beginMessage(session, text, picked, extra).messageId };
@@ -1237,7 +1241,7 @@ export class AgentRuntime implements OnModuleDestroy {
       run.startSteers.push(text);
     } else {
       const notes = this.mcpApps.pendingNotes(session.id);
-      if (!(await run.steerInto(notes === null ? text : `${notes.text}\n\n${text}`))) return REFUSED_NOTE;
+      if (!(await run.steerInto(withMcpAppNotes(notes?.text ?? null, text)))) return REFUSED_NOTE;
       notes?.delivered();
     }
     run.parts.push({ kind: 'steer', text });
@@ -1308,7 +1312,7 @@ export class AgentRuntime implements OnModuleDestroy {
   ): Promise<Intercepted> {
     const session = this.sessions.get(sessionId);
     const handled = this.commands === null ? null : await this.commands.run(session, text, extra.typed);
-    return handled ?? this.send(sessionId, text, picked, extra);
+    return handled ?? this.send(sessionId, text, picked, { ...extra, byOperator: true });
   }
 
   /**

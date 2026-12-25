@@ -84,13 +84,16 @@ The Running tray in the sidebar follows every run that is going or ended unfinis
     "Works in" picks Worktree or Repo folder. Use previous branch (`composer.previousWorktree`) takes the branch of the
     newest Session in the Repo. The picked branch is kept per Repo. An error from Start shows under it and clears on the
     next pick.
-27. For No Repo: Start alone. A prompt link that opened the panel puts its prompt in the new Session's Draft and sets its
-    model, with a notice when the model is not available. A prompt link for a Session puts its prompt in that Session's
-    Draft. A link never sends. When its prompt holds a chip, or would replace a Draft, a dialog first shows the whole
-    prompt as plain text, and nothing changes unless the operator agrees. A prompt with no chip and no Draft to replace
-    asks nothing. Characters the message box would draw as nothing are taken out: format and control characters, tag
-    characters and variation selectors. Those that draw an emoji, a flag or a joined letter stay. The dialog and a
-    notice say when any were taken out.
+27. For No Repo: Start alone. A prompt link that opened the panel shows its prompt and model there before Start, then
+    puts the prompt in the new Session's Draft and sets its model, with a notice when the model is not available.
+    Closing the panel drops both. A prompt link for a Session puts its prompt in that Session's Draft. A link never
+    sends. When its prompt holds a chip, or would replace a Draft, a dialog first shows the whole prompt as plain text,
+    and nothing changes unless the operator agrees. A prompt with no chip and no Draft to replace asks nothing.
+    Characters the message box would draw as nothing are taken out: format and control characters, tag characters and
+    variation selectors. Those that draw an emoji, a flag or a joined letter stay. A stretch of blank space with over 80
+    characters, or with 3 or more empty lines, becomes one empty line, since it could push words out of the message
+    box's view. A prompt is cut at 8,000 characters. The dialog, the panel and a notice say what was taken out or cut,
+    and Copy prompt link says when it cut the Draft.
 
 ### Lifecycle
 
@@ -145,25 +148,28 @@ The Running tray in the sidebar follows every run that is going or ended unfinis
 ### Session copies the agent makes
 
 45. **Fork from this response**: a `repo` or `anonymous` Session with a Claude Code conversation forks at a finished agent
-    response into a new Session of the same kind, Repo, branch, model, effort and Access mode, titled "<title> (fork)",
-    with a fresh folder, the source's Turn checkpoints up to that response and a copy of its attached files. Refused with
-    `invalid_state` for other kinds, a Session with no conversation yet, or one that ran on Codex or Cursor; an unknown
-    response is `not_found`.
+    response into a new Session of the same kind, Repo, branch, model, effort, Access mode and plan mode, titled
+    "<title> (fork)", with a fresh folder, the source's Turn checkpoints up to that response and a copy of its attached
+    files. A fork of a Fix session, or of its side chat, names the same pull request and follows the same rules
+    ([pull-requests](pull-requests.md)). Refused with `invalid_state` for other kinds, a Session with no conversation
+    yet, or one that ran on Codex or Cursor; an unknown response is `not_found`.
 46. **Side chat**: see composer-and-conversation. It is a Session with `side_chat_of` set, left out of the inbox, its
     search, the Recent-Session switcher, `session.next`/`.previous` and the Needs you count. The Running tray shows its run.
 47. **Multiple-model send** (`POST /sessions/:id/fan-out`, 202): a new `repo` Session that has never run, not a PR
     Session, sends its first message to two or more models, no repeats. This Session takes the first; each other model
     gets a new `repo` Session on the same Repo, branch, effort and Access mode, with its own copy of the files, all started
     at once. The answer lists each model's Session id or error. Any other Session is `invalid_state`.
-48. **Spawned Sessions** (`spawn_sessions`): offered in an operator's chat in a `repo` or Anonymous Session that no Alert
-    made and no Session spawned. A side chat may start Sessions only when its Session may. Each entry names a Repo (name,
-    path or Git URL of an imported Repo), a task, and optionally a model, a Spawn role (implementation by default) and up
-    to 20 files attached to the Session or in its output folder. The task is plain text: a `/side` or `/btw` at its start
-    starts no side chat. The whole call is refused, nothing started, when an entry matches no Repo, two Repos, the
-    Session's own Repo, a Repo listed twice, a bad file, or when it would make more than 8 of the Session's Spawned
-    Sessions work at once.
-49. Each Spawned Session is a `repo` Session on the Repo's default branch, with the starter's effort and Access mode, its
-    first message the task plus a note: it is one of a batch, its role's duty (Implementation works on a new branch,
+48. **Spawned Sessions** (`spawn_sessions`): offered in an operator's chat in a `repo` or Anonymous Session that no
+    Alert made and no Session spawned. A side chat may start Sessions only when its Session may. Each entry names a Repo
+    (name, path or Git URL of an imported Repo), a task, and optionally a model, a Spawn role (implementation by
+    default) and up to 20 files attached to the Session or in its output folder. The task is plain text: the console
+    reads no command in it (`composer-and-conversation.md` 46). The whole call is refused, nothing started, when an
+    entry matches no Repo, two Repos, the Session's own Repo, a Repo listed twice, a bad file, or when it would make
+    more than 8 of the Session's Spawned Sessions work at once.
+49. Each Spawned Session is a `repo` Session on the Repo's default branch, with the starter's effort and Access mode, in
+    default Interaction mode. A starter in plan mode asks the operator before the `spawn_sessions` call, with each Repo
+    and task on the Approval; once approved, the Spawned Sessions edit files as their Access mode allows. The first
+    message is the task plus a note: it is one of a batch, its role's duty (Implementation works on a new branch,
     commits with hooks and calls `open_pull_request`; Research, Review and Test change nothing and report), and that its
     final reply goes back as its result. One that cannot start stays, failed, with the reason. A Spawned Session cannot
     spawn. The call writes an Action Log row; it may wait for results (`wait`, `timeout_seconds`).
@@ -246,9 +252,9 @@ The Running tray in the sidebar follows every run that is going or ended unfinis
 ## Safety
 
 Lifecycle actions write only the console's rows; Archive stops a run as Stop does. Auto-settle reads pull requests on the
-Git host as the operator and writes nothing there. `spawn_sessions` runs at once with no Approval, only in an operator's
-chat, never in a job, and only for imported Repos; each Spawned Session can push and open a pull request like any chat
-(ADR 0002), never force. `send_to_session` cannot reach a Session with a wider Access mode.
+Git host as the operator and writes nothing there. `spawn_sessions` runs at once with no Approval outside plan mode,
+only in an operator's chat, never in a job, and only for imported Repos; each Spawned Session can push and open a pull
+request like any chat (ADR 0002), never force. `send_to_session` cannot reach a Session with a wider Access mode.
 
 ## Database
 

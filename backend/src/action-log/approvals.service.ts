@@ -22,6 +22,9 @@ const SEQ = sql<number>`"approvals"."rowid"`;
 
 export type Decision = ApprovalStatus.Approved | ApprovalStatus.Denied;
 
+/** One file of an edit: its text before, null for a new file, and after. */
+export type FileChange = { path: string; before: string | null; after: string };
+
 /** An edit or a command Claude Code's Access mode asks about. */
 export type ApprovalRequest = {
   /** Null for an edit: the Action Log does not record edits. */
@@ -29,6 +32,8 @@ export type ApprovalRequest = {
   sessionId: string;
   kind: ApprovalKind;
   summary: string;
+  /** The files an edit writes, for an agent that shows the change nowhere else. */
+  changes?: FileChange[];
   /** The subagent whose tool call asked, when one did. */
   subagentId?: string | null;
 };
@@ -36,10 +41,46 @@ export type ApprovalRequest = {
 const HIDDEN_TEXT_WARNING =
   'Part of this is hidden as a secret, and it runs as written. Deny it unless you know what the hidden part is.';
 
-/** The summary with its secrets masked. A mask can hide a script inside a secret-looking value: say so. */
-function shownSummary(summary: string): string {
-  const shown = redact(maskSecrets(summary));
-  return shown === summary ? summary : `${shown}\n${HIDDEN_TEXT_WARNING}`;
+const linesOf = (text: string) => (text === '' ? [] : text.split('\n'));
+
+/**
+ * An edit as `-` and `+` lines, masked, without the lines both texts start and end with, whose number it gives. The
+ * texts are compared as they are: a changed line that reads the same once masked is shown. Every line is shown when a
+ * mask took a line break with it, since the masked lines are then no longer the ones compared.
+ */
+function changedLines(before: string, after: string, mask: (text: string) => string): string[] {
+  const [old, now] = [linesOf(before), linesOf(after)];
+  const [shownOld, shownNow] = [linesOf(mask(before)), linesOf(mask(after))];
+  let head = 0;
+  let tail = 0;
+  if (shownOld.length === old.length && shownNow.length === now.length) {
+    const shorter = Math.min(old.length, now.length);
+    while (head < shorter && old[head] === now[head]) head++;
+    while (tail < shorter - head && old.at(-1 - tail) === now.at(-1 - tail)) tail++;
+  }
+  return [
+    ...shownOld.slice(head, shownOld.length - tail).map((line) => `- ${line}`),
+    ...shownNow.slice(head, shownNow.length - tail).map((line) => `+ ${line}`),
+    ...(head + tail === 0 ? [] : [`Lines that stay the same and are not shown: ${head + tail}`]),
+  ];
+}
+
+/**
+ * The summary and the changes with their secrets masked, before any line is left out. A mask can hide a script inside a
+ * secret-looking value: say so.
+ */
+function shownSummary(summary: string, changes: FileChange[]): string {
+  let hidden = false;
+  const mask = (text: string) => {
+    const shown = redact(maskSecrets(text));
+    hidden ||= shown !== text;
+    return shown;
+  };
+  const lines = [
+    mask(summary),
+    ...changes.flatMap((one) => [mask(one.path), ...changedLines(one.before ?? '', one.after, mask)]),
+  ];
+  return [...lines, ...(hidden ? [HIDDEN_TEXT_WARNING] : [])].join('\n');
 }
 
 @Injectable()
@@ -55,7 +96,7 @@ export class ApprovalsService {
   /** Creates a `pending` Approval and resolves with the operator's decision. */
   request(request: ApprovalRequest): Promise<Decision> {
     const id = crypto.randomUUID();
-    const summary = shownSummary(request.summary);
+    const summary = shownSummary(request.summary, request.changes ?? []);
     const decision = new Promise<Decision>((resolve) => this.waiting.set(id, resolve));
     this.store.write((tx, emit) => {
       tx.insert(approvals)

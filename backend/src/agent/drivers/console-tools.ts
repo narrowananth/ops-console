@@ -14,7 +14,7 @@ import {
   sendToSessionInputSchema,
 } from '../delegation-tools';
 import type { FeedbackRecorder } from '../feedback-tool';
-import { HTML_RENDER_TOOL_NAME } from '../html-render-tool';
+import { HTML_RENDER_TOOL_NAME, htmlRenderInputSchema } from '../html-render-tool';
 import { HtmlRenders } from '../html-renders';
 import { type IntegrationInput, integrationInputSchema, runCli } from '../integration-cli';
 import { offersNewRelicQuery } from '../mcp-scope';
@@ -234,8 +234,9 @@ export class ConsoleTools {
       return { kind: ActionKind.Query, target: 'spawned sessions', command: stepText(toolName, toolInput) };
     }
     if (toolName === HTML_RENDER_TOOL_NAME) {
-      // The tool reads its call id from here: the page is kept under it, and the Session page finds it by it.
-      run.renderCallIds.push(stepId);
+      // The tool reads its call id from here: the page is kept under it, and the Session page finds it by it. A call
+      // whose input the tool refuses never takes its id.
+      if (htmlRenderInputSchema.safeParse(toolInput).success) run.renderCallIds.push(stepId);
       return null;
     }
     if (toolName === SET_THEME_TOOL) {
@@ -243,7 +244,9 @@ export class ConsoleTools {
       if (!parsed.success) return null;
       const { theme_id, theme, appearance } = parsed.data;
       const parts = [
-        theme_id === undefined ? null : `${theme ? 'publish and use' : 'use'} theme ${theme_id}`,
+        theme_id === undefined
+          ? null
+          : `${theme ? 'publish and use' : 'use'} theme ${theme_id}${theme?.css ? ' with Custom CSS' : ''}`,
         appearance === undefined ? null : `mode ${appearance}`,
       ].filter((part) => part !== null);
       return { kind: ActionKind.Query, target: 'theme', command: `set_theme ${parts.join(', ')}` };
@@ -312,7 +315,10 @@ export class ConsoleTools {
     if (toolName === NEW_RELIC_QUERY_TOOL) {
       return { kind: ActionKind.Query, target: 'New Relic', command: `NRQL ${redact(String(toolInput.nrql ?? ''))}` };
     }
-    if (BROWSER_QUIET_TOOLS.has(toolName) || toolName === PROCESS_OUTPUT_TOOL || toolName === STOP_PROCESS_TOOL) {
+    if (toolName === PROCESS_OUTPUT_TOOL || toolName === STOP_PROCESS_TOOL) {
+      return { kind: ActionKind.Query, target: 'session process', command: stepText(toolName, toolInput) };
+    }
+    if (BROWSER_QUIET_TOOLS.has(toolName)) {
       return { kind: ActionKind.Query, target: 'session browser', command: stepText(toolName, toolInput) };
     }
     return null;

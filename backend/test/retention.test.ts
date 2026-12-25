@@ -1,5 +1,6 @@
-import { mkdir, readdir, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Agent } from '@ops-console/shared';
 import { sql } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -7,6 +8,9 @@ import { AccountsService } from '../src/accounts/accounts.service';
 import { BATCH_ROWS, KEEP_DAYS, ORPHAN_TRANSCRIPT_DAYS, Retention } from '../src/agent/retention';
 import { STORE, type Store } from '../src/db/store';
 import { type AgentDaemon, api, gate, startAgentDaemon } from './agent-fixtures';
+import { tempDir } from './helpers';
+
+const FAKE_CODEX = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fakes', 'codex-app-server.mjs');
 
 const running: AgentDaemon[] = [];
 afterEach(async () => {
@@ -16,9 +20,10 @@ afterEach(async () => {
 const DAY = 86_400_000;
 
 async function start() {
-  const daemon = await startAgentDaemon();
+  const codexState = await tempDir();
+  const daemon = await startAgentDaemon({ codex: { command: process.execPath, args: [FAKE_CODEX, codexState] } });
   running.push(daemon);
-  return { daemon, store: daemon.app.get<Store>(STORE), retention: daemon.app.get(Retention) };
+  return { daemon, store: daemon.app.get<Store>(STORE), retention: daemon.app.get(Retention), codexState };
 }
 
 const count = (store: Store, table: string) =>
@@ -198,7 +203,7 @@ describe('sweeping transcripts no Session holds', () => {
 
 describe('sweeping Codex threads no Session holds', () => {
   it('deletes an old orphan, and keeps a recent one and one a Session, a cleared conversation or a held thread has', async () => {
-    const { daemon, store, retention } = await start();
+    const { daemon, store, retention, codexState } = await start();
     const { account } = await daemon.app.get(AccountsService).add(Agent.Codex);
     const session = daemon.createSession();
     const threadId = (n: number) => `019b0000-0000-7000-8000-00000000000${n}`;
@@ -241,9 +246,37 @@ describe('sweeping Codex threads no Session holds', () => {
       await writeFile(path.join(day, 'notes.jsonl'), '{}\n');
       await utimes(path.join(day, 'notes.jsonl'), old, old);
     }
+    const known = path.join(codexState, 'threads.json');
+    await writeFile(known, JSON.stringify(Object.fromEntries([held, orphan, orphanSubagent].map((id) => [id, []]))));
     expect(await retention.sweepTranscripts()).toBe(4);
+    // Codex deletes them from its own database too.
+    expect(Object.keys(JSON.parse(await readFile(known, 'utf8')))).toEqual([held]);
     const left = [held, cleared, subagent, nested, fresh, unreadable].map(name);
     for (const day of days) expect((await readdir(day)).sort()).toEqual(['notes.jsonl', ...left].sort());
+  });
+});
+
+describe('sweeping Cursor conversations no Session holds', () => {
+  it('deletes an old orphan, and keeps one a Session has, a recent one and a folder of another name', async () => {
+    const { daemon, store, retention } = await start();
+    const { account } = await daemon.app.get(AccountsService).add(Agent.Cursor);
+    const root = path.join(daemon.dataDir, 'accounts', account.id, '.cursor', 'acp-sessions');
+    const sessionId = (n: number) => `0b9c0000-0000-4000-8000-00000000000${n}`;
+    const [held, orphan, written] = [1, 2, 3].map(sessionId) as [string, string, string];
+    store.write((tx) =>
+      tx.run(sql`update sessions set cursor_session_id = ${held} where id = ${daemon.createSession()}`),
+    );
+    const old = new Date(Date.now() - (ORPHAN_TRANSCRIPT_DAYS + 1) * DAY);
+    for (const name of [held, orphan, written, 'notes']) {
+      const folder = path.join(root, name);
+      await mkdir(folder, { recursive: true });
+      await writeFile(path.join(folder, 'store.db'), 'the conversation');
+      // Writing to a file leaves its folder's own time as it was.
+      if (name !== written) await utimes(path.join(folder, 'store.db'), old, old);
+      await utimes(folder, old, old);
+    }
+    expect(await retention.sweepTranscripts()).toBe(1);
+    expect((await readdir(root)).sort()).toEqual([held, written, 'notes'].sort());
   });
 });
 

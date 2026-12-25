@@ -15,6 +15,7 @@ import { mcpTool, shellCommand } from '../action-log/classify';
 import { redact } from '../action-log/redact';
 import { maskSecrets } from '../secrets/secret-values';
 import { backgroundStartOf, taskNotificationOf } from './claude-tasks';
+import { CONSOLE_TOOLS_SERVER } from './console-tools-bridge';
 import { isGoalAcknowledgement } from './goals';
 import { HTML_RENDER_TOOL_NAME } from './html-render-tool';
 import { SPAWN_SESSIONS_TOOL, spawnSessionsInputSchema } from './pull-request-tool';
@@ -169,10 +170,16 @@ export function stepText(name: string, input: Record<string, unknown>, label?: S
   return typeof subject === 'string' ? `${name} ${subject}` : name;
 }
 
-/** What an Approval shows for a call: its command, or the whole input of a tool the console has no words for. */
+/**
+ * What an Approval shows for a call: its command, or the whole input of one of the console's own tools and of a tool the
+ * console has no words for. Another MCP Server's tool shows its name alone, since its input may hold a secret the
+ * console does not know.
+ */
 export function commandSummary(toolName: string, input: Record<string, unknown>): string {
   const command = shellCommand(toolName, input);
   if (command !== null) return `$ ${command}`;
+  if (toolName.startsWith(`mcp__${CONSOLE_TOOLS_SERVER}__`))
+    return `${stepText(toolName, input)}\n${JSON.stringify(input)}`;
   return toolName !== 'Skill' && toolCallOf(toolName, input, '').kind === ToolCallKind.Other
     ? `${toolName} ${JSON.stringify(input)}`
     : stepText(toolName, input);

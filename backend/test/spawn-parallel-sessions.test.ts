@@ -1,7 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { AccessMode, Effort, Model, SessionKind, splitAttachments } from '@ops-console/shared';
+import type { McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-sdk';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { AccessMode, Effort, InteractionMode, Model, SessionKind, splitAttachments } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   runSpawnSessions,
@@ -342,6 +345,50 @@ describe('spawn parallel Sessions', () => {
     const part = messages.flatMap((message) => message.parts).find((one) => one.kind === 'spawn');
     expect(part?.entries?.map((entry) => entry.repo)).toEqual(['web', ctx.repos.billing.dir]);
     expect(part?.call_id).not.toBe('');
+  });
+
+  it('asks before the call in plan mode, in Full access too, and ties a Session to the call the operator approved', async () => {
+    const ctx = await start();
+    const parent = await ctx.anonymous(AccessMode.Full);
+    await ctx.http.patch(`/sessions/${parent}`, { interaction_mode: InteractionMode.Plan });
+    const input = { sessions: [{ repo: 'web', task: 'Fix the cart total.' }] };
+    const spawn = { tool: SPAWN_SESSIONS_TOOL, input };
+    // Claude Code runs the tool itself once the call is allowed.
+    const runTool = async () => {
+      const server = ctx.daemon.sdk.calls[0]?.options.mcpServers?.['ops-console'] as McpSdkServerConfigWithInstance;
+      const [inside, outside] = InMemoryTransport.createLinkedPair();
+      await server.instance.connect(inside);
+      const client = new Client({ name: 'test', version: '1' });
+      await client.connect(outside);
+      await client.callTool({ name: 'spawn_sessions', arguments: input });
+      await client.close();
+    };
+    ctx.daemon.sdk.script(spawn, spawn, { act: runTool });
+    await ctx.http.post(`/sessions/${parent}/messages`, { text: 'split this across the Repos' });
+    for (const decision of ['denied', 'approved']) {
+      const [asked] = await until(
+        async () => (await ctx.http.get('/approvals?status=pending')).body.data as { id: string; summary: string }[],
+        (list) => list.length === 1,
+        'the Approval',
+      );
+      expect(asked?.summary).toContain('spawn_sessions');
+      expect((await ctx.session(parent)).spawned).toEqual([]);
+      await ctx.http.post(`/approvals/${asked?.id}/decision`, { decision });
+    }
+    const { spawned } = await until(
+      () => ctx.session(parent),
+      (one) => one.spawned.length === 1,
+      'the Session to start',
+    );
+    await ctx.idle(parent);
+    const messages = (await ctx.http.get(`/sessions/${parent}/messages`)).body.data as {
+      parts: { kind: string; call_id?: string }[];
+    }[];
+    const calls = messages.flatMap((message) => message.parts).filter((part) => part.kind === 'spawn');
+    expect(calls).toHaveLength(2);
+    expect(spawned[0].call_id).toBe(calls[1]?.call_id);
+    // The operator said yes to this Session's work, so it starts out of plan mode.
+    expect((await ctx.session(spawned[0].id)).interaction_mode).toBe(InteractionMode.Default);
   });
 
   it('does not let a spawned Session spawn, join or lose the single-Session flow (2, 15)', async () => {

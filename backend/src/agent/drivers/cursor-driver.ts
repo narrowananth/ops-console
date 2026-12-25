@@ -46,7 +46,7 @@ import { type SessionRow, SessionsService } from '../sessions.service';
 import { SETUP_INSTRUCTIONS } from '../setup-tools';
 import { type AgentDriver, type AttemptResult, modelsOf, SUPPORTS } from './agent-driver';
 import { ConsoleTools } from './console-tools';
-import { cursorEnv, findCursorAgent } from './cursor-cli';
+import { cursorRunEnv, findCursorAgent } from './cursor-cli';
 import { OperatorWaits } from './operator-waits';
 import { RunHost } from './run-host';
 import { RpcError, StdioRpc } from './stdio-rpc';
@@ -73,9 +73,25 @@ const permissionSchema = z.object({
     toolCallId: z.string(),
     title: z.string().optional(),
     kind: z.string().optional(),
+    content: z.array(z.unknown()).optional().catch(undefined),
     rawInput: z.unknown().optional(),
   }),
   options: z.array(z.object({ optionId: z.string(), kind: z.string() })),
+});
+
+/** The content block of a tool call that writes a file; `oldText` is null for a new one. */
+const diffSchema = z.object({
+  type: z.literal('diff'),
+  path: z.string(),
+  oldText: z.string().nullish(),
+  newText: z.string(),
+});
+
+/** A tool call's input when it calls an MCP Server's tool. */
+const mcpInputSchema = z.object({
+  providerIdentifier: z.string(),
+  toolName: z.string(),
+  args: z.record(z.string(), z.unknown()).optional(),
 });
 
 const sessionIdSchema = z.object({ sessionId: z.string() });
@@ -123,12 +139,24 @@ function commandOf(rawInput: unknown): string | null {
   return Array.isArray(command) ? command.filter((one) => typeof one === 'string').join(' ') : null;
 }
 
+/** The whole command a permission request is for: Cursor writes it as the title, between backticks. */
+function askedCommand(toolCall: { title?: string; kind?: string }): string | null {
+  const title = toolCall.kind === 'execute' ? /^`([\s\S]*)`$/.exec(toolCall.title ?? '') : null;
+  return title?.[1]?.replaceAll('\\`', '`') ?? null;
+}
+
+/** Whether a tool call's input is a theme with Custom CSS, whose line in the card's JSON is easy to miss. */
+const carriesThemeCss = (rawInput: unknown): boolean =>
+  Boolean((rawInput as { theme?: { css?: unknown } | null } | null)?.theme?.css);
+
 /** What one attempt tracks: the text part streaming now, and the steps it opened. */
 type Attempt = {
   account: AccountRow;
   text: number | null;
   opened: Set<string>;
-  /** The command of each call Cursor named one for, by the call's id. */
+  /** The last input Cursor gave for each call, by the call's id: its permission requests come without one. */
+  inputs: Map<string, unknown>;
+  /** The command of each call that ran one or asked to, by the call's id. */
   commands: Map<string, string>;
   /** The commands of the `start_process` calls the bridge is running and has a row for. */
   starting: Set<string>;
@@ -246,6 +274,7 @@ export class CursorDriver implements AgentDriver {
       account,
       text: null,
       opened: new Set(),
+      inputs: new Map(),
       commands: new Map(),
       starting: new Set(),
       replaying: false,
@@ -255,10 +284,12 @@ export class CursorDriver implements AgentDriver {
         ? null
         : await this.bridges.start(consoleTools.server, this.consoleCallRecorder(run, state));
     const servers = await this.mcpServers(run, bridge?.key ?? null, logSource);
+    // Not started in the run's folder: Cursor loads the rules, MCP servers and permissions of the folder it starts in,
+    // and those of a pull request's code are other people's.
     const server = StdioRpc.spawn(
       cli.command,
       [...cli.args, ...tokenizeCliArgs(account.launchArgs), 'acp'],
-      cursorEnv(account.configDir, await this.accounts.envFor(account)),
+      await cursorRunEnv(account.configDir, await this.accounts.envFor(account)),
       "Cursor's ACP server",
       true,
     );
@@ -485,6 +516,7 @@ export class CursorDriver implements AgentDriver {
         if (update.title || update.rawInput) {
           this.open(run, state, update.toolCallId, update.title, update.kind, update.rawInput);
         }
+        if (update.status !== undefined && update.status !== 'pending') this.logCommand(run, state, update.toolCallId);
         if (update.status === 'completed') this.close(run, update.toolCallId, 'ok');
         else if (update.status === 'failed') this.close(run, update.toolCallId, 'failed');
         return;
@@ -493,8 +525,8 @@ export class CursorDriver implements AgentDriver {
   }
 
   /**
-   * Keeps the Action Log rows of the console's own tools. Cursor's messages do not tell which tool a call is for, so the
-   * row starts where the call reaches the console. A `start_process` call whose command Cursor also names has one row.
+   * Keeps the Action Log rows of the console's own tools, each from where its call reaches the console. A
+   * `start_process` call whose command Cursor also names has one row.
    */
   private consoleCallRecorder(run: Run, state: Attempt): CallRecorder {
     return (name, args) => {
@@ -517,7 +549,7 @@ export class CursorDriver implements AgentDriver {
     };
   }
 
-  /** Opens a tool call's run step and, once a message names its command, its Action Log row; each once. */
+  /** Opens a tool call's run step, once, and keeps the input Cursor gives with each message. */
   private open(
     run: Run,
     state: Attempt,
@@ -526,16 +558,23 @@ export class CursorDriver implements AgentDriver {
     kind: string | undefined,
     rawInput: unknown,
   ): void {
-    const command = commandOf(rawInput);
-    if (command !== null && !state.commands.has(id)) {
-      state.commands.set(id, command.trim());
-      const call = state.starting.has(command.trim()) ? null : classifyCall('Bash', { command }, run.workingDir);
-      if (call) run.toolRows.set(id, this.actionLog.start({ sessionId: run.sessionId, ...call }));
-    }
+    if (rawInput !== undefined) state.inputs.set(id, rawInput);
     if (state.opened.has(id)) return;
     state.opened.add(id);
     const tool = kind === 'execute' ? 'Bash' : kind === 'edit' ? 'Edit' : (title ?? kind ?? 'Tool');
-    this.steps.start(run, { id, agentId: null, tool, summary: title ?? command ?? tool });
+    this.steps.start(run, { id, agentId: null, tool, summary: title ?? commandOf(rawInput) ?? tool });
+  }
+
+  /**
+   * Opens the Action Log row of a call's command, once, as the call runs or asks to: until then Cursor may still be
+   * writing the command, and names a part of it.
+   */
+  private logCommand(run: Run, state: Attempt, id: string): void {
+    const command = commandOf(state.inputs.get(id));
+    if (command === null || state.commands.has(id)) return;
+    state.commands.set(id, command.trim());
+    const call = state.starting.has(command.trim()) ? null : classifyCall('Bash', { command }, run.workingDir);
+    if (call) run.toolRows.set(id, this.actionLog.start({ sessionId: run.sessionId, ...call }));
   }
 
   private close(run: Run, id: string, outcome: 'ok' | 'denied' | 'failed'): void {
@@ -551,10 +590,25 @@ export class CursorDriver implements AgentDriver {
     if (row) this.actionLog.finish(row, outcome === 'denied' ? ActionOutcome.Denied : ActionOutcome.Failed, error);
   }
 
+  /** The row of a console tool call the operator declined, which never reaches the console. */
+  private logDeclined(run: Run, id: string, input: unknown): void {
+    const call = mcpInputSchema.safeParse(input).data;
+    if (call?.providerIdentifier !== CONSOLE_TOOLS_SERVER || run.toolRows.has(id)) return;
+    const toolName = `mcp__${CONSOLE_TOOLS_SERVER}__${call.toolName}`;
+    // The call never runs, so its id must not wait in the run's lists for a tool to take it.
+    const logged = this.tools.loggedCall(
+      { ...run, spawnCallIds: [], renderCallIds: [] },
+      toolName,
+      call.args ?? {},
+      id,
+    );
+    if (logged) run.toolRows.set(id, this.actionLog.start({ sessionId: run.sessionId, ...logged }));
+  }
+
   /**
    * ACP's own requests: a permission is answered by the Session's Access mode (Full access allows all; Auto-accept edits
-   * allows edits; reads run in every mode) or asked as an Approval, the console's own tools included: Cursor names a
-   * call by text the agent writes, which cannot tell them apart. The console offers no file system or terminal.
+   * allows edits; reads run in every mode) or asked as an Approval, the console's own tools included. A call that
+   * carries a command is that command, whatever kind Cursor gives it. The console offers no file system or terminal.
    */
   private async requested(run: Run, state: Attempt, method: string, params: unknown): Promise<unknown> {
     if (method !== 'session/request_permission') throw new RpcError(method, -32601, 'not offered by the console');
@@ -575,33 +629,51 @@ export class CursorDriver implements AgentDriver {
     const kind = toolCall.kind ?? 'other';
     // A turn the operator stopped answers no permission: ACP takes `cancelled` after `session/cancel`.
     if (run.stopped) return { outcome: { outcome: 'cancelled' } };
-    this.open(run, state, toolCall.toolCallId, toolCall.title, toolCall.kind, toolCall.rawInput);
+    const whole = askedCommand(toolCall);
+    const rawInput = whole === null ? toolCall.rawInput : { command: whole };
+    this.open(run, state, toolCall.toolCallId, toolCall.title, toolCall.kind, rawInput);
+    this.logCommand(run, state, toolCall.toolCallId);
+    const input = state.inputs.get(toolCall.toolCallId);
+    const command = commandOf(input);
+    const edits = command === null && kind === 'edit';
     if (
       run.accessMode === AccessMode.Full ||
-      READ_KINDS.has(kind) ||
-      (kind === 'edit' && run.accessMode === AccessMode.AcceptEdits)
+      (command === null && READ_KINDS.has(kind)) ||
+      (edits && run.accessMode === AccessMode.AcceptEdits)
     ) {
       return answer(true);
     }
-    const command = commandOf(toolCall.rawInput);
-    const name = toolCall.title ?? `Cursor asks to ${kind}`;
+    const mcp = mcpInputSchema.safeParse(input).data;
+    // Another MCP Server's input is left out: it may hold a secret the console does not know.
+    const shown = mcp === undefined ? input : mcp.providerIdentifier === CONSOLE_TOOLS_SERVER ? mcp.args : undefined;
+    const name = mcp
+      ? `${run.serverLabel?.(mcp.providerIdentifier) ?? mcp.providerIdentifier}: ${mcp.toolName}`
+      : (toolCall.title ?? `Cursor asks to ${kind}`);
+    const changes = (toolCall.content ?? []).flatMap((block) => {
+      const diff = diffSchema.safeParse(block).data;
+      return diff ? [{ path: diff.path, before: diff.oldText ?? null, after: diff.newText }] : [];
+    });
     const decision = await this.waits.ask(
       run,
       {
         actionLogId: run.toolRows.get(toolCall.toolCallId) ?? null,
         sessionId: run.sessionId,
-        kind: kind === 'edit' ? ApprovalKind.Edit : ApprovalKind.Command,
-        // The title is text the agent writes, so the input stands beside it. An edit is read in the Session's changes.
+        kind: edits ? ApprovalKind.Edit : ApprovalKind.Command,
+        // The title is text the agent writes, so the change or the input stands beside it.
         summary:
           command !== null && kind === 'execute'
             ? commandSummary('Bash', { command })
-            : (command === null && kind === 'edit') || toolCall.rawInput === undefined
+            : (edits && changes.length > 0) || shown === undefined
               ? name
-              : `${name}\n${JSON.stringify(toolCall.rawInput)}`,
+              : `${name}\n${carriesThemeCss(shown) ? 'This theme carries Custom CSS, which can restyle any part of the page.\n' : ''}${JSON.stringify(shown)}`,
+        changes,
       },
       toolCall.toolCallId,
     );
-    if (decision !== ApprovalStatus.Approved) this.close(run, toolCall.toolCallId, 'denied');
+    if (decision !== ApprovalStatus.Approved) {
+      this.logDeclined(run, toolCall.toolCallId, input);
+      this.close(run, toolCall.toolCallId, 'denied');
+    }
     return answer(decision === ApprovalStatus.Approved);
   }
 

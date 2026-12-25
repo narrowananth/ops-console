@@ -178,6 +178,30 @@ describe('What a run may do (ADR 0002)', () => {
     await runtime.runFor(id, 'review', null, { projectSettings: false }).finished;
     expect(daemon.sdk.calls.at(-1)?.options.settingSources).toEqual(['user']);
   });
+
+  it('keeps Claude Code’s notes on a Session, and off a Verification and a run on pull request code', async () => {
+    const daemon = await start();
+    const runtime = daemon.app.get(AgentRuntime);
+    /** The switch for the notes, and the folder Claude Code may write to without asking. */
+    const notes = () => {
+      const { env, settings } = daemon.sdk.calls.at(-1)?.options ?? {};
+      if (typeof settings !== 'object') throw new Error('the run has no settings');
+      return { off: env?.CLAUDE_CODE_DISABLE_AUTO_MEMORY, folder: settings.autoMemoryDirectory };
+    };
+    const id = daemon.createSession();
+    await converse(daemon, id, 'go');
+    expect(notes()).toEqual({ off: undefined, folder: undefined });
+
+    const elsewhere = { off: '1', folder: path.join(daemon.dataDir, 'skill-runs', 'no-notes') };
+    await runtime.runFor(id, 'review', null, { projectSettings: false }).finished;
+    expect(notes()).toEqual(elsewhere);
+    await runtime.runFor(id, 'verify', null, { projectSettings: true, purpose: RunPurpose.Verify }).finished;
+    expect(notes()).toEqual(elsewhere);
+
+    // The operator's next message in the Session has them again.
+    await converse(daemon, id, 'and now');
+    expect(notes()).toEqual({ off: undefined, folder: undefined });
+  });
 });
 
 describe('&name in a message', () => {
@@ -390,7 +414,7 @@ describe('&name in a message', () => {
     await runtime.runFor(id, 'read &billing', null, { purpose: RunPurpose.Verify }).finished;
     expect(await opened(daemon, id)).toEqual([]);
     daemon.sdk.script({ text: 'ok' });
-    runtime.send(id, 'read &billing', undefined, { spawned: true });
+    runtime.send(id, 'read &billing');
     await until(
       async () => (await api(daemon).get(`/sessions/${id}`)).body.data.state,
       (state) => state === 'idle',

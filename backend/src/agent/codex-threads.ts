@@ -68,12 +68,14 @@ async function parentOf(file: string): Promise<string | null> {
 
 /**
  * Deletes the threads that no Session holds and that nothing wrote for `olderThanMs`. A subagent's thread stays while
- * the thread that started it is held, and a file whose first line cannot be read stays. Returns how many went.
+ * the thread that started it is held, and a file whose first line cannot be read stays. `forget` gets the ids before
+ * the files go. Returns how many went.
  */
 export async function sweepCodexThreads(
   homes: string[],
   held: ReadonlySet<string>,
   olderThanMs: number,
+  forget: (ids: string[]) => Promise<void>,
 ): Promise<number> {
   const before = Date.now() - olderThanMs;
   const files = await threadFiles(homes);
@@ -89,13 +91,14 @@ export async function sweepCodexThreads(
     }
     return false;
   };
-  const gone: string[] = [];
+  const gone: ThreadFile[] = [];
   for (const { file, id } of files) {
     const info = await stat(file).catch(() => null);
     if (info === null || info.mtimeMs >= before) continue;
-    if (!(await isHeld(id).catch(() => true))) gone.push(file);
+    if (!(await isHeld(id).catch(() => true))) gone.push({ file, id });
   }
   // Deleted at the end: a subagent's thread is judged by the file of the thread above it.
-  for (const file of gone) await rm(file, { force: true });
+  await forget(gone.map(({ id }) => id));
+  for (const { file } of gone) await rm(file, { force: true });
   return gone.length;
 }

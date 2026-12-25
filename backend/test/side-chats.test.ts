@@ -1,8 +1,9 @@
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { Inject, Injectable, Module } from '@nestjs/common';
-import { SessionKind } from '@ops-console/shared';
+import { AccessMode, InteractionMode, SessionKind } from '@ops-console/shared';
 import { afterEach, describe, expect, it } from 'vitest';
+import { AgentRuntime } from '../src/agent/runtime';
 import { SessionKinds } from '../src/agent/session-kinds';
 import { SessionsService } from '../src/agent/sessions.service';
 import { type AgentDaemon, api, converse, gate, startAgentDaemon, until } from './agent-fixtures';
@@ -95,9 +96,10 @@ describe('side chats', () => {
     const hold = gate();
     daemon.sdk.script({ wait: hold.promise }, { text: 'Main work done.' });
     await api(daemon).post(`/sessions/${parent}/messages`, { text: 'refactor the handler' });
+    // Its run has taken the script that waits, so the side chat gets the next one.
     await until(
-      () => view(daemon, parent),
-      (session) => session.state === 'working',
+      () => daemon.sdk.calls.length,
+      (calls) => calls === 1,
       'the Session to work',
     );
 
@@ -135,6 +137,36 @@ describe('side chats', () => {
       true,
       false,
     ]);
+  });
+
+  it('plans when its Session does, and asks the operator before an edit', async () => {
+    const daemon = await start();
+    const parent = daemon.createSession({ access_mode: AccessMode.Full });
+    await api(daemon).patch(`/sessions/${parent}`, { interaction_mode: InteractionMode.Plan });
+    await converse(daemon, parent, 'plan the fix');
+
+    const made = await api(daemon).post(`/sessions/${parent}/messages`, { text: '/side fix it' });
+    const chat = made.body.data.side_chat_id;
+    await until(
+      () => said(daemon, chat),
+      (lines) => lines.at(-1) === 'agent: Done.',
+      'the side chat to answer',
+    );
+    expect((await view(daemon, chat)).interaction_mode).toBe('plan');
+    expect(daemon.sdk.calls.map((call) => call.options.permissionMode)).toEqual(['plan', 'plan']);
+  });
+
+  it('reads a command only in a message the operator sent', async () => {
+    const daemon = await start();
+    const parent = daemon.createSession();
+    daemon.app.get(AgentRuntime).send(parent, '/side what is a retry budget?');
+    await until(
+      () => said(daemon, parent),
+      (lines) => lines.length === 2,
+      'the Session to answer',
+    );
+    expect(await said(daemon, parent)).toEqual(['user: /side what is a retry budget?', 'agent: Done.']);
+    expect((await view(daemon, parent)).side_chats).toEqual([]);
   });
 
   it('is deleted with its Session, and archived and unarchived with it', async () => {

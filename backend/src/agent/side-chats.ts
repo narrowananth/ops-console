@@ -65,6 +65,7 @@ export class SideChats {
     const chat = this.sessions.write(row.id, {
       title: SIDE_CHAT_TITLE,
       harness: parent.harness,
+      interactionMode: parent.interactionMode,
       extraRepoIds: parent.extraRepoIds,
       ...(parent.kind === SessionKind.Anonymous ? { branch: parent.branch } : {}),
     });

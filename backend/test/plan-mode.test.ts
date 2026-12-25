@@ -16,6 +16,7 @@ import {
   type AgentDaemon,
   api,
   converse,
+  gate,
   signIn,
   startAgentDaemon,
   startWithGeminiAccount,
@@ -93,6 +94,37 @@ describe('plan mode on Claude Code (plan-mode)', () => {
     await converse(daemon, id, 'go again');
     expect(daemon.sdk.calls[1]?.options.permissionMode).toBe('bypassPermissions');
     expect(daemon.sdk.ran.map((one) => one.tool)).toEqual(['Edit']);
+    expect((await api(daemon).get('/approvals')).body.data).toHaveLength(1);
+  });
+
+  it('asks the operator before a console tool that acts, in Full access too, and runs one that only reads', async () => {
+    const daemon = await start();
+    const id = await planSession(daemon);
+    const read = { tool: 'mcp__ops-console__read_session', input: {} };
+    const save = { tool: 'mcp__ops-console__save_file', input: { name: 'report.txt', folder: '/work' } };
+    daemon.sdk.script(read, save);
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'save the report' });
+    const [asked] = await until(
+      async () => (await api(daemon).get('/approvals?status=pending')).body.data as { id: string; summary: string }[],
+      (list) => list.length === 1,
+      'the plan-mode Approval',
+    );
+    expect(asked?.summary).toBe(`ops-console: save_file\n${JSON.stringify(save.input)}`);
+    expect(daemon.sdk.ran).toEqual([read]);
+    await api(daemon).post(`/approvals/${asked?.id}/decision`, { decision: 'denied' });
+    await until(
+      async () => (await api(daemon).get(`/sessions/${id}`)).body.data.state,
+      (state) => state === 'idle',
+      'idle',
+    );
+    expect(daemon.sdk.ran).toEqual([read]);
+    const rows = (await api(daemon).get(`/action-log?session_id=${id}`)).body.data;
+    expect(rows).toEqual([expect.objectContaining({ command: 'save_file report.txt to /work', outcome: 'denied' })]);
+
+    await api(daemon).patch(`/sessions/${id}`, { interaction_mode: InteractionMode.Default });
+    daemon.sdk.script(save);
+    await converse(daemon, id, 'save it now');
+    expect(daemon.sdk.ran).toEqual([read, save]);
     expect((await api(daemon).get('/approvals')).body.data).toHaveLength(1);
   });
 
@@ -213,6 +245,40 @@ describe('a plan run and the accounts that run out', () => {
     daemon.sdk.script({ text: 'done' });
     const ordinary = await converse(daemon, daemon.createSession({ access_mode: AccessMode.Full }), 'fix it');
     expect(ordinary).toMatchObject({ state: 'idle', agent: Agent.Gemini, account_id: gemini });
+  });
+});
+
+describe('the Access mode of a run', () => {
+  it('stays the one the run started with, on its next account too, when the operator changes the Session', async () => {
+    const daemon = await start();
+    const second = (await api(daemon).post('/agent-accounts')).body.data.account.id as string;
+    await signIn(path.join(daemon.dataDir, 'accounts', second), 'second@example.com');
+    await api(daemon).post(`/agent-accounts/${second}/checks`);
+    const changed = gate();
+    daemon.sdk.script(
+      { wait: changed.promise },
+      { rateLimit: { status: 'rejected', five_hour: { pct: 100, resetsInHours: 1 } } },
+      { rejected: true },
+    );
+    daemon.sdk.script({ text: 'done' });
+    const id = daemon.createSession({ access_mode: AccessMode.Supervised });
+    await api(daemon).post(`/sessions/${id}/messages`, { text: 'go' });
+    await api(daemon).patch(`/sessions/${id}`, { access_mode: AccessMode.Full });
+    changed.open();
+    await until(
+      async () => (await api(daemon).get(`/sessions/${id}`)).body.data.state,
+      (state) => state === 'idle',
+      'idle',
+    );
+    const modes = () =>
+      daemon.sdk.calls.map(({ options }) => [options.permissionMode, options.allowDangerouslySkipPermissions]);
+    expect(modes()).toEqual([
+      ['default', false],
+      ['default', false],
+    ]);
+
+    await converse(daemon, id, 'and the next message');
+    expect(modes().at(-1)).toEqual(['bypassPermissions', true]);
   });
 });
 

@@ -168,6 +168,12 @@ export function mcpAppNote(callId: string, text: string, updatedAt: string | nul
   return `<external_${key}${updatedAt ? ` updated_at="${updatedAt}"` : ''}>${quoted}</external_${key}>`;
 }
 
+/** `prompt` after the app notes. A note's tag it starts with itself is escaped, so it is not taken off as one. */
+export function withMcpAppNotes(notes: string | null, prompt: string): string {
+  const own = prompt.replace(/^(\s*)<(?=external_mcp_app_)/, '$1&lt;');
+  return notes === null ? own : `${notes}\n\n${own}`;
+}
+
 const LEADING_NOTES = /^(?:\s*<external_(mcp_app_[\w.-]+)(?: updated_at="[^"]*")?>[\s\S]*?<\/external_\1>)+\s*/;
 
 /** A prompt without the app notes the console put before it, as the operator wrote it. */

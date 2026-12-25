@@ -81,6 +81,8 @@ export async function startAgentDaemon(
     keychain?: Keychain;
     keychainWait?: KeychainWaitTracker;
     keychainHandover?: KeychainHandoverTracker;
+    /** 1Password's `op`: a stand-in's path; none by default. */
+    op?: string | null;
     jobRunLimit?: number;
     warmTtlMs?: number;
     /** Waits before automatic retries; none unless a test asks, since the real ones last seconds to minutes. */
@@ -115,6 +117,7 @@ export async function startAgentDaemon(
     ...(options.keychain ? { keychain: options.keychain } : {}),
     ...(options.keychainWait ? { keychainWait: options.keychainWait } : {}),
     ...(options.keychainHandover ? { keychainHandover: options.keychainHandover } : {}),
+    ...(options.op ? { op: options.op } : {}),
     modules: [
       AgentModule.forRoot({
         sdk,

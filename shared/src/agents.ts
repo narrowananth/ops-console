@@ -613,17 +613,19 @@ const unescapeTitle = (title: string) => title.replace(/&quot;/g, '"').replace(/
 
 /**
  * A message one Session's agent sends another Session, wrapped so the receiving agent and the Session page both know
- * which Session sent it.
+ * which Session sent it. A tag of this kind inside the text is escaped, so the text cannot end its own quotation.
  */
 export function sessionMessageText(from: { id: string; title: string }, text: string): string {
-  return `<session_message from="${from.id}" title="${escapeTitle(from.title)}">\n${text}\n</session_message>`;
+  const quoted = text.replace(/<(?=[\s/]*session_message)/gi, '&lt;');
+  return `<session_message from="${from.id}" title="${escapeTitle(from.title)}">\n${quoted}\n</session_message>`;
 }
 
 /** The sender and the words of a message `sessionMessageText` wrapped; `from` is null for any other text. */
 export function splitSessionMessage(text: string): { from: { id: string; title: string } | null; text: string } {
   const found = SESSION_MESSAGE.exec(text);
   if (!found) return { from: null, text };
-  return { from: { id: found[1] ?? '', title: unescapeTitle(found[2] ?? '') }, text: found[3] ?? '' };
+  const words = (found[3] ?? '').replace(/&lt;(?=[\s/]*session_message)/gi, '<');
+  return { from: { id: found[1] ?? '', title: unescapeTitle(found[2] ?? '') }, text: words };
 }
 
 /** A Session the agent started from another through `spawn_sessions`. */
@@ -1348,8 +1350,9 @@ export function splitAttachments(message: string): { text: string; attachments: 
 export type PickedElement = { crop: string | null; capture: Omit<ElementCapture, 'crop'> };
 
 const PICKED_BLOCK = /<picked-element ([^>\n]*)>\n([\s\S]*?)\n<\/picked-element>/g;
-/** Page text must not close or open a block, nor end an attribute. */
-const inBlock = (text: string) => text.replace(/<(\/?)picked-element/gi, '<$1 picked-element');
+/** Page text must not close or open a block, start a message's list of files, nor end an attribute. */
+const inBlock = (text: string) =>
+  text.replace(/<(\/?)picked-element/gi, '<$1 picked-element').replaceAll(ATTACHED, `(${ATTACHED})`);
 const inAttribute = (text: string) =>
   text
     .replace(/[\r\n]+/g, ' ')

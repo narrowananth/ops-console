@@ -91,7 +91,7 @@ import { claudeQuestion, QUESTION_DISMISSED } from '../questions';
 import { ReachableConnections } from '../reachable-connections';
 import { saidIn } from '../run-failure';
 import { RunStepsLog } from '../run-steps';
-import { isOperatorChat, isTriggerRun, type Run, RunRegistry } from '../runs';
+import { isOperatorChat, isTriggerRun, keepsNotes, type Run, RunRegistry } from '../runs';
 import { SessionKinds } from '../session-kinds';
 import { extraRepoIds, modelOptionsOf, type SessionRow, SessionsService } from '../sessions.service';
 import { SETUP_INSTRUCTIONS } from '../setup-tools';
@@ -740,8 +740,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       cwd: run.workingDir,
       ...(account.program === null ? {} : { pathToClaudeCodeExecutable: account.program }),
       ...(Object.keys(launchFlags).length === 0 ? {} : { extraArgs: launchFlags }),
-      // A folder that holds pull request code adds no settings, hooks, servers or CLAUDE.md of its own to the run. The
-      // notes Claude Code keeps for the Repo still load: they are the operator's, in the Claude Code home.
+      // A folder that holds pull request code adds no settings, hooks, servers or CLAUDE.md of its own to the run.
       ...(run.projectSettings ? {} : { settingSources: ['user' as const] }),
       ...(scope.none ? { strictMcpConfig: true } : {}),
       // The operator's attached files sit outside the working folder; the agent reads them without asking.
@@ -762,8 +761,8 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
       ...(run.interactionMode === InteractionMode.Plan
         ? { permissionMode: 'plan' as const }
         : {
-            permissionMode: PERMISSION_MODES[session.accessMode],
-            allowDangerouslySkipPermissions: session.accessMode === AccessMode.Full,
+            permissionMode: PERMISSION_MODES[run.accessMode],
+            allowDangerouslySkipPermissions: run.accessMode === AccessMode.Full,
           }),
       ...(resume === null ? {} : { resume, ...(run.resumeAt === null ? {} : { resumeSessionAt: run.resumeAt }) }),
       env: pastProxy({
@@ -786,6 +785,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
                 }),
         ...(await this.githubEnv()),
         CLAUDE_CODE_MCP_STARTUP_WAIT_MS: scope.none ? '0' : MCP_STARTUP_WAIT_MS,
+        ...(keepsNotes(run) ? {} : { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }),
         ...(run.resumeTurn ? { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: '1' } : {}),
       }),
       includePartialMessages: true,
@@ -812,6 +812,9 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
         ...(chosen.fast ? { fastMode: true } : {}),
         ...(chosen.thinking ? {} : { alwaysThinkingEnabled: false }),
         ...(chosen.ultracode ? { ultracode: true } : {}),
+        // With its notes off, Claude Code still lets the agent edit the notes folder without asking, so the folder it
+        // knows is one nothing reads.
+        ...(keepsNotes(run) ? {} : { autoMemoryDirectory: path.join(skillRunsDir(this.dataDir), 'no-notes') }),
       },
       hooks: {
         PreToolUse: [{ hooks: [this.beforeTool(run, new Set(consoleTools.toolNames))] }],
@@ -1139,9 +1142,9 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
   /**
    * `PreToolUse` runs before every other permission step, in every mode: it opens the call's run step and writes the
    * Action Log row for a shell command, a Skill or an MCP call before the call runs. It holds back nothing. It
-   * allows the tools the console offered this run (`consoleTools`) in every Access mode; in plan mode Claude Code can
-   * still ask about one that is not read only. Any other call, a tool of a server with a name like the console's too,
-   * goes on to Claude Code's own permission step.
+   * allows the tools the console offered this run (`consoleTools`) in every Access mode; in plan mode Claude Code asks
+   * all the same about one that is not annotated read only. Any other call, a tool of a server with a name like the
+   * console's too, goes on to Claude Code's own permission step.
    */
   private beforeTool(run: Run, consoleTools: ReadonlySet<string>): HookCallback {
     return async (input): Promise<HookJSONOutput> => {
@@ -1162,7 +1165,7 @@ export class ClaudeDriver implements AgentDriver, OnModuleDestroy {
           hookSpecificOutput: {
             hookEventName: 'PreToolUse',
             permissionDecision: 'allow',
-            permissionDecisionReason: "The console's own tools run at once.",
+            permissionDecisionReason: 'The console offers this tool to the run.',
           },
         };
       }

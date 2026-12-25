@@ -1,4 +1,5 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -8,6 +9,7 @@ import {
   InteractionMode,
   Model,
   type QuestionRequest,
+  RunPurpose,
   type WsEvent,
 } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
@@ -17,7 +19,7 @@ import { CLIPROXY_KEY } from '../src/accounts/cliproxy.service';
 import { AgentSignIns } from '../src/accounts/sign-in/agent-sign-ins';
 import { AgentRuntime } from '../src/agent/runtime';
 import { SessionsService } from '../src/agent/sessions.service';
-import { actionLog, runUsage } from '../src/db/schema';
+import { actionLog, clearedConversations, runUsage, sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { KEYCHAIN, type Keychain } from '../src/keychain/keychain';
 import { rememberSecret } from '../src/secrets/secret-values';
@@ -211,6 +213,14 @@ describe('a Codex Session runs on the Codex app-server', () => {
     expect(turns.map((one) => one.params?.collaborationMode)).toEqual([
       { mode: 'plan', settings: { model: Model.GptAstra, reasoning_effort: turns[0]?.params?.effort } },
       { mode: 'default', settings: { model: Model.GptAstra, reasoning_effort: turns[1]?.params?.effort } },
+    ]);
+    // In plan mode Codex asks before every edit and command; the approved turn is back on the Session's Access mode.
+    const full = { sandbox: 'danger-full-access' };
+    expect((await codex.sent('thread/start')).map((one) => one.params)).toEqual([
+      expect.objectContaining({ ...full, approvalPolicy: 'untrusted' }),
+    ]);
+    expect((await codex.sent('thread/resume')).map((one) => one.params)).toEqual([
+      expect.objectContaining({ ...full, approvalPolicy: 'never' }),
     ]);
   });
 
@@ -777,6 +787,33 @@ describe('an Approval on Codex', () => {
     }
   });
 
+  it('names the folder a command runs in when it is not the Session’s own', async () => {
+    const on = await start();
+    await on.codex.script([
+      [{ command: 'rm -rf *', approval: true, cwd: '/dummy/outside-the-worktree', reason: 'Clears the build.' }],
+    ]);
+    const { id, approval } = await asked(on, AccessMode.Supervised);
+    expect(approval.summary).toBe('$ rm -rf *\nIn /dummy/outside-the-worktree\nClears the build.');
+    await decide(on.daemon, id, approval, 'denied');
+  });
+
+  it('asks about each command of one script, and goes on when all are approved', async () => {
+    const on = await start();
+    const script = { command: 'pnpm build && pnpm test', parts: ['pnpm build', 'pnpm test'], approval: true };
+    await on.codex.script([[script, { text: 'Tested.' }]]);
+    const first = await asked(on, AccessMode.Supervised);
+    expect(first.approval.summary).toBe('$ pnpm build');
+    await api(on.daemon).post(`/approvals/${first.approval.id}/decision`, { decision: 'approved' });
+    const [second] = await until(
+      async (): Promise<Shown[]> => (await api(on.daemon).get('/approvals?status=pending')).body.data,
+      (list) => list.length === 1,
+      'the second Approval',
+    );
+    expect(second?.summary).toBe('$ pnpm test');
+    await decide(on.daemon, first.id, second as Shown, 'approved');
+    expect(await rowsOf(on.daemon, first.id)).toEqual([expect.objectContaining({ outcome: 'ok' })]);
+  });
+
   it('says when a part of the folder or the MCP server a request names is masked', async () => {
     const on = await start();
     rememberSecret('dummy-stored-secret');
@@ -804,8 +841,9 @@ describe('an Approval on Codex', () => {
     ]);
     const id = on.daemon.createSession({ model: Model.GptAstra });
     await converse(on.daemon, id, 'go');
-    const rows = on.daemon.app.get<Store>(STORE).db.select().from(actionLog).orderBy(actionLog.at).all();
-    expect(rows.map((row) => row.errorMessage)).toEqual([
+    // Sorted by their text: two rows of one millisecond have no order of their own.
+    const rows = on.daemon.app.get<Store>(STORE).db.select().from(actionLog).all();
+    expect(rows.map((row) => row.errorMessage).sort()).toEqual([
       expect.stringMatching(/^exit 1: (?!.*dummy).*b{400}$/),
       expect.stringMatching(/^no MCP server a{400}(?!.*dummy)/),
     ]);
@@ -856,6 +894,101 @@ describe('a Codex run on pull request code', () => {
     const args = await argsOfLast();
     expect(args).toContain('project_doc_max_bytes=0');
     expect(args).toContain(`projects={${JSON.stringify(opened?.params?.cwd)} = {"trust_level" = "untrusted"}}`);
+  });
+
+  it('keeps Codex’s memories off, as a Verification does, whatever a config file says', async () => {
+    const { daemon, codex } = await start();
+    await codex.script([[{ text: 'Hello.' }], [{ text: 'Reviewed.' }], [{ text: 'Verified.' }]]);
+    const memories = async () =>
+      (await codex.log())
+        .flatMap((one) => ('start' in one ? [one.start as { args: string[] }] : []))
+        .at(-1)
+        ?.args.filter((arg) => arg.includes('memories'));
+    const id = daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full });
+    await converse(daemon, id, 'hi');
+    expect(await memories()).toEqual([]);
+
+    const off = ['features.memories=false', 'memories.generate_memories=false'];
+    const runtime = daemon.app.get(AgentRuntime);
+    const review = daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full });
+    await runtime.runFor(review, 'review', null, { projectSettings: false }).finished;
+    expect(await memories()).toEqual(off);
+    const verify = daemon.createSession({ model: Model.GptAstra, access_mode: AccessMode.Full });
+    await runtime.runFor(verify, 'verify', null, { projectSettings: true, purpose: RunPurpose.Verify }).finished;
+    expect(await memories()).toEqual(off);
+  });
+});
+
+describe('deleting a Session that ran on Codex', () => {
+  it('has Codex delete its threads before their files go, on one app-server for Sessions deleted at once', async () => {
+    const { daemon, codex, state } = await start();
+    const day = path.join(daemon.dataDir, 'codex-home', 'sessions', '2026', '12', '20');
+    await mkdir(day, { recursive: true });
+    const threadId = (n: number) => `019b0000-0000-7000-8000-00000000000${n}`;
+    const fileOf = (id: string) => path.join(day, `rollout-2026-12-20T10-00-00-${id}.jsonl`);
+    const [first, cleared, second, unlisted, kept] = [1, 2, 3, 4, 5].map(threadId) as [
+      string,
+      string,
+      string,
+      string,
+      string,
+    ];
+    for (const id of [first, cleared, second, unlisted, kept]) await writeFile(fileOf(id), '{}\n');
+    await writeFile(
+      path.join(state, 'threads.json'),
+      JSON.stringify(Object.fromEntries([first, cleared, second, kept].map((id) => [id, []]))),
+    );
+    const store = daemon.app.get<Store>(STORE);
+    const onThread = (codexThreadId: string) => {
+      const id = daemon.createSession({ model: Model.GptAstra });
+      store.write((tx) => tx.update(sessions).set({ codexThreadId }).where(eq(sessions.id, id)).run());
+      return id;
+    };
+    const ids = [onThread(first), onThread(second), onThread(unlisted)];
+    onThread(kept);
+    store.write((tx) =>
+      tx
+        .insert(clearedConversations)
+        .values({
+          id: 'closed',
+          sessionId: ids[0] as string,
+          messages: '[]',
+          codexThreadId: cleared,
+          clearedAt: new Date().toISOString(),
+        })
+        .run(),
+    );
+    const starts = async () => (await codex.log()).filter((one) => 'start' in one).length;
+    const before = await starts();
+
+    for (const id of ids) daemon.app.get(SessionsService).remove(id);
+    await until(
+      () => [first, cleared, second, unlisted].filter((id) => existsSync(fileOf(id))),
+      (left) => left.length === 0,
+      'the thread files to go',
+    );
+    expect(Object.keys(JSON.parse(await readFile(path.join(state, 'threads.json'), 'utf8')))).toEqual([kept]);
+    expect(existsSync(fileOf(kept))).toBe(true);
+    expect((await starts()) - before).toBe(1);
+  });
+
+  it('deletes the thread file all the same when Codex does not start', async () => {
+    const { daemon } = await start('plus', { codex: { command: process.execPath, args: ['-e', 'process.exit(1)'] } });
+    const day = path.join(daemon.dataDir, 'codex-home', 'sessions', '2026', '12', '20');
+    await mkdir(day, { recursive: true });
+    const codexThreadId = '019b0000-0000-7000-8000-000000000001';
+    const file = path.join(day, `rollout-2026-12-20T10-00-00-${codexThreadId}.jsonl`);
+    await writeFile(file, '{}\n');
+    const id = daemon.createSession({ model: Model.GptAstra });
+    daemon.app
+      .get<Store>(STORE)
+      .write((tx) => tx.update(sessions).set({ codexThreadId }).where(eq(sessions.id, id)).run());
+    daemon.app.get(SessionsService).remove(id);
+    await until(
+      () => existsSync(file),
+      (there) => !there,
+      'the thread file to go',
+    );
   });
 });
 
