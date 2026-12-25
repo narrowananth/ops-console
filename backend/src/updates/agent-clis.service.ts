@@ -23,6 +23,7 @@ import { execProgram, spawnProgram } from '../common/platform';
 import { sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { MachineHost, onPath } from '../machine/local-tools';
+import { maskSecrets } from '../secrets/secret-values';
 import { SettingsRegistry } from '../settings/settings.registry';
 import { SettingsService } from '../settings/settings.service';
 
@@ -229,7 +230,7 @@ export class MachineAgentCliHost implements AgentCliHost {
       });
       let output = '';
       const keep = (chunk: Buffer) => {
-        output = `${output}${chunk.toString('utf8')}`.slice(-OUTPUT_LIMIT);
+        output = maskSecrets(`${output}${chunk.toString('utf8')}`).slice(-OUTPUT_LIMIT);
       };
       child.stdout?.on('data', keep);
       child.stderr?.on('data', keep);

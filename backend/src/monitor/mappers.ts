@@ -11,6 +11,7 @@ import {
   type Sample,
 } from '@ops-console/shared';
 import { alertEvents, alerts, fixes, reports, reviews, routes, services } from '../db/schema';
+import { maskedStart } from '../secrets/secret-values';
 import { parseCopiedSkill } from '../triggers/triggers.service';
 import { suspicionOf } from './suspicious';
 
@@ -147,7 +148,7 @@ export function toAlertListItem(
   extra: Parameters<typeof toAlert>[3],
 ): AlertListItem {
   const { source_query: _query, ...alert } = toAlert(row, route, service, extra);
-  return { ...alert, log_line: alert.log_line.slice(0, LIST_LOG_LINE_MAX) };
+  return { ...alert, log_line: maskedStart(alert.log_line, LIST_LOG_LINE_MAX) };
 }
 
 export const samplesOf = (row: AlertRow): Sample[] => parseJson(row.samples, []);

@@ -33,15 +33,18 @@ file's free space back to the disk. Every automatic cleanup is off until the ope
    place, counted as `skipped`. A Session whose removal throws is skipped too and logged.
 6. A deleted Session takes its row, its side chats, its worktree (through the Repo Session's removal hook), its
    conversation in the Claude Code home and every account folder, its Codex threads and those of its conversations
-   closed by `/clear` in the Codex home and every Codex account's folder, its attached files, the files the agent made,
-   its Browser tabs, profile folders and processes, and, for a Session with no Repo, its working folder. A thread goes
-   whichever agent ran on Codex. What a program keeps beyond that stays: Codex's list of threads holds a thread's title
-   and first message, the thread of a Codex subagent goes in the daily sweep ([usage.md](usage.md) 15), and Cursor's own
-   copy of a conversation stays in the Cursor account's folder until the account is removed, which the delete dialogs
-   say. Its runs' steps, subagents, usage and Run outcomes stay for their 90 days, and Usage history stays. The notes
-   Claude Code may keep for each Repo (`projects/<folder>/memory` in the Claude Code home) stay too, also when the Repo
-   or a Claude account goes; an account's own folder is deleted with the account, notes included. The answer is
-   `{ deleted, skipped, freed_bytes }`, the bytes the Session's own folders held.
+   closed by `/clear` in the Codex home and every Codex account's folder, its Cursor conversation in the Cursor
+   account's folder, its attached files, the files the agent made, its Browser tabs, profile folders and processes, and,
+   for a Session with no Repo, its working folder. A thread goes whichever agent ran on Codex. Codex deletes it first
+   (`thread/delete` on a short-lived app-server), with its subagents' threads and its rows in Codex's databases, since
+   it deletes no thread whose file is gone. After 30 seconds, or when Codex fails, the files go all the same and the
+   daemon log says that the title and first message may stay in Codex's database. Cursor keeps its commands' output and
+   its subagents' conversations in the account's folder until the account is removed, which the delete dialogs say. What
+   no Session holds goes in the daily sweep ([usage.md](usage.md) 15). Its runs' steps, subagents, usage and Run
+   outcomes stay for their 90 days, and Usage history stays. The notes Claude Code may keep for each Repo
+   (`projects/<folder>/memory` in the Claude Code home) stay too, also when the Repo or a Claude account goes; an
+   account's own folder is deleted with the account, notes included. The answer is `{ deleted, skipped, freed_bytes }`,
+   the bytes the Session's own folders held.
 7. Deleting one Session from Sessions (`DELETE /sessions/:id[?worktree=remove|keep]`) does the same for it and its side
    chats, attached files and agent files included. A Session or side chat with a run going is 409 `session_busy`.
 
@@ -53,10 +56,11 @@ file's free space back to the disk. Every automatic cleanup is off until the ope
 
 ### The Monitor's saved log lines
 
-9. `POST /privacy/monitor/compact` `{ older_than_days }`, 0 to 365, clears the sample lines of resolved Alerts last seen
-   more than that many days ago, 200 Alerts per statement with a 25 ms pause between. When any were cleared it empties
-   the write-ahead log, runs `VACUUM`, and empties the log again. The Alert, its counts and its history stay; open
-   Alerts keep their samples, which Verify reads. 0 is every resolved Alert. It answers `{ alerts, freed_bytes }`.
+9. `POST /privacy/monitor/compact` `{ older_than_days }`, 0 to 365, clears the log line and Samples of resolved
+   Alerts last seen more than that many days ago, 200 Alerts per statement with a 25 ms pause between. When any were
+   cleared it empties the write-ahead log, runs `VACUUM`, and empties the log again. The Alert, its title, its counts
+   and its history stay; without its log line it reads by its title, and Suspicious goes by the route path alone. Open
+   Alerts keep both, which Verify reads. 0 is every resolved Alert. It answers `{ alerts, freed_bytes }`.
 10. The rebuild holds the daemon's one thread while it runs.
 
 ### Cleaning up by itself
@@ -132,7 +136,9 @@ file's free space back to the disk. Every automatic cleanup is off until the ope
 Only paths built from a Session id inside the data folder are deleted: the id is checked against the Session table, and
 a folder name counts as a Session's only when it is a Session id. A Codex thread's file is found by the thread id in its
 own name, which must have the exact form Codex gives it, and only in the console's own Codex home and Codex account
-folders. No link is followed, and the operator's own `~/.codex` and `~/.cursor` are never touched. Storage cleanup
+folders. A Cursor conversation is the folder named by its session id, deleted only when exactly one Cursor account's
+folder holds it. No link is followed, and nothing in the operator's own `~/.codex`, `~/.cursor` and
+`~/.config/cursor` is deleted. Storage cleanup
 deletes only rotated log files under `traces/` and `logs/` and folders under `browser/`. Nothing is built from a request
 body, which is `ended` or `all`, a whole number of days, or nothing. Delete every Session needs the word typed. The
 agent has no tool for any of it.
@@ -140,7 +146,8 @@ agent has no tool for any of it.
 ## Database
 
 None of its own. `privacy` and `storage_cleanup` are keys of the settings table with defaults
-(`shared/src/privacy.ts`, `shared/src/storage-cleanup.ts`). Compaction clears `alerts.samples` to `[]`.
+(`shared/src/privacy.ts`, `shared/src/storage-cleanup.ts`). Compaction sets `alerts.samples` to `[]` and
+`alerts.log_line` to empty; `resolved_with_samples` counts the resolved Alerts that hold either.
 
 ## API
 

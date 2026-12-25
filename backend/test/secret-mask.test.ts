@@ -1,7 +1,15 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { AccessMode, type Message, RunOutcome, TOOL_OUTPUT_LIMIT } from '@ops-console/shared';
+import {
+  AccessMode,
+  FEEDBACK_TEXT_MAX,
+  LIST_LOG_LINE_MAX,
+  type Message,
+  RunOutcome,
+  TOOL_OUTPUT_LIMIT,
+} from '@ops-console/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { usageFailure } from '../src/accounts/usage-source';
 import { withBackgroundOutput } from '../src/agent/claude-tasks';
 import { threadMessages } from '../src/agent/drivers/codex-items';
 import { StdioRpc } from '../src/agent/drivers/stdio-rpc';
@@ -9,14 +17,17 @@ import { runCli } from '../src/agent/integration-cli';
 import { toMessages } from '../src/agent/parts';
 import { failureOf } from '../src/agent/run-failure';
 import { classifyFailure } from '../src/agent/run-insight';
+import { MAX_TITLE, sessionTitle, shortTitle } from '../src/agent/session-title';
 import { BROWSER_EVALUATE_TOOL } from '../src/agent/session-tools';
 import { callSummary } from '../src/agent/tool-classes';
 import { BrowserModule } from '../src/browser/browser.module';
 import { LocalServerInstaller } from '../src/connections/server-installer';
 import { actionLog, runAgents, runSteps } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
+import { scrubFeedbackText } from '../src/feedback/scrub';
 import type { Keychain } from '../src/keychain/keychain';
 import { NpmPackages } from '../src/mcp/npm-packages';
+import { toAlertListItem } from '../src/monitor/mappers';
 import { maskKeychainValues, rememberKeychainValue } from '../src/secrets/keychain-secrets';
 import {
   forgetSecrets,
@@ -27,6 +38,7 @@ import {
   SecretStream,
   scrubValues,
 } from '../src/secrets/secret-values';
+import { titleOf } from '../src/welcome/past-work';
 import { type AgentDaemon, api, converse, startAgentDaemon, until } from './agent-fixtures';
 import { cpuTime, tempDir, writeProgram } from './helpers';
 
@@ -46,6 +58,31 @@ describe('masking stored secrets', () => {
     expect(maskSecrets(JSON.stringify({ dsn: `postgres://app:${SECRET}@db.example.com` }))).not.toContain('pa\\"ss');
     expect(maskSecrets(`?p=${encodeURIComponent(SECRET)}`)).toBe('?p=[redacted]');
     expect(maskSecrets(Buffer.from(SECRET).toString('base64'))).toContain('[redacted]');
+  });
+
+  it('masks a value as other programs encode it for a URL, a form, base64url and a longer text in base64', () => {
+    const value = 'p a"ss/~wörd?>example';
+    rememberSecret(value);
+    const lower = (text: string) => text.replace(/%[0-9A-F]{2}/g, (byte) => byte.toLowerCase());
+    const form = new URLSearchParams({ p: value }).toString();
+    expect(maskSecrets(`?p=${lower(encodeURIComponent(value))}`)).toBe('?p=[redacted]');
+    expect(maskSecrets(form)).toBe('p=[redacted]');
+    expect(maskSecrets(lower(form))).toBe('p=[redacted]');
+    const url = Buffer.from(value).toString('base64url');
+    expect(url).toMatch(/[-_]/);
+    expect(maskSecrets(`v=${url}`)).toBe('v=[redacted]');
+    // The place in the text decides which characters its base64 has: each of the three is masked.
+    for (const user of ['ab', 'abc', 'abcd']) {
+      const header = Buffer.from(`${user}:${value}@db`).toString('base64');
+      const [before = '', after = '', ...more] = maskSecrets(header).split('[redacted]');
+      expect(more).toEqual([]);
+      const left = (text: string) => Buffer.from(text, 'base64').toString('latin1');
+      expect([user, left(before).startsWith(user.slice(0, 2)), before.length + after.length < 14]).toEqual([
+        user,
+        true,
+        true,
+      ]);
+    }
   });
 
   it('skips a value under 6 characters, and masks the longer of two overlapping values first', () => {
@@ -162,6 +199,39 @@ describe('masking stored secrets', () => {
       }
       text = JSON.stringify({ inner: text });
     }
+  });
+
+  it.each([
+    ['Go', 'uri\\u0026w=majority\\u003cexample\\u003e'],
+    ['Gson', 'uri\\u0026w\\u003dmajority\\u003cexample\\u003e'],
+    ['.NET', 'uri\\u0026w=majority\\u003Cexample\\u003E'],
+  ])('masks a secret with the characters %s escapes in JSON, in the strings of JSON too', (_, written) => {
+    rememberSecret('uri&w=majority<example>');
+    let text = written;
+    for (let depth = 1; depth <= 4; depth++) {
+      expect(maskSecrets(`"${text}"`), `depth ${depth}`).toBe('"[redacted]"');
+      text = JSON.stringify(text).slice(1, -1);
+    }
+  });
+
+  it.each([
+    ['Python', 'd\\u00fcmmy/p\\u00e4ss+\\ud83d\\udd11\\"word'],
+    ['PHP', 'd\\u00fcmmy\\/p\\u00e4ss+\\ud83d\\udd11\\"word'],
+    ['PHP with its letters kept', 'dümmy\\/päss+🔑\\"word'],
+    ['.NET', 'd\\u00FCmmy/p\\u00E4ss\\u002B\\uD83D\\uDD11\\u0022word'],
+  ])('masks a secret with a slash and letters outside ASCII as %s writes them in JSON', (_, written) => {
+    rememberSecret('dümmy/päss+🔑"word');
+    expect(JSON.parse(`"${written}"`)).toBe('dümmy/päss+🔑"word');
+    expect(maskSecrets(`{"k":"${written}"}`)).toBe('{"k":"[redacted]"}');
+    expect(maskSecrets(JSON.stringify({ t: written }))).toBe('{"t":"[redacted]"}');
+  });
+
+  it('masks each line of a key a tool prints with line numbers, and no `BEGIN` line of another key', () => {
+    const lines = ['ZXhhbXBsZS1rZXktbGluZS1vbmU', 'ZXhhbXBsZS1rZXktbGluZS10d28='];
+    rememberSecret(['-----BEGIN PRIVATE KEY-----', ...lines, '-----END PRIVATE KEY-----'].join('\n'));
+    expect(maskSecrets(`     1\t-----BEGIN PRIVATE KEY-----\n     2\t${lines[0]}\n     3\t${lines[1]}`)).toBe(
+      '     1\t-----BEGIN PRIVATE KEY-----\n     2\t[redacted]\n     3\t[redacted]',
+    );
   });
 
   it('masks a secret of several lines with the line ends a terminal prints, whole and in pieces', () => {
@@ -433,6 +503,43 @@ describe('a text cut to a length', () => {
       expect(text).toContain('aaaa');
       expect(leaks(String(text))).toBe(false);
     }
+  });
+
+  it('masks a stored secret at the cut of a title, a failed read, an Alert in a list and a report', () => {
+    rememberSecret(TOKEN);
+    const row = { samples: '[]', logLine: cutAt(LIST_LOG_LINE_MAX) } as unknown as Parameters<
+      typeof toAlertListItem
+    >[0];
+    const route = { method: 'GET', path: '/orders' } as Parameters<typeof toAlertListItem>[1];
+    const service = {} as Parameters<typeof toAlertListItem>[2];
+    const extra = {} as Parameters<typeof toAlertListItem>[3];
+    for (const text of [
+      sessionTitle(cutAt(MAX_TITLE)),
+      shortTitle(cutAt(MAX_TITLE)),
+      titleOf(cutAt(79)),
+      usageFailure(new Error(cutAt(200))).message,
+      toAlertListItem(row, route, service, extra).log_line,
+      scrubFeedbackText(`${'a '.repeat(FEEDBACK_TEXT_MAX / 2 - 8)}${TOKEN}`),
+    ]) {
+      expect(text).toMatch(/a|A/);
+      expect(leaks(String(text))).toBe(false);
+    }
+  });
+
+  it('masks a stored secret at the cut of a message search, and finds no message by one', async () => {
+    rememberSecret(TOKEN);
+    const daemon = await startAgentDaemon();
+    running.push(daemon);
+    // The snippet keeps 160 characters, from the start of the message here.
+    daemon.sdk.script({ text: `Rotate it. ${cutAt(149)} done` });
+    const id = daemon.createSession();
+    await converse(daemon, id, 'go');
+    const search = async (q: string) =>
+      (await api(daemon).get(`/message-search?q=${encodeURIComponent(q)}`)).body.data.matches as { snippet: string }[];
+    const [match] = await search('rotate it');
+    expect(match?.snippet).toContain('Rotate it. aaaa');
+    expect(leaks(String(match?.snippet))).toBe(false);
+    expect(await search(TOKEN.slice(0, 12))).toEqual([]);
   });
 
   it("masks a stored secret at the cut of what an agent's server printed before it ended", async () => {

@@ -15,6 +15,7 @@ import { actionLog, connections, repos } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import type { LocalToolsHost } from '../src/machine/local-tools';
 import { MachineModule } from '../src/machine/machine.module';
+import { materialize } from '../src/mcp/launcher';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { ReposModule } from '../src/repos/repos.module';
 import type { KeychainItem, LocalKeychain } from '../src/setup-tools/local-sources';
@@ -29,6 +30,7 @@ import { FakeKeychain } from './fakes/keychain';
 import { mac } from './fakes/mac-host';
 import { FakeMicrosoft365 } from './fakes/microsoft-365';
 import { FakeProbe } from './fakes/probe';
+import { fakeProgram } from './helpers';
 
 /** Other apps' Keychain items; tests never touch the login Keychain. */
 class FakeLocalKeychain implements LocalKeychain {
@@ -54,14 +56,15 @@ const SAVE = { ...PG, name: 'pg-orders', env: 'dev' };
 type Answer = { content: { type: string; text?: string }[]; isError?: boolean };
 type Handler = (args: Record<string, unknown>, extra: unknown) => Promise<Answer>;
 
-/** `machine` is this Mac as `find_local_databases` scans it. */
-async function start(machine?: LocalToolsHost) {
+/** `machine` is this Mac as `find_local_databases` scans it; `op` is a stand-in for 1Password's CLI. */
+async function start(machine?: LocalToolsHost, op?: string) {
   const tester = new FakeConnectionTester();
   const keychain = new FakeKeychain();
   const ms365 = await FakeMicrosoft365.start();
   const daemon = await startAgentDaemon({
     fixtureKinds: false,
     keychain,
+    op,
     modules: [
       ...(machine ? [MachineModule.forRoot({ localTools: machine })] : []),
       McpServersModule.forRoot({ probe: new FakeProbe(), launcher: '/opt/ops-console/bin/ops-console' }),
@@ -400,6 +403,18 @@ describe('a secret never reaches the agent', () => {
     expect((await ctx.http.post('/sessions/no-such/pasted-secrets', { value: 'x' })).status).toBe(404);
     expect((await ctx.http.post(`/sessions/${id}/pasted-secrets`, { value: '' })).status).toBe(400);
     seen.close();
+  });
+
+  it('checks a database with the secret a Secret reference names, and saves the reference', async () => {
+    const ctx = await start(undefined, fakeProgram(path.resolve(import.meta.dirname, 'fakes/op.mjs')));
+    const id = await ctx.session();
+    const save = await ctx.call(id, 'save_connection', { ...SAVE, secret: 'op://Dev/db/password' });
+    const answer = await save.run();
+    expect(JSON.parse(answer.content[0]?.text ?? '')).toMatchObject({ saved: true, check: { status: 'ok' } });
+    const { env } = await materialize(ctx.tester.runs[0]?.launch.env ?? {}, []);
+    expect(env.DSN).toContain('reader:s3cr3t-pass-1@db.example.com');
+    const saved = (await ctx.http.get('/connections')).body.data[0];
+    expect(ctx.keychain.values.get(`connection:${saved.id}`)).toBe('op://Dev/db/password');
   });
 
   it('masks the secrets of a file and a page it reads, and a test still gets the real one', async () => {

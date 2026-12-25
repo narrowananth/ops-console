@@ -4,7 +4,7 @@ import { and, desc, eq, gte, inArray, isNull, notInArray, or, sql } from 'drizzl
 import { redact } from '../action-log/redact';
 import { runAgents, runOutcomes, runSteps, runUsage, sessions } from '../db/schema';
 import { type Db, STORE, type Store, type Tx } from '../db/store';
-import { maskSecrets } from '../secrets/secret-values';
+import { maskedStart, maskSecrets } from '../secrets/secret-values';
 import { mergeLines, sumTokens, type UsageLine } from './pricing';
 import { failureOf, keptError, type RunError } from './run-failure';
 import { phaseOf, type StepFacts } from './run-insight';
@@ -587,7 +587,7 @@ function linked(row: UsageRow, links: Map<string, Link>): UsageRow {
       ...line,
       agent_id: link.taskId,
       agent_type: link.type,
-      agent_description: line.agent_description ?? link.description.slice(0, 120),
+      agent_description: line.agent_description ?? maskedStart(link.description, 120),
     };
   });
   return { ...row, lines: mergeLines(lines) };

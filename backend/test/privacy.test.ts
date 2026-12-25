@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Agent, AlertStatus, PRIVACY_SETTING } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -17,8 +18,13 @@ afterEach(async () => {
   for (const daemon of running.splice(0)) await daemon.stop();
 });
 
+const FAKE_CODEX = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fakes', 'codex-app-server.mjs');
+
 async function start() {
-  const daemon = await startAgentDaemon({ modules: [PrivacyModule.forRoot()] });
+  const daemon = await startAgentDaemon({
+    modules: [PrivacyModule.forRoot()],
+    codex: { command: process.execPath, args: [FAKE_CODEX, await tempDir()] },
+  });
   running.push(daemon);
   return daemon;
 }
@@ -350,29 +356,38 @@ describe('Privacy: the Monitor’s Alerts', () => {
     return ids;
   }
 
-  const samplesOf = (daemon: AgentDaemon, id: string) =>
-    daemon.app.get<Store>(STORE).db.select({ samples: alerts.samples }).from(alerts).where(eq(alerts.id, id)).get()
-      ?.samples;
+  const linesOf = (daemon: AgentDaemon, id: string) =>
+    daemon.app
+      .get<Store>(STORE)
+      .db.select({ samples: alerts.samples, logLine: alerts.logLine })
+      .from(alerts)
+      .where(eq(alerts.id, id))
+      .get();
 
-  it('clears the sample lines of old resolved Alerts only, and keeps the Alerts themselves', async () => {
+  it('clears the log lines of old resolved Alerts only, and keeps the Alerts themselves', async () => {
     const daemon = await start();
     const old = new Date(Date.now() - 40 * 86_400_000).toISOString();
     const recent = new Date(Date.now() - 2 * 86_400_000).toISOString();
-    const [oldResolved, recentResolved, oldOpen] = seed(daemon, [
+    const [oldResolved, recentResolved, oldOpen, lineOnly] = seed(daemon, [
       { status: AlertStatus.Resolved, lastSeen: old },
       { status: AlertStatus.Resolved, lastSeen: recent },
       { status: AlertStatus.Open, lastSeen: old },
-    ]) as [string, string, string];
-    expect((await api(daemon).get('/privacy/storage')).body.data.alerts.resolved_with_samples).toBe(2);
+      { status: AlertStatus.Resolved, lastSeen: old },
+    ]) as [string, string, string, string];
+    const store = daemon.app.get<Store>(STORE);
+    store.write((tx) => tx.update(alerts).set({ samples: '[]' }).where(eq(alerts.id, lineOnly)).run());
+    expect((await api(daemon).get('/privacy/storage')).body.data.alerts.resolved_with_samples).toBe(3);
 
     const res = await api(daemon).post('/privacy/monitor/compact', { older_than_days: 30 });
-    expect([res.status, res.body.data.alerts]).toEqual([200, 1]);
-    expect(samplesOf(daemon, oldResolved)).toBe('[]');
-    // A recent resolved Alert and an open one, however old, keep their samples: Verify still reads them.
-    expect(samplesOf(daemon, recentResolved)).toContain('xxxx');
-    expect(samplesOf(daemon, oldOpen)).toContain('xxxx');
-    const store = daemon.app.get<Store>(STORE);
-    expect(store.db.select().from(alerts).all()).toHaveLength(3);
+    expect([res.status, res.body.data.alerts]).toEqual([200, 2]);
+    expect(linesOf(daemon, oldResolved)).toEqual({ samples: '[]', logLine: '' });
+    expect(linesOf(daemon, lineOnly)).toEqual({ samples: '[]', logLine: '' });
+    // A recent resolved Alert and an open one, however old, keep their lines: Verify still reads them.
+    for (const id of [recentResolved, oldOpen]) {
+      expect(linesOf(daemon, id)?.samples).toContain('xxxx');
+      expect(linesOf(daemon, id)?.logLine).toBe('NullPointerException in OrderService');
+    }
+    expect(store.db.select().from(alerts).all()).toHaveLength(4);
     expect((await api(daemon).get('/privacy/storage')).body.data.alerts.resolved_with_samples).toBe(1);
   });
 

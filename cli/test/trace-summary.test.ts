@@ -75,6 +75,13 @@ describe('ops-console trace summary', () => {
     expect(words.code).toBe(0);
   });
 
+  it('prints a control character in a span name as its code', async () => {
+    const dir = await dataDir({
+      'daemon.trace.ndjson': [line('GET /a\u001b]0;pwned\u0007\u009b2J\nb', 1, NOW - 1000)],
+    });
+    expect((await summary([], dir)).out).toMatch(/^GET \/a\\u001b\]0;pwned\\u0007\\u009b2J b +1 /m);
+  });
+
   it('refuses a duration it cannot read and a bad limit, and says when there are no trace files', async () => {
     const dir = await dataDir({});
     expect(await summary(['--since', 'soon'], dir)).toMatchObject({ code: 2, err: INVALID_DURATION });

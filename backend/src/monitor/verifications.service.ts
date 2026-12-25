@@ -27,6 +27,7 @@ import { StartupRecovery } from '../common/recovery';
 import { reports, routes, services } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { type CodeBase, codeBaseStep, GIT, Git, GitFailed } from '../repos/git';
+import { maskedStart } from '../secrets/secret-values';
 import { followSkill, triggerLines } from '../triggers/trigger-lines';
 import { type CopiedSkill, parseCopiedSkill, skillCopies, TriggersService } from '../triggers/triggers.service';
 import { AnonymousSessionsService } from '../workspace/anonymous-sessions.service';
@@ -127,7 +128,7 @@ const REPORT_AGAIN = `The console could not read your answer: ${NO_REPORT}. It n
 
 function stepOf(part: Part): ReportStep | null {
   if (part.kind === 'step') return { kind: part.text.startsWith('$ ') ? 'command' : 'step', text: part.text };
-  if (part.kind === 'text') return { kind: 'step', text: part.text.slice(0, 500) };
+  if (part.kind === 'text') return { kind: 'step', text: maskedStart(part.text, 500) };
   return null;
 }
 
@@ -202,7 +203,7 @@ export class VerificationsService {
       .catch((error) => {
         const message = error instanceof Error ? error.message : String(error);
         if (!(error instanceof VerificationFailed)) this.logger.warn(`verification ${reportId} failed: ${message}`);
-        this.fail(reportId, alert.id, message.slice(0, 600));
+        this.fail(reportId, alert.id, maskedStart(message, 600));
         return this.dropScratch(this.store.db.select().from(reports).where(eq(reports.id, reportId)).all());
       })
       .catch((error) =>

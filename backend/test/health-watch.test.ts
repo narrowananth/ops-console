@@ -26,6 +26,17 @@ const PG = {
   secret: 'hunter2-secret',
 };
 
+/** The saves are done, and so are the checks each one starts, which would fire events of their own later. */
+async function saved(daemon: AgentDaemon) {
+  const connections = daemon.app.get(ConnectionsService);
+  await connections.settled();
+  await until(
+    () => connections.busy(),
+    (busy) => !busy,
+    'the checks to end',
+  );
+}
+
 async function start() {
   const tester = new FakeConnectionTester();
   const probe = new FakeProbe();
@@ -43,7 +54,7 @@ async function start() {
   await signIn(second, 'second@example.com', 'pro');
   await api(daemon).post(`/agent-accounts/${added.body.data.account.id}/checks`);
   const created = await api(daemon).post('/connections', PG);
-  await daemon.app.get(ConnectionsService).settled();
+  await saved(daemon);
   return { daemon, tester, probe, id: created.body.data.id as string, watch: daemon.app.get(HealthWatch) };
 }
 
@@ -219,7 +230,7 @@ describe('automatic checks', () => {
     for (const name of ['pg-two', 'pg-three', 'pg-four']) {
       await api(daemon).post('/connections', { ...PG, name });
     }
-    await daemon.app.get(ConnectionsService).settled();
+    await saved(daemon);
     tester.runs.length = 0;
     tester.delayMs = 60;
     await watch.run(HealthArea.Connections);
@@ -389,7 +400,7 @@ describe('automatic checks', () => {
     tester.next = { status: HealthStatus.Fail, latency_ms: null, detail: 'connection refused' };
     await watch.run(HealthArea.Connections);
     await api(daemon).patch(`/connections/${id}`, { access: 'none' });
-    await daemon.app.get(ConnectionsService).settled();
+    await saved(daemon);
     tester.runs.length = 0;
     watch.tick(Date.now() + 61_000);
     await new Promise((resolve) => setTimeout(resolve, 150));
@@ -426,7 +437,7 @@ describe('automatic checks', () => {
     for (const name of ['pg-two', 'pg-three', 'pg-four']) {
       await api(daemon).post('/connections', { ...PG, name });
     }
-    await daemon.app.get(ConnectionsService).settled();
+    await saved(daemon);
     tester.next = { status: HealthStatus.Fail, latency_ms: null, detail: 'MCP error -32001: Request timed out' };
     await watch.run(HealthArea.Connections);
     tester.runs.length = 0;

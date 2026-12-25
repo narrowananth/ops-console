@@ -26,6 +26,7 @@ import { alerts, fixes, reports, repos, reviews, routes, services, sessions } fr
 import { type Emit, STORE, type Store, type Tx } from '../db/store';
 import { type CodeBase, cloneUrl, codeBaseStep, GIT, Git, GitFailed, parseRemote } from '../repos/git';
 import { everyMinutes, Scheduler } from '../scheduler/scheduler';
+import { maskedStart } from '../secrets/secret-values';
 import { followSkill, triggerLines } from '../triggers/trigger-lines';
 import { type CopiedSkill, parseCopiedSkill, skillCopies, TriggersService } from '../triggers/triggers.service';
 import { AnonymousSessionsService } from '../workspace/anonymous-sessions.service';
@@ -561,7 +562,11 @@ Links:
     this.store.write((tx, emit) => {
       const row = tx
         .update(fixes)
-        .set({ status: FixStatus.Failed, errorMessage: message.slice(0, 500), finishedAt: new Date().toISOString() })
+        .set({
+          status: FixStatus.Failed,
+          errorMessage: maskedStart(message, 500),
+          finishedAt: new Date().toISOString(),
+        })
         .where(eq(fixes.id, fixId))
         .returning()
         .get();

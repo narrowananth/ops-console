@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 1Password's `op`: read and inject, answering from a small vault. `FAKE_OP_LOG` names a file each
+// 1Password's `op`: read and inject, answering from a small vault. `OP_FAKE_LOG` names a file each
 // run appends its arguments to.
 import { appendFileSync } from 'node:fs';
 
@@ -15,7 +15,7 @@ const VAULT = {
   }),
 };
 const args = process.argv.slice(2);
-if (process.env.FAKE_OP_LOG) appendFileSync(process.env.FAKE_OP_LOG, `${JSON.stringify(args)}\n`);
+if (process.env.OP_FAKE_LOG) appendFileSync(process.env.OP_FAKE_LOG, `${JSON.stringify(args)}\n`);
 const fail = (text) => {
   process.stderr.write(`[ERROR] 2026/12/22 10:00:00 ${text}\n`);
   process.exit(1);

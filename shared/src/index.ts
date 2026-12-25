@@ -35,6 +35,7 @@ export * from './mcp-app';
 export * from './model-options';
 export * from './monitor';
 export * from './open-vsx-themes';
+export * from './plain';
 export * from './plan';
 export * from './platform-paths';
 export * from './policy-templates';

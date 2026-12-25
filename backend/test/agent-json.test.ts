@@ -23,4 +23,17 @@ describe('parseAgentJson', () => {
     ).toBeLessThan(1000);
     expect(read).toBeNull();
   });
+
+  it.each([
+    ['before one object', `${'```json'.repeat(14_000)}${JSON.stringify({ other: Array(10_000).fill('x') })}`],
+    ['one inside the next', `${'{"a":["```json",'.repeat(8_000)}1${']}'.repeat(8_000)}`],
+  ])('reads very many openings %s in a moment', async (_where, text) => {
+    let read: unknown;
+    expect(
+      await cpuTime(() => {
+        read = parseAgentJson(text, schema);
+      }),
+    ).toBeLessThan(1000);
+    expect(read).toBeNull();
+  });
 });

@@ -10,6 +10,22 @@ export type RunOp = (op: string, args: string[], input?: string) => Promise<OpRe
 /** A read may wait on the operator's Touch ID or password in the 1Password app. */
 const READ_LIMIT_MS = 90_000;
 
+/**
+ * What `op` is given of this process's environment: the operator's own `OP_*`, and where its settings, the 1Password
+ * app and the network are. The rest can hold a run's or a server's credentials, and is not `op`'s.
+ */
+const OP_NAMES = new RegExp(
+  `^(${[
+    'OP_\\w+|HOME|USER|LOGNAME|PATH|TMPDIR|LANG|LC_\\w+|XDG_\\w+|DBUS_SESSION_BUS_ADDRESS|DISPLAY|WAYLAND_DISPLAY',
+    'HTTPS?_PROXY|NO_PROXY|SSL_CERT_FILE|SSL_CERT_DIR',
+    'USERPROFILE|USERNAME|USERDOMAIN|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES|SYSTEMROOT|SYSTEMDRIVE|WINDIR|COMSPEC',
+    'PATHEXT|TEMP|TMP',
+  ].join('|')})$`,
+  'i',
+);
+
+const opEnv = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => OP_NAMES.test(name)));
+
 /** Runs `op` with no shell; a run past `limitMs` is killed and reads as failed. */
 export const runOp =
   (limitMs = READ_LIMIT_MS): RunOp =>
@@ -24,6 +40,7 @@ export const runOp =
         return;
       }
       const child = spawn(command.file, command.args, {
+        env: opEnv(),
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
         ...(command.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),

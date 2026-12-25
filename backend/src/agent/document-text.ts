@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { setImmediate as pause } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { inflateRaw } from 'node:zlib';
 import { z } from 'zod';
@@ -23,6 +24,18 @@ export const DOCUMENT_EXTENSIONS = new Set([
 const MAX_DOCUMENT_BYTES = 50 * 1024 * 1024;
 /** One file inside a document's zip may unpack to at most this much. */
 const MAX_ENTRY_BYTES = 64 * 1024 * 1024;
+/** Everything read from one document unpacks to at most this much: the document may name one file many times. */
+const MAX_UNPACKED_BYTES = 128 * 1024 * 1024;
+/** What one read counts for at least, so that very many reads of a tiny file reach the limit too. */
+const MIN_READ_BYTES = 16 * 1024;
+/** A notebook larger than this is left to the agent as it is: its JSON is parsed in one go, which nothing can pause. */
+const MAX_NOTEBOOK_BYTES = 16 * 1024 * 1024;
+/** Tags and runs of text read before the daemon gets to answer other requests. */
+const TOKENS_PER_PAUSE = 5000;
+/** The same for an RTF, which is read by character. */
+const CHARACTERS_PER_PAUSE = 100_000;
+/** An RTF whose groups nest deeper than this is not one a word processor wrote. */
+const MAX_RTF_DEPTH = 1000;
 /** The text kept: a longer one is cut, and says so. */
 export const MAX_DOCUMENT_TEXT = 2_000_000;
 
@@ -34,7 +47,7 @@ export async function documentText(file: string): Promise<string | null> {
   const ext = path.extname(file).toLowerCase();
   if (!DOCUMENT_EXTENSIONS.has(ext)) return null;
   const bytes = await readFile(file);
-  if (bytes.length > MAX_DOCUMENT_BYTES) return null;
+  if (bytes.length > (ext === '.ipynb' ? MAX_NOTEBOOK_BYTES : MAX_DOCUMENT_BYTES)) return null;
   let text: string | null;
   try {
     text = await textOf(ext, bytes);
@@ -67,7 +80,10 @@ async function textOf(ext: string, bytes: Buffer): Promise<string | null> {
 
 type Zip = { names: string[]; read: (name: string) => Promise<string | null> };
 
-/** The files of a zip, by name, each read and unpacked on demand. ZIP64 and encrypted archives do not read. */
+/**
+ * The files of a zip, by name, each read and unpacked on demand, up to one limit for the whole zip. ZIP64 and encrypted
+ * archives do not read.
+ */
 export function readZip(bytes: Buffer): Zip {
   let end = -1;
   for (let at = bytes.length - 22; at >= Math.max(0, bytes.length - 65_557); at--) {
@@ -93,6 +109,7 @@ export function readZip(bytes: Buffer): Zip {
     entries.set(name, { method, size, offset, flags });
     at += 46 + nameLength + extraLength + commentLength;
   }
+  let left = MAX_UNPACKED_BYTES;
   return {
     names: [...entries.keys()],
     read: async (name) => {
@@ -102,9 +119,11 @@ export function readZip(bytes: Buffer): Zip {
       if (bytes.readUInt32LE(local) !== 0x04034b50) throw new Error('bad local header');
       const start = local + 30 + bytes.readUInt16LE(local + 26) + bytes.readUInt16LE(local + 28);
       const packed = bytes.subarray(start, start + entry.size);
-      if (entry.method === 0) return packed.toString('utf8');
-      if (entry.method !== 8) return null;
-      return (await inflate(packed, { maxOutputLength: MAX_ENTRY_BYTES })).toString('utf8');
+      if (entry.method !== 0 && entry.method !== 8) return null;
+      const body = entry.method === 0 ? packed : await inflate(packed, { maxOutputLength: MAX_ENTRY_BYTES });
+      left -= Math.max(body.length, MIN_READ_BYTES);
+      if (left < 0) throw new Error('unpacks to too much');
+      return body.toString('utf8');
     },
   };
 }
@@ -124,13 +143,22 @@ export function decodeEntities(text: string): string {
 type Tag = { name: string; closing: boolean; selfClosing: boolean; attributes: string };
 
 /**
- * Walks XML: each tag and each run of text between tags, decoded. Comments, CDATA and declarations are skipped. One left
- * open runs to the end, so its end is looked for once.
+ * Walks XML: each tag and each run of text between tags, decoded, until `enough` says that no more is needed. Comments,
+ * CDATA and declarations are skipped. One left open runs to the end, so its end is looked for once. Text comes in parts,
+ * each entity at the start of its own.
  */
-function walkXml(xml: string, onTag: (tag: Tag) => void, onText: (text: string) => void): void {
+async function walkXml(
+  xml: string,
+  onTag: (tag: Tag) => void,
+  onText: (text: string) => void,
+  enough: () => boolean = () => false,
+): Promise<void> {
   const token =
-    /<!--[\s\S]*?(?:-->|$)|<!\[CDATA\[([\s\S]*?)(?:\]\]>|$)|<[?!][^>]*(?:>|$)|<(\/?)([\w:.-]+)([^>]*?)(\/?)(?:>|$)|([^<]+)/g;
+    /<!--[\s\S]*?(?:-->|$)|<!\[CDATA\[([\s\S]*?)(?:\]\]>|$)|<[?!][^>]*(?:>|$)|<(\/?)([\w:.-]+)([^>]*?)(\/?)(?:>|$)|(&[^<&]*|[^<&]+)/g;
+  let read = 0;
   for (const match of xml.matchAll(token)) {
+    if (enough()) return;
+    if (++read % TOKENS_PER_PAUSE === 0) await pause();
     if (match[1] !== undefined) onText(match[1]);
     else if (match[3] !== undefined) {
       onTag({ name: match[3], closing: match[2] === '/', selfClosing: match[5] === '/', attributes: match[4] ?? '' });
@@ -151,7 +179,7 @@ async function docxText(zip: Zip): Promise<string | null> {
   if (xml === null) return null;
   let out = '';
   let inText = false;
-  walkXml(
+  await walkXml(
     xml,
     (tag) => {
       if (tag.name === 'w:t') inText = !tag.closing && !tag.selfClosing;
@@ -164,6 +192,7 @@ async function docxText(zip: Zip): Promise<string | null> {
     (text) => {
       if (inText) out += text;
     },
+    () => out.length > MAX_DOCUMENT_TEXT,
   );
   return out.replace(/\t\n/g, '\n');
 }
@@ -182,11 +211,13 @@ async function pptxText(zip: Zip): Promise<string | null> {
   const slides = numbered(zip.names, /^ppt\/slides\/slide(\d+)\.xml$/);
   if (slides.length === 0) return null;
   const parts: string[] = [];
+  let size = 0;
   for (const slide of slides) {
+    if (size > MAX_DOCUMENT_TEXT) break;
     const xml = (await zip.read(slide.name)) ?? '';
     let out = '';
     let inText = false;
-    walkXml(
+    await walkXml(
       xml,
       (tag) => {
         if (tag.name === 'a:t') inText = !tag.closing && !tag.selfClosing;
@@ -198,13 +229,13 @@ async function pptxText(zip: Zip): Promise<string | null> {
       (text) => {
         if (inText) out += text;
       },
+      () => out.length > MAX_DOCUMENT_TEXT,
     );
-    const notesName = `ppt/notesSlides/notesSlide${slide.number}.xml`;
-    const notes = zip.names.includes(notesName) ? await zip.read(notesName) : null;
+    const notes = await zip.read(`ppt/notesSlides/notesSlide${slide.number}.xml`);
     let said = '';
     if (notes) {
       let inNote = false;
-      walkXml(
+      await walkXml(
         notes,
         (tag) => {
           if (tag.name === 'a:t') inNote = !tag.closing && !tag.selfClosing;
@@ -213,11 +244,14 @@ async function pptxText(zip: Zip): Promise<string | null> {
         (text) => {
           if (inNote) said += text;
         },
+        () => said.length > MAX_DOCUMENT_TEXT,
       );
     }
     // The notes slide repeats the slide number as its only text when no note was written.
     const note = said.trim() === String(slide.number) ? '' : said.trim();
-    parts.push(`## Slide ${slide.number}\n\n${out.trim()}${note ? `\n\nNotes:\n${note}` : ''}`);
+    const part = `## Slide ${slide.number}\n\n${out.trim()}${note ? `\n\nNotes:\n${note}` : ''}`;
+    size += part.length;
+    parts.push(part);
   }
   return parts.join('\n\n');
 }
@@ -227,16 +261,16 @@ async function pptxText(zip: Zip): Promise<string | null> {
 /** The columns of a sheet, A to XFD; a cell past them is not Excel's. */
 const MAX_COLUMNS = 16_384;
 
-/** The zero-based column of a cell reference: `A1` is 0, `AB7` is 27. */
+/** The zero-based column of a cell reference: `A1` is 0, `AB7` is 27. Four letters are past the last one already. */
 const columnOf = (reference: string) =>
-  [...(/^[A-Z]+/.exec(reference)?.[0] ?? '')].reduce((sum, letter) => sum * 26 + letter.charCodeAt(0) - 64, 0) - 1;
+  [...(/^[A-Z]{1,4}/.exec(reference)?.[0] ?? '')].reduce((sum, letter) => sum * 26 + letter.charCodeAt(0) - 64, 0) - 1;
 
 async function xlsxText(zip: Zip): Promise<string | null> {
   const workbook = await zip.read('xl/workbook.xml');
   if (workbook === null) return null;
   const rels = (await zip.read('xl/_rels/workbook.xml.rels')) ?? '';
   const targets = new Map<string, string>();
-  walkXml(
+  await walkXml(
     rels,
     (tag) => {
       if (tag.name !== 'Relationship') return;
@@ -247,7 +281,7 @@ async function xlsxText(zip: Zip): Promise<string | null> {
     () => {},
   );
   const sheets: { name: string; file: string }[] = [];
-  walkXml(
+  await walkXml(
     workbook,
     (tag) => {
       if (tag.name !== 'sheet') return;
@@ -264,7 +298,7 @@ async function xlsxText(zip: Zip): Promise<string | null> {
     let current: string | null = null;
     let inText = false;
     let inPhonetic = false;
-    walkXml(
+    await walkXml(
       strings,
       (tag) => {
         if (tag.name === 'si') {
@@ -294,7 +328,7 @@ async function xlsxText(zip: Zip): Promise<string | null> {
     let width = 0;
     let cell: { column: number; type: string; value: string } | null = null;
     let inValue = false;
-    walkXml(
+    await walkXml(
       xml,
       (tag) => {
         if (tag.name === 'row') {
@@ -348,11 +382,11 @@ async function odfText(zip: Zip): Promise<string | null> {
   let out = '';
   let inBody = false;
   let skip = 0;
-  walkXml(
+  await walkXml(
     xml,
     (tag) => {
       if (tag.name === 'office:body') inBody = !tag.closing;
-      if (!inBody || out.length > MAX_DOCUMENT_TEXT) return;
+      if (!inBody) return;
       // Notes' citations and annotations sit inside a paragraph; their words would break into its sentence.
       if (tag.name === 'text:note-citation' || tag.name === 'office:annotation') {
         if (!tag.selfClosing) skip += tag.closing ? -1 : 1;
@@ -375,6 +409,7 @@ async function odfText(zip: Zip): Promise<string | null> {
     (text) => {
       if (inBody && skip === 0) out += text;
     },
+    () => out.length > MAX_DOCUMENT_TEXT,
   );
   return out.replace(/(?<!\t)\t+\n/g, '\n');
 }
@@ -399,10 +434,10 @@ const BLOCK = new Set([
 ]);
 
 /** The words of an HTML or XHTML page: tags dropped, blocks on lines of their own, scripts and styles left out. */
-export function htmlText(html: string): string {
+export async function htmlText(html: string): Promise<string> {
   let out = '';
   let hidden = 0;
-  walkXml(
+  await walkXml(
     html,
     (tag) => {
       const name = tag.name.toLowerCase();
@@ -417,6 +452,7 @@ export function htmlText(html: string): string {
     (text) => {
       if (hidden <= 0) out += text.replace(/\s+/g, ' ');
     },
+    () => out.length > MAX_DOCUMENT_TEXT,
   );
   return out
     .split('\n')
@@ -428,7 +464,7 @@ async function epubText(zip: Zip): Promise<string | null> {
   const container = await zip.read('META-INF/container.xml');
   if (container === null) return null;
   let opfPath: string | null = null;
-  walkXml(
+  await walkXml(
     container,
     (tag) => {
       if (tag.name === 'rootfile' && opfPath === null) opfPath = attribute(tag.attributes, 'full-path') ?? null;
@@ -441,7 +477,7 @@ async function epubText(zip: Zip): Promise<string | null> {
   const base = path.posix.dirname(opfPath);
   const manifest = new Map<string, string>();
   const spine: string[] = [];
-  walkXml(
+  await walkXml(
     opf,
     (tag) => {
       const local = tag.name.replace(/^.*:/, '');
@@ -457,10 +493,15 @@ async function epubText(zip: Zip): Promise<string | null> {
     () => {},
   );
   const chapters: string[] = [];
+  let size = 0;
   for (const id of spine) {
+    if (size > MAX_DOCUMENT_TEXT) break;
     const file = manifest.get(id);
     const page = file ? await zip.read(file) : null;
-    if (page) chapters.push(htmlText(page).trim());
+    if (!page) continue;
+    const chapter = (await htmlText(page)).trim();
+    size += chapter.length;
+    chapters.push(chapter);
   }
   return chapters.filter(Boolean).join('\n\n');
 }
@@ -501,7 +542,7 @@ const CP1252: Record<number, string> = {
 /** Groups whose words are not the document's: fonts, colours, styles, metadata and pictures. */
 const RTF_SKIPPED = new Set(['fonttbl', 'colortbl', 'stylesheet', 'info', 'pict', 'header', 'footer', 'object']);
 
-export function rtfText(rtf: string): string | null {
+export async function rtfText(rtf: string): Promise<string | null> {
   if (!rtf.startsWith('{\\rtf')) return null;
   let out = '';
   // Per open group: whether its words are skipped and how many characters follow a \u as its fallback.
@@ -517,9 +558,15 @@ export function rtfText(rtf: string): string | null {
     }
     out += text;
   };
-  for (let index = 0; index < rtf.length; index++) {
+  let nextPause = CHARACTERS_PER_PAUSE;
+  for (let index = 0; index < rtf.length && out.length <= MAX_DOCUMENT_TEXT; index++) {
+    if (index >= nextPause) {
+      nextPause = index + CHARACTERS_PER_PAUSE;
+      await pause();
+    }
     const char = rtf[index] as string;
     if (char === '{') {
+      if (groups.length > MAX_RTF_DEPTH) return null;
       groups.push({ ...top() });
       // `{\*\destination …}` is one a reader that does not know it skips.
       if (rtf.startsWith('\\*', index + 1)) top().skip = true;
@@ -566,25 +613,25 @@ export function rtfText(rtf: string): string | null {
 // ---- Jupyter ----
 
 const sourceSchema = z.union([z.string(), z.array(z.string())]);
+const cellSchema = z
+  .object({
+    cell_type: z.string(),
+    source: sourceSchema.optional(),
+    outputs: z
+      .array(
+        z
+          .object({
+            text: sourceSchema.optional(),
+            data: z.record(z.string(), z.unknown()).optional(),
+          })
+          .loose(),
+      )
+      .optional(),
+  })
+  .loose();
 const notebookSchema = z.object({
-  cells: z.array(
-    z
-      .object({
-        cell_type: z.string(),
-        source: sourceSchema.optional(),
-        outputs: z
-          .array(
-            z
-              .object({
-                text: sourceSchema.optional(),
-                data: z.record(z.string(), z.unknown()).optional(),
-              })
-              .loose(),
-          )
-          .optional(),
-      })
-      .loose(),
-  ),
+  // Each cell is checked as it is read, so a file of a million wrong ones ends at the first.
+  cells: z.array(z.unknown()),
   metadata: z
     .object({ kernelspec: z.object({ language: z.string().optional() }).loose().optional() })
     .loose()
@@ -594,24 +641,35 @@ const notebookSchema = z.object({
 const joined = (source: z.infer<typeof sourceSchema> | undefined) =>
   Array.isArray(source) ? source.join('') : (source ?? '');
 
-export function notebookText(json: string): string | null {
+export async function notebookText(json: string): Promise<string | null> {
   const parsed = notebookSchema.safeParse(JSON.parse(json));
   if (!parsed.success) return null;
   const language = parsed.data.metadata?.kernelspec?.language ?? '';
-  return parsed.data.cells
-    .map((cell, index) => {
-      const source = joined(cell.source).trimEnd();
-      if (cell.cell_type !== 'code') return `## Cell ${index + 1} (${cell.cell_type})\n\n${source}`;
-      const outputs = (cell.outputs ?? [])
-        .map((output) => {
-          const plain = output.data?.['text/plain'];
-          const parsedPlain = sourceSchema.safeParse(plain);
-          return joined(output.text) || (parsedPlain.success ? joined(parsedPlain.data) : '');
-        })
-        .filter(Boolean)
-        .join('\n')
-        .trimEnd();
-      return `## Cell ${index + 1} (code)\n\n\`\`\`${language}\n${source}\n\`\`\`${outputs ? `\n\nOutput:\n\n\`\`\`\n${outputs}\n\`\`\`` : ''}`;
+  const parts: string[] = [];
+  let size = 0;
+  for (const [index, raw] of parsed.data.cells.entries()) {
+    if (size > MAX_DOCUMENT_TEXT) break;
+    if ((index + 1) % TOKENS_PER_PAUSE === 0) await pause();
+    const cell = cellSchema.safeParse(raw);
+    if (!cell.success) return null;
+    const part = cellText(cell.data, index + 1, language);
+    size += part.length;
+    parts.push(part);
+  }
+  return parts.join('\n\n');
+}
+
+function cellText(cell: z.infer<typeof cellSchema>, number: number, language: string): string {
+  const source = joined(cell.source).trimEnd();
+  if (cell.cell_type !== 'code') return `## Cell ${number} (${cell.cell_type})\n\n${source}`;
+  const outputs = (cell.outputs ?? [])
+    .map((output) => {
+      const plain = output.data?.['text/plain'];
+      const parsedPlain = sourceSchema.safeParse(plain);
+      return joined(output.text) || (parsedPlain.success ? joined(parsedPlain.data) : '');
     })
-    .join('\n\n');
+    .filter(Boolean)
+    .join('\n')
+    .trimEnd();
+  return `## Cell ${number} (code)\n\n\`\`\`${language}\n${source}\n\`\`\`${outputs ? `\n\nOutput:\n\n\`\`\`\n${outputs}\n\`\`\`` : ''}`;
 }

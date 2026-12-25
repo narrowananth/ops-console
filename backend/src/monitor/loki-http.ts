@@ -8,6 +8,7 @@ import {
   HostedUnreadable,
   reasonOf,
 } from '../connectors/hosted-mcp';
+import { maskedStart } from '../secrets/secret-values';
 
 /** The Keychain item of the token for a direct Loki, one for each setup. */
 export const lokiTokenKey = (setup: LogSetup): string => `connection:loki_logs_token_${setup}`;
@@ -130,7 +131,7 @@ export class GrafanaApi {
     if (reply.status === 401 || reply.status === 403) throw new HostedAuthError(GRAFANA_TOKEN_REFUSED);
     if (reply.status === 429) throw new HostedRateLimited('rate limit reached');
     if (reply.status >= 500)
-      throw new HostedFailed(`Grafana answered HTTP ${reply.status}: ${reply.body.trim().slice(0, 300)}`);
+      throw new HostedFailed(`Grafana answered HTTP ${reply.status}: ${maskedStart(reply.body.trim(), 300)}`);
     const parsed = z
       .array(z.looseObject({ uid: z.string(), name: z.string(), type: z.string() }))
       .safeParse(reply.status === 200 ? parse(reply.body) : null);
@@ -199,7 +200,7 @@ export class LokiApi {
     if (typeof args.direction === 'string') params.direction = args.direction;
     const answered = await this.get(instant ? '/loki/api/v1/query' : '/loki/api/v1/query_range', params, signal);
     if (answered.status >= 400 && answered.status < 500 && ![401, 403, 429].includes(answered.status)) {
-      throw new HostedFailed(`${this.who} answered HTTP ${answered.status}: ${answered.body.trim().slice(0, 300)}`);
+      throw new HostedFailed(`${this.who} answered HTTP ${answered.status}: ${maskedStart(answered.body.trim(), 300)}`);
     }
     this.refuse(answered);
     const parsed = queryAnswer.safeParse(parse(answered.body));
@@ -235,7 +236,7 @@ export class LokiApi {
     if (status >= 200 && status < 300) return;
     if (status === 401 || status === 403) throw new HostedAuthError(tokenRefused(this.who));
     if (status === 429) throw new HostedRateLimited('rate limit reached');
-    if (status >= 500) throw new HostedFailed(`${this.who} answered HTTP ${status}: ${body.trim().slice(0, 300)}`);
+    if (status >= 500) throw new HostedFailed(`${this.who} answered HTTP ${status}: ${maskedStart(body.trim(), 300)}`);
     throw new HostedUnreadable(this.notA);
   }
 

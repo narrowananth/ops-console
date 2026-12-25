@@ -249,7 +249,7 @@ test('Delete ended Sessions asks first and sends the scope ended', async ({ page
   await panel(page).getByRole('button', { name: 'Delete ended Sessions', exact: true }).click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog).toContainText('A Session with a run going stays.');
-  await expect(dialog).toContainText('Cursor’s own copy of a conversation stays in the Cursor account’s folder');
+  await expect(dialog).toContainText('Cursor keeps its commands’ output and its subagents’ conversations');
   await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(panel(page).getByRole('status')).toHaveText('Deleted 32 Sessions, freed 1.17 GB.');
   expect(state.deletes).toEqual([{ scope: 'ended' }]);
@@ -260,7 +260,7 @@ test('Delete all Sessions stops the runs, needs DELETE typed, and sends the scop
   await panel(page).getByRole('button', { name: 'Delete all Sessions' }).click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog).toContainText('Stops the 2 runs going, then deletes all 34 Sessions');
-  await expect(dialog).toContainText('Cursor’s own copy of a conversation stays in the Cursor account’s folder');
+  await expect(dialog).toContainText('Cursor keeps its commands’ output and its subagents’ conversations');
   const confirm = dialog.getByRole('button', { name: 'Delete everything' });
   await expect(confirm).toBeDisabled();
   await dialog.getByLabel('Type DELETE to confirm').fill('delete');

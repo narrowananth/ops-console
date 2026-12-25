@@ -1,6 +1,7 @@
 import os from 'node:os';
 import { FEEDBACK_TEXT_MAX } from '@ops-console/shared';
 import { REDACTED, redact } from '../action-log/redact';
+import { maskSecrets } from '../secrets/secret-values';
 
 const EMAIL = /[A-Za-z0-9.!#$%&'*+=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
 /** A URL that names a user before the host, with or without a password. */
@@ -15,7 +16,7 @@ const RANDOM_RUN = /\b(?=[A-Za-z0-9_-]*\d[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za
  * with `[redacted]`, any `known` value (the home folder, the user name) too, then cut to {@link FEEDBACK_TEXT_MAX}.
  */
 export function scrubFeedbackText(text: string, known: string[] = defaultKnown()): string {
-  let result = redact(text)
+  let result = redact(maskSecrets(text))
     .replace(URL_USER, `$1${REDACTED}@`)
     .replace(EMAIL, REDACTED)
     .replace(PATH, REDACTED)

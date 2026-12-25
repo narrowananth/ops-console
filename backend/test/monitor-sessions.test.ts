@@ -5,7 +5,7 @@ import { ConnectorId, HealthStatus } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ConnectorsModule } from '../src/connectors/connectors.module';
-import { connectors, services, sessions } from '../src/db/schema';
+import { alerts, connectors, services, sessions } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { MonitorModule } from '../src/monitor/monitor.module';
@@ -118,6 +118,19 @@ const fix = async (ctx: Ctx) => {
 };
 
 describe('the Alert Session', () => {
+  it("takes the Alert's title on one line, cut at a word", async () => {
+    const ctx = await start();
+    ctx.store.write((tx) => {
+      tx.update(alerts)
+        .set({ title: 'POST /orders\nanswers with a server error whenever the discount code is empty' })
+        .where(eq(alerts.id, ctx.alertId))
+        .run();
+    });
+    await verify(ctx);
+    const session = await ctx.http.get(`/sessions/${await alertSession(ctx)}`);
+    expect(session.body.data.title).toBe('POST /orders answers with a server error whenever…');
+  });
+
   it('serves Verify, Verify again and Fix in one Session, and a deleted Session is made again on the next use', async () => {
     const ctx = await start();
     const sessionCount = () => ctx.store.db.select().from(sessions).all().length;

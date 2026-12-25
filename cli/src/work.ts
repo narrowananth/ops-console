@@ -1,9 +1,17 @@
 import { realpathSync } from 'node:fs';
 import path from 'node:path';
-import { AccessMode, Effort, type Runtime, SessionState, UsageRange } from '@ops-console/shared';
+import {
+  AccessMode,
+  Effort,
+  plain,
+  plainJson,
+  plainLine,
+  type Runtime,
+  SessionState,
+  UsageRange,
+} from '@ops-console/shared';
 import { z } from 'zod';
 import { call } from './daemon-call';
-import { plain, plainJson, plainLine } from './plain';
 
 /**
  * The fields of the daemon's answers the work commands read. Loose, so `--json` prints the daemon's answer whole and a

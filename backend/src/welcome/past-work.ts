@@ -1,6 +1,7 @@
 import { open, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { Agent, type ImportAgent } from '@ops-console/shared';
+import { maskSecrets } from '../secrets/secret-values';
 
 /** Where each agent CLI keeps its conversations on this machine. */
 export type CliFolders = { claude: string; codex: string };
@@ -55,7 +56,7 @@ const str = (value: unknown): string | null => (typeof value === 'string' && val
 /** A prompt's first line, cut to fit a title; null for text the CLI adds itself (`<command-name>`, context blocks). */
 export function titleOf(text: string | null): string | null {
   if (text === null) return null;
-  const trimmed = text.trim();
+  const trimmed = maskSecrets(text).trim();
   if (trimmed === '' || trimmed.startsWith('<') || trimmed.startsWith('Caveat:')) return null;
   const line = trimmed.split('\n', 1)[0]?.trim() ?? '';
   if (line === '') return null;

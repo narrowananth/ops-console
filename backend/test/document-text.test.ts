@@ -169,6 +169,93 @@ describe('documentText', () => {
     }
   });
 
+  it('leaves out a document that names one inner file very many times, in a moment', async () => {
+    const epub = (page: string, times: number) =>
+      zipOf({
+        'META-INF/container.xml': '<rootfile full-path="book.opf"/>',
+        'book.opf': `<item id="c1" href="one.xhtml"/>${'<itemref idref="c1"/>'.repeat(times)}`,
+        'one.xhtml': page,
+      });
+    const blank = `<p>word</p>${' '.repeat(1_000_000)}`;
+    const files = {
+      'sheets.xlsx': zipOf({
+        'xl/workbook.xml': '<sheet name="Same" r:id="rId1"/>'.repeat(5000),
+        'xl/_rels/workbook.xml.rels': '<Relationship Id="rId1" Target="sheet1.xml"/>',
+        'xl/sheet1.xml': blank,
+      }),
+      'chapters.epub': epub(blank, 5000),
+      'small.epub': epub('<p>word</p>', 200_000),
+    };
+    for (const [name, body] of Object.entries(files)) {
+      let text: string | null = '';
+      const spent = await cpuTime(async () => {
+        text = await textOf(name, body);
+      });
+      expect(text, name).toBeNull();
+      expect(spent, name).toBeLessThan(2000);
+    }
+  });
+
+  it('stops at the text limit in an RTF and an EPUB, and at a file no program wrote', async () => {
+    const book = zipOf({
+      'META-INF/container.xml': '<rootfile full-path="book.opf"/>',
+      'book.opf': `<item id="c1" href="one.xhtml"/>${'<itemref idref="c1"/>'.repeat(50)}`,
+      'one.xhtml': '<p>word</p>'.repeat(200_000),
+    });
+    const files: Record<string, [Buffer | string, RegExp | null]> = {
+      'long.rtf': [`{\\rtf1 ${'a'.repeat(20_000_000)}}`, /^a+\n\n\[Text cut at 2000000 characters\]$/],
+      'deep.rtf': [`{\\rtf1${'{'.repeat(10_000_000)}`, null],
+      'long.epub': [book, /\[Text cut at 2000000 characters\]$/],
+      'cells.ipynb': [`{"cells":[${'{},'.repeat(1_000_000)}{}]}`, null],
+      'large.ipynb': ['['.repeat(17 * 1024 * 1024), null],
+    };
+    for (const [name, [body, expected]] of Object.entries(files)) {
+      let text: string | null = null;
+      const spent = await cpuTime(async () => {
+        text = await textOf(name, body);
+      });
+      if (expected === null) expect(text, name).toBeNull();
+      else expect(text, name).toMatch(expected);
+      expect(spent, name).toBeLessThan(1500);
+    }
+  });
+
+  it('skips a cell whose reference is very long', async () => {
+    const reference = 'A'.repeat(60_000_000);
+    const row = `<row><c r="A1"><v>7</v></c><c r="${reference}1"><v>8</v></c></row>`;
+    expect(await textOf('reference.xlsx', workbook(row))).toBe('## Sheet: Far\n\n7');
+  });
+
+  it('lets the daemon answer while it reads a dense document', async () => {
+    const files = {
+      'tags.docx': zipOf({ 'word/document.xml': '<a>'.repeat(4_000_000) }),
+      'entities.docx': zipOf({ 'word/document.xml': `<w:t>${'&amp;'.repeat(3_000_000)}` }),
+      'words.rtf': `{\\rtf1 ${'\\a'.repeat(6_000_000)}}`,
+    };
+    for (const [name, body] of Object.entries(files)) {
+      // The most CPU time spent between two turns of the event loop: a busy machine does not lengthen it.
+      let longest = 0;
+      let reading = true;
+      let last = process.cpuUsage();
+      const turn = () => {
+        const { user, system } = process.cpuUsage(last);
+        longest = Math.max(longest, (user + system) / 1000);
+        last = process.cpuUsage();
+        if (reading) setImmediate(turn);
+      };
+      setImmediate(turn);
+      await textOf(name, body);
+      reading = false;
+      turn();
+      expect(longest, name).toBeLessThan(200);
+    }
+  });
+
+  it('keeps every sign of a text with entities', async () => {
+    const xml = '<w:p><w:t>a&amp;b &lt;c&gt; &unknown; d & e &</w:t></w:p>';
+    expect(await textOf('signs.docx', zipOf({ 'word/document.xml': xml }))).toBe('a&b <c> &unknown; d & e &');
+  });
+
   it('gives nothing for a damaged document or a file of another kind', async () => {
     expect(await textOf('broken.docx', 'not a zip')).toBeNull();
     expect(await textOf('notes.txt', 'plain')).toBeNull();

@@ -123,6 +123,10 @@ export class ResolvingKeychain implements Keychain {
     return storedText(this.inner, key);
   }
 
+  resolve(value: string): Promise<string> {
+    return this.resolver.resolve(value);
+  }
+
   delete(key: string): Promise<void> {
     return this.inner.delete(key);
   }
@@ -139,6 +143,11 @@ export class ResolvingKeychain implements Keychain {
 /** An item as stored, for a value that is changed and saved again: it keeps its Secret references. */
 export function storedText(keychain: Keychain, key: string): Promise<string | null> {
   return keychain.getStored ? keychain.getStored(key) : keychain.get(key);
+}
+
+/** A value not stored yet, as a reader of the Keychain would get it: each Secret reference in it read. */
+export async function resolvedText(keychain: Keychain, value: string): Promise<string> {
+  return keychain.resolve ? keychain.resolve(value) : value;
 }
 
 /** Wraps `keychain` so Secret references in its items resolve through 1Password's `op`, found by `findOp`. */

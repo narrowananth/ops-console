@@ -1,5 +1,5 @@
 import type { LoggerService } from '@nestjs/common';
-import { LOG_LEVEL_RANK, LOG_LEVEL_TEXT, LogLevel } from '@ops-console/shared';
+import { LOG_LEVEL_RANK, LOG_LEVEL_TEXT, LogLevel, plain, plainLine } from '@ops-console/shared';
 import { maskSecrets } from '../secrets/secret-values';
 
 export type WriteLog = (line: string) => void;
@@ -16,7 +16,10 @@ const QUIET_CONTEXTS = new Set([
   'NestApplication',
 ]);
 
-/** One line per entry: `<ISO time> <level> [<context>] <message>`. launchd sends stdout to the daemon log. */
+/**
+ * One line per entry: `<ISO time> <level> [<context>] <message>`. launchd sends stdout to the daemon log. The operator
+ * reads it in a terminal, so a control character in a name or another program's error is written as its code.
+ */
 export class DaemonLogger implements LoggerService {
   /** Lines below this level are left out; the operator sets it on Settings › Diagnostics. */
   private level = LogLevel.Info;
@@ -44,12 +47,13 @@ export class DaemonLogger implements LoggerService {
 
   private write(level: LogLevel, message: unknown, rest: unknown[]): void {
     if (LOG_LEVEL_RANK[level] < LOG_LEVEL_RANK[this.level]) return;
-    const context = typeof rest.at(-1) === 'string' ? (rest.at(-1) as string) : 'daemon';
-    if (level === LogLevel.Info && QUIET_CONTEXTS.has(context)) return;
+    const named = typeof rest.at(-1) === 'string' ? (rest.at(-1) as string) : 'daemon';
+    if (level === LogLevel.Info && QUIET_CONTEXTS.has(named)) return;
+    const context = plainLine(maskSecrets(named));
     const stack = rest.find((part) => typeof part === 'string' && part.includes('\n    at '));
     const text = message instanceof Error ? (message.stack ?? message.message) : String(message);
-    const masked = maskSecrets(`${text}${stack ? `\n${stack}` : ''}`);
-    this.writeLog(`${new Date().toISOString()} ${LOG_LEVEL_TEXT[level]} [${maskSecrets(context)}] ${masked}`);
-    this.keep(level, maskSecrets(context), masked);
+    const shown = plain(maskSecrets(`${text}${stack ? `\n${stack}` : ''}`));
+    this.writeLog(`${new Date().toISOString()} ${LOG_LEVEL_TEXT[level]} [${context}] ${shown}`);
+    this.keep(level, context, shown);
   }
 }

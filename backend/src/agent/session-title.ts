@@ -1,3 +1,5 @@
+import { maskSecrets } from '../secrets/secret-values';
+
 const ATTACHMENT = /\[📎 [^\]\n]+\]/g;
 const PICKED = /<picked-element [^>\n]*>[\s\S]*?(?:<\/picked-element>|$)/g;
 const FENCE = /```[\s\S]*?(```|$)/g;
@@ -11,7 +13,7 @@ export const MAX_TITLE = 52;
  * filler openers, cut at a word. A message of attachments alone is named for them, and one of picked elements alone for that.
  */
 export function sessionTitle(text: string): string | null {
-  const body = text.replace(PICKED, ' ').replace(FENCE, ' ').replace(ATTACHMENT, ' ');
+  const body = maskSecrets(text).replace(PICKED, ' ').replace(FENCE, ' ').replace(ATTACHMENT, ' ');
   const line = body
     .split('\n')
     .map((part) => part.replace(/^[\s>#*\-\d.)]+/, '').trim())
@@ -27,7 +29,7 @@ export function sessionTitle(text: string): string | null {
 
 /** A title cut at a word within `MAX_TITLE` characters. */
 export function shortTitle(text: string): string {
-  const titled = text.replace(/\s+/g, ' ').trim();
+  const titled = maskSecrets(text).replace(/\s+/g, ' ').trim();
   if (titled.length <= MAX_TITLE) return titled;
   const cut = titled.slice(0, MAX_TITLE);
   return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), 24)).replace(/[.,;:\s]+$/, '')}…`;

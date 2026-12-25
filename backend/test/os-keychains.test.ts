@@ -23,7 +23,12 @@ const ITEMS: Record<string, string> = {
 type Call = { file: string; args: string[]; env?: NodeJS.ProcessEnv };
 
 /** `gdbus` and `secret-tool` answering as the captured session did; `secrets` holds what `lookup` prints. */
-function secretService(secrets: Record<string, string> = {}, failure?: object, noSecretTool = false) {
+function secretService(
+  secrets: Record<string, string> = {},
+  failure?: object,
+  noSecretTool = false,
+  items: Record<string, string> = ITEMS,
+) {
   const calls: Call[] = [];
   const run: RunTool = async (file, args, options) => {
     calls.push({ file, args, env: options?.env });
@@ -35,7 +40,8 @@ function secretService(secrets: Record<string, string> = {}, failure?: object, n
       return secret;
     }
     const objectPath = args[args.indexOf('--object-path') + 1] ?? '';
-    return objectPath === '/org/freedesktop/secrets' ? SEARCH : (ITEMS[objectPath] ?? '');
+    if (objectPath !== '/org/freedesktop/secrets') return items[objectPath] ?? '';
+    return items === ITEMS ? SEARCH : `([${Object.keys(items).map((item) => `objectpath '${item}'`)}], @ao [])\n`;
   };
   return { keychain: new SecretServiceKeychain(run, {}), calls };
 }
@@ -129,6 +135,29 @@ describe('Secret Service import (Linux)', () => {
       file: 'secret-tool',
       args: ['lookup', 'protocol', 'postgres', 'server', 'db.example.com', 'user', "o'neil"],
     });
+  });
+
+  it("reads no secret when another item, the console's own included, has every attribute of the one named", async () => {
+    const item = (label: string, attributes: string) =>
+      `({'Locked': <false>, 'Attributes': <{${attributes}}>, 'Label': <'${label}'>},)\n`;
+    const { keychain, calls } = secretService(
+      { 'app notes': "another app's", 'username connection:1': "the console's", 'app notes kind work': 'its own' },
+      undefined,
+      false,
+      {
+        '/1': item('Notes', "'app': 'notes'"),
+        '/2': item('Notes work', "'app': 'notes', 'kind': 'work'"),
+        '/3': item('Planted', "'username': 'connection:1'"),
+        '/4': item('own', "'service': 'ops-console', 'username': 'connection:1'"),
+      },
+    );
+    for (const service of ['Notes', 'Planted']) {
+      await expect(keychain.read({ kind: 'generic', service, account: '' })).rejects.toThrow(
+        `another item has every attribute ${service} has, so its secret cannot be told apart: ask with request_secret`,
+      );
+    }
+    expect(calls.filter((call) => call.file === 'secret-tool')).toEqual([]);
+    expect(await keychain.read({ kind: 'generic', service: 'Notes work', account: '' })).toBe('its own');
   });
 
   it("reads no item for a name it does not hold, or for the console's own", async () => {

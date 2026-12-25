@@ -4,6 +4,8 @@ import path from 'node:path';
 import {
   BUILT_IN_THEME_IDS,
   PUBLISHED_THEME_ID,
+  plain,
+  plainLine,
   publishedThemeFileSchema,
   type Runtime,
   STANDARD_THEME_ID,
@@ -12,7 +14,6 @@ import {
   themesStateSchema,
 } from '@ops-console/shared';
 import { call } from './daemon-call';
-import { plain, plainLine } from './plain';
 
 const THEME_USAGE =
   'Usage: ops-console theme show | theme set <id|file.json> [--id <id>] [--appearance light|dark|system] | theme set --appearance light|dark|system | theme clear';

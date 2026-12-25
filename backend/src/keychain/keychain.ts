@@ -13,6 +13,8 @@ export interface Keychain {
   get(key: string): Promise<string | null>;
   /** The value as stored, a Secret reference in it left as it is. A Keychain that reads no reference has no need of it. */
   getStored?(key: string): Promise<string | null>;
+  /** `value` with each Secret reference in it read, as an item's is, and nothing kept. Absent when it reads none. */
+  resolve?(value: string): Promise<string>;
   delete(key: string): Promise<void>;
   /** The keys this app holds; `null` until the list is complete. A stand-in may keep none. */
   manifest?(): string[] | null;

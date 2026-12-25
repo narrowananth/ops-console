@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { ErrorCode, SessionKind } from '@ops-console/shared';
 import { and, eq, isNull } from 'drizzle-orm';
+import { shortTitle } from '../agent/session-title';
 import { SessionsService } from '../agent/sessions.service';
 import { ApiError } from '../common/errors';
 import { repos, sessions } from '../db/schema';
@@ -54,7 +55,7 @@ export class AlertSessions {
     const found = this.existing(alert.id);
     if (found) return found.id;
     const source = this.sourceOf(service);
-    const title = alert.title.slice(0, 80);
+    const title = shortTitle(alert.title);
     if (source.kind === 'repo') {
       // What the folder has checked out may be another Session's branch; this one has made none yet.
       const created = this.sessions.create({

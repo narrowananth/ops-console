@@ -2,13 +2,15 @@ import {
   FeedbackKind,
   FeedbackSource,
   feedbackReportSchema,
+  plain,
+  plainJson,
+  plainLine,
   type Runtime,
   sessionPagePath,
   triageStartedSchema,
 } from '@ops-console/shared';
 import { z } from 'zod';
 import { call } from './daemon-call';
-import { plain, plainJson, plainLine } from './plain';
 
 export const FEEDBACK_USAGE = `Usage: ops-console feedback [--kind bug|confusing|missing|other] [--about <what>]
          [--expected <text>] [--workaround <text>] [--session <id> [--turns <n>]] <what happened>

@@ -42,25 +42,86 @@ const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** JSON text in a string of JSON text and so on, three deep, and once more for the event or answer around it. */
 const JSON_DEPTH = 4;
 
+const code = (char: string) => char.charCodeAt(0).toString(16).padStart(4, '0');
+const lower = (char: string) => `\\u${code(char)}`;
+const upper = (char: string) => `\\u${code(char).toUpperCase()}`;
+const phpEscape = (char: string) => (char === '/' ? '\\/' : lower(char));
+
 /**
- * The value as it is and with the CR LF line ends a terminal prints, both also as JSON carries them, and the value as a
- * URL and base64 (without padding) carry it.
+ * What other JSON writers escape beyond `JSON.stringify`, and how: Go and Rails, Gson, Python and Ruby, PHP with and
+ * without its Unicode escapes, and .NET.
+ */
+const JSON_WRITERS: { escapes: RegExp; as: (char: string) => string }[] = [
+  { escapes: /[&<>\u2028\u2029]/, as: lower },
+  { escapes: /[&<>='\u2028\u2029]/, as: lower },
+  { escapes: /[\u007f-\uffff]/, as: lower },
+  { escapes: /[/\u0080-\uffff]/, as: phpEscape },
+  { escapes: /[/\u2028\u2029]/, as: phpEscape },
+  { escapes: /["&'+<>`\u007f-\uffff]/, as: upper },
+];
+
+const inJson = (text: string) => JSON.stringify(text).slice(1, -1);
+
+/** `text` inside a JSON string, once for each way the writers escape it. */
+function jsonForms(text: string): Set<string> {
+  const forms = new Set([inJson(text)]);
+  for (const { escapes, as } of JSON_WRITERS) {
+    if (!escapes.test(text)) continue;
+    const parts = text.split(new RegExp(`(${escapes.source})`));
+    // Every second part is an escaped character.
+    forms.add(parts.map((part, index) => (index % 2 === 1 ? as(part) : inJson(part))).join(''));
+  }
+  return forms;
+}
+
+/** A line of a key: long, and with nothing a sentence or a `BEGIN` line has. */
+const KEY_LINE = /^[A-Za-z0-9+/=_-]{20,}$/;
+
+/** `text` as a URL's path and a form carry it, with the hex digits in either case. */
+function urlForms(text: string): string[] {
+  // Through a Buffer, as `encodeURIComponent` throws on half a surrogate pair.
+  const forms = [
+    encodeURIComponent(Buffer.from(text).toString()),
+    new URLSearchParams([['', text]]).toString().slice(1),
+  ];
+  return [...forms, ...forms.map((form) => form.replace(/%[0-9A-F]{2}/g, (byte) => byte.toLowerCase()))];
+}
+
+/**
+ * `text` in base64 without padding, and what a longer text that holds it has in its base64, as `Basic` and the base64 of
+ * `user:password` does: one for each of the three places in a group it can start at, without the characters at either
+ * end that its neighbours decide too. Each also in the alphabet URLs use.
+ */
+function base64Forms(text: string): string[] {
+  const bytes = Buffer.from(text);
+  const inside = [0, 1, 2].map((before) =>
+    Buffer.concat([Buffer.alloc(before), bytes])
+      .toString('base64')
+      .slice(Math.ceil((before * 8) / 6), Math.floor(((before + bytes.length) * 8) / 6)),
+  );
+  const forms = [bytes.toString('base64').replace(/=+$/, ''), ...inside];
+  return [...forms, ...forms.map((form) => form.replaceAll('+', '-').replaceAll('/', '_'))];
+}
+
+/**
+ * The value as it is and with the CR LF line ends a terminal prints, both also as JSON carries them, the value as a URL
+ * and base64 carry it, and each line of a key on its own, as a tool that numbers lines prints it.
  */
 function formsOf(value: string): string[] {
   const forms: string[] = [];
-  for (let form of [value, value.replace(/\r?\n/g, '\r\n')]) {
-    forms.push(form);
-    for (let depth = 0; depth < JSON_DEPTH; depth++) {
-      form = JSON.stringify(form).slice(1, -1);
+  for (const printed of [value, value.replace(/\r?\n/g, '\r\n')]) {
+    forms.push(printed);
+    for (let form of jsonForms(printed)) {
       forms.push(form);
+      for (let depth = 1; depth < JSON_DEPTH; depth++) {
+        form = inJson(form);
+        forms.push(form);
+      }
     }
   }
-  return [
-    ...forms,
-    // Through a Buffer, as `encodeURIComponent` throws on half a surrogate pair.
-    encodeURIComponent(Buffer.from(value).toString()),
-    Buffer.from(value).toString('base64').replace(/=+$/, ''),
-  ];
+  const lines = value.split(/\r?\n/);
+  if (lines.length > 1) forms.push(...lines.filter((line) => KEY_LINE.test(line)));
+  return [...forms, ...urlForms(value), ...base64Forms(value)];
 }
 
 /** A hash of the last `MIN_LENGTH` (6) characters read: 5 of its 30 bits go with each new one. */
@@ -229,6 +290,11 @@ export function hasSecrets(): boolean {
 /** `text` with every secret value in it, in any of its forms, replaced by `[redacted]`. */
 export function maskSecrets(text: string): string {
   return secrets.mask(text);
+}
+
+/** The first `max` characters of the masked text: cut before it is masked, a secret at the cut would keep its first part. */
+export function maskedStart(text: string, max: number): string {
+  return maskSecrets(text).slice(0, max);
 }
 
 /** Serialized JSON with the secrets in its strings masked, still valid JSON. */

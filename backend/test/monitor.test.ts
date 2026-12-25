@@ -1033,6 +1033,31 @@ describe('Finding the code', () => {
     expect(repos.find((repo: { id: string }) => repo.id === result.service.repo_id)?.name).toBe('billing-worker');
   });
 
+  it('looks for no folder and no hosted repository by a Service name that is a path', async () => {
+    const ctx = await start();
+    setConnector(ctx.store, ConnectorId.Bitbucket, {
+      status: HealthStatus.Ok,
+      config: JSON.stringify({ workspace: 'acme' }),
+    });
+    const dir = await makeRepo();
+    // A Repo with no remote has no name on a host to compare with.
+    git(dir, 'remote', 'remove', 'origin');
+    await ctx.http.post('/repos', { path: dir });
+    const elsewhere = path.join(await tempDir('ops-console-elsewhere-'), 'billing');
+    await mkdir(elsewhere);
+    git(elsewhere, 'init', '-q', '-b', 'main');
+    const names = [path.relative(path.dirname(dir), elsewhere), 'orders/admin', '..'];
+    ctx.datadog.readings = names.map((name) => service(name, [route('', '', 3)]));
+    await scan(ctx);
+    const found = (await ctx.http.get('/services')).body.data as { id: string; name: string }[];
+    expect(found.map((svc) => svc.name).sort()).toEqual([...names].sort());
+    for (const svc of found) {
+      expect((await ctx.http.post(`/services/${svc.id}/code`)).body.data.found).toBeNull();
+    }
+    expect((await ctx.http.get('/repos')).body.data).toHaveLength(1);
+    expect(ctx.codeHosts.looked).toEqual([]);
+  });
+
   /** A git repo named `name` holding one source file with `content`, as an imported Repo would be. */
   async function repoHolding(name: string, content: string): Promise<string> {
     const dir = path.join(await tempDir('ops-console-git-'), name);

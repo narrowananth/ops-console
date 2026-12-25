@@ -230,12 +230,15 @@ function describeCodesignFailure(stderr: string, code: unknown): string {
   return first?.replace(/^.*?\.app: /, '').trim() || `exited with ${String(code)}`;
 }
 
-/** Runs the system `codesign`. It rejects with `CodesignUnavailable` when the tool cannot start or passes `limitMs`. */
+/**
+ * Runs the system `codesign` by its own path, so PATH cannot name another. It rejects with `CodesignUnavailable` when the
+ * tool cannot start or passes `limitMs`.
+ */
 export const makeCodesign =
-  (limitMs: number): Codesign =>
+  (limitMs: number, program = '/usr/bin/codesign'): Codesign =>
   (args) =>
     new Promise((resolve, reject) => {
-      execFile('codesign', args, { timeout: limitMs, encoding: 'utf8' }, (error, stdout, stderr) => {
+      execFile(program, args, { timeout: limitMs, encoding: 'utf8' }, (error, stdout, stderr) => {
         if (error === null) return resolve(`${stdout}${stderr}`);
         const failure = error as NodeJS.ErrnoException & { killed?: boolean };
         if (failure.killed) return reject(new CodesignUnavailable(`did not finish within ${limitMs / 1000} seconds`));

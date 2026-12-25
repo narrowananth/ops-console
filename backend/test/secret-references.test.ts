@@ -1,19 +1,19 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { Agent } from '@ops-console/shared';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentSignIns } from '../src/accounts/sign-in/agent-sign-ins';
 import { OnePassword } from '../src/secrets/onepassword';
 import { ResolvingKeychain, referencesIn, SecretResolver } from '../src/secrets/secret-references';
 import { forgetSecrets, maskSecrets } from '../src/secrets/secret-values';
 import { FakeKeychain } from './fakes/keychain';
-import { fakeProgram, tempDir } from './helpers';
+import { fakeProgram, tempDir, writeProgram } from './helpers';
 
 const OP = fakeProgram(path.resolve(import.meta.dirname, 'fakes/op.mjs'));
 
 async function logged(): Promise<{ log: string; runs: () => string[][] }> {
   const log = path.join(await tempDir(), 'op.log');
-  process.env.FAKE_OP_LOG = log;
+  process.env.OP_FAKE_LOG = log;
   return {
     log,
     runs: () => {
@@ -30,7 +30,8 @@ async function logged(): Promise<{ log: string; runs: () => string[][] }> {
 }
 
 afterEach(() => {
-  delete process.env.FAKE_OP_LOG;
+  delete process.env.OP_FAKE_LOG;
+  vi.unstubAllEnvs();
   forgetSecrets();
 });
 
@@ -77,6 +78,24 @@ describe('Secret references', () => {
     await expect(resolver.resolve('op://Dev/gone/password')).rejects.toThrow(
       '1Password could not read op://Dev/gone/password: "op://Dev/gone/password" isn\'t an item in any vault',
     );
+  });
+
+  it("gives op the operator's 1Password names and where things are, and no other name", async () => {
+    const op = await writeProgram(
+      path.join(await tempDir(), 'op'),
+      '#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify(process.env));\n',
+    );
+    const needed = {
+      OP_SERVICE_ACCOUNT_TOKEN: 'ops_example',
+      XDG_CONFIG_HOME: '/tmp/config',
+      HTTPS_PROXY: 'http://proxy.example.com:3128',
+    };
+    const others = { ANTHROPIC_AUTH_TOKEN: 'a-run-token', PGPASSWORD: 'pw', OPS_CONSOLE_PROCESS_ID: 'p1' };
+    for (const [name, value] of Object.entries({ ...needed, ...others })) vi.stubEnv(name, value);
+    const [seen] = await new OnePassword(async () => op).read(['op://Dev/db/password']);
+    const env = JSON.parse(seen ?? '') as Record<string, string>;
+    expect(env).toMatchObject(needed);
+    for (const name of Object.keys(others)) expect(env).not.toHaveProperty(name);
   });
 
   it('says when op is not installed', async () => {
