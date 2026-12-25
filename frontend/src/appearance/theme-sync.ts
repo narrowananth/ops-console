@@ -1,8 +1,9 @@
 import { STANDARD_THEME_ID, type ThemeDefaults } from '@ops-console/shared';
 import { useEffect } from 'react';
-import { useUi } from '../app/ui-store';
+import { type ThemeChoice, useUi } from '../app/ui-store';
 import { useThemesState } from '../lib/themes-queries';
-import { putThemeOn, setPublishedThemes } from './themes';
+import { useNotificationToasts } from '../notifications/toasts';
+import { findTheme, putThemeOn, savePicks, setPublishedThemes, type ThemePicks, useThemes } from './themes';
 
 const SEEN_KEY = 'ops-console-environment-theme-seen';
 
@@ -31,7 +32,9 @@ function readSeen(): Seen {
 function applyEnvironment(defaults: ThemeDefaults): void {
   const seen = readSeen();
   const next = { ...seen };
-  if (defaults.theme_set_at && defaults.theme_set_at !== seen.theme_set_at) {
+  const before = { picks: useThemes.getState().picks, choice: useUi.getState().themeChoice };
+  const newTheme = defaults.theme_set_at !== '' && defaults.theme_set_at !== seen.theme_set_at;
+  if (newTheme) {
     putThemeOn(defaults.theme || STANDARD_THEME_ID);
     next.theme_set_at = defaults.theme_set_at;
   }
@@ -41,7 +44,31 @@ function applyEnvironment(defaults: ThemeDefaults): void {
   }
   if (next.theme_set_at !== seen.theme_set_at || next.appearance_set_at !== seen.appearance_set_at) {
     localStorage.setItem(SEEN_KEY, JSON.stringify(next));
+    if (defaults.set_by_agent) sayAgentChanged(newTheme ? defaults.theme || STANDARD_THEME_ID : null, before);
   }
+}
+
+/** The notice of a set that came from an agent, with a button that puts back what this browser drew `before` it. */
+function sayAgentChanged(id: string | null, before: { picks: ThemePicks; choice: ThemeChoice }): void {
+  const theme = id === null ? undefined : findTheme(id);
+  // The theme already on was published again: its earlier file is gone, so the standard theme is the way out.
+  const replaced = id !== null && id !== STANDARD_THEME_ID && Object.values(before.picks).includes(id);
+  const toasts = useNotificationToasts.getState();
+  const toast = toasts.add({
+    sessionId: null,
+    tone: 'warning',
+    title: 'An agent changed the theme',
+    description: id === null ? 'Light or dark mode' : `${theme?.label ?? id}${theme?.css ? ', with Custom CSS' : ''}`,
+    action: {
+      label: replaced ? 'Use standard theme' : 'Undo',
+      run: () => {
+        if (replaced) putThemeOn(STANDARD_THEME_ID);
+        else savePicks(before.picks);
+        useUi.getState().setThemeChoice(before.choice);
+        toasts.close(toast);
+      },
+    },
+  });
 }
 
 /** Keeps the machine's Published themes and Environment theme in this browser. Mounted once, in the shell. */

@@ -463,7 +463,7 @@ export function RunTray() {
           Play all
         </Pill>
         {confirming ? (
-          <span className="flex items-center gap-1.5 text-xs">
+          <span data-asking className="flex items-center gap-1.5 text-xs">
             Stop {going.length}?
             <Pill
               dark

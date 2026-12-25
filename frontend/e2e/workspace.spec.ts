@@ -389,7 +389,7 @@ test('deleting a Session forgets its Draft, files, picks and edits in this brows
     .toEqual(['ops-console:workspace.draft.session.s2']);
 });
 
-test('deleting a Session on Cursor says that Cursor’s own copy stays, and deleting another says nothing of it', async ({
+test('deleting a Session on Cursor says what Cursor keeps, and deleting another says nothing of it', async ({
   page,
 }) => {
   const onCursor = { ...session('s1', 'r1', 'on Cursor'), agent: 'cursor' as const, harness: 'cursor' as const };
@@ -400,11 +400,11 @@ test('deleting a Session on Cursor says that Cursor’s own copy stays, and dele
     await page.getByRole('complementary', { name: 'Session' }).getByRole('button', { name: 'Delete' }).click();
     return page.getByRole('alertdialog', { name: 'Delete this Session?' });
   };
-  const copy = 'stays in the Cursor account’s folder until you remove that account';
-  await expect(await ask('s1')).toContainText(copy);
+  const onItsOwn = 'Cursor keeps its commands’ output and its subagents’ conversations in the Cursor account’s folder';
+  await expect(await ask('s1')).toContainText(onItsOwn);
   const other = await ask('s2');
   await expect(other).toContainText('and its conversation are deleted');
-  await expect(other).not.toContainText(copy);
+  await expect(other).not.toContainText('Cursor');
 });
 
 test('every message the operator sent copies; the last one edits, reverts the files and runs again', async ({

@@ -15,7 +15,7 @@ import {
 import { useUi } from '../app/ui-store';
 import { apiBlob } from '../lib/api';
 import { useAppearance } from './settings';
-import { applyThemeCss } from './theme-css';
+import { applyThemeCss, checkAskingColors } from './theme-css';
 import { drawnTheme, useThemes } from './themes';
 
 /**
@@ -160,7 +160,8 @@ export function startAppearance(): () => void {
     const look = currentLook();
     document.documentElement.dataset.theme = mode;
     applyLook(look, mode);
-    const { theme } = drawnTheme(mode);
+    const { theme, colors } = drawnTheme(mode);
+    checkAskingColors(look.modes[mode].id, colors, useThemes.getState().backgrounds[theme.id] !== undefined);
     applyThemeCss(theme.css);
     applyBackground(theme.id);
     // The editor's draft is not kept: a reload draws the saved pick.

@@ -46,7 +46,8 @@ export function DeleteSessionDialog({
   if (!ruleKnown || (!failed && atOnce)) return null;
   const stays = session.harness === Agent.Cursor && (
     <span className="mt-2 block">
-      Cursor’s own copy of the conversation stays in the Cursor account’s folder until you remove that account.
+      Cursor keeps its commands’ output and its subagents’ conversations in the Cursor account’s folder until you remove
+      that account.
     </span>
   );
   if (!asks) {

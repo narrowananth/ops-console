@@ -108,6 +108,64 @@ test('Import reads a pasted VS Code theme, then offers Update or Keep both for t
   await expect(card(page, 'Harbor Night 2')).toBeVisible();
 });
 
+test('Import says that a theme carries Custom CSS before it takes the theme', async ({ page }) => {
+  await openAppearance(page);
+  await page.getByRole('button', { name: 'Import…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Import themes' });
+  await dialog.getByRole('textbox', { name: 'Theme file' }).fill(
+    JSON.stringify({
+      version: 1,
+      name: 'Harbour',
+      appearance: 'dark',
+      colors: { canvas: '#101820' },
+      css: '.card { opacity: 0.9; }',
+    }),
+  );
+  await dialog.getByRole('button', { name: 'Import', exact: true }).click();
+  await expect(dialog).toContainText('Harbour carries Custom CSS, which can restyle any part of the page.');
+  await expect(card(page, 'Harbour')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Import', exact: true }).click();
+  await expect(page.getByRole('status')).toHaveText('Imported 1 theme.');
+  await expect(card(page, 'Harbour')).toBeVisible();
+});
+
+test('a theme an agent sets is named in a notice, whose Undo puts the operator’s own back', async ({ page }) => {
+  const theme = {
+    id: 'agent-night',
+    name: 'Agent night',
+    appearance: 'dark',
+    canvas: '#101820',
+    accent: '#3aa0ff',
+    css: 'html { outline: 3px solid rgb(1, 2, 3); }',
+  };
+  let defaults = { theme: '', theme_set_at: '', appearance: '', appearance_set_at: '', set_by_agent: false };
+  await page.route('**/api/themes', (route) =>
+    route.fulfill({ json: { data: { defaults, themes: [theme], themes_dir: '/tmp/themes' } } }),
+  );
+  await openAppearance(page);
+  await page.getByRole('button', { name: 'Use Orchid' }).click();
+  const drawn = () => page.evaluate(() => document.documentElement.getAttribute('data-theme-id'));
+  await expect.poll(drawn).toBe('orchid');
+
+  const at = '2026-12-25T10:00:00.000Z';
+  defaults = { theme: 'agent-night', theme_set_at: at, appearance: 'dark', appearance_set_at: at, set_by_agent: true };
+  await page.reload();
+  const toast = page.getByRole('region', { name: 'Notification toasts' }).getByRole('listitem');
+  await expect(toast).toContainText('An agent changed the theme');
+  await expect(toast).toContainText('Agent night, with Custom CSS');
+  await expect.poll(drawn).toBe('agent-night');
+  await toast.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(drawn).toBe('orchid');
+  await expect(toast).toHaveCount(0);
+
+  // The operator's own set, from the CLI or another browser, needs no notice.
+  const later = '2026-12-25T11:00:00.000Z';
+  defaults = { ...defaults, theme_set_at: later, appearance_set_at: later, set_by_agent: false };
+  await page.reload();
+  await expect.poll(drawn).toBe('agent-night');
+  await expect(toast).toHaveCount(0);
+});
+
 test('fonts: a typed family and a size reach the page, and Reset fonts puts the defaults back', async ({ page }) => {
   await openAppearance(page);
   await page.getByRole('slider', { name: 'Code font size' }).fill('16');

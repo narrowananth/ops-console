@@ -1,4 +1,4 @@
-import { type Approval, ApprovalKind, ApprovalStatus } from '@ops-console/shared';
+import { type Approval, ApprovalKind, ApprovalStatus, plainToApprove } from '@ops-console/shared';
 import { Button } from '../components/ui/button';
 import { CodeBlock } from '../components/ui/code-block';
 import { Empty } from '../components/ui/empty';
@@ -40,9 +40,10 @@ function ApprovalCard({
 }) {
   const busy = deciding || held;
   const edit = approval.kind === ApprovalKind.Edit;
+  const summary = plainToApprove(approval.summary);
   return (
     <li
-      aria-label={`Approval needed: ${approval.summary}`}
+      aria-label={`Approval needed: ${summary}`}
       data-approval-id={approval.id}
       data-held={held ? '' : undefined}
       tabIndex={-1}
@@ -64,11 +65,11 @@ function ApprovalCard({
             <span className="font-normal normal-case tracking-normal">{edit ? 'File edit' : 'Action'}</span>
           </div>
           <p className="m-0 max-h-48 overflow-y-auto text-sm leading-relaxed font-medium break-words whitespace-pre-line text-text">
-            {approval.summary}
+            {summary}
           </p>
           {approval.command && (
             <CodeBlock
-              text={approval.command}
+              text={plainToApprove(approval.command)}
               tone="light"
               className="m-0 max-h-40 overflow-auto rounded-lg border border-line bg-neutral-200 py-2 pl-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all text-neutral-900"
             />

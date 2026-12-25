@@ -5,8 +5,8 @@ export type ToastTone = 'success' | 'warning' | 'error';
 
 export type NotificationToast = {
   id: number;
-  /** The Session it is about: opening that Session closes it. */
-  sessionId: string;
+  /** The Session it is about: opening that Session closes it. Null for a notice about the console itself. */
+  sessionId: string | null;
   tone: ToastTone;
   title: string;
   description: string;
@@ -34,7 +34,8 @@ export const useNotificationToasts = create<ToastStore>((set) => ({
     return id;
   },
   close: (id) => set((state) => ({ toasts: state.toasts.filter((one) => one.id !== id) })),
-  closeWhere: (match) => set((state) => ({ toasts: state.toasts.filter((one) => !match(one.sessionId)) })),
+  closeWhere: (match) =>
+    set((state) => ({ toasts: state.toasts.filter((one) => one.sessionId === null || !match(one.sessionId)) })),
 }));
 
 const TONE: Record<ToastTone, { dot: string; icon: string }> = {

@@ -96,7 +96,7 @@ export function UpdateCard() {
         {state.latest.published_at ? ` · released ${ago(state.latest.published_at)}` : ''}
       </p>
       {confirming ? (
-        <div role="alert" className="mt-2 rounded-md border border-accent-300 bg-card px-2.5 py-2 text-xs">
+        <div data-asking role="alert" className="mt-2 rounded-md border border-accent-300 bg-card px-2.5 py-2 text-xs">
           <b>{runs(state.runs_going)} going.</b>{' '}
           {state.continue_after_restart
             ? 'They stop when the console restarts and carry on after it.'

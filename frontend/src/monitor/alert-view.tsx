@@ -737,10 +737,12 @@ export function AlertView({ id, onClose }: { id: string; onClose: () => void }) 
                 </dd>
               </div>
             </dl>
-            <CodeBlock
-              text={data.log_line}
-              className="m-0 rounded-lg bg-code p-3 font-mono text-xs whitespace-pre-wrap break-all text-code-text"
-            />
+            {data.log_line && (
+              <CodeBlock
+                text={data.log_line}
+                className="m-0 rounded-lg bg-code p-3 font-mono text-xs whitespace-pre-wrap break-all text-code-text"
+              />
+            )}
             {report && (
               <ReportPanel
                 alertId={id}

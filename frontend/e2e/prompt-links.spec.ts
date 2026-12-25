@@ -113,6 +113,54 @@ test('a link for a new Session asks about a chip before the form opens', async (
   await expect(asked(page)).toHaveCount(0);
 });
 
+test("the New Session form shows the link's prompt before Start, and closing the form drops it", async ({ page }) => {
+  const form = page.getByRole('region', { name: "The link's prompt" });
+  const start = page.getByRole('button', { name: 'Start', exact: true });
+  const toggle = page.getByRole('button', { name: '+ New' });
+  await follow(page, { new: '1', prompt: 'read the deploy notes', model: 'claude-opus-5-5' });
+  await expect(form).toContainText('read the deploy notes');
+  await expect(form).toContainText('claude-opus-5-5');
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/prompt-link-form.png` });
+  await toggle.click();
+  await expect(start).toHaveCount(0);
+  await toggle.click();
+  await expect(start).toBeVisible();
+  await expect(form).toHaveCount(0);
+  await start.click();
+  await expect(page).toHaveURL(/session=/);
+  await expect(box(page)).toHaveText('');
+
+  await follow(page, { new: '1', prompt: 'read the deploy notes' });
+  await expect(form).toContainText('read the deploy notes');
+  await start.click();
+  await expect(box(page)).toHaveText('read the deploy notes');
+});
+
+test('a prompt over 8,000 characters is cut, and the operator is told', async ({ page, request }) => {
+  const prompt = `${'x'.repeat(7999)}yz`;
+  const said = 'The prompt was cut at 8,000 characters.';
+  const session = await makeSession(request);
+  await follow(page, { session, prompt });
+  await expect(page.getByRole('status').filter({ hasText: said })).toBeVisible();
+  await expect.poll(() => boxText(page)).toBe(prompt.slice(0, 8000));
+
+  // So is the one who makes a link from a longer Draft.
+  await box(page).fill(prompt);
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.getByRole('combobox').fill('copy prompt link');
+  await page
+    .getByRole('option', { name: /^Copy prompt link/ })
+    .first()
+    .click();
+  await expect(page.getByRole('status').filter({ hasText: 'with the first 8,000 characters' })).toBeVisible();
+
+  await follow(page, { session, prompt: `&checkout-api ${prompt}` });
+  await expect(asked(page)).toContainText(said);
+
+  await follow(page, { new: '1', prompt });
+  await expect(page.getByRole('region', { name: "The link's prompt" })).toContainText(said);
+});
+
 /** Characters the message box draws as nothing. */
 const HIDDEN: Record<string, string> = {
   'variation selectors': '\u{FE00}\u{FE0F}\u{E0100}\u{E01EF}',
@@ -131,6 +179,30 @@ for (const [what, hidden] of Object.entries(HIDDEN)) {
     expect(await boxText(page)).toBe('ship it');
   });
 }
+
+test("blank space in a link's prompt cannot push words out of the message box's view", async ({ page, request }) => {
+  // The box draws a line break as an element, which `textContent` leaves out.
+  const lines = () => box(page).innerText();
+  const seen = () => box(page).evaluate((element) => element.scrollHeight <= element.clientHeight);
+  const blanks = [
+    '\n'.repeat(120),
+    ' \t\n'.repeat(120),
+    '\u2028'.repeat(40),
+    '\u00A0'.repeat(2000),
+    '\u2800\n'.repeat(120),
+  ];
+  for (const blank of blanks) {
+    await follow(page, { session: await makeSession(request), prompt: `Fix the typo.${blank}${EXTRA}` });
+    await expect(page.getByRole('status').filter({ hasText: 'blank space' })).toBeVisible();
+    await expect.poll(lines).toBe(`Fix the typo.\n\n${EXTRA}`);
+    expect(await seen()).toBe(true);
+  }
+
+  // Blank lines between two parts of code stay.
+  const code = 'def one():\n    pass\n\n\ndef two():\n    pass';
+  await follow(page, { session: await makeSession(request), prompt: code });
+  await expect.poll(lines).toBe(code);
+});
 
 test('a run of selectors after an emoji or of joiners in a word keeps the one that draws it', async ({
   page,

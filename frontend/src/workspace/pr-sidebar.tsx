@@ -8,6 +8,7 @@ import {
 } from '@ops-console/shared';
 import { type ReactNode, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { isWebUrl } from '../browser/loopback';
 import { Button, Spinner } from '../components/ui/button';
 import { Dropdown } from '../components/ui/dropdown';
 import {
@@ -124,7 +125,7 @@ export function ChecksCard({ pr, flash }: { pr: PullRequestDetail; flash: boolea
           {sorted.map((check) => (
             <li key={check.name} className="flex items-center gap-1.5" title={check.description ?? undefined}>
               <ToneMark tone={CHECK_TONE[check.state]} />
-              {check.url ? (
+              {check.url && isWebUrl(check.url) ? (
                 <a
                   href={check.url}
                   target="_blank"

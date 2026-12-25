@@ -597,6 +597,11 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
           const mac = isMacPlatform();
           const other = event.altKey || (mac ? event.ctrlKey : event.metaKey);
           const action = enterAction(sendShortcut, text, { mod, shift: event.shiftKey, other });
+          // A held Enter adds lines and never sends: the key may still be down from a dialog or a Start button.
+          if (event.repeat && (action === 'pass' || mod)) {
+            event.preventDefault();
+            return;
+          }
           if (action === 'pass') return;
           event.preventDefault();
           if (action === 'send' && mod) {
@@ -618,7 +623,7 @@ export const MessageEditor = forwardRef<MessageEditorHandle, Props>(function Mes
               checkpoint();
               document.execCommand('insertLineBreak');
             }
-          } else onSubmit();
+          } else if (!event.repeat) onSubmit();
         }}
         className="block max-h-[50vh] min-h-28 w-full overflow-y-auto px-4 pt-3.5 pb-1.5 text-sm leading-relaxed break-words whitespace-pre-wrap text-text outline-none"
       />

@@ -300,7 +300,7 @@ export function ConnectorDrawer({
       {connected && hosted && <SignInSection server={hosted} />}
       {connected &&
         (confirming ? (
-          <div className="mx-5 mb-4 flex flex-col gap-2.5 rounded-lg bg-accent-100 px-4 py-3.5">
+          <div data-asking className="mx-5 mb-4 flex flex-col gap-2.5 rounded-lg bg-accent-100 px-4 py-3.5">
             <div className="font-semibold text-accent-900">Disconnect {connector.name}?</div>
             <div className="text-xs text-accent-900">
               {(connector.id === ConnectorId.NewRelicLogs && connector.config.route === 'key'

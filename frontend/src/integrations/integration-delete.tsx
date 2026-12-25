@@ -171,7 +171,7 @@ export function DeleteSection({
     onOpened?.();
   }, [startOpen, onOpened]);
   return confirming ? (
-    <div className="mx-5 mb-4 flex flex-col gap-2.5 rounded-lg bg-accent-100 px-4 py-3.5">
+    <div data-asking className="mx-5 mb-4 flex flex-col gap-2.5 rounded-lg bg-accent-100 px-4 py-3.5">
       <div className="font-semibold text-accent-900">Delete {name}?</div>
       <div className="text-xs text-accent-900">{text}</div>
       <div className="flex gap-2">

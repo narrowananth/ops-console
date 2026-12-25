@@ -1,10 +1,10 @@
-import { planBody, planTitle } from '@ops-console/shared';
+import { InteractionMode, planBody, planTitle } from '@ops-console/shared';
 import { useState } from 'react';
 import { z } from 'zod';
 import { Button, Spinner } from '../components/ui/button';
 import { Markdown } from '../components/ui/markdown';
 import { copyLabel, useCopy } from '../lib/clipboard';
-import { useApprovePlan, useSavePlan } from '../lib/queries';
+import { useApprovePlan, useRepoSessions, useSavePlan } from '../lib/queries';
 import { useStored } from '../lib/remember';
 
 /** A plan this long folds to its first lines until the operator expands it (t3code's limits). */
@@ -41,6 +41,8 @@ export function PlanCard({ text, sessionId }: { text: string; sessionId: string 
   const [copied, copy] = useCopy();
   const approve = useApprovePlan(sessionId ?? '');
   const save = useSavePlan(sessionId ?? '');
+  // Approve takes the Session out of plan mode, so a plan of a Session still in it waits for the operator.
+  const mode = useRepoSessions().data?.find((one) => one.id === sessionId)?.interaction_mode;
   const title = planTitle(plan) ?? 'Proposed plan';
   const folds = plan.length > FOLD_CHARS || plan.split(/\r?\n/, FOLD_LINES + 1).length > FOLD_LINES;
   const folded = folds && !expanded && !editing;
@@ -50,6 +52,7 @@ export function PlanCard({ text, sessionId }: { text: string; sessionId: string 
   return (
     <section
       aria-label="Proposed plan"
+      data-asking={mode === InteractionMode.Plan ? '' : undefined}
       className="flex flex-col gap-2.5 rounded-lg border border-line bg-surface px-3.5 py-3"
     >
       <div className="flex min-w-0 items-center gap-2">

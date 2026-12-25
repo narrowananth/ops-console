@@ -130,10 +130,10 @@ export class ThemesService implements ThemeTools, OnApplicationBootstrap, OnModu
     return this.changed();
   }
 
-  async setDefaults(input: ThemeDefaultsInput): Promise<ThemesState> {
+  async setDefaults(input: ThemeDefaultsInput, byAgent = false): Promise<ThemesState> {
     if (input.theme_id !== undefined && input.theme !== undefined) await this.publish(input.theme_id, input.theme);
     const defaults = await this.defaults();
-    const next: ThemeDefaults = { ...defaults };
+    const next: ThemeDefaults = { ...defaults, set_by_agent: byAgent };
     if (input.theme_id !== undefined) {
       const known =
         BUILT_IN_IDS.has(input.theme_id) || (await this.published()).some((theme) => theme.id === input.theme_id);

@@ -18,7 +18,7 @@ export const SET_THEME_TOOL = `mcp__${CONSOLE_TOOLS_SERVER}__set_theme`;
 /** Who reads and sets the Environment theme for the theme tools. Set once by the Themes module. */
 export type ThemeTools = {
   state(): Promise<ThemesState>;
-  setDefaults(input: ThemeDefaultsInput): Promise<ThemesState>;
+  setDefaults(input: ThemeDefaultsInput, byAgent: boolean): Promise<ThemesState>;
 };
 
 export const setThemeInputSchema = z.object({
@@ -81,7 +81,7 @@ export function themeTools(themes: ThemeTools) {
           if (input.theme_id === undefined && input.appearance === undefined) {
             throw new Error('give a theme_id, an appearance, or both');
           }
-          const state = await themes.setDefaults(input);
+          const state = await themes.setDefaults(input, true);
           return { environment: state.defaults };
         }),
     ),

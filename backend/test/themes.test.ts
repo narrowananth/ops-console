@@ -231,7 +231,13 @@ describe('theme tools', () => {
 
     const done = await call(set, { theme_id: 'harbour', theme: short, appearance: 'dark' });
     expect(done.isError).toBe(false);
-    expect((await themes.get()).body.data.defaults).toMatchObject({ theme: 'harbour', appearance: 'dark' });
+    expect((await themes.get()).body.data.defaults).toMatchObject({
+      theme: 'harbour',
+      appearance: 'dark',
+      set_by_agent: true,
+    });
+    // The operator's own set, from the page or the CLI, takes the mark away.
+    expect((await themes.put('/defaults', { appearance: 'light' })).body.data.defaults.set_by_agent).toBe(false);
 
     const refused = await call(set, {});
     expect(refused).toMatchObject({ isError: true });
@@ -248,6 +254,10 @@ describe('theme tools', () => {
       target: 'theme',
       command: 'set_theme use theme harbour, mode light',
     });
+    const withCss = { theme_id: 'harbour', theme: { ...short, css: '.card { opacity: 0.9; }' } };
+    expect(tools.loggedCall({} as never, SET_THEME_TOOL, withCss, 'step')?.command).toBe(
+      'set_theme publish and use theme harbour with Custom CSS',
+    );
   });
 });
 

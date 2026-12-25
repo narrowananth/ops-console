@@ -105,12 +105,15 @@ does are daemon settings and hold in every browser. A Repo can set some daemon s
     theme in this browser and puts it on. A theme keeps the id it was made with; renaming changes its label only.
     Editing a theme that is not the operator's own edits a copy.
 24. Custom CSS styles the page. `@import`, `image-set()` and any `url()` other than a `data:` address or a `#id` are left
-    out, and the editor says so. All of it is off while an Approval card, a secret request or a confirm dialog is on the
-    page, so it cannot hide or change what the operator is asked. The theme's colours and fonts stay on.
+    out, and the editor says so. All of it is off while the page asks the operator something, so it cannot hide or
+    change the words: an Approval card, a secret request, a confirm dialog, the push hook dialog, a Plan card, a
+    question of the Browser's page, or a card that asks again in its own place before it deletes, disconnects, stops or
+    updates. The theme's colours and fonts stay on. When the theme's text and the surface behind it have a contrast
+    under 2.5:1, or a surface lets the theme's background image through, the console's own colours show for that time.
 25. A card offers Use, Edit, Duplicate, Export and Remove; Select ticks several Custom themes to remove at once.
 26. Import takes a pasted theme file or picked files: the console's own theme JSON or a VS Code colour theme, which is
     converted with a button hover colour that keeps 4.5:1 contrast. A name already here offers Update or Keep both
-    ("<name> 2").
+    ("<name> 2"). A theme with Custom CSS is named as such, and Import asks once more.
 27. Community themes searches Open VSX, sorted by best match, most downloaded, best rated or newest. Import downloads the
     extension through the daemon (20 MB at most, 40 themes per extension, includes nested 8 deep), checks that its
     licence is on the console's list and matches the registry's, and converts its themes into Custom themes. An installed
@@ -125,12 +128,14 @@ does are daemon settings and hold in every browser. A Repo can set some daemon s
 29. Every browser on a theme card makes it the Environment theme (kept in `theme-defaults.json`). Each set carries a
     time: a browser applies a set it has not seen once, then keeps the operator's later choice. The Environment mode
     works the same way. Clearing it writes an empty theme with a new time, so every browser switches to the standard
-    theme once.
+    theme once. After a set by an agent, each browser that applies it shows a notice with the theme's name, whether it
+    carries Custom CSS, and Undo, which puts back what that browser had. When the agent published the theme already on
+    again, the button is Use standard theme.
 30. `ops-console theme show | set <id|file.json> [--id <id>] [--appearance light|dark|system] | clear` reads and sets
     the Environment theme. Given a file, `set` publishes it and picks it; `set --appearance` alone sets the mode.
 31. The agent in the operator's chat has `read_theme` (a guide to restyling the console, the Environment theme and the
     Published themes) and `set_theme` (pick a theme, publish one and pick it, or set the mode). Each `set_theme` call
-    writes an Action Log row.
+    writes an Action Log row. The row, and the Approval card on Cursor, say when the theme carries Custom CSS.
 
 ### Appearance: look, fonts, Session view and rows
 
@@ -352,11 +357,11 @@ All routes sit under `/api` behind the session token.
   `DELETE /settings/repo-overrides/:setting_id[?repo_id=…]` (repeatable): 204. 400 `validation_failed` for a bad value;
   404 `not_found` for an unknown setting or Repo; 409 `setting_locked` on a `PUT` of a locked setting.
   `repo_settings.updated { repo_ids, setting_ids }`.
-- `GET /themes` → `{ defaults: { theme, theme_set_at, appearance, appearance_set_at }, themes: [...], themes_dir }`; a
-  theme's `background` is its image revision (`<size>-<mtime>`). `PUT /themes/defaults` `{ theme_id?, theme?,
-  appearance? }`, `DELETE /themes/defaults`. `PUT /themes/:id`, `DELETE /themes/:id` (takes its image, and clears the
-  Environment theme if it was this one). `GET|PUT|DELETE /themes/:id/background` (Put body is the image).
-  `GET /themes/open-vsx?query=&sort=`, `POST /themes/open-vsx/imports` `{ id }`. Errors: 400 `validation_failed`
+- `GET /themes` → `{ defaults: { theme, theme_set_at, appearance, appearance_set_at, set_by_agent }, themes: [...],
+  themes_dir }`; a theme's `background` is its image revision (`<size>-<mtime>`). `PUT /themes/defaults`
+  `{ theme_id?, theme?, appearance? }`, `DELETE /themes/defaults`. `PUT /themes/:id`, `DELETE /themes/:id` (takes its
+  image, and clears the Environment theme if it was this one). `GET|PUT|DELETE /themes/:id/background` (Put body is the
+  image). `GET /themes/open-vsx?query=&sort=`, `POST /themes/open-vsx/imports` `{ id }`. Errors: 400 `validation_failed`
   (reserved id, no colours, too large, wrong image type), 404 `not_found` (unknown theme, no background), 502
   `upstream_failed` (Open VSX). `themes.changed {}` on any change by API, CLI or disk.
 - `GET /keybindings` → `{ rules, issues, path }`; `POST /keybindings` saves a rule (with `replace`); `POST

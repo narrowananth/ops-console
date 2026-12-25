@@ -1,15 +1,17 @@
-import { MCP_APP_DOCUMENT_MESSAGE, MCP_APP_DOCUMENT_TIMEOUT_MS } from '@ops-console/shared';
+import { AGENT_PAGE_READY, MCP_APP_DOCUMENT_MESSAGE, MCP_APP_DOCUMENT_TIMEOUT_MS } from '@ops-console/shared';
 
 const MAX_UNCONFIRMED_MESSAGES = 256;
 
 /**
- * Binds the console's bridge to the app document it loaded. The document's bootstrap hands over a private port with
- * the proof the console put in it; the console answers only over that port, and acts on a message from the frame only
- * once the document confirms over the port it is still the one loaded. A page the app moves to gets nothing: it stops
- * the bridge (`navigated`), as does a document that never hands a port over (`missing`). Ported from T3 Code (MIT).
+ * Loads the app's `html` into a frame on `AGENT_PAGE_PATH` and binds the console's bridge to it. The document's
+ * bootstrap hands over a private port with the proof the console put in it; the console answers only over that port,
+ * and acts on a message from the frame only once the document confirms over the port it is still the one loaded. A page
+ * the app moves to gets nothing: it stops the bridge (`navigated`), as does a document that never hands a port over
+ * (`missing`). Ported from T3 Code (MIT).
  */
 export function attachMcpAppDocumentLink(
   frame: HTMLIFrameElement,
+  html: string,
   proof: string,
   deliver: (data: unknown) => void,
   onStop: (reason: 'missing' | 'navigated') => void,
@@ -17,7 +19,7 @@ export function attachMcpAppDocumentLink(
   const view = frame.ownerDocument.defaultView ?? window;
   let port: MessagePort | undefined;
   let disposed = false;
-  let loaded = false;
+  let loads = 0;
   let handshake: ReturnType<typeof setTimeout> | undefined;
   let nextProbe = 0;
   const unconfirmed = new Map<number, unknown>();
@@ -41,6 +43,10 @@ export function attachMcpAppDocumentLink(
   const receive = (event: MessageEvent) => {
     if (disposed || event.source === null || event.source !== frame.contentWindow) return;
     if (port === undefined) {
+      if (event.data === AGENT_PAGE_READY) {
+        frame.contentWindow?.postMessage(html, '*');
+        return;
+      }
       const candidate = event.ports[0];
       if (
         event.data?.oc !== MCP_APP_DOCUMENT_MESSAGE ||
@@ -73,10 +79,14 @@ export function attachMcpAppDocumentLink(
     port.postMessage({ alive: nextProbe++ });
   };
   const onLoad = () => {
-    if (loaded) stop(port === undefined ? 'missing' : 'navigated');
+    loads += 1;
+    // The page that takes the HTML loads first, then the app's document.
+    if (loads > 2) stop(port === undefined ? 'missing' : 'navigated');
     // The bootstrap's message and the frame's load come in either order.
-    else if (port === undefined) handshake = setTimeout(() => stop('missing'), MCP_APP_DOCUMENT_TIMEOUT_MS);
-    loaded = true;
+    else if (port === undefined) {
+      clearTimeout(handshake);
+      handshake = setTimeout(() => stop('missing'), MCP_APP_DOCUMENT_TIMEOUT_MS);
+    }
   };
 
   view.addEventListener('message', receive);

@@ -122,7 +122,7 @@ function saveCustom(custom: ThemeDefinition[]): boolean {
   return true;
 }
 
-function savePicks(picks: ThemePicks): boolean {
+export function savePicks(picks: ThemePicks): boolean {
   try {
     localStorage.setItem(PICKS_KEY, JSON.stringify(picks));
   } catch {
