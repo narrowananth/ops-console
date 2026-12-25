@@ -36,6 +36,8 @@ const shared = {
 // Each of these starts a real Chrome that draws and streams frames. Run side by side, or beside the whole suite, a
 // runner's CPUs are short and a frame or a click arrives late, so they go one file at a time, after the rest.
 const CHROME = ['test/browser*.test.ts', 'test/session-tools.test.ts'];
+// Judges response times against a budget, which the rest of the suite beside it would slow past the limit.
+const TIMED = ['test/perf-budget.test.ts'];
 
 export default defineConfig({
   test: {
@@ -46,13 +48,13 @@ export default defineConfig({
           ...shared,
           name: 'daemon',
           include: ['test/**/*.test.ts'],
-          exclude: CHROME,
+          exclude: [...CHROME, ...TIMED],
           sequence: { groupOrder: 1 },
         },
       },
       {
         extends: true,
-        test: { ...shared, name: 'chrome', include: CHROME, maxWorkers: 1, sequence: { groupOrder: 2 } },
+        test: { ...shared, name: 'alone', include: [...CHROME, ...TIMED], maxWorkers: 1, sequence: { groupOrder: 2 } },
       },
     ],
   },
