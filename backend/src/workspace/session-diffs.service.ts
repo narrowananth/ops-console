@@ -212,13 +212,14 @@ export class SessionDiffs {
     };
   }
 
-  /** Where a write to `file` lands with its links followed. One that leads out of the folder is refused. */
+  /** Where a write to `file` lands with its links followed. One that leads out of the folder, or to a Server-internal file, is refused. */
   private async writePath(dir: string, file: string): Promise<string> {
     const [root, real] = await Promise.all([realpath(dir), landing(file)]);
     const relative = real === null ? null : path.relative(root, real);
     if (real === null || relative === null || relative.startsWith('..') || path.isAbsolute(relative)) {
       throw new ApiError(400, ErrorCode.ValidationFailed, 'path: a file inside the folder');
     }
+    await refuseServerInternal(real, this.dataDir);
     return real;
   }
 
@@ -344,7 +345,7 @@ function insideFolder(dir: string, file: string): string {
 const MAX_LINKS = 40;
 
 /** `file` with every link followed, also one whose target is not there yet; null for a loop of links or a drive that is not there. */
-async function landing(file: string, links = 0): Promise<string | null> {
+export async function landing(file: string, links = 0): Promise<string | null> {
   const real = await realpath(file).catch(() => null);
   if (real !== null) return real;
   const folder = path.dirname(file);

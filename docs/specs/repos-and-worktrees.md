@@ -142,7 +142,11 @@ an Anonymous Session can move into a Repo with `join_repo`.
 33. With a Project file, a new worktree applies `worktreeSparsePatternsPath` as non-cone sparse patterns read from the
     starting commit (a missing file, or a path with `..`, fails it with `project_file_invalid`), runs `git submodule
     update --init --recursive` (a failure leaves the worktree and an Action Log row), and copies each `worktreeCopy` file
-    from the Repo folder, skipping a missing one, one already there, and `..` or absolute paths.
+    from the Repo folder, skipping a missing one, one already there, `..` or absolute paths, and a file or target
+    folder that is a link out of the Repo folder or the worktree. A Fix session copies none, since the pull request's
+    branch wrote the list; the same goes for its side chats and for forks of either. When one needs such a file, `.env`
+    for example, the operator copies it into the Session's worktree by hand, or opens a Session of their own on the
+    branch.
 34. While the worktree is made the conversation shows the Setup card ("Making the worktree", "Running the Setup
     script", "Worktree ready", "Setup failed", "Setup cancelled") with the script's last 8 lines and Cancel, from
     `worktree_setup.changed` and `GET /sessions/:id/worktree-setup`. The card is kept in memory only.
@@ -234,7 +238,9 @@ Importing reads git metadata only; the agent cannot import or remove a Repo. Clo
 Settle scripts run in the daemon as the operator with no sandbox
 ([ADR 0006](../adr/0006-agent-runs-are-not-sandboxed.md)), with an Action Log row for each git step. `join_repo` writes
 no file and runs no command. PR Sessions, a pull request's Fix sessions, Verifications and Fixes run no Project file
-script.
+script. A PR Session and a Fix session copy no `worktreeCopy` file. A Session on any other branch copies the ones its
+starting commit lists, a colleague's branch included, each checked by its real path. A branch name that starts with a
+dash is refused, since git would read it as an option.
 
 ## Database
 

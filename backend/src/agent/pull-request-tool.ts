@@ -274,8 +274,35 @@ export async function runSpawnSessions(
 }
 
 /**
- * The console's tools for one run and their names as `mcp__ops-console__<tool>`. Each runs at once in every Access mode;
- * the run's driver logs the calls.
+ * The tools annotated read only, beside the HTML render tools, which say it themselves: in plan mode Claude Code and
+ * Codex ask before any other console tool. Claude Code runs such calls of one message side by side, so
+ * `browser_wait_for` is left out: the read that follows it needs the wait to be over.
+ */
+const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
+  'browser_console',
+  'browser_network',
+  'browser_screenshot',
+  'browser_snapshot',
+  'browser_status',
+  'browser_tabs',
+  'find_local_databases',
+  'list_connections',
+  'list_keychain_items',
+  'list_local_folder',
+  'list_mcp_servers',
+  'list_sessions',
+  'process_output',
+  'query_new_relic',
+  'read_local_file',
+  'read_session',
+  'read_theme',
+  'session_status',
+  'wait_for_sessions',
+]);
+
+/**
+ * The console's tools for one run and their names as `mcp__ops-console__<tool>`. Each runs at once in every Access
+ * mode; in plan mode the agent asks the operator before one that is not read only. The run's driver logs the calls.
  */
 export function consoleToolsServer(
   tools: {
@@ -406,7 +433,7 @@ export function consoleToolsServer(
       ...(html ? htmlRenderTools(html.tools, sessionId, html.localImages, html.callId) : []),
       ...(theme ? themeTools(theme) : []),
       ...(feedback ? [sendFeedbackTool(feedback, sessionId)] : []),
-    ],
+    ].map((one) => (READ_ONLY_TOOLS.has(one.name) ? { ...one, annotations: { readOnlyHint: true } } : one)),
   };
   return {
     server: createSdkMcpServer(config),

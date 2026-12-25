@@ -209,7 +209,7 @@ export class ProjectScriptsService implements ActionRunner {
   }
 
   private async folderOf(session: SessionRow): Promise<string> {
-    if (session.kind === SessionKind.Repo && this.workspace) return this.workspace.ensure(session);
+    if (session.kind === SessionKind.Repo && this.workspace) return this.workspace.ensure(this.kinds.owner(session));
     const kind = this.kinds.get(session.kind);
     if (!kind) throw new ApiError(409, ErrorCode.BrowserNotAvailable, 'This Session has no terminals');
     return kind.workingDir(session);

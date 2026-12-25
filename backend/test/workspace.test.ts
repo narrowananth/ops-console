@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ConnectorId, GitHost, HealthStatus, PrReviewState, PrState, type WsEvent } from '@ops-console/shared';
 import { eq } from 'drizzle-orm';
@@ -213,6 +213,24 @@ describe('Sessions in a Repo', () => {
     await writeFile(path.join(folder, 'src', 'node_modules', 'retry.js'), 'x\n');
     const own = (await ctx.http.get(`/file-menu?session_id=${anonymous}&q=retry&own=true`)).body.data.items;
     expect(own).toEqual([{ path: 'src/retry-notes.md', name: 'retry-notes.md', dir: 'src', repo: null }]);
+  });
+
+  it("lists none of the console's own files when a Session's folder is a link into the data folder", async () => {
+    const ctx = await start();
+    const session = (await ctx.http.post('/sessions', { kind: 'anonymous' })).body.data.id as string;
+    const folder = (await ctx.http.get(`/sessions/${session}`)).body.data.folder as string;
+    await mkdir(path.join(ctx.daemon.dataDir, 'db-backup', 'upd_1'), { recursive: true });
+    await writeFile(path.join(ctx.daemon.dataDir, 'db-backup', 'upd_1', 'state.db'), 'x\n');
+    await writeFile(path.join(ctx.daemon.dataDir, 'mine.md'), 'x\n');
+    await rm(folder, { recursive: true, force: true });
+    await symlink(ctx.daemon.dataDir, folder);
+
+    const listed = async (q: string) =>
+      (await ctx.http.get(`/file-menu?session_id=${session}&q=${q}&own=true`)).body.data.items.map(
+        (item: { path: string }) => item.path,
+      );
+    expect(await listed('mine.md')).toEqual(['mine.md']);
+    expect(await listed('state.db')).toEqual([]);
   });
 
   it("searches the text of a Repo Session's files, any case, ignored and binary files left out", async () => {

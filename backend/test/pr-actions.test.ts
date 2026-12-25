@@ -893,7 +893,10 @@ describe('a Fix button', () => {
     const hook = { hooks: [{ type: 'command', command: 'echo from the branch' }] };
     const ctx = await start('colleague', {
       'ops-console.json': JSON.stringify({
-        scripts: [{ name: 'Setup', command: 'exit 3', runOnWorktreeCreate: true, async: false }],
+        scripts: [
+          { name: 'Setup', command: 'exit 3', runOnWorktreeCreate: true, async: false },
+          { name: 'Clean', command: 'exit 4', runOnSettle: true },
+        ],
       }),
       '.claude/settings.json': JSON.stringify({ hooks: { SessionStart: [hook] } }),
     });
@@ -903,16 +906,92 @@ describe('a Fix button', () => {
     ctx.daemon.sdk.script({ text: 'It reads the config now.' });
     await converse(ctx.daemon, id, 'What did you change?');
     ctx.daemon.sdk.script({ text: 'A share of the price.' });
-    await ctx.http.post(`/sessions/${id}/side-chats`, { text: 'What is a rate?' });
+    const chat = (await ctx.http.post(`/sessions/${id}/side-chats`, { text: 'What is a rate?' })).body.data
+      .id as string;
     await until(
-      async () => calls.length,
-      (count) => count === 3,
+      async () => (await ctx.http.get(`/sessions/${chat}`)).body.data.state,
+      (state) => calls.length === 3 && state === 'idle',
       'the side chat to answer',
     );
-    expect({
-      settings: calls.map((call) => call.options.settingSources),
-      processes: (await ctx.http.get(`/sessions/${id}/processes`)).body.data,
-    }).toEqual({ settings: [['user'], ['user'], ['user']], processes: [] });
+    expect(calls.map((call) => call.options.settingSources)).toEqual([['user'], ['user'], ['user']]);
+
+    // The side chat opened as a page of its own, then both settled.
+    expect((await ctx.http.get(`/sessions/${chat}/actions`)).status).toBe(200);
+    for (const one of [chat, id]) expect((await ctx.http.post(`/sessions/${one}/settle`, {})).status).toBe(200);
+    // The operator's own Session on the branch does run both, last.
+    const processes = async (of: string) =>
+      (await ctx.http.get(`/sessions/${of}/processes`)).body.data as { name: string; state: string }[];
+    const own = (await ctx.http.post('/sessions', { repo_id: ctx.repoId, branch: 'feature-1' })).body.data.id as string;
+    await until(
+      () => processes(own),
+      (list) => list.some((one) => one.name === 'Setup' && one.state === 'exited'),
+      "the operator's Setup script",
+    );
+    await ctx.http.post(`/sessions/${own}/settle`, {});
+    await until(
+      () => processes(own),
+      (list) => list.some((one) => one.name === 'Clean' && one.state === 'exited'),
+      "the operator's Settle script",
+    );
+    expect([await processes(id), await processes(chat)]).toEqual([[], []]);
+  });
+
+  it('copies no file of the Repo folder into the worktree, whatever the branch lists', async () => {
+    const ctx = await start('colleague', { 'ops-console.json': JSON.stringify({ worktreeCopy: ['.env'] }) });
+    await writeFile(path.join(ctx.dir, '.env'), 'TOKEN=example\n');
+    ctx.daemon.sdk.script({ text: 'Fixed.' });
+    const id = await fixFinding(ctx, 'The rate is hard-coded.');
+    ctx.daemon.sdk.script({ text: 'A share of the price.' });
+    const chat = (await ctx.http.post(`/sessions/${id}/side-chats`, { text: 'What is a rate?' })).body.data
+      .id as string;
+    await ctx.http.get(`/sessions/${chat}/actions`);
+    const own = (await ctx.http.post('/sessions', { repo_id: ctx.repoId, branch: 'feature-1' })).body.data.id as string;
+    const env = (of: string) => existsSync(path.join(ctx.daemon.dataDir, 'session-worktrees', of, '.env'));
+    await until(
+      async () => env(own),
+      (copied) => copied,
+      "the copy in the operator's own Session",
+    );
+    expect([env(id), env(chat)]).toEqual([false, false]);
+  });
+
+  it('holds a fork of the Session, or of its side chat, to the same rules', async () => {
+    const ctx = await start('colleague', {
+      'ops-console.json': JSON.stringify({
+        worktreeCopy: ['.env'],
+        scripts: [{ name: 'Setup', command: 'exit 3', runOnWorktreeCreate: true, async: false }],
+      }),
+    });
+    await writeFile(path.join(ctx.dir, '.env'), 'TOKEN=example\n');
+    const { calls } = ctx.daemon.sdk;
+    ctx.daemon.sdk.script({ text: 'Fixed.' });
+    const id = await fixFinding(ctx, 'The rate is hard-coded.');
+    ctx.daemon.sdk.script({ text: 'A share of the price.' });
+    const chat = (await ctx.http.post(`/sessions/${id}/side-chats`, { text: 'What is a rate?' })).body.data
+      .id as string;
+    await until(
+      async () => (await ctx.http.get(`/sessions/${chat}`)).body.data.state,
+      (state) => calls.length === 2 && state === 'idle',
+      'the side chat to answer',
+    );
+    const seen: object[] = [];
+    for (const source of [id, chat]) {
+      const said = (await ctx.http.get(`/sessions/${source}/messages`)).body.data as { id: string; role: string }[];
+      const answer = said.findLast((message) => message.role === 'agent');
+      const made = await ctx.http.post(`/sessions/${source}/messages/${answer?.id}/fork`, {});
+      expect(made.status).toBe(201);
+      const fork = made.body.data.id as string;
+      ctx.daemon.sdk.script({ text: 'Continued.' });
+      // A Setup script that is not async ends before the first run starts.
+      await converse(ctx.daemon, fork, 'Go on.');
+      seen.push({
+        settings: calls.at(-1)?.options.settingSources,
+        env: existsSync(path.join(ctx.daemon.dataDir, 'session-worktrees', fork, '.env')),
+        processes: (await ctx.http.get(`/sessions/${fork}/processes`)).body.data,
+      });
+    }
+    const held = { settings: ['user'], env: false, processes: [] };
+    expect(seen).toEqual([held, held]);
   });
 
   it('gives the agent no browser or process tool, on the first message, on later ones and in a side chat', async () => {

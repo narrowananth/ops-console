@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { access, lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { access, lstat, mkdir, readFile, readlink, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import {
@@ -17,6 +17,7 @@ import {
 } from '@ops-console/shared';
 import { execProgram } from '../common/platform';
 import { gitPool } from '../common/spawn-pool';
+import { maskedStart } from '../secrets/secret-values';
 import { type OutputLine, streamProcess } from './stream-process';
 
 const exec = promisify(execFile);
@@ -71,6 +72,12 @@ const CLONE_TIMEOUT_MS = 10 * 60_000;
 export const GIT = Symbol('GIT');
 
 export class GitFailed extends Error {}
+
+/** Refuses a name git would read as an option: a branch on origin can be called `-f` or `-m`. */
+function notAnOption(name: string): string {
+  if (name.startsWith('-')) throw new GitFailed(`the name ${name} starts with a dash, which git reads as an option`);
+  return name;
+}
 
 /** The remote branch has commits the push does not. */
 export class BranchMoved extends GitFailed {
@@ -186,6 +193,7 @@ export class Git {
       'diff',
       '--no-color',
       '--no-ext-diff',
+      '--no-textconv',
       '-M',
       ...(options.ignoreWhitespace ? ['-w'] : []),
       parent ?? EMPTY_TREE,
@@ -226,7 +234,7 @@ export class Git {
       const subject = fields[at + 1] ?? '';
       commits.push({
         sha,
-        subject: subject.length > SUBJECT_CHARS ? `${subject.slice(0, SUBJECT_CHARS - 1)}…` : subject,
+        subject: subject.length > SUBJECT_CHARS ? `${maskedStart(subject, SUBJECT_CHARS - 1)}…` : subject,
         committed_at: fields[at + 2] ?? '',
       });
     }
@@ -283,6 +291,7 @@ export class Git {
             'diff',
             '--no-color',
             '--no-ext-diff',
+            '--no-textconv',
             '-M',
             ...(ignoreWhitespace ? ['-w'] : []),
             from,
@@ -383,7 +392,7 @@ export class Git {
 
   /** Makes local branch `branch` at `ref`, which may be a remote ref. Throws with git's first line when git refuses. */
   async createBranch(dir: string, branch: string, ref: string): Promise<void> {
-    await this.must(dir, ['branch', '--quiet', '--no-track', branch, ref]);
+    await this.must(dir, ['branch', '--quiet', '--no-track', notAnOption(branch), notAnOption(ref)]);
   }
 
   /** The files git knows in `dir`: tracked, plus untracked ones no ignore rule hides. Paths are relative to `dir`. */
@@ -547,7 +556,7 @@ export class Git {
 
   /** Deletes a local branch, merged or not; its commits stay in the reflog. Throws when git refuses. */
   async deleteBranch(dir: string, branch: string): Promise<void> {
-    await this.must(dir, ['branch', '-D', branch]);
+    await this.must(dir, ['branch', '-D', notAnOption(branch)]);
   }
 
   /** Puts uncommitted changes, untracked files included, on the stash. Throws when git refuses. */
@@ -557,14 +566,14 @@ export class Git {
 
   /**
    * Checks out an existing branch, or makes `branch` first: from `from` when given, else from the current one. `shared`
-   * takes a branch another worktree has checked out. Throws when git refuses.
+   * takes a branch another worktree has checked out. Throws when git refuses, also a name that is a file and no branch.
    */
   async checkout(dir: string, branch: string, create: boolean, from?: string, shared = false): Promise<void> {
     await this.must(
       dir,
       create
-        ? ['checkout', '-b', branch, ...(from ? [from] : [])]
-        : ['checkout', ...(shared ? ['--ignore-other-worktrees'] : []), branch],
+        ? ['checkout', '-b', notAnOption(branch), ...(from ? [notAnOption(from)] : [])]
+        : ['checkout', ...(shared ? ['--ignore-other-worktrees'] : []), notAnOption(branch), '--'],
     );
   }
 
@@ -609,7 +618,7 @@ export class Git {
 
   /** A detached worktree of `repo` at `ref`, in `dir`. Throws with git's first line when it refuses. */
   async addWorktree(repo: string, dir: string, ref: string): Promise<void> {
-    await this.must(repo, ['worktree', 'add', '--detach', '--quiet', dir, ref]);
+    await this.must(repo, ['worktree', 'add', '--detach', '--quiet', dir, notAnOption(ref)]);
   }
 
   /**
@@ -631,7 +640,7 @@ export class Git {
       '--quiet',
       ...(sparse === null ? [] : ['--no-checkout']),
       ...(shared ? ['--force'] : []),
-      ...(branch === null ? ['--detach', dir, ref] : [dir, branch]),
+      ...(branch === null ? ['--detach', dir, notAnOption(ref)] : [dir, notAnOption(branch)]),
     ]);
     if (sparse === null) return;
     try {
@@ -688,7 +697,7 @@ export class Git {
 
   /** Moves `dir` to `ref` with a detached HEAD, leaving every branch as it is. Throws with git's first line. */
   async checkoutDetached(dir: string, ref: string): Promise<void> {
-    await this.must(dir, ['checkout', '--quiet', '--detach', ref]);
+    await this.must(dir, ['checkout', '--quiet', '--detach', notAnOption(ref)]);
   }
 
   /** Fetches `branch` from `origin`, and moves a clean `dir` forward to it when that is a fast-forward. Never throws. */
@@ -798,7 +807,7 @@ export class Git {
   /** Fetches `branch` from `origin` and makes it a local branch tracking it. Throws with git's first line. */
   async trackBranch(dir: string, branch: string, reuse = false): Promise<void> {
     await this.fetchOnce(dir, branchKey(branch), [branchSpec(branch)], reuse);
-    await this.must(dir, ['branch', '--quiet', '--track', branch, `origin/${branch}`]);
+    await this.must(dir, ['branch', '--quiet', '--track', notAnOption(branch), `origin/${branch}`]);
   }
 
   /** Fetches `branch` from `origin` into `origin/<branch>` and gives the commit it is at. Throws with git's first line. */
@@ -851,6 +860,7 @@ export class Git {
       'diff',
       '--no-color',
       '--no-ext-diff',
+      '--no-textconv',
       '-M',
       ...(options.ignoreWhitespace ? ['-w'] : []),
       start,
@@ -952,7 +962,7 @@ export class Git {
    */
   async commitAll(dir: string, message: string): Promise<string | null> {
     await this.must(dir, ['add', '--all']);
-    if ((await this.try(dir, ['diff', '--cached', '--quiet'])) !== null) return null;
+    if ((await this.try(dir, ['diff', '--cached', '--quiet', '--no-textconv'])) !== null) return null;
     await this.must(dir, ['commit', '--quiet', '--no-verify', '-m', message]);
     return (await this.try(dir, ['rev-parse', 'HEAD']))?.trim() ?? null;
   }
@@ -970,7 +980,7 @@ export class Git {
   ): Promise<string | null> {
     const only = paths === null ? [] : ['--', ...paths];
     await this.must(dir, ['add', '--all', ...only]);
-    if ((await this.try(dir, ['diff', '--cached', '--quiet', ...only])) !== null) return null;
+    if ((await this.try(dir, ['diff', '--cached', '--quiet', '--no-textconv', ...only])) !== null) return null;
     const done = await streamProcess(
       this.bin,
       [...WITH_HOOKS, '-C', dir, 'commit', '--quiet', '-m', message, ...only],
@@ -1401,7 +1411,10 @@ function push(file: SessionDiffFile, line: SessionDiffFile['lines'][number]): vo
   else file.truncated = true;
 }
 
-/** A file git does not track yet, as an added file: every line `+`, none for a big or binary one. */
+/**
+ * A file git does not track yet, as an added file: every line `+`, none for a big or binary one. A link shows the path
+ * it points at, as git shows it, so the text of a file outside the folder never does.
+ */
 async function untrackedFile(full: string, name: string): Promise<SessionDiffFile> {
   const file: SessionDiffFile = {
     name,
@@ -1413,16 +1426,14 @@ async function untrackedFile(full: string, name: string): Promise<SessionDiffFil
     lines: [],
     truncated: false,
   };
-  const size = await stat(full).then(
-    (info) => (info.isFile() ? info.size : null),
-    () => null,
-  );
-  if (size === null) return file;
-  if (size > UNTRACKED_BYTES) {
+  const info = await lstat(full).catch(() => null);
+  const link = info?.isSymbolicLink() ?? false;
+  if (info === null || !(link || info.isFile())) return file;
+  if (info.size > UNTRACKED_BYTES) {
     file.truncated = true;
     return file;
   }
-  const bytes = await readFile(full).catch(() => null);
+  const bytes = await (link ? readlink(full, 'buffer') : readFile(full)).catch(() => null);
   if (bytes === null) return file;
   if (bytes.includes(0)) {
     file.binary = true;

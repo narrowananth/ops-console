@@ -165,11 +165,16 @@ describe('Pull request opening', () => {
     ]);
     expect(git(ctx.remote, 'rev-parse', 'work')).toBe(git(ctx.dir, 'rev-parse', 'work'));
     const log = (
-      (await ctx.http.get('/action-log')).body.data as { kind: string; outcome: string; command: string }[]
+      (await ctx.http.get('/action-log')).body.data as {
+        kind: string;
+        outcome: string;
+        command: string;
+        actor: string;
+      }[]
     ).filter((row) => !row.command.includes('worktree add'));
-    expect(log.map((row) => [row.kind, row.command, row.outcome]).sort()).toEqual([
-      ['git', 'git push origin work', 'ok'],
-      ['pr', 'open pull request work -> main', 'ok'],
+    expect(log.map((row) => [row.kind, row.command, row.outcome, row.actor]).sort()).toEqual([
+      ['git', 'git push origin work', 'ok', 'operator'],
+      ['pr', 'open pull request work -> main', 'ok', 'operator'],
     ]);
     // The header now shows the link in place of the button (11, 15).
     const after = await ctx.http.get(`/sessions/${id}/pull-request`);
@@ -529,6 +534,13 @@ describe('Pull request opening', () => {
       });
       expect(ctx.host.opened).toEqual([{ title: 'Fix the total', body: 'Zero.', head: 'work', base: 'main' }]);
       expect(git(ctx.remote, 'rev-parse', 'work')).toBe(git(ctx.dir, 'rev-parse', 'work'));
+      const log = (await ctx.http.get('/action-log')).body.data as { command: string; actor: string }[];
+      expect(log.filter((row) => /push|open/.test(row.command)).map((row) => [row.command, row.actor])).toEqual(
+        expect.arrayContaining([
+          ['git push origin work', 'agent'],
+          ['open pull request work -> main', 'agent'],
+        ]),
+      );
       // The branch the agent names wins over the one checked out.
       git(ctx.dir, 'branch', 'other', 'work');
       git(ctx.dir, 'switch', '-q', 'main');

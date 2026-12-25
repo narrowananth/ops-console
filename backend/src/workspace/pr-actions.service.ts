@@ -32,6 +32,7 @@ import { StartupRecovery } from '../common/recovery';
 import { sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { BranchMoved, GIT, Git, GitFailed, RebaseConflict } from '../repos/git';
+import { maskSecrets } from '../secrets/secret-values';
 import type { SkillTrigger } from '../triggers/trigger-skills';
 import { TriggersService } from '../triggers/triggers.service';
 import { AgentReviewsService, type ReviewStart, reviewBrief } from './agent-reviews.service';
@@ -283,7 +284,7 @@ export class PrActionsService implements PrActionTools {
       file_path: root.file_path,
       line: root.line,
       author: root.author,
-      excerpt: root.body.split('\n')[0]?.slice(0, 200) ?? '',
+      excerpt: maskSecrets(root.body).split('\n')[0]?.slice(0, 200) ?? '',
       outcome: ThreadOutcome.Pending,
       reply: null,
       reply_comment_id: null,

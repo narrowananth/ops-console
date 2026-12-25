@@ -1,4 +1,4 @@
-import { readdir } from 'node:fs/promises';
+import { readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { Inject, Injectable } from '@nestjs/common';
 import {
@@ -18,6 +18,7 @@ import { isServerInternal } from '../common/server-internal';
 import { repos } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { GIT, Git } from '../repos/git';
+import { maskedStart } from '../secrets/secret-values';
 import { WorkspaceSessionsService } from './workspace-sessions.service';
 
 /** Rows the menu returns: enough to scroll, few enough to render at once. */
@@ -100,9 +101,10 @@ export class FileMenuService {
       wholeWord: query.whole_word,
       regex: query.regex,
     });
-    const shown = found.filter((match) => !isServerInternal(path.resolve(folder, match.path), this.dataDir));
+    const internal = await this.internalIn(folder);
+    const shown = found.filter((match) => !internal(match.path));
     return {
-      matches: shown.slice(0, SEARCH_LIMIT).map((match) => ({ ...match, text: match.text.slice(0, LINE_CHARS) })),
+      matches: shown.slice(0, SEARCH_LIMIT).map((match) => ({ ...match, text: maskedStart(match.text, LINE_CHARS) })),
       truncated: shown.length > SEARCH_LIMIT,
     };
   }
@@ -129,9 +131,18 @@ export class FileMenuService {
     const files = this.git
       .files(folder)
       .then((listed) => (listed.length > 0 ? listed : walk(folder)))
-      .then((all) => all.filter((file) => !isServerInternal(path.resolve(folder, file), this.dataDir)));
+      .then(async (all) => {
+        const internal = await this.internalIn(folder);
+        return all.filter((file) => !internal(file));
+      });
     this.listed.set(folder, { at: now, files });
     return files;
+  }
+
+  /** Whether a file of `folder` is a Server-internal file, by the folder's own path and by where its links lead. */
+  private async internalIn(folder: string): Promise<(file: string) => boolean> {
+    const real = await realpath(folder).catch(() => folder);
+    return (file) => [folder, real].some((at) => isServerInternal(path.resolve(at, file), this.dataDir));
   }
 }
 

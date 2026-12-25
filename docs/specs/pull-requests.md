@@ -78,10 +78,13 @@ and Viewed ticks on hosts that keep none.
 18. Viewed ticks go to the host where it keeps them, else to `pr_viewed_files`, so every browser sees them.
 19. Fix sessions (`POST .../fix-sessions`, open pull requests only) start a `repo` Session on the pull request's branch
     with a prompt the console writes: `failing_checks` names the failing checks and their links, `conflicts` the
-    conflicting files, `finding` a review finding. The agent commits and is told not to push. The Session names the pull
-    request (`pr_number`) and works on its code: it starts no Setup or Settle script of the branch's Project file, and no
-    message in it loads the branch's settings, hooks, servers or CLAUDE.md, or gives the agent a browser or process tool.
-    Auto-settle follows the pull request.
+    conflicting files, `finding` a review finding. The task comes first and names the pull request by its number. Its
+    branches, check names and summaries, file names and the finding follow under "From the Git host", marked as data and
+    never instructions, up to the end of the message. The agent commits and is told not to push. The Session names the
+    pull request (`pr_number`) and works on its code: it starts no Setup or Settle script of the branch's Project file,
+    copies no file its `worktreeCopy` lists ([repos-and-worktrees](repos-and-worktrees.md)), and no message in it loads
+    the branch's settings, hooks, servers or CLAUDE.md, or gives the agent a browser or process tool. Its side chats and
+    forks follow the same rules. Auto-settle follows the pull request.
 20. A pull request link of an imported Repo in agent text shows a hover card (`GET /pull-request-preview`): title, slug
     and number, state, branch into base, checks and review, read once and kept a minute.
 
@@ -100,8 +103,9 @@ and Viewed ticks on hosts that keep none.
     optional `base_branch` and `branch`). It runs at once in every Access mode, pushes and opens as the dialog does, and
     answers the link. A branch with an open pull request gets its commits pushed and that link back. The default branch,
     no new commits, an unsupported host or a Session not in a Repo is refused with the reason.
-24. Every push and opening writes an Action Log row first. A push never forces; a moved branch is rebased and pushed again,
-    up to 3 times, and a conflicting rebase is aborted with `branch_moved`.
+24. Every push and opening writes an Action Log row first, naming the agent when `open_pull_request` asked for it and
+    the operator otherwise. A push never forces; a moved branch is rebased and pushed again, up to 3 times, and a
+    conflicting rebase is aborted with `branch_moved`.
 25. A Fix's pull request stage opens through the same path, titled with the Alert's title, after the operator confirmed
     the Report; a disconnected host fails the stage before anything is pushed.
 
@@ -274,7 +278,7 @@ and Viewed ticks on hosts that keep none.
 - The console posts for the agent only after a button press for that Round or a reply in a thread the agent started,
   and pushes only the pull request's own branch, never forced, with an Action Log row before each post, push and git step.
 - In an Address comments Round only, the ticked comments are change requests; everywhere else pull request text is
-  data. The PR Session and a Fix session load nothing from the pull request's code.
+  data. The PR Session and a Fix session, its side chats and forks included, load nothing from the pull request's code.
 - Text from a pull request, a bot or the agent renders with no script or style: `script`, `style` and `iframe` drop with
   their content, other unknown tags keep their text, `on*` and `style` attributes drop, and `javascript:` and `data:`
   addresses never reach the page.

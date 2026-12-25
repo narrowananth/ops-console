@@ -295,6 +295,18 @@ describe('the Setup script', () => {
     expect(daemon.app.get(SessionKinds).notesFor(row)).toMatch(/Install \(`echo .*`\): finished/);
   });
 
+  it('lists the Actions of a side chat from its Session’s worktree, and makes none for it', async () => {
+    const ctx = await start({
+      'ops-console.json': file({ scripts: [{ name: 'Setup', command: 'exit 0', runOnWorktreeCreate: true }] }),
+    });
+    const { id } = (await ctx.session()).body.data;
+    const chat = (await ctx.http.post(`/sessions/${id}/side-chats`, {})).body.data.id as string;
+    const listed = await ctx.http.get(`/sessions/${chat}/actions`);
+    expect((listed.body.data as ProjectAction[]).map((action) => action.name)).toEqual(['Setup']);
+    expect(existsSync(path.join(ctx.daemon.dataDir, 'session-worktrees', id))).toBe(true);
+    expect(existsSync(path.join(ctx.daemon.dataDir, 'session-worktrees', chat))).toBe(false);
+  });
+
   it('holds the first run until a Setup script with async false exits', async () => {
     const { daemon, dir, session } = await start({
       'ops-console.json': file({

@@ -24,6 +24,7 @@ import { ApiError } from '../common/errors';
 import { WsHub } from '../common/ws-hub';
 import { sessions } from '../db/schema';
 import { STORE, type Store } from '../db/store';
+import { maskSecrets } from '../secrets/secret-values';
 
 /** How much of a Spawned Session's reply is kept as its result. */
 export const RESULT_LIMIT = 6000;
@@ -50,7 +51,7 @@ export function resultOf(parts: Part[]): string | null {
   const last = [...parts].reverse().find((part): part is Extract<Part, { kind: 'text' }> => part.kind === 'text');
   const text = tail || last?.text.trim() || '';
   if (text === '') return null;
-  const masked = redact(text);
+  const masked = redact(maskSecrets(text));
   return masked.length > RESULT_LIMIT
     ? `${masked.slice(0, RESULT_LIMIT)}\n[cut: the rest is on the Session's page]`
     : masked;

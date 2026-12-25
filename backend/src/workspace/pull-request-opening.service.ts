@@ -62,13 +62,15 @@ export type PublishInput = {
   /** Opens it as a draft. */
   draft?: boolean;
   labels?: string[];
+  /** Who the Action Log rows say asked for it: the operator when absent. */
+  actor?: ActionActor;
 };
 
 export type Published = { number: number; url: string; created: boolean };
 
 /**
  * Pushing a branch and opening its pull request. The agent only commits and writes the text; the console does the
- * rest in the daemon, as the operator (ADR 0002, ADR 0005). Same steps for every Git host.
+ * rest in the daemon, with the operator's own git access (ADR 0002, ADR 0005). Same steps for every Git host.
  */
 @Injectable()
 export class PullRequestOpeningService implements PullRequestOpener {
@@ -169,11 +171,12 @@ export class PullRequestOpeningService implements PullRequestOpener {
   /** The agent's request. It runs with no Approval: the daemon pushes with the operator's own git access, never forced. */
   async open(sessionId: string, input: OpenPullRequestInput): Promise<Published> {
     const { branch, base } = await this.resolve(sessionId, input);
-    return this.openBranch(sessionId, branch, {
-      title: input.title,
-      description: input.description,
-      base_branch: base,
-    });
+    return this.openBranch(
+      sessionId,
+      branch,
+      { title: input.title, description: input.description, base_branch: base },
+      ActionActor.Agent,
+    );
   }
 
   /** The branch the agent means (the one checked out in the Session's worktree unless it names another) and its base. */
@@ -192,13 +195,14 @@ export class PullRequestOpeningService implements PullRequestOpener {
    * `hooks`, the push runs the Repo's approved `pre-push` hook, as a Git action's push does.
    */
   async openFromUi(sessionId: string, input: OpenPullRequest, hooks?: PushHooks): Promise<Published> {
-    return this.openBranch(sessionId, undefined, input, hooks);
+    return this.openBranch(sessionId, undefined, input, ActionActor.Operator, hooks);
   }
 
   private async openBranch(
     sessionId: string,
     onBranch: string | undefined,
     input: OpenPullRequest,
+    actor: ActionActor,
     hooks?: PushHooks,
   ): Promise<Published> {
     const { repo, branch } = await this.openable(sessionId, input.base_branch, onBranch);
@@ -213,6 +217,7 @@ export class PullRequestOpeningService implements PullRequestOpener {
       title: input.title,
       body: input.description,
       hooks,
+      actor,
       ...(input.draft ? { draft: true } : {}),
       ...(input.labels?.length ? { labels: input.labels } : {}),
     });
@@ -261,7 +266,7 @@ export class PullRequestOpeningService implements PullRequestOpener {
       return { number: open.number, url: open.url, created: false };
     }
     const made = await this.logged(
-      input.sessionId,
+      input,
       ActionKind.Pr,
       `${slug}#${input.branch}`,
       `open pull request ${input.branch} -> ${input.base}`,
@@ -335,7 +340,7 @@ export class PullRequestOpeningService implements PullRequestOpener {
   private async push(input: PublishInput, slug: string): Promise<ApiError | null> {
     try {
       await this.logged(
-        input.sessionId,
+        input,
         ActionKind.Git,
         `${slug}#${input.branch}`,
         `git push origin ${input.branch}`,
@@ -388,13 +393,13 @@ export class PullRequestOpeningService implements PullRequestOpener {
 
   /** The Action Log row exists before the work; a failure finishes it with the reason. */
   private async logged<T>(
-    sessionId: string,
+    { sessionId, actor = ActionActor.Operator }: PublishInput,
     kind: ActionKind,
     target: string,
     command: string,
     action: () => Promise<T>,
   ): Promise<T> {
-    const row = this.actionLog.start({ sessionId, kind, target, command, actor: ActionActor.Operator });
+    const row = this.actionLog.start({ sessionId, kind, target, command, actor });
     try {
       const result = await action();
       this.actionLog.finish(row, ActionOutcome.Ok);

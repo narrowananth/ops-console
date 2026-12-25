@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ConnectorId, FolderTarget, HealthStatus } from '@ops-console/shared';
@@ -564,6 +565,17 @@ describe('Diff panel sources', () => {
           'server_internal_file',
         ]);
       }
+    }
+    // A save makes none that is not there yet either.
+    // A disk that ignores case, as on macOS, makes the same file under the last two names.
+    for (const file of ['service.env', 'open-pages/new.html', 'SERVICE.env', 'Open-Pages/new.html']) {
+      const refused = await ctx.http.put(`/sessions/${id}/file`, {
+        path: `data/${file}`,
+        text: 'x',
+        base_version: null,
+      });
+      expect([file, refused.status, refused.body.error?.code]).toEqual([file, 403, 'server_internal_file']);
+      expect(existsSync(path.join(ctx.daemon.dataDir, file))).toBe(false);
     }
   });
 

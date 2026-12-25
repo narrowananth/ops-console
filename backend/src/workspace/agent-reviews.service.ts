@@ -56,7 +56,7 @@ export type ReviewPlace = {
 const where = (comment: HostComment) =>
   comment.file_path ? ` on ${comment.file_path}${comment.line ? `:${comment.line}` : ''}` : '';
 
-const oneLine = (body: string) => body.replace(/\s+/g, ' ').slice(0, 400);
+const oneLine = (body: string) => maskSecrets(body).replace(/\s+/g, ' ').slice(0, 400);
 
 /**
  * The open threads: the agent's own earlier findings to check again, and everyone else's, so the agent does not
