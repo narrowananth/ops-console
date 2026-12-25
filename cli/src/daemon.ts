@@ -54,14 +54,15 @@ async function processStartedAt(pid: number): Promise<number> {
           '-NoProfile',
           '-NonInteractive',
           '-Command',
-          `([DateTimeOffset](Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}').CreationDate).ToUnixTimeMilliseconds()`,
+          // The module by its name: PowerShell reads every module installed to find a cmdlet's, slowly with no cache.
+          `Import-Module CimCmdlets; ([DateTimeOffset](Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}').CreationDate).ToUnixTimeMilliseconds()`,
         ],
         powershellEnv(),
       ]
     : ['ps', ['-o', 'lstart=', '-p', String(pid)], { ...process.env, LC_ALL: 'C' }];
   let text: string;
   try {
-    text = (await execFileAsync(program, args, { env, timeout: 10_000, windowsHide: true })).stdout.trim();
+    text = (await execFileAsync(program, args, { env, timeout: 30_000, windowsHide: true })).stdout.trim();
   } catch (error) {
     throw new UnprovenDaemon(pid, errorLine(error));
   }

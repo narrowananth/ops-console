@@ -69,26 +69,29 @@ async function holds(holder: LockHolder, startedAt: StartTimeReader): Promise<bo
 }
 
 /** `ps -o lstart=` on macOS and Linux; on Windows WMI, which tells an elevated process's start to any program. */
-export async function processStartedAt(pid: number): Promise<number | null> {
-  try {
-    if (process.platform === 'win32') {
-      const text = await powershell(
-        '(Get-CimInstance Win32_Process -Filter "ProcessId = $env:OC_PID").CreationDate.ToUniversalTime().ToString("o")',
-        10_000,
-        { OC_PID: String(pid) },
-      );
-      const at = Date.parse(text.trim());
-      return Number.isNaN(at) ? null : at;
-    }
-    const { stdout } = await execProgram('ps', ['-o', 'lstart=', '-p', String(pid)], {
-      env: { ...process.env, LC_ALL: 'C' },
-      timeout: 5_000,
-    });
-    const at = Date.parse(stdout.trim());
-    return Number.isNaN(at) ? null : at;
-  } catch {
-    return null;
-  }
+export const processStartedAt = (pid: number): Promise<number | null> => readStart(pid).catch(() => null);
+
+/**
+ * The module by its name: to find a cmdlet no loaded module has, PowerShell reads every module installed, slowly while
+ * it has no cache of them.
+ */
+const START_SCRIPT =
+  'Import-Module CimCmdlets; (Get-CimInstance Win32_Process -Filter "ProcessId = $env:OC_PID").CreationDate.ToUniversalTime().ToString("o")';
+
+/** Rejects with the reason when the OS can't tell. */
+async function readStart(pid: number): Promise<number> {
+  const windows = process.platform === 'win32';
+  const text = windows
+    ? await powershell(START_SCRIPT, 30_000, { OC_PID: String(pid) })
+    : (
+        await execProgram('ps', ['-o', 'lstart=', '-p', String(pid)], {
+          env: { ...process.env, LC_ALL: 'C' },
+          timeout: 5_000,
+        })
+      ).stdout;
+  const at = Date.parse(text.trim());
+  if (Number.isNaN(at)) throw new Error(`${windows ? 'PowerShell' : 'ps'} did not say when it started`);
+  return at;
 }
 
 function isRunning(pid: number): boolean {
@@ -135,13 +138,17 @@ export async function provenRuntime(runtimeFile: string): Promise<Runtime | null
 }
 
 async function startedAtOrThrow(pid: number): Promise<number> {
-  const at = await processStartedAt(pid);
-  if (at !== null) return at;
-  // It ended while the OS was asked.
-  if (!isRunning(pid)) return Number.POSITIVE_INFINITY;
-  throw new Error(
-    `Could not check that process ${pid} is the Ops Console daemon, so nothing was sent to it: this computer did not say when it started`,
-  );
+  try {
+    return await readStart(pid);
+  } catch (error) {
+    // It ended while the OS was asked.
+    if (!isRunning(pid)) return Number.POSITIVE_INFINITY;
+    const { killed, stderr, message } = error as Error & { killed?: boolean; stderr?: string };
+    const reason = killed ? 'the system gave no answer in time' : (stderr?.trim() || message).split('\n')[0]?.trim();
+    throw new Error(
+      `Could not check that process ${pid} is the Ops Console daemon, so nothing was sent to it: ${reason}`,
+    );
+  }
 }
 
 /** Removes what a daemon that crashed left with its token in it: the runtime file and the pages `open` wrote. */
