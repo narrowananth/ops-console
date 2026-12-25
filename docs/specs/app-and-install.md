@@ -72,9 +72,9 @@ optional window onto that daemon.
 ### Service manager and CLI
 
 17. `ops-console start` registers the daemon with the Service manager and returns once `GET /api/health` answers. If it
-    does not answer within 15 seconds (`OPS_CONSOLE_START_TIMEOUT_MS`), it unloads the job, prints the last 20 log lines
-    and exits non-zero. A running daemon is reported and the command exits 0. While Administrator access waits, `start`
-    in a terminal asks for the password first.
+    does not answer within 15 seconds (`OPS_CONSOLE_START_TIMEOUT_MS`), it unloads the job, prints what this start wrote
+    to the log (past 60 lines the first 40 and the last 20) and exits non-zero. A running daemon is reported and the
+    command exits 0. While Administrator access waits, `start` in a terminal asks for the password first.
     - macOS: `~/Library/LaunchAgents/dev.ops-console.plist` (`RunAtLoad`, `KeepAlive`) in `gui/<uid>`, running the
       `Ops Console.app` bundle of the bundled Node so macOS names it Ops Console.
     - Linux: a systemd user unit `ops-console.service` (`Restart=always`, `WantedBy=default.target`) in
@@ -93,7 +93,7 @@ optional window onto that daemon.
 20. `ops-console open [app] [--browser]` opens the console signed in with the Session token from the runtime file. It
     opens the Desktop app when one is installed; a browser app named, `--browser`, `OPS_CONSOLE_BROWSER` or the browser
     saved with `ops-console browser <name>` opens a browser instead. With the daemon stopped it says to run `start` and
-    exits 1.
+    exits 1. On Linux the terminal shows none of the browser's own messages.
     - Every user of the computer can read a command line, so the token is on none. The browser gets a page in
       `open-pages/` in the data folder (mode 0600), which sends it on to
       `http://127.0.0.1:<port>/#token=<token>&page=<path>` and holds nothing else. The page is deleted after a minute;

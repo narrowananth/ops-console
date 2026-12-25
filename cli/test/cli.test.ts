@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { chmod, readFile, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -98,7 +98,7 @@ exit 1
     expect((await stat(asked)).isFile()).toBe(true);
   });
 
-  it('prints the last log lines and fails when the port is taken', async () => {
+  it('prints the log and fails when the port is taken', async () => {
     const m = await installed();
     const blocker = createServer();
     await new Promise<void>((resolve) => blocker.listen(Number(m.env.OPS_CONSOLE_PORT), '127.0.0.1', resolve));
@@ -109,6 +109,32 @@ exit 1
     blocker.close();
     expect(result.code).not.toBe(0);
     expect(result.stderr).toContain(`port ${m.env.OPS_CONSOLE_PORT} is already in use`);
+  });
+
+  it('prints why a daemon that writes a long error did not start, and nothing an earlier one wrote', async () => {
+    const m = await installed();
+    await mkdir(path.dirname(m.logFile), { recursive: true });
+    await writeFile(m.logFile, 'an earlier start\n');
+    await writeFile(
+      path.join(m.installDir, 'current/app/main.js'),
+      `for (let line = 1; line <= 200; line++) console.error(line === 28 ? 'the reason' : \`line \${line}\`);\n`,
+    );
+    m.env.OPS_CONSOLE_START_TIMEOUT_MS = '2000';
+
+    const result = await opsConsole(m, 'start');
+
+    expect(result.code).toBe(1);
+    const [said, ...log] = result.stderr.trimEnd().split('\n');
+    expect(said).toBe(`The daemon did not answer within 2 seconds. What it wrote to ${m.logFile}:`);
+    expect(log).toHaveLength(61);
+    expect([log[0], log[27], log[39], log[40], log[41], log[60]]).toEqual([
+      'line 1',
+      'the reason',
+      'line 40',
+      '…',
+      'line 181',
+      'line 200',
+    ]);
   });
 });
 

@@ -180,11 +180,26 @@ describe.runIf(onLinux)('ops-console open on Linux', () => {
     const result = await opsConsole(m, 'open');
 
     expect(result.code).toBe(0);
+    expect(result.stderr).toBe('');
     const [opened = ''] = await m.opened();
     expect(opened).toMatch(/^file:\/\/\S+\.html$/);
     expect(opened + result.stdout + result.stderr).not.toContain(token);
     expect((await stat(openedPage(opened))).mode & 0o777).toBe(0o600);
     expect(await readFile(openedPage(opened), 'utf8')).toContain(token);
+  });
+
+  it('opens a web address without the browser’s own messages, and says so when none opens', async () => {
+    const m = await installed();
+    const url = 'http://localhost:5173/';
+    expect(await opsConsole(m, 'browser', 'open', url)).toEqual({ code: 0, stdout: '', stderr: '' });
+    expect(await m.opened()).toEqual([url]);
+
+    m.env.FAKE_OPEN_EXIT = '3';
+    expect(await opsConsole(m, 'browser', 'open', url)).toEqual({
+      code: 3,
+      stdout: '',
+      stderr: `The browser did not open ${url}.\n`,
+    });
   });
 
   it('runs the browser program named with the page', async () => {

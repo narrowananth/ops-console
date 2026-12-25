@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { lstat, readdir, readFile, rm } from 'node:fs/promises';
+import { lstat, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
@@ -193,13 +193,14 @@ async function completeAdmin(windowsApproval = true): Promise<void> {
   const state = stateOf(answer.state);
   if (PLATFORM === 'win32') {
     if (state !== 'waiting_for_approval' || !windowsApproval) return;
+    const logged = await logSize();
     const result = await taskScheduler.setAdmin(true);
     if (!result.ok) {
       // A refused prompt leaves the daemon running as it was, not elevated.
       console.log('Administrator access is waiting for your approval (UAC); run ops-console admin on to try again.');
       return;
     }
-    if ((await answered(running.pid)) !== 0) return;
+    if ((await answered(logged, running.pid)) !== 0) return;
     const restarted = await runningDaemon();
     if (restarted) await adminCall(restarted, { on: true, record_only: true }).catch(() => undefined);
     console.log('Administrator access is on: the console runs elevated.');
@@ -237,16 +238,20 @@ async function completeAdmin(windowsApproval = true): Promise<void> {
 
 /** Loads the job, or with `replacing` restarts it, and waits until a daemon other than the one `replacing` names answers. */
 async function launch(replacing?: number): Promise<number> {
+  const logged = await logSize();
   const loaded = await (replacing === undefined ? manager.load() : manager.restart());
   if (!loaded.ok) {
     console.error(`${manager.loadFailure}: ${loaded.output}`);
     return 1;
   }
-  return answered(replacing, loaded.notice);
+  return answered(logged, replacing, loaded.notice);
 }
 
-/** Waits until a daemon other than the one `replacing` names answers; stops the job and shows the log if none does. */
-async function answered(replacing?: number, notice?: string): Promise<number> {
+/**
+ * Waits until a daemon other than the one `replacing` names answers. If none does, stops the job and shows what the
+ * daemon wrote to the log past `logged`, its size before the start.
+ */
+async function answered(logged: number, replacing?: number, notice?: string): Promise<number> {
   const deadline = Date.now() + START_TIMEOUT_MS;
   let doubt: unknown = null;
   while (Date.now() < deadline) {
@@ -268,18 +273,28 @@ async function answered(replacing?: number, notice?: string): Promise<number> {
   if (doubt !== null) throw doubt;
   await manager.unload();
   console.error(
-    `The daemon did not answer within ${Math.round(START_TIMEOUT_MS / 1000)} seconds. Last lines of ${LOG_FILE}:`,
+    `The daemon did not answer within ${Math.round(START_TIMEOUT_MS / 1000)} seconds. What it wrote to ${LOG_FILE}:`,
   );
-  console.error(await logTail(20));
+  console.error(await logSince(logged));
   return 1;
 }
 
-async function logTail(lines: number): Promise<string> {
-  try {
-    return (await readFile(LOG_FILE, 'utf8')).trimEnd().split(/\r?\n/).slice(-lines).join('\n');
-  } catch {
-    return '(no log yet)';
-  }
+const logSize = async () => (await stat(LOG_FILE).catch(() => null))?.size ?? 0;
+
+/**
+ * The log past `from`. A long one is cut in its middle: a daemon that ends at once is started over and over, and its
+ * last lines are the end of one more stack, while the first ones hold the reason.
+ */
+async function logSince(from: number): Promise<string> {
+  const log = await readFile(LOG_FILE).catch(() => Buffer.alloc(0));
+  // A log rotated meanwhile is shorter than it was.
+  const lines = log
+    .subarray(log.length < from ? 0 : from)
+    .toString('utf8')
+    .trimEnd()
+    .split(/\r?\n/);
+  if (lines.length > 60) lines.splice(40, lines.length - 60, '…');
+  return lines.join('\n') || '(nothing)';
 }
 
 async function stop(): Promise<number> {
@@ -515,10 +530,13 @@ async function openOn(running: Runtime, args: string[], page: string): Promise<n
     // A browser named on Linux, and any on Windows, is a program that keeps running.
     PLATFORM === 'win32' || (browser && PLATFORM !== 'darwin')
       ? await runDetached(program, openerArgs)
-      : (spawnSync(program, openerArgs, { stdio: 'inherit' }).status ?? 1);
+      : (spawnSync(program, openerArgs, { stdio: OPENER_OUTPUT }).status ?? 1);
   if (code !== 0) console.error(`The browser did not open. Open this link yourself:\n${signedInLink(running, page)}`);
   return code;
 }
+
+/** On Linux `xdg-open` becomes the browser, whose own messages would land in the terminal long after the prompt is back. */
+const OPENER_OUTPUT = PLATFORM === 'linux' ? 'ignore' : 'inherit';
 
 /** For a browser that `open` can't start: a terminal shows it to the operator alone. */
 const signedInLink = ({ port, token }: Runtime, page: string) => `http://127.0.0.1:${port}${page}#token=${token}`;
@@ -649,9 +667,12 @@ async function browserOpen(args: string[]): Promise<number> {
     console.log(`Opened ${url} in the Session's Browser panel.`);
     return 0;
   }
-  if (PLATFORM === 'darwin') return spawnSync('open', [url], { stdio: 'inherit' }).status ?? 1;
-  const [opener, ...openerArgs] = PLATFORM === 'linux' ? ['xdg-open'] : ['rundll32', 'url.dll,FileProtocolHandler'];
-  return spawnSync(opener ?? '', [...openerArgs, url], { stdio: 'inherit' }).status ?? 1;
+  if (PLATFORM === 'win32') {
+    return spawnSync('rundll32', ['url.dll,FileProtocolHandler', url], { stdio: 'inherit' }).status ?? 1;
+  }
+  const code = spawnSync(PLATFORM === 'darwin' ? 'open' : 'xdg-open', [url], { stdio: OPENER_OUTPUT }).status ?? 1;
+  if (code !== 0) console.error(`The browser did not open ${url}.`);
+  return code;
 }
 
 /** The version the installed command belongs to. */
@@ -991,12 +1012,13 @@ async function admin(): Promise<number> {
 async function windowsAdmin(on: boolean): Promise<number> {
   if (taskScheduler.elevated() !== on) {
     const before = await runningDaemon();
+    const logged = await logSize();
     const result = await taskScheduler.setAdmin(on);
     if (!result.ok) {
       console.error(result.refused ? result.output : `${taskScheduler.loadFailure}: ${result.output}`);
       return 1;
     }
-    const code = await answered(before?.pid);
+    const code = await answered(logged, before?.pid);
     if (code !== 0) return code;
   } else if (!(await runningDaemon(BUSY_MS))) {
     const code = await launch();
