@@ -61,6 +61,7 @@ export class TriageController {
 
   @Post()
   async start(@Body() body: unknown): Promise<{ data: TriageStarted }> {
-    return { data: await this.triage.start(parseInput(triageBodySchema, body ?? {}, 'body').description) };
+    const { description, problem } = parseInput(triageBodySchema, body ?? {}, 'body');
+    return { data: await this.triage.start(description, problem) };
   }
 }

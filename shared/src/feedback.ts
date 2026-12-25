@@ -100,8 +100,13 @@ export const feedbackReportSchema = z.object({
 });
 export type FeedbackReport = z.infer<typeof feedbackReportSchema>;
 
-/** `POST /triage`: what went wrong, in the operator's words; empty to have the agent ask. */
-export const triageBodySchema = z.object({ description: z.string().trim().max(4000).default('') });
+/** `POST /triage`: what went wrong; both empty to have the agent ask. */
+export const triageBodySchema = z.object({
+  /** In the operator's words. */
+  description: z.string().trim().max(4000).default(''),
+  /** A Problem from Diagnostics: error causes and log lines, which other people may have worded. */
+  problem: z.string().trim().max(4000).default(''),
+});
 export type TriageBody = z.input<typeof triageBodySchema>;
 
 /** The Triage Session started. */

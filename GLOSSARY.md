@@ -1343,8 +1343,8 @@ When a Session's agent may file a Feedback report: `off`, `on_request` (only whe
 
 **Triage Session**:
 An Anonymous Session whose agent looks into a problem with Ops Console itself. Its first message carries the triage
-playbook, this install's facts (version, OS, data and log folders, the daemon's latest warnings and errors, masked) and
-what went wrong, if the operator said. It drafts a GitHub issue; nothing is filed from it. The palette's Triage an issue,
+playbook, what went wrong, if the operator said, and this install's facts (version, OS, data and log folders, the
+daemon's latest warnings and errors, masked and marked as data). It drafts a GitHub issue; nothing is filed from it. The palette's Triage an issue,
 Diagnostics and `ops-console triage` start one. A Verification is the agent's look at an Alert, not at the console.
 _Avoid_: support chat, debug Session
 

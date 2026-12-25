@@ -104,9 +104,10 @@ fresh an Alert is and how close a Verification came to prod.
 20. `ops-console feedback [--kind …] [--about <what>] [--expected <text>] [--workaround <text>] <what happened>` saves a
     report through the daemon and prints the issue link; `feedback list [--json]` lists them.
 21. Triage an issue, from the palette, Diagnostics or `ops-console triage [<what went wrong>]`, starts a Session with no
-    Repo, "Triage an Ops Console problem", whose first message is the triage playbook, this install's facts with secrets
-    masked, and what went wrong or a request to ask first. The palette and Diagnostics open it; the CLI prints its
-    address.
+    Repo, "Triage an Ops Console problem", whose first message is the triage playbook, what went wrong or a request to
+    ask first, and this install's facts with secrets masked. The log lines come last, marked as data, with the Problem
+    before them when Ask an agent started it: other people may have worded both. The palette and Diagnostics open it;
+    the CLI prints its address.
 
 ### Doctor
 
@@ -333,8 +334,8 @@ See `backend/src/db/schema.ts`.
   `header_names`, `sent`, `failed`, `dropped`, `last_error`, `last_sent_at`. `POST /diagnostics/otlp/checks`
   `{ signal, url? }` → `accepted` with `latency_ms`, `rejected` with `status`, or `unreachable` with `timed_out`.
 - `GET /feedback`, `POST /feedback` `{ kind, subject, expected, actual, workaround, source?, session_id?, turns? }`,
-  `DELETE /feedback/:id`, `GET|PUT /feedback/setting` `{ mode }`. `POST /triage` `{ description? }` →
-  `{ session_id, title }`; `GET /triage/facts` → `{ text }`.
+  `DELETE /feedback/:id`, `GET|PUT /feedback/setting` `{ mode }`. `POST /triage`
+  `{ description?, problem? }` → `{ session_id, title }`; `GET /triage/facts` → `{ text }`.
 - `GET /maintenance` → `{ resources { memory, cpu, io, disk, disk_free_bytes, severe_since }, keep_awake { on, supported,
   holding }, database { bytes, reclaimable_bytes, offered, reclaiming, last } }`. `POST /maintenance/reclaims` → 202.
 - `GET /background-activity` → `{ setting, knobs, custom, power, detects, paused, fetching_repo_ids }`.
