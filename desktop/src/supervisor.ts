@@ -3,7 +3,7 @@ import type { Runtime } from '@ops-console/shared';
 /** t3code's restart backoff: half a second, doubling, at most ten seconds; it never gives up. */
 export const INITIAL_RESTART_MS = 500;
 export const MAX_RESTART_MS = 10_000;
-/** The recovery window shows from this attempt on. */
+/** The recovery page shows from this attempt on. */
 export const RECOVERY_FROM_ATTEMPT = 3;
 /** How often the app asks whether the daemon still answers. */
 export const HEALTH_EVERY_MS = 5_000;
@@ -21,7 +21,7 @@ export type SupervisorDeps = {
   clearTimer: (timer: unknown) => void;
   /** The daemon answers (again): the window loads it signed in. */
   up: (runtime: Runtime) => void;
-  /** Starting keeps failing: the recovery window shows `reason` and what `start` printed. */
+  /** Starting keeps failing: the recovery page shows `reason` and what `start` printed. */
   failing: (failure: { attempt: number; reason: string; output: string }) => void;
   log: (line: string) => void;
 };
@@ -47,10 +47,9 @@ export class DaemonSupervisor {
     this.schedule(HEALTH_EVERY_MS, () => void this.poll());
   }
 
-  /** Starting failed at launch: keep trying in the background. */
-  failedAtLaunch(reason: string, output: string): void {
+  /** Starting failed at launch, which the main window shows: keep trying in the background. */
+  failedAtLaunch(): void {
     this.attempt = 1;
-    this.deps.failing({ attempt: this.attempt, reason, output });
     this.schedule(restartDelay(this.attempt), () => void this.restart());
   }
 
@@ -81,7 +80,7 @@ export class DaemonSupervisor {
     this.schedule(restartDelay(this.attempt), () => void this.restart());
   }
 
-  /** Starts the daemon now: the backoff's own step, and the recovery window's Try again. */
+  /** Starts the daemon now: the backoff's own step, and the recovery page's Try again. */
   async restart(): Promise<void> {
     if (this.restarting) return;
     this.restarting = true;
@@ -109,7 +108,7 @@ export class DaemonSupervisor {
   }
 }
 
-/** What the recovery window offers beside Copy details and Quit. */
+/** What the recovery page offers beside Copy details and Quit. */
 export type RecoveryOffer =
   | { kind: 'update'; version: string }
   | { kind: 'downloading'; version: string; progress: number }
@@ -132,9 +131,10 @@ export function recoveryDetails(
 }
 
 /**
- * The recovery window, as t3code's: why the console could not start, what may fix it, what `start` printed, and that
+ * The recovery page, as t3code's: why the console could not start, what may fix it, what `start` printed, and that
  * the app keeps trying. Its buttons are links the app catches (`https://startup-recovery.invalid/<action>`); the page
- * runs no script.
+ * runs no script. `bar` is for the main window, which has no title bar: a strip to drag it by, and the text in the
+ * middle, as the status page has it.
  */
 export function recoveryPage(input: {
   reason: string;
@@ -142,6 +142,7 @@ export function recoveryPage(input: {
   offer: RecoveryOffer;
   version: string;
   logFile: string;
+  bar: boolean;
 }): string {
   const action = (name: string, label: string) =>
     `<a class="button" href="https://startup-recovery.invalid/${name}">${escapeHtml(label)}</a>`;
@@ -155,13 +156,16 @@ export function recoveryPage(input: {
           : input.offer.kind === 'managed'
             ? "<p>Your organization's managed policy stopped Ops Console from starting. Send the details below to your IT administrator.</p>"
             : action('releases', 'Open releases');
-  return `<!doctype html><html><head><meta charset="utf-8"><title>Ops Console could not start</title>
+  return `<!doctype html><html${input.bar ? ' data-window-bar' : ''}><head><meta charset="utf-8"><title>Ops Console could not start</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <style>:root{color-scheme:light dark;font:14px/1.5 system-ui,sans-serif}body{margin:0;padding:1.5rem}
 h1{font-size:1.1rem;margin:0 0 .5rem}pre{white-space:pre-wrap;word-break:break-word;font-size:12px;padding:.75rem;border-radius:8px;
 background:color-mix(in srgb,currentColor 8%,transparent);max-height:12rem;overflow:auto}
 .button{display:inline-block;margin:.25rem .5rem .25rem 0;padding:.3rem .8rem;border-radius:8px;border:1px solid currentColor;text-decoration:none;color:inherit}
-footer{font-size:12px;opacity:.7;margin-top:1rem}</style></head><body><main role="alert">
+footer{font-size:12px;opacity:.7;margin-top:1rem}
+.bar{position:fixed;inset:0 0 auto;height:40px;-webkit-app-region:drag}
+[data-window-bar] body{min-height:100vh;box-sizing:border-box;padding:40px 1.5rem;display:grid;place-items:center}
+[data-window-bar] main{max-width:34rem}</style></head><body>${input.bar ? '<div class="bar"></div>' : ''}<main role="alert">
 <h1>Ops Console could not start</h1><p>${escapeHtml(input.reason)}</p>${offer}
 <div>${action('retry', 'Try again')}${action('copy', 'Copy details')}${action('quit', 'Quit')}</div>
 <pre>${escapeHtml(input.output.trim() || 'The daemon wrote no output.')}</pre>

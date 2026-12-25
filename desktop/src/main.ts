@@ -98,7 +98,7 @@ import {
 import { menuTemplate } from './menu';
 import { isMetered } from './metered';
 import { applyNotificationBadge, type NotificationBadge, notificationBadgeSchema } from './notification-badge';
-import { openTarget } from './open-policy';
+import { openTarget, pagePath } from './open-policy';
 import { CrashReloads, isPopOutName, popOutSize } from './popouts';
 import { makeQuitShortcutHandler } from './quit-hold';
 import { DesktopSettings } from './settings';
@@ -633,7 +633,7 @@ function createMain(): BrowserWindow {
   win.webContents.on('did-fail-load', (_event, code, _description, url, isMainFrame) => {
     // -3 is a load this app replaced with another; anything else from the console means the daemon went away.
     if (!isMainFrame || code === -3 || consoleAt === null || !url.startsWith(consoleAt.origin)) return;
-    void attach(pagePath(url));
+    void attach(pagePath(url) ?? '/');
   });
   // A crashed page reloads after half a second, three times a minute at most, as t3code's.
   win.webContents.on('render-process-gone', (_event, details) => {
@@ -646,6 +646,10 @@ function createMain(): BrowserWindow {
     }, wait);
   });
   guard(win, () => consoleAt?.origin ?? null, true);
+  // While it has no console to show, this window shows the recovery page itself.
+  win.webContents.on('will-navigate', (event) => {
+    if (consoleAt === null) recoveryAction(event.url);
+  });
   holdToQuit(win);
   nativeTouches(win);
   return win;
@@ -691,16 +695,6 @@ function closePopOuts(): void {
   for (const win of popOuts.values()) if (!win.isDestroyed()) win.destroy();
   popOuts.clear();
   if (main && !main.isDestroyed()) main.webContents.setBackgroundThrottling(true);
-}
-
-/** A console page's path, query and nothing else: the token never rides along. */
-function pagePath(url: string): string {
-  try {
-    const parsed = new URL(url);
-    return `${parsed.pathname}${parsed.search}`;
-  } catch {
-    return '/';
-  }
 }
 
 /**
@@ -788,6 +782,8 @@ function showPage(page: string): void {
 }
 
 function showStatus(state: Parameters<typeof statusText>[0]): void {
+  // From here on the main window shows no console, so a start that fails has no need of a window beside it.
+  consoleAt = null;
   const win = main ?? createMain();
   void win.loadURL(statusPage(statusText(state, process.platform, text())));
 }
@@ -804,21 +800,31 @@ function installed(): InstalledCli | null {
   return installedCli({ node: paths.node, entry: paths.entry });
 }
 
+let starting: Promise<{ code: number; output: string }> | null = null;
+
+/** Runs `ops-console start`, one at a time: one that gives up stops the daemon another still waits for. */
+function startDaemon(found: InstalledCli, env: NodeJS.ProcessEnv): Promise<{ code: number; output: string }> {
+  starting ??= runStart(found, env).finally(() => {
+    starting = null;
+  });
+  return starting;
+}
+
 /** Attaches to the daemon, starting it through the installed CLI when none runs, then loads `page` signed in. */
 function attach(page: string): Promise<void> {
   pendingPath = page;
   if (attaching) return attaching;
   attaching = (async () => {
+    closeRecovery();
     showStatus({ kind: 'starting' });
     const env = await startEnv();
     const attached = await attachDaemon({
       running: runningDaemon,
       cli: installed(),
       dev: DEV_UI !== null,
-      start: (cliFound) => runStart(cliFound, env),
+      start: (cliFound) => startDaemon(cliFound, env),
     });
     if (!attached.ok) {
-      consoleAt = null;
       showProblem(attached.problem);
       return;
     }
@@ -853,6 +859,12 @@ async function installConsole(): Promise<{ code: number; output: string }> {
   return { code: 0, output: '' };
 }
 
+function closeRecovery(): void {
+  if (recovery && !recovery.isDestroyed()) recovery.close();
+  recovery = null;
+  lastFailure = null;
+}
+
 /** The daemon answers: sign the main window in, close the recovery window, and watch it from now on. */
 function daemonUp(runtime: Runtime, page?: string): void {
   const next = { origin: DEV_UI ?? `http://127.0.0.1:${runtime.port}`, token: runtime.token };
@@ -860,10 +872,8 @@ function daemonUp(runtime: Runtime, page?: string): void {
   consoleAt = next;
   if (moved) syncInterception();
   const win = main ?? createMain();
-  load(win, next, page ?? pagePath(win.webContents.getURL()));
-  if (recovery && !recovery.isDestroyed()) recovery.close();
-  recovery = null;
-  lastFailure = null;
+  load(win, next, page ?? pagePath(win.webContents.getURL()) ?? pendingPath);
+  closeRecovery();
   ensureSupervisor().watch(runtime);
 }
 
@@ -873,7 +883,7 @@ function ensureSupervisor(): DaemonSupervisor {
     start: async () => {
       const found = installed();
       if (found === null) return { code: 1, output: 'Ops Console is not installed.' };
-      return runStart(found, await startEnv());
+      return startDaemon(found, await startEnv());
     },
     setTimer: (run, ms) => setTimeout(run, ms),
     clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
@@ -886,13 +896,11 @@ function ensureSupervisor(): DaemonSupervisor {
 
 function showProblem(problem: AttachProblem): void {
   showStatus(problem);
-  // A start that failed keeps being tried in the background; the recovery window says so.
-  if (problem.kind === 'start_failed' && DEV_UI === null) {
-    ensureSupervisor().failedAtLaunch('ops-console start did not bring the daemon up.', problem.output);
-  }
+  // A start that failed keeps being tried in the background; the recovery page says so.
+  if (problem.kind === 'start_failed' && DEV_UI === null) ensureSupervisor().failedAtLaunch();
 }
 
-/** What the recovery window offers: the desktop app's own update when one may fix it, else the releases page. */
+/** What the recovery page offers: the desktop app's own update when one may fix it, else the releases page. */
 function recoveryOffer(state: DesktopUpdateState | null): RecoveryOffer {
   if (state?.managed && state.status === 'disabled') return { kind: 'managed' };
   if (state?.available_version && state.status === 'downloaded')
@@ -906,18 +914,44 @@ function recoveryOffer(state: DesktopUpdateState | null): RecoveryOffer {
   return { kind: 'releases' };
 }
 
-/** The recovery window, from the third failed start on: why, what may fix it, and that the app keeps trying. */
+/** Does what a button of the recovery page asks: each is a link to an address that exists nowhere. */
+function recoveryAction(url: string): void {
+  const action = /^https:\/\/startup-recovery\.invalid\/(\w+)$/.exec(url)?.[1];
+  if (action === 'retry') void supervisor?.restart();
+  else if (action === 'copy' && lastFailure) {
+    clipboard.writeText(
+      recoveryDetails(app.getVersion(), process.platform, process.arch, lastFailure.reason, lastFailure.output),
+    );
+  } else if (action === 'quit') app.quit();
+  else if (action === 'releases') void shell.openExternal(RELEASES_URL);
+  else if (action === 'update' && updates) {
+    if (updates.current().status === 'downloaded') updates.install();
+    else void updates.download(true).then(() => updates?.install());
+  }
+}
+
+/**
+ * The recovery page, from the third failed start on: why, what may fix it, and that the app keeps trying. The main
+ * window shows it while it has no console to show; beside a console it is a window of its own.
+ */
 function showRecovery(reason: string, output: string): void {
   const firstTime = lastFailure === null;
   lastFailure = { reason, output };
   if (firstTime) void updates?.check(false);
+  const inMain = consoleAt === null && main !== null;
   const html = recoveryPage({
     reason,
     output,
     offer: recoveryOffer(updates?.current() ?? null),
     version: app.getVersion(),
     logFile: LOG_FILE,
+    bar: inMain,
   });
+  const page = `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
+  if (inMain) {
+    void main?.loadURL(page);
+    return;
+  }
   if (!recovery || recovery.isDestroyed()) {
     recovery = new BrowserWindow({
       width: 640,
@@ -929,24 +963,13 @@ function showRecovery(reason: string, output: string): void {
     });
     recovery.webContents.on('will-navigate', (event) => {
       event.preventDefault();
-      const action = /^https:\/\/startup-recovery\.invalid\/(\w+)$/.exec(event.url)?.[1];
-      if (action === 'retry') void supervisor?.restart();
-      else if (action === 'copy' && lastFailure) {
-        clipboard.writeText(
-          recoveryDetails(app.getVersion(), process.platform, process.arch, lastFailure.reason, lastFailure.output),
-        );
-      } else if (action === 'quit') app.quit();
-      else if (action === 'releases') void shell.openExternal(RELEASES_URL);
-      else if (action === 'update' && updates) {
-        if (updates.current().status === 'downloaded') updates.install();
-        else void updates.download(true).then(() => updates?.install());
-      }
+      recoveryAction(event.url);
     });
     recovery.on('closed', () => {
       recovery = null;
     });
   }
-  void recovery.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+  void recovery.loadURL(page);
 }
 
 /**
@@ -957,7 +980,7 @@ async function signInAgain(): Promise<void> {
   const running = await runningDaemon(BUSY_MS);
   const win = main;
   if (win === null) return;
-  const page = pagePath(win.webContents.getURL());
+  const page = pagePath(win.webContents.getURL()) ?? pendingPath;
   if (running === null) {
     await attach(page);
     return;
@@ -971,8 +994,14 @@ async function restartDaemon(): Promise<void> {
   const found = installed();
   if (found === null || DEV_UI !== null) return;
   const env = await startEnv();
-  await new Promise<void>((resolve) => execFile(found.node, [found.entry, 'stop'], { env }, () => resolve()));
-  const started = await runStart(found, env);
+  // A start that runs would lose its daemon to this stop, and one asked for during the stop joins this start.
+  while (starting) await starting;
+  starting = new Promise<void>((resolve) => execFile(found.node, [found.entry, 'stop'], { env }, () => resolve()))
+    .then(() => runStart(found, env))
+    .finally(() => {
+      starting = null;
+    });
+  const started = await starting;
   const running = started.code === 0 ? await runningDaemon(BUSY_MS) : null;
   if (running) daemonUp(running);
   else showRecovery(`ops-console start exited ${started.code}.`, started.output);

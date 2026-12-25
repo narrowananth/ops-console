@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { openTarget } from '../src/open-policy';
+import { openTarget, pagePath } from '../src/open-policy';
 
 const origin = 'http://127.0.0.1:4545';
 
@@ -18,6 +18,19 @@ describe('where a link from a console page opens', () => {
     'opens %s nowhere',
     (url) => {
       expect(openTarget(url, origin)).toBe('nowhere');
+    },
+  );
+});
+
+describe('the page an address shows', () => {
+  it('is its path and query, without the token', () => {
+    expect(pagePath(`${origin}/sessions/s1?message=m1#token=t`)).toBe('/sessions/s1?message=m1');
+  });
+
+  it.each(['data:text/html;charset=utf-8,%3Ch1%3ECould%20not%20start', 'about:blank', ''])(
+    'is no console page for %j',
+    (url) => {
+      expect(pagePath(url)).toBeNull();
     },
   );
 });

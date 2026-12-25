@@ -170,7 +170,7 @@ describe('the daemon supervisor', () => {
     expect([0, 1, 2, 3, 4, 5, 9].map(restartDelay)).toEqual([500, 1000, 2000, 4000, 8000, 10000, 10000]);
   });
 
-  it('starts a daemon that stopped answering, shows the recovery window from the third failed start, and signs in once it answers', async () => {
+  it('starts a daemon that stopped answering, shows the recovery page from the third failed start, and signs in once it answers', async () => {
     const s = supervised({
       running: [null, runtime('b')],
       starts: [
@@ -188,6 +188,16 @@ describe('the daemon supervisor', () => {
     expect(s.events).toEqual(['failing 3', 'up b']);
   });
 
+  it('counts a start that failed at launch, which the main window shows, as the first', async () => {
+    const s = supervised({ running: [null], starts: [] });
+    s.supervisor.failedAtLaunch();
+    expect(s.events).toEqual([]);
+    expect(await s.tick()).toBe(1000);
+    expect(s.events).toEqual([]);
+    expect(await s.tick()).toBe(2000);
+    expect(s.events).toEqual(['failing 3']);
+  });
+
   it('signs in again when the daemon restarted on its own with a new token', async () => {
     const s = supervised({ running: [runtime('new')], starts: [] });
     s.supervisor.watch(runtime('old'));
@@ -195,22 +205,32 @@ describe('the daemon supervisor', () => {
     expect(s.events).toEqual(['up new']);
   });
 
-  it('writes the recovery window with what may fix it, and the details to copy', () => {
+  it('writes the recovery page with what may fix it, and the details to copy', () => {
     const html = recoveryPage({
       reason: 'ops-console start exited 1',
       output: '<boom>',
       offer: { kind: 'update', version: '2.3.1' },
       version: '2.3.0',
       logFile: '/logs/daemon.log',
+      bar: false,
     });
     expect(html).toContain('Ops Console could not start');
     expect(html).toContain('Update to 2.3.1');
     expect(html).toContain('&lt;boom&gt;');
     expect(html).toContain('https://startup-recovery.invalid/copy');
     expect(html).toContain('Ops Console tries again in the background. Logs: /logs/daemon.log');
-    expect(
-      recoveryPage({ reason: 'r', output: '', offer: { kind: 'releases' }, version: '1', logFile: 'l' }),
-    ).toContain('The daemon wrote no output.');
+    expect(html).toContain('<html><head>');
+    const inMain = recoveryPage({
+      reason: 'r',
+      output: '',
+      offer: { kind: 'releases' },
+      version: '1',
+      logFile: 'l',
+      bar: true,
+    });
+    expect(inMain).toContain('The daemon wrote no output.');
+    expect(inMain).toContain('<html data-window-bar>');
+    expect(inMain).toContain('<div class="bar"></div>');
     expect(recoveryDetails('2.3.0', 'darwin', 'arm64', 'why', 'out')).toBe(
       'Ops Console 2.3.0 (darwin arm64) could not start.\nwhy\n\nout',
     );

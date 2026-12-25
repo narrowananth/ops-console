@@ -3,7 +3,7 @@
 **Status:** current
 **Screens:** the sign-in and daemon-down panels; the sidebar's Update card and version line; Settings › General › On
 this machine and Background work; Settings › Appearance › Display; Settings › About; the Desktop app's window, menus,
-status page and recovery window
+status page and recovery page
 
 How Ops Console gets onto a machine and keeps running there. The operator installs it with one script, Homebrew, Scoop,
 npm or the AUR, then runs `ops-console start` and `ops-console open`. A daemon the OS's Service manager keeps alive
@@ -315,9 +315,10 @@ optional window onto that daemon.
     a running install.
 70. Once attached, the app asks the daemon's health every 5 seconds. A daemon that stops answering is started again
     through the installed command, after half a second doubling to at most 10 seconds, without end. From the third failed
-    start a recovery window says why, shows what `start` printed, offers Try again, Copy details, Quit and the app's own
-    update when one is known (else the releases page), and says the app keeps trying. The Service manager still owns
-    the daemon, and it keeps running after the app quits. A development run never starts a daemon.
+    start a recovery page says why, shows what `start` printed, offers Try again, Copy details, Quit and the app's own
+    update when one is known (else the releases page), and says the app keeps trying. The main window shows it while it
+    has no console to show; beside a console it is a window of its own. The Service manager still owns the daemon, and
+    it keeps running after the app quits. A development run never starts a daemon.
 71. A page that lost its token asks the app to sign in again: the app loads the same page with the current token, or
     keeps "Run `ops-console open` to sign in." when the token did not change.
 72. Desktop links: `ops-console://sessions/<id>[?message=<id>]` opens the Session (with that message in view) and
@@ -544,7 +545,7 @@ never holds a secret.
   Restart, the metered pause, why it cannot update) or "Desktop app on <machine>" in a browser, and the `ops-console`
   command row in the app (link, Remove, Add to PATH).
 - **Desktop status page** (before the UI loads): Starting Ops Console…, not installed, the daemon did not start, or the
-  dev backend is not running, each with Try again. **Recovery window**: 70.
+  dev backend is not running, each with Try again. **Recovery page**: 70.
 
 ## Tests
 
