@@ -159,15 +159,16 @@ Connectors and the servers they register are in [connectors](connectors.md); ser
     removes version folders older than the newest two. An exact version is never refreshed.
 42. When npm is missing, nothing is installed and the registry is unreachable, the package has no `bin`, or the lock
     stays held for 120 seconds, the server starts with its own `npx` command, with no wait for a release's age. So does
-    one with a version range, another tag or `--package`, and a `uvx` server has no such wait either. `npx` starts in
-    the empty folder `mcp-packages/.empty/`, since it takes settings and programs from the folder it starts in, and a
-    Repo's `.npmrc` and `node_modules` must not choose what gets the server's secrets. `npx` by its full path, `npm
-    exec` and `npm x` start the same way. On macOS and Linux the server goes through `mcp-packages/.npx-shell`, which
-    goes back to the Session's folder first and exits 1 when it cannot. On Windows the server stays in the empty folder,
-    so a relative path in its arguments is read from there. So does a server started with `pnpm dlx`, `pnpx`, `bunx`,
-    `bun x` or `yarn dlx`, on every OS. A package named by its path (`./server`, `file:`) and a program named by a
-    relative path start as written, in the Session's folder. An option with a value that comes before such a path is
-    written with `=` (`npx --cache=/tmp/npm ./server`), or the path counts as its value.
+    one with a version range, another tag or `--package`, and a `uvx` server has no such wait either. A failed install
+    says why on the server's stderr, and in a Connection check in the daemon log. `npx` starts in the empty folder
+    `mcp-packages/.empty/`, since it takes settings and programs from the folder it starts in, and a Repo's `.npmrc` and
+    `node_modules` must not choose what gets the server's secrets. `npx` by its full path, `npm exec` and `npm x` start
+    the same way. On macOS and Linux the server goes through `mcp-packages/.npx-shell`, which goes back to the Session's
+    folder first and exits 1 when it cannot. On Windows the server stays in the empty folder, so a relative path in its
+    arguments is read from there. So does a server started with `pnpm dlx`, `pnpx`, `bunx`, `bun x` or `yarn dlx`, on
+    every OS. Its stderr says that it starts in an empty folder. A package named by its path (`./server`, `file:`) and a
+    program named by a relative path start as written, in the Session's folder. An option with a value that comes before
+    such a path is written with `=` (`npx --cache=/tmp/npm ./server`), or the path counts as its value.
 43. A server that exits within 10 seconds, before answering, with `MODULE_NOT_FOUND` or `Cannot find module` on stderr
     has its install removed (the version folder, or the `_npx/<hash>` folder the error names) and is started once more
     with what it was sent. A second failure is the result.

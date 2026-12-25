@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { promisify } from 'node:util';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CONSOLE_BRIDGE_ENV, runConsoleToolsBridge } from '../src/agent/console-tools-bridge';
 import { BRIDGE_ENV, runHostedBridge } from '../src/mcp/hosted-bridge';
 import { PROCESS_ID_VAR, writeBrowserScript } from '../src/processes/terminal-browser';
@@ -15,6 +15,7 @@ import { tempDir } from './helpers';
 const stops: (() => void)[] = [];
 afterEach(() => {
   for (const stop of stops.splice(0)) stop();
+  vi.unstubAllEnvs();
 });
 
 /**
@@ -63,6 +64,20 @@ describe('the port of a crashed daemon gets no token', () => {
     expect(String(answer)).toContain('Ops Console is not running');
     input.end();
     await exited;
+    expect(asked).toEqual([]);
+  });
+
+  it.runIf(process.platform !== 'win32')('and a bridge says so when the OS cannot tell when it started', async () => {
+    const { dir, runtimeFile, asked } = await crashed();
+    const log = new PassThrough();
+    const env = { [BRIDGE_ENV.key]: 'dummy-key', [BRIDGE_ENV.runtime]: runtimeFile };
+    const args = ['tracker', 'http', 'http://127.0.0.1:9/mcp'];
+    // No `ps` in this folder.
+    vi.stubEnv('PATH', dir);
+    expect(await runHostedBridge(args, env, new PassThrough(), new PassThrough(), log)).toBe(1);
+    const said = String(log.read());
+    expect(said).toContain(`Could not check that process ${process.pid} is the Ops Console daemon`);
+    expect(said).not.toContain('not running');
     expect(asked).toEqual([]);
   });
 

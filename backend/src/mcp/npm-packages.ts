@@ -12,6 +12,8 @@ export interface PackageDeps {
   now: () => number;
   /** How long a start waits for another process's install before it gives up and runs `npx`. */
   lockTimeoutMs: number;
+  /** Told why a start falls back to plain `npx`, and when a server stays out of the Session's folder. */
+  say: (text: string) => void;
 }
 
 /**
@@ -160,6 +162,9 @@ function namesPath(args: string[]): boolean {
   return false;
 }
 
+/** An agent keeps a server's stderr with its log, and the daemon's own goes to the daemon log. */
+const toStderr = (text: string) => void process.stderr.write(`mcp-packages: ${text}\n`);
+
 /** No release is old enough for `latest`: starting the plain `npx` call instead would take one that is too new. */
 class NoneOldEnough extends Error {
   constructor(name: string) {
@@ -200,7 +205,7 @@ export class NpmPackages {
     private readonly base: string,
     deps: Partial<PackageDeps> = {},
   ) {
-    this.deps = { npm: realNpm, now: Date.now, lockTimeoutMs: 120_000, ...deps };
+    this.deps = { npm: realNpm, now: Date.now, lockTimeoutMs: 120_000, say: toStderr, ...deps };
   }
 
   /**
@@ -221,7 +226,7 @@ export class NpmPackages {
     try {
       const current = (await readCurrent(root)) ?? (await this.installFirst(parsed.name, root, parsed.version));
       const bin = await binOf(current.dir, parsed.name);
-      if (!bin) return await this.plain(command, args);
+      if (!bin) return await this.fallBack(parsed, 'it names no program', command, args);
       if (parsed.version === 'latest' && this.deps.now() - current.checkedAt >= REFRESH_MS)
         this.refreshLater(parsed.name, root);
       // Windows runs no script by its first line: the bundled Node runs it.
@@ -231,8 +236,24 @@ export class NpmPackages {
     } catch (error) {
       if (error instanceof NoneOldEnough) throw error;
       // No npm, no network with nothing installed, or a lock that stayed held: npx may still manage.
-      return this.plain(command, args);
+      // An npm failure is its command, then npm's own lines, the last of which only name a log file.
+      const reason = String((error as Error).message)
+        .split('\n')
+        .slice(0, 3)
+        .join(' ');
+      return this.fallBack(parsed, reason, command, args);
     }
+  }
+
+  private fallBack(
+    asked: { name: string; version: string },
+    reason: string,
+    command: string,
+    args: string[],
+  ): Promise<Prepared> {
+    const wait = asked.version === 'latest' ? ', which does not wait for a release to be three days old' : '';
+    this.deps.say(`${asked.name} does not start from an install of its own (${reason}), so it starts with npx${wait}`);
+    return this.plain(command, args);
   }
 
   /**
@@ -249,7 +270,10 @@ export class NpmPackages {
     if (!fetcher || fromHere || namesPath(fetcher.args)) return { command, args, dir: null };
     const cwd = path.join(this.base, '.empty');
     await mkdir(cwd, { recursive: true });
-    if (!fetcher.shell || process.platform === 'win32') return { command, args, dir: null, cwd };
+    if (!fetcher.shell || process.platform === 'win32') {
+      this.deps.say(`the server starts in an empty folder, so a relative path does not lead to the Session's folder`);
+      return { command, args, dir: null, cwd };
+    }
     const shell = path.join(this.base, '.npx-shell');
     const temp = `${shell}.${randomUUID()}.tmp`;
     await writeFile(temp, NPX_SHELL, { mode: 0o700 });

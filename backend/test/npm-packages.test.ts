@@ -141,10 +141,14 @@ describe('npm package installs', () => {
     const base = await tempDir();
     let fail = true;
     const fake = fakeNpm({ failHalfway: () => fail });
-    const packages = new NpmPackages(base, { npm: fake.npm });
+    const said: string[] = [];
+    const packages = new NpmPackages(base, { npm: fake.npm, say: (text) => said.push(text) });
 
-    // The failed install falls back to npx, so the caller still gets a command.
+    // The failed install falls back to npx, so the caller still gets a command, and says why.
     expect(await packages.prepare('npx', ['-y', `${PKG}@latest`])).toEqual(plainNpx(base, ['-y', `${PKG}@latest`]));
+    expect(said[0]).toMatch(
+      /^@bytebase\/dbhub does not start from an install of its own \(.+\), so it starts with npx, which does not wait/,
+    );
     expect(await dirs(base)).toEqual([]);
     await expect(stat(path.join(root(base), 'current.json'))).rejects.toThrow();
 
@@ -340,10 +344,17 @@ describe('npm package installs', () => {
     ['yarn', ['dlx', 'example-server']],
     ['bunx', ['--config', './bunfig.toml', 'example-server']],
     ['pnpm', ['dlx', '--package', 'example-server', './serve']],
-  ])('starts %s %j in the empty folder, and leaves the server there', async (command, args) => {
+  ])('starts %s %j in the empty folder, leaves the server there and says so', async (command, args) => {
     const base = await tempDir();
-    const started = await new NpmPackages(base, { npm: fakeNpm().npm }).prepare(command, args);
-    expect(started).toEqual({ command, args, dir: null, cwd: path.join(base, '.empty') });
+    const said: string[] = [];
+    const packages = new NpmPackages(base, { npm: fakeNpm().npm, say: (text) => said.push(text) });
+    expect(await packages.prepare(command, args)).toEqual({
+      command,
+      args,
+      dir: null,
+      cwd: path.join(base, '.empty'),
+    });
+    expect(said).toEqual([expect.stringContaining('starts in an empty folder')]);
     expect(await readdir(path.join(base, '.empty'))).toEqual([]);
   });
 

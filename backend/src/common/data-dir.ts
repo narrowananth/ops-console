@@ -115,22 +115,33 @@ let proven: string | null = null;
 
 /**
  * The daemon a bridge may send the session token to: the one `runtimeFile` names, while that process holds the lock
- * beside it. A crash leaves the file behind and its port free for any program. Null too when the OS can't tell when the
- * process started.
+ * beside it. A crash leaves the file behind and its port free for any program. Rejects when the OS can't tell when the
+ * process started, so the agent reads that and not that the console is stopped.
  */
 export async function provenRuntime(runtimeFile: string): Promise<Runtime | null> {
+  let runtime: Runtime;
+  let lock: string;
   try {
-    const runtime = runtimeSchema.parse(JSON.parse(await readFile(runtimeFile, 'utf8')));
-    const lock = await readFile(path.join(path.dirname(runtimeFile), DAEMON_LOCK_FILE), 'utf8');
-    const holder = parseLock(lock);
-    if (holder?.pid !== runtime.pid || !isRunning(holder.pid)) return null;
-    const startedAt: StartTimeReader = async (pid) => (await processStartedAt(pid)) ?? Number.POSITIVE_INFINITY;
-    if (lock !== proven && !(await holds(holder, startedAt))) return null;
-    proven = lock;
-    return runtime;
+    runtime = runtimeSchema.parse(JSON.parse(await readFile(runtimeFile, 'utf8')));
+    lock = await readFile(path.join(path.dirname(runtimeFile), DAEMON_LOCK_FILE), 'utf8');
   } catch {
     return null;
   }
+  const holder = parseLock(lock);
+  if (holder?.pid !== runtime.pid || !isRunning(holder.pid)) return null;
+  if (lock !== proven && !(await holds(holder, startedAtOrThrow))) return null;
+  proven = lock;
+  return runtime;
+}
+
+async function startedAtOrThrow(pid: number): Promise<number> {
+  const at = await processStartedAt(pid);
+  if (at !== null) return at;
+  // It ended while the OS was asked.
+  if (!isRunning(pid)) return Number.POSITIVE_INFINITY;
+  throw new Error(
+    `Could not check that process ${pid} is the Ops Console daemon, so nothing was sent to it: this computer did not say when it started`,
+  );
 }
 
 /** Removes what a daemon that crashed left with its token in it: the runtime file and the pages `open` wrote. */
