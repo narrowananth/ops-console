@@ -31,11 +31,12 @@ Connectors and the servers they register are in [connectors](connectors.md); ser
    account's when it has none, a server is missing from it, the config changed since, or it is 5 minutes old; another
    account's once its kept Probe is 10 minutes old (its first comes when it becomes active).
 7. Probes run one at a time across accounts, wait for the Keychain handover, and give servers 30 seconds to connect; a
-   server still starting then reads "did not finish starting". A Probe sets `OPS_CONSOLE_MCP_START_NOW`, so every
-   on-demand server really starts. Of a Repo's `.mcp.json` it starts only the servers the operator approved in their own
-   Claude settings: the account's `settings.json`, or the Repo's `.claude/settings.local.json`, where Claude Code saves
-   the answer to its approval question. A settings file git tracks came with the Repo: it approves nothing, and a Probe
-   runs no program it names.
+   server still starting then reads `fail`, with Claude Code's own words or "did not finish starting". A Probe hands
+   Claude Code the servers and their values over stdin, never on its command line. It sets `OPS_CONSOLE_MCP_START_NOW`,
+   so every on-demand server really starts. Of a Repo's `.mcp.json` it starts only the servers the operator approved in
+   their own Claude settings: the account's `settings.json`, or the Repo's `.claude/settings.local.json`, where Claude
+   Code saves the answer to its approval question. A settings file git tracks came with the Repo: it approves nothing,
+   and a Probe runs no program it names.
 8. The first Probe of the active account runs on the Start-up queue, after every folder got the servers it lacks.
 9. Each server whose reading moves sends `connection.checked` with target `mcp_server`, and the list reads again.
 10. A project server Claude Code does not list for an account reads `auth`, "pending approval in Claude Code".
@@ -65,7 +66,8 @@ Connectors and the servers they register are in [connectors](connectors.md); ser
 19. `PATCH /mcp-servers/:name` changes transport, target, scope, env or headers; a blank value keeps the stored one and
     the name cannot change. A new transport with no new target, and a move to or from project scope, are refused with
     `validation_failed`. Any config change registers it again in every folder.
-20. Headers are passed to `claude mcp add --header`, so Claude Code keeps them in its config in plain text.
+20. Claude Code sends headers itself, so it keeps them in its config in plain text. The console writes them there after
+    `claude mcp add`, which gets none on its command line.
 
 ### Sign-in, Reconnect, Disable
 
@@ -128,9 +130,11 @@ Connectors and the servers they register are in [connectors](connectors.md); ser
 34. It waits while a start moves the Keychain items (the handover flag in the data folder).
 35. An env key `@file:<name>` holds a file: the launcher writes it to a private folder under `mcp-files/` in the data
     folder (folder 700, file 600) while the server runs, fills `{{files}}` in args and env values with that folder, and
-    removes it after. An env key `@secret` holds a Secret reference for a server that reads its secret inside an address
-    or a config file: the launcher fills the secret in at `{{secret_url}}` and `{{secret_json}}` in the other values,
-    and the server never gets the key.
+    removes it after. An env key `@secret` holds a Secret reference for a server that reads its secret inside an
+    address, a config file or an `Authorization` header. The launcher fills the secret in at `{{secret}}`,
+    `{{secret_url}}`, `{{secret_json}}` and `{{secret_basic:<user>}}` (the base64 of `user:secret`) in the other
+    values. The server never gets the key, and `env_keys` leaves it out. The daemon reads the references when they are
+    saved, so a server's error that prints the secret or a value made from it is masked.
 36. The launcher path is `OPS_CONSOLE_LAUNCHER`, else the installed `current/bin/ops-console`; on Windows the installed
     `node.exe`, which runs each helper's script.
 
@@ -139,9 +143,13 @@ Connectors and the servers they register are in [connectors](connectors.md); ser
 37. A server whose command is `npx <package>`, `npx -y <package>@latest` or `npx -y <package>@<exact version>` runs
     from an installed version under `mcp-packages/<package>/<version>/` in the data folder, in the launcher and in the
     Connection check alike. An exact version has its own `mcp-packages/<package>@<version>/`. The bin is the package's
-    `bin` (a string, else the entry named like the package, else the first). Any other `npx` command starts as in 42,
-    and any other program as written.
-38. A start uses the version `current.json` names, with no network. The first start installs under a lock folder
+    `bin` (a string, else the entry named like the package, else the first). `cmd /c npx …`, the form Windows needs,
+    counts as `npx …`. The other package commands in 42 start as it says, and any other command as written.
+38. A `latest` install takes only releases that are three days old, of the package and of what it depends on, so a
+    stolen release that npm takes down in that time is never installed. An exact version is taken at once: registering
+    `npx -y <package>@<version>` is how the operator gets a newer one sooner. A start uses the version `current.json`
+    names, with no network. When no release is old enough, the server does not start, and the error says how to register
+    an exact version. A longer wait in the operator's npm settings wins. The first start installs under a lock folder
     every process shares; a second start waits, then uses that install.
 39. A version folder is built in a temporary sibling and renamed into place, then never changes. A failed or killed
     install leaves no version folder and no `current.json`.
@@ -150,13 +158,16 @@ Connectors and the servers they register are in [connectors](connectors.md); ser
     failure) and switches `current.json` after the new install; running servers keep their folder. The lock holder
     removes version folders older than the newest two. An exact version is never refreshed.
 42. When npm is missing, nothing is installed and the registry is unreachable, the package has no `bin`, or the lock
-    stays held for 120 seconds, the server starts with its own `npx` command. So does one with a version range, another
-    tag or `--package`. `npx` starts in the empty folder `mcp-packages/.empty/`, since it takes settings and programs
-    from the folder it starts in, and a Repo's `.npmrc` and `node_modules` must not choose what gets the server's
-    secrets. On macOS and Linux it starts the server through `mcp-packages/.npx-shell`, which goes back to the Session's
-    folder first and exits 1 when it cannot. On Windows the server stays in the empty folder, so a relative path in its
-    arguments is read from there. A package named by its path (`./server`, `file:`) starts as written, in the Session's
-    folder.
+    stays held for 120 seconds, the server starts with its own `npx` command, with no wait for a release's age. So does
+    one with a version range, another tag or `--package`, and a `uvx` server has no such wait either. `npx` starts in
+    the empty folder `mcp-packages/.empty/`, since it takes settings and programs from the folder it starts in, and a
+    Repo's `.npmrc` and `node_modules` must not choose what gets the server's secrets. `npx` by its full path, `npm
+    exec` and `npm x` start the same way. On macOS and Linux the server goes through `mcp-packages/.npx-shell`, which
+    goes back to the Session's folder first and exits 1 when it cannot. On Windows the server stays in the empty folder,
+    so a relative path in its arguments is read from there. So does a server started with `pnpm dlx`, `pnpx`, `bunx`,
+    `bun x` or `yarn dlx`, on every OS. A package named by its path (`./server`, `file:`) and a program named by a
+    relative path start as written, in the Session's folder. An option with a value that comes before such a path is
+    written with `=` (`npx --cache=/tmp/npm ./server`), or the path counts as its value.
 43. A server that exits within 10 seconds, before answering, with `MODULE_NOT_FOUND` or `Cannot find module` on stderr
     has its install removed (the version folder, or the `_npx/<hash>` folder the error names) and is started once more
     with what it was sent. A second failure is the result.
@@ -165,8 +176,8 @@ Connectors and the servers they register are in [connectors](connectors.md); ser
 
 44. In any Session but a PR Session the Setup tools hold `add_mcp_server` (name, http or sse URL, headers with a secret
     as its Secret placeholder, which the daemon swaps back in; user scope as in 12 to 18), `authenticate_mcp_server`
-    (21) and `list_mcp_servers` (name, scope, transport and URL, no headers). Each runs at once with no Approval. The
-    agent cannot edit, disable or remove a server.
+    (21) and `list_mcp_servers` (name, scope, transport and URL, no headers). Each runs at once with no Approval,
+    though in plan mode the agent asks before the first two. The agent cannot edit, disable or remove a server.
 45. A run starts only the servers its purpose uses (`agent/mcp-scope.ts`): opening a pull request starts none, PR jobs
     keep the Git host and Atlassian servers of the Connectors, a Verification or Fix keeps the Alert's log source
     server. Codex and Cursor runs get the registered stdio and http servers (`agent/run-mcp-servers.ts`); sse servers

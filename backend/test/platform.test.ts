@@ -14,10 +14,11 @@ import {
   launchCommand,
   openExternal,
   programCommand,
+  withoutCmd,
 } from '../src/common/platform';
 import { pathWithUsualFolders } from '../src/machine/local-tools';
 import { ServiceStartAtLogin } from '../src/machine/start-at-login';
-import { defaultLauncher, helperArgv, launcherArgv, unwrapLauncher, withoutCmd } from '../src/mcp/launcher';
+import { defaultLauncher, helperArgv, launcherArgv, unwrapLauncher } from '../src/mcp/launcher';
 import { LoginEnv } from '../src/processes/login-env';
 import { commandLines } from '../src/processes/process-tree';
 import { shellArgs } from '../src/processes/processes.service';

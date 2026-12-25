@@ -37,6 +37,7 @@ import { CLAUDE_CLI, type ClaudeCli, type McpServerToAdd, type McpTarget } from 
 import { bounded } from '../common/bounded';
 import { DATA_DIR } from '../common/data-dir';
 import { ApiError } from '../common/errors';
+import { withoutCmd } from '../common/platform';
 import { StartupQueue } from '../common/startup-queue';
 import { WsHub } from '../common/ws-hub';
 import type { ClaudeCredentials } from '../connectors/claude-credentials';
@@ -47,6 +48,7 @@ import { KEYCHAIN_HANDOVER, type KeychainHandoverTracker } from '../keychain/han
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
 import { ReposService } from '../repos/repos.service';
 import { headerSecrets } from '../secrets/header-secrets';
+import { rememberKeychainValue } from '../secrets/keychain-secrets';
 import { storedText } from '../secrets/secret-references';
 import { scrubValues } from '../secrets/secret-values';
 import {
@@ -58,6 +60,7 @@ import {
   readRegistered,
   writeEntries,
   writeEntry,
+  writeHeaders,
 } from './claude-config';
 import { joinCommand, splitCommand } from './command-line';
 import { BRIDGE_ENV, bridgedServer, bridgeTarget } from './hosted-bridge';
@@ -69,9 +72,10 @@ import {
   helperNamed,
   launcherArgv,
   parseEnv,
+  SECRET_ENTRY,
   secretsKey,
   unwrapLauncher,
-  withoutCmd,
+  withSecret,
 } from './launcher';
 import { onDemandPlaces, readStartList, writeStartList } from './on-demand';
 import { PROBE, type Probe, type ProbedServer, RETRY_WAIT_MS } from './probe';
@@ -1401,6 +1405,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         if (old) await this.claude.mcpRemove(name, old.entry.scope, where);
         await this.claude.mcpAdd(spec, where);
         touched.push(first);
+        await this.addHeaders(first, spec, repo);
       }
       const written = first && !repo ? await readEntry(first.configDir, local, spec.scope, name) : null;
       const results = await Promise.allSettled(
@@ -1410,6 +1415,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
             const where = await this.target(account);
             if (old) await this.claude.mcpRemove(name, old.entry.scope, where);
             await this.claude.mcpAdd(spec, where);
+            await this.addHeaders(account, spec, null);
           } else {
             try {
               if (old && old.entry.scope !== spec.scope)
@@ -1440,6 +1446,15 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     } finally {
       this.invalidate();
     }
+  }
+
+  /** Writes a new registration's headers into its config, as `claude mcp add` gets none on its command line. */
+  private async addHeaders(account: Account, spec: McpServerToAdd, repo: { path: string } | null): Promise<void> {
+    if (spec.transport === 'stdio' || Object.keys(spec.headers).length === 0) return;
+    const at = repo
+      ? { repoPath: repo.path }
+      : { configDir: account.configDir, localDir: await this.localDir(), scope: spec.scope };
+    await writeHeaders(at, spec.name, spec.headers);
   }
 
   /** The folders read for a server's state: every Claude account's, and with the Console relay on the shared home first. */
@@ -1510,6 +1525,16 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     await this.keychain.set(secretsKey(name), JSON.stringify(env));
     await this.keychain.set(argvKey(name), JSON.stringify(argv));
     this.envs.set(name, env);
+    if (Object.values(env).some(isSecretReference)) {
+      await this.maskReferences(name).catch(() => {
+        // The server's own start reads the same reference, and its status says why it cannot.
+      });
+    }
+  }
+
+  /** Reads the secrets behind an env's references, so they and the values the launcher makes of them are masked. */
+  private async maskReferences(name: string): Promise<void> {
+    rememberKeychainValue(secretsKey(name), JSON.stringify(withSecret(await this.envOf(name))));
   }
 
   /** A launcher server with no values: only its command is kept, so `canonical` copies it into every folder. */
@@ -1525,7 +1550,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
     this.envs.set(name, {});
   }
 
-  /** The env vars the console holds for a server, with the secrets: a Connector reads its sign-in back from them. */
+  /** The env vars the console holds for a server, with the secrets: a Connector uses its sign-in from them. */
   async envOf(name: string): Promise<Record<string, string>> {
     return parseEnv((await this.keychain.get(secretsKey(name))) ?? '');
   }
@@ -1534,11 +1559,10 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
    * The env vars as stored, Secret references and all, so an edit saves them as they were. Read once from the Keychain,
    * then from memory: every write to `mcp:<name>` goes through this service.
    */
-  private async storedEnv(name: string): Promise<Record<string, string>> {
+  async storedEnv(name: string): Promise<Record<string, string>> {
     const kept = this.envs.get(name);
     if (kept) return kept;
-    // Reads the secrets behind the references, which masks them from here on.
-    await this.envOf(name);
+    await this.maskReferences(name);
     const env = parseEnv((await storedText(this.keychain, secretsKey(name))) ?? '');
     this.envs.set(name, env);
     return env;
@@ -1907,7 +1931,7 @@ export class McpServersService implements OnApplicationBootstrap, OnModuleDestro
         : entry.transport === McpTransport.Stdio
           ? joinCommand([own.command, ...own.args])
           : (entry.url ?? '');
-      const envKeys = unwrapped && !bridged ? Object.keys(await this.storedEnv(name)).sort() : [];
+      const envKeys = unwrapped && !bridged ? shownEnvKeys(await this.storedEnv(name)) : [];
       const states =
         projectItem?.states ??
         views.flatMap((view) => {
@@ -2092,6 +2116,12 @@ function readOf(account: Account, probed: Probed, name: string): Reading {
 function nonBlank(values: Record<string, string>): Record<string, string> {
   return Object.fromEntries(Object.entries(values).filter(([, value]) => value !== ''));
 }
+
+/** The names of the env vars a server is started with. */
+const shownEnvKeys = (env: Record<string, string>): string[] =>
+  Object.keys(env)
+    .filter((key) => key !== SECRET_ENTRY)
+    .sort();
 
 /** The env var values to scrub, and the parts of a credential value a server may echo by itself. A Secret reference is no secret. */
 function envSecrets(env: Record<string, string>): string[] {

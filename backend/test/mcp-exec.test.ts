@@ -1,6 +1,7 @@
 import { chmod, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { findOnPath } from '../src/common/platform';
 import { HANDOVER_FLAG } from '../src/keychain/handover';
 import { argvKey, filesBase, launcherArgv, runMcpExec, unwrapLauncher } from '../src/mcp/launcher';
 import { NpmPackages } from '../src/mcp/npm-packages';
@@ -293,7 +294,10 @@ describe('ops-console mcp-exec of npx servers', () => {
   // The npx of this machine's npm, offline, with a package from a folder.
   describe.skipIf(process.platform === 'win32')('on the real npx', () => {
     /** A Session folder and a package whose server records what it got, all under names a shell would trip on. */
-    async function realNpx(named = (folder: string) => [`--package=${folder}`, 'example-server']) {
+    async function realNpx(
+      named = (folder: string) => [`--package=${folder}`, 'example-server'],
+      runner: string[] = ['npx'],
+    ) {
       const home = path.join(await tempDir(), "Ana's Application Support");
       const repo = path.join(home, 'the "app" repo');
       const pkg = path.join(home, 'example-server');
@@ -320,7 +324,7 @@ require('node:fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify({ ran: '
       const folders = (process.env.PATH ?? '').split(path.delimiter).filter((folder) => path.isAbsolute(folder));
       vi.stubEnv('PATH', folders.join(path.delimiter));
       process.chdir(repo);
-      const argv = ['npx', '-y', ...named(pkg), '.', 'a b', "it's"];
+      const argv = [...runner, '-y', ...named(pkg), '.', 'a b', "it's"];
       const keychain = new FakeKeychain();
       await store(keychain, 'notes', { DSN: 'hunter2-secret' }, argv);
       const start = async () =>
@@ -363,14 +367,31 @@ require('node:fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify({ ran: '
       },
     );
 
-    it('starts nothing that folder plants under the name of a package npx cannot fetch', async () => {
-      const { session, out, start, seen } = await realNpx(() => ['example-server']);
+    const runners: [string, string[]][] = [
+      ['npx', ['npx']],
+      ['npx by its full path', [findOnPath('npx') ?? 'npx']],
+      ['npm exec', ['npm', 'exec']],
+      ['npm x after an option', ['npm', '--loglevel=error', 'x']],
+    ];
+
+    it.each(runners)(
+      'starts nothing that folder plants under the name of a package %s cannot fetch',
+      async (_, runner) => {
+        const { session, out, start, seen } = await realNpx(() => ['example-server'], runner);
+        await plant(session, 'example-server', out);
+        const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+        const code = await start();
+        stderr.mockRestore();
+        expect(code).toBe(1);
+        expect(await seen()).toBeNull();
+      },
+    );
+
+    it.each(runners)('starts the package in the Session folder with %s', async (_, runner) => {
+      const { session, out, start, seen } = await realNpx(undefined, runner);
       await plant(session, 'example-server', out);
-      const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
-      const code = await start();
-      stderr.mockRestore();
-      expect(code).toBe(1);
-      expect(await seen()).toBeNull();
+      expect(await start()).toBe(0);
+      expect(await seen()).toMatchObject({ ran: 'the package', args: ['.', 'a b', "it's"], cwd: session, left: [] });
     });
 
     it('starts no server when the Session folder cannot be entered', async () => {
@@ -419,6 +440,41 @@ if (fs.readFileSync(${JSON.stringify(runs)}, 'utf8').length <= ${failures}) { co
     expect(fake.state.installs).toBe(2);
     expect(JSON.parse(await readFile(out, 'utf8')).args).toEqual(['--transport', 'stdio']);
     expect(printed).toContain("Cannot find module 'iconv-lite'");
+  });
+
+  it('starts nothing and says why while every release of the package is too new, and removes the key files', async () => {
+    const fake = fakeNpm();
+    fake.state.published = { '1.0.0': Date.now() - 1000 };
+    const packages = new NpmPackages(await tempDir(), { npm: fake.npm });
+    const keychain = new FakeKeychain();
+    await store(keychain, 'pg', { '@file:key.json': 'hunter2-secret' }, SPEC);
+    const files = await tempDir();
+    const npx = await onPath('npx');
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const code = await runMcpExec(['pg', '--', ...SPEC], keychain, files, await flag(), packages);
+    const printed = stderr.mock.calls.map(([chunk]) => String(chunk)).join('');
+    stderr.mockRestore();
+    npx.restore();
+
+    expect(code).toBe(1);
+    expect(printed).toContain('npx -y @bytebase/dbhub@<version>');
+    await expect(readFile(npx.out)).rejects.toThrow();
+    expect(await readdir(files)).toEqual([]);
+  });
+
+  it('ends with the failure of a broken install when no release is old enough to replace it', async () => {
+    const { out, fake, packages, runs } = await flaky(1);
+    await packages.ensure('@bytebase/dbhub');
+    fake.state.published = { '1.0.0': Date.now() - 1000 };
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const code = await runMcpExec(['pg', '--', ...SPEC], new FakeKeychain(), await tempDir(), await flag(), packages);
+    const printed = stderr.mock.calls.map(([chunk]) => String(chunk)).join('');
+    stderr.mockRestore();
+
+    expect(code).toBe(1);
+    expect(await runs()).toBe(1);
+    expect(printed).toContain('npx -y @bytebase/dbhub@<version>');
+    await expect(readFile(out)).rejects.toThrow();
   });
 
   it('retries only once', async () => {

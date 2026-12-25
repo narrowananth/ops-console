@@ -440,14 +440,14 @@ describe('Google Cloud databases on the MCP Toolbox', () => {
     expect(pingFor('spanner')).toEqual({ tool: 'execute_sql_readonly', args: { sql: 'select 1' } });
   });
 
-  it('writes a service-account key to a file the client libraries read, and refuses a secret that is not one', () => {
+  it('writes a service-account key to a file the client libraries read, and refuses a secret that is not one', async () => {
     const launch = launchAt('bigquery', AccessLevel.Read, Buffer.from(KEY).toString('base64'));
     expect(launch?.env).toMatchObject({
       '@file:key.json': KEY,
       GOOGLE_APPLICATION_CREDENTIALS: '{{files}}/key.json',
     });
-    expect(secretProblem('spanner', SAMPLES.spanner, KEY)).toBeNull();
-    expect(secretProblem('bigquery', SAMPLES.bigquery, 'hunter2')).toMatch(/service-account key/);
+    expect(await secretProblem('spanner', SAMPLES.spanner, async () => KEY)).toBeNull();
+    expect(await secretProblem('bigquery', SAMPLES.bigquery, async () => 'hunter2')).toMatch(/service-account key/);
   });
 
   it.each([

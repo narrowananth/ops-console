@@ -118,7 +118,14 @@ export class McpConnectionTester implements ConnectionTester {
     const began = Date.now();
     const [command = '', ...args] = splitCommand(launch.target);
     const ready = await materialize(launch.env, args);
-    const prepared = await this.packages.prepare(command, ready.args);
+    let prepared: Prepared;
+    try {
+      prepared = await this.packages.prepare(command, ready.args);
+    } catch (error) {
+      await ready.cleanup();
+      const detail = scrub((error as Error).message, launch);
+      return { result: { status: HealthStatus.Fail, latency_ms: null, detail } };
+    }
     const client = new Client({ name: 'ops-console', version: this.version });
     const timer = setTimeout(() => void client.close(), TIMEOUT_MS);
     const transport = new StdioClientTransport({

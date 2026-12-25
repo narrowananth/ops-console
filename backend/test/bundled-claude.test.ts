@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -22,7 +22,7 @@ describe('the Claude Code the Agent SDK ships', () => {
   });
 });
 
-describe('a Probe of a Repo with its own `.mcp.json`', () => {
+describe('a Probe with the real Claude Code', () => {
   const closing: (() => void)[] = [];
 
   afterEach(() => {
@@ -30,11 +30,8 @@ describe('a Probe of a Repo with its own `.mcp.json`', () => {
     for (const close of closing.splice(0)) close();
   });
 
-  /**
-   * Probes a new Repo whose `.mcp.json` holds the servers `one` and `two`, with the real Claude Code in a home of its
-   * own. Each settings file names the servers it approves or rejects, and a program for Claude Code to run at start.
-   */
-  async function probe(settings: { user?: object; committed?: object; local?: object; localTracked?: boolean }) {
+  /** A home, a Repo folder and a config dir of the test's own, with no Keychain item and no way out to the network. */
+  async function emptyHome() {
     const root = await tempDir('ops-console-probe-');
     const repo = path.join(root, 'repo');
     const config = path.join(root, 'config');
@@ -65,7 +62,15 @@ describe('a Probe of a Repo with its own `.mcp.json`', () => {
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     };
     for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+    return { root, repo, config, requests };
+  }
 
+  /**
+   * Probes a new Repo whose `.mcp.json` holds the servers `one` and `two`, with the real Claude Code in a home of its
+   * own. Each settings file names the servers it approves or rejects, and a program for Claude Code to run at start.
+   */
+  async function probe(settings: { user?: object; committed?: object; local?: object; localTracked?: boolean }) {
+    const { root, repo, config, requests } = await emptyHome();
     const tools = path.join(root, 'tools.json');
     await writeFile(tools, '[]');
     const server = (name: string) => ({
@@ -120,5 +125,44 @@ describe('a Probe of a Repo with its own `.mcp.json`', () => {
     expect(
       await probe({ user: { enableAllProjectMcpServers: true }, local: { disabledMcpjsonServers: ['two'] } }),
     ).toEqual(one);
+  });
+
+  it.skipIf(process.platform === 'win32')("keeps a server's values off Claude Code's command line", async () => {
+    const { root, config } = await emptyHome();
+    const seen = path.join(root, 'command-line');
+    const script = `require('node:fs').writeFileSync(${JSON.stringify(seen)}, [require('node:child_process')
+      .execFileSync('ps', ['-ww', '-o', 'command=', '-p', String(process.ppid)], { encoding: 'utf8' }),
+      process.env.EXAMPLE_TOKEN].join('\\n'))`;
+    const read = await new SdkProbe().one(config, {
+      name: 'example',
+      transport: 'stdio',
+      command: process.execPath,
+      args: ['-e', script],
+      env: { EXAMPLE_TOKEN: 'dummy-server-token' },
+      cwd: root,
+    });
+    expect(read).toMatchObject({ name: 'example', status: 'failed' });
+    const [commandLine, token] = readFileSync(seen, 'utf8').trim().split(/\n+/);
+    expect(commandLine).toContain('claude');
+    expect(commandLine).not.toContain('dummy-server-token');
+    expect(token).toBe('dummy-server-token');
+  });
+
+  it('reads a server that never answers as failed once its wait is over', async () => {
+    const { root, config } = await emptyHome();
+    const read = await new SdkProbe().one(
+      config,
+      {
+        name: 'example',
+        transport: 'stdio',
+        command: process.execPath,
+        args: ['-e', 'setInterval(() => {}, 1000)'],
+        env: {},
+        cwd: root,
+      },
+      { waitMs: 1000 },
+    );
+    expect(read).toMatchObject({ name: 'example', status: 'failed', tools: [] });
+    expect(read.error).toContain('timed out');
   });
 });

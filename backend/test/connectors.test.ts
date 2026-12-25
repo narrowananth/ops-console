@@ -26,8 +26,10 @@ import type { ProgramInstaller } from '../src/connectors/program-installer';
 import { connectors, healthChecks } from '../src/db/schema';
 import { STORE, type Store } from '../src/db/store';
 import { type InstallRoute, installRoute } from '../src/machine/package-manager';
+import { materialize, parseEnv } from '../src/mcp/launcher';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { McpServersService } from '../src/mcp/mcp-servers.service';
+import { resolvingKeychain } from '../src/secrets/secret-references';
 import { forgetSecrets, rememberSecret } from '../src/secrets/secret-values';
 import { type AgentDaemon, api, listen, signIn, startAgentDaemon, until } from './agent-fixtures';
 import { FakeClaudeCredentials } from './fakes/claude-credentials';
@@ -40,7 +42,7 @@ import { FakeMicrosoft365 } from './fakes/microsoft-365';
 import { FakeNerdGraph } from './fakes/nerdgraph';
 import { FakeNewRelic } from './fakes/new-relic-logs';
 import { FakeProbe } from './fakes/probe';
-import { launched } from './helpers';
+import { fakeProgram, launched } from './helpers';
 
 const running: AgentDaemon[] = [];
 const googles: FakeGoogle[] = [];
@@ -106,6 +108,8 @@ async function start(
     google?: 'shipped' | 'none';
     signInMs?: number;
     keychain?: FakeKeychain;
+    /** A stand-in for 1Password's CLI. */
+    op?: string;
     /** The OS the installs are for, macOS unless a test says, and whether Homebrew is there. */
     os?: { platform: string; brew: boolean };
   } = {},
@@ -127,6 +131,7 @@ async function start(
   const ms365 = await FakeMicrosoft365.start(options.signInMs, options.signInMs);
   const daemon = await startAgentDaemon({
     ...(options.keychain ? { keychain: options.keychain } : {}),
+    op: options.op,
     modules: [
       McpServersModule.forRoot({ probe, launcher: '/opt/ops-console' }),
       ConnectorsModule.forRoot({
@@ -2469,6 +2474,91 @@ describe('Vercel, Cloudflare and Stripe Connectors', () => {
       expect(await mcpServer(ctx, id), id).toMatchObject({ registered: true });
       expect((await one(ctx, id)).status, id).toBe('ok');
     }
+  });
+});
+
+describe('a Secret reference as the key of a Connector', () => {
+  const OP = fakeProgram(path.resolve(import.meta.dirname, 'fakes/op.mjs'));
+  const REFERENCE = 'op://Dev/db/password';
+  const SECRET = 's3cr3t-pass-1';
+  const basic = (user: string) => Buffer.from(`${user}:${SECRET}`).toString('base64');
+  type Case = { id: string; server: string; body: Record<string, string>; name: string; value: string };
+  const cases: Case[] = [
+    {
+      id: 'render',
+      server: 'render',
+      body: { api_key: REFERENCE },
+      name: 'RENDER_AUTH',
+      value: `Bearer ${SECRET}`,
+    },
+    {
+      id: 'terraform',
+      server: 'terraform',
+      body: { api_key: REFERENCE },
+      name: 'TERRAFORM_AUTH',
+      value: `Bearer ${SECRET}`,
+    },
+    {
+      id: 'jenkins',
+      server: 'jenkins',
+      body: { username: 'ada}{x', api_key: REFERENCE },
+      name: 'JENKINS_AUTH',
+      value: `Basic ${basic('ada}{x')}`,
+    },
+    {
+      id: 'azure_devops',
+      server: 'azure-devops',
+      body: { organization: 'example-org', auth: 'pat', pat: REFERENCE },
+      name: 'PERSONAL_ACCESS_TOKEN',
+      value: basic('ops-console'),
+    },
+  ];
+
+  it.each(cases)('is stored for $id, kept by a Reconnect, and read when the server starts', async (one_) => {
+    const { id, server, body, name, value } = one_;
+    const health = http.createServer((_req, res) => res.end('{}'));
+    await new Promise<void>((resolve) => health.listen(0, '127.0.0.1', resolve));
+    hostedServers.push({ close: () => new Promise((resolve) => health.close(() => resolve())) });
+    const url = `http://127.0.0.1:${(health.address() as AddressInfo).port}`;
+    const ctx = await start({ op: OP });
+    const connect = async (sent: Record<string, string>) => {
+      expect((await api(ctx.daemon).post(`/connectors/${id}/connect`, sent)).status).toBe(202);
+      await until(
+        () => one(ctx, id),
+        (row) => row.status === 'ok' && row.sign_in === null,
+        'the connect',
+      );
+    };
+    /** What the launcher starts the server with. */
+    const startedWith = async () => {
+      const stored = await resolvingKeychain(ctx.keychain, async () => OP).get(`mcp:${server}`);
+      return (await materialize(parseEnv(stored ?? ''), [])).env;
+    };
+    await connect(id === 'jenkins' ? { ...body, url } : body);
+
+    // What the server was sent, printed in its own error.
+    for (const dir of ctx.dirs) ctx.probe.set(dir, server, { status: 'failed', error: `refused <${value}>` });
+    await api(ctx.daemon).post(`/mcp-servers/${server}/checks`);
+    const refused = await until(
+      () => mcpServer(ctx, server),
+      (row) => row?.status === 'fail',
+      'the failed check',
+    );
+    expect(refused?.status_detail).toContain('refused <');
+    expect(JSON.stringify(refused)).not.toContain(value.replace(/^\w+ /, ''));
+    for (const dir of ctx.dirs) ctx.probe.set(dir, server, {});
+
+    expect(await startedWith()).toEqual({ [name]: value });
+    expect((await mcpServer(ctx, server))?.env_keys).toEqual([name]);
+    const kept = ctx.keychain.values.get(`mcp:${server}`);
+    await connect({});
+    expect(ctx.keychain.values.get(`mcp:${server}`)).toBe(kept);
+
+    // The whole header in 1Password, set on the MCP Servers page.
+    await api(ctx.daemon).patch(`/mcp-servers/${server}`, { env: { [name]: REFERENCE } });
+    await connect({});
+    expect(parseEnv(ctx.keychain.values.get(`mcp:${server}`) ?? '')[name]).toBe(REFERENCE);
+    expect(JSON.stringify([...ctx.keychain.values])).not.toContain(SECRET);
   });
 });
 

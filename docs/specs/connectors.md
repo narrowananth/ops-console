@@ -206,7 +206,8 @@ and only their shared lifecycle is here.
     Keychain as `RENDER_AUTH` or `TERRAFORM_AUTH`, `Bearer <key>`, and the server registers as `npx -y mcp-remote
     <hosted url> --header Authorization:${…}`, so the key reaches only that process. Reconnect with the field empty
     keeps the held key; Connect with none held, or while off, is `validation_failed`. Terraform reaches HCP Terraform
-    (US) only.
+    (US) only. A key, a Jenkins API token or an Azure DevOps token may be a Secret reference: the Keychain keeps the
+    reference, also through a Reconnect, and the launcher reads the secret when the server starts.
 
 #### Jenkins
 

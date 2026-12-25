@@ -21,8 +21,9 @@ import { mergeConfig } from '../common/merge-config';
 import { connections } from '../db/schema';
 import { STORE, type Store } from '../db/store';
 import { KEYCHAIN, type Keychain } from '../keychain/keychain';
+import { parseEnv } from '../mcp/launcher';
 import { ConnectionServers, McpServersService } from '../mcp/mcp-servers.service';
-import { storedText } from '../secrets/secret-references';
+import { resolvedText, storedText } from '../secrets/secret-references';
 import { CONNECTION_TESTER, type ConnectionTester } from './connection-tester';
 import { type Launch, launchFor, secretProblem } from './launch';
 
@@ -133,7 +134,7 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
   private readStored(): Promise<void> {
     this.storedRead ??= Promise.all(
       this.rows().map(async (row) => {
-        if ((await this.keychain.get(secretKey(row.id))) !== null) this.stored.add(row.id);
+        if ((await storedText(this.keychain, secretKey(row.id))) !== null) this.stored.add(row.id);
       }),
     ).then(
       () => {},
@@ -148,7 +149,7 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
   async create(body: CreateConnection): Promise<Connection> {
     const config = this.validConfig(body.type, body.config);
     if (catalogEntry(body.type).secret.required && !body.secret) throw validationFailed('invalid body: secret');
-    this.checkKey(body.type, config, body.secret ?? null);
+    await this.checkKey(body.type, config, body.secret ?? null);
     if (await this.taken(body.name)) throw new ApiError(409, ErrorCode.Duplicate, `${body.name} is already used`);
     const access = this.accessFor(body.type, body.access);
     const id = crypto.randomUUID();
@@ -177,9 +178,8 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
     const name = body.name ?? row.name;
     if (name !== row.name && (await this.taken(name)))
       throw new ApiError(409, ErrorCode.Duplicate, `${name} is already used`);
-    if (body.secret !== undefined || body.config !== undefined)
-      this.checkKey(row.type, config, body.secret ?? (await this.keychain.get(secretKey(id))));
     const secret = body.secret ?? (await storedText(this.keychain, secretKey(id)));
+    if (body.secret !== undefined || body.config !== undefined) await this.checkKey(row.type, config, secret);
     const changed = [body.name, body.access, body.config, body.secret].some((value) => value !== undefined);
     if (body.secret) await this.saveSecret(id, body.secret);
     if (changed) {
@@ -271,7 +271,10 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
       });
   }
 
-  /** Starts the server with the given secret held in memory and runs one read. Nothing is stored. */
+  /**
+   * Starts the server with the given secret held in memory and runs one read. A Secret reference is read as the launcher
+   * reads it for a run. Nothing is stored.
+   */
   async test(
     type: ConnectionType,
     rawConfig: Record<string, unknown>,
@@ -279,10 +282,11 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
     pool?: string,
   ): Promise<ConnectionTestResult> {
     const config = this.validConfig(type, rawConfig);
-    this.checkKey(type, config, secret);
+    await this.checkKey(type, config, secret);
     const launch = launchFor({ type, config, secret, access: AccessLevel.Read, launchDir: this.launchDir });
     if (!launch) return { status: HealthStatus.Fail, latency_ms: null, detail: `no MCP server for ${type}` };
-    return this.tester.run(type, launch, pool);
+    const env = parseEnv(await resolvedText(this.keychain, JSON.stringify(launch.env)));
+    return this.tester.run(type, { ...launch, env }, pool);
   }
 
   /**
@@ -292,7 +296,7 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
     const row = this.row(id);
     const stored = JSON.parse(row.config) as Record<string, unknown>;
     const config = body.config === undefined ? stored : mergeConfig(stored, body.config);
-    return this.test(row.type, config, body.secret ?? (await this.keychain.get(secretKey(id))));
+    return this.test(row.type, config, body.secret ?? (await storedText(this.keychain, secretKey(id))));
   }
 
   /** The same test with the stored secret; records the result. `scheduled` is the health watch, which waits for the operator's own work. */
@@ -308,7 +312,7 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
 
   private async checked(id: string) {
     const row = this.row(id);
-    const secret = await this.keychain.get(secretKey(id));
+    const secret = await storedText(this.keychain, secretKey(id));
     // A server started with no password or key falls back to whatever the machine has, such as a Firebase CLI login,
     // and fails with that tool's own words. Say what is wrong here instead.
     const result =
@@ -349,8 +353,8 @@ export class ConnectionsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** A secret the type's Recipe can tell is not this Connection's, such as a Firebase key for another project. */
-  private checkKey(type: ConnectionType, config: Record<string, unknown>, secret: string | null): void {
-    const problem = secret ? secretProblem(type, config, secret) : null;
+  private async checkKey(type: ConnectionType, config: Record<string, unknown>, secret: string | null): Promise<void> {
+    const problem = secret ? await secretProblem(type, config, () => resolvedText(this.keychain, secret)) : null;
     if (problem) throw validationFailed(`invalid body: secret (${problem})`);
   }
 

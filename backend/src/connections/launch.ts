@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { AccessLevel, type ConnectionType, FirebaseService, isSecretReference } from '@ops-console/shared';
 import { joinCommand } from '../mcp/command-line';
-import { FILE_PREFIX, FILES_DIR, SECRET_ENTRY, SECRET_IN_JSON, SECRET_IN_URL } from '../mcp/launcher';
+import { byReference, FILE_PREFIX, FILES_DIR, SECRET_IN_JSON, SECRET_IN_URL } from '../mcp/launcher';
 
 /** How a Connection's MCP Server starts: a command line, and the env vars the launcher reads from the Keychain. */
 export type Launch = {
@@ -36,10 +36,6 @@ const isReference = (secret: string | null): secret is string => secret !== null
 /** `user:password`, each encoded for a URL. A Secret reference leaves a mark there, filled in when the server starts. */
 const login = (config: Record<string, unknown>, secret: string | null): string =>
   `${encodeURIComponent(str(config, 'user'))}:${isReference(secret) ? SECRET_IN_URL : encodeURIComponent(secret ?? '')}`;
-
-/** The entry the marks of `login` and `kafkaYaml` are filled from. */
-const byReference = (secret: string | null): Record<string, string> =>
-  isReference(secret) ? { [SECRET_ENTRY]: secret } : {};
 
 /** Whether a Connection asks for TLS; one with no `tls` set does not. */
 const asksTls = (config: Record<string, unknown>): boolean => !['', 'disable'].includes(str(config, 'tls'));
@@ -646,7 +642,12 @@ export function pingFor(type: ConnectionType): { tool: string; args: Record<stri
   return RECIPES[type]?.ping ?? null;
 }
 
-/** Why a given secret cannot be this Connection's, or null when it can. */
-export function secretProblem(type: ConnectionType, config: Record<string, unknown>, secret: string): string | null {
-  return RECIPES[type]?.checkSecret?.(config, secret) ?? null;
+/** Why a given secret cannot be this Connection's, or null when it can. `read` runs only for a type that can tell. */
+export async function secretProblem(
+  type: ConnectionType,
+  config: Record<string, unknown>,
+  read: () => Promise<string>,
+): Promise<string | null> {
+  const check = RECIPES[type]?.checkSecret;
+  return check ? check(config, await read()) : null;
 }

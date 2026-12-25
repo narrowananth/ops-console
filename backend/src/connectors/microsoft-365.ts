@@ -4,6 +4,7 @@ import { ErrorCode, type MicrosoftAccount } from '@ops-console/shared';
 import { z } from 'zod';
 import { ApiError } from '../common/errors';
 import { killTree, machinePaths, spawnProgram } from '../common/platform';
+import { maskSecrets } from '../secrets/secret-values';
 import type { SignInPrompt } from './connector-tools';
 
 export const MICROSOFT_365 = Symbol('MICROSOFT_365');
@@ -292,7 +293,7 @@ const npxFailed = (app: MicrosoftApp) => `npx could not start the ${APP_NAMES[ap
 
 /** A line of output with the paths on this machine taken out and the trace ids cut, capped. */
 function shown(line: string): string {
-  const cut = line
+  const cut = maskSecrets(line)
     .replace(/\s*Trace ID:.*$/, '')
     .replace(/'(?:~|\/)[^']*'/g, "'[path]'")
     .replace(/(?:~|\/(?:Users|home|private|var|tmp|opt|Library|Volumes))\/[^\s'"()]*/g, '[path]')

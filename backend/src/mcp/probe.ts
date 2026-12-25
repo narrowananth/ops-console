@@ -6,6 +6,7 @@ import { type Options, query, type SDKUserMessage } from '@anthropic-ai/claude-a
 import { claudeEnv } from '../claude-cli/claude-cli';
 import { gitPool } from '../common/spawn-pool';
 import { NO_PROGRAMS } from '../repos/git';
+import { maskSecrets } from '../secrets/secret-values';
 import { START_NOW_ENV } from './on-demand';
 
 const exec = promisify(execFile);
@@ -38,7 +39,7 @@ export interface Probe {
   one(configDir: string, server: OneServer, options?: { signal?: AbortSignal; waitMs?: number }): Promise<ProbedServer>;
 }
 
-/** How long servers get to connect; a server still starting then reads `pending`, the rest as they stand. */
+/** How long servers get to connect; a server still starting then reads `failed` or `pending`, the rest as they stand. */
 const WAIT_MS = 30_000;
 /** Ends a session that does not answer at all, such as one stuck before init. */
 const TIMEOUT_MS = WAIT_MS + 15_000;
@@ -139,7 +140,7 @@ export class SdkProbe implements Probe {
   private async ask(
     configDir: string,
     cwd: string,
-    options: Partial<Options>,
+    { mcpServers, ...options }: Partial<Options>,
     signal?: AbortSignal,
     waitMs = WAIT_MS,
   ): Promise<ProbedServer[]> {
@@ -156,8 +157,9 @@ export class SdkProbe implements Probe {
       options: {
         abortController: abort,
         cwd,
-        // Every server really starts, so its status is its own and not its kept tools'.
-        env: { ...claudeEnv(configDir), [START_NOW_ENV]: '1' },
+        // Every server really starts, so its status is its own and not its kept tools'. Claude Code answers nothing
+        // else while it connects the servers handed over below, so it gives up on one when this Probe would.
+        env: { ...claudeEnv(configDir), [START_NOW_ENV]: '1', MCP_TIMEOUT: String(waitMs) },
         persistSession: false,
         settings: { disableAllHooks: true },
         allowedTools: [],
@@ -168,6 +170,8 @@ export class SdkProbe implements Probe {
     try {
       await session.initializationResult();
       const deadline = Date.now() + waitMs;
+      // Over stdin: as an option they go on Claude Code's command line, where `ps` shows their tokens to every user.
+      if (mcpServers) await session.setMcpServers(mcpServers);
       for (;;) {
         if (abort.signal.aborted) throw new Error('the Probe was stopped');
         const servers = await session.mcpServerStatus();
@@ -175,7 +179,7 @@ export class SdkProbe implements Probe {
           return servers.map((server) => ({
             name: server.name,
             status: server.status,
-            error: server.error ? (server.error.split('\n')[0] ?? '').slice(0, 200) : null,
+            error: server.error ? maskSecrets(server.error).split('\n', 1).join('').slice(0, 200) : null,
             tools: (server.tools ?? []).map((tool) => tool.name),
           }));
         }

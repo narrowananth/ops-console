@@ -562,7 +562,7 @@ describe('a server that answers with a Secret reference', () => {
   /** The Keychain as the daemon reads it, with a 1Password that notes each run. */
   async function vault() {
     const log = path.join(await tempDir(), 'op.log');
-    vi.stubEnv('FAKE_OP_LOG', log);
+    vi.stubEnv('OP_FAKE_LOG', log);
     running.push({ stop: async () => void vi.unstubAllEnvs() });
     const keys = new Keys();
     const op = fakeProgram(path.resolve(import.meta.dirname, 'fakes/op.mjs'));

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { execProgram } from '../common/platform';
+import { execProgram, withoutCmd } from '../common/platform';
 
 /** Runs `npm <args>` and resolves with its stdout. Tests pass a fake. */
 export type NpmRunner = (args: string[]) => Promise<string>;
@@ -40,7 +40,15 @@ exec /bin/sh "$@"
 /** A server that dies this fast with a missing module has a broken install. */
 export const QUICK_FAIL_MS = 10_000;
 
-const REFRESH_MS = 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const REFRESH_MS = DAY_MS;
+/**
+ * How old a release is before `latest` takes it, dependencies included. A stolen publisher account's release is
+ * usually found and pulled within hours; a fix from the vendor arrives this much later.
+ */
+const RELEASE_AGE_MS = 3 * DAY_MS;
+/** What npm says when no release of the package, or of one it needs, is as old as `--before` asks. */
+const NONE_OLD_ENOUGH = /\bENOVERSIONS\b|with a date before/;
 const STALE_LOCK_MS = 10 * 60 * 1000;
 const POLL_MS = 100;
 const NPM_TIMEOUT_MS = 10 * 60 * 1000;
@@ -89,10 +97,77 @@ function parseNpx(args: string[]): { name: string; version: string; rest: string
   return PACKAGE_NAME.test(name) ? { name, version, rest: args.slice(first + 1) } : null;
 }
 
-/** Whether an `npx` call names its package by a path, which `npx` looks up from the folder it starts in. */
+/**
+ * The words that make a program one that fetches an npm package and runs it, and the words that make it something else.
+ * The first of either in its arguments decides: `npm --silent exec x` fetches, `npm run exec` runs a script.
+ */
+const FETCHING: Record<string, { words: string[]; others: string[]; shell?: true }> = {
+  npm: { words: ['exec', 'x'], others: ['run', 'run-script', 'start', 'test'], shell: true },
+  pnpm: { words: ['dlx'], others: ['run', 'exec', 'start', 'test'] },
+  pn: { words: ['dlx'], others: ['run', 'exec', 'start', 'test'] },
+  bun: { words: ['x'], others: ['run', 'start', 'test'] },
+  yarn: { words: ['dlx'], others: ['run', 'exec', 'start', 'test'] },
+};
+
+/**
+ * Whether the command fetches a package and runs it, under any path and with a Windows ending: `args` is what comes
+ * after the word that asks for it, and `shell` says it starts the package with npm's `--script-shell`. Null for any
+ * other command.
+ */
+function fetcherOf(command: string, args: string[]): { args: string[]; shell: boolean } | null {
+  const program = path.win32.basename(command).replace(/\.(cmd|exe|ps1)$/i, '');
+  if (program === 'npx') return { args, shell: true };
+  if (program === 'bunx' || program === 'pnpx' || program === 'pnx') return { args, shell: false };
+  const fetching = Object.hasOwn(FETCHING, program) ? FETCHING[program] : undefined;
+  if (!fetching) return null;
+  const at = args.findIndex((arg) => fetching.words.includes(arg) || fetching.others.includes(arg));
+  if (!fetching.words.includes(args[at] ?? '')) return null;
+  return { args: args.slice(at + 1), shell: fetching.shell === true };
+}
+
+/** The options of those programs that take no value. */
+const BARE_OPTIONS = new Set([
+  '--',
+  '-y',
+  '--yes',
+  '--no',
+  '--no-install',
+  '-q',
+  '--quiet',
+  '-s',
+  '--silent',
+  '--verbose',
+  '--offline',
+  '--prefer-offline',
+  '--prefer-online',
+  '--ignore-scripts',
+  '--bun',
+]);
+
+/**
+ * Whether a fetching call names its package by a path, which is looked up from the folder the call starts in. A path
+ * after any other option without `=` may be that option's value, so the call then counts as naming none.
+ */
 function namesPath(args: string[]): boolean {
-  const named = args.map((arg) => arg.replace(/^--package=/, '')).find((arg) => !arg.startsWith('-'));
-  return named !== undefined && /^(\.|file:)/.test(named);
+  for (const [index, arg] of args.entries()) {
+    const option = /^(?:--package|-p)(?:=(.*))?$/.exec(arg);
+    if (option || !arg.startsWith('-')) {
+      const named = option ? (option[1] ?? args[index + 1] ?? '') : arg;
+      return /^(\.|file:)/.test(named);
+    }
+    if (!arg.includes('=') && !BARE_OPTIONS.has(arg)) return false;
+  }
+  return false;
+}
+
+/** No release is old enough for `latest`: starting the plain `npx` call instead would take one that is too new. */
+class NoneOldEnough extends Error {
+  constructor(name: string) {
+    super(
+      `Every release of ${name}, or of a package it needs, is too new: Ops Console waits three days, or longer when ` +
+        `your npm settings say so. To take one now, register \`npx -y ${name}@<version>\`.`,
+    );
+  }
 }
 
 /** True when the stderr of a server says a module it needs is not there. */
@@ -130,9 +205,16 @@ export class NpmPackages {
 
   /**
    * The command to spawn for `command args`. An `npx` call for one package runs the installed bin directly; any other
-   * command, and any failure here, returns the call as it was.
+   * command, and any failure here, returns the call as it was. It rejects only while no release of the package is old
+   * enough. A `cmd /c` registration, as Windows needs one, counts as the command it runs.
    */
   async prepare(command: string, args: string[]): Promise<Prepared> {
+    const inner = withoutCmd(command, args);
+    const prepared = await this.prepareInner(inner.command, inner.args);
+    return prepared.dir === null && prepared.cwd === undefined ? { command, args, dir: null } : prepared;
+  }
+
+  private async prepareInner(command: string, args: string[]): Promise<Prepared> {
     const parsed = command === 'npx' ? parseNpx(args) : null;
     if (!parsed) return this.plain(command, args);
     const root = this.rootOf(parsed.name, parsed.version);
@@ -146,24 +228,28 @@ export class NpmPackages {
       if (process.platform === 'win32')
         return { command: process.execPath, args: [bin, ...parsed.rest], dir: current.dir };
       return { command: bin, args: parsed.rest, dir: current.dir };
-    } catch {
+    } catch (error) {
+      if (error instanceof NoneOldEnough) throw error;
       // No npm, no network with nothing installed, or a lock that stayed held: npx may still manage.
       return this.plain(command, args);
     }
   }
 
   /**
-   * The call as it was. `npx` takes its settings and its programs, `node` and `sh` included, from the folder it starts
-   * in, and the launcher stands in the Session's. So `npx` starts in an empty one, and a repository's files never choose
-   * what gets the server's secrets. The server itself goes back to the Session's folder through `NPX_SHELL`, a script
-   * Windows cannot run, so there it stays in the empty folder. A package named by its path is the operator's own choice
-   * and keeps the Session's folder.
+   * The call as it was. A program that fetches packages takes its settings and its programs, `node` and `sh` included,
+   * from the folder it starts in, and the launcher stands in the Session's. So it starts in an empty one, and a
+   * repository's files never choose what gets the server's secrets. With `npx` and `npm exec` the server itself goes
+   * back to the Session's folder through `NPX_SHELL`, a script Windows cannot run; there, and with the programs that
+   * have no such setting, it stays in the empty folder. A package or a program named by a path from the Session's folder
+   * is the operator's own choice and keeps that folder.
    */
   private async plain(command: string, args: string[]): Promise<Prepared> {
-    if (command !== 'npx' || namesPath(args)) return { command, args, dir: null };
+    const fetcher = fetcherOf(command, args);
+    const fromHere = /[\\/]/.test(command) && !path.isAbsolute(command);
+    if (!fetcher || fromHere || namesPath(fetcher.args)) return { command, args, dir: null };
     const cwd = path.join(this.base, '.empty');
     await mkdir(cwd, { recursive: true });
-    if (process.platform === 'win32') return { command, args, dir: null, cwd };
+    if (!fetcher.shell || process.platform === 'win32') return { command, args, dir: null, cwd };
     const shell = path.join(this.base, '.npx-shell');
     const temp = `${shell}.${randomUUID()}.tmp`;
     await writeFile(temp, NPX_SHELL, { mode: 0o700 });
@@ -228,7 +314,8 @@ export class NpmPackages {
       if (!current || this.deps.now() - current.checkedAt < REFRESH_MS) return;
       await writePointer(root, { version: current.version, checkedAt: this.deps.now() });
       const latest = VERSION.parse((await this.deps.npm(['view', name, 'version', '--prefix', root])).trim());
-      if (latest !== current.version) await this.install(name, root, latest);
+      // Asks for `latest` again, since the version npm names may still be too new.
+      if (latest !== current.version) await this.install(name, root, 'latest');
       await prune(root);
     } finally {
       await release();
@@ -254,7 +341,11 @@ export class NpmPackages {
         '--no-fund',
         '--ignore-scripts=false',
       ];
-      await this.deps.npm(args);
+      if (version === 'latest') args.push(`--before=${(await this.newestTaken(root)).toISOString()}`);
+      await this.deps.npm(args).catch((error: Error & { stderr?: string }) => {
+        const refused = version === 'latest' && NONE_OLD_ENOUGH.test(`${error.message}\n${error.stderr ?? ''}`);
+        throw refused ? new NoneOldEnough(name) : error;
+      });
       const manifest = await readManifest(tmp, name);
       const dir = path.join(root, manifest.version);
       // A folder of that version already there is complete, since it too was renamed into place.
@@ -267,6 +358,20 @@ export class NpmPackages {
     } finally {
       await rm(tmp, { recursive: true, force: true });
     }
+  }
+
+  /**
+   * How new a release `latest` takes: one from three days ago, or from before that when the operator's own npm settings
+   * ask for it, which the `--before` of an install would otherwise replace.
+   */
+  private async newestTaken(root: string): Promise<Date> {
+    const settings = await this.deps
+      .npm(['config', 'get', 'before', 'min-release-age', '--prefix', root])
+      .catch(() => '');
+    const setting = (name: string) => new RegExp(`^${name}=(.*)$`, 'm').exec(settings)?.[1] ?? '';
+    const now = this.deps.now();
+    const theirs = [Date.parse(setting('before')), now - Number.parseFloat(setting('min-release-age')) * DAY_MS];
+    return new Date(Math.min(now - RELEASE_AGE_MS, ...theirs.filter(Number.isFinite)));
   }
 
   /**

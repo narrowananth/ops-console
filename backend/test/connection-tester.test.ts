@@ -133,6 +133,15 @@ await server.connect(new StdioServerTransport());`,
     }
   });
 
+  it('fails the check, and starts nothing, while every release of the server’s package is too new', async () => {
+    const fake = fakeNpm();
+    fake.state.published = { '1.0.0': Date.now() - 1000 };
+    const tester = new McpConnectionTester('test', undefined, new NpmPackages(await tempDir(), { npm: fake.npm }));
+    const result = await tester.run('postgres', { target: 'npx -y @bytebase/dbhub@latest', env: {} });
+    expect(result.status).toBe(HealthStatus.Fail);
+    expect(result.detail).toContain('npx -y @bytebase/dbhub@<version>');
+  });
+
   it('stops a kept server after it sits idle', async () => {
     const { launch, count } = await counting();
     const tester = new McpConnectionTester('test', 100);

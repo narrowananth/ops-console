@@ -9,6 +9,7 @@ import {
   NO_LOKI_SOURCE,
   tokenRefused,
 } from '../monitor/loki-http';
+import { maskedStart } from '../secrets/secret-values';
 import {
   HostedAuthError,
   HostedFailed,
@@ -82,7 +83,7 @@ export function hostedReading(error: unknown, who: string): Reading {
   if (error instanceof HostedUnreachable) return fail(HealthStatus.Fail, `Could not reach ${who}: ${error.reason}`);
   if (error instanceof HostedRateLimited) return fail(HealthStatus.Fail, `${who} rate limit reached`);
   if (error instanceof HostedFailed || error instanceof HostedUnreadable) {
-    return fail(HealthStatus.Fail, error.message.slice(0, 300));
+    return fail(HealthStatus.Fail, maskedStart(error.message, 300));
   }
   throw error;
 }

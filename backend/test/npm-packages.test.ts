@@ -210,6 +210,88 @@ describe('npm package installs', () => {
     expect(fake.calls.filter((call) => call[0] === 'view')).toHaveLength(asked);
   });
 
+  it('takes a new release once it is three days old, and an exact version at once', async () => {
+    const base = await tempDir();
+    const fake = fakeNpm();
+    let now = Date.now();
+    const released = now - 1000;
+    fake.state.latest = '1.1.0';
+    fake.state.published = { '1.0.0': now - 30 * DAY, '1.1.0': released };
+    const packages = new NpmPackages(base, { npm: fake.npm, now: () => now });
+    const startNow = async (version: string) => {
+      await packages.prepare('npx', ['-y', `${PKG}@${version}`]);
+      await packages.settled();
+      return path.basename((await packages.prepare('npx', ['-y', `${PKG}@${version}`])).dir ?? '');
+    };
+
+    expect(await startNow('latest')).toBe('1.0.0');
+    now = released + 3 * DAY - 1000;
+    expect(await startNow('latest')).toBe('1.0.0');
+    expect(await startNow('1.1.0')).toBe('1.1.0');
+    now += DAY + 1000;
+    expect(await startNow('latest')).toBe('1.1.0');
+  });
+
+  it.each([
+    ['the package', 'npm error code ENOVERSIONS\nnpm error No versions available for new-server'],
+    [
+      'a package it needs',
+      'npm error code ETARGET\nnpm error notarget No matching version found for dep@^2.0.0 with a date before 12/22/2026, 4:00:00 PM.',
+    ],
+  ])('refuses a start while every release of %s is too new, and names the way around it', async (_name, stderr) => {
+    const base = await tempDir();
+    const refused = async (args: string[]) => {
+      if (args[0] === 'install') throw Object.assign(new Error(`Command failed: npm install\n${stderr}`), { stderr });
+      return '';
+    };
+    const packages = new NpmPackages(base, { npm: refused });
+
+    await expect(packages.prepare('npx', ['-y', 'new-server@latest'])).rejects.toThrow('npx -y new-server@<version>');
+    await expect(packages.ensure('new-server')).rejects.toThrow('npx -y new-server@<version>');
+    // An exact version has no wait, so npm's refusal of one is any other failure.
+    expect((await packages.prepare('npx', ['-y', 'new-server@1.0.0'])).command).toBe('npx');
+  });
+
+  it.each([
+    ['a longer wait', { 'min-release-age': '14' }, '1.0.0'],
+    ['a date', { before: new Date(Date.now() - 14 * DAY).toString() }, '1.0.0'],
+    ['a shorter wait', { 'min-release-age': '1' }, '1.1.0'],
+    ['a wait npm does not know', { 'min-release-age': 'undefined' }, '1.1.0'],
+  ])('keeps %s from the operator’s own npm settings when it is the stricter one', async (_name, settings, version) => {
+    const base = await tempDir();
+    const fake = fakeNpm();
+    fake.state.latest = '1.2.0';
+    fake.state.published = {
+      '1.0.0': Date.now() - 30 * DAY,
+      '1.1.0': Date.now() - 7 * DAY,
+      '1.2.0': Date.now() - 2 * DAY,
+    };
+    Object.assign(fake.state.settings, settings);
+    const packages = new NpmPackages(base, { npm: fake.npm });
+
+    expect(await packages.ensure(PKG)).toBe(version);
+    // Asked with a folder of its own, so the `.npmrc` of the folder a run stands in changes nothing.
+    expect(fake.calls[0]).toEqual(['config', 'get', 'before', 'min-release-age', '--prefix', root(base)]);
+  });
+
+  it('installs the package of a Windows `cmd /c npx` call, and starts its other forms in the empty folder', async () => {
+    const base = await tempDir();
+    const packages = new NpmPackages(base, { npm: fakeNpm().npm });
+
+    const started = await packages.prepare('cmd', ['/c', 'npx', '-y', `${PKG}@latest`, '--transport', 'stdio']);
+    expect({ command: started.command, args: started.args }).toEqual(
+      runs(path.join(root(base), '1.0.0', 'node_modules', PKG, 'server.js'), ['--transport', 'stdio']),
+    );
+    expect(await packages.prepare('cmd', ['/c', 'npx', '-y', `${PKG}@next`])).toEqual(
+      plainNpx(base, ['-y', `${PKG}@next`]),
+    );
+    for (const args of [
+      ['/c', 'uvx', 'mcp-clickhouse'],
+      ['/c', 'npx', './server'],
+    ])
+      expect(await packages.prepare('cmd', args)).toEqual({ command: 'cmd', args, dir: null });
+  });
+
   it('keeps the newest two version folders and removes older ones', async () => {
     const base = await tempDir();
     const fake = fakeNpm();
@@ -247,6 +329,39 @@ describe('npm package installs', () => {
       `${PKG}@latest`,
     ]);
     expect(started).toEqual(plainNpx(base, ['-y', `${PKG}@latest`]));
+  });
+
+  it.each([
+    ['bunx', ['example-server']],
+    ['bun', ['x', '--silent', 'example-server']],
+    ['pnpm', ['dlx', 'example-server']],
+    ['/opt/tools/pnpm', ['--silent', 'dlx', 'example-server']],
+    ['pnpx', ['example-server']],
+    ['yarn', ['dlx', 'example-server']],
+    ['bunx', ['--config', './bunfig.toml', 'example-server']],
+    ['pnpm', ['dlx', '--package', 'example-server', './serve']],
+  ])('starts %s %j in the empty folder, and leaves the server there', async (command, args) => {
+    const base = await tempDir();
+    const started = await new NpmPackages(base, { npm: fakeNpm().npm }).prepare(command, args);
+    expect(started).toEqual({ command, args, dir: null, cwd: path.join(base, '.empty') });
+    expect(await readdir(path.join(base, '.empty'))).toEqual([]);
+  });
+
+  it.each([
+    ['npm', ['run', 'exec']],
+    ['npm', ['start']],
+    ['pnpm', ['exec', 'dlx']],
+    ['bun', ['run', 'server.ts']],
+    ['bun', ['server.ts']],
+    ['bunx', ['./server']],
+    ['npx', ['-y', '--registry=https://registry.example.com', './server']],
+    ['npm', ['exec', '-p=../server', 'serve']],
+    ['npm', ['exec', '--package', './server', 'serve']],
+    ['./node_modules/.bin/npx', ['example-server']],
+    ['constructor', ['x']],
+  ])('starts %s %j as written, in the Session folder', async (command, args) => {
+    const started = await new NpmPackages(await tempDir(), { npm: fakeNpm().npm }).prepare(command, args);
+    expect(started).toEqual({ command, args, dir: null });
   });
 
   it('falls back to npx when npm is missing', async () => {

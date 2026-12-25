@@ -7,7 +7,7 @@ import { ConnectionsService } from '../src/connections/connections.service';
 import { launchFor } from '../src/connections/launch';
 import type { Keychain } from '../src/keychain/keychain';
 import { splitCommand } from '../src/mcp/command-line';
-import { runMcpExec } from '../src/mcp/launcher';
+import { materialize, runMcpExec } from '../src/mcp/launcher';
 import { McpServersModule } from '../src/mcp/mcp-servers.module';
 import { McpServersService } from '../src/mcp/mcp-servers.service';
 import { NpmPackages } from '../src/mcp/npm-packages';
@@ -38,7 +38,7 @@ type Ctx = {
 };
 type Row = Record<string, unknown> & { id: string; name: string; status: string };
 
-async function start(options: { dataDir?: string; keychain?: Keychain } = {}): Promise<Ctx> {
+async function start(options: { dataDir?: string; keychain?: Keychain; op?: string } = {}): Promise<Ctx> {
   const tester = new FakeConnectionTester();
   const probe = new FakeProbe();
   const daemon = await startAgentDaemon({
@@ -589,6 +589,61 @@ describe('Secret references', () => {
     const seen = JSON.parse(await readFile(out, 'utf8'));
     expect(seen.dsn).toBe(`postgres://reader:${SECRET}@db.example.com:5432/sales?sslmode=disable`);
     expect(seen.names.filter((name: string) => name.startsWith('@'))).toEqual([]);
+  });
+
+  it('reach a check as a run gets them, before a save and after it, and nothing keeps the secret', async () => {
+    const stored = new FakeKeychain();
+    const ctx = await start({ keychain: stored, op: OP });
+    const tested = await api(ctx.daemon).post('/connections/tests', {
+      type: PG.type,
+      config: PG.config,
+      secret: REFERENCE,
+    });
+    expect(tested.status).toBe(200);
+    expect(stored.values.size).toBe(0);
+    await api(ctx.daemon).post('/connections', { ...PG, secret: REFERENCE });
+    await until(
+      () => ctx.tester.runs.length,
+      (count) => count === 2,
+      'the check after the save',
+    );
+    for (const { launch } of ctx.tester.runs) {
+      const { env } = await materialize(launch.env, []);
+      expect(env.DSN).toBe(`postgres://reader:${SECRET}@db.example.com:5432/orders?sslmode=disable`);
+    }
+    expect(JSON.stringify([...stored.values])).not.toContain(SECRET);
+  });
+
+  it('name a service-account key: it is read before the save, which refuses one for another project', async () => {
+    const stored = new FakeKeychain();
+    const ctx = await start({ keychain: stored, op: OP });
+    const save = (project_id: string) =>
+      api(ctx.daemon).post('/connections', {
+        name: 'fb-demo',
+        type: 'firebase',
+        config: { project_id, services: ['firestore'] },
+        secret: 'op://Dev/google/key',
+      });
+    const refused = await save('other');
+    expect(refused.status).toBe(400);
+    expect(refused.body.error.message).toContain('the key is for project demo, not other');
+    const saved = await save('demo');
+    expect(saved.status).toBe(201);
+    expect(stored.values.get(`connection:${saved.body.data.id}`)).toBe('op://Dev/google/key');
+  });
+
+  it('leave the Connections listed while 1Password cannot be read', async () => {
+    const stored = new FakeKeychain();
+    const dataDir = await tempDir();
+    const first = await start({ dataDir, keychain: stored, op: OP });
+    await api(first.daemon).post('/connections', { ...PG, secret: REFERENCE });
+    await settled(first);
+    await running.pop()?.stop();
+
+    const second = await start({ dataDir, keychain: stored });
+    const listed = await api(second.daemon).get('/connections');
+    expect(listed.status).toBe(200);
+    expect(listed.body.data).toMatchObject([{ name: 'pg-orders', secret_stored: true }]);
   });
 
   it('give a Connector the secret for five minutes, then the one 1Password holds by then', async () => {

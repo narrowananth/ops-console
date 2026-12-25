@@ -175,6 +175,14 @@ export function programCommand(
   };
 }
 
+/** The command a `cmd /c` registration runs; any other command as it is. */
+export function withoutCmd(command: string, args: string[]): { command: string; args: string[] } {
+  const [flag, inner, ...rest] = args;
+  return /^cmd(\.exe)?$/i.test(command) && flag?.toLowerCase() === '/c' && inner !== undefined
+    ? { command: inner, args: rest }
+    : { command, args };
+}
+
 const execFileAsync = promisify(execFile);
 
 /** How long a tree asked to stop by a timeout or an abort has before SIGKILL. */
