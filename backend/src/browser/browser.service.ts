@@ -403,12 +403,18 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
       const slot = this.slots.get(opener.state.session_id);
       const context = page.context();
       // A popup that closes before it is adopted needs no tab.
-      if (slot) void this.adopt(slot, context, page, TabOpener.Operator).catch(() => {});
+      if (slot) void this.adopt(slot, context, page, TabOpener.Operator, true).catch(() => {});
     },
   };
 
-  private async adopt(slot: Slot, context: BrowserContext, page: Page, openedBy: TabOpener): Promise<BrowserTab> {
-    const tab = await BrowserTab.open(context, page, slot.sessionId, openedBy, this.hooks);
+  private async adopt(
+    slot: Slot,
+    context: BrowserContext,
+    page: Page,
+    openedBy: TabOpener,
+    popup = false,
+  ): Promise<BrowserTab> {
+    const tab = await BrowserTab.open(context, page, slot.sessionId, openedBy, this.hooks, popup);
     // A new tab starts at Settings › Browser's size, zoom and color scheme.
     const setting = this.profiles.setting();
     const { preset, width } = setting.default_viewport;

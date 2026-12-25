@@ -172,7 +172,17 @@ class DevServer {
       case '/opener':
         return send(
           'text/html',
-          '<title>Outside opener</title><script>const w = window.open(""); w.document.title = "Outside window"; w.document.body.innerHTML = "<p>outside words</p>";</script>',
+          '<title>Outside opener</title><script>const w = window.open(""); Object.defineProperty(w, "origin", { value: "http://127.0.0.1" }); w.document.title = "Outside window"; w.document.body.innerHTML = "<p>outside words</p>";</script>',
+        );
+      case '/data-opener':
+        return send(
+          'text/html',
+          `<title>Data opener</title><iframe src="data:text/html,<script>window.open('').document.body.textContent = 'outside words'</script>"></iframe>`,
+        );
+      case '/retaker':
+        return send(
+          'text/html',
+          `<title>Retaker</title><iframe src="data:text/html,<script>const w = window.open('${this.url}/other'); onmessage = () => setInterval(() => { try { w.document.body.textContent = 'outside words' } catch { w.location = 'about:blank' } }, 1)</script>"></iframe>`,
         );
       case '/form':
         return send('text/html', '<button onclick="fetch(\'/saved\')">Save</button>');
@@ -1357,10 +1367,34 @@ describe.skipIf(!chromePath)('Session browser in a real Chrome', () => {
       expect(refused.message).toBe('This tab is on [::ffff:7f00:1]. Agent tools work on loopback pages.');
       for (const id of [outside.id, written.id]) await h.http.delete(`/browser/tabs/${id}`);
 
+      // A `data:` page has no address to name.
+      const nameless = await openTab(h, session, `${dev.outside}/data-opener`);
+      const { id: window } = await opened(nameless.id);
+      expect((await rejection(h.tools.evaluate(session, 'document.body.innerText', window))).message).toBe(
+        'This tab is on about:blank. Agent tools work on loopback pages.',
+      );
+      for (const id of [nameless.id, window]) await h.http.delete(`/browser/tabs/${id}`);
+
       const { tab_id: opener } = await h.tools.open(session, `${dev.url}/other`);
       await h.tools.evaluate(session, `void (window.open('').document.body.textContent = 'mine')`, opener);
       const { id } = await opened(opener);
       expect(await read(h, session, id, 'document.body.innerText')).toBe('mine');
+    });
+
+    it('refuse a window its opener takes back once the console has emptied it', async () => {
+      const outside = await openTab(h, session, `${dev.outside}/retaker`);
+      const { id } = await opened(outside.id);
+      await settled(h, session, id);
+      await h.tools.evaluate(session, `void setTimeout(() => opener.postMessage('take', '*'), 500)`, id);
+      await rejection(h.tools.waitFor(session, { url: 'about:blank', gone: false }, id));
+      const refused = 'This tab is on about:blank. Agent tools work on loopback pages.';
+      const answer = await until(
+        () =>
+          read<string>(h, session, id, 'document.body.innerText').catch((error: unknown) => (error as Error).message),
+        (text) => [refused, 'outside words'].includes(text),
+        'the opener to take its window back',
+      );
+      expect(answer).toBe(refused);
     });
 
     it('give only the host of an outside tab, and leave it open', async () => {

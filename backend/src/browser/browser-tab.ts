@@ -264,6 +264,8 @@ export class BrowserTab {
   /** The newest mouse move not yet sent: moves arriving while one is in flight replace each other. */
   private nextMove: MouseMessage | null = null;
   private blankOwner = '';
+  /** The newest blank document the console itself put in the tab, as Chrome names it. */
+  private ownBlank = '';
   /** Resolves once `liveUrl` is known for the blank page shown now. */
   blankRead: Promise<void> = Promise.resolve();
   private readonly requests = new WeakMap<Request, NetworkEntry>();
@@ -311,11 +313,15 @@ export class BrowserTab {
     sessionId: string,
     openedBy: TabOpener,
     hooks: TabHooks,
+    popup = false,
   ): Promise<BrowserTab> {
     const tab = new BrowserTab(page, await context.newCDPSession(page), sessionId, openedBy, hooks);
     await tab.applyMetrics();
-    if (page.url() === 'about:blank') tab.readBlankOwner();
-    else {
+    if (page.url() === 'about:blank') {
+      // No page opened a tab the console has just made, so none can write in it.
+      if (!popup) tab.ownBlank = (await tab.document()).loaderId;
+      tab.readBlankOwner();
+    } else {
       // A window a page opened may have loaded before the tab listened to it.
       if (!page.url().startsWith('chrome-error:')) tab.set({ url: page.url() });
       tab.refresh();
@@ -331,16 +337,37 @@ export class BrowserTab {
     return url.startsWith('chrome-error:') ? '' : url;
   }
 
-  /** Asks Chrome whose blank page this is: a page can write in a blank window it opened or emptied. */
+  /** Asks whose blank page this is. Pages can follow each other fast, so only the newest answer counts. */
   private readBlankOwner(): void {
     this.blankOwner = 'about:blank';
-    this.blankRead = within(OWNER_WAIT_MS, this.cdp.send('Page.getFrameTree')).then(
-      ({ frameTree }) => {
-        const { securityOrigin } = frameTree.frame;
-        this.blankOwner = securityOrigin === '://' ? '' : securityOrigin;
+    const read = within(OWNER_WAIT_MS, this.whoseBlank()).then(
+      (owner) => {
+        if (this.blankRead === read) this.blankOwner = owner;
       },
       () => {},
     );
+    this.blankRead = read;
+  }
+
+  /**
+   * A page can write in a blank window it opened or emptied, so the window counts as that page's. A `data:` page names
+   * no origin and can do the same: a blank page without one is free only when it is the console's own.
+   */
+  private async whoseBlank(): Promise<string> {
+    const { id, loaderId } = await this.document();
+    if (loaderId === this.ownBlank) return '';
+    // Read in a world of its own, where the page's script cannot change the answer.
+    const { executionContextId: contextId } = await this.cdp.send('Page.createIsolatedWorld', {
+      frameId: id,
+      worldName: 'ops-console',
+    });
+    const { result } = await this.cdp.send('Runtime.evaluate', { expression: 'String(origin)', contextId });
+    return result.value === 'null' ? 'about:blank' : result.value;
+  }
+
+  /** The document the tab shows now, as Chrome names it. */
+  private async document(): Promise<{ id: string; loaderId: string }> {
+    return (await this.cdp.send('Page.getFrameTree')).frameTree.frame;
   }
 
   snapshot(): Tab {
@@ -627,16 +654,14 @@ export class BrowserTab {
     try {
       // The page is usable once its document is parsed; `loading` ends at the `load` event, which a slow image can hold.
       if (this.leaving) {
-        const committed = this.page.waitForEvent('framenavigated', {
-          predicate: (frame) => frame === this.page.mainFrame(),
-          timeout,
-        });
+        const committed = this.committed(timeout);
         const left = () => {
           this.leaving = false;
         };
         void committed.then(left, left);
       }
-      const loaded = this.page.goto(url, { waitUntil: 'domcontentloaded', timeout });
+      const loaded =
+        url === 'about:blank' ? this.goBlank(timeout) : this.page.goto(url, { waitUntil: 'domcontentloaded', timeout });
       loaded.catch(() => {});
       await Promise.race([loaded, dialog]);
       await this.read().catch(() => {});
@@ -650,6 +675,25 @@ export class BrowserTab {
       this.leaving = false;
       this.dialogWaiters = this.dialogWaiters.filter((one) => one !== waiter);
     }
+  }
+
+  /** Puts a blank page of the console's own in the tab. Chrome answers which document that is; `goto` keeps it. */
+  private async goBlank(timeout: number): Promise<void> {
+    const committed = this.committed(timeout);
+    committed.catch(() => {});
+    const { loaderId, errorText } = await within(timeout, this.cdp.send('Page.navigate', { url: 'about:blank' }));
+    if (errorText) throw new Error(errorText);
+    this.ownBlank = loaderId ?? '';
+    await committed;
+    this.readBlankOwner();
+  }
+
+  /** Resolves when the tab shows its next page. */
+  private committed(timeout: number): Promise<unknown> {
+    return this.page.waitForEvent('framenavigated', {
+      predicate: (frame) => frame === this.page.mainFrame(),
+      timeout,
+    });
   }
 
   // The page's file picker

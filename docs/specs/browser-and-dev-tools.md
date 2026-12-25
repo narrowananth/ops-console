@@ -265,12 +265,12 @@ operator's databases through Connections and hand rows back as tables.
     (53), and waits up to 30 seconds for the load. Every tool works only on a loopback tab: elsewhere it fails with
     "This tab is on <host>. Agent tools work on loopback pages.", closing the tab and stopping its recording included.
     The page the tab shows now decides, also in a window a page opened; a blank window counts as the page that opened
-    it. Of a tab elsewhere `browser_status` and `browser_tabs` give only the host. The agent does not follow a link off
-    loopback. An outside frame is a frame in a loopback page that shows a page the agent may not open. The agent does
-    not read or act in it: a snapshot keeps its line with the host, a click, key or scroll that would land in it fails,
-    and a dialog it opens waits for the operator. A blank or inline frame counts as the page around it, but one that
-    showed an outside page before it was emptied stays an outside frame. A screenshot or a recording can still show an
-    outside frame.
+    it, and stays closed to the agent when that page has no address to name. Of a tab elsewhere `browser_status` and
+    `browser_tabs` give only the host. The agent does not follow a link off loopback. An outside frame is a frame in a
+    loopback page that shows a page the agent may not open. The agent does not read or act in it: a snapshot keeps its
+    line with the host, a click, key or scroll that would land in it fails, and a dialog it opens waits for the
+    operator. A blank or inline frame counts as the page around it, but one that showed an outside page before it was
+    emptied stays an outside frame. A screenshot or a recording can still show an outside frame.
 70. The tools run at once in every Access mode with no Approval; `agent-runs.md` 22 says which ones ask in plan mode.
     Each call is an Action Log row; a `browser_evaluate` row holds its script. `browser_snapshot` returns an
     accessibility tree with a reference per element, capped at 100,000 characters; click, type and press take a
