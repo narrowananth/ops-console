@@ -4,16 +4,29 @@ import { DAEMON_FILE } from './global-setup';
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 
-/** The page as the Desktop app's main window shows it on `os`, or in a browser tab for null. */
+/**
+ * The page as the Desktop app's main window shows it on `os`, or in a browser tab for null. `setFullScreen(true)` in the
+ * page is the window going to full screen.
+ */
 async function open(page: Page, os: 'darwin' | 'win32' | null, path = '/activity') {
   if (os)
     await page.addInitScript((windowBar) => {
-      (window as unknown as { opsConsoleDesktop: unknown }).opsConsoleDesktop = {
-        onOpen: () => () => undefined,
-        signIn: () => undefined,
-        windowBar,
-        setWindowBarTheme: () => undefined,
-      };
+      const listeners = new Set<(on: boolean) => void>();
+      Object.assign(window, {
+        setFullScreen: (on: boolean) => {
+          for (const listener of listeners) listener(on);
+        },
+        opsConsoleDesktop: {
+          onOpen: () => () => undefined,
+          signIn: () => undefined,
+          windowBar,
+          setWindowBarTheme: () => undefined,
+          onFullScreen: (listener: (on: boolean) => void) => {
+            listeners.add(listener);
+            return () => listeners.delete(listener);
+          },
+        },
+      });
     }, os);
   await page.goto(`${daemon.url}${path}#token=${daemon.token}`);
   await expect(page.locator('[data-slot="sidebar"]')).toBeVisible();
@@ -64,6 +77,46 @@ test('on a Mac nothing sits under the traffic lights, with the sidebar open or a
   await page.keyboard.press('ControlOrMeta+b');
   await page.waitForTimeout(400);
   expect(await underLights()).toEqual([]);
+});
+
+test('on a Mac the logo shows beside the traffic lights, under them as icons, and at its own place in full screen', async ({
+  page,
+}) => {
+  await open(page, 'darwin');
+  const logo = page.getByRole('img', { name: 'Ops Console logo' });
+  const name = page.locator('[data-slot="sidebar"]').getByText('Ops Console', { exact: true });
+  const fullScreen = (on: boolean) =>
+    page.evaluate((to) => (window as unknown as { setFullScreen: (on: boolean) => void }).setFullScreen(to), on);
+  const box = async () => {
+    const [mark, sidebar] = [await logo.boundingBox(), await page.locator('[data-slot="sidebar"]').boundingBox()];
+    if (!mark || !sidebar) throw new Error('no logo or no sidebar');
+    return {
+      ...mark,
+      right: mark.x + mark.width,
+      bottom: mark.y + mark.height,
+      offCentre: Math.abs(mark.x + mark.width / 2 - sidebar.width / 2),
+    };
+  };
+
+  const beside = await box();
+  expect(beside.x).toBeGreaterThanOrEqual(76);
+  expect(beside.bottom).toBeLessThanOrEqual(40);
+  expect((await name.boundingBox())?.x).toBeGreaterThan(beside.right);
+
+  await fullScreen(true);
+  await expect.poll(async () => (await box()).x).toBeLessThan(30);
+  expect((await name.boundingBox())?.x).toBeLessThan(76);
+
+  await page.keyboard.press('ControlOrMeta+b');
+  await page.waitForTimeout(400);
+  const alone = await box();
+  expect(alone.bottom).toBeLessThanOrEqual(56);
+  expect(alone.offCentre).toBeLessThanOrEqual(1);
+
+  await fullScreen(false);
+  await expect.poll(async () => (await box()).y).toBeGreaterThanOrEqual(34);
+  await page.waitForTimeout(400);
+  expect((await box()).offCentre).toBeLessThanOrEqual(1);
 });
 
 test('on Windows the page keeps its buttons clear of the window buttons', async ({ page }) => {

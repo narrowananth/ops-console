@@ -1381,8 +1381,8 @@ _Avoid_: channel (in prose), branch
 
 **Window row**:
 The page's own top rows in the Desktop app's main window, which drag it in place of a title bar: the sidebar's, with the
-macOS traffic lights on it, and the open page's, which on Windows and Linux leaves room at its right for the window
-buttons. Session windows and browser tabs have the system's bar or none.
+macOS traffic lights before its logo, and the open page's, which on Windows and Linux leaves room at its right for the
+window buttons. Session windows and browser tabs have the system's bar or none.
 _Avoid_: title bar, window bar, drag region
 
 **Appearance mode**:

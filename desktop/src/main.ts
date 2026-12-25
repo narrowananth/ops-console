@@ -55,6 +55,7 @@ import {
   CLI_CHANNEL,
   DRAG_OUT_CHANNEL,
   FRONTEND_CHANNEL,
+  FULL_SCREEN_CHANNEL,
   INSTALL_CHANNEL,
   INSTALL_PROGRESS_CHANNEL,
   LANGUAGE_CHANNEL,
@@ -334,6 +335,9 @@ function wireIpc(): void {
     if (fromMain(event)) drawsBar.add(event.sender.id);
     if (!fromMain(event) || (theme !== 'light' && theme !== 'dark') || process.platform === 'darwin') return;
     main?.setTitleBarOverlay({ ...BAR_COLORS[theme], height: WINDOW_BAR_HEIGHT });
+  });
+  ipcMain.on(FULL_SCREEN_CHANNEL, (event) => {
+    if (fromMain(event)) event.sender.send(FULL_SCREEN_CHANNEL, main?.isFullScreen() === true);
   });
   app.on('browser-window-focus', clearNotificationBadge);
   app.on('before-quit', clearNotificationBadge);
@@ -615,6 +619,8 @@ function createMain(): BrowserWindow {
   const id = win.webContents.id;
   win.once('ready-to-show', () => win.show());
   win.webContents.on('did-finish-load', () => roomForBar(win));
+  win.on('enter-full-screen', () => win.webContents.send(FULL_SCREEN_CHANNEL, true));
+  win.on('leave-full-screen', () => win.webContents.send(FULL_SCREEN_CHANNEL, false));
   win.on('closed', () => {
     drawsBar.delete(id);
     listening.delete(id);

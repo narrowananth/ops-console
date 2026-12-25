@@ -67,6 +67,11 @@ export type DesktopBridge = {
   windowBar?: 'darwin' | 'win32' | 'linux';
   /** The page's theme, so the window buttons on it match. */
   setWindowBarTheme?: (theme: 'light' | 'dark') => void;
+  /**
+   * Calls `listener` with whether the main window is in full screen, where macOS hides the traffic lights: once at the
+   * start and again each time that changes; returns the way to stop.
+   */
+  onFullScreen?: (listener: (on: boolean) => void) => () => void;
   /** The OS's interface languages and regional locale; `navigator.languages` in the app is pinned to its own. */
   systemLocales?: () => unknown;
   /** Settings › General › SnapShot, a take from the page, System Settings at a permission, and each SnapShot's result. */

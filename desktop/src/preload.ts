@@ -3,6 +3,7 @@ import {
   CLI_CHANNEL,
   DRAG_OUT_CHANNEL,
   FRONTEND_CHANNEL,
+  FULL_SCREEN_CHANNEL,
   INSTALL_CHANNEL,
   INSTALL_PROGRESS_CHANNEL,
   LANGUAGE_CHANNEL,
@@ -41,6 +42,7 @@ function listen<T>(channel: string, accept: (value: unknown) => value is T, list
 }
 
 const isString = (value: unknown): value is string => typeof value === 'string';
+const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean';
 const isObject = (value: unknown): value is object => typeof value === 'object' && value !== null;
 
 /**
@@ -118,6 +120,12 @@ contextBridge.exposeInMainWorld('opsConsoleDesktop', {
   /** The page's theme, so the window buttons on its bar match it. */
   setWindowBarTheme(theme: 'light' | 'dark'): void {
     ipcRenderer.send(WINDOW_BAR_THEME_CHANNEL, theme);
+  },
+  /** Calls `listener` with whether the main window is in full screen: once now, and again each time that changes. */
+  onFullScreen(listener: (on: boolean) => void): () => void {
+    const stop = listen(FULL_SCREEN_CHANNEL, isBoolean, listener);
+    ipcRenderer.send(FULL_SCREEN_CHANNEL);
+    return stop;
   },
   /** The OS's interface languages, most preferred first, and its regional locale for dates and times. */
   systemLocales(): unknown {
