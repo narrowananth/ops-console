@@ -110,13 +110,18 @@ jobs:
     # variable names a self-hosted Apple silicon runner's label for the arm64 build and the macOS desktop job, which
     # GitHub's own macOS arm64 runners leave unacquired when short of capacity; unset, they run on macos-latest. That
     # runner belongs to a macOS user of its own that never logs in, with OPS_CONSOLE_PORT set so the smoke's daemon
-    # keeps off the port of a console the machine's owner runs, and node on its login shell's PATH, as a hosted Mac has,
-    # for the commands a Session starts.
+    # keeps off the port of a console the machine's owner runs.
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+      # The self-hosted Mac keeps its files between jobs, so a job there works in a home folder that starts empty and
+      # goes with it: the installed console, its keychain and every package cache. What the runner itself keeps stays:
+      # its tool cache and the macOS user's running processes.
+      - name: A home folder of the job's own
+        if: matrix.os == 'darwin' && runner.environment == 'self-hosted'
+        run: sh scripts/job-home.sh make
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
@@ -182,12 +187,12 @@ jobs:
           OPS_CONSOLE_RELEASE_URL="file://$PWD/release" sh install.sh
           export PATH="$HOME/.local/bin:$PATH"
           test "$(ops-console --version)" = "$VERSION"
-          keychain="$HOME/Library/Keychains/ci.keychain-db"
-          mkdir -p "$HOME/Library/Keychains"
-          [ -f "$keychain" ] || security create-keychain -p ci "$keychain"
-          security default-keychain -d user -s "$keychain"
-          security unlock-keychain -p ci "$keychain"
-          security set-keychain-settings "$keychain"
+          # The daemon takes PATH from a login shell, and this home folder has no profile yet.
+          printf 'export PATH="%s"\n' "$PATH" | tee "$HOME/.zprofile" > "$HOME/.profile"
+          security create-keychain -p ci "$JOB_KEYCHAIN"
+          security default-keychain -d user -s "$JOB_KEYCHAIN"
+          security unlock-keychain -p ci "$JOB_KEYCHAIN"
+          security set-keychain-settings "$JOB_KEYCHAIN"
           current="$HOME/.ops-console/current"
           "$current/node/bin/node" "$current/app/main.js" > "$RUNNER_TEMP/daemon.log" 2>&1 &
           daemon=$!
@@ -292,6 +297,9 @@ jobs:
           name: ${{ matrix.artifact }}
           path: out/${{ matrix.artifact }}
           if-no-files-found: error
+      - name: Remove the job's home folder
+        if: always() && matrix.os == 'darwin' && runner.environment == 'self-hosted'
+        run: sh scripts/job-home.sh remove
 
   # The desktop app (desktop/): electron-builder makes this OS's installers and the update feed electron-updater reads
   # (latest*.yml). One macOS run builds both architectures, so latest-mac.yml names both. Signing reads the secrets
@@ -313,6 +321,9 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+      - name: A home folder of the job's own
+        if: matrix.os == 'darwin' && runner.environment == 'self-hosted'
+        run: sh scripts/job-home.sh make
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
@@ -358,6 +369,9 @@ jobs:
             desktop/out/ops-console-desktop-*
             desktop/out/latest*.yml
           if-no-files-found: error
+      - name: Remove the job's home folder
+        if: always() && matrix.os == 'darwin' && runner.environment == 'self-hosted'
+        run: sh scripts/job-home.sh remove
 
   # Each Windows installer on a runner of its own architecture: it installs silently, the app it installs is that
   # architecture's and keeps running for 15 seconds, and its uninstaller removes it.

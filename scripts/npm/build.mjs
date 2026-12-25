@@ -1,12 +1,13 @@
 // Builds the `ops-console` npm package for one release:
 //   node scripts/npm/build.mjs <version> <out-dir>
-// The package is only the launcher (launcher.mjs): `npx ops-console` installs that release with the install script and
-// runs it. The release workflow publishes it when an NPM_TOKEN secret is set.
+// The package is the launcher (launcher.mjs) and the release's install scripts: `npx ops-console` installs that release
+// with them and runs it. The release workflow publishes it when an NPM_TOKEN secret is set.
 import { copyFile, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const here = import.meta.dirname;
+const repo = path.join(here, '../..');
 
 /** The package's package.json: a nightly goes out under the `nightly` dist-tag, a stable release under `latest`. */
 export function packageJson(version) {
@@ -40,6 +41,8 @@ export async function build(version, out) {
   await writeFile(path.join(out, 'package.json'), `${JSON.stringify(packageJson(version), null, 2)}\n`);
   await writeFile(path.join(out, 'README.md'), README);
   await copyFile(path.join(here, 'launcher.mjs'), path.join(out, 'bin', 'ops-console.mjs'));
+  for (const script of ['install.sh', 'install.ps1'])
+    await copyFile(path.join(repo, script), path.join(out, 'bin', script));
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {

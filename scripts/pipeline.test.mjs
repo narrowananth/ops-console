@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
@@ -99,6 +100,67 @@ snapshots:
     assert.deepEqual(await unpinned(files['pnpm-lock.yaml'], dir), []);
     place('node_modules/left/node_modules/peer', 'peer', '3.0.1');
     assert.deepEqual(await unpinned(files['pnpm-lock.yaml'], dir), ['peer@3.0.1']);
+  });
+});
+
+describe('a release job on the self-hosted Mac', { skip: process.platform === 'win32' }, () => {
+  /** Runs `scripts/job-home.sh` as run `id`, with a `security` that does nothing; gives what it set for later steps. */
+  function jobHome(command, id) {
+    const at = (name) => path.join(dir, name);
+    for (const folder of ['bin', 'temp', 'runner']) mkdirSync(at(folder), { recursive: true });
+    writeFileSync(at('bin/security'), '#!/bin/sh\n', { mode: 0o755 });
+    writeFileSync(at('env'), '');
+    const run = spawnSync('sh', [fileURLToPath(new URL('./job-home.sh', import.meta.url)), command], {
+      encoding: 'utf8',
+      env: {
+        PATH: `${at('bin')}:/usr/bin:/bin`,
+        HOME: at('runner'),
+        RUNNER_TEMP: at('temp'),
+        GITHUB_ENV: at('env'),
+        GITHUB_RUN_ID: id,
+        GITHUB_RUN_ATTEMPT: '1',
+      },
+    });
+    assert.equal(run.status, 0, run.stderr);
+    return Object.fromEntries(
+      readFileSync(at('env'), 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]),
+    );
+  }
+
+  it('starts in an empty home folder of its own and leaves nothing for the next', () => {
+    const first = jobHome('make', '1');
+    assert.equal(path.dirname(first.HOME), path.join(dir, 'temp'));
+    writeFileSync(path.join(first.HOME, 'planted'), '');
+    // The first job never got to its last step.
+    const second = jobHome('make', '2');
+    assert.equal(existsSync(path.join(second.HOME, 'planted')), false);
+    assert.notEqual(second.JOB_KEYCHAIN, first.JOB_KEYCHAIN);
+    for (const folder of [path.dirname(second.JOB_KEYCHAIN), second.APP_BUILDER_TMP_DIR]) {
+      assert.ok(folder.startsWith(second.HOME) && existsSync(folder));
+    }
+    writeFileSync(path.join(dir, 'runner', 'kept'), '');
+    jobHome('remove', '2');
+    assert.deepEqual(readdirSync(path.join(dir, 'temp')), []);
+    // Without a home folder of the job's own there is nothing to remove, and the runner's stays.
+    jobHome('remove', '2');
+    assert.ok(existsSync(path.join(dir, 'runner', 'kept')));
+  });
+
+  it('takes that folder before it installs anything, and gives it up whatever happens', () => {
+    const { load } = createRequire(new URL('../backend/package.json', import.meta.url))('js-yaml');
+    const { jobs } = load(readFileSync(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8'));
+    const onMac = Object.values(jobs).filter((job) => JSON.stringify(job).includes('vars.MAC_RUNNER'));
+    assert.equal(onMac.length, 2);
+    const selfHosted = "matrix.os == 'darwin' && runner.environment == 'self-hosted'";
+    for (const { steps } of onMac) {
+      assert.match(steps[0].uses, /^actions\/checkout@/);
+      assert.deepEqual([steps[1].if, steps[1].run], [selfHosted, 'sh scripts/job-home.sh make']);
+      const last = steps.at(-1);
+      assert.deepEqual([last.if, last.run], [`always() && ${selfHosted}`, 'sh scripts/job-home.sh remove']);
+    }
   });
 });
 

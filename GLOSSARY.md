@@ -233,8 +233,10 @@ _Avoid_: auto-continue
 **Access mode**:
 What the agent may do in a Session without asking: Full access (the default), Supervised, Auto-accept edits or Auto.
 Full access asks nothing, except in plan mode. In the other three, and in Full access while the Interaction mode is
-plan, Claude Code's own edit and command prompts reach the operator as Approvals. Claude Code may save its own notes for
-a Repo with no Approval in any mode. The console asks nothing on its own account in any mode: its tools run at once.
+plan, the agent's own edit and command prompts reach the operator as Approvals. Claude Code may save its own notes for
+a Repo with no Approval in any mode; a Verification, an Agent Review reply and a Session on a pull request's code keep
+no notes. The console asks nothing on its own account in any mode. Its tools run at once, except that in plan mode the
+agent asks before each one that does more than read.
 _Avoid_: permission mode (Claude Code's own setting, which the Access mode and the Interaction mode pick together)
 
 **Interaction mode**:
@@ -976,9 +978,9 @@ the Service's Git URL.
 The console tools a Session message gets in any Session but a PR Session to set things up: save, edit, check, list and delete
 Connections (a save of a database that is a Connection already changes that one), find the Found databases, add and sign in remote MCP Servers and Connectors, read files, folders, pages
 and other apps' Keychain items with secrets swapped for Secret placeholders, and ask for a secret in a Masked field.
-Each runs at once, with no Approval. A save, or an edit of the config or secret, checks the credentials with one real
-read first and changes nothing when it fails, unless the agent turns `check` off or the type has no server to check
-with. Jobs, PR Sessions and Reply in thread do not get them.
+Each runs at once, with no Approval outside plan mode. A save, or an edit of the config or secret, checks the
+credentials with one real read first and changes nothing when it fails, unless the agent turns `check` off or the type
+has no server to check with. Jobs, PR Sessions and Reply in thread do not get them.
 _Avoid_: anonymous tools
 
 **Masking**:
@@ -1351,9 +1353,10 @@ A 5-minute credential for one GET path, which a `<video>` or `<audio>` element c
 no header, so a video streams and seeks without loading whole.
 
 **Server-internal file**:
-A file in the console's own data that no route naming a file, and no `read_local_file`, will read: `runtime.json`,
-`service.env`, the database files in the data folder and the copy an update keeps in `db-backup/`, the pages
-`ops-console open` writes to `open-pages/`, and `/dev/fd`.
+A file in the console's own data that no route naming a file will read or save, and no `read_local_file` will read:
+`runtime.json`, `service.env`, the database files in the data folder and the copy an update keeps in `db-backup/`, the
+pages `ops-console open` writes to `open-pages/`, and paths that can name any file, such as `/dev/fd` and macOS's
+`/.vol`.
 
 **Session token**:
 The per-start credential in the runtime file. Every API request and socket carries it; `ops-console open` brings it to

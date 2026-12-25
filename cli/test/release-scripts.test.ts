@@ -1,5 +1,6 @@
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -73,7 +74,7 @@ const aur = async () =>
 const npmLauncher = async () =>
   (await import(path.join(REPO, 'scripts/npm/launcher.mjs'))) as {
     installedPaths(platform: string, home: string, env: Record<string, string>): { command: string; version: string };
-    launchPlan(input: { platform: string; installed: boolean; version: string; args: string[] }): {
+    launchPlan(input: { platform: string; installed: boolean; folder: string; args: string[] }): {
       kind: string;
       file?: string;
       args?: string[];
@@ -82,6 +83,7 @@ const npmLauncher = async () =>
   };
 const npmBuild = async () =>
   (await import(path.join(REPO, 'scripts/npm/build.mjs'))) as {
+    build(version: string, out: string): Promise<void>;
     packageJson(version: string): { name: string; bin: Record<string, string>; publishConfig: { tag: string } };
   };
 
@@ -126,15 +128,45 @@ describe('the AUR package', () => {
 describe('the npm launcher', () => {
   it('installs the pinned release first when none is there, then runs the command', async () => {
     const { launchPlan } = await npmLauncher();
-    const plan = launchPlan({ platform: 'linux', installed: false, version: '3.2.0', args: ['status'] });
-    expect(plan[0]).toMatchObject({ kind: 'install', file: 'sh' });
-    expect(plan[0]?.args?.[1]).toContain('/v3.2.0/install.sh | sh');
-    expect(plan[1]).toEqual({ kind: 'run', args: ['status'] });
+    const plan = launchPlan({ platform: 'linux', installed: false, folder: '/pkg/bin', args: ['status'] });
+    expect(plan).toEqual([
+      { kind: 'install', file: 'sh', args: ['/pkg/bin/install.sh'] },
+      { kind: 'run', args: ['status'] },
+    ]);
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'installs with the script it carries and fetches only the release',
+    async () => {
+      const folder = mkdtempSync(path.join(tmpdir(), 'npm-launcher-'));
+      try {
+        const { build } = await npmBuild();
+        await build('3.2.0', path.join(folder, 'package'));
+        // A curl that writes down what it was asked for and gets nothing.
+        const asked = path.join(folder, 'asked');
+        writeFileSync(path.join(folder, 'curl'), `#!/bin/sh\necho "$*" >>'${asked}'\nexit 22\n`, { mode: 0o755 });
+        // Started through a link, as `npx` does.
+        const command = path.join(folder, 'ops-console');
+        symlinkSync(path.join(folder, 'package', 'bin', 'ops-console.mjs'), command);
+        const run = spawnSync(process.execPath, [command, 'status'], {
+          env: { HOME: folder, PATH: `${folder}:/usr/bin:/bin` },
+          encoding: 'utf8',
+          timeout: 20_000,
+        });
+        expect(run.status).not.toBe(0);
+        expect(run.stderr).toContain('ops-console install:');
+        const urls = readFileSync(asked, 'utf8').match(/https:\S+/g) ?? [];
+        expect(urls.length).toBeGreaterThan(0);
+        for (const url of urls) expect(url).toContain('/releases/download/v3.2.0/');
+      } finally {
+        rmSync(folder, { recursive: true, force: true });
+      }
+    },
+  );
 
   it('starts and opens the console with no arguments, and installs nothing when one is there', async () => {
     const { launchPlan } = await npmLauncher();
-    expect(launchPlan({ platform: 'darwin', installed: true, version: '3.2.0', args: [] })).toEqual([
+    expect(launchPlan({ platform: 'darwin', installed: true, folder: '/pkg/bin', args: [] })).toEqual([
       { kind: 'run', args: ['start'] },
       { kind: 'run', args: ['open'] },
     ]);
@@ -142,9 +174,9 @@ describe('the npm launcher', () => {
 
   it('uses PowerShell and the install folder under LOCALAPPDATA on Windows', async () => {
     const { launchPlan, installedPaths } = await npmLauncher();
-    const plan = launchPlan({ platform: 'win32', installed: false, version: '3.2.0', args: ['start'] });
+    const plan = launchPlan({ platform: 'win32', installed: false, folder: 'C:\\pkg\\bin', args: ['start'] });
     expect(plan[0]).toMatchObject({ kind: 'install', file: 'powershell.exe' });
-    expect(plan[0]?.args?.at(-1)).toContain('/v3.2.0/install.ps1 | iex');
+    expect(plan[0]?.args?.slice(-2)).toEqual(['-File', 'C:\\pkg\\bin\\install.ps1']);
     expect(installedPaths('win32', 'C:\\Users\\op', { LOCALAPPDATA: 'C:\\Users\\op\\AppData\\Local' }).command).toBe(
       'C:\\Users\\op\\AppData\\Local\\ops-console\\current\\bin\\ops-console.cmd',
     );
@@ -152,7 +184,7 @@ describe('the npm launcher', () => {
 
   it('has nothing to remove when the console is not installed', async () => {
     const { launchPlan } = await npmLauncher();
-    expect(launchPlan({ platform: 'linux', installed: false, version: '3.2.0', args: ['uninstall'] })).toEqual([
+    expect(launchPlan({ platform: 'linux', installed: false, folder: '/pkg/bin', args: ['uninstall'] })).toEqual([
       { kind: 'say', text: 'ops-console is not installed; nothing to remove' },
     ]);
   });

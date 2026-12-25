@@ -1,14 +1,13 @@
 #!/usr/bin/env node
-// The `ops-console` npm package's command: `npx ops-console [command]`. It installs the console with the release's own
-// install script when this machine has none, then runs the installed `ops-console` with the same arguments. No
-// arguments starts the console and opens it. Plain Node, no dependencies: it runs before anything is installed.
+// The `ops-console` npm package's command: `npx ops-console [command]`. It installs the console with the install
+// script the package carries when this machine has none, then runs the installed `ops-console` with the same
+// arguments. No arguments starts the console and opens it. Plain Node, no dependencies: it runs before anything is
+// installed.
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-
-const RAW = 'https://raw.githubusercontent.com/narrowananth/ops-console';
 
 /** Where the installed console's command and VERSION live on this OS. */
 export function installedPaths(platform, home, env) {
@@ -24,26 +23,24 @@ export function installedPaths(platform, home, env) {
   return { command: path.posix.join(current, 'bin', 'ops-console'), version: path.posix.join(current, 'VERSION') };
 }
 
-/** The release's install script, pinned to this package's version, as a command line for the OS. */
-export function installCommand(platform, version) {
+/** The install script in the package's own `folder`, as a command line for the OS. */
+export function installCommand(platform, folder) {
   if (platform === 'win32') {
-    return {
-      file: 'powershell.exe',
-      args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `irm ${RAW}/v${version}/install.ps1 | iex`],
-    };
+    const script = path.win32.join(folder, 'install.ps1');
+    return { file: 'powershell.exe', args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script] };
   }
-  return { file: 'sh', args: ['-c', `curl -fsSL ${RAW}/v${version}/install.sh | sh`] };
+  return { file: 'sh', args: [path.posix.join(folder, 'install.sh')] };
 }
 
 /**
  * What the launcher runs, in order. An install comes first when none is there; `update` and `uninstall` act on what is
  * installed as it is. No arguments means `start`, then `open`.
  */
-export function launchPlan({ platform, installed, version, args }) {
+export function launchPlan({ platform, installed, folder, args }) {
   const steps = [];
   if (!installed) {
     if (args[0] === 'uninstall') return [{ kind: 'say', text: 'ops-console is not installed; nothing to remove' }];
-    steps.push({ kind: 'install', ...installCommand(platform, version) });
+    steps.push({ kind: 'install', ...installCommand(platform, folder) });
   }
   const runs = args.length === 0 ? [['start'], ['open']] : [args];
   for (const run of runs) steps.push({ kind: 'run', args: run });
@@ -58,7 +55,7 @@ function main() {
   const plan = launchPlan({
     platform: process.platform,
     installed: existsSync(paths.command),
-    version,
+    folder: here,
     args: process.argv.slice(2),
   });
   for (const step of plan) {
@@ -81,4 +78,5 @@ function main() {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
+// `npx` starts this file through a link in `.bin`.
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main();
