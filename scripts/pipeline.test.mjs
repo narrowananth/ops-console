@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { onlySite } from './changed-parts.mjs';
 import { pinnedInstall, unpinned } from './pinned-packages.mjs';
 import { nextSite } from './site-branch.mjs';
+import { addWindowsRuntime } from './windows-runtime.mjs';
 
 let dir;
 let count;
@@ -100,6 +101,59 @@ snapshots:
     assert.deepEqual(await unpinned(files['pnpm-lock.yaml'], dir), []);
     place('node_modules/left/node_modules/peer', 'peer', '3.0.1');
     assert.deepEqual(await unpinned(files['pnpm-lock.yaml'], dir), ['peer@3.0.1']);
+  });
+});
+
+describe("Microsoft's C++ runtime in the Windows archive", () => {
+  /** Writes a Windows binary of the least that names its processor and the DLLs it imports. */
+  function binary(file, machine, imports) {
+    const bytes = Buffer.alloc(0x600);
+    const [pe, sections, table, raw] = [0x40, 0x148, 0x1000, 0x200];
+    bytes.write('MZ', 0);
+    bytes.writeUInt32LE(pe, 0x3c);
+    bytes.write('PE', pe);
+    bytes.writeUInt16LE({ x64: 0x8664, arm64: 0xaa64 }[machine], pe + 4);
+    bytes.writeUInt16LE(1, pe + 6);
+    bytes.writeUInt16LE(240, pe + 20);
+    bytes.writeUInt16LE(0x20b, pe + 24);
+    bytes.writeUInt32LE(table, pe + 24 + 112 + 8);
+    bytes.writeUInt32LE(table, sections + 12);
+    bytes.writeUInt32LE(0x400, sections + 16);
+    bytes.writeUInt32LE(raw, sections + 20);
+    for (const [index, name] of imports.entries()) {
+      const at = 0x100 + index * 0x40;
+      bytes.writeUInt32LE(table + at, raw + index * 20 + 12);
+      bytes.write(name, raw + at);
+    }
+    mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    writeFileSync(path.join(dir, file), bytes);
+  }
+  const add = () => addWindowsRuntime(path.join(dir, 'stage'), path.join(dir, 'system'));
+
+  it('lies beside each module that needs it, with what the runtime itself needs', async () => {
+    binary('stage/keyring/keyring.node', 'arm64', ['KERNEL32.dll', 'VCRUNTIME140.dll']);
+    binary('stage/pty/pty.node', 'arm64', ['KERNEL32.dll']);
+    // This one brought its own.
+    binary('stage/voice/voice.dll', 'arm64', ['VCRUNTIME140.dll']);
+    binary('stage/voice/vcruntime140.dll', 'arm64', []);
+    writeFileSync(path.join(dir, 'stage/readme.exe'), 'no Windows binary');
+    binary('system/VCRUNTIME140.dll', 'arm64', ['VCRUNTIME140_1.dll', 'api-ms-win-crt-heap-l1-1-0.dll']);
+    binary('system/VCRUNTIME140_1.dll', 'arm64', []);
+    await add();
+    assert.deepEqual(readdirSync(path.join(dir, 'stage/keyring')).sort(), [
+      'VCRUNTIME140.dll',
+      'VCRUNTIME140_1.dll',
+      'keyring.node',
+    ]);
+    assert.deepEqual(readdirSync(path.join(dir, 'stage/pty')), ['pty.node']);
+    assert.equal(readdirSync(path.join(dir, 'stage/voice')).length, 2);
+  });
+
+  it('stops the build when this machine has none for that processor', async () => {
+    binary('stage/keyring.node', 'arm64', ['VCRUNTIME140.dll']);
+    await assert.rejects(add(), /keyring\.node needs VCRUNTIME140\.dll for arm64; .* is missing/);
+    binary('system/VCRUNTIME140.dll', 'x64', []);
+    await assert.rejects(add(), /is x64/);
   });
 });
 

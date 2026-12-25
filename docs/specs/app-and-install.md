@@ -392,6 +392,8 @@ optional window onto that daemon.
     `ops-console-win32-x64.zip` and `-win32-arm64.zip` with one `checksums.txt`, installs and starts each on its own OS's
     runner, and only then publishes. The packages in each archive are the versions and hashes `pnpm-lock.yaml` pins,
     only those `pnpm-workspace.yaml` allows run an install script, and a build that installed any other version fails.
+    The Windows archives carry Microsoft's C++ runtime beside each native module that needs it, since Windows does not
+    come with it.
     Only the jobs that publish the release or push a branch can write to the repository, and every action runs at a
     pinned commit. Nothing else starts a build by itself: running the workflow by hand is a dry run, or with `nightly`
     set publishes a nightly from that commit. The Desktop installers (dmg and zip per Mac architecture, NSIS for Windows

@@ -9,6 +9,7 @@ import { cp, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/pr
 import path from 'node:path';
 import { buildAppBundle } from './app-bundle.mjs';
 import { pinnedInstall, unpinned } from './pinned-packages.mjs';
+import { addWindowsRuntime } from './windows-runtime.mjs';
 
 const repo = path.resolve(import.meta.dirname, '..');
 const version = process.argv[2] ?? JSON.parse(await readFile(path.join(repo, 'package.json'), 'utf8')).version;
@@ -27,8 +28,9 @@ const sh = (command, args, cwd = repo) =>
   windows && command === 'pnpm'
     ? execFileSync('cmd.exe', ['/d', '/s', '/c', command, ...args], { cwd, stdio: 'inherit' })
     : execFileSync(command === 'node' ? process.execPath : command, args, { cwd, stdio: 'inherit' });
+const system32 = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32');
 // Windows' own bsdtar reads and writes zip; Git's GNU tar, often first on PATH, does neither.
-const tar = windows ? path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
+const tar = windows ? path.join(system32, 'tar.exe') : 'tar';
 
 await rm(out, { recursive: true, force: true });
 await mkdir(stage, { recursive: true });
@@ -129,6 +131,9 @@ if (platform === 'darwin') {
   const executable = await buildAppBundle({ node: path.join(stage, 'node/bin/node'), dir: stage });
   await rm(path.join(stage, 'node/bin/node'));
   await symlink(path.relative(path.join(stage, 'node/bin'), executable), path.join(stage, 'node/bin/node'));
+}
+if (windows) {
+  for (const file of await addWindowsRuntime(stage, system32)) console.log(`added ${path.relative(stage, file)}`);
 }
 
 const packed = path.join(out, artifact);
