@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { chmod, mkdir } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -7,16 +7,17 @@ import path from 'node:path';
 import { type DynamicModule, type INestApplication, Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { ExpressAdapter, type NestExpressApplication } from '@nestjs/platform-express';
-import { API_PREFIX, WS_PATH } from '@ops-console/shared';
+import { AGENT_PAGE_PATH, API_PREFIX, WS_PATH } from '@ops-console/shared';
 import type Database from 'better-sqlite3';
 import compression from 'compression';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { AppModule } from './app.module';
+import { holdConsolePort } from './browser/addresses';
 import { bundledClaudeBin } from './claude-cli/bundled-claude';
 import { DaemonAddress } from './common/daemon-address';
 import { lockDataDir, removeLeftoverTokens, writeRuntimeFile } from './common/data-dir';
 import { heapSnapshotDir, heapSnapshotOnSignal, watchDefects } from './common/defects';
-import { httpGuard, tuneListener } from './common/http-guard';
+import { AGENT_PAGE_POLICY, httpGuard, pagePolicy, tuneListener } from './common/http-guard';
 import { watchLogSize } from './common/log-rotation';
 import { DaemonLogger, type WriteLog } from './common/logger';
 import { watchLoopLag } from './common/loop-lag';
@@ -203,6 +204,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     await listen(server, options.port);
     const port = (server.address() as AddressInfo).port;
     address.port = port;
+    cleanups.push(holdConsolePort(port));
     hub.attach(server);
 
     const scheduler = app.get(Scheduler);
@@ -267,7 +269,9 @@ function listen(server: Server, port: number): Promise<void> {
 
 /** Static files, with unknown client routes falling back to `index.html`. `/api` and `/ws` never fall back. */
 function serveUi(app: INestApplication, uiDir: string): void {
-  if (!existsSync(path.join(uiDir, 'index.html'))) throw new Error(`no built UI at ${uiDir}`);
+  const index = path.join(uiDir, 'index.html');
+  if (!existsSync(index)) throw new Error(`no built UI at ${uiDir}`);
+  const policy = pagePolicy(readFileSync(index, 'utf8'));
   app.use(
     express.static(uiDir, {
       index: false,
@@ -275,6 +279,10 @@ function serveUi(app: INestApplication, uiDir: string): void {
       setHeaders: (response, file) => {
         const immutable = file.startsWith(path.join(uiDir, 'assets') + path.sep);
         response.setHeader('Cache-Control', immutable ? 'public, max-age=31536000, immutable' : 'no-cache');
+        // A disk that ignores case serves these files under other spellings too.
+        const name = `/${path.basename(file).toLowerCase()}`;
+        if (name === AGENT_PAGE_PATH) response.setHeader('Content-Security-Policy', AGENT_PAGE_POLICY);
+        else if (name.endsWith('.html')) response.setHeader('Content-Security-Policy', policy);
       },
     }),
   );
@@ -282,7 +290,11 @@ function serveUi(app: INestApplication, uiDir: string): void {
     const isClientRoute =
       request.method === 'GET' && !request.path.startsWith(`/${API_PREFIX}/`) && request.path !== WS_PATH;
     // `root` keeps send's dotfile check off the install path, which sits under ~/.ops-console.
-    if (isClientRoute) response.sendFile('index.html', { root: uiDir, headers: { 'Cache-Control': 'no-cache' } });
+    if (isClientRoute)
+      response.sendFile('index.html', {
+        root: uiDir,
+        headers: { 'Cache-Control': 'no-cache', 'Content-Security-Policy': policy },
+      });
     else next();
   });
 }

@@ -22,6 +22,7 @@ import { readListeners } from '../common/listeners';
 import { defaultShell, execProgram, findOnPath, killTree, spawnProgram } from '../common/platform';
 import { STORE, type Store } from '../db/store';
 import { powershell } from '../processes/powershell';
+import { maskedStart } from '../secrets/secret-values';
 import { installAwsCli } from './aws-cli';
 import {
   download,
@@ -737,7 +738,7 @@ class OutputTail {
   add(text: string): boolean {
     if (this.ended) return false;
     const pieces = (this.partial + text).split(/\r\n|\r|\n/);
-    this.partial = (pieces.pop() ?? '').slice(0, OUTPUT_LINE_CHARS);
+    this.partial = maskedStart(pieces.pop() ?? '', OUTPUT_LINE_CHARS);
     return this.keep(pieces);
   }
 
@@ -748,7 +749,9 @@ class OutputTail {
   }
 
   private keep(pieces: string[]): boolean {
-    const added = pieces.filter((line) => line.trim() !== '').map((line) => line.trimEnd().slice(0, OUTPUT_LINE_CHARS));
+    const added = pieces
+      .filter((line) => line.trim() !== '')
+      .map((line) => maskedStart(line.trimEnd(), OUTPUT_LINE_CHARS));
     if (added.length === 0) return false;
     this.lastError = added.findLast((line) => line.startsWith('Error:')) ?? this.lastError;
     this.lines = [...this.lines, ...added].slice(-OUTPUT_LINES);

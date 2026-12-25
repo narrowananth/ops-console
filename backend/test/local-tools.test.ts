@@ -540,6 +540,26 @@ describe('Local tools on this Mac', () => {
       expect(row(synced.body.data, 'helm')).toMatchObject({ install_failed: false, detail: null, output: [] });
     });
 
+    it('masks a stored secret at the cut of a long line Homebrew has not ended yet', async () => {
+      const token = 'dummyA1-dummyB2-dummyC3-dummyD4';
+      rememberSecret(token);
+      const { host } = await mac({}, ['brew'], async (_bin, _args, say) => {
+        say(`${'x'.repeat(280)} ${token}`);
+        say('\n');
+        throw new Error('brew exited with code 1');
+      });
+      const daemon = await start(host);
+      await api(daemon).post('/machine/local-tools/install', { ids: ['helm'] });
+      const failed = await until(
+        async () => row(await listOf(daemon), 'helm'),
+        (tool) => tool?.installing === false,
+        'the failure',
+      );
+      expect(failed?.output).toHaveLength(1);
+      expect(failed?.output[0]).toContain('xxxx');
+      expect(failed?.output[0]).not.toContain('dummyA1');
+    });
+
     it('names Homebrew’s last Error line even when more than eight lines follow it', async () => {
       const { host } = await mac({}, ['brew'], async (_bin, _args, say) => {
         say('Error: first problem\n==> Cleaning up\nError: hashicorp/tap is not reachable\n');

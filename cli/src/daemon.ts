@@ -147,3 +147,12 @@ export async function runningDaemon(patienceMs = 0): Promise<Runtime | null> {
   }
   return null;
 }
+
+/**
+ * The running daemon, with the OS asked again whether it is the daemon. For after a question to the operator, which can
+ * take minutes: the daemon may have ended since, and its pid and port gone to another program.
+ */
+export function runningDaemonAnew(patienceMs = 0): Promise<Runtime | null> {
+  proven = null;
+  return runningDaemon(patienceMs);
+}

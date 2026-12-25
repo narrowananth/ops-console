@@ -144,18 +144,27 @@ function procAddress(hex: string): string {
   return `[${joined}]`;
 }
 
-/** The listening sockets in a `/proc/net/tcp` or `tcp6` table: state `0A`, with the inode that owns each. */
-export function parseProcNet(text: string): { inode: string; port: number; address: string }[] {
-  const found: { inode: string; port: number; address: string }[] = [];
+type ProcSocket = { inode: string; uid: number; port: number; address: string };
+
+/** The listening sockets in a `/proc/net/tcp` or `tcp6` table: state `0A`, with the inode and the user of each. */
+export function parseProcNet(text: string): ProcSocket[] {
+  const found: ProcSocket[] = [];
   for (const line of text.split('\n').slice(1)) {
     const fields = line.trim().split(/\s+/);
-    const [local, state, inode] = [fields[1], fields[3], fields[9]];
+    const [local, state, uid, inode] = [fields[1], fields[3], fields[7], fields[9]];
     if (state !== '0A' || local === undefined || inode === undefined) continue;
     const [address, port] = local.split(':');
     if (address === undefined || port === undefined) continue;
-    found.push({ inode, port: Number.parseInt(port, 16), address: procAddress(address) });
+    found.push({ inode, uid: Number(uid), port: Number.parseInt(port, 16), address: procAddress(address) });
   }
   return found;
+}
+
+async function procSockets(root = '/proc'): Promise<ProcSocket[]> {
+  const tables = await Promise.all(
+    ['tcp', 'tcp6'].map((name) => readFile(path.join(root, 'net', name), 'utf8').catch(() => '')),
+  );
+  return tables.flatMap(parseProcNet);
 }
 
 /**
@@ -164,10 +173,7 @@ export function parseProcNet(text: string): { inode: string; port: number; addre
  * pid 0 and no command, as `ss` gives another user's. Tests pass a fake `/proc`.
  */
 export async function readProcListeners(root = '/proc'): Promise<Listener[]> {
-  const tables = await Promise.all(
-    ['tcp', 'tcp6'].map((name) => readFile(path.join(root, 'net', name), 'utf8').catch(() => '')),
-  );
-  const sockets = tables.flatMap(parseProcNet);
+  const sockets = await procSockets(root);
   if (sockets.length === 0) return [];
   const wanted = new Set(sockets.map((socket) => socket.inode));
   const owners = new Map<string, number>();
@@ -202,4 +208,53 @@ export async function procName(pid: number, root = '/proc'): Promise<string> {
   if (exe !== '') return path.basename(exe.replace(/ \(deleted\)$/, ''));
   const argv0 = (await readFile(path.join(root, String(pid), 'cmdline'), 'utf8').catch(() => '')).split('\0')[0] ?? '';
   return argv0 === '' ? '' : path.basename(argv0);
+}
+
+/**
+ * macOS' `netstat -anv -p tcp`: each listening socket with the pid it names, other users' included. The pid column is
+ * `process:pid`, or `pid` on older versions, and is counted from the end, since a program's name can hold spaces.
+ */
+export function parseNetstat(text: string): { pid: number; port: number; address: string }[] {
+  const lines = text.split('\n').map((line) => line.trim().split(/\s+/));
+  const header = lines.find((fields) => fields[0] === 'Proto') ?? [];
+  const fromEnd = header.findIndex((name) => name === 'pid' || name === 'process:pid') - header.length;
+  return lines.flatMap((fields) => {
+    const local = fields[3];
+    if (!fields.includes('LISTEN') || local === undefined) return [];
+    const split = local.lastIndexOf('.');
+    const pid = Number(fields.at(fromEnd)?.split(':').at(-1));
+    const address = fields[0] !== 'tcp4' && local.startsWith('*') ? '::' : local.slice(0, split);
+    return [{ pid, port: Number(local.slice(split + 1)), address: lsofAddress(address) }];
+  });
+}
+
+/**
+ * Whether a program of another user of this machine takes the connections to `url`, a loopback address: a secret sent
+ * there would be theirs. Root counts as the operator, whose files it can read anyway: Docker's proxy runs as root.
+ * False when nothing listens there, and when the OS does not say whose a listener is, as Windows does not.
+ */
+export async function heldByAnotherUser(url: string): Promise<boolean> {
+  const { hostname, port, protocol } = new URL(url);
+  const wanted = Number(port || (protocol === 'https:' ? 443 : 80));
+  const own = process.getuid?.();
+  const another = (uid: number) => uid !== own && uid !== 0;
+  // The socket bound to the address itself takes the connection before one bound to every address.
+  const taking = <T extends { port: number; address: string }>(sockets: T[]): T[] => {
+    const there = sockets.filter((socket) => socket.port === wanted);
+    const exact = there.filter((socket) => socket.address === hostname);
+    return exact.length > 0 ? exact : there.filter((socket) => socket.address === '*' || socket.address === '[::]');
+  };
+  if (process.platform === 'linux') return taking(await procSockets()).some((socket) => another(socket.uid));
+  if (process.platform !== 'darwin') return false;
+  const options = { timeout: 5000, maxBuffer: 16 * 1024 * 1024 };
+  try {
+    const { stdout } = await execProgram('/usr/sbin/netstat', ['-anv', '-p', 'tcp'], options);
+    const pids = taking(parseNetstat(stdout)).map((socket) => socket.pid);
+    if (pids.length === 0) return false;
+    const users = await execProgram('/bin/ps', ['-o', 'uid=', '-p', pids.join(',')], options);
+    return users.stdout.split('\n').some((line) => line.trim() !== '' && another(Number(line)));
+  } catch {
+    // Neither tool said: as on Windows.
+    return false;
+  }
 }

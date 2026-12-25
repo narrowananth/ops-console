@@ -13,6 +13,7 @@ import {
   isNightlyVersion,
   maintenanceSchema,
   managedNightlyDeniedMessage,
+  plain,
   ReleaseChannel,
   type Runtime,
   readManagedPolicy,
@@ -32,7 +33,7 @@ import {
   rememberBrowser,
   rememberedBrowser,
 } from './browser';
-import { runningDaemon, UnprovenDaemon } from './daemon';
+import { runningDaemon, runningDaemonAnew, UnprovenDaemon } from './daemon';
 import { call } from './daemon-call';
 import { daemonSpec } from './daemon-spec';
 import { runDoctor } from './doctor';
@@ -51,7 +52,6 @@ import {
   SERVICE_NAME,
   VERSION_ROOT,
 } from './paths';
-import { plain } from './plain';
 import { policyCommand } from './policy';
 import { policyIo } from './policy-io';
 import { powershellEnv } from './powershell';
@@ -222,7 +222,12 @@ async function completeAdmin(windowsApproval = true): Promise<void> {
     console.log('Administrator access is still waiting; ops-console admin on asks again.');
     return;
   }
-  const put = await adminCall(running, { on: true, password: typed }).catch(() => null);
+  const now = await runningDaemonAnew(BUSY_MS).catch(() => null);
+  if (!now) {
+    console.log('The daemon stopped, so your password was not sent. Run ops-console admin on to try again.');
+    return;
+  }
+  const put = await adminCall(now, { on: true, password: typed }).catch(() => null);
   if (put?.ok) console.log('Administrator access is on: commands the console starts run sudo with no prompt.');
   else
     console.log(
@@ -466,13 +471,13 @@ async function serviceProtect(args: string[]): Promise<number> {
 }
 
 async function open(): Promise<number> {
-  const running = await runningDaemon(BUSY_MS);
+  // Only the password: UAC belongs to start, which may register the task again.
+  if (await runningDaemon(BUSY_MS)) await completeAdmin(false);
+  const running = await runningDaemonAnew(BUSY_MS);
   if (!running) {
     console.error('The daemon is not running. Run `ops-console start`.');
     return 1;
   }
-  // Only the password: UAC belongs to start, which may register the task again.
-  await completeAdmin(false);
   return openOn(running, process.argv.slice(3), '/');
 }
 
@@ -955,6 +960,11 @@ async function admin(): Promise<number> {
       }
       if (typed === undefined) return 130;
       password = typed;
+    }
+    running = await runningDaemonAnew(BUSY_MS);
+    if (!running) {
+      console.error('The daemon stopped, so your password was not sent. Run ops-console admin on to try again.');
+      return 1;
     }
   }
   const answer = await adminCall(running, action === 'on' ? { on: true, password } : { on: false });

@@ -21,6 +21,8 @@ export async function fakeAdminDaemon(initial: AdminStateName = 'waiting_for_pas
     state: initial as AdminStateName,
     problem: null as string | null,
     requests: 0,
+    /** `GET /machine/admin`: the CLI's last request before it asks for the password. */
+    reads: 0,
     passwords: [] as string[],
     puts: [] as boolean[],
   };
@@ -42,6 +44,7 @@ export async function fakeAdminDaemon(initial: AdminStateName = 'waiting_for_pas
         return send(200, { data: { status: 'ok', version: '1.0.0', started_at: new Date().toISOString() } });
       }
       if (request.url !== '/api/machine/admin') return send(404, { error: { code: 'not_found', message: 'no' } });
+      if (request.method === 'GET') state.reads++;
       if (request.method === 'PUT') {
         const { on, password, record_only } = JSON.parse(body) as {
           on: boolean;
@@ -74,10 +77,18 @@ export async function fakeAdminDaemon(initial: AdminStateName = 'waiting_for_pas
   return { state, dataDir, close: () => new Promise((resolve) => server.close(resolve)) };
 }
 
-/** The CLI on a data folder, with no controlling terminal unless `tty`, as a CI job or `ssh -T` has none. */
-export async function cli(dataDir: string, args: string[], input = '', env: NodeJS.ProcessEnv = {}): Promise<Result> {
+/**
+ * The CLI on a data folder, with no controlling terminal unless `tty`, as a CI job or `ssh -T` has none. An `input` that
+ * is a function is what the CLI waits for on stdin.
+ */
+export async function cli(
+  dataDir: string,
+  args: string[],
+  input: string | (() => Promise<string>) = '',
+  env: NodeJS.ProcessEnv = {},
+): Promise<Result> {
   const isolated = await isolatedEnv();
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [CLI, ...args], {
       env: { ...isolated, OPS_CONSOLE_DATA_DIR: dataDir, ...env },
       // Windows has no terminal to leave, and detaching there gives the child its own console and loses its output.
@@ -92,7 +103,8 @@ export async function cli(dataDir: string, args: string[], input = '', env: Node
       stderr += chunk;
     });
     child.on('exit', (code) => resolve({ code, stdout, stderr }));
-    child.stdin.end(input);
+    if (typeof input === 'string') child.stdin.end(input);
+    else input().then((text) => child.stdin.end(text), reject);
   });
 }
 

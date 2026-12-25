@@ -65,9 +65,9 @@ optional window onto that daemon.
 15. Scoop: `scoop bucket add ops-console <repo url>`, `scoop install ops-console`. The manifest keeps the zip
     unextracted and its entry command (`scripts/scoop/entry.ps1`) behaves as the Brew entry command does, installing
     into `%LOCALAPPDATA%\ops-console` with the same three variables.
-16. `npx ops-console` installs the release the package names with its install script, then starts and opens the
-    console; `npx ops-console <command>` installs if needed and runs the command. The AUR package `ops-console-bin`
-    carries the release tarball for x86_64 and aarch64 and the Brew entry command.
+16. `npx ops-console` installs the release the package names with the install script the package carries, then starts
+    and opens the console; `npx ops-console <command>` installs if needed and runs the command. The AUR package
+    `ops-console-bin` carries the release tarball for x86_64 and aarch64 and the Brew entry command.
 
 ### Service manager and CLI
 
@@ -107,7 +107,8 @@ optional window onto that daemon.
     manager's install command and with `--yes` runs it under sudo. `browser open <url>` inside a Session's terminal
     (known by `OPS_CONSOLE_PROCESS_ID`) opens the address in that Session's Browser panel, elsewhere in this machine's
     browser.
-22. `ops-console logs` follows the daemon log. `ops-console --version` prints the installed version.
+22. `ops-console logs` follows the daemon log, where each control character but a new line and a tab is written as its
+    code (`\u001b`). `ops-console --version` prints the installed version.
 23. `ops-console uninstall` turns Administrator access off, stops the daemon, removes the Service manager entry, the
     install folder and the link, and prints the data and log folders it left.
 24. `ops-console serve [--port <n>]` runs the installed daemon in the terminal with the service's environment, less
@@ -132,8 +133,8 @@ optional window onto that daemon.
     shell's. It survives installs, updates and uninstall.
 29. Work commands call the running daemon's API with the Session token and exit 1 when it is down; `--json` prints the
     daemon's answer. In text from the daemon each control character prints as its code (`\u001b`), in `--json` too, so a
-    title or a reply can't control the terminal; new lines and tabs stay in longer text. `feedback`, `theme` and `admin`
-    print the daemon's text the same way.
+    title or a reply can't control the terminal; new lines and tabs stay in longer text. `feedback`, `theme`,
+    `admin` and `trace summary` print names and the daemon's text the same way.
     - `session list [--repo] [--archived] [--limit] [--json]`, `session start <repo|path|none> [--branch]
       [--new-branch] [--title] [--model] [<message>|-] [--wait]`, `session send <id> <message|-> [--wait]` (a working
       Session queues it), `session show <id> [--messages <n>]`, `session configure <id> [--model] [--effort] [--access]
@@ -151,11 +152,15 @@ optional window onto that daemon.
 31. The daemon listens on `127.0.0.1:<port>` only: 4545, or `OPS_CONSOLE_PORT`. `/api/*` is REST, `/ws` the event
     socket, `/browser/<id>` and `/processes/<id>` the sockets of a browser tab and a Session process, and every other
     path the built UI with unknown routes falling back to `index.html`. A taken port ends the daemon with a log line
-    naming it.
+    naming it. The console page runs only script files the daemon serves and inline scripts of the console's own, loads
+    no `<object>` or `<embed>`, and no other site can frame it. `/agent-page.html` holds a page an agent wrote (an
+    `html_render` page or an MCP app) in a sandbox with an origin of its own, so its scripts reach neither the console
+    page nor its storage.
 32. A request whose `Host` is not a loopback name gets 403 `host_not_allowed`; one with `Sec-Fetch-Site: cross-site` or
     a non-loopback `Origin` gets 403 `cross_site`, except a browser tab that opens `/`, as the page of 20 does, since a
-    browser counts a file as another site. A request with no Session token gets 401 `unauthorized`; a socket without it
-    is refused. Routes that read a file a client names refuse Server-internal files with `server_internal_file`.
+    browser counts a file as another site, and a frame that loads `/agent-page.html`, as a page in it does when it
+    reloads itself. A request with no Session token gets 401 `unauthorized`; a socket without it
+    is refused. Routes that read or save a file a client names refuse Server-internal files with `server_internal_file`.
 33. At start the daemon writes `runtime.json` (`pid`, `port`, `version`, `started_at`, a new Session token) with mode
     `0600` once the port is open; a clean stop removes it. One a crash left is deleted, with `open-pages/`, once the new
     daemon holds the lock and before it listens.
@@ -203,12 +208,13 @@ optional window onto that daemon.
     503 `keychain_unavailable` naming GNOME Keyring or KWallet.
 46. Any stored secret, or a string inside a stored JSON secret, may be an `op://vault/item/field` Secret reference. The
     Keychain keeps the reference, also when the rest of its item is saved again; each reader gets the secret through the
-    1Password CLI, held in memory five minutes and masked from then on.
+    1Password CLI, held in memory five minutes and masked from then on. `op` starts with the operator's `OP_*` variables
+    and the ones that say where its files, the 1Password app and a proxy are, and no other.
 47. Keychain handover, macOS only: the first start of a new version runs the previous version's app to take its items
     and writes them under the new app. The previous app is the one `keychain-owner.json` records, else the candidate in
     another `versions/` folder whose executable changed last. Before anything is taken it must pass three checks: its
-    real path is inside another version folder, `codesign --verify --strict` passes on its bundle within 10 seconds, and
-    its `CFBundleIdentifier` equals this app's.
+    real path is inside another version folder, `/usr/bin/codesign --verify --strict` passes on its bundle within 10
+    seconds, and its `CFBundleIdentifier` equals this app's.
 48. A failed check refuses the handover: no `take`, no write, `keychain-owner.json` as it was, one `WARN` log line, and
     no fallback to another candidate. A recorded owner whose executable is gone is no refusal: this app is recorded and
     nothing moves. The refusal lives in daemon memory; `keychain.handover_refused` fires once, the Keychain row shows
@@ -253,14 +259,16 @@ optional window onto that daemon.
     turning it off deletes the stored password first; when the Keychain does not delete it, Administrator access stays
     on and the error says so.
 58. Linux and macOS: the grant is the sudo password, checked with `sudo -S -k -v` and stored as `admin:sudo-password`.
-    Where `sudo -n true` already works, none is stored. With no terminal at install the state is
-    `waiting_for_password`: the next `start` or `open` in a terminal asks, and a banner with a Masked field shows on
-    every page. Every process the console starts finds `admin-bin` (a `sudo` wrapper running `sudo -A`, and an askpass
-    helper, mode 700) first on PATH with `SUDO_ASKPASS` set.
+    That `sudo` is `/usr/bin/sudo`, else `/run/wrappers/bin/sudo` (NixOS), else the first on PATH. Where
+    `sudo -n true` already works, none is stored. With no terminal at install the state is `waiting_for_password`: the
+    next `start` or `open` in a terminal asks, and a banner with a Masked field shows on every page. Every process the
+    console starts finds `admin-bin` (a `sudo` wrapper running `sudo -A`, and an askpass helper, mode 700) first on PATH
+    with `SUDO_ASKPASS` set.
 59. Windows: one UAC prompt registers the task with highest privileges, so the daemon and all it starts run elevated. A
     refused prompt leaves `waiting_for_approval`; the daemon starts unelevated and the banner and next `start` ask again.
 60. `admin on [--password-stdin]`, `admin off`, `admin status` (exit 0 on, 3 off, 4 waiting or not working). A wrong
-    password stores nothing.
+    password stores nothing. Once the password is typed, the CLI checks again that the daemon is the one that holds the
+    data folder, as `start` and `open` do; when it has stopped, the password is sent nowhere.
 61. The agent's instructions say it is on and how: `sudo -A <command>` on Linux and macOS, running as Administrator on
     Windows. A password that stops working makes `sudo` fail and the row read "password no longer accepted" with Turn
     on; the banner says sudo no longer accepts the password the console keeps.
@@ -395,10 +403,11 @@ optional window onto that daemon.
     only failed jobs of a tag's run are ones GitHub found no runner for, `release-retry.yml` re-runs them, up to the
     run's fifth attempt; a run started by hand is not retried. The `MAC_RUNNER` repository variable moves the
     darwin-arm64 build and the macOS Desktop job to a self-hosted runner with that label, run by a macOS user of its own
-    that never logs in, with `OPS_CONSOLE_PORT` set and `node` on its login shell's PATH; unset, they run on
-    `macos-latest`.
-    That user has no launchd GUI domain and no login keychain, so there the arm64 smoke makes an unlocked keychain of
-    its own and starts the installed daemon directly, without launchd or admin access.
+    that never logs in, with `OPS_CONSOLE_PORT` set; unset, they run on `macos-latest`.
+    On that runner each job works in an empty home folder of its own in the runner's temp folder, with its own keychain,
+    and removes both at the end, also when it fails, so no job finds what an earlier one left there. That user has no
+    launchd GUI domain and no login keychain, so there the arm64 smoke unlocks the job's keychain and starts the
+    installed daemon directly, without launchd or admin access.
 90. Before publishing, each Windows installer is checked for its architecture, feed size and sha512 (and signature when
     signed), installed silently, run 15 seconds and uninstalled.
 91. After publishing, the job renders the formula (four tarballs), the Desktop cask and both Scoop manifests, installs
@@ -456,6 +465,9 @@ optional window onto that daemon.
 - The daemon binds loopback, checks `Host` and `Origin`, and needs the Session token on every route and socket. The
   token is in `runtime.json` (mode 0600), which an agent run's commands can read as the operator (ADR 0003, ADR 0006).
   Other users of the computer can open no file in the data folder, and the token is on no command line.
+- The console page's script rule (31) leaves styles, pictures, frames and requests open, because themes, messages and
+  the Inspector load them from other addresses. The UI from a Custom frontend or a development server carries no such
+  rule.
 - `POST /api/daemon/stop` sits behind the token, so a run that reads it can stop the daemon.
 - Administrator access widens what a run may do: system packages, files and services, with nothing asked first. The
   password is a stored secret, masked wherever it would show; each command keeps its Action Log row.
@@ -481,7 +493,7 @@ never holds a secret.
 | 400 | `validation_failed` | bad body, query or params; `message` names the fields |
 | 401 | `unauthorized` | missing or wrong token |
 | 403 | `host_not_allowed` | `Host` not a loopback name |
-| 403 | `cross_site` | cross-site `Sec-Fetch-Site`, except a tab opening `/`, or a foreign `Origin` |
+| 403 | `cross_site` | cross-site `Sec-Fetch-Site`, except a tab opening `/` or a frame loading `/agent-page.html`, or a foreign `Origin` |
 | 404 | `not_found` | no such row or `/api` path |
 | 409 | `invalid_state` | the state does not allow the action |
 | 409 | `setting_locked` | the Managed policy locks the key |

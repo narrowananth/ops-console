@@ -1,11 +1,25 @@
+import { createHash } from 'node:crypto';
 import { chmod, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import request from 'supertest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { agentMayOpen } from '../src/browser/addresses';
 import { Scheduler } from '../src/scheduler/scheduler';
 import { startAgentDaemon } from './agent-fixtures';
 import { removeDir, startTestDaemon, type TestDaemon, tempDir } from './helpers';
+
+/** A folder of another user that this one may write to: the OS refuses to change its mode. */
+const NOT_OURS = 'shared-by-another-user';
+
+vi.mock('node:fs/promises', async (original) => {
+  const fs = await original<typeof import('node:fs/promises')>();
+  const chmod: typeof fs.chmod = async (file, mode) => {
+    if (path.basename(String(file)) === NOT_OURS) throw new Error(`EPERM: operation not permitted, chmod '${file}'`);
+    await fs.chmod(file, mode);
+  };
+  return { ...fs, chmod };
+});
 
 const running: TestDaemon[] = [];
 async function start(...args: Parameters<typeof startTestDaemon>) {
@@ -70,6 +84,38 @@ describe('daemon', () => {
     await removeDir(uiDir);
   });
 
+  it('keeps the agent’s browser off the port it listens on, while it runs', async () => {
+    const daemon = await startTestDaemon();
+    expect(agentMayOpen(daemon.url)).toBe(false);
+    expect(agentMayOpen(`http://localhost:${daemon.port}/sessions`)).toBe(false);
+    await daemon.stop();
+    expect(agentMayOpen(daemon.url)).toBe(true);
+  });
+
+  it('holds the page to the script it was built with, and an agent’s page to a sandbox', async () => {
+    const uiDir = await tempDir();
+    const inline = "\n  document.title = 'first paint';\n";
+    await writeFile(path.join(uiDir, 'index.html'), `<html><script>${inline}</script>shell</html>`);
+    await writeFile(path.join(uiDir, 'agent-page.html'), 'frame');
+    const daemon = await start({ uiDir });
+    const policy = async (at: string) =>
+      String((await request(daemon.url).get(at)).headers['content-security-policy']).split('; ');
+
+    const hash = createHash('sha256').update(inline).digest('base64');
+    // macOS and Windows read the last one as `index.html`.
+    for (const at of ['/', '/index.html', '/sessions?session=abc', '/Index.HTML']) {
+      const directives = await policy(at);
+      expect(directives).toEqual(
+        expect.arrayContaining(["object-src 'none'", "base-uri 'self'", "frame-ancestors 'self'"]),
+      );
+      const scripts = directives.find((one) => one.startsWith('script-src '))?.split(' ');
+      expect(scripts).toEqual(expect.arrayContaining(["'self'", `'sha256-${hash}'`]));
+      expect(scripts).not.toContain("'unsafe-inline'");
+      expect(scripts).not.toContain("'unsafe-eval'");
+    }
+    expect(await policy('/agent-page.html')).toEqual(['sandbox allow-scripts allow-forms', "frame-ancestors 'self'"]);
+  });
+
   it('writes a 0600 runtime file on start and removes it on a clean stop', async () => {
     const dataDir = await tempDir();
     const daemon = await startTestDaemon({ dataDir });
@@ -105,6 +151,15 @@ describe('daemon', () => {
       expect(await mode(open)).toBe(0o700);
     },
   );
+
+  it('starts on a data folder it cannot close to others, and says so in its log', async () => {
+    const dataDir = path.join(await tempDir(), NOT_OURS);
+    const daemon = await start({ dataDir });
+    expect((await request(daemon.url).get('/api/health').set('Authorization', `Bearer ${daemon.token}`)).status).toBe(
+      200,
+    );
+    expect(daemon.log.join('\n')).toContain(`could not close ${dataDir} to other users of this computer: EPERM`);
+  });
 
   it('issues a new token on every start', async () => {
     const dataDir = await tempDir();
