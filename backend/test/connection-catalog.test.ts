@@ -386,7 +386,9 @@ describe('a secret kept in 1Password', () => {
     const folder = path.join(base, (await readdir(base))[0] ?? '');
     const names = (await readdir(folder)).sort();
     const files = await Promise.all(names.map(async (name) => [name, await readFile(path.join(folder, name), 'utf8')]));
-    return JSON.parse(JSON.stringify({ env, args, files }).replaceAll(folder, '<files>'));
+    // JSON doubles the backslashes of a Windows path.
+    const inJson = JSON.stringify(folder).slice(1, -1);
+    return JSON.parse(JSON.stringify({ env, args, files }).replaceAll(inJson, '<files>'));
   }
 
   it.each(CONNECTION_CATALOG.filter((entry) => entry.server).map((entry) => entry.id))(

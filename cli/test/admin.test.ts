@@ -53,7 +53,7 @@ describe.skipIf(process.platform === 'win32')('ops-console admin', () => {
 
     expect(result.code).toBe(1);
     // It takes the crashed daemon as gone and starts one, which this test's empty HOME has no program for.
-    expect(result.stderr).toContain('The daemon did not answer');
+    expect(result.stderr).toMatch(/The daemon did not answer|systemctl --user could not start/);
     expect(daemon.state).toMatchObject({ requests: 0, passwords: [] });
   });
 

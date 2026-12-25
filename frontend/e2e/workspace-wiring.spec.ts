@@ -205,7 +205,14 @@ test('a terminal finds, clears, adds its lines to chat, splits down and moves in
 
   // Add to chat puts the selected lines in the composer as a Cite naming the terminal.
   const terminal = dock.locator('[data-process]').first();
-  await terminal.click({ button: 'right' });
+  // On macOS a right click selects the word under it, so this one lands past the end of a short printed line.
+  const line = await screen
+    .locator('> div')
+    .filter({ hasText: /^find-2-me\s*$/ })
+    .first()
+    .boundingBox();
+  if (!line) throw new Error('no printed line');
+  await page.mouse.click(line.x + line.width / 2, line.y + line.height / 2, { button: 'right' });
   await expect(page.getByRole('menuitem', { name: 'Add to chat' })).toBeDisabled();
   await page.getByRole('menuitem', { name: 'Select all' }).click();
   await terminal.click({ button: 'right' });
