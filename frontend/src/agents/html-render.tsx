@@ -1,4 +1,6 @@
 import {
+  AGENT_PAGE_PATH,
+  AGENT_PAGE_READY,
   CONTAIN_SCROLL_FRAGMENT_KEY,
   HTML_RENDER_COLUMN_WIDTH,
   type HtmlRender,
@@ -36,9 +38,18 @@ function rememberHeight(key: string, height: number) {
   }
 }
 
-/** The page's HTML as a `blob:` address the frame loads, made once and let go with the frame. */
-function usePageAddress(sessionId: string, callId: string, wanted: boolean): { src: string | null; failed: boolean } {
-  const [state, setState] = useState<{ src: string | null; failed: boolean }>({ src: null, failed: false });
+type PageDocument = { html: string; address: string };
+
+/** The page's HTML, and a `blob:` address Save downloads it from, made once and let go with the frame. */
+function usePageDocument(
+  sessionId: string,
+  callId: string,
+  wanted: boolean,
+): { document: PageDocument | null; failed: boolean } {
+  const [state, setState] = useState<{ document: PageDocument | null; failed: boolean }>({
+    document: null,
+    failed: false,
+  });
   useEffect(() => {
     if (!wanted) return;
     let current = true;
@@ -47,9 +58,9 @@ function usePageAddress(sessionId: string, callId: string, wanted: boolean): { s
       (html) => {
         if (!current) return;
         made = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
-        setState({ src: made, failed: false });
+        setState({ document: { html, address: made }, failed: false });
       },
-      () => current && setState({ src: null, failed: true }),
+      () => current && setState({ document: null, failed: true }),
     );
     return () => {
       current = false;
@@ -94,7 +105,7 @@ export function HtmlRenderFrame({
   onFullscreenChange?: (fullscreen: boolean) => void;
 }) {
   const render = useHtmlRender(sessionId, callId, streaming).data;
-  const page = usePageAddress(sessionId, callId, render !== undefined);
+  const page = usePageDocument(sessionId, callId, render !== undefined);
   const box = useRef<HTMLDivElement>(null);
   const width = useWidth(box, HTML_RENDER_COLUMN_WIDTH);
   const key = `${sessionId}:${callId}`;
@@ -111,10 +122,10 @@ export function HtmlRenderFrame({
   const height = htmlRenderFrameHeight(render, width, contentHeight);
   return (
     <div ref={box} className="group/html-render relative" style={{ height }} data-html-render={callId}>
-      {page.src !== null ? (
+      {page.document !== null ? (
         <>
           <HtmlRenderDocument
-            src={page.src}
+            html={page.document.html}
             title={render.title || title}
             className="block size-full"
             containScroll
@@ -134,14 +145,16 @@ export function HtmlRenderFrame({
               <MaximizeIcon />
             </Button>
             <a
-              href={page.src}
+              href={page.document.address}
               download={htmlRenderFileName(render.title || title)}
               className="flex h-7 items-center rounded-md border border-line bg-card/80 px-2 text-xs text-neutral-700 no-underline backdrop-blur hover:text-text"
             >
               Save
             </a>
           </div>
-          {expanded && <HtmlRenderDialog src={page.src} render={render} onClose={() => setExpanded(false)} />}
+          {expanded && (
+            <HtmlRenderDialog html={page.document.html} render={render} onClose={() => setExpanded(false)} />
+          )}
         </>
       ) : page.failed ? (
         <p className="m-0 flex size-full items-center justify-center text-xs text-neutral-600">
@@ -158,7 +171,7 @@ const ZOOMS = { min: 0.5, max: 2, step: 0.25 };
  * The page full screen: as wide as the widest the daemon measures, zoomable from 50% to 200%. Zoom divides the page's
  * layout width, so the page reflows to fill the card at every level, and only the card scrolls.
  */
-export function HtmlRenderDialog({ src, render, onClose }: { src: string; render: HtmlRender; onClose: () => void }) {
+export function HtmlRenderDialog({ html, render, onClose }: { html: string; render: HtmlRender; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const measure = useRef<HTMLDivElement>(null);
@@ -205,7 +218,7 @@ export function HtmlRenderDialog({ src, render, onClose }: { src: string; render
             <div style={{ zoom, height }}>
               <HtmlRenderDocument
                 frameRef={frame}
-                src={src}
+                html={html}
                 title={render.title}
                 className="block size-full outline-none"
                 onContentHeight={setContentHeight}
@@ -245,12 +258,13 @@ export function HtmlRenderDialog({ src, render, onClose }: { src: string; render
 
 /**
  * The page in a sandboxed frame. `allow-scripts` and `allow-forms` but never `allow-same-origin`: the page has an opaque
- * origin, so it cannot reach the console's session, storage or API. It keeps the address it first loads.
+ * origin, so it cannot reach the console's session, storage or API. The frame loads `AGENT_PAGE_PATH`, whose policy lets
+ * the page's scripts run, and gets the HTML each time that page asks. It keeps the address it first loads.
  * The page's bootstrap reports its height, links, images, Escape and the console's shortcuts; links, keys and images
  * need the frame focused and recent input from the reader, so a page cannot open anything as it loads.
  */
 export function HtmlRenderDocument({
-  src,
+  html,
   title,
   frameRef,
   className = '',
@@ -258,7 +272,7 @@ export function HtmlRenderDocument({
   onUnhandledEscape,
   containScroll = false,
 }: {
-  src: string;
+  html: string;
   title: string;
   frameRef?: RefObject<HTMLIFrameElement | null>;
   className?: string;
@@ -272,7 +286,7 @@ export function HtmlRenderDocument({
   const frame = frameRef ?? ownFrame;
   const [address] = useState(
     () =>
-      `${src.split('#', 1)[0]}${htmlRenderThemeFragment(theme)}${containScroll ? `&${CONTAIN_SCROLL_FRAGMENT_KEY}` : ''}`,
+      `${AGENT_PAGE_PATH}${htmlRenderThemeFragment(theme)}${containScroll ? `&${CONTAIN_SCROLL_FRAGMENT_KEY}` : ''}`,
   );
   const [loaded, setLoaded] = useState(false);
   const [gallery, setGallery] = useState<{ images: HtmlRenderImage[]; index: number } | null>(null);
@@ -297,6 +311,10 @@ export function HtmlRenderDocument({
     const view = element.ownerDocument.defaultView ?? window;
     const onMessage = (event: MessageEvent) => {
       if (event.source === null || event.source !== element.contentWindow) return;
+      if (event.data === AGENT_PAGE_READY) {
+        element.contentWindow?.postMessage(html, '*');
+        return;
+      }
       const now = latest.current;
       const height = readHtmlRenderContentHeight(event.data);
       if (height !== undefined) {
@@ -328,7 +346,7 @@ export function HtmlRenderDocument({
     };
     view.addEventListener('message', onMessage);
     return () => view.removeEventListener('message', onMessage);
-  }, [frame, follow]);
+  }, [frame, follow, html]);
 
   return (
     <>

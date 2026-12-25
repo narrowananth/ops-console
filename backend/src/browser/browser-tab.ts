@@ -22,7 +22,7 @@ import {
 import type { BrowserContext, CDPSession, Dialog, FileChooser, Page, Request } from 'playwright-core';
 import { WebSocket } from 'ws';
 import { ApiError, validationFailed } from '../common/errors';
-import { closedFrames, frameRefusal, isLoopbackHost, refusal } from './addresses';
+import { closedFrames, frameRefusal, isLoopbackHost, noteFrame, refusal } from './addresses';
 import { ElementPicker } from './element-picker';
 import { InspectorRelay } from './inspector-relay';
 import { jpegSize } from './jpeg-size';
@@ -373,6 +373,7 @@ export class BrowserTab {
       this.set({ loading: false, ...(message ? { url: request.url(), error: message } : {}) });
     });
     page.on('framenavigated', (frame) => {
+      noteFrame(frame);
       if (frame !== page.mainFrame()) return;
       this.closeMenus();
       if (page.url().startsWith('chrome-error:')) return;

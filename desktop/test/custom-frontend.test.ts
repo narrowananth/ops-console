@@ -1,8 +1,11 @@
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { desktopFrontend } from '../../frontend/desktop-frontend-plugin';
 import {
   BAD_FOLDER,
   BAD_URL,
@@ -208,6 +211,44 @@ describe('the frontend the window shows', () => {
     expect(await frontend.handle(page('http://127.0.0.1:4545/api/health'))).toBeNull();
     const client = await frontend.handle(new Request('http://127.0.0.1:4545/@vite/client'));
     expect(await client?.text()).toContain('http://127.0.0.1:4555/@vite/client');
+  });
+
+  it('shows a page the Vite plugin signed, whether the server sets its headers or writes them', async () => {
+    type Middleware = (request: IncomingMessage, response: ServerResponse, next: () => void) => void;
+    let signing: Middleware = () => {};
+    const plugin = desktopFrontend() as unknown as {
+      configResolved: (config: { root: string }) => void;
+      configureServer: (server: { middlewares: { use: (one: Middleware) => void } }) => void;
+    };
+    plugin.configResolved({ root: await temp() });
+    plugin.configureServer({
+      middlewares: {
+        use: (one) => {
+          signing = one;
+        },
+      },
+    });
+    const server = createServer((request, response) =>
+      signing(request, response, () => {
+        if (request.url === '/written') response.writeHead(201, { 'content-type': 'text/html' });
+        else response.setHeader('content-type', 'text/html');
+        response.end(`<html>${request.url}</html>`);
+      }),
+    );
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const { frontend } = host(memorySettings(), fetch);
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      expect(await frontend.use({ kind: 'server', url }, never)).toBe(true);
+      const shown = await frontend.handle(page('http://127.0.0.1:4545/sessions'));
+      expect([shown?.status, await shown?.text()]).toEqual([200, '<html>/sessions</html>']);
+      const written = await frontend.handle(page('http://127.0.0.1:4545/written'));
+      expect([written?.status, await written?.text()]).toEqual([201, '<html>/written</html>']);
+      await frontend.restore();
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
   });
 
   it('refuses an answer whose signature does not match', async () => {

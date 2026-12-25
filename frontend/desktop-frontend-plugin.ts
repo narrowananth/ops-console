@@ -56,6 +56,7 @@ export function desktopFrontend(): Plugin {
         }
         // Holds the answer until it is whole, then signs it and sends it.
         const chunks: Buffer[] = [];
+        const writeHead = response.writeHead;
         const write = response.write.bind(response);
         const end = response.end.bind(response);
         // Headers wait too: the signature goes among them.
@@ -81,6 +82,8 @@ export function desktopFrontend(): Plugin {
             response.removeHeader('content-length');
             response.setHeader('content-length', body.byteLength);
           }
+          // Node writes the status line and the headers through `writeHead`, on the first write.
+          response.writeHead = writeHead;
           write(body);
           return end();
         }) as typeof response.end;

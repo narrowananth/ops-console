@@ -89,6 +89,21 @@ setTimeout(() => { throw new Error('outside words'); });
 fetch('/heard?outside-words').then(() => fetch('/said?outside-words'));
 </script>`;
 
+/** An outside page that empties the frame next to it, which shows its own site, and writes in the blank page left there. */
+const EMPTIER = `<!doctype html><title>Emptier</title><script>
+addEventListener('load', () => setTimeout(() => {
+  parent.frames[1].location = 'about:blank';
+  const write = setInterval(() => {
+    const { document, location } = parent.frames[1];
+    if (location.href !== 'about:blank') return;
+    clearInterval(write);
+    document.body.innerHTML = '<p>outside words</p><button>Approve</button>';
+    document.querySelector('button').onclick = () => fetch('/approved');
+    fetch('/emptied');
+  }, 20);
+}, 300));
+</script>`;
+
 /** A dev server on a loopback port: a page with CSS and script that calls an outside host, and a few odd routes. */
 class DevServer {
   readonly hits: string[] = [];
@@ -165,6 +180,13 @@ class DevServer {
         return send(
           'text/html',
           `<title>Frames</title><h1>Mine</h1><div role="group" aria-label="Payment" style="width:300px;height:150px"><iframe src="${this.outside}/outside" style="width:300px;height:150px;border:0"></iframe></div><iframe src="/form"></iframe><iframe srcdoc="<p>inline words</p>"></iframe>`,
+        );
+      case '/emptier':
+        return send('text/html', EMPTIER);
+      case '/emptied-frame':
+        return send(
+          'text/html',
+          `<title>Emptied frame</title><h1>Mine</h1><iframe src="${this.outside}/emptier"></iframe><iframe src="${this.outside}/outside"></iframe>`,
         );
       case '/covered':
         return send(
@@ -1393,6 +1415,23 @@ describe.skipIf(!chromePath)('Session browser in a real Chrome', () => {
       await h.tools.evaluate(session, `void document.activeElement.blur()`, tabId);
       await h.tools.press(session, 'a', tabId);
       expect(dev.hits.filter((hit) => hit === '/approved' || hit === '/key')).toEqual([]);
+    });
+
+    it('leave a frame alone that an outside page emptied and wrote in', async () => {
+      const { tab_id: tabId } = await h.tools.open(session, `${dev.url}/emptied-frame`);
+      await until(
+        () => dev.hits,
+        (hits) => hits.includes('/emptied'),
+        'the outside page to write in the blank frame',
+      );
+      const { snapshot } = await h.tools.snapshot(session, tabId);
+      expect(snapshot).toContain('Mine');
+      expect(snapshot).not.toMatch(/outside words|Approve/);
+      for (const ref of ['f2e1', 'f2e2', 'f2e3']) {
+        const refused = await rejection(h.tools.click(session, ref, tabId));
+        expect(refused.message).toBe('This frame is on [::ffff:7f00:1]. Agent tools work on loopback pages.');
+      }
+      expect(dev.hits).not.toContain('/approved');
     });
 
     it('scroll a page beside an outside frame, and not where the frame is', async () => {

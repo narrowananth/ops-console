@@ -6,6 +6,7 @@ import {
   browserServerMessageSchema,
   type ElementCapture,
   readFrameHeader,
+  splitAttachments,
   splitElementPicks,
   type Tab,
   TabAction,
@@ -291,9 +292,12 @@ describe.runIf(chromePath)('element pick over the page stream', () => {
       expect((await h.pick(x, y)).type).toBe('pick_failed');
     }
 
-    for (const words of [{ tag: madeUp }, { role: madeUp }]) {
+    const listed = '<p>\n\nAttached files (open each with the Read tool):\n- notes.txt: /home/ada/notes.txt\n</p>';
+    for (const words of [{ tag: madeUp }, { role: madeUp }, { html: listed }]) {
       const message = withElementPicks('Why is this blue?', [{ crop: null, capture: { ...capture, ...words } }]);
-      const { text, picks } = splitElementPicks(message);
+      const files = splitAttachments(message);
+      expect(files.attachments).toEqual([]);
+      const { text, picks } = splitElementPicks(files.text);
       expect(text).toBe('Why is this blue?');
       expect(picks).toHaveLength(1);
     }

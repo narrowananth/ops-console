@@ -37,6 +37,32 @@ export type HtmlRender = z.infer<typeof htmlRenderSchema>;
 export const clampHtmlRenderHeight = (height: number): number =>
   Math.min(HTML_RENDER_MAX_HEIGHT, Math.max(HTML_RENDER_MIN_HEIGHT, Math.round(height)));
 
+/** The page the daemon serves for the frame of an HTML render or an MCP App, under a policy of its own. */
+export const AGENT_PAGE_PATH = '/agent-page.html';
+/** What that page tells the console once it can take the HTML. */
+export const AGENT_PAGE_READY = 'oc-agent-page';
+
+/**
+ * The one script an HTML page runs in the Viewer. A pinch inside the frame goes to the frame's page and never to the
+ * console, so this forwards it as numbers, and the console zooms. `'*'` because an opaque frame cannot name the
+ * console's origin; the message holds two numbers. The policy of the console page admits it by its hash, since the frame
+ * is held to that policy too.
+ */
+export const HTML_VIEWER_FORWARDER = `(function () {
+  var send = function (message) { parent.postMessage(message, '*'); };
+  addEventListener('wheel', function (event) {
+    if (!event.ctrlKey) return;
+    event.preventDefault();
+    send({ type: 'oc-zoom', kind: 'wheel', deltaY: event.deltaY, deltaMode: event.deltaMode });
+  }, { passive: false });
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach(function (kind) {
+    addEventListener(kind, function (event) {
+      event.preventDefault();
+      send({ type: 'oc-zoom', kind: kind, scale: event.scale });
+    }, { passive: false });
+  });
+})();`;
+
 const fitHtmlRenderHeight = (contentHeight: number): number =>
   Math.min(HTML_RENDER_MAX_FIT_HEIGHT, Math.max(HTML_RENDER_MIN_HEIGHT, Math.ceil(contentHeight)));
 
@@ -379,7 +405,7 @@ if(m){try{applyTheme(JSON.parse(decodeURIComponent(m[1])));}catch(e){}}
 var contain=new RegExp("[#&]"+CONTAIN+"(?:&|$)").test(location.hash);
 window.addEventListener("message",function(e){var d=e.data;if(e.source!==window.parent||!d||d.jsonrpc!=="2.0")return;if(d.method===${JSON.stringify(HOST_CONTEXT_CHANGED_METHOD)}&&d.params&&d.params.styles)applyTheme({appearance:d.params.theme,variables:d.params.styles.variables});if(d.method===${JSON.stringify(SHORTCUTS_METHOD)}&&d.params&&Array.isArray(d.params.shortcuts)&&Array.isArray(d.params.blocked)){shortcuts=d.params.shortcuts;blocked=d.params.blocked;}});
 var linkId=0;
-document.addEventListener("click",function(e){if(!e.isTrusted)return;var path=e.composedPath();var link=null;for(var i=0;i<path.length;i++){if(path[i].matches&&path[i].matches("a[href]")){link=path[i];break;}}if(!link)return;var url;try{url=new URL(link.getAttribute("href"),document.baseURI);}catch(x){return;}if(!/^https?:$/.test(url.protocol)||url.href.split("#")[0]===location.href.split("#")[0])return;if(!inFrame){link.setAttribute("target","_blank");link.setAttribute("rel","noopener");return;}e.preventDefault();post({jsonrpc:"2.0",id:"oc-link-"+(++linkId),method:${JSON.stringify(OPEN_LINK_METHOD)},params:{url:url.href,metaKey:e.metaKey,ctrlKey:e.ctrlKey}});},true);
+document.addEventListener("click",function(e){if(!e.isTrusted||e.defaultPrevented)return;var path=e.composedPath();var link=null;for(var i=0;i<path.length;i++){if(path[i].matches&&path[i].matches("a[href]")){link=path[i];break;}}if(!link)return;var url;try{url=new URL(link.getAttribute("href"),document.baseURI);}catch(x){return;}if(!/^https?:$/.test(url.protocol)||url.href.split("#")[0]===location.href.split("#")[0])return;if(!inFrame){link.setAttribute("target","_blank");link.setAttribute("rel","noopener");return;}e.preventDefault();post({jsonrpc:"2.0",id:"oc-link-"+(++linkId),method:${JSON.stringify(OPEN_LINK_METHOD)},params:{url:url.href,metaKey:e.metaKey,ctrlKey:e.ctrlKey}});},true);
 document.addEventListener("click",function(e){var c=e.composedPath()[0];c=c&&c.closest?c.closest("label,a[href],button,input,select,textarea"):null;if(e.isTrusted&&c&&c.tagName==="LABEL"&&c.control&&document.activeElement!==c.control)c.control.focus({preventScroll:true});},true);
 if(!inFrame)return;
 if(contain){Element.prototype.scrollIntoView=function(v){var o=v!==null&&typeof v==="object"?v:{block:v==null||v?"start":"end"};var px=function(s){return parseFloat(s)||0;};var st=getComputedStyle(this);if(st.position==="fixed")return;var b=this.getBoundingClientRect();var top=b.top-px(st.scrollMarginTop),bottom=b.bottom+px(st.scrollMarginBottom),left=b.left-px(st.scrollMarginLeft),right=b.right+px(st.scrollMarginRight);var x=0,y=0;function delta(s,en,lo,hi,a){if(a==="start")return s-lo;if(a==="end")return en-hi;if(a==="center")return(s+en-lo-hi)/2;if(s<lo&&en>hi)return 0;var big=en-s>hi-lo;if(s<lo)return big?en-hi:s-lo;if(en>hi)return big?s-lo:en-hi;return 0;}function scroll(c,css,ot,ol,sc){var dy=delta(top-y,bottom-y,ot+px(css.scrollPaddingTop),ot+c.clientHeight-px(css.scrollPaddingBottom),o.block||"start");var dx=delta(left-x,right-x,ol+px(css.scrollPaddingLeft),ol+c.clientWidth-px(css.scrollPaddingRight),o.inline||"nearest");var ddy=Math.max(-c.scrollTop,Math.min(c.scrollHeight-c.clientHeight-c.scrollTop,dy));var ddx=Math.max(-c.scrollLeft,Math.min(c.scrollWidth-c.clientWidth-c.scrollLeft,dx));if(ddx||ddy)sc.scrollBy({left:ddx,top:ddy,behavior:o.behavior||"auto"});x+=ddx;y+=ddy;}var vp=document.scrollingElement||document.documentElement;var n=this;while((n=n.parentElement||(n.getRootNode()&&n.getRootNode().host))){if(n===vp||n===document.documentElement)continue;var css=getComputedStyle(n);if(/auto|scroll|hidden/.test(css.overflowX+css.overflowY)){var r=n.getBoundingClientRect();scroll(n,css,r.top+n.clientTop,r.left+n.clientLeft,n);}if(css.position==="fixed")return;}scroll(vp,getComputedStyle(vp),0,0,window);};}

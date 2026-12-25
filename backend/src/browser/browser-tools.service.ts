@@ -4,7 +4,8 @@ import type { Frame, Locator, Page } from 'playwright-core';
 import { redact } from '../action-log/redact';
 import { AgentRuntime } from '../agent/runtime';
 import { ApiError, validationFailed } from '../common/errors';
-import { agentMayOpen, closedFrames, frameRefusal, hostOf, refusal } from './addresses';
+import { maskedStart } from '../secrets/secret-values';
+import { agentMayOpen, closedFrames, frameAddress, frameRefusal, hostOf, refusal } from './addresses';
 import { BrowserService } from './browser.service';
 import type { BrowserTab } from './browser-tab';
 
@@ -45,7 +46,8 @@ export type WaitTarget = { text?: string; selector?: string; url?: string; gone?
 /** `browser_resize`: a preset id, a size, or the panel's own size. */
 export type ResizeTarget = { preset?: string; width?: number; height?: number; fill?: boolean };
 
-const cap = (text: string): string => (text.length > MAX_RESULT ? `${text.slice(0, MAX_RESULT)}\n[truncated]` : text);
+const cap = (text: string): string =>
+  text.length > MAX_RESULT ? `${maskedStart(text, MAX_RESULT)}\n[truncated]` : text;
 
 /** The address that keeps the agent out of the tab, or null: the one it was sent to, or the page it shows now. */
 const barredBy = (tab: BrowserTab): string | null =>
@@ -80,7 +82,7 @@ export class BrowserToolsService {
       throw new ApiError(
         422,
         ErrorCode.UrlNotAllowed,
-        "The agent opens only http or https pages on localhost, 127.0.0.1 or [::1], and not the console's own ports (4545, 4555, 4556).",
+        "The agent opens only http or https pages on localhost, 127.0.0.1 or [::1], and not the console's own ports.",
       );
     }
     const tab = tabId ? this.tab(sessionId, tabId) : await this.agentTab(sessionId);
@@ -110,7 +112,9 @@ export class BrowserToolsService {
         if (ref === undefined || (frame && !frameRefusal(frame))) lines.push(line);
         else {
           closedAt = depth;
-          lines.push(`${line.replace(/:$/, '')}: ${frame ? `not read, on ${hostOf(frame.url())}` : 'not read'}`);
+          lines.push(
+            `${line.replace(/:$/, '')}: ${frame ? `not read, on ${hostOf(frameAddress(frame))}` : 'not read'}`,
+          );
         }
       }
       return { ...this.status(tab), snapshot: cap(lines.join('\n')) };

@@ -1,0 +1,25 @@
+<!doctype html>
+<meta name="color-scheme" content="light dark" />
+<script>
+  // An HTML render or an MCP App runs here: a `blob:` address would hold it to the console page's policy, which stops
+  // every inline script. The console posts its HTML once this page says it has loaded.
+  addEventListener('message', (event) => {
+    // Outside a sandbox the HTML would run on the console's own origin, for any site that frames this page: the
+    // daemon's policy prevents that, and a development server sends none.
+    if (origin !== 'null' || event.source !== parent || typeof event.data !== 'string') return;
+    document.open();
+    // A relative link means nothing in such a page, and from this address it would lead into the console.
+    // `document.open` drops every listener, so this one comes after it.
+    addEventListener(
+      'click',
+      (click) => {
+        const link = click.composedPath().find((node) => node instanceof Element && node.matches('a[href]'));
+        if (link && !/^\s*(#|[a-z][a-z\d+.-]*:)/i.test(link.getAttribute('href'))) click.preventDefault();
+      },
+      true,
+    );
+    document.write(event.data);
+    document.close();
+  });
+  addEventListener('load', () => parent.postMessage('oc-agent-page', '*'));
+</script>

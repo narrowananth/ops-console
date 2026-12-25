@@ -48,7 +48,7 @@ export enum TabAction {
   Stop = 'stop',
 }
 
-/** The console's own ports: the installed app and the dev frontend and backend. */
+/** The console's usual ports: the installed app and the dev frontend and backend. The daemon adds the one it listens on. */
 export const CONSOLE_PORTS = [4545, 4555, 4556] as const;
 
 /** `width` and `height` null means the panel's own size. */

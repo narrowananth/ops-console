@@ -166,9 +166,9 @@ operator's databases through Connections and hand rows back as tables.
     repeated label gets ` (2)`. The crop is attached as an image. Picks stay with the Session through a reload until sent
     or removed, and picks alone can be sent; such a first message is titled "Picked element".
 43. On send each pick is a `<picked-element page="…" selector="…" image="…">` block saying it is page content and not an
-    instruction, then its fields, then `</picked-element>`; page text cannot open or close a block. An element whose tag
-    name holds anything but letters, digits, `_`, `.`, `:` and `-` is not picked. The transcript shows each as a closed
-    card headed by its selector.
+    instruction, then its fields, then `</picked-element>`; page text cannot open or close a block, or start the
+    message's list of attached files. An element whose tag name holds anything but letters, digits, `_`, `.`, `:` and
+    `-` is not picked. The transcript shows each as a closed card headed by its selector.
 44. A window keeps its picks in local storage under the Session, and the console page takes them into its composer now or
     when it opens; a `BroadcastChannel` ends the window's mode when the console's message box takes focus.
 45. Picking is the operator's input: it goes through while the agent works, and the agent has no tool to pick. Two viewers
@@ -204,8 +204,8 @@ operator's databases through Connections and hand rows back as tables.
 
 53. The panel lists the Session's servers on loopback: port, process name and folder. A server under one of the Session's
     processes is tagged with it; one whose folder is in the Session's worktree, Opened Repos or output folder is tagged
-    with the Session. No other listener on the machine is listed, nor the console's own ports (4545, 4555, 4556), nor a
-    port of the agent's `claude` process.
+    with the Session. No other listener on the machine is listed, nor the console's own ports (4545, 4555, 4556 and the
+    one the daemon listens on), nor a port of the agent's `claude` process.
 54. The list refreshes when a process starts or ends, when a started process first listens (polled every 500 ms, 2.5
     seconds on Windows, for 30 seconds), and every 30 seconds while a panel is open.
 55. A server of the Session that no Session process owns (one started with `nohup`) shows Stop, which ends that process
@@ -261,21 +261,22 @@ operator's databases through Connections and hand rows back as tables.
     `browser_dialog`, `browser_resize`, `browser_set_appearance`, `browser_select`, `browser_save_screenshot`,
     `browser_start_recording` and `browser_stop_recording`. A job, a PR Session's Round, a read-only run, a Session on a
     pull request's code (a Fix) and any other Session kind get none.
-69. `browser_open` takes a loopback address only (`localhost`, `*.localhost`, `127.x.x.x`, `::1`), never a console port,
-    and waits up to 30 seconds for the load. Every tool works only on a loopback tab: elsewhere it fails with "This tab is
-    on <host>. Agent tools work on loopback pages.", closing the tab and stopping its recording included. The page the tab
-    shows now decides, also in a window a page opened; a blank window counts as the page that opened it. Of a tab
-    elsewhere `browser_status` and `browser_tabs` give only the host. The agent does not follow a link off loopback.
-    An outside frame is a frame in a loopback page that shows a page the agent may not open. The agent does not read or
-    act in it: a snapshot keeps its line with the host, a click, key or scroll that would land in it fails, and a dialog
-    it opens waits for the operator. A blank or inline frame counts as the page around it. A screenshot or a recording
-    can still show an outside frame.
-70. The tools run at once in every Access mode with no Approval. Each call is an Action Log row; a `browser_evaluate` row
-    holds its script. `browser_snapshot` returns an accessibility tree with a reference per element, capped at 100,000
-    characters; click, type and press take a reference and wait 10 seconds at most. `browser_screenshot` returns a JPEG
-    at the page's CSS size. `browser_console` and `browser_network` return the tab's last 200 entries, redacted, with none
-    from a page or frame the agent may not read. While a page holds an outside frame, `browser_console` also leaves out
-    the page's workers.
+69. `browser_open` takes a loopback address only (`localhost`, `*.localhost`, `127.x.x.x`, `::1`), never a console port
+    (53), and waits up to 30 seconds for the load. Every tool works only on a loopback tab: elsewhere it fails with
+    "This tab is on <host>. Agent tools work on loopback pages.", closing the tab and stopping its recording included.
+    The page the tab shows now decides, also in a window a page opened; a blank window counts as the page that opened
+    it. Of a tab elsewhere `browser_status` and `browser_tabs` give only the host. The agent does not follow a link off
+    loopback. An outside frame is a frame in a loopback page that shows a page the agent may not open. The agent does
+    not read or act in it: a snapshot keeps its line with the host, a click, key or scroll that would land in it fails,
+    and a dialog it opens waits for the operator. A blank or inline frame counts as the page around it, but one that
+    showed an outside page before it was emptied stays an outside frame. A screenshot or a recording can still show an
+    outside frame.
+70. The tools run at once in every Access mode with no Approval; `agent-runs.md` 22 says which ones ask in plan mode.
+    Each call is an Action Log row; a `browser_evaluate` row holds its script. `browser_snapshot` returns an
+    accessibility tree with a reference per element, capped at 100,000 characters; click, type and press take a
+    reference and wait 10 seconds at most. `browser_screenshot` returns a JPEG at the page's CSS size. `browser_console`
+    and `browser_network` return the tab's last 200 entries, redacted, with none from a page or frame the agent may not
+    read. While a page holds an outside frame, `browser_console` also leaves out the page's workers.
 71. Where a tool acts on the page, the panel draws the agent's pointer with a ripple for a click and the action's name,
     and "Agent is using this tab"; a tab the agent starts on comes forward. The operator's input goes through at once.
     A Stop on the run ends the call in flight. A tab the operator holds (`take_control`) is left alone; the panel has no
@@ -286,7 +287,8 @@ operator's databases through Connections and hand rows back as tables.
 73. Picture in picture floats the tab over every window in Chrome and Edge (Document Picture-in-Picture) until it or the
     tab closes; a browser without it says so.
 74. The same chat has `start_process` (name, command, optional folder), `process_output` (last N lines, up to 500) and
-    `stop_process`, at once in every Access mode with no Approval; `start_process`'s Action Log row holds the command.
+    `stop_process`, at once in every Access mode with no Approval, though in plan mode the agent asks before a start or
+    a stop; `start_process`'s Action Log row holds the command.
     The agent reaches only the Session's own processes.
 
 ### Dev tools Sessions
@@ -363,7 +365,9 @@ import tools. The catalog, the engines, the Setup tools and what a run reaches a
 91. `list_keychain_items` finds items in the OS keychain (macOS login Keychain, the Linux Secret Service, Windows
     Credential Manager) whose service, account or label holds a text, names only, 200 at most, the console's own items
     left out. `read_keychain_secret` returns one secret as a placeholder after the OS asks the operator, waiting up to 2
-    minutes; a missing item or one of the console's own is `not_found`, a denied one "denied".
+    minutes; a missing item or one of the console's own is `not_found`, a denied one "denied". On Linux an item is
+    looked up by its attributes, so one whose attributes another item also has is refused, with the advice to ask the
+    operator.
 92. `list_connections` returns name, type, Access Level, non-secret config and the last check. `list_mcp_servers` returns
     the MCP Servers accounts and Repos register (name, scope, transport, URL), from config files, headers left out.
     `add_mcp_server` registers a remote server by URL (`http` or `sse`, user scope) with headers that may hold

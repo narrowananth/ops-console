@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
 import type { IncomingMessage, Server } from 'node:http';
-import { ErrorCode, isLoopbackHost } from '@ops-console/shared';
+import { AGENT_PAGE_PATH, ErrorCode, HTML_VIEWER_FORWARDER, isLoopbackHost } from '@ops-console/shared';
 import type { NextFunction, Request, Response } from 'express';
 
 /** Keep-alive past the 60 to 90 seconds a client may hold an idle connection, so the daemon never closes one about to be reused. */
@@ -14,6 +15,33 @@ const SECURITY_HEADERS: Record<string, string> = {
   'Referrer-Policy': 'no-referrer',
   'Cross-Origin-Resource-Policy': 'same-origin',
 };
+
+const scriptHash = (script: string): string => `'sha256-${createHash('sha256').update(script).digest('base64')}'`;
+
+/**
+ * The policy of the console page, `html` as built: script comes from the daemon's own files, and inline script only by
+ * hash, so markup that slips into the page runs nothing. A `blob:` frame is held to it too, so it admits the forwarder of
+ * the Viewer's HTML frame. `wasm-unsafe-eval` lets Graphviz draw. Styles, images, frames and requests are left open:
+ * a theme's CSS, a message's pictures and the Inspector dock need them.
+ */
+export function pagePolicy(html: string): string {
+  const inline = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(([, script = '']) =>
+    // A browser hashes the script with its line ends read as `\n`.
+    scriptHash(script.replace(/\r\n?/g, '\n')),
+  );
+  return [
+    `script-src 'self' 'wasm-unsafe-eval' ${[...inline, scriptHash(HTML_VIEWER_FORWARDER)].join(' ')}`,
+    "object-src 'none'",
+    "base-uri 'self'",
+    "frame-ancestors 'self'",
+  ].join('; ');
+}
+
+/**
+ * The policy of the page that frames an agent's HTML: any script, in a sandbox with an opaque origin, so the page never
+ * reaches the console even when it is not framed. The HTML brings a `<meta>` policy that says where it may load from.
+ */
+export const AGENT_PAGE_POLICY = "sandbox allow-scripts allow-forms; frame-ancestors 'self'";
 
 /** Why a request is refused before any route sees it, or null to let it through. */
 export type Refusal = { status: number; code: ErrorCode; message: string };
@@ -34,8 +62,20 @@ const opensHomePage = ({ method, url, headers }: IncomingMessage): boolean =>
   headers['sec-fetch-dest'] === 'document';
 
 /**
+ * An agent's page loading its own frame again, with `location.reload()`: its sandbox gives it an opaque origin, so the
+ * browser calls that cross-site too. The page is the same for everyone and holds no data, and its policy keeps every
+ * other site from framing it.
+ */
+const reloadsAgentPage = ({ method, url, headers }: IncomingMessage): boolean =>
+  method === 'GET' &&
+  url === AGENT_PAGE_PATH &&
+  headers['sec-fetch-mode'] === 'navigate' &&
+  headers['sec-fetch-dest'] === 'iframe';
+
+/**
  * The DNS-rebinding and cross-site checks. The `Host` must name this machine, since a page whose domain now resolves to
- * 127.0.0.1 sends its own domain; a browser request another site started is refused, all but opening the home page.
+ * 127.0.0.1 sends its own domain; a browser request another site started is refused, all but opening the home page and
+ * an agent's page loading itself again.
  * Clients that send no `Origin` or `Sec-Fetch-Site` (the CLI, the desktop app's main process, agents) are held to the
  * token alone.
  */
@@ -48,7 +88,7 @@ export function refusal(request: IncomingMessage): Refusal | null {
       message: 'The console answers only to addresses that name this machine.',
     };
   }
-  if (request.headers['sec-fetch-site'] === 'cross-site' && !opensHomePage(request)) {
+  if (request.headers['sec-fetch-site'] === 'cross-site' && !opensHomePage(request) && !reloadsAgentPage(request)) {
     return { status: 403, code: ErrorCode.CrossSite, message: 'Another site may not call the console.' };
   }
   const origin = request.headers.origin;

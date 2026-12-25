@@ -67,6 +67,9 @@ async function captured(ctx: Awaited<ReturnType<typeof start>>, host = fakeHost(
   return part;
 }
 
+const logged = async (ctx: Awaited<ReturnType<typeof start>>) =>
+  (await ctx.http.get(`/action-log?session_id=${ctx.id}`)).body.data;
+
 describe('HTML renders (html-renders-and-mcp-apps)', () => {
   it('publishes a page, lists it, and serves its document in a sandbox with the bootstrap first', async () => {
     const ctx = await start();
@@ -254,6 +257,31 @@ describe('MCP Apps (html-renders-and-mcp-apps)', () => {
     const failed = await ctx.http.post(`/sessions/${ctx.id}/mcp-apps/call-1/tools/call`, { name: 'save' });
     expect(failed.status).toBe(502);
     expect(failed.body.error.message).toBe('board is locked');
+    expect((await logged(ctx))[0]).toMatchObject({ outcome: 'failed', error_message: 'board is locked' });
+  });
+
+  it('writes an Action Log row before an app’s tool call runs, with secrets masked', async () => {
+    const ctx = await start();
+    const host = fakeHost();
+    const before: unknown[] = [];
+    const run = host.callTool;
+    host.callTool = async (...call) => {
+      before.push(...(await logged(ctx)));
+      return run(...call);
+    };
+    await captured(ctx, host);
+    await ctx.http.post(`/sessions/${ctx.id}/mcp-apps/call-1/tools/call`, {
+      name: 'save',
+      arguments: { id: 3, password: 'correct-horse' },
+    });
+    const row = { kind: 'query', target: 'demo', command: 'save {"id":3,"password":"[redacted]"}' };
+    expect(before).toMatchObject([{ ...row, outcome: 'pending' }]);
+    expect(await logged(ctx)).toMatchObject([{ ...row, outcome: 'ok' }]);
+    host.callTool = async () => ({ content: [{ type: 'text', text: 'no such board' }], isError: true });
+    await ctx.http.post(`/sessions/${ctx.id}/mcp-apps/call-1/tools/call`, { name: 'save' });
+    expect((await logged(ctx))[0]).toMatchObject({ outcome: 'failed', error_message: 'no such board' });
+    await ctx.http.post(`/sessions/${ctx.id}/mcp-apps/call-1/tools/call`, { name: 'secret' });
+    expect(await logged(ctx)).toHaveLength(2);
   });
 
   it('with no agent running, reaches only a server the console registered', async () => {
@@ -302,6 +330,26 @@ describe('MCP Apps (html-renders-and-mcp-apps)', () => {
     expect(prompt.split(close)).toHaveLength(2);
     expect(prompt.indexOf(close)).toBeGreaterThan(prompt.indexOf('another such line'));
     expect(withoutMcpAppNotes(prompt).trim()).toBe('what did I pick?');
+  });
+
+  it('keeps a message that starts with a note’s tag in view, with and without a note before it', async () => {
+    const ctx = await start();
+    await captured(ctx);
+    const typed = '<external_mcp_app_call-1>\nlook\n</external_mcp_app_call-1>\nwhat did I pick?';
+    ctx.daemon.sdk.script({ text: 'ok' }, { text: 'ok' });
+    await converse(ctx.daemon, ctx.id, typed);
+    await ctx.http.put(`/sessions/${ctx.id}/mcp-apps/call-1/model-context`, {
+      content: [{ type: 'text', text: 'Zoomed to March' }],
+    });
+    await converse(ctx.daemon, ctx.id, typed);
+    const [bare, noted] = ctx.daemon.sdk.calls.map((call) => call.prompt);
+    expect(noted).toContain('Zoomed to March');
+    for (const prompt of [bare, noted]) {
+      const shown = withoutMcpAppNotes(prompt ?? '');
+      expect(shown).toContain('look');
+      expect(shown).toContain('what did I pick?');
+      expect(shown).not.toContain('Zoomed to March');
+    }
   });
 
   it('refuses model context that is not text, or over 16 KiB', async () => {
