@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process';
-import { mkdtemp, readdir, readlink, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readdir, readFile, readlink, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { fakeAdminDaemon } from './admin-daemon';
-import { install, machine, makeRelease, opsConsole, REPO } from './helpers';
+import { install, type Machine, machine, makeRelease, opsConsole, REPO, run } from './helpers';
 import { serve } from './release-server';
 
 let release100: string;
@@ -20,6 +20,17 @@ beforeAll(async () => {
   ]);
 });
 
+/** The install by somebody whose shell is `shell`, with its output on a terminal through `script`, which runs $SHELL. */
+function installOnTerminal(m: Machine, shell: string, env: NodeJS.ProcessEnv = {}): Promise<string> {
+  const command = `env SHELL=/bin/${shell} sh '${path.join(REPO, 'install.sh')}'`;
+  const pipeline =
+    process.platform === 'darwin' ? `script -q /dev/null ${command} </dev/null` : `script -qec "${command}" /dev/null`;
+  return run('sh', ['-c', pipeline], { ...m.env, ...env }).then((result) => {
+    expect(result.code).toBe(0);
+    return result.stdout.replaceAll('\r', '');
+  });
+}
+
 const fileUrl = (dir: string) => ({ OPS_CONSOLE_RELEASE_URL: `file://${dir}` });
 
 // install.sh runs under sh; Windows installs through install.ps1.
@@ -33,7 +44,10 @@ describe.skipIf(process.platform === 'win32')('install.sh', () => {
     expect(await readlink(path.join(m.home, '.local/bin/ops-console'))).toBe(
       path.join(m.installDir, 'current/bin/ops-console'),
     );
+    // Nobody reads this install's output, so no shell profile changes; what it prints runs as printed.
     expect(result.stdout).toContain('export PATH="$HOME/.local/bin:$PATH"');
+    expect(result.stdout).toContain('Run: ~/.local/bin/ops-console start && ~/.local/bin/ops-console open');
+    expect(await readdir(m.home)).not.toContain('.zshrc');
     expect((await opsConsole(m, '--version')).stdout.trim()).toBe('1.0.0');
   });
 
@@ -42,6 +56,49 @@ describe.skipIf(process.platform === 'win32')('install.sh', () => {
     const result = await install(m, { PATH: `${path.join(m.home, '.local/bin')}:${m.env.PATH}` });
     expect(result.code).toBe(0);
     expect(result.stdout).not.toContain('export PATH');
+    expect(result.stdout).toContain('Run: ops-console start && ops-console open');
+  });
+
+  // The line and its mark are the ones the desktop app's Add to PATH writes (desktop/src/cli-command.ts).
+  it.each([
+    ['zsh', 'Darwin', '.zshrc', 'export PATH="$PATH:$HOME/.local/bin"'],
+    ['bash', 'Linux', '.bashrc', 'export PATH="$PATH:$HOME/.local/bin"'],
+    ['fish', 'Linux', '.config/fish/config.fish', 'fish_add_path --append --path $HOME/.local/bin'],
+  ])('in a terminal puts ~/.local/bin on the PATH of new %s shells on %s, once', async (shell, os, file, line) => {
+    const linux = os === 'Linux';
+    const m = await machine(linux ? await makeRelease('1.0.0', 'arm64', 'linux') : release100, 0);
+    const profile = path.join(m.home, file);
+    const env = { FAKE_UNAME_S: os };
+    // The first install is made without a terminal: in one it would start the console.
+    await install(m, env);
+    if (file === '.bashrc') await writeFile(profile, 'alias ll="ls -l"');
+
+    const first = await installOnTerminal(m, shell, env);
+    expect(first).toContain(`Added ${path.join(m.home, '.local/bin')} to your PATH in ${profile}`);
+    expect(first).toContain('Open a new terminal to use ops-console by its name.');
+    expect(first).toContain('Run: ~/.local/bin/ops-console start && ~/.local/bin/ops-console open');
+    const written = `\n# Added by Ops Console\n${line}\n`;
+    expect(await readFile(profile, 'utf8')).toBe(file === '.bashrc' ? `alias ll="ls -l"${written}` : written);
+
+    const again = await installOnTerminal(m, shell, env);
+    expect(again).not.toContain('Added ');
+    expect(again).toContain('Open a new terminal to use ops-console by its name.');
+    expect((await readFile(profile, 'utf8')).split(line)).toHaveLength(2);
+  });
+
+  it.each([
+    ['a shell it does not know', 'tcsh', 0o644],
+    ['a shell profile it cannot write', 'zsh', 0o444],
+  ])('in a terminal prints the line to add for %s', async (_, shell, mode) => {
+    const m = await machine(release100, 0);
+    const profile = path.join(m.home, '.zshrc');
+    await writeFile(profile, '# mine\n');
+    await chmod(profile, mode);
+    await install(m);
+    const printed = await installOnTerminal(m, shell);
+    expect(printed).toContain('Add this line to your shell profile:');
+    expect(printed).not.toContain('Added ');
+    expect(await readFile(profile, 'utf8')).toBe('# mine\n');
   });
 
   it('makes no link and prints no PATH hint when OPS_CONSOLE_NO_LINK is set, and leaves an existing link alone', async () => {
@@ -221,7 +278,7 @@ describe.skipIf(process.platform === 'win32')('install.sh', () => {
       const result = await install(m, env);
       expect(result.code).toBe(0);
       expect(result.stdout).toContain('Administrator access waits for your sudo password');
-      expect(result.stdout).toContain('the first ops-console start in a terminal asks for it');
+      expect(result.stdout).toContain('the first ~/.local/bin/ops-console start in a terminal asks for it');
     },
   );
 

@@ -4,7 +4,7 @@
 # OPS_CONSOLE_CHANNEL       stable (the default) or nightly: the track whose newest release installs
 # OPS_CONSOLE_VERSION       install this version instead of the track's newest
 # OPS_CONSOLE_RELEASE_URL   fetch the release files from this folder instead of GitHub
-# OPS_CONSOLE_NO_LINK       make no link in ~/.local/bin and print no PATH hint
+# OPS_CONSOLE_NO_LINK       make no link in ~/.local/bin, add nothing to PATH and print no PATH hint
 # OPS_CONSOLE_NO_ADMIN      turn Administrator access off (`ops-console admin off`); it stays off until `ops-console admin on`
 # OPS_CONSOLE_DESKTOP       1 installs the desktop app too without asking; OPS_CONSOLE_NO_DESKTOP skips the question
 # OPS_CONSOLE_NO_OPEN       leave the console closed after the first install
@@ -195,13 +195,37 @@ if [ "$previous" != "$version" ]; then
   done
 fi
 
+# Puts ~/.local/bin on the PATH of new terminals: the line and the mark the desktop app's Add to PATH writes, once.
+# Fails for a shell whose profile it does not know, and for a profile it cannot write.
+add_to_path() {
+  shell=${SHELL:-$( [ "$platform" = darwin ] && echo zsh || echo bash )}
+  line='export PATH="$PATH:$HOME/.local/bin"'
+  case "${shell##*/}/$platform" in
+    zsh/*) profile=${ZDOTDIR:-$HOME}/.zshrc ;;
+    bash/linux) profile=$HOME/.bashrc ;;
+    fish/*) profile=$HOME/.config/fish/config.fish line='fish_add_path --append --path $HOME/.local/bin' ;;
+    *) return 1 ;;
+  esac
+  grep -qF "$line" "$profile" && return 0
+  mkdir -p "${profile%/*}" && printf '\n# Added by Ops Console\n%s\n' "$line" >>"$profile" || return 1
+  echo "Added $bin_dir to your PATH in $profile"
+}
+
 echo "Installed ops-console $version"
+# The command as this terminal finds it: a new PATH reaches only the terminals opened after it.
+run=ops-console
 if [ -z "${OPS_CONSOLE_NO_LINK:-}" ]; then
   case ":$PATH:" in
     *":$bin_dir:"*) ;;
     *)
-      echo "$bin_dir is not on your PATH. Add this line to your shell profile:"
-      echo "  export PATH=\"\$HOME/.local/bin:\$PATH\""
+      run='~/.local/bin/ops-console'
+      # Only with somebody at the terminal to read which file changed.
+      if [ -t 1 ] && add_to_path 2>/dev/null; then
+        echo "Open a new terminal to use ops-console by its name."
+      else
+        echo "$bin_dir is not on your PATH. Add this line to your shell profile:"
+        echo "  export PATH=\"\$HOME/.local/bin:\$PATH\""
+      fi
       ;;
   esac
 fi
@@ -213,9 +237,9 @@ fi
 cli=$install_dir/current/bin/ops-console
 if [ -n "${OPS_CONSOLE_NO_ADMIN:-}" ]; then
   if "$cli" admin off >/dev/null 2>&1; then
-    echo "Administrator access is off, as OPS_CONSOLE_NO_ADMIN asked. Turn it on with: ops-console admin on"
+    echo "Administrator access is off, as OPS_CONSOLE_NO_ADMIN asked. Turn it on with: $run admin on"
   else
-    echo "Administrator access could not be turned off; run: ops-console admin off"
+    echo "Administrator access could not be turned off; run: $run admin off"
   fi
 fi
 
@@ -292,10 +316,10 @@ if [ -z "${OPS_CONSOLE_NO_ADMIN:-}" ] && [ -z "$previous" ]; then
         "$cli" open || true
       fi
     else
-      echo "ops-console did not start; run: ops-console start"
+      echo "ops-console did not start; run: $run start"
     fi
   else
-    echo "Administrator access waits for your sudo password, unless you turned it off: the first ops-console start in a terminal asks for it."
+    echo "Administrator access waits for your sudo password, unless you turned it off: the first $run start in a terminal asks for it."
   fi
 fi
-echo "Run: ops-console start && ops-console open"
+echo "Run: $run start && $run open"

@@ -17,13 +17,11 @@ Find the message you see, then follow the fix. Run `ops-console doctor` first: i
 
 ### The command is not found
 
-On macOS and Linux, `~/.local/bin` is not on your PATH. Add this line to `~/.zshrc` or `~/.bashrc`, then open a new terminal:
+Open a new terminal first: the installer's change to PATH does not reach the one it ran in. On macOS and Linux, if that does not help, `~/.local/bin` is not on your PATH. Add this line to `~/.zshrc` or `~/.bashrc`, then open another terminal:
 
 ```
 export PATH="$HOME/.local/bin:$PATH"
 ```
-
-On Windows, open a new terminal.
 
 ## The console won't start
 

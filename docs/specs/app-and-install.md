@@ -17,7 +17,10 @@ optional window onto that daemon.
 1. `curl -fsSL <install url> | sh` on macOS (arm64, x64) or Linux (glibc x64, arm64) downloads
    `ops-console-<os>-<arch>.tar.gz` and `checksums.txt`, checks the SHA-256, extracts to
    `~/.ops-console/versions/<version>`, points `~/.ops-console/current` at it and links `~/.local/bin/ops-console`. It
-   needs no sudo and writes only under the home folder. When `~/.local/bin` is not on `PATH` it prints the line to add.
+   needs no sudo and writes only under the home folder. When `~/.local/bin` is not on `PATH`, a run in a terminal adds
+   it for new terminals and names the file: one marked line, the one Add to PATH writes, in `.zshrc`, in `.bashrc` on
+   Linux or in fish's `config.fish`. Outside a terminal, for another shell or a file it cannot write, it prints the line
+   to add. The commands it names then start with `~/.local/bin/`, so they run as printed.
 2. The release it takes: `OPS_CONSOLE_RELEASE_URL` (a folder), else `OPS_CONSOLE_VERSION`, else the newest release of
    `OPS_CONSOLE_CHANNEL` (`stable`, the default, or `nightly`). The newest nightly comes from the `update-feed`
    release's `nightly.json`, else the releases API.
@@ -29,7 +32,8 @@ optional window onto that daemon.
 4. Any other OS or CPU, musl Linux, or macOS before 13.5 stops the script non-zero and names the reason. A shell under
    Rosetta on Apple silicon installs the arm64 build.
 5. Installing over a version keeps the current and the previous version folders and removes older ones.
-6. `OPS_CONSOLE_NO_LINK` makes no link and prints no PATH hint. `OPS_CONSOLE_NO_ADMIN` runs `ops-console admin off`.
+6. `OPS_CONSOLE_NO_LINK` makes no link, adds nothing to PATH and prints no PATH hint. `OPS_CONSOLE_NO_ADMIN` runs
+   `ops-console admin off`.
 7. A first install at a terminal at the machine (not over SSH; on Linux with a display) asks whether to install the
    Desktop app too, then starts the console (asking for the sudo password while Administrator access waits) and opens
    it. `OPS_CONSOLE_DESKTOP=1` installs the Desktop app without asking, `OPS_CONSOLE_NO_DESKTOP` never asks and

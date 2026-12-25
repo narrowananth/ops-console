@@ -33,6 +33,8 @@ ops-console start
 ops-console open
 ```
 
+If the installer adds `~/.local/bin` to your PATH, open a new terminal before the first `ops-console`.
+
 </div>
 <div data-os="Linux">
 
@@ -42,7 +44,7 @@ ops-console start
 ops-console open
 ```
 
-If the installer says `~/.local/bin` is not on your PATH, add the line it prints to your shell profile. Homebrew on Linux works with the macOS commands.
+If the installer adds `~/.local/bin` to your PATH, open a new terminal before the first `ops-console`. If it says the folder is not on your PATH, add the line it prints to your shell profile first. Homebrew on Linux works with the macOS commands.
 
 </div>
 <div data-os="Windows">
