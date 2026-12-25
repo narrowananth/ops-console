@@ -1,4 +1,11 @@
-import { AccessLevel, CONNECTION_TYPES, ConnectorId, HealthStatus, isSecretReference } from '@ops-console/shared';
+import {
+  AccessLevel,
+  CONNECTION_TYPES,
+  ConnectorId,
+  HealthStatus,
+  InteractionMode,
+  isSecretReference,
+} from '@ops-console/shared';
 import { REDACTED } from '../action-log/redact';
 
 /** A shorter value would hit ordinary words. */
@@ -8,8 +15,8 @@ const MIN_LENGTH = 6;
 const SECRET_FIELD = /(?:token|secret|password|passwd|private_key|api_?key)$/i;
 
 /**
- * Fields that hold one of the console's own fixed words: a Connection's type, Access Level and status, and a
- * Connector's id. Such a word is never a secret, though a stored secret may be the same word, as `postgres` often is for
+ * Fields that hold one of the console's own fixed words: a Connection's type, Access Level and status, a
+ * Connector's id and a Session's Interaction mode. Such a word is never a secret, though a stored secret may be the same word, as `postgres` often is for
  * a local Postgres; the field keeps it, and the secret is masked everywhere else.
  */
 const FIXED_FIELDS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
@@ -18,6 +25,7 @@ const FIXED_FIELDS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['status', new Set<string>(Object.values(HealthStatus))],
   ['id', new Set<string>(Object.values(ConnectorId))],
   ['connector', new Set<string>(Object.values(ConnectorId))],
+  ['interaction_mode', new Set<string>(Object.values(InteractionMode))],
 ]);
 
 /**

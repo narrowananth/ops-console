@@ -71,6 +71,12 @@ describe('masking stored secrets', () => {
     // A local Postgres often has `postgres` as its password.
     rememberSecret('postgres');
     rememberSecret('datadog');
+    // A local ClickHouse often has `default` as its password; a Session's Interaction mode is `default` too.
+    rememberSecret('default');
+    expect(maskJsonValue({ interaction_mode: 'default', title: 'default' })).toEqual({
+      interaction_mode: 'default',
+      title: '[redacted]',
+    });
     expect(
       maskJsonValue({
         type: 'postgres',
