@@ -77,7 +77,12 @@ async function withGrafana(config: Record<string, unknown> = LEGACY_LOKI) {
   const keychain = new FakeKeychain();
   await grafana.signedIn(keychain);
   const ctx = await startMonitor({ hosts: { grafana: grafana.url }, keychain });
-  setConnector(ctx.store, ConnectorId.LokiLogs, { status: HealthStatus.Ok, config: JSON.stringify(config) });
+  // Checked just now: a list read checks a Connector with no recent check in the background, which calls this Grafana.
+  setConnector(ctx.store, ConnectorId.LokiLogs, {
+    status: HealthStatus.Ok,
+    config: JSON.stringify(config),
+    lastCheckedAt: new Date().toISOString(),
+  });
   return { ctx, grafana, keychain };
 }
 
