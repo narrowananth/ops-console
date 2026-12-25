@@ -1,6 +1,6 @@
 {
   "name": "@ops-console/desktop",
-  "version": "3.0.3",
+  "version": "3.1.3",
   "private": true,
   "type": "module",
   "description": "Ops Console in a window of its own",
