@@ -209,7 +209,8 @@ export class BrowserToolsService {
         else if (target.selector !== undefined) await page.locator(target.selector).first().waitFor({ state, timeout });
         else if (target.url !== undefined) {
           const part = target.url;
-          await page.waitForURL((url) => url.href.includes(part) !== target.gone, { timeout, waitUntil: 'commit' });
+          const held = !target.gone;
+          await page.waitForURL((url) => url.href.includes(part) === held, { timeout, waitUntil: 'commit' });
         } else await page.waitForLoadState('load', { timeout });
       } catch (error) {
         if (error instanceof Error && error.name === 'TimeoutError') {
