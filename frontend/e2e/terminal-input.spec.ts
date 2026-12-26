@@ -3,7 +3,8 @@ import { type APIRequestContext, expect, type Locator, type Page, test } from '@
 import { DAEMON_FILE } from './global-setup';
 
 // A Session's terminals take the mouse and the keys an operator gives them: a click focuses the terminal clicked, the
-// wheel scrolls its output, the copy and paste keys work, and each draws as one surface.
+// wheel scrolls its output, the copy and paste keys work, and each draws as one surface, on the graphics chip where
+// there is one.
 
 const daemon: { url: string; token: string } = JSON.parse(readFileSync(DAEMON_FILE, 'utf8'));
 const auth = { Authorization: `Bearer ${daemon.token}` };
@@ -153,6 +154,122 @@ test('the copy key copies the selection and the paste key types into the shell',
   await expect(first.locator('.xterm-rows')).toContainText('echo pasted-$((4+4))');
   await page.keyboard.press('Enter');
   await expect(row(first, 'pasted-8')).toHaveCount(1, shellStarts);
+});
+
+/**
+ * The Session open, with its dock showing one shell drawn on the chip. The suite's Chrome draws on the CPU, where a
+ * terminal stays text: here it gives a graphics chip's name.
+ */
+async function dockOnChip(page: Page, request: APIRequestContext): Promise<{ dock: Locator; first: Locator }> {
+  await page.addInitScript(() => {
+    const real = WebGL2RenderingContext.prototype.getParameter;
+    WebGL2RenderingContext.prototype.getParameter = function (name: number) {
+      const unmaskedRenderer = 0x9246;
+      return name === unmaskedRenderer ? 'A graphics chip' : real.call(this, name);
+    };
+  });
+  const id = await newSession(request);
+  await page.goto(`${daemon.url}/sessions?session=${id}#token=${daemon.token}`);
+  await page.getByRole('button', { name: 'Session', exact: true }).waitFor();
+  await page.getByRole('button', { name: /^Terminals( \d+)?$/ }).click();
+  const dock = page.getByRole('region', { name: 'Terminals' });
+  await dock.getByRole('button', { name: 'New terminal' }).last().click();
+  await expect(dock.getByTitle(/^Running · started/)).toBeVisible(shellStarts);
+  const first = terminalAt(dock, 0);
+  await expect(drawing(first)).toBeVisible();
+  await expect(first.locator('.xterm-rows')).toHaveCount(0);
+  return { dock, first };
+}
+
+/** What a terminal draws on the chip, on top of its links' own canvas. */
+const drawing = (terminal: Locator) => terminal.locator('.xterm-screen canvas').last();
+
+test('a terminal on show draws on the graphics chip, and as text while hidden and once the chip drops it', async ({
+  page,
+  request,
+}) => {
+  test.slow();
+  const { dock, first } = await dockOnChip(page, request);
+  await first.locator('.xterm-screen').click();
+  await page.keyboard.type('echo drawn-$((3+4))\n');
+
+  // Another terminal hides it.
+  await dock.getByRole('button', { name: 'New terminal' }).last().click();
+  await expect(drawing(terminalAt(dock, 1))).toBeVisible(shellStarts);
+  await expect(first.locator('.xterm-rows')).toContainText('drawn-7', shellStarts);
+  await expect(drawing(first)).toHaveCount(0);
+
+  await dock.getByRole('tablist', { name: 'Processes' }).getByRole('tab').first().click();
+  await expect(drawing(first)).toBeVisible();
+  await expect(first.locator('.xterm-rows')).toHaveCount(0);
+
+  await drawing(first).evaluate((canvas: HTMLCanvasElement) =>
+    canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext(),
+  );
+  await expect(row(first, 'drawn-7')).toBeVisible({ timeout: 10_000 });
+  // Text is wider than what the chip draws: the shell has the size that fits now, so a full line stays on one row,
+  // inside the terminal.
+  await first.locator('.xterm-screen').click();
+  await page.keyboard.type("printf 'x%.0s' $(seq $(tput cols)); echo; echo full-$((3+4))\n");
+  await expect(row(first, 'full-7')).toBeVisible(shellStarts);
+  const line = row(first, 'x+');
+  await expect(line).toHaveCount(1);
+  const right = async (part: Locator) => part.evaluate((element) => element.getBoundingClientRect().right);
+  expect(await right(line)).toBeLessThanOrEqual(await right(first));
+});
+
+test('a terminal on the graphics chip fits its box again on a screen of another density', async ({ page, request }) => {
+  const chrome = await page.context().newCDPSession(page);
+  const density = (deviceScaleFactor: number) =>
+    chrome.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor, mobile: false });
+  await density(1.5);
+  const { first } = await dockOnChip(page, request);
+  const besideColumns = () =>
+    first.locator('.xterm').evaluate((terminal) => {
+      const width = (element: Element | null) => element?.getBoundingClientRect().width ?? Number.NaN;
+      return width(terminal.parentElement) - width(terminal.querySelector('.xterm-screen'));
+    });
+
+  // The columns have another width here. Chrome's emulation leaves out the event a real screen sends.
+  await density(1);
+  await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+  // The scroll bar's 14 pixels and less than one more column.
+  await expect.poll(besideColumns).toBeLessThan(22);
+  expect(await besideColumns()).toBeGreaterThanOrEqual(14);
+});
+
+test('a letter the graphics chip drew before its font arrived is drawn again in that font', async ({
+  page,
+  request,
+}) => {
+  let arrive = () => {};
+  const arrived = new Promise<void>((resolve) => {
+    arrive = resolve;
+  });
+  await page.route(/jetbrains-mono.*\.woff2?$/, async (route) => {
+    await arrived;
+    await route.continue();
+  });
+  const { dock, first } = await dockOnChip(page, request);
+  await first.locator('.xterm-screen').click();
+  await page.keyboard.type('clear; echo agjlrQW; sleep 60\n');
+  // The letters are out once the program after them runs in front.
+  await expect(dock.getByText('sleep').first()).toBeVisible(shellStarts);
+  // Playwright's own screenshot waits for the fonts.
+  const chrome = await page.context().newCDPSession(page);
+  const box = await first.locator('.xterm-screen').boundingBox();
+  if (box === null) throw new Error('no terminal');
+  const firstLetters = async () =>
+    (await chrome.send('Page.captureScreenshot', { clip: { x: box.x, y: box.y, width: 40, height: 14, scale: 1 } }))
+      .data;
+  let before = '';
+  await expect(async () => {
+    before = await firstLetters();
+    await page.waitForTimeout(500);
+    expect(await firstLetters()).toBe(before);
+  }).toPass(shellStarts);
+  arrive();
+  await expect.poll(firstLetters).not.toBe(before);
 });
 
 for (const theme of ['ops-console', 'orchid', 'grove', 'ocean', 'ember', 'iris']) {

@@ -1,6 +1,6 @@
 import { WS_PROTOCOL } from '@ops-console/shared';
 import '@xterm/xterm/css/xterm.css';
-import type { ILink, Terminal } from '@xterm/xterm';
+import type { ILink, ITerminalAddon, Terminal } from '@xterm/xterm';
 import { type MutableRefObject, useEffect, useRef } from 'react';
 import { DISPLAY_ZOOM, useUi } from '../../app/ui-store';
 import { type TerminalLook, useTerminalLook } from '../../appearance/terminal-look';
@@ -16,6 +16,22 @@ const FIND_MATCH = '#5c4a1e';
 const FIND_ACTIVE = '#b5651d';
 
 const SCROLLBACK_LINES = 5000;
+
+/** The names WebGL gives a renderer that runs on the CPU: Chrome's, Mesa's and Windows' own. */
+const SOFTWARE_RENDERER = /swiftshader|llvmpipe|softpipe|basic render/i;
+let graphicsChip: boolean | undefined;
+
+/** Whether WebGL draws on a graphics chip here, asked once. Without one it draws on the CPU, and saves nothing. */
+function hasGraphicsChip(): boolean {
+  if (graphicsChip === undefined) {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    const names = gl?.getExtension('WEBGL_debug_renderer_info');
+    graphicsChip =
+      gl !== null && !SOFTWARE_RENDERER.test(String(gl.getParameter(names?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER)));
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  }
+  return graphicsChip;
+}
 
 /**
  * What a press does to the clipboard off macOS, where Ctrl+C and Ctrl+V are the shell's: Ctrl+Shift+C, and Ctrl+C
@@ -116,6 +132,9 @@ function linksOn(terminal: Terminal, row: number, open: (link: TerminalLink) => 
  * for a caller that sends more, `controlRef` the screen's menu actions. `onLink` gets a link the operator Cmd-clicked
  * (Ctrl-click off a Mac). A `hidden` view is invisible but keeps its box, its socket and its screen, so showing it
  * again costs nothing and xterm can measure it. xterm loads on first use, so it stays out of the main bundle.
+ *
+ * A view on show draws on the graphics chip, where there is one. A hidden one draws as text: Chrome keeps 16 drawings on
+ * the chip and drops the oldest.
  */
 export function XtermView({
   path,
@@ -144,7 +163,13 @@ export function XtermView({
   const host = useRef<HTMLDivElement>(null);
   const latest = useRef({ onMessage, onLink, onTitle, onFindResults });
   latest.current = { onMessage, onLink, onTitle, onFindResults };
-  const screen = useRef<{ focus(): void; fit(): void; restyle(zoom: number, look: TerminalLook): void } | null>(null);
+  const screen = useRef<{
+    focus(): void;
+    fit(): void;
+    /** Draws on the graphics chip while on show, as text while hidden. */
+    show(shown: boolean): void;
+    restyle(zoom: number, look: TerminalLook): void;
+  } | null>(null);
   const hiddenNow = useRef(hidden);
   hiddenNow.current = hidden;
   // xterm reads the pointer in window pixels and its cells in its own: it is drawn unzoomed, with the display size in
@@ -172,10 +197,11 @@ export function XtermView({
 
     void (async () => {
       const credential = sessionToken();
-      const [{ Terminal }, { FitAddon }, { SearchAddon }] = await Promise.all([
+      const [{ Terminal }, { FitAddon }, { SearchAddon }, webgl] = await Promise.all([
         import('@xterm/xterm'),
         import('@xterm/addon-fit'),
         import('@xterm/addon-search'),
+        hasGraphicsChip() ? import('@xterm/addon-webgl') : null,
       ]);
       if (disposed || credential === null) return;
       const ws = new WebSocket(url, [WS_PROTOCOL, credential]);
@@ -236,7 +262,29 @@ export function XtermView({
         }
         return !dispatchPress(event);
       });
+      let onChip: ITerminalAddon | null = null;
+      const show = (shown: boolean) => {
+        if (!shown) {
+          // xterm draws as text again once the addon is gone.
+          onChip?.dispose();
+          onChip = null;
+        } else if (webgl && !onChip) {
+          const addon = new webgl.WebglAddon();
+          // The chip was reset, or the browser dropped this drawing: text, until the view is next shown.
+          addon.onContextLoss(() => show(false));
+          try {
+            terminal.loadAddon(addon);
+            onChip = addon;
+          } catch {
+            addon.dispose();
+          }
+        }
+      };
+      show(!hiddenNow.current);
       fit.fit();
+      // The chip keeps each letter as first drawn, so one drawn before its font arrived is drawn again.
+      const drawAgain = () => terminal.clearTextureAtlas();
+      document.fonts.addEventListener('loadingdone', drawAgain);
       const send = (message: object) => {
         if (interactive && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
       };
@@ -244,29 +292,31 @@ export function XtermView({
       screen.current = {
         focus: () => terminal.focus(),
         fit: () => fit.fit(),
+        show,
         restyle: (next, style) => {
-          const before = `${terminal.cols}x${terminal.rows}`;
           terminal.options.fontSize = style.fontSize * next;
           terminal.options.fontFamily = style.fontFamily;
           terminal.options.theme = style.colors ?? { background: TERMINAL_BG };
           fit.fit();
-          if (`${terminal.cols}x${terminal.rows}` !== before) sendSize();
         },
       };
+      const sized = terminal.onResize(sendSize);
       ws.addEventListener('open', sendSize);
       if (ws.readyState === WebSocket.OPEN) sendSize();
-      // The terminal fills its box, and the program redraws at the new size whenever the box changes.
+      // The terminal fills its box, and the program redraws at the new size whenever the box changes, or the cells do:
+      // the chip draws them in whole pixels, so their size follows the screen's density. A hidden one fits when shown.
       const resized = new ResizeObserver(() => {
-        const before = `${terminal.cols}x${terminal.rows}`;
+        if (hiddenNow.current) return;
         const cols = terminal.cols;
         const range = terminal.getSelectionPosition();
         fit.fit();
         // xterm drops the selection when its rows change, as when the find bar opens: find steps on from it.
         if (range && terminal.cols === cols && !terminal.hasSelection() && range.start.y === range.end.y)
           terminal.select(range.start.x, range.start.y, range.end.x - range.start.x);
-        if (`${terminal.cols}x${terminal.rows}` !== before) sendSize();
       });
       resized.observe(node);
+      const cells = node.querySelector('.xterm-screen');
+      if (cells) resized.observe(cells);
       // Chunks that arrive within a frame are written together.
       let queued: string[] = [];
       let frame = 0;
@@ -346,6 +396,8 @@ export function XtermView({
         counted.dispose();
         linked.dispose();
         resized.disconnect();
+        sized.dispose();
+        document.fonts.removeEventListener('loadingdone', drawAgain);
         terminal.dispose();
         screen.current = null;
         if (controlRef) controlRef.current = null;
@@ -367,6 +419,7 @@ export function XtermView({
 
   // A view shown again takes the keyboard and the size its box has now.
   useEffect(() => {
+    screen.current?.show(!hidden);
     if (hidden) return;
     screen.current?.fit();
     if (interactive) screen.current?.focus();
