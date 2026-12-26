@@ -21,7 +21,7 @@ import {
   ToolListChangedNotificationSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
-import { provenRuntime } from '../common/data-dir';
+import { provenRuntime } from '../common/daemon-proof';
 
 /** What the bridge gets from the Keychain through `mcp-exec`, as the Google bridge gets its sign-in. */
 export const BRIDGE_ENV = {

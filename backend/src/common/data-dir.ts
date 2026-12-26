@@ -6,7 +6,6 @@ import {
   OPEN_PAGES_DIR,
   parseLock,
   type Runtime,
-  runtimeSchema,
   startedAsHolder,
   startTicks,
 } from '@ops-console/shared';
@@ -68,9 +67,6 @@ async function holds(holder: LockHolder, startedAt: StartTimeReader): Promise<bo
   return actual === null || startedAsHolder(holder.started_at, actual);
 }
 
-/** `ps -o lstart=` on macOS and Linux; on Windows WMI, which tells an elevated process's start to any program. */
-export const processStartedAt = (pid: number): Promise<number | null> => readStart(pid).catch(() => null);
-
 /**
  * The module by its name: to find a cmdlet no loaded module has, PowerShell reads every module installed, slowly while
  * it has no cache of them.
@@ -78,20 +74,23 @@ export const processStartedAt = (pid: number): Promise<number | null> => readSta
 const START_SCRIPT =
   'Import-Module CimCmdlets; (Get-CimInstance Win32_Process -Filter "ProcessId = $env:OC_PID").CreationDate.ToUniversalTime().ToString("o")';
 
-/** Rejects with the reason when the OS can't tell. */
-async function readStart(pid: number): Promise<number> {
-  const windows = process.platform === 'win32';
-  const text = windows
-    ? await powershell(START_SCRIPT, 30_000, { OC_PID: String(pid) })
-    : (
-        await execProgram('ps', ['-o', 'lstart=', '-p', String(pid)], {
-          env: { ...process.env, LC_ALL: 'C' },
-          timeout: 5_000,
-        })
-      ).stdout;
-  const at = Date.parse(text.trim());
-  if (Number.isNaN(at)) throw new Error(`${windows ? 'PowerShell' : 'ps'} did not say when it started`);
-  return at;
+/** `ps -o lstart=` on macOS and Linux; on Windows WMI, which tells an elevated process's start to any program. */
+export async function processStartedAt(pid: number): Promise<number | null> {
+  try {
+    const text =
+      process.platform === 'win32'
+        ? await powershell(START_SCRIPT, 30_000, { OC_PID: String(pid) })
+        : (
+            await execProgram('ps', ['-o', 'lstart=', '-p', String(pid)], {
+              env: { ...process.env, LC_ALL: 'C' },
+              timeout: 5_000,
+            })
+          ).stdout;
+    const at = Date.parse(text.trim());
+    return Number.isNaN(at) ? null : at;
+  } catch {
+    return null;
+  }
 }
 
 function isRunning(pid: number): boolean {
@@ -111,44 +110,6 @@ export async function writeRuntimeFile(dataDir: string, runtime: Runtime): Promi
   await chmod(temp, 0o600);
   await rename(temp, file);
   return () => rm(file, { force: true });
-}
-
-/** The lock `provenRuntime` last said yes to, so a bridge asks the OS once and not at every call. */
-let proven: string | null = null;
-
-/**
- * The daemon a bridge may send the session token to: the one `runtimeFile` names, while that process holds the lock
- * beside it. A crash leaves the file behind and its port free for any program. Rejects when the OS can't tell when the
- * process started, so the agent reads that and not that the console is stopped.
- */
-export async function provenRuntime(runtimeFile: string): Promise<Runtime | null> {
-  let runtime: Runtime;
-  let lock: string;
-  try {
-    runtime = runtimeSchema.parse(JSON.parse(await readFile(runtimeFile, 'utf8')));
-    lock = await readFile(path.join(path.dirname(runtimeFile), DAEMON_LOCK_FILE), 'utf8');
-  } catch {
-    return null;
-  }
-  const holder = parseLock(lock);
-  if (holder?.pid !== runtime.pid || !isRunning(holder.pid)) return null;
-  if (lock !== proven && !(await holds(holder, startedAtOrThrow))) return null;
-  proven = lock;
-  return runtime;
-}
-
-async function startedAtOrThrow(pid: number): Promise<number> {
-  try {
-    return await readStart(pid);
-  } catch (error) {
-    // It ended while the OS was asked.
-    if (!isRunning(pid)) return Number.POSITIVE_INFINITY;
-    const { killed, stderr, message } = error as Error & { killed?: boolean; stderr?: string };
-    const reason = killed ? 'the system gave no answer in time' : (stderr?.trim() || message).split('\n')[0]?.trim();
-    throw new Error(
-      `Could not check that process ${pid} is the Ops Console daemon, so nothing was sent to it: ${reason}`,
-    );
-  }
 }
 
 /** Removes what a daemon that crashed left with its token in it: the runtime file and the pages `open` wrote. */

@@ -171,13 +171,17 @@ optional window onto that daemon.
 34. `daemon.lock` holds the pid and when that process started. A live holder stops the new daemon before it opens
     `state.db`, with a log line naming the folder and the pid. A dead pid, or a live pid that started at another time,
     is taken over. A clean stop removes the lock.
-    - The CLI, the Desktop app, the Hosted bridge, the helper that hands Codex and Cursor the console's tools and a
-      Linux terminal's `$BROWSER` program send the Session token, and the CLI the sudo password, only while the process
-      `runtime.json` names is alive and is the one that took the lock. Otherwise no daemon runs, as far as they can say.
-      A lock from an older version that lacks the start time goes by pid alone.
+    - The CLI, the Desktop app and a Linux terminal's `$BROWSER` program send the Session token, and the CLI the sudo
+      password, only while the process `runtime.json` names is alive and is the one that took the lock. Otherwise no
+      daemon runs, as far as they can say. A lock from an older version that lacks the start time goes by pid alone.
     - When the OS can't say when that process started, a CLI command sends and changes nothing, prints "Could not check
       that process <pid> is the Ops Console daemon, so nothing was sent to it and nothing was changed:" with the reason,
-      and exits 1. The Hosted bridge and the tools helper send nothing either, and answer the agent in the same words.
+      and exits 1.
+    - Before each request to the daemon, the Hosted bridge and the Console tools bridge ask `GET /api/health` with no
+      token and a random `x-ops-console-challenge`. The 401 carries `x-ops-console-proof`, the challenge's HMAC-SHA256
+      keyed with the Session token. A program without the right proof gets nothing more, and the agent reads that the
+      console is not running. They do not ask the OS: on Windows that starts PowerShell, which held a run's first tool
+      call for 18 seconds and more.
 35. An empty data folder gets `state.db` with every migration; a later start applies only new ones. A failing migration
     rolls back, the daemon exits and the log names it. A `state.db` that is corrupt or not a database stops the start
     with one line: the file, how to start over, where the pre-update copy is, and `ops-console doctor`.

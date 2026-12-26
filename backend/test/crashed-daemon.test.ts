@@ -6,26 +6,28 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { promisify } from 'node:util';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { CONSOLE_BRIDGE_ENV, runConsoleToolsBridge } from '../src/agent/console-tools-bridge';
+import { CHALLENGE_HEADER, daemonProof, PROOF_HEADER, provenRuntime } from '../src/common/daemon-proof';
 import { BRIDGE_ENV, runHostedBridge } from '../src/mcp/hosted-bridge';
 import { PROCESS_ID_VAR, writeBrowserScript } from '../src/processes/terminal-browser';
-import { tempDir } from './helpers';
+import { startTestDaemon, tempDir } from './helpers';
 
-const stops: (() => void)[] = [];
-afterEach(() => {
-  for (const stop of stops.splice(0)) stop();
-  vi.unstubAllEnvs();
+const stops: (() => unknown)[] = [];
+afterEach(async () => {
+  for (const stop of stops.splice(0)) await stop();
 });
 
 /**
  * The data folder of a daemon that crashed: since then another program took its port, and the OS gave its pid to a
- * process that started later, which this test's own process stands in for. `asked` is what reached the port.
+ * process that started later, which this test's own process stands in for. `asked` is what reached the port, whose
+ * program answers a challenge as well as it can without the token.
  */
 async function crashed(ticks = ''): Promise<{ dir: string; runtimeFile: string; asked: string[] }> {
   const asked: string[] = [];
   const other = createServer((request, response) => {
     asked.push(`${request.method} ${request.url} ${request.headers.authorization}`);
+    response.setHeader(PROOF_HEADER, daemonProof('a-guess', String(request.headers[CHALLENGE_HEADER])));
     response.end('{"data":{}}');
   });
   await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve));
@@ -42,6 +44,9 @@ async function crashed(ticks = ''): Promise<{ dir: string; runtimeFile: string; 
   return { dir, runtimeFile, asked };
 }
 
+/** What a bridge asks before it sends anything of the operator's. */
+const CHALLENGE = 'GET /api/health undefined';
+
 describe('the port of a crashed daemon gets no token', () => {
   it('from the Hosted bridge, which says the console is not running', async () => {
     const { runtimeFile, asked } = await crashed();
@@ -50,7 +55,7 @@ describe('the port of a crashed daemon gets no token', () => {
     const args = ['tracker', 'http', 'http://127.0.0.1:9/mcp'];
     expect(await runHostedBridge(args, env, new PassThrough(), new PassThrough(), log)).toBe(1);
     expect(String(log.read())).toContain('Ops Console is not running');
-    expect(asked).toEqual([]);
+    expect(asked).toEqual([CHALLENGE]);
   });
 
   it('from the Console tools bridge, which says the console is not running', async () => {
@@ -64,21 +69,7 @@ describe('the port of a crashed daemon gets no token', () => {
     expect(String(answer)).toContain('Ops Console is not running');
     input.end();
     await exited;
-    expect(asked).toEqual([]);
-  });
-
-  it.runIf(process.platform !== 'win32')('and a bridge says so when the OS cannot tell when it started', async () => {
-    const { dir, runtimeFile, asked } = await crashed();
-    const log = new PassThrough();
-    const env = { [BRIDGE_ENV.key]: 'dummy-key', [BRIDGE_ENV.runtime]: runtimeFile };
-    const args = ['tracker', 'http', 'http://127.0.0.1:9/mcp'];
-    // No `ps` in this folder.
-    vi.stubEnv('PATH', dir);
-    expect(await runHostedBridge(args, env, new PassThrough(), new PassThrough(), log)).toBe(1);
-    const said = String(log.read());
-    expect(said).toContain(`Could not check that process ${process.pid} is the Ops Console daemon`);
-    expect(said).not.toContain('not running');
-    expect(asked).toEqual([]);
+    expect(asked).toEqual([CHALLENGE]);
   });
 
   it.runIf(process.platform !== 'win32')("from a terminal's `$BROWSER`", async () => {
@@ -88,5 +79,28 @@ describe('the port of a crashed daemon gets no token', () => {
     const run = promisify(execFile)(script, ['http://localhost:5173/'], { env: { [PROCESS_ID_VAR]: 'proc_1' } });
     await expect(run).rejects.toMatchObject({ code: 1, stderr: 'Ops Console is not running\n' });
     expect(asked).toEqual([]);
+  });
+});
+
+describe('a daemon proves itself to a bridge', () => {
+  it('with the token in its runtime file, and not with the one an earlier start left', async () => {
+    const dataDir = await tempDir();
+    const daemon = await startTestDaemon({ dataDir });
+    stops.push(() => daemon.stop());
+    const runtimeFile = path.join(dataDir, 'runtime.json');
+    const runtime = await provenRuntime(runtimeFile);
+    expect(runtime).toMatchObject({ port: daemon.port, token: daemon.token });
+
+    await writeFile(runtimeFile, JSON.stringify({ ...runtime, token: 'token-of-an-earlier-start' }));
+    expect(await provenRuntime(runtimeFile)).toBeNull();
+  });
+
+  it('in the refusal of a request with no token, which stays refused', async () => {
+    const daemon = await startTestDaemon();
+    stops.push(() => daemon.stop());
+    const refused = await fetch(`${daemon.url}/api/health`, { headers: { [CHALLENGE_HEADER]: 'one' } });
+    expect(refused.status).toBe(401);
+    expect(refused.headers.get(PROOF_HEADER)).toBe(daemonProof(daemon.token, 'one'));
+    expect((await fetch(`${daemon.url}/api/health`)).headers.has(PROOF_HEADER)).toBe(false);
   });
 });

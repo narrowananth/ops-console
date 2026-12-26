@@ -10,7 +10,7 @@ import {
   McpError,
 } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
-import { provenRuntime } from '../common/data-dir';
+import { provenRuntime } from '../common/daemon-proof';
 
 /** The console's own MCP server: in process for Claude Code, through this bridge for an agent without in-process tools. */
 export const CONSOLE_TOOLS_SERVER = 'ops-console';

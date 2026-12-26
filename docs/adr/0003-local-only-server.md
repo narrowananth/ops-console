@@ -31,9 +31,11 @@ operator; nothing asks first ([ADR 0006](0006-agent-runs-are-not-sandboxed.md)).
 and the agent's `read_local_file`, refuse Server-internal files (`runtime.json`, `service.env`, the database files and
 the copy an update keeps of them, the pages `open` writes, `/dev/fd`).
 
-A daemon that crashes leaves `runtime.json` behind and its port free for any program, another user's included. The CLI,
-the Desktop app and the console's own helper programs therefore send the token only while the process the file names is
-the one that holds `daemon.lock`, and the next daemon deletes the file before it listens.
+A daemon that crashes leaves `runtime.json` behind and its port free for any program, another user's included, and the
+next daemon deletes the file before it listens. The CLI and the Desktop app therefore send the token only while the
+process the file names is the one that holds `daemon.lock`. The Hosted bridge and the Console tools bridge have the
+daemon prove itself: they send a random challenge without the token, and the refusal carries a hash of the challenge
+keyed with the token, which only the daemon that issued it can compute.
 
 The CLI reaches the daemon the same way: `ops-console admin`, `session`, `repo` and the other work commands call the API
 on `127.0.0.1` with the token from `runtime.json`, and on Windows so do `stop` and `update`: `POST /api/daemon/stop` has
