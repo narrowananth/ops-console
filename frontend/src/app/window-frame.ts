@@ -6,8 +6,10 @@ import { DISPLAY_ZOOM, useUi } from './ui-store';
 const HEIGHT = 40;
 /** Room for the macOS traffic lights, in window pixels: 16 in, three lights, and a gap. */
 const MAC_LIGHTS = 84;
-/** Room for the window buttons on Windows and Linux until the window says how wide they are. */
-const CONTROLS_FALLBACK = 140;
+/** On Windows and Linux the row is a pixel taller: the overlay is `HEIGHT` tall, and the row's line shows under it. */
+const LINE = 1;
+/** Room for the window buttons on Windows and Linux, more when the window says they are wider. */
+const CONTROLS = 140;
 
 type Overlay = {
   getTitlebarAreaRect: () => DOMRect;
@@ -17,13 +19,13 @@ type Overlay = {
 
 /** How wide the window buttons are on Windows and Linux, in window pixels, kept as the window resizes. */
 function useControlsWidth(on: boolean): number {
-  const [width, setWidth] = useState(CONTROLS_FALLBACK);
+  const [width, setWidth] = useState(CONTROLS);
   useEffect(() => {
     const overlay = (navigator as { windowControlsOverlay?: Overlay }).windowControlsOverlay;
     if (!on || !overlay) return;
     const read = () => {
       const area = overlay.getTitlebarAreaRect();
-      if (area.width > 0) setWidth(Math.max(0, window.innerWidth - area.right));
+      if (area.width > 0) setWidth(Math.max(CONTROLS, window.innerWidth - area.right));
     };
     read();
     overlay.addEventListener('geometrychange', read);
@@ -65,7 +67,7 @@ export function useWindowFrame(): void {
     if (!os) return;
     const root = document.documentElement;
     root.dataset.windowBar = os;
-    root.style.setProperty('--window-row', `${HEIGHT / zoom}px`);
+    root.style.setProperty('--window-row', `${(os === 'darwin' ? HEIGHT : HEIGHT + LINE) / zoom}px`);
     root.style.setProperty('--window-lights', `${lights ? MAC_LIGHTS / zoom : 0}px`);
     root.style.setProperty('--window-controls', `${os === 'darwin' ? 0 : controls / zoom}px`);
   }, [os, lights, zoom, controls]);

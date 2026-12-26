@@ -71,9 +71,9 @@ export function ResourceNotice({ collapsed }: { collapsed: boolean }) {
         role="status"
         aria-label={titles}
         title={titles}
-        className="flex h-8 items-center justify-center rounded-md border border-warn/40 bg-warn/10 text-warn"
+        className="mx-auto flex size-9 items-center justify-center rounded-md border border-warn/40 bg-warn/10 text-warn"
       >
-        <WarningIcon />
+        <WarningIcon size={18} />
       </div>
     );
   }
@@ -107,11 +107,11 @@ export function ResourceNotice({ collapsed }: { collapsed: boolean }) {
   );
 }
 
-function WarningIcon() {
+function WarningIcon({ size = 13 }: { size?: number }) {
   return (
     <svg
-      width="13"
-      height="13"
+      width={size}
+      height={size}
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"

@@ -121,7 +121,7 @@ export function ListPage({
               : ''
           }`}
         >
-          <div className="window-drag flex items-center gap-1.5 px-3 pt-3.5 pb-2">
+          <div className="window-drag flex h-10 min-h-(--window-row,0px) flex-none items-center gap-1.5 px-3">
             <h2 title={tip} className="m-0 flex-1 text-[15px]">
               {title}
             </h2>

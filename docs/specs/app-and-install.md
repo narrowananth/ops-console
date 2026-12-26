@@ -388,11 +388,14 @@ optional window onto that daemon.
     "Run `ops-console open` to sign in."; with no daemon answering, "The console daemon is not running. Run `ops-console
     start`.". The page reloads when the daemon's version changes.
 86. The sidebar's top row has the logo and the name, or the logo alone with icons only. In the Desktop app on macOS the
-    traffic lights come first: the logo sits after them, or under them with icons only. In full screen macOS hides them
-    and the row is the same as in a browser. Below it the sidebar groups Work (Sessions, Pull requests, Monitor) and
-    Set up (Repos, Integrations, Skills), with the Resource notice, the Update card, Running, the account usage card,
-    Settings, the theme and collapse buttons and the version line at its foot. A page link opens the address it had when
-    last left; `/` opens the last page visited.
+    traffic lights have a strip of their own above that row; in full screen macOS hides them and the strip goes. Every
+    row of the sidebar is 36 px high with an 18 px icon, the icons in one column under the logo and the names in one
+    under its name; with icons only, the logo and every row are 36 px squares. Below it the sidebar groups Work
+    (Sessions, Pull requests, Monitor) and Set up (Repos, Integrations, Skills), with the Resource notice, the Update
+    card, Running, the account usage card, Settings, the theme and collapse buttons and the version line at its foot. A
+    page link opens the address it had when last left; `/` opens the last page visited. Every page's top row has one
+    height and one line under it. In the Desktop app on Windows and Linux the window buttons sit at the right end of that
+    row, the page's own buttons stop before them, and the line runs on under them.
 87. The Update card shows when an update is due and auto-update is off, waiting, installing or failed: Update and What's
     new, Update now while waiting, Updating to vX, the error with Try again. The version line opens the version panel:
     installed and latest, last check with Check now, notes, Update automatically and Update ("Update to vX when idle"

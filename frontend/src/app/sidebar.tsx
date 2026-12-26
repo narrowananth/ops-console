@@ -28,37 +28,30 @@ import { useTrafficLights } from './window-frame';
 
 /**
  * The sidebar's logo and name, marked when the console is a dev build or a nightly: a striped band behind them, or a
- * pill beside the name (under it where the macOS traffic lights leave no room), as Settings › Appearance ›
- * Environment marker picks.
+ * pill beside the name, as Settings › Appearance › Environment marker picks. The macOS traffic lights get a strip of
+ * their own above, so the logo and the name keep to the columns of the rows below in every window.
  */
 function Brand({ collapsed }: { collapsed: boolean }) {
   const stage = useEnvironmentStage();
   const marker = useAppearance((state) => state.settings.environmentMarker);
   const band = stage !== null && marker === 'band';
-  // The macOS traffic lights come first on the row; collapsed, they take all of it and the logo sits under them.
   const lights = useTrafficLights();
-  const beside = lights && !collapsed;
   return (
     <div
       data-environment-marker={stage !== null && marker !== 'none' ? marker : undefined}
       title={stage !== null ? `${stage === 'Dev' ? 'Dev build' : 'Nightly'} of Ops Console` : undefined}
-      className={`window-drag relative flex flex-none items-center ${
-        !lights
-          ? `h-14 gap-2.5 ${collapsed ? 'justify-center' : 'px-5'}`
-          : collapsed
-            ? 'justify-center pt-(--window-row) pb-2'
-            : 'h-(--window-row) gap-2 pr-3 pl-(--window-lights)'
-      } ${
+      className={`window-drag relative flex-none ${lights ? 'pt-(--window-row)' : ''} ${
         band
           ? 'bg-[repeating-linear-gradient(135deg,var(--color-accent-100)_0_10px,transparent_10px_20px)] border-b border-accent-200'
           : ''
       }`}
     >
-      <Logo size={beside ? 20 : 28} />
-      <div className={beside ? 'flex flex-col items-start leading-tight' : 'contents'}>
+      <div className={`flex h-11 items-center gap-2 ${collapsed ? 'justify-center' : 'px-5.25'}`}>
+        <Logo size={collapsed ? 36 : 24} />
         {!collapsed && (
           <div
-            className={`font-brand font-extrabold tracking-[-0.02em] whitespace-nowrap ${beside ? 'text-[15px]' : 'text-[17px]'}`}
+            data-slot="sidebar-name"
+            className="font-brand text-[17px] font-extrabold tracking-[-0.02em] whitespace-nowrap"
           >
             Ops Console
           </div>
@@ -78,7 +71,7 @@ function Brand({ collapsed }: { collapsed: boolean }) {
   );
 }
 
-function Logo({ size = 28 }: { size?: number }) {
+function Logo({ size }: { size: number }) {
   return (
     <svg
       width={size}
@@ -128,7 +121,30 @@ const ICONS = {
     </>,
   ),
   skills: icon(<path d="M12 3l2.4 5.6L20 10l-4.2 3.8L17 20l-5-3-5 3 1.2-6.2L4 10l5.6-1.4z" />),
+  newSession: icon(<path d="M12 5v14M5 12h14" strokeLinecap="round" />),
+  search: icon(
+    <>
+      <circle cx="11" cy="11" r="7" />
+      <path d="M16.2 16.2 21 21" strokeLinecap="round" />
+    </>,
+  ),
+  light: icon(
+    <>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+    </>,
+  ),
+  dark: icon(<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />),
+  collapse: icon(<path d="m15 6-6 6 6 6" strokeLinecap="round" strokeLinejoin="round" />),
+  expand: icon(<path d="m9 6 6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />),
 };
+
+/**
+ * Every row of the sidebar is 36 px high with an 18 px icon, and its icons and names share two columns. As icons, each
+ * row is a 36 px square in the middle.
+ */
+const ROW = 'h-9 gap-2.75 px-3';
+const TILE = 'mx-auto size-9 justify-center';
 
 /** Where every view lives, in sidebar order. */
 const PAGES = [
@@ -233,8 +249,8 @@ function NavItem({
       onMouseLeave={() => onTip(null)}
       onBlur={() => onTip(null)}
       className={({ isActive }) =>
-        `group relative my-1.5 flex items-center gap-2.75 rounded-md py-2.25 text-sm text-text no-underline transition-[background-color,box-shadow] duration-150 hover:text-text ${
-          collapsed ? 'justify-center px-0' : 'px-3'
+        `group relative my-1.5 flex items-center rounded-md text-sm text-text no-underline transition-[background-color,box-shadow] duration-150 hover:text-text ${
+          collapsed ? TILE : ROW
         } ${isActive ? 'bg-card font-extrabold shadow-sm' : 'hover:bg-text/6'}`
       }
     >
@@ -293,7 +309,10 @@ function useOpenSessions() {
   };
 }
 
-const TOP_BUTTON = 'flex h-9 cursor-pointer items-center gap-2 rounded-md text-[13px] transition-colors';
+const TOP_BUTTON = 'flex cursor-pointer items-center rounded-md text-sm transition-colors';
+
+const FOOT_BUTTON =
+  'inline-flex cursor-pointer items-center border border-line bg-card text-xs text-text transition-colors hover:bg-neutral-200';
 
 /**
  * New Session and Search at the top of the sidebar; collapsed, each is an icon. Search opens the Sessions list and
@@ -305,7 +324,6 @@ function TopActions({ collapsed }: { collapsed: boolean }) {
   const newKey = useShortcutLabel('session.new');
   const searchKey = useShortcutLabel('commandPalette.toggle');
   const search = () => openPalette();
-  const size = collapsed ? 'w-10 justify-center self-center' : 'w-full px-3';
   return (
     <div className="flex flex-none flex-col gap-1.5 px-3 pt-1 pb-1">
       <button
@@ -316,11 +334,9 @@ function TopActions({ collapsed }: { collapsed: boolean }) {
         }}
         aria-label="New Session"
         title={`New Session: pick a Repo and a branch, or none${newKey ? `  ${newKey}` : ''}`}
-        className={`${TOP_BUTTON} ${size} border-0 bg-accent font-semibold text-on-fill shadow-sm hover:bg-accent-600`}
+        className={`${TOP_BUTTON} ${collapsed ? TILE : ROW} border-0 bg-accent font-semibold text-on-fill shadow-sm hover:bg-accent-600`}
       >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden>
-          <path d="M12 5v14M5 12h14" strokeLinecap="round" />
-        </svg>
+        {ICONS.newSession}
         {!collapsed && <span className="flex-1 text-left">New Session</span>}
       </button>
       <button
@@ -328,12 +344,9 @@ function TopActions({ collapsed }: { collapsed: boolean }) {
         onClick={search}
         aria-label="Search"
         title={`Search Sessions, Repos, files, settings and commands${searchKey ? `  ${searchKey}` : ''}`}
-        className={`${TOP_BUTTON} ${size} border border-line bg-card text-neutral-700 hover:border-divider hover:text-text`}
+        className={`${TOP_BUTTON} ${collapsed ? TILE : ROW} border-0 bg-card inset-ring inset-ring-line text-neutral-700 hover:inset-ring-divider hover:text-text`}
       >
-        <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden>
-          <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
-          <path d="M10.5 10.5 14 14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-        </svg>
+        {ICONS.search}
         {!collapsed && <span className="flex-1 text-left">Search</span>}
         {!collapsed && searchKey && (
           <kbd className="rounded border border-line bg-surface px-1.5 font-mono text-[10.5px] leading-4.5 text-neutral-600">
@@ -391,7 +404,7 @@ export function Sidebar() {
             {collapsed ? (
               <div aria-hidden className="mx-auto mt-4 mb-2 h-0.5 w-5.5 rounded bg-neutral-300" />
             ) : (
-              <div className="px-2.5 pt-4.5 pb-1.5 text-[11px] font-semibold tracking-[0.08em] text-neutral-700 uppercase">
+              <div className="px-3 pt-4.5 pb-1.5 text-[11px] font-semibold tracking-[0.08em] text-neutral-700 uppercase">
                 {group}
               </div>
             )}
@@ -411,13 +424,13 @@ export function Sidebar() {
           </div>
         ))}
       </nav>
-      <div className="flex flex-none flex-col gap-3 p-3.5">
+      <div className="flex flex-none flex-col gap-3 px-3 py-3.5">
         <ResourceNotice collapsed={collapsed} />
         {!collapsed && <UpdateEverythingButton />}
         {!collapsed && <UpdateCard />}
         <RunningTasks collapsed={collapsed} />
         <SidebarUsage collapsed={collapsed} />
-        <div className="-mx-0.5 border-t border-line pt-1.5">
+        <div className="border-t border-line pt-1.5">
           <NavItem
             to={lastAddress(SETTINGS.path)}
             label={SETTINGS.label}
@@ -427,32 +440,15 @@ export function Sidebar() {
             onTip={setTip}
           />
         </div>
-        <div className={`flex gap-2 ${collapsed ? 'flex-col' : ''}`}>
+        <div className={`flex ${collapsed ? 'flex-col gap-1.5' : 'gap-2'}`}>
           <button
             type="button"
             onClick={toggleTheme}
             aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
             title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            className={`${footButton} ${collapsed ? 'flex-none' : 'flex-1'}`}
+            className={`${FOOT_BUTTON} ${collapsed ? TILE : 'h-9 flex-1 justify-center gap-1.5'}`}
           >
-            <svg
-              width="15"
-              height="15"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              aria-hidden
-            >
-              {theme === 'dark' ? (
-                <>
-                  <circle cx="12" cy="12" r="4" />
-                  <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
-                </>
-              ) : (
-                <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
-              )}
-            </svg>
+            {theme === 'dark' ? ICONS.light : ICONS.dark}
             {!collapsed && (theme === 'dark' ? 'Light' : 'Dark')}
           </button>
           {!narrow && (
@@ -464,9 +460,10 @@ export function Sidebar() {
               }}
               aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
               title={`${collapsed ? 'Expand sidebar' : 'Collapse sidebar'}${sidebarKey ? `  ${sidebarKey}` : ''}`}
-              className={`${footButton} ${collapsed ? 'flex-none' : 'flex-1'}`}
+              className={`${FOOT_BUTTON} ${collapsed ? TILE : 'h-9 flex-1 justify-center gap-1.5'}`}
             >
-              {collapsed ? '⟩' : '⟨ Collapse'}
+              {collapsed ? ICONS.expand : ICONS.collapse}
+              {!collapsed && 'Collapse'}
             </button>
           )}
         </div>
@@ -476,6 +473,3 @@ export function Sidebar() {
     </aside>
   );
 }
-
-const footButton =
-  'inline-flex h-8.5 cursor-pointer items-center justify-center gap-1.5 border border-line bg-card px-2.5 text-xs text-text transition-colors hover:bg-neutral-200';

@@ -54,7 +54,7 @@ export function InstallOutput({ tool }: { tool: LocalTool }) {
     <pre
       role="log"
       aria-label={`${tool.name} install output`}
-      className="m-0 max-h-32 basis-full overflow-auto rounded bg-neutral-200/60 px-2 py-1 font-mono text-[10.5px] whitespace-pre-wrap break-all text-neutral-700"
+      className="m-0 max-h-32 basis-full overflow-auto rounded bg-neutral-200/60 px-2 py-1 font-mono text-[10.5px] break-words whitespace-pre-wrap text-neutral-700"
     >
       {tool.output.join('\n')}
     </pre>
@@ -71,7 +71,7 @@ export function Commands({ tool }: { tool: LocalTool }) {
           <CodeBlock
             text={one.command}
             tone="light"
-            className="m-0 max-h-40 overflow-auto rounded bg-neutral-200/60 px-2 py-1 font-mono text-[10.5px] whitespace-pre-wrap break-all text-neutral-800"
+            className="m-0 max-h-40 overflow-auto rounded bg-neutral-200/60 px-2 py-1 font-mono text-[10.5px] break-words whitespace-pre-wrap text-neutral-800"
           />
         </li>
       ))}
@@ -173,7 +173,7 @@ function ToolTile({ tool, busy, onInstall }: { tool: LocalTool; busy: boolean; o
     >
       <div className="flex items-center gap-2.5">
         <ToolIcon tool={tool} />
-        <span className="min-w-0 truncate font-heading text-sm font-semibold text-text">{tool.name}</span>
+        <span className="min-w-0 font-heading text-sm leading-snug font-semibold text-text">{tool.name}</span>
       </div>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
         <Status tool={tool} busy={busy} onInstall={onInstall} />
