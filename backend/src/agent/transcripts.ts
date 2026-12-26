@@ -1,6 +1,11 @@
 import { cp, open, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { getSessionMessages, type SessionStore, type SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk';
+import {
+  getSessionMessages,
+  type SessionMessage,
+  type SessionStore,
+  type SessionStoreEntry,
+} from '@anthropic-ai/claude-agent-sdk';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import type { Message } from '@ops-console/shared';
 import { autoMemoryRestores, isAutoMemoryPath, undoAutoMemoryWrites } from './claude-auto-memory';
@@ -11,14 +16,23 @@ import { ToolImages } from './tool-images';
 /** The folder name Claude Code files a working directory's transcripts under. */
 const projectKey = (dir: string) => dir.replace(/[^A-Za-z0-9]/g, '-');
 
-/** A transcript step this slow gets a log line. The parse steps hold the daemon's one thread throughout. */
+/** A transcript step this slow gets a log line. Its time counts what else the daemon did meanwhile. */
 const SLOW_PARSE_MS = 100;
 
-/** Parsed transcripts kept for the next read, by the size of their files: a Session read often is read again. */
-const CACHE_BYTES = 96 * 1024 * 1024;
+/**
+ * Parsed transcripts kept for the next read, by the text they hold: a Session read often is read again. The one read
+ * last is kept however long it is.
+ */
+const CACHE_CHARS = 100_000_000;
+
+/** How much of a transcript is read and parsed in one go; the daemon answers other requests between two. */
+const CHUNK_BYTES = 4 * 1024 * 1024;
 
 /** The last bytes of what was parsed, to tell an appended file from a replaced one. */
 const TAIL_BYTES = 64;
+
+/** The conversation between two compactions, from line `from` on, and the entries the SDK chained for it. */
+type Stretch = { from: number; entries: unknown[] };
 
 /** What a transcript's file looked like when it was last read, and what was parsed from it. */
 type Parsed = {
@@ -28,13 +42,16 @@ type Parsed = {
   /** Bytes parsed so far: up to the last newline. */
   offset: number;
   tail: Buffer;
+  /** The lines the conversation needs (`neededOf`). */
   lines: SessionStoreEntry[];
+  /** The characters `lines` hold. */
+  chars: number;
   /** The file ends in a line with no newline yet, which is parsed on each read and not kept. */
   partial: boolean;
   /** The SDK's chained entries for this file; empty of meaning while `partial`. */
   chained: unknown[] | null;
-  /** The entries before the last compaction, which a file that only grew keeps. */
-  earlier: { boundary: string; entries: unknown[] } | null;
+  /** The stretches a compaction closed, by the line of that compaction: a file that only grew keeps them. */
+  closed: Map<number, Stretch>;
   /** `toMessages` of `chained` for one `skip` and `label`. */
   messages: { entries: unknown[]; skipped: number; label: ServerLabel | null; value: Message[] } | null;
 };
@@ -61,26 +78,46 @@ function parentOf(entry: Record<string, unknown> | null | undefined): unknown {
   return entry?.parentUuid ?? entry?.logicalParentUuid;
 }
 
+const isQueueOperation = (line: SessionStoreEntry) => line.type === 'queue-operation';
+
+const isCompaction = (line: SessionStoreEntry) => line.type === 'system' && line.subtype === 'compact_boundary';
+
 /**
- * Where the compaction the conversation goes on from sits in `lines`: the boundary the last of `entries` leads back to.
- * -1 when it leads to the conversation's start. A parent is always written before the entry that follows it.
+ * A transcript line as the conversation needs it; null when it needs none of it. The SDK chains the entries with an id,
+ * and a queue operation says whether a Steer reached the agent. Most of a long transcript is neither: copies of each
+ * request, a tool's result a second time (`toolUseResult`), and the attachments that are no Steer, which reach no message.
  */
-function boundaryBefore(lines: SessionStoreEntry[], entries: unknown[]): number {
-  let wanted = (entries.at(-1) as { uuid?: unknown } | undefined)?.uuid;
-  for (let at = lines.length - 1; at >= 0 && typeof wanted === 'string'; at--) {
-    const line = lines[at] as Record<string, unknown>;
-    if (line.uuid !== wanted) continue;
-    if (line.type === 'system' && line.subtype === 'compact_boundary') return at;
-    wanted = line.parentUuid;
-  }
-  return -1;
+function neededOf(line: Buffer): SessionStoreEntry | null {
+  // Looked for in the bytes first, so a line with neither is not decoded.
+  if (!line.includes('"uuid"') && !line.includes('"queue-operation"')) return null;
+  const entry = JSON.parse(line.toString('utf8')) as SessionStoreEntry;
+  if (typeof entry.uuid !== 'string') return isQueueOperation(entry) ? entry : null;
+  entry.toolUseResult = undefined;
+  const attachment = entry.attachment as { type?: unknown } | null | undefined;
+  if (attachment && attachment.type !== 'queued_command') entry.attachment = { type: attachment.type };
+  return entry;
 }
 
-/** `earlier` then `later`. A message a compaction kept is in both, and stays where it was said. */
-function joined(earlier: unknown[], later: unknown[]): unknown[] {
-  const idOf = (entry: unknown) => (entry as { uuid?: unknown }).uuid;
-  const said = new Set(earlier.map(idOf));
-  return [...earlier, ...later.filter((entry) => !said.has(idOf(entry)))];
+/** The characters in the strings `value` holds. */
+function charsIn(value: unknown): number {
+  if (typeof value === 'string') return value.length;
+  if (typeof value !== 'object' || value === null) return 0;
+  let total = 0;
+  for (const held of Object.values(value)) total += charsIn(held);
+  return total;
+}
+
+/** The stretches as one conversation. A message a compaction kept is in two, and stays where it was said. */
+function joined(stretches: Stretch[]): unknown[] {
+  const said = new Set<unknown>();
+  return stretches.flatMap(({ entries }) =>
+    entries.filter((entry) => {
+      const { uuid } = entry as { uuid?: unknown };
+      if (said.has(uuid)) return false;
+      said.add(uuid);
+      return true;
+    }),
+  );
 }
 
 /**
@@ -129,6 +166,8 @@ export class Transcripts {
   private readonly parsed = new Map<string, Parsed>();
   /** Where each conversation was last found, so a read looks there first. */
   private readonly found = new Map<string, string>();
+  /** The last read of each conversation under way, by the key of `parsed`. */
+  private readonly reading = new Map<string, Promise<unknown>>();
 
   /** Logs a slow step, with the file size where known, to set against the daemon's stall warnings. */
   private warnSlow(what: string, sdkSessionId: string, started: number, bytes?: number): void {
@@ -140,67 +179,90 @@ export class Transcripts {
 
   /**
    * Entries from the transcript in `configDir`, chained by the SDK, from the conversation's start; empty when the
-   * transcript is gone. The SDK gives only what follows the last compaction, so each part before one is read too.
+   * transcript is gone. Reads of one conversation go one after the other: each finds what the one before it parsed, and
+   * parses only what was written since.
    */
-  async read(sdkSessionId: string, workingDir: string, configDir: string): Promise<unknown[]> {
-    const started = performance.now();
+  read(sdkSessionId: string, workingDir: string, configDir: string): Promise<unknown[]> {
     const cacheKey = `${configDir}\0${sdkSessionId}`;
+    const own = () => this.readNow(cacheKey, sdkSessionId, workingDir, configDir);
+    const read = (this.reading.get(cacheKey) ?? Promise.resolve()).then(own);
+    const settled = read.catch(() => {});
+    this.reading.set(cacheKey, settled);
+    void settled.then(() => {
+      if (this.reading.get(cacheKey) === settled) this.reading.delete(cacheKey);
+    });
+    return read;
+  }
+
+  private async readNow(
+    cacheKey: string,
+    sdkSessionId: string,
+    workingDir: string,
+    configDir: string,
+  ): Promise<unknown[]> {
+    const started = performance.now();
+    const key = await this.find(sdkSessionId, configDir, workingDir);
+    if (key === null) return [];
+    const file = path.join(configDir, 'projects', key, `${sdkSessionId}.jsonl`);
+    const { parsed, lines } = await this.lines(cacheKey, file);
     // A file that has not changed since the last read has the same entries.
-    const hit = this.parsed.get(cacheKey);
-    if (hit?.chained) {
-      const key = await this.find(sdkSessionId, configDir, workingDir);
-      const file = key === null ? null : path.join(configDir, 'projects', key, `${sdkSessionId}.jsonl`);
-      const info = file === null ? null : await stat(file).catch(() => null);
-      if (file !== null && info !== null && this.parsed.get(cacheKey) === hit && sameFile(hit, file, info)) {
-        this.touch(cacheKey, hit);
-        return hit.chained;
-      }
-    }
-    // A store reading `configDir` keeps the read on this account: the SDK's own reader uses this process's
-    // `CLAUDE_CONFIG_DIR`, which is the same for every account. It finds the file by session id, so a working
-    // directory reached through a symlink still finds its transcript.
-    let lines: SessionStoreEntry[] = [];
-    const store: SessionStore = {
-      append: async () => {},
-      load: async (key) => {
-        const projectKey = await this.find(key.sessionId, configDir, workingDir);
-        if (projectKey === null) return null;
-        lines = await this.lines(cacheKey, path.join(configDir, 'projects', projectKey, `${key.sessionId}.jsonl`));
-        return lines;
-      },
-    };
+    if (parsed.chained) return parsed.chained;
+    const entries = joined(await this.stretches(sdkSessionId, workingDir, lines, parsed.closed));
+    if (!parsed.partial) parsed.chained = entries;
     // Whole read, file I/O included; the SDK also chains the parsed entries on this thread.
-    const recent = await getSessionMessages(sdkSessionId, { dir: workingDir, sessionStore: store });
-    const now = this.parsed.get(cacheKey);
-    const at = boundaryBefore(lines, recent);
-    let entries: unknown[] = recent;
-    if (at >= 0) {
-      const boundary = String(lines[at]?.uuid);
-      const kept = now?.earlier?.boundary === boundary ? now.earlier : null;
-      const earlier = kept?.entries ?? (await this.beforeCompaction(sdkSessionId, workingDir, lines.slice(0, at)));
-      if (now) now.earlier = { boundary, entries: earlier };
-      entries = joined(earlier, recent);
-    }
-    if (now && !now.partial) now.chained = entries;
     this.warnSlow('reading the transcript', sdkSessionId, started);
     return entries;
   }
 
-  /** The entries of `lines`, the part of a transcript before a compaction, and of each part before an earlier one. */
-  private async beforeCompaction(
+  /**
+   * The conversation in `lines`, a stretch per compaction, oldest first. The SDK gives only what follows the last
+   * compaction it sees, and goes over every line for each one, so it gets one stretch at a time.
+   */
+  private async stretches(
     sdkSessionId: string,
     workingDir: string,
     lines: SessionStoreEntry[],
-  ): Promise<unknown[]> {
-    const parts: unknown[][] = [];
-    for (let left = lines; left.length > 0; ) {
-      const part = left;
-      const store: SessionStore = { append: async () => {}, load: async () => part };
-      const entries = await getSessionMessages(sdkSessionId, { dir: workingDir, sessionStore: store });
-      parts.unshift(entries);
-      left = part.slice(0, Math.max(0, boundaryBefore(part, entries)));
+    closed: Map<number, Stretch>,
+  ): Promise<Stretch[]> {
+    const starts = [0, ...lines.flatMap((line, at) => (isCompaction(line) ? [at] : []))];
+    const found: Stretch[] = [];
+    for (let end = lines.length; end > 0; ) {
+      const stretch = closed.get(end) ?? (await this.stretchBefore(sdkSessionId, workingDir, lines, starts, end));
+      if (end < lines.length) closed.set(end, stretch);
+      found.unshift(stretch);
+      end = stretch.from;
     }
-    return parts.reduce(joined, []);
+    return found;
+  }
+
+  /**
+   * The stretch that ends before line `end`. It starts at the nearest compaction its messages lead back to, which is an
+   * earlier one when the nearest has no message yet, or when the conversation went on from a message before it.
+   */
+  private async stretchBefore(
+    sdkSessionId: string,
+    workingDir: string,
+    lines: SessionStoreEntry[],
+    starts: number[],
+    end: number,
+  ): Promise<Stretch> {
+    let entries: SessionMessage[] = [];
+    for (const from of starts.filter((at) => at < end).reverse()) {
+      // Read through a store, so the read stays on this account: the SDK's own reader uses this process's
+      // `CLAUDE_CONFIG_DIR`, which is the same for every account.
+      const part = [...lines.slice(0, from).filter(isQueueOperation), ...lines.slice(from, end)];
+      const store: SessionStore = { append: async () => {}, load: async () => part };
+      const chained = await getSessionMessages(sdkSessionId, {
+        dir: workingDir,
+        sessionStore: store,
+        includeSystemMessages: true,
+      });
+      entries = chained.filter((entry) => entry.type !== 'system');
+      const ids = new Set(chained.map((entry) => entry.uuid));
+      const compaction = starts.findLast((at) => at >= from && at < end && ids.has(String(lines[at]?.uuid)));
+      if (compaction !== undefined && entries.length > 0) return { from: compaction, entries };
+    }
+    return { from: 0, entries };
   }
 
   /**
@@ -227,15 +289,16 @@ export class Transcripts {
   }
 
   /**
-   * The parsed lines of `file`. A file that only grew is parsed from where the last read stopped; one that shrank or
-   * whose earlier bytes changed is parsed again from the start.
+   * The lines of `file` the conversation needs, and what is kept of the file for the next read. A file that only grew is
+   * parsed from where the last read stopped; one that shrank or whose earlier bytes changed is parsed again from the
+   * start.
    */
-  private async lines(cacheKey: string, file: string): Promise<SessionStoreEntry[]> {
+  private async lines(cacheKey: string, file: string): Promise<{ parsed: Parsed; lines: SessionStoreEntry[] }> {
     const info = await stat(file);
     let cached = this.parsed.get(cacheKey);
     if (cached && !cached.partial && sameFile(cached, file, info)) {
       this.touch(cacheKey, cached);
-      return cached.lines;
+      return { parsed: cached, lines: cached.lines };
     }
     const started = performance.now();
     const handle = await open(file, 'r');
@@ -244,30 +307,47 @@ export class Transcripts {
         cached = undefined;
       }
       const from = cached?.offset ?? 0;
-      const buffer = Buffer.alloc(Math.max(0, info.size - from));
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, from);
-      const read = buffer.subarray(0, bytesRead);
-      const end = read.lastIndexOf(0x0a) + 1;
       const lines = [...(cached?.lines ?? [])];
-      for (const line of read.toString('utf8', 0, end).split('\n'))
-        if (line.trim()) lines.push(JSON.parse(line) as SessionStoreEntry);
+      let { chars, tail } = cached ?? { chars: 0, tail: Buffer.alloc(0) };
+      let rest: Buffer = Buffer.alloc(0);
+      let at = from;
+      while (at < info.size) {
+        const chunk = Buffer.alloc(Math.min(CHUNK_BYTES, info.size - at));
+        const { bytesRead } = await handle.read(chunk, 0, chunk.length, at);
+        if (bytesRead === 0) break;
+        at += bytesRead;
+        const read = Buffer.concat([rest, chunk.subarray(0, bytesRead)]);
+        const end = read.lastIndexOf(0x0a) + 1;
+        for (let start = 0; start < end; ) {
+          const newline = read.indexOf(0x0a, start);
+          const entry = neededOf(read.subarray(start, newline));
+          start = newline + 1;
+          if (entry === null) continue;
+          lines.push(entry);
+          chars += charsIn(entry);
+        }
+        if (end > 0) tail = Buffer.from(read.subarray(Math.max(0, end - TAIL_BYTES), end));
+        rest = read.subarray(end);
+      }
       // A last line with no newline yet may be cut mid-write: it counts once it parses, and is parsed again next read.
-      const rest = read.toString('utf8', end).trim();
-      const last = rest ? (parseOrNull(rest) as SessionStoreEntry | null) : null;
-      this.touch(cacheKey, {
+      const cut = rest.toString('utf8').trim();
+      const last = cut ? (parseOrNull(cut) as SessionStoreEntry | null) : null;
+      const parsed: Parsed = {
         file,
         size: info.size,
         mtimeMs: info.mtimeMs,
-        offset: from + end,
-        tail: Buffer.from(read.subarray(Math.max(0, end - TAIL_BYTES), end)),
+        offset: at - rest.length,
+        tail,
         lines,
-        partial: rest !== '',
+        chars,
+        partial: cut !== '',
         chained: null,
-        earlier: cached?.earlier ?? null,
+        closed: cached?.closed ?? new Map(),
         messages: null,
-      });
-      this.warnSlow('parsing the transcript', cacheKey.split('\0')[1] ?? '', started, bytesRead);
-      return last === null ? lines : [...lines, last];
+      };
+      this.touch(cacheKey, parsed);
+      this.warnSlow('parsing the transcript', cacheKey.split('\0')[1] ?? '', started, info.size - from);
+      return { parsed, lines: last === null ? lines : [...lines, last] };
     } finally {
       await handle.close();
     }
@@ -278,10 +358,10 @@ export class Transcripts {
     this.parsed.delete(cacheKey);
     this.parsed.set(cacheKey, entry);
     let total = 0;
-    for (const kept of this.parsed.values()) total += kept.size;
+    for (const kept of this.parsed.values()) total += kept.chars;
     for (const [key, kept] of this.parsed) {
-      if (total <= CACHE_BYTES || this.parsed.size <= 1) return;
-      total -= kept.size;
+      if (total <= CACHE_CHARS || this.parsed.size <= 1) return;
+      total -= kept.chars;
       this.parsed.delete(key);
     }
   }

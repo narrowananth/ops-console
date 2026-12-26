@@ -44,6 +44,14 @@ async function turn(name: string): Promise<string> {
   return say('assistant', `answer ${name}`);
 }
 
+/** The operator steers the run: the message joins it, and the queue says the agent took it. */
+async function steer(prompt: string): Promise<void> {
+  const id = crypto.randomUUID();
+  await write({ type: 'attachment', attachment: { type: 'queued_command', prompt, source_uuid: id, delivery_id: id } });
+  const taken = { type: 'queue-operation', operation: 'remove', reason: 'absorbed_mid_turn', deliveryId: id };
+  await appendFile(file, `${JSON.stringify({ ...taken, commandUuid: id, sessionId: SESSION })}\n`);
+}
+
 /** Claude Code compacts: a boundary with no parent, then the summary it goes on from. */
 async function compact(preserved: string[] = []): Promise<void> {
   await write({
@@ -120,6 +128,38 @@ describe('a compacted conversation', () => {
       'question four',
       'answer four',
     ]);
+  });
+
+  it('keeps them when the last thing before a compaction was a Steer', async () => {
+    await turn('one');
+    await compact();
+    await turn('two');
+    await steer('steer two');
+    await compact();
+    await turn('three');
+
+    expect(said(await read(new Transcripts()))).toEqual([
+      'question one',
+      'answer one',
+      COMPACTED,
+      'question two',
+      'answer two',
+      'steer two',
+      COMPACTED,
+      'question three',
+      'answer three',
+    ]);
+  });
+
+  it('follows a conversation that went on from a message before the compaction', async () => {
+    const first = await turn('one');
+    await turn('two');
+    await compact();
+    await turn('three');
+    parent = first;
+    await turn('four');
+
+    expect(said(await read(new Transcripts()))).toEqual(['question one', 'answer one', 'question four', 'answer four']);
   });
 
   it('forks from a reply before the compaction', async () => {

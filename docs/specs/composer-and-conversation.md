@@ -194,7 +194,8 @@ operator rewind any prompt, with the files, from Turn checkpoints.
     what the last check found missing, with Clear and, on an agent that pauses goals, Resume.
 49. `/compact` goes to Claude Code as the prompt and shows "Compacted the conversation"; on Codex it calls
     `thread/compact/start`; Cursor refuses it. The messages before a compaction, typed or Claude Code's own, stay in the
-    conversation. A Session in plan mode is still in it during and after a compaction, on both agents.
+    conversation; one the compaction kept shows once, where it was said. A Session in plan mode is still in it during
+    and after a compaction, on both agents.
 50. `/clear` with no run going starts a fresh agent conversation in the same Session with no handoff; the goal goes, and
     what was said stays above a New session line. While a run goes it waits in the queue.
 51. Restart agent session (`/restart`, `session.restartAgent`) closes the spare agent process so the next message reads
@@ -268,7 +269,10 @@ operator rewind any prompt, with the files, from Turn checkpoints.
     subagent works.
 68. An empty conversation says what to ask. The view opens at the newest message and follows new output while at the
     end; scrolled up it stays and shows Scroll to end. A map on the left edge marks each message. A Visit marker, "New
-    since your last visit", sits above the first agent message newer than the last one seen in this browser.
+    since your last visit", sits above the first agent message newer than the last one seen in this browser. The daemon
+    reads a transcript 4 MB at a time and answers other requests in between. It keeps the lines messages come from, up
+    to 100 million characters over all Sessions and always those of the one read last, and reads only what was added
+    since. Requests for one conversation read it one after the other, so its transcript is parsed once.
 69. Each run of tool steps folds to one line with the count and latest step; open, one short line per step. A written or
     edited file is a File change row: type, name, Wrote or Edited, `+N −M`, its diff drawn only when opened.
 70. Each sent message has Copy and Copy prompt link (a link that opens the Session with that message in view). Copy
@@ -481,7 +485,8 @@ not draw and Could not open.
 - `backend/test/agent-sessions.test.ts`: 40, 42 to 45, 63, 66. `backend/test/agent-guards.test.ts`: 56 to 59.
 - `backend/test/drafts.test.ts`, `frontend/e2e/drafts.spec.ts`: 30, 31. `backend/test/document-text.test.ts`: the text
   of 27.
-- `backend/test/goals-and-compact.test.ts`: 47, 49 to 51. `transcripts-compaction.test.ts`: 49. `backend/test/turn-checkpoints.test.ts`,
+- `backend/test/goals-and-compact.test.ts`: 47, 49 to 51. `transcripts-compaction.test.ts`: 49.
+  `transcripts-large.test.ts`: the reading of 68. `backend/test/turn-checkpoints.test.ts`,
   `checkpoint-git.test.ts`: 60 to 65. `backend/test/side-chats.test.ts`: 46, 85 to 87, 97.
 - `backend/test/claude-tasks.test.ts`: 74's background shell. `backend/test/skill-kinds.test.ts`: 9, 63 (skill).
   `backend/test/workspace.test.ts`: 10. `codex-driver` and `cursor-driver` tests: 42, 47, 54, 65.
