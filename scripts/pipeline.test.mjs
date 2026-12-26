@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { onlySite } from './changed-parts.mjs';
 import { pinnedInstall, unpinned } from './pinned-packages.mjs';
+import { pruneApp } from './prune.mjs';
 import { nextSite } from './site-branch.mjs';
 import { addWindowsRuntime } from './windows-runtime.mjs';
 
@@ -101,6 +102,66 @@ snapshots:
     assert.deepEqual(await unpinned(files['pnpm-lock.yaml'], dir), []);
     place('node_modules/left/node_modules/peer', 'peer', '3.0.1');
     assert.deepEqual(await unpinned(files['pnpm-lock.yaml'], dir), ['peer@3.0.1']);
+  });
+});
+
+describe('what the release archive leaves out', () => {
+  /** Lays down `files` as empty files in a daemon folder, prunes it and gives what is left. */
+  async function left(platform, arch, files) {
+    const app = path.join(dir, 'app');
+    for (const file of files) {
+      mkdirSync(path.dirname(path.join(app, file)), { recursive: true });
+      writeFileSync(path.join(app, file), '');
+    }
+    await pruneApp(app, platform, arch);
+    return files.filter((file) => existsSync(path.join(app, file)));
+  }
+
+  it("is other systems' native builds, their sources and debug symbols", async () => {
+    const files = [
+      'node_modules/better-sqlite3/deps/sqlite3/sqlite3.c',
+      'node_modules/better-sqlite3/lib/index.js',
+      'node_modules/better-sqlite3/prebuilds/linux-x64.node',
+      'node_modules/better-sqlite3/prebuilds/linuxmusl-x64.node',
+      'node_modules/better-sqlite3/prebuilds/win32-x64.node',
+      'node_modules/node-pty/build/Release/obj.target/pty/pty.o',
+      'node_modules/node-pty/build/Release/pty.node',
+      'node_modules/node-pty/lib/index.js',
+      'node_modules/node-pty/prebuilds/darwin-arm64/pty.node',
+      'node_modules/node-pty/prebuilds/win32-x64/conpty/OpenConsole.exe',
+      'node_modules/node-pty/prebuilds/win32-x64/pty.node',
+      'node_modules/node-pty/prebuilds/win32-x64/pty.pdb',
+    ];
+    assert.deepEqual(await left('win32', 'x64', files), [
+      'node_modules/better-sqlite3/lib/index.js',
+      'node_modules/better-sqlite3/prebuilds/win32-x64.node',
+      'node_modules/node-pty/build/Release/pty.node',
+      'node_modules/node-pty/lib/index.js',
+      'node_modules/node-pty/prebuilds/win32-x64/conpty/OpenConsole.exe',
+      'node_modules/node-pty/prebuilds/win32-x64/pty.node',
+    ]);
+  });
+
+  it('is type files, source maps and the snapshots Drizzle Kit compares', async () => {
+    const files = [
+      'drizzle/0001_start.sql',
+      'drizzle/meta/0001_snapshot.json',
+      'drizzle/meta/_journal.json',
+      'main.js',
+      'main.js.map',
+      'node_modules/zod/LICENSE',
+      'node_modules/zod/index.d.cts',
+      'node_modules/zod/index.d.mts',
+      'node_modules/zod/index.d.ts',
+      'node_modules/zod/index.js',
+    ];
+    assert.deepEqual(await left('linux', 'x64', files), [
+      'drizzle/0001_start.sql',
+      'drizzle/meta/_journal.json',
+      'main.js',
+      'node_modules/zod/LICENSE',
+      'node_modules/zod/index.js',
+    ]);
   });
 });
 

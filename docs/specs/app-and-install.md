@@ -454,6 +454,8 @@ optional window onto that daemon.
   `["ops-console", "<token>"]` as subprotocols so it stays out of URLs.
 - **Install folder**: `~/.ops-console` (`%LOCALAPPDATA%\ops-console` on Windows) with `versions/<version>` and `current`.
   The tarball carries its own Node 24, native modules built for it, the built backend and frontend and the launcher.
+  It leaves out what the daemon never reads: source maps, type declarations, debug symbols, native modules' sources and
+  their builds for other systems.
   The system Node is never used.
 - **Store**: one SQLite file, WAL, `foreign_keys`, `busy_timeout` 5000, `STRICT` tables, uuid text ids, ISO UTC times,
   enums in `shared/` only (ADR 0001).
