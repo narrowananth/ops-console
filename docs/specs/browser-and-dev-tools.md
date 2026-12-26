@@ -197,7 +197,8 @@ operator's databases through Connections and hand rows back as tables.
 52. One Chrome per Session, on the folder of its cookie profile. A Session's Chrome with no viewer and no agent call for
     10 minutes closes with its tabs; closing the last tab leaves it running until then. Deleting a Session closes its
     tabs, stops its processes and removes its profile folders. The daemon exiting kills Chrome; at start it ends any
-    process whose command line names a profile under the data folder's `browser/`.
+    process whose command line names a profile under the data folder's `browser/`. The port opens without waiting for
+    that; a Session's Chrome starts after it.
 
 ### Local servers
 

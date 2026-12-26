@@ -131,6 +131,8 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
   private readonly idleMs: number;
   /** The Chrome processes running when a launch died for a missing library: none is tried again until they change. */
   private refusedWith: string | null = null;
+  /** The sweep for Chromes an earlier daemon left behind. A Chrome starts after it, on a profile nothing holds. */
+  private orphansEnded: Promise<unknown> = Promise.resolve();
   private readonly importer: CookieImporter;
 
   constructor(
@@ -145,12 +147,13 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
     this.idleMs = options.idleMs ?? DEFAULT_IDLE_MS;
   }
 
-  async onModuleInit(): Promise<void> {
+  onModuleInit(): void {
     this.sessions.onRemoved((id) => {
       this.profiles.forget(id);
       return this.dropSession(id);
     });
-    await killOrphanChromes(this.dataDir);
+    // Not awaited: Windows lists its processes through PowerShell, and the port would open that much later.
+    this.orphansEnded = killOrphanChromes(this.dataDir);
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -313,7 +316,9 @@ export class BrowserService implements OnModuleInit, OnModuleDestroy {
 
   /** Playwright loads with the first tab: its code takes over 100 ms of the daemon's thread to read. */
   private launch(slot: Slot): Promise<BrowserContext> {
-    const fresh = slot.choice === INCOGNITO_PROFILE ? rm(slot.profile, { recursive: true, force: true }) : null;
+    const fresh = this.orphansEnded.then(() =>
+      slot.choice === INCOGNITO_PROFILE ? rm(slot.profile, { recursive: true, force: true }) : undefined,
+    );
     return Promise.all([import('playwright-core'), fresh])
       .then(([{ chromium }]) =>
         chromium.launchPersistentContext(slot.profile, {
