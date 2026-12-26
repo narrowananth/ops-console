@@ -93,9 +93,12 @@ async function mock(page: Page, state = updatesState) {
   return sent;
 }
 
-/** The Desktop app's bridge, as its preload adds it, recording each call on `window.desktopCalls`. */
-async function desktop(page: Page) {
-  await page.addInitScript(() => {
+/**
+ * The Desktop app's bridge, as its preload adds it, recording each call on `window.desktopCalls`. `installError` is what
+ * the last Restart failed with.
+ */
+async function desktop(page: Page, installError: string | null = null) {
+  await page.addInitScript((failed) => {
     const calls: string[] = [];
     (window as unknown as { desktopCalls: string[] }).desktopCalls = calls;
     const update = {
@@ -105,8 +108,8 @@ async function desktop(page: Page) {
       available_version: '2.3.0',
       progress: 100,
       blocker: null,
-      error: null,
-      error_context: null,
+      error: failed,
+      error_context: failed === null ? null : 'install',
       managed: null,
       allow_nightly: true,
       not_applied_version: null,
@@ -164,7 +167,7 @@ async function desktop(page: Page) {
         calls.push('restart');
       },
     };
-  });
+  }, installError);
 }
 
 const open = (page: Page, path = '/') => page.goto(`${daemon.url}${path}#token=${daemon.token}`);
@@ -238,6 +241,15 @@ test('in the Desktop app, About has its update, the ops-console command and the 
   await app.getByRole('button', { name: 'Restore Bundled Frontend' }).click();
   await app.getByRole('button', { name: 'Restart the Daemon' }).click();
   await expect.poll(() => calls(page)).toEqual(['install', 'path', 'choose', 'bundled', 'restart']);
+});
+
+test('in the Desktop app, About says why an install failed and still offers Restart', async ({ page }) => {
+  await desktop(page, 'Command pkexec exited with code 126');
+  await mock(page);
+  await open(page, '/settings?tab=about');
+  const app = page.getByRole('region', { name: 'Desktop app' });
+  await expect(app).toContainText('2.3.0 is ready, but installing it failed: Command pkexec exited with code 126');
+  await expect(app.getByRole('button', { name: 'Restart', exact: true })).toBeVisible();
 });
 
 test('a web page the Desktop app gets as the default browser opens a Session with its Browser panel', async ({

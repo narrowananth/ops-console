@@ -108,7 +108,7 @@ import { statusPage, statusText } from './status-page';
 import { desktopStrings } from './strings';
 import { DaemonSupervisor, type RecoveryOffer, recoveryDetails, recoveryPage } from './supervisor';
 import { readTextMenuAction, runTextMenuAction, spellLanguages, textMenuFacts } from './text-menu';
-import { DesktopUpdates, RELEASES_URL, updateBlocker } from './updates';
+import { DesktopUpdates, quitAndInstall, RELEASES_URL, updateBlocker } from './updates';
 import { isWebLink, isWebPageFile, WebLinks, webPageFileUrl } from './web-links';
 import {
   BAR_COLORS,
@@ -1140,6 +1140,15 @@ function buildMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+/** Whether this copy was installed from the deb; electron-updater reads the same file to pick how it updates. */
+function installedFromDeb(): boolean {
+  try {
+    return readFileSync(path.join(process.resourcesPath, 'package-type'), 'utf8').trim() === 'deb';
+  } catch {
+    return false;
+  }
+}
+
 /** Whether the packaged build was signed: the release writes it into the app's package.json. */
 function builtSigned(): boolean {
   try {
@@ -1154,11 +1163,16 @@ function builtSigned(): boolean {
 
 function startUpdates(): void {
   const policy = readUpdatePolicy();
+  const deb = installedFromDeb();
+  // electron-updater picks dpkg first, which leaves missing dependencies to a second command that asks for the password
+  // again; apt installs both at once.
+  if (deb) process.env.ELECTRON_BUILDER_LINUX_PACKAGE_MANAGER ??= 'apt';
   const blocker = updateBlocker({
     packaged: app.isPackaged,
     platform: process.platform,
     disabledByEnv: Boolean(process.env.OPS_CONSOLE_DISABLE_AUTO_UPDATE?.trim()),
     appImage: process.env.APPIMAGE,
+    deb,
     signed: builtSigned(),
     policy,
   });
@@ -1199,7 +1213,7 @@ function startUpdates(): void {
           onProgress = null;
         }
       },
-      install: () => autoUpdater.quitAndInstall(true, true),
+      install: () => quitAndInstall(autoUpdater),
     },
     version: app.getVersion(),
     blocker,

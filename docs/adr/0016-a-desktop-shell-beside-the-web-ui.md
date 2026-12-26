@@ -13,8 +13,8 @@ updates.
 
 The Desktop app updates itself from this repository's GitHub Releases with electron-updater, apart from the daemon's
 update. It downloads an update in the background unless the connection is metered, and installs it only when the
-operator restarts the app. The release builds a dmg and zip for macOS, NSIS for Windows and an AppImage
-for Linux, and signs them only when the environment holds the identities. An unsigned macOS build can't replace itself,
+operator restarts the app. The release builds a dmg and zip for macOS, NSIS for Windows, and a deb and an AppImage for
+Linux, and signs them only when the environment holds the identities. An unsigned macOS build can't replace itself,
 so it sends the operator to the releases page instead.
 
 The trade-off is a second artifact, update path and signing setup to keep, for desktop links, native menus and windows.
