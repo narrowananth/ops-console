@@ -287,10 +287,8 @@ describe('winget', () => {
       bins: ['tool'],
     };
     const said: string[] = [];
-    const install = (route: InstallRoute) =>
-      new MachineHost('linux').install(route, { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}` }, (t) =>
-        said.push(t),
-      );
+    const env = { ...process.env, HOME: home, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+    const install = (route: InstallRoute) => new MachineHost('linux').install(route, env, (t) => said.push(t));
     await expect(install({ kind: 'winget', id: 'Example.Tool', release })).rejects.toThrow('asked example.com');
     expect(said.join('')).toContain('winget is broken\nwinget exited with code 9\n');
     await expect(install({ kind: 'winget', id: 'Example.Tool' })).rejects.toThrow('winget exited with code 9');
