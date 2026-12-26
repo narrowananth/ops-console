@@ -18,6 +18,9 @@ over a range.
    Code's SDK session, Codex's thread, Cursor's session. A transcript deleted outside the console starts a new one.
 2. One run per Session at a time: a message while a run goes queues or steers (`composer-and-conversation.md`); deleting a
    Session or starting another run is refused with 409 `session_busy`. Runs of different Sessions go side by side.
+   On a full machine an agent's program and all it starts give way to the console, and on macOS also to its page and
+   the operator's other apps: they start under `taskpolicy -c utility` on macOS and `nice -n 10` on Linux. Windows
+   starts them as they are.
 3. `POST /sessions/:id/warm` starts a spare Claude Code process for the next message, where the driver supports it
    (Claude Code with a Claude model). A message that would start differently (another account, model, skill list or
    block list) closes the spare and starts its own, and an unused spare closes after a minute. A Trigger run never
@@ -275,6 +278,8 @@ over a range.
 
 - **No sandbox, no asks**: restrictions may come back only as a decision of their own (ADR 0006).
 - **Output as it is**: the console does not look for secrets in what a run prints or in what it posts (ADR 0004).
+- **Utility on macOS**: a nice value moved nothing there, and the background class made a run 4 to 5 times slower on a
+  quiet machine.
 - **Default Access mode**: Full, for a new Session and in `session_defaults`.
 - **Resume prompt over re-sending the message**: the transcript already holds it; sending it again restarts the work.
 - **The resume flag after a stop only**: a turn that ended on a refused request is not re-run by Claude Code.
@@ -363,6 +368,7 @@ WebSocket: `session.output`, `session.finished` (`status`, `state`, `error_code`
   50 to 56.
 - `frontend/e2e/agent-runs.spec.ts`, `session-links.spec.ts`: 41 to 50, the tray parts of 32, 35, 36. `shell.spec.ts`,
   `keychain-handover.spec.ts`, `keychain-wait.spec.ts`: On this machine. `session-browser.spec.ts`: 39.
+- `platform.test.ts`: how a program ranks, of 2.
 
 ## Rejected
 

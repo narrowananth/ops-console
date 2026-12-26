@@ -3,7 +3,8 @@ import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { codexBinary, pinnedCodex } from '../src/agent/drivers/codex-app-server';
+import { ClaudeAgentSdk } from '../src/agent/agent-sdk';
+import { CodexAppServer, codexBinary, pinnedCodex } from '../src/agent/drivers/codex-app-server';
 import { cliEnv } from '../src/agent/integration-cli';
 import { setupInstructions } from '../src/agent/setup-tools';
 import { chromeSandbox, findChrome, missingLibrary } from '../src/browser/browser-options';
@@ -23,6 +24,7 @@ import { LoginEnv } from '../src/processes/login-env';
 import { commandLines } from '../src/processes/process-tree';
 import { shellArgs } from '../src/processes/processes.service';
 import { SystemFolderPicker } from '../src/repos/folder-picker';
+import { streamProcess } from '../src/repos/stream-process';
 import { tempDir } from './helpers';
 
 const savedPath = process.env.PATH;
@@ -577,6 +579,44 @@ describe('the process list', () => {
   it('holds this process with its command line', async () => {
     const mine = (await commandLines()).find((entry) => entry.pid === process.pid);
     expect(mine?.command).toContain('node');
+  });
+});
+
+describe.runIf(POSIX_HOST)('what an agent or a hook starts goes behind the console on a full machine', () => {
+  /**
+   * A script's own rank: on macOS the priority of its quality of service (utility is 20, the usual 31), the lowest of
+   * a few readings since the kernel lends a process a higher one for moments; on Linux its nice value.
+   */
+  const RANK =
+    process.platform === 'darwin' ? 'for i in 1 2 3 4 5; do ps -o pri= -p $$; done | sort -n | head -1' : 'nice';
+  const behind = (rank: unknown) => (process.platform === 'darwin' ? Number(rank) <= 20 : Number(rank) >= 10);
+
+  it('ranks Claude Code, an agent server and a hook below it, each through a shell of its own', async () => {
+    const dir = await tempDir('rank-');
+    const claude = await program(
+      dir,
+      'claude',
+      `read -r line
+id=$(printf %s "$line" | sed 's/.*"request_id":"\\([^"]*\\)".*/\\1/')
+printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"commands":[],"models":[{"value":"%s","displayName":"","description":""}]}}}\\n' "$id" "$(sh -c '${RANK}')"
+cat > /dev/null`,
+    );
+    const models = await new ClaudeAgentSdk().supportedModels({ cwd: dir, pathToClaudeCodeExecutable: claude }, 10_000);
+    expect(models.map(({ value }) => behind(value))).toEqual([true]);
+
+    const codex = await program(dir, 'codex', `read -r line\nprintf '{"id":1,"result":%d}\\n' "$(sh -c '${RANK}')"`);
+    const server = CodexAppServer.start({ command: codex, args: [] }, dir, []);
+    expect(behind(await server.request('rank', {}))).toBe(true);
+    await server.exited;
+
+    const hook = await streamProcess('sh', ['-c', `sh -c '${RANK}'`], { cwd: dir, env: process.env });
+    expect(hook.tail.map(behind)).toEqual([true]);
+  });
+
+  it('leaves a program that is not there to fail by its own name', async () => {
+    const missing = path.join(await tempDir('rank-none-'), 'codex');
+    const server = CodexAppServer.start({ command: missing, args: [] }, path.dirname(missing), []);
+    expect(await server.exited).toContain(missing);
   });
 });
 

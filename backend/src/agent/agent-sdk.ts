@@ -9,6 +9,8 @@ import {
   startup,
   type WarmQuery,
 } from '@anthropic-ai/claude-agent-sdk';
+import { bundledClaudeBin } from '../claude-cli/bundled-claude';
+import { yielding } from '../common/platform';
 
 /** The calls the console makes into the Claude Agent SDK. Tests replace them with a scripted fake. */
 export interface AgentSdk {
@@ -30,11 +32,11 @@ export interface AgentSdk {
 
 export class ClaudeAgentSdk implements AgentSdk {
   query(prompt: AsyncIterable<SDKUserMessage>, options: Options): AsyncIterable<SDKMessage> {
-    return query({ prompt, options });
+    return query({ prompt, options: yieldingRun(options) });
   }
 
   startup(options: Options): Promise<WarmQuery> {
-    return startup({ options });
+    return startup({ options: yieldingRun(options) });
   }
 
   supportedModels(options: Options, waitMs: number): Promise<ModelInfo[]> {
@@ -46,6 +48,15 @@ export class ClaudeAgentSdk implements AgentSdk {
       one.supportedCommands(),
     );
   }
+}
+
+/** `options` with Claude Code started through `yielding`: the SDK puts `executableArgs` before its own arguments. */
+function yieldingRun(options: Options): Options {
+  const program = options.pathToClaudeCodeExecutable ?? bundledClaudeBin();
+  // The SDK starts a script with Node, not as a program.
+  if (program === null || /\.(js|mjs|jsx|ts|tsx)$/.test(program)) return options;
+  const { command, args } = yielding(program, [], options.env);
+  return { ...options, pathToClaudeCodeExecutable: command, executableArgs: args };
 }
 
 /** Asks a Claude Code process whose prompt never arrives, so nothing reaches the model. */
@@ -62,7 +73,7 @@ async function probe<T>(options: Options, waitMs: number, what: string, ask: (qu
   const one = query({
     prompt: idle,
     options: {
-      ...options,
+      ...yieldingRun(options),
       abortController: abort,
       persistSession: false,
       settings: { disableAllHooks: true },
