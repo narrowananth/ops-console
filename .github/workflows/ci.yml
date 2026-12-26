@@ -17,8 +17,8 @@ jobs:
   check:
     # macOS, as the app is: the Keychain and launchd tests need it.
     runs-on: macos-latest
-    # A full run takes about 35 minutes; past an hour something hangs.
-    timeout-minutes: 60
+    # A full run takes about an hour, over half of it in the page tests; past 90 minutes something hangs.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
