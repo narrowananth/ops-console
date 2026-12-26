@@ -3,11 +3,13 @@ import { createHash, createSign, generateKeyPairSync } from 'node:crypto';
 import { access, constants, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { crc32, deflateRawSync } from 'node:zlib';
+import type { LocalToolId } from '@ops-console/shared';
 import { describe, expect, it } from 'vitest';
 import { AWS_CLI_FINGERPRINT, installAwsCli } from '../src/machine/aws-cli';
 import { LocalToolsScanner, MachineHost, usualFolders } from '../src/machine/local-tools';
 import {
   type Download,
+  ExitCodeError,
   type InstallRoute,
   installCommands,
   installRelease,
@@ -15,6 +17,7 @@ import {
   type Release,
   userBinDir,
   wingetInstall,
+  wingetRefused,
 } from '../src/machine/package-manager';
 import { parseRegPath, registryPath } from '../src/machine/windows-path';
 import { mac } from './fakes/mac-host';
@@ -24,8 +27,9 @@ const assetOf = (route: InstallRoute, version: string, platform: string, arch: s
   route.kind === 'release' ? route.release.asset(version, platform, arch) : null;
 
 const releaseOf = (route: InstallRoute): Release => {
-  if (route.kind !== 'release') throw new Error(`expected a release, not ${route.kind}`);
-  return route.release;
+  const release = route.kind === 'release' || route.kind === 'winget' ? route.release : undefined;
+  if (release === undefined) throw new Error(`expected a release, not ${route.kind}`);
+  return release;
 };
 
 /** A publisher serving `files` by URL. */
@@ -136,21 +140,49 @@ describe('how each OS installs a program', () => {
     );
   });
   it('uses winget on Windows, else the release built for Windows, else says how by hand', () => {
-    expect(installRoute('gh', 'win32', false, 'x64')).toEqual({ kind: 'winget', id: 'GitHub.cli' });
-    expect(installRoute('uvx', 'win32', false, 'x64')).toEqual({ kind: 'winget', id: 'astral-sh.uv' });
+    expect(installRoute('gh', 'win32', false, 'x64')).toMatchObject({ kind: 'winget', id: 'GitHub.cli' });
+    expect(installRoute('nginx', 'win32', false, 'x64')).toEqual({ kind: 'winget', id: 'nginxinc.nginx' });
     expect(assetOf(installRoute('github-mcp-server', 'win32', false, 'x64'), '2.4.1', 'win32', 'x64')).toBe(
       'github-mcp-server_Windows_x86_64.zip',
     );
     expect(assetOf(installRoute('bkt', 'win32', false, 'x64'), '0.43.1', 'win32', 'x64')).toBe(
       'bkt_0.43.1_windows_x86_64.zip',
     );
-    // pup and bkt publish no Windows arm64 build.
-    expect(installRoute('pup', 'win32', false, 'arm64').kind).toBe('manual');
+    // pup and bkt publish no Windows arm64 build, and Windows on Arm runs the x86_64 one.
+    expect(assetOf(installRoute('pup', 'win32', false, 'arm64'), '3.4.0', 'win32', 'arm64')).toBe(
+      'pup_3.4.0_Windows_x86_64.zip',
+    );
     expect(installRoute('docker', 'win32', false, 'x64').kind).toBe('manual');
     expect(installRoute('brew', 'win32', false)).toEqual({
       kind: 'manual',
       hint: 'Not used on Windows: the console installs with winget',
     });
+  });
+
+  it("keeps each program's own Windows build for when winget cannot install it", () => {
+    const windowsBuild = (id: LocalToolId, version: string, arch: string) =>
+      releaseOf(installRoute(id, 'win32', false, arch)).asset(version, 'win32', arch);
+    expect(windowsBuild('gh', '2.108.0', 'x64')).toBe('gh_2.108.0_windows_amd64.zip');
+    expect(windowsBuild('uvx', '0.14.0', 'arm64')).toBe('uv-aarch64-pc-windows-msvc.zip');
+    expect(windowsBuild('kubectl', '1.38.0', 'x64')).toBe('kubectl.exe');
+    expect(windowsBuild('helm', '4.3.3', 'arm64')).toBe('helm-v4.3.3-windows-arm64.zip');
+    expect(windowsBuild('terraform', '1.17.3', 'arm64')).toBe('terraform_1.17.3_windows_arm64.zip');
+    expect(windowsBuild('tofu', '1.13.12', 'x64')).toBe('tofu_1.13.12_windows_amd64.zip');
+    expect(windowsBuild('glab', '1.141.0', 'arm64')).toBe('glab_1.141.0_windows_arm64.zip');
+    // These have an installer only, which winget runs.
+    for (const id of ['aws', 'az', 'gcloud', 'npx'] as const) {
+      expect(installRoute(id, 'win32', false, 'x64')).toMatchObject({ kind: 'winget', release: undefined });
+    }
+  });
+
+  it("shows the vendor's own Windows commands where winget has no package or its installer can fail", () => {
+    expect(installCommands('cursor-agent', 'win32', 'x64')).toEqual([
+      { label: 'Cursor, in PowerShell', command: "irm 'https://cursor.com/install?win32=true' | iex" },
+    ]);
+    expect(installCommands('gcloud', 'win32', 'x64').map((one) => one.label)).toEqual([
+      'winget',
+      'Google, in PowerShell',
+    ]);
   });
 
   it("shows the row's Install button or its hint by that route, with the distribution's commands", async () => {
@@ -180,56 +212,88 @@ describe('how each OS installs a program', () => {
 });
 
 describe('winget', () => {
-  it('installs for the user, and again machine-wide only when the package has no user installer', async () => {
+  /** A winget that ends each try with the next of `codes`; `calls` holds what followed the fixed arguments. */
+  const winget = (...codes: number[]) => {
     const calls: string[][] = [];
-    await wingetInstall(
-      'Amazon.AWSCLI',
-      async (_file, args, onOutput) => {
-        calls.push(args);
-        if (args.includes('--scope')) {
-          onOutput('No applicable installer found; see logs for more details.\n');
-          throw new Error('winget exited with code 1');
-        }
-      },
-      () => {},
-    );
+    const stream = async (file: string, args: string[]) => {
+      expect(args.slice(0, 7)).toEqual([
+        'install',
+        '--id',
+        'Example.Tool',
+        '--exact',
+        '--silent',
+        '--accept-package-agreements',
+        '--accept-source-agreements',
+      ]);
+      calls.push(args.slice(7));
+      const code = codes[calls.length - 1] ?? 0;
+      if (code !== 0) throw new ExitCodeError(file, code);
+    };
+    return { calls, install: () => wingetInstall('Example.Tool', stream, () => {}) };
+  };
+
+  it('installs for the user', async () => {
+    const { calls, install } = winget(0);
+    await install();
+    expect(calls).toEqual([['--scope', 'user']]);
+  });
+
+  it('installs machine-wide when winget refuses a portable package for the user of an elevated console', async () => {
+    const { calls, install } = winget(0x8a15007d, 0);
+    await install();
     expect(calls).toEqual([
-      [
-        'install',
-        '--id',
-        'Amazon.AWSCLI',
-        '--exact',
-        '--silent',
-        '--accept-package-agreements',
-        '--accept-source-agreements',
-        '--scope',
-        'user',
-      ],
-      [
-        'install',
-        '--id',
-        'Amazon.AWSCLI',
-        '--exact',
-        '--silent',
-        '--accept-package-agreements',
-        '--accept-source-agreements',
-      ],
+      ['--scope', 'user'],
+      ['--scope', 'machine'],
     ]);
   });
 
-  it('passes any other failure on, with no second try', async () => {
-    let tries = 0;
-    const failing = wingetInstall(
-      'Helm.Helm',
-      async (_file, _args, onOutput) => {
-        tries++;
-        onOutput('No package found matching input criteria.\n');
-        throw new Error('winget exited with code 1');
+  it('installs without a scope when the package has no installer for the user', async () => {
+    const { calls, install } = winget(0x8a150010, 0);
+    await install();
+    expect(calls).toEqual([['--scope', 'user'], []]);
+  });
+
+  it('says what any other code means, with no second try', async () => {
+    const full = winget(0x8a150105);
+    await expect(full.install()).rejects.toThrow('winget: the disk is full');
+    expect(full.calls).toHaveLength(1);
+    await expect(winget(0x8a150001).install()).rejects.toThrow('winget exited with code 0x8a150001');
+    await expect(winget(1).install()).rejects.toThrow('winget exited with code 1');
+  });
+
+  it("knows a no from the operator or a policy, which the program's own release does not go around", async () => {
+    const refused = (code: number) =>
+      winget(code)
+        .install()
+        .then(() => null, wingetRefused);
+    expect(await refused(0x8a15010c)).toBe(true);
+    expect(await refused(0x8a15010f)).toBe(true);
+    expect(await refused(0x8a15003a)).toBe(true);
+    expect(await refused(0x8a150006)).toBe(false);
+    expect(await refused(1)).toBe(false);
+  });
+
+  it("installs the program's own build into the user's bin folder when winget fails", async () => {
+    const bin = await tempDir('winget-');
+    const home = await tempDir('home-');
+    await writeProgram(path.join(bin, 'winget'), '#!/bin/sh\necho winget is broken\nexit 9\n');
+    const release: Release = {
+      from: 'example.com',
+      latest: async () => {
+        throw new Error('asked example.com');
       },
-      () => {},
-    );
-    await expect(failing).rejects.toThrow('winget exited with code 1');
-    expect(tries).toBe(1);
+      asset: () => 'tool.zip',
+      checksums: () => 'sums',
+      bins: ['tool'],
+    };
+    const said: string[] = [];
+    const install = (route: InstallRoute) =>
+      new MachineHost('linux').install(route, { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}` }, (t) =>
+        said.push(t),
+      );
+    await expect(install({ kind: 'winget', id: 'Example.Tool', release })).rejects.toThrow('asked example.com');
+    expect(said.join('')).toContain('winget is broken\nwinget exited with code 9\n');
+    await expect(install({ kind: 'winget', id: 'Example.Tool' })).rejects.toThrow('winget exited with code 9');
   });
 });
 
@@ -321,6 +385,29 @@ describe("a program's own release", () => {
     expect(await readFile(path.join(bin, 'terraform'), 'utf8')).toContain('echo terraform');
     const prerelease = { ...files, [latest]: JSON.stringify({ version: '1.18.0', is_prerelease: true }) };
     await expect(installRelease(terraform, { ...options, download: serve(prerelease) })).rejects.toThrow('prerelease');
+  });
+
+  it('unpacks a zip on Windows itself, whatever tar the PATH finds first', async () => {
+    const bin = path.join(await tempDir('bin-'), 'bin');
+    const zip = zipOf([{ name: 'terraform.exe', data: 'terraform for Windows' }]);
+    const base = 'https://releases.hashicorp.com/terraform/1.17.3/terraform_1.17.3';
+    const download = serve({
+      'https://api.releases.hashicorp.com/v1/releases/terraform/latest': JSON.stringify({
+        version: '1.17.3',
+        is_prerelease: false,
+      }),
+      [`${base}_windows_amd64.zip`]: zip,
+      [`${base}_SHA256SUMS`]: `${sha256(zip)}  terraform_1.17.3_windows_amd64.zip\n`,
+    });
+    const options = { platform: 'win32', arch: 'x64', binDir: bin, download, onOutput: () => {} };
+    const before = process.env.PATH;
+    process.env.PATH = await tempDir('no-tar-');
+    try {
+      await installRelease(releaseOf(installRoute('terraform', 'win32', false, 'x64')), options);
+    } finally {
+      process.env.PATH = before;
+    }
+    expect(await readFile(path.join(bin, 'terraform.exe'), 'utf8')).toBe('terraform for Windows');
   });
 });
 

@@ -52,6 +52,8 @@ export type CliSpec = {
   npm: string | null;
   /** Homebrew's cask. */
   cask: string;
+  /** winget's package id; null where winget has none. */
+  winget: string | null;
   /** Folders the CLI's own installer puts it in, under the home folder. */
   ownFolders: string[];
 };
@@ -62,6 +64,7 @@ export const CLI_SPECS: Record<AgentCliId, CliSpec> = {
     agent: Agent.Claude,
     npm: '@anthropic-ai/claude-code',
     cask: 'claude-code',
+    winget: 'Anthropic.ClaudeCode',
     ownFolders: ['/.local/share/claude/', '/.claude/local/'],
   },
   [AgentCliId.Cursor]: {
@@ -69,6 +72,7 @@ export const CLI_SPECS: Record<AgentCliId, CliSpec> = {
     agent: Agent.Cursor,
     npm: null,
     cask: 'cursor-cli',
+    winget: null,
     ownFolders: ['/.local/share/cursor-agent/'],
   },
 };
@@ -86,7 +90,9 @@ export function installHow(cli: CliSpec, found: string, platform: NodeJS.Platfor
   const at = found.replace(/\\/g, '/');
   const lower = at.toLowerCase();
   const pkg = cli.npm;
-  if (platform === 'win32' && lower.includes('/winget/')) return manual(`winget upgrade ${cli.cask}`);
+  if (platform === 'win32' && cli.winget !== null && lower.includes('/winget/')) {
+    return manual(`winget upgrade --id ${cli.winget} --exact`);
+  }
   if (lower.includes('/chocolatey/')) return manual(`choco upgrade ${cli.cask}`);
   if (lower.includes('/mise/installs/')) return manual('mise upgrade');
   if (lower.startsWith('/nix/store/')) return manual('Update it through Nix.');

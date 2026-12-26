@@ -25,16 +25,19 @@ import { powershell } from '../processes/powershell';
 import { installAwsCli } from './aws-cli';
 import {
   download,
+  ExitCodeError,
   type InstallRoute,
   installCommands,
   installRelease,
   installRoute,
   type LinuxSystem,
   linuxManager,
+  type Release,
   type SystemManager,
   USER_PATH_SCRIPT,
   userBinDir,
   wingetInstall,
+  wingetRefused,
 } from './package-manager';
 import { registryPath } from './windows-path';
 
@@ -151,6 +154,7 @@ export function usualFolders(platform: string, env: NodeJS.ProcessEnv): string[]
   }
   if (platform !== 'win32') return [];
   const programs = env.ProgramFiles || 'C:\\Program Files';
+  const programs32 = env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
   const local = env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
   return [
     ...[
@@ -160,10 +164,15 @@ export function usualFolders(platform: string, env: NodeJS.ProcessEnv): string[]
       'GitHub CLI',
       'Git\\cmd',
       'nodejs',
+      'glab',
+      // winget's links to the portable packages it installs machine-wide; the user's are below.
+      'WinGet\\Links',
     ].map((folder) => `${programs}\\${folder}`),
-    // winget's links to the portable packages it installs, and gcloud's per-user install.
     `${local}\\Microsoft\\WinGet\\Links`,
+    // gcloud's installs for every user and for one, and Cursor's own installer.
+    `${programs32}\\Google\\Cloud SDK\\google-cloud-sdk\\bin`,
     `${local}\\Google\\Cloud SDK\\google-cloud-sdk\\bin`,
+    `${local}\\cursor-agent`,
     userBinDir(platform, home, env),
   ];
 }
@@ -238,11 +247,17 @@ export class MachineHost implements LocalToolsHost {
   ): Promise<void> {
     if (route.kind === 'brew') return this.brew(route.args, env, onOutput);
     if (route.kind === 'winget') {
-      return wingetInstall(
-        route.id,
-        (file, args, out) => this.stream(file, args, env, out, INSTALL_MS, WINGET_MISSING),
-        onOutput,
-      );
+      try {
+        return await wingetInstall(
+          route.id,
+          (file, args, out) => this.stream(file, args, env, out, INSTALL_MS, WINGET_MISSING),
+          onOutput,
+        );
+      } catch (error) {
+        if (route.release === undefined || wingetRefused(error)) throw error;
+        onOutput(`${error instanceof Error ? error.message : String(error)}\n`);
+        return this.release(route.release, onOutput);
+      }
     }
     if (route.kind === 'npm') {
       return this.stream('npm', ['install', '--global', route.pkg], env, onOutput, INSTALL_MS, NPM_MISSING);
@@ -264,14 +279,15 @@ export class MachineHost implements LocalToolsHost {
         onOutput,
       });
     }
-    if (route.kind === 'release') {
-      const binDir = userBinDir(this.platform);
-      await installRelease(route.release, { platform: this.platform, arch: process.arch, binDir, download, onOutput });
-      // The tools folder goes on the user's PATH once, so a terminal opened later finds what is in it too.
-      if (this.platform === 'win32') await powershell(USER_PATH_SCRIPT, 30_000, { OPS_CONSOLE_TOOLS_DIR: binDir });
-      return;
-    }
+    if (route.kind === 'release') return this.release(route.release, onOutput);
     throw new Error(route.hint);
+  }
+
+  private async release(release: Release, onOutput: (text: string) => void): Promise<void> {
+    const binDir = userBinDir(this.platform);
+    await installRelease(release, { platform: this.platform, arch: process.arch, binDir, download, onOutput });
+    // The tools folder goes on the user's PATH once, so a terminal opened later finds what is in it too.
+    if (this.platform === 'win32') await powershell(USER_PATH_SCRIPT, 30_000, { OPS_CONSOLE_TOOLS_DIR: binDir });
   }
 
   brew(
@@ -333,7 +349,7 @@ export class MachineHost implements LocalToolsHost {
         clearTimeout(timer);
         if (timedOut) return;
         if (code === 0) resolve();
-        else reject(new Error(signal ? `${name} stopped (signal ${signal})` : `${name} exited with code ${code}`));
+        else reject(signal ? new Error(`${name} stopped (signal ${signal})`) : new ExitCodeError(name, code));
       });
     });
   }

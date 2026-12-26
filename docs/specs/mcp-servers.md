@@ -203,7 +203,10 @@ Connectors and the servers they register are in [connectors](connectors.md); ser
     refused with `invalid_state`, "Homebrew is missing: install it from brew.sh, then try again".
 51. Each OS has a fixed route per program. macOS uses Homebrew (Docker as `docker` and `colima`, `kubernetes-cli`,
     `helm`, `hashicorp/tap/terraform`, `opentofu`, `awscli`, the `gcloud-cli` cask, `azure-cli`, `nginx`). Windows uses
-    winget (user scope, else machine-wide), else the program's own release; Docker Desktop is never installed there.
+    winget: for the user, or machine-wide where winget refuses that, as it does for portable packages while the daemon
+    is elevated ([ADR 0015](../adr/0015-administrator-access-by-default.md)). When winget fails, a program with a release
+    of its own installs from that, unless the operator cancelled or a policy blocks it. `pup`, `bkt` and
+    `github-mcp-server` have no winget package and install from their release. Docker Desktop is never installed there.
     Linux uses Homebrew on Linux where the operator has it, else the distribution's package through the console's
     `sudo` while Administrator access is on, else AWS's installer or the program's own release into the user's bin
     folder. A program with no route shows how to get it, and every row carries the vendor's own commands for this OS to
@@ -213,8 +216,8 @@ Connectors and the servers they register are in [connectors](connectors.md); ser
 53. When the install ends well, that program alone is looked at again before its row stops reading installing. A Sync
     whose scan began before keeps that newer row.
 54. A non-zero exit, a run past 10 minutes (the process group gets SIGTERM, then SIGKILL after 2 seconds) or a missing
-    package manager reads "install failed: <reason>": the installer's last `Error:` line, else what went wrong. The
-    failure and its lines stay until the next install of it or Sync.
+    package manager reads "install failed: <reason>": the installer's last `Error:` line, else what winget's exit code
+    means, else what went wrong. The failure and its lines stay until the next install of it or Sync.
 55. When Docker runs and the console found databases in its containers that are not Connections yet, a line under the
     tiles counts them and says to ask the agent in any Session to set them up.
 56. Claude and Codex runs get a note in the system prompt when any Local tool is found: each tool's version and state,

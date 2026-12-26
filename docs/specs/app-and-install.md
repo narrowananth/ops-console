@@ -249,8 +249,9 @@ optional window onto that daemon.
 53. Claude Code's sign-in is read from its Keychain item on macOS and from `<config dir>/.credentials.json` on Linux and
     Windows. Programs that exist only as `.cmd` run through `cmd.exe /d /s /c` with each argument escaped; MCP helpers
     on Windows are registered as the bundled `node.exe` on the script.
-54. Local tools and Connector programs install with Homebrew (macOS, Linux when present) or winget, else from the
-    program's own release checked against its checksum, else `npm install -g`; with none it shows the manual way and no
+54. Local tools and Connector programs install with Homebrew (macOS, Linux when present) or winget. Where neither has
+    the program, or winget fails, they come from the program's own release checked against its checksum, but not when the
+    operator cancelled winget or a policy blocks it; else from `npm install -g`. With none it shows the manual way and no
     Install. Linux with Administrator access on and no Homebrew uses `apt-get` or `dnf`.
 55. Listeners come from `ss -ltnp`, `lsof` or `/proc/net/tcp` on Linux and `Get-NetTCPConnection` on Windows; the
     process tree on Windows from the CIM table. `list_keychain_items` and `read_keychain_secret` read the Secret Service
